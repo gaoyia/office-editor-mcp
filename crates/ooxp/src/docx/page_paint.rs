@@ -4,7 +4,7 @@
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
 //! 单节拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
-//! default 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移）已画；奇偶/首页/页眉页脚内图/表/域仍 NI。
+//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画；页眉页脚内图/表/域仍 NI。
 //! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框、表内文图混排仍不画。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
@@ -97,10 +97,10 @@ struct Layout {
     dpi: RenderDpi,
     /// 下标 0 = page:1。
     pages: Vec<Page>,
-    /// 每页重复绘制的 default 页眉文字（无则空）。
-    header_texts: Vec<TextLine>,
-    /// 每页重复绘制的 default 页脚文字（无则空）。
-    footer_texts: Vec<TextLine>,
+    /// 与 `pages` 对齐：每页独立页眉文字（无则空）。按 titlePg / evenAndOddHeaders 选 first / even / default 部件；缺部件则空白，不回退到 default。
+    header_texts: Vec<Vec<TextLine>>,
+    /// 与 `pages` 对齐：每页独立页脚文字（无则空）。选择与缺省回退同页眉。
+    footer_texts: Vec<Vec<TextLine>>,
 }
 
 struct Page {
@@ -257,10 +257,28 @@ fn layout_of(
         return Err(unsupported());
     }
     // 页眉/页脚在边距区域内绘制，不把正文 y 位移（oracle：blank 页眉时正文 A 仍在 101）。
-    let header_texts =
-        layout_default_header(pkg, doc_part, sect, left, body_w, page_h, dpi, &defaults)?;
-    let footer_texts =
-        layout_default_footer(pkg, doc_part, sect, left, body_w, page_h, dpi, &defaults)?;
+    let header_texts = layout_headers_for_pages(
+        pkg,
+        doc_part,
+        sect,
+        left,
+        body_w,
+        page_h,
+        dpi,
+        &defaults,
+        pages.len(),
+    )?;
+    let footer_texts = layout_footers_for_pages(
+        pkg,
+        doc_part,
+        sect,
+        left,
+        body_w,
+        page_h,
+        dpi,
+        &defaults,
+        pages.len(),
+    )?;
     Ok(Layout {
         width,
         height,
@@ -298,7 +316,42 @@ fn hf_distance_twip(sect: &Element, local: &str) -> Result<i64, Error> {
 }
 
 /// 解析并排版唯一的 default 页眉。无引用 → 空；有图/表/域/奇偶首页 → NI。
-fn layout_default_header(
+fn sect_title_page(sect: &Element) -> bool {
+    super::hf::on_off_opt(sect, "titlePg").unwrap_or(false)
+}
+
+fn sect_page_num_start(sect: &Element) -> Result<i64, Error> {
+    let Some(el) = sect.child_by_local("pgNumType") else {
+        return Ok(1);
+    };
+    let Some(raw) = el.attr_local("start") else {
+        return Ok(1);
+    };
+    let start: i64 = raw.parse().map_err(|_| unsupported())?;
+    if start < 0 {
+        return Err(unsupported());
+    }
+    Ok(start)
+}
+
+fn hf_type_for_page(
+    title_pg: bool,
+    even_and_odd: bool,
+    page_index: usize,
+    page_start: i64,
+) -> super::hf::HfType {
+    if title_pg && page_index == 0 {
+        return super::hf::HfType::First;
+    }
+    let page_no = page_start.saturating_add(page_index as i64);
+    if even_and_odd && page_no % 2 == 0 {
+        super::hf::HfType::Even
+    } else {
+        super::hf::HfType::Default
+    }
+}
+
+fn layout_headers_for_pages(
     pkg: &Package,
     doc_part: &str,
     sect: &Element,
@@ -307,34 +360,124 @@ fn layout_default_header(
     page_h: i64,
     dpi: RenderDpi,
     defaults: &RunFonts,
-) -> Result<Vec<TextLine>, Error> {
-    if super::hf::even_and_odd_headers(pkg, doc_part)? {
-        return Err(unsupported());
-    }
-    let rels = crate::opc::Relationships::from_package(pkg, doc_part)?;
-    let map = super::hf::explicit_refs(
-        sect,
-        "headerReference",
-        super::hf::HfKind::Header,
+    page_count: usize,
+) -> Result<Vec<Vec<TextLine>>, Error> {
+    layout_hf_for_pages(
+        pkg,
         doc_part,
-        &rels,
-    )?;
-    if map.contains_key(&super::hf::HfType::Even) || map.contains_key(&super::hf::HfType::First) {
-        return Err(unsupported());
-    }
-    let Some(part) = map.get(&super::hf::HfType::Default).cloned() else {
-        return Ok(Vec::new());
+        sect,
+        super::hf::HfKind::Header,
+        margin_left,
+        body_w,
+        page_h,
+        dpi,
+        defaults,
+        page_count,
+        layout_header_part,
+    )
+}
+
+fn layout_footers_for_pages(
+    pkg: &Package,
+    doc_part: &str,
+    sect: &Element,
+    margin_left: i64,
+    body_w: i64,
+    page_h: i64,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    page_count: usize,
+) -> Result<Vec<Vec<TextLine>>, Error> {
+    layout_hf_for_pages(
+        pkg,
+        doc_part,
+        sect,
+        super::hf::HfKind::Footer,
+        margin_left,
+        body_w,
+        page_h,
+        dpi,
+        defaults,
+        page_count,
+        layout_footer_part,
+    )
+}
+
+fn layout_hf_for_pages(
+    pkg: &Package,
+    doc_part: &str,
+    sect: &Element,
+    kind: super::hf::HfKind,
+    margin_left: i64,
+    body_w: i64,
+    page_h: i64,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    page_count: usize,
+    layout_part: fn(
+        &Package,
+        &str,
+        &Element,
+        i64,
+        i64,
+        i64,
+        RenderDpi,
+        &RunFonts,
+    ) -> Result<Vec<TextLine>, Error>,
+) -> Result<Vec<Vec<TextLine>>, Error> {
+    let title_pg = sect_title_page(sect);
+    let even_and_odd = super::hf::even_and_odd_headers(pkg, doc_part)?;
+    let page_start = sect_page_num_start(sect)?;
+    let rels = crate::opc::Relationships::from_package(pkg, doc_part)?;
+    let local = match kind {
+        super::hf::HfKind::Header => "headerReference",
+        super::hf::HfKind::Footer => "footerReference",
     };
+    let map = super::hf::explicit_refs(sect, local, kind, doc_part, &rels)?;
+    let mut cache: [Option<Vec<TextLine>>; 3] = [None, None, None];
+    let slot = |hf_type: super::hf::HfType| match hf_type {
+        super::hf::HfType::Default => 0,
+        super::hf::HfType::Even => 1,
+        super::hf::HfType::First => 2,
+    };
+    let mut out = Vec::with_capacity(page_count);
+    for i in 0..page_count {
+        let typ = hf_type_for_page(title_pg, even_and_odd, i, page_start);
+        let idx = slot(typ);
+        if cache[idx].is_none() {
+            let texts = match map.get(&typ) {
+                None => Vec::new(),
+                Some(part) => {
+                    layout_part(pkg, part, sect, margin_left, body_w, page_h, dpi, defaults)?
+                }
+            };
+            cache[idx] = Some(texts);
+        }
+        out.push(cache[idx].as_ref().expect("just filled").clone());
+    }
+    Ok(out)
+}
+
+fn layout_header_part(
+    pkg: &Package,
+    part: &str,
+    sect: &Element,
+    margin_left: i64,
+    body_w: i64,
+    page_h: i64,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+) -> Result<Vec<TextLine>, Error> {
     let header_top = header_distance_twip(sect)?;
     if header_top >= page_h {
         return Err(unsupported());
     }
-    let bytes = pkg.get(&part)?;
+    let bytes = pkg.get(part)?;
     let doc = xml::parse(bytes)?;
     if doc.root.local_name() != "hdr" {
         return Err(unsupported());
     }
-    let story = hf_plain_story(pkg, &part, &doc.root, dpi, defaults)?;
+    let story = hf_plain_story(pkg, part, &doc.root, dpi, defaults)?;
     if story.is_empty() {
         return Ok(Vec::new());
     }
@@ -370,9 +513,9 @@ fn layout_default_header(
     Ok(page.texts.clone())
 }
 
-fn layout_default_footer(
+fn layout_footer_part(
     pkg: &Package,
-    doc_part: &str,
+    part: &str,
     sect: &Element,
     margin_left: i64,
     body_w: i64,
@@ -380,33 +523,16 @@ fn layout_default_footer(
     dpi: RenderDpi,
     defaults: &RunFonts,
 ) -> Result<Vec<TextLine>, Error> {
-    if super::hf::even_and_odd_headers(pkg, doc_part)? {
-        return Err(unsupported());
-    }
-    let rels = crate::opc::Relationships::from_package(pkg, doc_part)?;
-    let map = super::hf::explicit_refs(
-        sect,
-        "footerReference",
-        super::hf::HfKind::Footer,
-        doc_part,
-        &rels,
-    )?;
-    if map.contains_key(&super::hf::HfType::Even) || map.contains_key(&super::hf::HfType::First) {
-        return Err(unsupported());
-    }
-    let Some(part) = map.get(&super::hf::HfType::Default).cloned() else {
-        return Ok(Vec::new());
-    };
     let footer_dist = footer_distance_twip(sect)?;
     if footer_dist <= 0 || footer_dist >= page_h {
         return Err(unsupported());
     }
-    let bytes = pkg.get(&part)?;
+    let bytes = pkg.get(part)?;
     let doc = xml::parse(bytes)?;
     if doc.root.local_name() != "ftr" {
         return Err(unsupported());
     }
-    let story = hf_plain_story(pkg, &part, &doc.root, dpi, defaults)?;
+    let story = hf_plain_story(pkg, part, &doc.root, dpi, defaults)?;
     if story.is_empty() {
         return Ok(Vec::new());
     }
@@ -2132,16 +2258,16 @@ fn local_of(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-fn sect_is_plain(sect: &Element, has_text: bool) -> bool {
+fn sect_is_plain(sect: &Element, _has_text: bool) -> bool {
     sect.element_children()
         .all(|child| match child.local_name() {
             "pgSz" | "pgMar" | "type" | "formProt" | "paperSrc" | "textDirection" | "bidi"
-            | "rtlGutter" | "pgNumType" => true,
-            // 本切片只认 default 页眉/页脚；奇偶/首页仍 NI。
-            "headerReference" | "footerReference" => {
-                child.attr_local("type").unwrap_or("default") == "default"
-            }
-            "titlePg" => !has_text,
+            | "rtlGutter" | "pgNumType" | "titlePg" => true,
+            // first / even / default 引用均允许；实际绘制按 titlePg / evenAndOddHeaders 选部件。
+            "headerReference" | "footerReference" => matches!(
+                child.attr_local("type").unwrap_or("default"),
+                "default" | "even" | "first"
+            ),
             "vAlign" => {
                 let val = child.attr_local("val").unwrap_or("top");
                 val == "top"
@@ -2284,10 +2410,10 @@ fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
         for img in page_items.images.iter().filter(|img| !img.front) {
             paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
         }
-        for line in &layout.header_texts {
+        for line in layout.header_texts.get(idx).into_iter().flatten() {
             paint_text(&mut rgb, layout.width, layout.height, line, layout.dpi)?;
         }
-        for line in &layout.footer_texts {
+        for line in layout.footer_texts.get(idx).into_iter().flatten() {
             paint_text(&mut rgb, layout.width, layout.height, line, layout.dpi)?;
         }
         for line in &page_items.texts {

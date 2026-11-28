@@ -1789,6 +1789,237 @@ fn footer_with_table_is_not_implemented() {
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
 
+fn create_hf(
+    tag: &str,
+    para_count: usize,
+    body_first: &str,
+    headers: &[(&str, &str)],
+    footers: &[(&str, &str)],
+) -> PathBuf {
+    let src = tmp(tag);
+    let mut paras: Vec<serde_json::Value> = Vec::new();
+    if para_count == 0 {
+        paras.push(json!({ "text": body_first }));
+    } else if body_first.is_empty() {
+        paras = paragraphs(para_count);
+    } else {
+        paras.push(json!({ "text": body_first }));
+        if para_count > 1 {
+            paras.extend(paragraphs(para_count - 1));
+        }
+    }
+    let headers_json: Vec<serde_json::Value> = headers
+        .iter()
+        .map(|(ty, text)| json!({ "type": ty, "paragraphs": [{ "text": text }] }))
+        .collect();
+    let footers_json: Vec<serde_json::Value> = footers
+        .iter()
+        .map(|(ty, text)| json!({ "type": ty, "paragraphs": [{ "text": text }] }))
+        .collect();
+    let mut document = json!({ "paragraphs": paras });
+    if !headers_json.is_empty() {
+        document["headers"] = json!(headers_json);
+    }
+    if !footers_json.is_empty() {
+        document["footers"] = json!(footers_json);
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": document
+    }));
+    src
+}
+
+fn export_rgb(doc: &std::path::Path, id: &str) -> (u32, u32, Vec<u8>) {
+    decode_png(&export(doc, id).unwrap())
+}
+
+#[cfg(windows)]
+#[test]
+fn title_page_uses_first_header_not_default() {
+    let first = create_hf("hf-first-only", 52, "", &[("first", "F")], &[]);
+    let both = create_hf(
+        "hf-first-default",
+        52,
+        "",
+        &[("first", "F"), ("default", "D")],
+        &[],
+    );
+    let def = create_hf("hf-default-only", 52, "", &[("default", "D")], &[]);
+    let (_, _, p1) = export_rgb(&both, "page:1");
+    let (_, _, f1) = export_rgb(&first, "page:1");
+    let (_, _, d1) = export_rgb(&def, "page:1");
+    assert_eq!(p1, f1, "page 1 should use the first header");
+    assert_ne!(p1, d1, "page 1 must not leak the default header");
+    let (x, y, w, h) = ink_box(&p1, 794, 1123);
+    assert_eq!(y, 52, "x={x} y={y} w={w} h={h}");
+    assert!(x == 96 || x == 97, "x={x}");
+    let (_, _, p2) = export_rgb(&both, "page:2");
+    let (_, _, d2) = export_rgb(&def, "page:2");
+    assert_eq!(p2, d2, "later odd page should use the default header");
+    let (_, y2, _, _) = ink_box(&p2, 794, 1123);
+    assert_eq!(y2, 52);
+}
+
+#[cfg(windows)]
+#[test]
+fn even_and_odd_uses_even_header_on_page_two() {
+    let even = create_hf("hf-even-only", 52, "", &[("even", "E")], &[]);
+    let both = create_hf(
+        "hf-even-default",
+        52,
+        "",
+        &[("even", "E"), ("default", "D")],
+        &[],
+    );
+    let def = create_hf("hf-odd-default", 52, "", &[("default", "D")], &[]);
+    let (_, _, p1) = export_rgb(&both, "page:1");
+    let (_, _, d1) = export_rgb(&def, "page:1");
+    assert_eq!(p1, d1, "odd page should use the default header");
+    let (_, _, p2) = export_rgb(&both, "page:2");
+    let (_, _, e2) = export_rgb(&even, "page:2");
+    let (_, _, d2) = export_rgb(&def, "page:2");
+    assert_eq!(p2, e2, "even page should use the even header");
+    assert_ne!(p2, d2, "even page must not leak the default header");
+    let (x, y, w, h) = ink_box(&p2, 794, 1123);
+    assert_eq!(y, 52, "x={x} y={y} w={w} h={h}");
+    assert!(x == 96 || x == 97, "x={x}");
+}
+
+#[cfg(windows)]
+#[test]
+fn title_and_even_odd_select_first_even_then_default() {
+    let both = create_hf(
+        "hf-all-types",
+        103,
+        "",
+        &[("first", "F"), ("even", "E"), ("default", "D")],
+        &[],
+    );
+    let first = create_hf("hf-all-first", 103, "", &[("first", "F")], &[]);
+    let even = create_hf("hf-all-even", 103, "", &[("even", "E")], &[]);
+    let def = create_hf("hf-all-def", 103, "", &[("default", "D")], &[]);
+    assert_eq!(
+        export_rgb(&both, "page:1").2,
+        export_rgb(&first, "page:1").2,
+        "section first page uses first"
+    );
+    assert_eq!(
+        export_rgb(&both, "page:2").2,
+        export_rgb(&even, "page:2").2,
+        "page 2 uses even"
+    );
+    assert_eq!(
+        export_rgb(&both, "page:3").2,
+        export_rgb(&def, "page:3").2,
+        "later odd page uses default"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn title_page_without_first_header_is_blank_and_keeps_body_origin() {
+    let src = create_hf("hf-title-missing-first", 1, "A", &[("default", "D")], &[]);
+    let out = apply_ops(
+        &src,
+        json!([{ "op": "setTitlePage", "id": "section:1", "titlePage": true }]),
+    );
+    let (_, _, rgb) = export_rgb(&out, "page:1");
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn even_and_odd_without_even_header_is_blank_on_page_two() {
+    let src = create_hf("hf-even-missing", 52, "", &[("default", "D")], &[]);
+    let out = apply_ops(
+        &src,
+        json!([{
+            "op": "setEvenAndOddHeaders",
+            "id": "docx:document",
+            "evenAndOdd": true
+        }]),
+    );
+    let (_, _, p1) = export_rgb(&out, "page:1");
+    let (x, y, w, h) = ink_box(&p1, 794, 1123);
+    assert_eq!(y, 52, "x={x} y={y} w={w} h={h}");
+    let (_, _, p2) = export_rgb(&out, "page:2");
+    assert!(
+        p2.iter().all(|&b| b == 255),
+        "missing even header must be blank, not the default"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn title_page_uses_first_footer_not_default() {
+    let first = create_hf("ft-first-only", 52, "", &[], &[("first", "F")]);
+    let both = create_hf(
+        "ft-first-default",
+        52,
+        "",
+        &[],
+        &[("first", "F"), ("default", "D")],
+    );
+    let def = create_hf("ft-default-only", 52, "", &[], &[("default", "D")]);
+    let (_, _, p1) = export_rgb(&both, "page:1");
+    let (_, _, f1) = export_rgb(&first, "page:1");
+    let (_, _, d1) = export_rgb(&def, "page:1");
+    assert_eq!(p1, f1, "page 1 should use the first footer");
+    assert_ne!(p1, d1, "page 1 must not leak the default footer");
+    let (x, y, w, h) = ink_box(&p1, 794, 1123);
+    assert_eq!(y, 1062, "x={x} y={y} w={w} h={h}");
+    let (_, _, p2) = export_rgb(&both, "page:2");
+    let (_, _, d2) = export_rgb(&def, "page:2");
+    assert_eq!(p2, d2, "later odd page should use the default footer");
+}
+
+#[cfg(windows)]
+#[test]
+fn even_and_odd_uses_even_footer_on_page_two() {
+    let even = create_hf("ft-even-only", 52, "", &[], &[("even", "E")]);
+    let both = create_hf(
+        "ft-even-default",
+        52,
+        "",
+        &[],
+        &[("even", "E"), ("default", "D")],
+    );
+    let def = create_hf("ft-odd-default", 52, "", &[], &[("default", "D")]);
+    let (_, _, p1) = export_rgb(&both, "page:1");
+    let (_, _, d1) = export_rgb(&def, "page:1");
+    assert_eq!(p1, d1, "odd page should use the default footer");
+    let (_, _, p2) = export_rgb(&both, "page:2");
+    let (_, _, e2) = export_rgb(&even, "page:2");
+    let (_, _, d2) = export_rgb(&def, "page:2");
+    assert_eq!(p2, e2, "even page should use the even footer");
+    assert_ne!(p2, d2, "even page must not leak the default footer");
+    let (x, y, w, h) = ink_box(&p2, 794, 1123);
+    assert_eq!(y, 1062, "x={x} y={y} w={w} h={h}");
+}
+
+#[test]
+fn first_header_with_table_is_not_implemented() {
+    let src = tmp("hdr-first-tbl");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "headers": [{
+                "type": "first",
+                "paragraphs": [{ "text": "" }],
+                "tables": [{ "cells": [["", ""], ["", ""]] }]
+            }]
+        }
+    }));
+    let err = export(&src, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
 #[test]
 fn east_asia_ideograph_export_succeeds() {
     // create 默认 eastAsia=宋体；非 Windows 走系统字体或江城黑体回退，不应再因非 ASCII 报 NI。
