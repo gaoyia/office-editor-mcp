@@ -36,6 +36,7 @@ mod protect;
 mod request;
 mod revision;
 mod ruby;
+mod ruby_paint;
 mod sdt;
 mod sect;
 mod shape;

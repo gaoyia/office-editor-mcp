@@ -4,7 +4,7 @@
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
 //! 单节拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
-//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；VML（w:pict）水印仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制编号；脚注跟引用同页，超出一页则不拆条、整页 NI）。罗马数字/芝加哥编号、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、普通数学斜体）已画；矩阵、重音、极限、方程阵列、前置上下标、斜线/无杠分式、自定义括号与其它 OMML 结构仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
+//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；VML（w:pict）水印仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制编号；脚注跟引用同页，超出一页则不拆条、整页 NI）。罗马数字/芝加哥编号、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、普通数学斜体）已画；矩阵、重音、极限、方程阵列、前置上下标、斜线/无杠分式、自定义括号与其它 OMML 结构仍 NI。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter）已画；rightVertical、复杂多 run 与注音内嵌对象仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
 //! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框、表内文图混排仍不画。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
@@ -1496,6 +1496,13 @@ enum MixedSeg {
         left_twip: i64,
         layout: super::math_paint::MathLayout,
     },
+    Ruby {
+        left_twip: i64,
+        layout: super::ruby_paint::RubyLayout,
+        fonts: RunFonts,
+        color: [u8; 3],
+        bold: bool,
+    },
 }
 
 fn typo_width_twip(
@@ -1559,9 +1566,11 @@ fn wrap_mixed_lines(
             if segs.is_empty() {
                 return;
             }
+            let taken = std::mem::take(segs);
+            let h = recompute_mixed_height(&taken, *height);
             lines.push(MixedLine {
-                height_twip: (*height).max(1),
-                segs: std::mem::take(segs),
+                height_twip: h,
+                segs: taken,
             });
             *x = 0;
             *height = 0;
@@ -1623,6 +1632,36 @@ fn wrap_mixed_lines(
                 segs.push(MixedSeg::Math {
                     left_twip: left,
                     layout,
+                });
+                x = x.saturating_add(w);
+                height = height.max(h);
+            }
+            InlinePart::Ruby {
+                spec,
+                fonts,
+                color,
+                bold,
+            } => {
+                let fonts = fonts.clone();
+                let layout = super::ruby_paint::layout_ruby(spec, |text, sz| {
+                    let w = typo_width_twip(text, sz, &fonts, dpi, *bold)?;
+                    let h = line_advance_twip(sz)?;
+                    Ok((w, h))
+                })?;
+                let w = layout.width_twip;
+                let h = layout.height_twip;
+                if w > content_w || w <= 0 || h <= 0 {
+                    return Err(unsupported());
+                }
+                if x > 0 && x.saturating_add(w) > content_w {
+                    flush(&mut lines, &mut segs, &mut x, &mut height);
+                }
+                segs.push(MixedSeg::Ruby {
+                    left_twip: left_base.saturating_add(x),
+                    layout,
+                    fonts,
+                    color: *color,
+                    bold: *bold,
                 });
                 x = x.saturating_add(w);
                 height = height.max(h);
@@ -1703,8 +1742,13 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                 let adv = line_advance_twip(*sz)?;
                 // 与行盒底对齐，使文字靠近同行图的底（接近 Word 基线对齐）。
                 // 上标贴行顶，避免与正文同一基线。
+                // 同行有公式或注音时按 ascent 对齐，避免基础字被整行抬高后压到行底。
+                let stacking = line_has_stacking(line);
                 let top = if *super_script {
                     top_twip
+                } else if stacking {
+                    let a = (adv * 4) / 5;
+                    top_twip.saturating_add(mixed_line_ascent(line).saturating_sub(a).max(0))
                 } else {
                     top_twip.saturating_add(line.height_twip.saturating_sub(adv).max(0))
                 };
@@ -1753,6 +1797,31 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                     layout: layout.clone(),
                 });
             }
+            MixedSeg::Ruby {
+                left_twip,
+                layout,
+                fonts,
+                color,
+                bold,
+            } => {
+                let top = ruby_seg_top(line, layout, top_twip);
+                if top < 0 {
+                    return Err(unsupported());
+                }
+                for g in &layout.glyphs {
+                    page.texts.push(TextLine {
+                        text: g.text.clone(),
+                        sz: g.sz,
+                        left_twip: left_twip.saturating_add(g.left_twip),
+                        top_twip: top.saturating_add(g.top_twip),
+                        body_w_twip: g.body_w_twip.max(layout.width_twip).saturating_add(20),
+                        fonts: fonts.clone(),
+                        color: *color,
+                        bold: *bold,
+                        super_script: false,
+                    });
+                }
+            }
         }
     }
     Ok(())
@@ -1768,11 +1837,30 @@ fn math_seg_top(line: &MixedLine, layout: &super::math_paint::MathLayout, top_tw
     top_twip.saturating_add(line.height_twip.saturating_sub(layout.height_twip).max(0))
 }
 
+fn line_has_stacking(line: &MixedLine) -> bool {
+    line.segs
+        .iter()
+        .any(|s| matches!(s, MixedSeg::Math { .. } | MixedSeg::Ruby { .. }))
+}
+
+fn ruby_seg_top(line: &MixedLine, layout: &super::ruby_paint::RubyLayout, top_twip: i64) -> i64 {
+    if line.segs.iter().any(|s| matches!(s, MixedSeg::Text { .. })) {
+        let line_ascent = mixed_line_ascent(line);
+        return top_twip.saturating_add(line_ascent.saturating_sub(layout.ascent_twip).max(0));
+    }
+    top_twip.saturating_add(line.height_twip.saturating_sub(layout.height_twip).max(0))
+}
+
 fn mixed_line_ascent(line: &MixedLine) -> i64 {
+    mixed_segs_ascent(&line.segs)
+}
+
+fn mixed_segs_ascent(segs: &[MixedSeg]) -> i64 {
     let mut ascent = 0i64;
-    for seg in &line.segs {
+    for seg in segs {
         match seg {
             MixedSeg::Math { layout, .. } => ascent = ascent.max(layout.ascent_twip),
+            MixedSeg::Ruby { layout, .. } => ascent = ascent.max(layout.ascent_twip),
             MixedSeg::Text {
                 sz, super_script, ..
             } => {
@@ -1785,6 +1873,42 @@ fn mixed_line_ascent(line: &MixedLine) -> i64 {
         }
     }
     ascent
+}
+
+fn mixed_segs_below(segs: &[MixedSeg]) -> i64 {
+    let mut below = 0i64;
+    for seg in segs {
+        match seg {
+            MixedSeg::Math { layout, .. } => {
+                below = below.max(layout.height_twip.saturating_sub(layout.ascent_twip))
+            }
+            MixedSeg::Ruby { layout, .. } => {
+                below = below.max(layout.height_twip.saturating_sub(layout.ascent_twip))
+            }
+            MixedSeg::Text {
+                sz, super_script, ..
+            } => {
+                if let Ok(adv) = line_advance_twip(*sz) {
+                    let a = if *super_script { adv } else { (adv * 4) / 5 };
+                    below = below.max(adv.saturating_sub(a));
+                }
+            }
+            MixedSeg::Image { .. } => {}
+        }
+    }
+    below
+}
+
+fn recompute_mixed_height(segs: &[MixedSeg], fallback: i64) -> i64 {
+    if !segs
+        .iter()
+        .any(|s| matches!(s, MixedSeg::Math { .. } | MixedSeg::Ruby { .. }))
+    {
+        return fallback.max(1);
+    }
+    mixed_segs_ascent(segs)
+        .saturating_add(mixed_segs_below(segs))
+        .max(1)
 }
 
 fn wrap_text_lines(
@@ -2113,6 +2237,12 @@ enum InlinePart {
         jc: Option<AlignPara>,
         sz: u32,
     },
+    Ruby {
+        spec: super::ruby_paint::RubySpec,
+        fonts: RunFonts,
+        color: [u8; 3],
+        bold: bool,
+    },
 }
 
 #[derive(Clone)]
@@ -2232,6 +2362,7 @@ fn paragraph_kind(
     let mut runs: Vec<&Element> = Vec::new();
     let mut simples: Vec<&Element> = Vec::new();
     let mut has_math = false;
+    let mut has_ruby = false;
     for child in p.element_children() {
         match child.local_name() {
             "pPr" => {
@@ -2240,10 +2371,11 @@ fn paragraph_kind(
             "r" => runs.push(child),
             "fldSimple" => simples.push(child),
             "oMath" | "oMathPara" => has_math = true,
+            "ruby" => has_ruby = true,
             _ => return Err(unsupported()),
         }
     }
-    if runs.is_empty() && simples.is_empty() && !has_math {
+    if runs.is_empty() && simples.is_empty() && !has_math && !has_ruby {
         if p.children.iter().any(|node| match node {
             Node::Element(_) => false,
             Node::Text(text) => !text.trim().is_empty(),
@@ -2273,7 +2405,8 @@ fn paragraph_kind(
         InlinePart::Field { .. }
         | InlinePart::NoteRef { .. }
         | InlinePart::Image { .. }
-        | InlinePart::Math { .. } => true,
+        | InlinePart::Math { .. }
+        | InlinePart::Ruby { .. } => true,
     });
     if parts.is_empty() {
         return Ok(StoryItem {
@@ -2285,7 +2418,10 @@ fn paragraph_kind(
         && !parts.iter().any(|p| {
             matches!(
                 p,
-                InlinePart::Field { .. } | InlinePart::NoteRef { .. } | InlinePart::Math { .. }
+                InlinePart::Field { .. }
+                    | InlinePart::NoteRef { .. }
+                    | InlinePart::Math { .. }
+                    | InlinePart::Ruby { .. }
             )
         })
     {
@@ -2340,9 +2476,10 @@ fn paragraph_kind(
                 height_px,
                 rgba,
             }),
-            InlinePart::Field { .. } | InlinePart::NoteRef { .. } | InlinePart::Math { .. } => {
-                return Err(unsupported())
-            }
+            InlinePart::Field { .. }
+            | InlinePart::NoteRef { .. }
+            | InlinePart::Math { .. }
+            | InlinePart::Ruby { .. } => return Err(unsupported()),
         };
         return Ok(StoryItem { para, floats });
     }
@@ -3379,6 +3516,12 @@ fn push_para_parts_with_fields(
                 }
                 parts.push(parse_omath_para(child)?);
             }
+            "ruby" => {
+                if open.is_some() {
+                    return Err(unsupported());
+                }
+                parts.push(ruby_part(child, defaults, [0, 0, 0], false)?);
+            }
             "fldSimple" => {
                 if open.is_some() {
                     return Err(unsupported());
@@ -3605,6 +3748,27 @@ fn push_para_parts_with_fields(
                                 fonts_set,
                             });
                         }
+                        "ruby" => {
+                            if open.is_some() {
+                                return Err(unsupported());
+                            }
+                            if saw_text {
+                                push_resolved_text(
+                                    parts,
+                                    std::mem::take(&mut pending_text),
+                                    sz,
+                                    &fonts,
+                                    color,
+                                    color_set,
+                                    bold,
+                                    bold_set,
+                                    sz_set,
+                                    fonts_set,
+                                )?;
+                                saw_text = false;
+                            }
+                            parts.push(ruby_part(grandchild, &fonts, color, bold)?);
+                        }
                         "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" | "object"
                         | "pict" => return Err(unsupported()),
                         _ => return Err(unsupported()),
@@ -3735,6 +3899,20 @@ fn push_run_parts(
         }
     }
     Ok(())
+}
+
+fn ruby_part(
+    el: &Element,
+    fonts: &RunFonts,
+    color: [u8; 3],
+    bold: bool,
+) -> Result<InlinePart, Error> {
+    Ok(InlinePart::Ruby {
+        spec: super::ruby_paint::parse_ruby(el)?,
+        fonts: fonts.clone(),
+        color,
+        bold,
+    })
 }
 
 fn parse_omath_para(el: &Element) -> Result<InlinePart, Error> {

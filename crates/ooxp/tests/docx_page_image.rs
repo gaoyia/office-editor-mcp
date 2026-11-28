@@ -3600,3 +3600,169 @@ fn math_matrix_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+fn insert_ruby_on_para(
+    src: &std::path::Path,
+    tag: &str,
+    id: &str,
+    op: serde_json::Value,
+) -> PathBuf {
+    let out = src.with_file_name(format!("{tag}.docx"));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let mut obj = op;
+    obj["id"] = json!(id);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [obj]
+    }));
+    out
+}
+
+#[cfg(windows)]
+#[test]
+fn body_ruby_is_drawn_with_base() {
+    let src = tmp("ruby-body-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_ruby_on_para(
+        &src,
+        "ruby-body",
+        &id,
+        json!({
+            "op": "insertRuby",
+            "base": "汉",
+            "rt": "hàn"
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let box_ = ink_box_in(&rgb, 794, 1123, 90, 80, 250, 200).expect("A plus ruby");
+    assert_eq!(box_.0, 96, "body left box={box_:?}");
+    assert!(
+        (80..=110).contains(&box_.1),
+        "ruby line should stay near the body origin, box={box_:?}"
+    );
+    assert!(
+        box_.2 > 16 && box_.3 > 12,
+        "A plus han should be wider and taller than A alone, box={box_:?}"
+    );
+    assert!(
+        a_has_black(&rgb, 794, box_),
+        "body + ruby should stay black, box={box_:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_ruby_is_drawn() {
+    let src = tmp("ruby-tbl-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{"text": ""}],
+            "tables": [{ "cells": [["A", ""], ["", ""]] }]
+        }
+    }));
+    let id = first_table_cell_para_id(&src, false);
+    let doc = insert_ruby_on_para(
+        &src,
+        "ruby-tbl",
+        &id,
+        json!({
+            "op": "insertRuby",
+            "base": "汉",
+            "rt": "hàn"
+        }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let box_ = ink_box_in(&rgb, 794, 1123, 90, 90, 400, 280).expect("cell ruby");
+    assert!(
+        box_.2 > 12 && box_.3 > 10,
+        "table-cell ruby should paint base and phonetic, box={box_:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn ruby_larger_hps_raises_the_phonetic() {
+    let src = tmp("ruby-hps-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let small = insert_ruby_on_para(
+        &src,
+        "ruby-hps-small",
+        &id,
+        json!({
+            "op": "insertRuby",
+            "base": "汉",
+            "rt": "hàn",
+            "hps": 10,
+            "hpsRaise": 10,
+            "hpsBaseText": 24
+        }),
+    );
+    let large = insert_ruby_on_para(
+        &src,
+        "ruby-hps-large",
+        &id,
+        json!({
+            "op": "insertRuby",
+            "base": "汉",
+            "rt": "hàn",
+            "hps": 20,
+            "hpsRaise": 20,
+            "hpsBaseText": 24
+        }),
+    );
+    let (_w, _h, rgb_s) = decode_png(&export(&small, "page:1").unwrap());
+    let (_w, _h, rgb_l) = decode_png(&export(&large, "page:1").unwrap());
+    let s = ink_box_in(&rgb_s, 794, 1123, 90, 70, 280, 220).expect("small ruby");
+    let l = ink_box_in(&rgb_l, 794, 1123, 90, 70, 280, 220).expect("large ruby");
+    assert!(
+        l.3 > s.3,
+        "larger hps/hpsRaise should produce a taller ink box, small={s:?} large={l:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn ruby_right_vertical_is_not_implemented() {
+    let src = tmp("ruby-rv-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_ruby_on_para(
+        &src,
+        "ruby-rightVertical",
+        &id,
+        json!({
+            "op": "insertRuby",
+            "base": "汉",
+            "rt": "hàn",
+            "align": "rightVertical"
+        }),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
