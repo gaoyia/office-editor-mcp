@@ -171,6 +171,22 @@ fn paint_page_background(
                 fill_gradient(rgb, width, height, 0, 0, width as i32, height as i32, grad);
                 return Ok(());
             }
+            if let Some(fill) = pr.child_by_local("pattFill") {
+                if let Ok(patt) = parse_patt_fill(pkg, part, fill) {
+                    paint_patt_box(
+                        rgb,
+                        width,
+                        height,
+                        0,
+                        0,
+                        width as i32,
+                        height as i32,
+                        patt,
+                        dpi,
+                    );
+                    return Ok(());
+                }
+            }
         }
         // 这一层已经写了页底但画不成：铺白，不再继承。
         fill(rgb, WHITE);
@@ -762,7 +778,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 渐变、图片、图案、半透明、效果或三维，以及未列出的预设或自定义路径，整页失败。
+/// 渐变、图片、半透明、效果或三维，以及未列出的预设或自定义路径，整页失败。不透明的两种纯色预设图案会画，残差不自动标通过。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -821,7 +837,10 @@ fn paint_preset_geom(
     };
     let rings: Vec<_> = shape.rings.into_iter().map(&map_pts).collect();
     let strokes: Vec<_> = shape.strokes.into_iter().map(&map_pts).collect();
-    if let Some(color) = preset_fill_color(pkg, part, sp_pr)? {
+    if let Some(fill) = sp_pr.child_by_local("pattFill") {
+        let patt = parse_patt_fill(pkg, part, fill)?;
+        fill_rings_pattern(rgb, width, height, &rings, patt, dpi, xf, yf);
+    } else if let Some(color) = preset_fill_color(pkg, part, sp_pr)? {
         fill_rings(rgb, width, height, &rings, color);
     }
     if !strokes.is_empty() {
@@ -1359,6 +1378,150 @@ fn fill_rings(rgb: &mut [u8], width: u32, height: u32, rings: &[Vec<(f64, f64)>]
         return;
     }
     fill_poly_parts(rgb, width, height, &parts, color);
+}
+
+fn fill_rings_pattern(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    rings: &[Vec<(f64, f64)>],
+    patt: super::pattern_fill::PatternFill,
+    dpi: RenderDpi,
+    origin_x: f64,
+    origin_y: f64,
+) {
+    let parts: Vec<&[(f64, f64)]> = rings
+        .iter()
+        .map(|ring| ring.as_slice())
+        .filter(|ring| ring.len() >= 3)
+        .collect();
+    if parts.is_empty() {
+        return;
+    }
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for pts in &parts {
+        for p in *pts {
+            min_x = min_x.min(p.0);
+            min_y = min_y.min(p.1);
+            max_x = max_x.max(p.0);
+            max_y = max_y.max(p.1);
+        }
+    }
+    if !min_x.is_finite() {
+        return;
+    }
+    let min_x = min_x.floor() as i32 - 1;
+    let max_x = max_x.ceil() as i32 + 1;
+    let min_y = min_y.floor() as i32 - 1;
+    let max_y = max_y.ceil() as i32 + 1;
+    let dpi_f = dpi.get();
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            let cov = poly_cover_rings(px as f64 + 0.5, py as f64 + 0.5, &parts);
+            if cov > 0 {
+                let lx = ((px as f64 + 0.5) - origin_x).floor() as i32;
+                let ly = ((py as f64 + 0.5) - origin_y).floor() as i32;
+                blend(
+                    rgb,
+                    width,
+                    height,
+                    px,
+                    py,
+                    patt.color_at(lx, ly, dpi_f),
+                    cov,
+                );
+            }
+        }
+    }
+}
+
+fn parse_patt_fill(
+    pkg: &Package,
+    part: &str,
+    fill: &Element,
+) -> Result<super::pattern_fill::PatternFill, Error> {
+    let prst = fill.attr("prst").ok_or_else(unsupported)?;
+    let prst = super::pattern_fill::PatternPreset::parse(prst).ok_or_else(unsupported)?;
+    let fg = patt_slot_color(pkg, part, fill.child_by_local("fgClr"))?.unwrap_or([0, 0, 0]);
+    let bg = patt_slot_color(pkg, part, fill.child_by_local("bgClr"))?.unwrap_or([255, 255, 255]);
+    Ok(super::pattern_fill::PatternFill { prst, fg, bg })
+}
+
+fn patt_slot_color(
+    pkg: &Package,
+    part: &str,
+    slot: Option<&Element>,
+) -> Result<Option<[u8; 3]>, Error> {
+    let Some(slot) = slot else {
+        return Ok(None);
+    };
+    let Some(clr) = only_child(slot) else {
+        return Err(unsupported());
+    };
+    match clr.local_name() {
+        "srgbClr" => {
+            let (color, alpha) = rgba_of_color(clr).ok_or_else(unsupported)?;
+            if alpha != 255 {
+                return Err(unsupported());
+            }
+            Ok(Some(color))
+        }
+        "schemeClr" => scheme_rgb(pkg, part, clr).ok_or_else(unsupported).map(Some),
+        _ => Err(unsupported()),
+    }
+}
+
+fn paint_patt_box(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    patt: super::pattern_fill::PatternFill,
+    dpi: RenderDpi,
+) {
+    paint_patt_covered(rgb, width, height, x, y, w, h, patt, dpi, |_, _| 255);
+}
+
+fn paint_patt_covered(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    patt: super::pattern_fill::PatternFill,
+    dpi: RenderDpi,
+    cover: impl Fn(i32, i32) -> u8,
+) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let dpi_f = dpi.get();
+    let x1 = x.saturating_add(w);
+    let y1 = y.saturating_add(h);
+    for py in y..y1 {
+        for px in x..x1 {
+            let cov = cover(px, py);
+            if cov > 0 {
+                blend(
+                    rgb,
+                    width,
+                    height,
+                    px,
+                    py,
+                    patt.color_at(px - x, py - y, dpi_f),
+                    cov,
+                );
+            }
+        }
+    }
 }
 
 fn fill_poly_parts(
@@ -3164,6 +3327,33 @@ fn paint_rect(
         {
             return Err(unsupported());
         }
+        if let Some(fill) = sp_pr.child_by_local("pattFill") {
+            let patt = parse_patt_fill(pkg, part, fill)?;
+            let (x, y, cx, cy) = map_box(xfrm, chain);
+            let xf = emu_f(x, dpi);
+            let yf = emu_f(y, dpi);
+            let wf = emu_f(cx, dpi);
+            let hf = emu_f(cy, dpi);
+            let ang = rot_radians(xfrm.attr("rot"))?;
+            let cxp = xf + wf / 2.0;
+            let cyp = yf + hf / 2.0;
+            let ring = [
+                rotate_about(xf, yf, cxp, cyp, ang),
+                rotate_about(xf + wf, yf, cxp, cyp, ang),
+                rotate_about(xf + wf, yf + hf, cxp, cyp, ang),
+                rotate_about(xf, yf + hf, cxp, cyp, ang),
+            ];
+            fill_rings_pattern(rgb, width, height, &[ring.to_vec()], patt, dpi, xf, yf);
+            let (tx, ty, tw, th) = (
+                emu_px(x, dpi),
+                emu_px(y, dpi),
+                emu_px(cx, dpi),
+                emu_px(cy, dpi),
+            );
+            if tw > 0 && th > 0 {
+                paint_tx(sp, tx, ty, tw, th, rgb, width, height, dpi);
+            }
+        }
         return Ok(());
     }
     let (x, y, cx, cy) = map_box(xfrm, chain);
@@ -3210,6 +3400,21 @@ fn paint_rect(
         paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
         return Ok(());
     }
+    if let Some(fill) = sp_pr.child_by_local("pattFill") {
+        let patt = parse_patt_fill(pkg, part, fill)?;
+        paint_patt_box(rgb, width, height, x, y, w, h, patt, dpi);
+        // 简单 1 / 2 像素实线仍可叠加；更复杂的描边不把整页卡死，图案先画出来。
+        if !line_is_clear(sp_pr) {
+            if let Ok(Some(stroke)) = stroke_color(sp_pr) {
+                let sw = stroke_px(sp_pr, dpi);
+                if sw == 1 || sw == 2 {
+                    let _ = paint_stroked_rect(rgb, width, height, x, y, w, h, None, stroke, sw);
+                }
+            }
+        }
+        paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+        return Ok(());
+    }
     Ok(())
 }
 
@@ -3253,6 +3458,24 @@ fn paint_ellipse(
                 dpi,
                 |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
             )?;
+        }
+    }
+    if let Some(fill) = sp_pr.child_by_local("pattFill") {
+        let patt = parse_patt_fill(pkg, part, fill)?;
+        let (x, y, w, h) = (
+            oval.x.round() as i32,
+            oval.y.round() as i32,
+            oval.w.round() as i32,
+            oval.h.round() as i32,
+        );
+        if w > 0 && h > 0 {
+            let cx = oval.x + oval.w / 2.0;
+            let cy = oval.y + oval.h / 2.0;
+            let rx = oval.w / 2.0;
+            let ry = oval.h / 2.0;
+            paint_patt_covered(rgb, width, height, x, y, w, h, patt, dpi, |px, py| {
+                cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255)
+            });
         }
     }
     fill_ellipse(rgb, width, height, &oval);
@@ -3305,6 +3528,27 @@ fn paint_round(
                 }
             },
         )?;
+    }
+    if let Some(fill) = sp_pr.child_by_local("pattFill") {
+        let patt = parse_patt_fill(pkg, part, fill)?;
+        paint_patt_covered(
+            rgb,
+            width,
+            height,
+            round.x,
+            round.y,
+            round.w,
+            round.h,
+            patt,
+            dpi,
+            |px, py| {
+                if inside_round(px, py, round.x, round.y, round.w, round.h, round.radius) {
+                    255
+                } else {
+                    0
+                }
+            },
+        );
     }
     let inset = round
         .stroke
@@ -3773,7 +4017,7 @@ fn paint_frame(
         return paint_chart(pkg, slide_part, chart, rgb, width, height, x, y, w, h, dpi);
     }
     if let Some(tbl) = data.child_by_local("tbl") {
-        paint_table(pkg, tbl, rgb, width, height, x, y, dpi)?;
+        paint_table(pkg, slide_part, tbl, rgb, width, height, x, y, dpi)?;
         return Ok(());
     }
     Err(unsupported())
@@ -3808,6 +4052,7 @@ fn paint_chart(
 
 fn paint_table(
     pkg: &Package,
+    part: &str,
     tbl: &Element,
     rgb: &mut [u8],
     width: u32,
@@ -3851,13 +4096,18 @@ fn paint_table(
         let cw = xs[span.col + span.col_span] - px;
         let ch = ys[span.row + span.row_span] - py;
         let tc = grid.cells[span.row][span.col];
-        let fill = tc
-            .child_by_local("tcPr")
-            .and_then(|pr| pr.child_by_local("solidFill"))
-            .and_then(opaque_rgb)
-            .or_else(|| medium_style2_cell_fill(style, accent1, span.row));
-        if let Some(color) = fill {
-            fill_rect(rgb, width, height, px, py, cw, ch, color);
+        let pr = tc.child_by_local("tcPr");
+        if let Some(fill) = pr.and_then(|pr| pr.child_by_local("pattFill")) {
+            let patt = parse_patt_fill(pkg, part, fill)?;
+            paint_patt_box(rgb, width, height, px, py, cw, ch, patt, dpi);
+        } else {
+            let fill = pr
+                .and_then(|pr| pr.child_by_local("solidFill"))
+                .and_then(opaque_rgb)
+                .or_else(|| medium_style2_cell_fill(style, accent1, span.row));
+            if let Some(color) = fill {
+                fill_rect(rgb, width, height, px, py, cw, ch, color);
+            }
         }
     }
     if let Some(look) = style {

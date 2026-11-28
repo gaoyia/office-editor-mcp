@@ -24,6 +24,7 @@ mod notes;
 mod ole;
 mod omml;
 mod page_bg;
+mod pattern_fill;
 mod picture;
 mod protect;
 mod request;

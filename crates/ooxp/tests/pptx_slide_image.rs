@@ -1,4 +1,4 @@
-//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画），以及 Windows 上的 JPEG、GIF、BMP 和 TIFF、实心矩形、形状图片填充、渐变、多行文本、水平或垂直的直线，以及已覆盖的幻灯片图表子集。没有本页页底时铺白。
+//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画），以及 Windows 上的 JPEG、GIF、BMP 和 TIFF、不透明的两种纯色预设图案填充、实心矩形、形状图片填充、渐变、多行文本、水平或垂直的直线，以及已覆盖的幻灯片图表子集。没有本页页底时铺白。
 
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -5558,6 +5558,318 @@ fn webp_and_emf_pictures_still_fail_the_slide() {
     .unwrap_err()
     .code();
     assert_eq!(err, ErrorCode::NotImplemented);
+}
+
+fn patt_fill_xml(prst: &str, fg: &str, bg: &str) -> String {
+    format!(
+        r#"<a:pattFill prst="{prst}"><a:fgClr><a:srgbClr val="{fg}"/></a:fgClr><a:bgClr><a:srgbClr val="{bg}"/></a:bgClr></a:pattFill>"#
+    )
+}
+
+fn swap_solid_to_patt(xml: String, prst: &str, fg: &str, bg: &str) -> String {
+    swap_solid_val_to_patt(xml, "112233", prst, fg, bg)
+}
+
+fn swap_solid_val_to_patt(xml: String, val: &str, prst: &str, fg: &str, bg: &str) -> String {
+    let needle = format!(r#"val="{val}""#);
+    let mut start = 0usize;
+    while let Some(rel) = xml[start..].find("<a:solidFill>") {
+        let s = start + rel;
+        let Some(rel_e) = xml[s..].find("</a:solidFill>") else {
+            break;
+        };
+        let e = s + rel_e + "</a:solidFill>".len();
+        if xml[s..e].contains(&needle) {
+            let mut out = String::new();
+            out.push_str(&xml[..s]);
+            out.push_str(&patt_fill_xml(prst, fg, bg));
+            out.push_str(&xml[e..]);
+            return out;
+        }
+        start = e;
+    }
+    panic!("no solidFill val={val}");
+}
+
+fn pattern_rect_deck(tag: &str, prst: &str, fg: &str, bg: &str, cx_px: i64, cy_px: i64) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let mid = tmp(&format!("{tag}-mid"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "fill": "112233",
+                "line": { "color": null },
+                "x": 1828800,
+                "y": 914400,
+                "cx": cx_px * 9525,
+                "cy": cy_px * 9525
+            }
+        ]
+    }));
+    let deck = tmp(&format!("{tag}-deck"));
+    rewrite_slide(&mid, &deck, |xml| swap_solid_to_patt(xml, prst, fg, bg));
+    deck
+}
+
+#[test]
+fn lt_horz_pattern_fill_paints_foreground_rows_on_a_rect() {
+    let deck = pattern_rect_deck("patt-lthorz", "ltHorz", "FF0000", "FFFFFF", 32, 24);
+    let (w, rgb) = export_slide_png(&deck, "patt-lthorz-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 192, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192, 97), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 192, 99), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 192, 100), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 223, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 223, 119), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+    assert_eq!(pixel(&rgb, w, 224, 96), page);
+}
+
+#[test]
+fn sm_check_and_lt_vert_pattern_fills_are_drawn() {
+    let deck = pattern_rect_deck("patt-check", "smCheck", "0000FF", "FFFF00", 16, 16);
+    let (w, rgb) = export_slide_png(&deck, "patt-check-out");
+    assert_eq!(pixel(&rgb, w, 192, 96), [0x00, 0x00, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 193, 97), [0x00, 0x00, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 194, 96), [0xFF, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192, 98), [0xFF, 0xFF, 0x00]);
+    let vert = pattern_rect_deck("patt-ltvert", "ltVert", "00AA00", "FFFFFF", 16, 16);
+    let (w, rgb) = export_slide_png(&vert, "patt-ltvert-out");
+    assert_eq!(pixel(&rgb, w, 192, 96), [0x00, 0xAA, 0x00]);
+    assert_eq!(pixel(&rgb, w, 193, 96), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 196, 96), [0x00, 0xAA, 0x00]);
+}
+
+#[test]
+fn unknown_pattern_preset_still_fails_the_slide() {
+    let mid = pattern_rect_deck("patt-bad-mid", "ltHorz", "FF0000", "FFFFFF", 16, 16);
+    let deck = tmp("patt-bad");
+    rewrite_slide(&mid, &deck, |xml| {
+        xml.replace(r#"prst="ltHorz""#, r#"prst="notAPattern""#)
+    });
+    let out = tmp("patt-bad-out").with_extension("png");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err()
+    .code();
+    assert_eq!(err, ErrorCode::NotImplemented);
+}
+
+#[test]
+fn triangle_and_ellipse_pattern_fills_are_drawn() {
+    let src = tmp("patt-geom-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("patt-geom-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "triangle",
+                "text": "",
+                "fill": "112233",
+                "line": { "color": null },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 48 * 9525,
+                "cy": 48 * 9525
+            },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "ellipse",
+                "text": "",
+                "fill": "112233",
+                "line": { "color": null },
+                "x": 2743200,
+                "y": 914400,
+                "cx": 48 * 9525,
+                "cy": 48 * 9525
+            }
+        ]
+    }));
+    let deck = tmp("patt-geom-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        let mut out = xml;
+        out = swap_solid_to_patt(out, "ltHorz", "FF0000", "FFFFFF");
+        out = swap_solid_to_patt(out, "ltHorz", "FF0000", "FFFFFF");
+        out
+    });
+    let (w, rgb) = export_slide_png(&deck, "patt-geom-out");
+    let page = rgb_at(0xAABBCC);
+    let tri = pixel(&rgb, w, 192 + 24, 96 + 36);
+    let oval = pixel(&rgb, w, 288 + 24, 96 + 24);
+    assert_ne!(tri, page, "triangle {tri:?}");
+    assert!(
+        tri == [0xFF, 0x00, 0x00] || tri == [0xFF, 0xFF, 0xFF],
+        "triangle {tri:?}"
+    );
+    assert_ne!(oval, page, "ellipse {oval:?}");
+    assert!(
+        oval == [0xFF, 0x00, 0x00] || oval == [0xFF, 0xFF, 0xFF],
+        "ellipse {oval:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn pattern_page_background_and_table_cell_are_drawn() {
+    let src = tmp("patt-bg-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("patt-bg-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title }
+        ]
+    }));
+    let bg = tmp("patt-bg-deck");
+    rewrite_slide(&mid, &bg, |xml| {
+        swap_solid_val_to_patt(xml, "AABBCC", "ltHorz", "112233", "FFFFFF")
+    });
+    let (w, rgb) = export_slide_png(&bg, "patt-bg-out");
+    assert_eq!(pixel(&rgb, w, 0, 0), [0x11, 0x22, 0x33]);
+    assert_eq!(pixel(&rgb, w, 0, 1), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 10, 4), [0x11, 0x22, 0x33]);
+
+    let table_src = tmp("patt-cell-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": table_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 1,
+                    "cols": 1,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 32 * 9525,
+                    "cy": 24 * 9525,
+                    "cells": [[{ "text": "" }]]
+                }]
+            }]
+        }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": table_src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let table_id = tree["slides"][0]["tables"][0]["id"]
+        .as_str()
+        .unwrap_or("slide:1/table:3");
+    let cell_id = format!("{table_id}/r:1/c:1");
+    let painted = tmp("patt-cell-deck");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": table_src.to_string_lossy(),
+        "output": painted.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            {
+                "op": "setTableCellFill",
+                "id": cell_id,
+                "fill": { "type": "patt", "prst": "ltHorz", "fg": "FF0000", "bg": "FFFFFF" }
+            }
+        ]
+    }));
+    let (w, rgb) = export_slide_png(&painted, "patt-cell-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 192, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192, 97), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 192, 100), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
 }
 
 fn two_rect_group_deck(tag: &str) -> PathBuf {
