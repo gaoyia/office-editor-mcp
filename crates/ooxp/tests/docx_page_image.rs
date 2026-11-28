@@ -2579,3 +2579,205 @@ fn table_style_theme_color_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+#[cfg(windows)]
+fn first_table_cell_para_id(src: &std::path::Path, header_footer: bool) -> String {
+    let mut scope = json!({ "from": 1, "maxParas": 20, "tables": true });
+    if header_footer {
+        scope["headerFooter"] = json!(true);
+    }
+    let RunOutput::Inspect(tree) = run_ok(json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": src.to_string_lossy(),
+        "scope": scope
+    })) else {
+        panic!("inspect");
+    };
+    fn from_tables(node: &serde_json::Value) -> Option<String> {
+        node.pointer("/tables/0/rows/0/cells/0/paragraphs/0/id")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+    }
+    if let Some(id) = from_tables(&tree) {
+        return id;
+    }
+    for key in ["headers", "footers"] {
+        if let Some(arr) = tree.get(key).and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(id) = from_tables(item) {
+                    return id;
+                }
+            }
+        }
+    }
+    panic!("no table cell para id in {tree}");
+}
+
+#[cfg(windows)]
+fn insert_cell_picture(src: &std::path::Path, header_footer: bool) -> PathBuf {
+    let pid = first_table_cell_para_id(src, header_footer);
+    apply_ops(
+        src,
+        json!([{
+            "op": "insertPicture",
+            "id": pid,
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    )
+}
+
+#[cfg(windows)]
+fn first_table_cell_pic_id(src: &std::path::Path, header_footer: bool) -> String {
+    format!("{}/pic:1", first_table_cell_para_id(src, header_footer))
+}
+
+#[cfg(windows)]
+fn fixture_red_box(rgb: &[u8], w: u32, h: u32) -> Option<(u32, u32, u32, u32)> {
+    let mut minx = w;
+    let mut miny = h;
+    let mut maxx = 0u32;
+    let mut maxy = 0u32;
+    let mut found = false;
+    for y in 0..h {
+        for x in 0..w {
+            if pixel(rgb, w, x, y) == FIXTURE_RED {
+                found = true;
+                minx = minx.min(x);
+                miny = miny.min(y);
+                maxx = maxx.max(x);
+                maxy = maxy.max(y);
+            }
+        }
+    }
+    if found {
+        Some((minx, miny, maxx - minx + 1, maxy - miny + 1))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_inline_png_is_drawn_and_grows_the_row() {
+    // 空 2×2 表墨盒约 193×38；格子里放入 64×32 红图后，行高应被图撑开。
+    let empty = create_empty_table("tbl-cell-pic0", 2, 2);
+    let (_, _, empty_rgb) = decode_png(&export(&empty, "page:1").unwrap());
+    let (_ex, ey, ew, eh) = ink_box(&empty_rgb, 794, 1123);
+    let doc = insert_cell_picture(&empty, false);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    let (rx, ry, rw, rh) = fixture_red_box(&rgb, 794, 1123).expect("red picture ink");
+    assert!(
+        rx >= 96 && rx <= 120,
+        "image should sit in the first cell, red={:?}",
+        (rx, ry, rw, rh)
+    );
+    assert!(
+        y >= ey.saturating_sub(2) && ry <= ey + 8,
+        "y={y} ry={ry} empty_y={ey}"
+    );
+    assert_eq!((rw, rh), (64, 32), "red box {:?}", (rx, ry, rw, rh));
+    assert!(w >= 64, "expected table plus 64px image, w={w}");
+    assert!(h >= 32, "expected 32px image height plus row/grid, h={h}");
+    assert!(
+        h > eh,
+        "row should grow with the picture, h={h} empty_h={eh} empty_w={ew} x={x}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_mixed_text_and_inline_png_share_the_line() {
+    let src = create_table("tbl-mix0", vec![vec!["A", ""], vec!["", ""]]);
+    let doc = insert_cell_picture(&src, false);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        x <= 97,
+        "table should still start at the left margin, x={x}"
+    );
+    assert!(h >= 32, "image height should set the line, h={h}");
+    assert!(w >= 70, "expected letter plus 64px image (and grid), w={w}");
+    // 红图应在「A」右侧、同一行里。
+    let mut red = None;
+    'outer: for yy in y..y + h {
+        for xx in x..x + w {
+            if pixel(&rgb, 794, xx, yy) == FIXTURE_RED {
+                red = Some((xx, yy));
+                break 'outer;
+            }
+        }
+    }
+    let (rx, ry) = red.expect("red picture ink");
+    assert!(
+        rx >= x + 6,
+        "picture should be to the right of A, rx={rx} x={x}"
+    );
+    assert!(ry >= y && ry + 32 <= y + h + 2, "ry={ry} box=({y},{h})");
+}
+
+#[cfg(windows)]
+#[test]
+fn header_table_cell_inline_png_is_drawn_in_header_band() {
+    let src = tmp("hdr-tbl-pic0");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "headers": [{
+                "type": "default",
+                "paragraphs": [{ "text": "" }],
+                "tables": [{ "cells": [["", ""], ["", ""]] }]
+            }]
+        }
+    }));
+    let doc = insert_cell_picture(&src, true);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (rx, ry, rw, rh) =
+        fixture_red_box(&rgb, 794, 1123).expect("red picture ink in header table");
+    assert!(
+        ry < 96,
+        "header table image should start in the header band, red={:?}",
+        (rx, ry, rw, rh)
+    );
+    assert_eq!((rw, rh), (64, 32), "red box {:?}", (rx, ry, rw, rh));
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_float_picture_is_not_implemented() {
+    let src = create_empty_table("tbl-cell-float0", 2, 2);
+    let pic = insert_cell_picture(&src, false);
+    let doc = apply_ops(
+        &pic,
+        json!([{
+            "op": "setPictureWrap",
+            "id": first_table_cell_pic_id(&pic, false),
+            "kind": "anchor",
+            "wrap": "square",
+            "alignH": "left",
+            "alignV": "top"
+        }]),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn table_nested_table_is_not_implemented() {
+    let src = create_empty_table("tbl-nested0", 2, 2);
+    let doc = rewrite_document_xml(&src, "nested", |xml| {
+        let needle = "</w:tc>";
+        let pos = xml.find(needle).expect("first cell end");
+        let nested = "<w:tbl><w:tblPr></w:tblPr><w:tblGrid><w:gridCol w:w=\"720\"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>";
+        format!("{}{}{}", &xml[..pos], nested, &xml[pos..])
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
