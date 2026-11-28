@@ -828,6 +828,114 @@ fn scaled_inline_png_extent_still_truncates_not_rounds() {
 }
 
 #[cfg(windows)]
+fn create_text_then_picture(tag: &str, text: &str, png_name: &str, cx: i64, cy: i64) -> PathBuf {
+    let src = create_text(tag, text);
+    let pid = first_para_id(&src);
+    apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": pid,
+            "file": fixture_png(png_name).to_string_lossy(),
+            "cx": cx,
+            "cy": cy
+        }]),
+    )
+}
+
+#[cfg(windows)]
+fn append_text_run(src: &std::path::Path, tag: &str, text: &str) -> PathBuf {
+    use std::io::{Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-{tag}.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut zout = ZipWriter::new(std::fs::File::create(&out).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for i in 0..zin.len() {
+        let mut file = zin.by_index(i).unwrap();
+        let name = file.name().to_string();
+        let mut data = Vec::new();
+        file.read_to_end(&mut data).unwrap();
+        if name == "word/document.xml" {
+            let xml = String::from_utf8(data).unwrap();
+            let pos = xml.find("</w:p>").expect("p end");
+            let injected = format!(
+                "{}<w:r><w:t>{}</w:t></w:r>{}",
+                &xml[..pos],
+                text,
+                &xml[pos..]
+            );
+            zout.start_file(name, opts).unwrap();
+            zout.write_all(injected.as_bytes()).unwrap();
+        } else {
+            zout.start_file(name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+    }
+    zout.finish().unwrap();
+    out
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_letter_then_inline_png_shares_the_line() {
+    // 「A」后接 64×32 红图。图高决定行高，图顶应在正文原点 96；墨迹宽应覆盖字母和图。
+    let doc = create_text_then_picture("mix-a-pic", "A", "opaque-64x32-red.png", 609_600, 304_800);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(y, 96);
+    assert_eq!(h, 32);
+    assert!(x <= 97, "x={x}");
+    assert!(w >= 70 && w <= 90, "expected A plus 64px image, got {w}");
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_inline_png_then_letter_shares_the_line() {
+    let pic = create_inline_png(
+        "mix-pic-src",
+        "opaque-64x32-red.png",
+        609_600,
+        304_800,
+        None,
+    );
+    let doc = append_text_run(&pic, "a", "A");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, y, h), (96, 96, 32));
+    assert!(w >= 70 && w <= 90, "expected 64px image plus A, got {w}");
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_inline_png_wraps_following_text_to_the_next_line() {
+    // 64px 图占去行首后，wrap11 长句放不下剩余宽度，应折到图下方。
+    let wrap = "This line is intentionally long enough that it should not fit on one A4 content width at Calibri eleven point without wrapping in Word.";
+    let pic = create_inline_png(
+        "mix-wrap-src",
+        "opaque-64x32-red.png",
+        609_600,
+        304_800,
+        None,
+    );
+    let doc = append_text_run(&pic, "wrap", wrap);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(x, 96);
+    assert_eq!(y, 96);
+    assert!(w >= 200, "wrapped text should still be wide, w={w}");
+    // 图高 32 + 至少一行文字（约 18px 行盒，墨迹再矮一点）
+    assert!(h >= 40, "text should wrap below the picture, h={h}");
+}
+
+#[cfg(windows)]
 fn empty_cells(rows: usize, cols: usize) -> Vec<Vec<&'static str>> {
     vec![vec![""; cols]; rows]
 }

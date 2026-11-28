@@ -5,7 +5,7 @@
 //! 单节拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
 //! default 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移）已画；奇偶/首页/页眉页脚内图/表/域仍 NI。
-//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。合并/表样式、浮动绕排与文图混排仍不画。
+//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。合并/表样式、浮动绕排仍不画。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
 use std::io::Cursor;
@@ -156,8 +156,12 @@ fn layout_of(
     let body = root.child_by_local("body").ok_or_else(unsupported)?;
     let defaults = parse_plain_defaults(pkg, doc_part)?;
     let (story, sect) = body_story(pkg, doc_part, body, dpi, &defaults)?;
-    let has_text = story.iter().any(|p| matches!(p, StoryPara::Text(_)));
-    let has_image = story.iter().any(|p| matches!(p, StoryPara::Image(_)));
+    let has_text = story
+        .iter()
+        .any(|p| matches!(p, StoryPara::Text(_) | StoryPara::Mixed(_)));
+    let has_image = story
+        .iter()
+        .any(|p| matches!(p, StoryPara::Image(_) | StoryPara::Mixed(_)));
     let has_table = story.iter().any(|p| matches!(p, StoryPara::Table(_)));
     if !sect_is_plain(sect, has_text || has_image || has_table) {
         return Err(unsupported());
@@ -366,7 +370,9 @@ fn hf_plain_story(
             "p" => {
                 let para = paragraph_kind(pkg, part, child, dpi, defaults)?;
                 match para {
-                    StoryPara::Image(_) | StoryPara::Table(_) => return Err(unsupported()),
+                    StoryPara::Image(_) | StoryPara::Mixed(_) | StoryPara::Table(_) => {
+                        return Err(unsupported())
+                    }
                     other => story.push(other),
                 }
             }
@@ -425,6 +431,7 @@ fn para_page_break_before(para: &StoryPara) -> bool {
         StoryPara::Empty(flow) => flow.page_break_before,
         StoryPara::Text(line) => line.page_break_before,
         StoryPara::Image(img) => img.page_break_before,
+        StoryPara::Mixed(m) => m.page_break_before,
         StoryPara::Table(_) => false,
     }
 }
@@ -434,6 +441,7 @@ fn para_keep_next(para: &StoryPara) -> bool {
         StoryPara::Empty(flow) => flow.keep_next,
         StoryPara::Text(line) => line.keep_next,
         StoryPara::Image(img) => img.keep_next,
+        StoryPara::Mixed(m) => m.keep_next,
         StoryPara::Table(_) => false,
     }
 }
@@ -455,6 +463,15 @@ fn para_first_need(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i64,
                 .saturating_add(line_advance_spaced(line.sz, line.line)?))
         }
         StoryPara::Image(img) => Ok(img.before_twip.max(0).saturating_add(emu_twip(img.cy_emu)?)),
+        StoryPara::Mixed(m) => {
+            let content_w = body_w.saturating_sub(m.indent_twip.max(0));
+            if content_w <= 0 {
+                return Err(unsupported());
+            }
+            let lines = wrap_mixed_lines(m, 0, content_w, dpi)?;
+            let first = lines.first().map(|l| l.height_twip).unwrap_or(0);
+            Ok(m.before_twip.max(0).saturating_add(first))
+        }
         StoryPara::Table(table) => {
             let row_heights = table_row_heights(table, dpi)?;
             let table_h: i64 = row_heights.iter().copied().sum();
@@ -494,6 +511,18 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
             .max(0)
             .saturating_add(emu_twip(img.cy_emu)?)
             .saturating_add(img.after_twip.max(0))),
+        StoryPara::Mixed(m) => {
+            let content_w = body_w.saturating_sub(m.indent_twip.max(0));
+            if content_w <= 0 {
+                return Err(unsupported());
+            }
+            let lines = wrap_mixed_lines(m, 0, content_w, dpi)?;
+            let mut h = m.before_twip.max(0);
+            for line in &lines {
+                h = h.saturating_add(line.height_twip);
+            }
+            Ok(h.saturating_add(m.after_twip.max(0)))
+        }
         StoryPara::Table(table) => {
             let row_heights = table_row_heights(table, dpi)?;
             let table_h: i64 = row_heights.iter().copied().sum();
@@ -663,6 +692,94 @@ fn layout_story(
                 y = y.saturating_add(table_h);
                 at_page_top = false;
             }
+            StoryPara::Mixed(mixed) => {
+                let content_w = body_w.saturating_sub(mixed.indent_twip.max(0));
+                if content_w <= 0 {
+                    return Err(unsupported());
+                }
+                let left_base = margin_left.saturating_add(mixed.indent_twip.max(0));
+                if left_base < 0 {
+                    return Err(unsupported());
+                }
+                let lines = wrap_mixed_lines(mixed, left_base, content_w, dpi)?;
+                if lines.is_empty() {
+                    return Err(unsupported());
+                }
+                let first_lead = mixed.before_twip.max(0);
+                let total =
+                    first_lead.saturating_add(lines.iter().map(|l| l.height_twip).sum::<i64>());
+                // keepLines：整段能放到下一整页就先换页。
+                let fits_here = {
+                    let mut yy = y.saturating_add(first_lead);
+                    let mut ok = true;
+                    for line in &lines {
+                        if yy.saturating_add(line.height_twip) > page_bottom {
+                            ok = false;
+                            break;
+                        }
+                        yy = yy.saturating_add(line.height_twip);
+                    }
+                    ok
+                };
+                if mixed.keep_lines && !fits_here && !at_page_top {
+                    if margin_top.saturating_add(total) <= page_bottom {
+                        start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                    }
+                } else if mixed.widow_control && lines.len() >= 2 && !fits_here {
+                    // 按行高估算当前页还能放下几行。
+                    let mut yy = y.saturating_add(first_lead);
+                    let mut fit = 0usize;
+                    for line in &lines {
+                        if yy.saturating_add(line.height_twip) > page_bottom {
+                            break;
+                        }
+                        yy = yy.saturating_add(line.height_twip);
+                        fit += 1;
+                    }
+                    let n = lines.len();
+                    if fit == 1 && !at_page_top && margin_top.saturating_add(total) <= page_bottom {
+                        start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                    } else if fit == n - 1 {
+                        let take_here = n - 2;
+                        for (i, line) in lines.into_iter().enumerate() {
+                            if i == take_here {
+                                start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                            }
+                            let lead = if i == 0 { first_lead } else { 0 };
+                            ensure_space(
+                                &mut pages,
+                                &mut y,
+                                &mut at_page_top,
+                                margin_top,
+                                page_bottom,
+                                lead.saturating_add(line.height_twip),
+                            )?;
+                            y = y.saturating_add(lead);
+                            place_mixed_line(pages.last_mut().ok_or_else(unsupported)?, &line, y)?;
+                            y = y.saturating_add(line.height_twip);
+                            at_page_top = false;
+                        }
+                        y = y.saturating_add(mixed.after_twip.max(0));
+                        continue;
+                    }
+                }
+                for (i, line) in lines.into_iter().enumerate() {
+                    let lead = if i == 0 { first_lead } else { 0 };
+                    ensure_space(
+                        &mut pages,
+                        &mut y,
+                        &mut at_page_top,
+                        margin_top,
+                        page_bottom,
+                        lead.saturating_add(line.height_twip),
+                    )?;
+                    y = y.saturating_add(lead);
+                    place_mixed_line(pages.last_mut().ok_or_else(unsupported)?, &line, y)?;
+                    y = y.saturating_add(line.height_twip);
+                    at_page_top = false;
+                }
+                y = y.saturating_add(mixed.after_twip.max(0));
+            }
             StoryPara::Text(line) => {
                 let content_w = body_w.saturating_sub(line.indent_twip.max(0));
                 if content_w <= 0 {
@@ -826,6 +943,209 @@ fn line_offset_twip(line_index: u64, sz: u32) -> Result<i64, Error> {
     i64::try_from(n).map_err(|_| unsupported())
 }
 
+struct MixedLine {
+    height_twip: i64,
+    segs: Vec<MixedSeg>,
+}
+
+enum MixedSeg {
+    Text {
+        text: String,
+        sz: u32,
+        fonts: RunFonts,
+        left_twip: i64,
+        body_w_twip: i64,
+    },
+    Image {
+        left_twip: i64,
+        height_twip: i64,
+        width_px: u32,
+        height_px: u32,
+        rgb: Vec<u8>,
+    },
+}
+
+fn typo_width_twip(text: &str, sz: u32, fonts: &RunFonts, dpi: RenderDpi) -> Result<i64, Error> {
+    let ascii = open_run_face(sz, dpi, &fonts.ascii)?;
+    let east = if fonts.east_asia == fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(sz, dpi, &fonts.east_asia)?)
+    };
+    let px = typo_width_mixed(text, &ascii, east.as_ref());
+    Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
+}
+
+fn fit_text_chunk(
+    text: &str,
+    sz: u32,
+    fonts: &RunFonts,
+    avail_twip: i64,
+    dpi: RenderDpi,
+) -> Result<Option<(String, String)>, Error> {
+    if text.is_empty() {
+        return Ok(Some((String::new(), String::new())));
+    }
+    if avail_twip <= 0 {
+        return Ok(None);
+    }
+    let rows = match wrap_text_lines(text, sz, avail_twip, dpi, fonts) {
+        Err(_) => return Ok(None),
+        Ok(rows) => rows,
+    };
+    let first = match rows.into_iter().next() {
+        Some(s) if !s.is_empty() => s,
+        _ => return Ok(None),
+    };
+    if !text.starts_with(&first) {
+        return Err(unsupported());
+    }
+    Ok(Some((first.clone(), text[first.len()..].to_string())))
+}
+
+fn wrap_mixed_lines(
+    mixed: &PendingMixed,
+    left_base: i64,
+    content_w: i64,
+    dpi: RenderDpi,
+) -> Result<Vec<MixedLine>, Error> {
+    let mut lines: Vec<MixedLine> = Vec::new();
+    let mut segs: Vec<MixedSeg> = Vec::new();
+    let mut x = 0i64;
+    let mut height = 0i64;
+
+    let flush =
+        |lines: &mut Vec<MixedLine>, segs: &mut Vec<MixedSeg>, x: &mut i64, height: &mut i64| {
+            if segs.is_empty() {
+                return;
+            }
+            lines.push(MixedLine {
+                height_twip: (*height).max(1),
+                segs: std::mem::take(segs),
+            });
+            *x = 0;
+            *height = 0;
+        };
+
+    for part in &mixed.parts {
+        match part {
+            InlinePart::Image {
+                cx_emu,
+                cy_emu,
+                width_px,
+                height_px,
+                rgb,
+            } => {
+                let w = emu_twip(*cx_emu)?;
+                let h = emu_twip(*cy_emu)?;
+                if w > content_w || w <= 0 || h <= 0 {
+                    return Err(unsupported());
+                }
+                if x > 0 && x.saturating_add(w) > content_w {
+                    flush(&mut lines, &mut segs, &mut x, &mut height);
+                }
+                segs.push(MixedSeg::Image {
+                    left_twip: left_base.saturating_add(x),
+                    height_twip: h,
+                    width_px: *width_px,
+                    height_px: *height_px,
+                    rgb: rgb.clone(),
+                });
+                x = x.saturating_add(w);
+                height = height.max(h);
+            }
+            InlinePart::Text { text, sz, fonts } => {
+                let adv = line_advance_spaced(*sz, mixed.line)?;
+                let mut rest = text.clone();
+                while !rest.is_empty() {
+                    let avail = content_w.saturating_sub(x);
+                    match fit_text_chunk(&rest, *sz, fonts, avail, dpi)? {
+                        None if x > 0 => {
+                            flush(&mut lines, &mut segs, &mut x, &mut height);
+                        }
+                        None => return Err(unsupported()),
+                        Some((chunk, next)) => {
+                            if chunk.is_empty() {
+                                if x > 0 {
+                                    flush(&mut lines, &mut segs, &mut x, &mut height);
+                                    continue;
+                                }
+                                return Err(unsupported());
+                            }
+                            let tw = typo_width_twip(&chunk, *sz, fonts, dpi)?;
+                            segs.push(MixedSeg::Text {
+                                text: chunk,
+                                sz: *sz,
+                                fonts: fonts.clone(),
+                                left_twip: left_base.saturating_add(x),
+                                body_w_twip: avail.max(0),
+                            });
+                            x = x.saturating_add(tw.max(0));
+                            height = height.max(adv);
+                            rest = next;
+                            if !rest.is_empty() {
+                                flush(&mut lines, &mut segs, &mut x, &mut height);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    flush(&mut lines, &mut segs, &mut x, &mut height);
+    if lines.is_empty() {
+        return Err(unsupported());
+    }
+    Ok(lines)
+}
+
+fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<(), Error> {
+    for seg in &line.segs {
+        match seg {
+            MixedSeg::Text {
+                text,
+                sz,
+                fonts,
+                left_twip,
+                body_w_twip,
+            } => {
+                let adv = line_advance_twip(*sz)?;
+                // 与行盒底对齐，使文字靠近同行图的底（接近 Word 基线对齐）。
+                let top = top_twip.saturating_add(line.height_twip.saturating_sub(adv).max(0));
+                page.texts.push(TextLine {
+                    text: text.clone(),
+                    sz: *sz,
+                    left_twip: *left_twip,
+                    top_twip: top,
+                    body_w_twip: *body_w_twip,
+                    fonts: fonts.clone(),
+                });
+            }
+            MixedSeg::Image {
+                left_twip,
+                height_twip,
+                width_px,
+                height_px,
+                rgb,
+            } => {
+                let top =
+                    top_twip.saturating_add(line.height_twip.saturating_sub(*height_twip).max(0));
+                if top < 0 {
+                    return Err(unsupported());
+                }
+                page.images.push(ImageBlit {
+                    left_twip: *left_twip,
+                    top_twip: top,
+                    width_px: *width_px,
+                    height_px: *height_px,
+                    rgb: rgb.clone(),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 fn wrap_text_lines(
     text: &str,
     sz: u32,
@@ -985,7 +1305,35 @@ enum StoryPara {
     Empty(ParaFlow),
     Text(PendingText),
     Image(PendingImage),
+    Mixed(PendingMixed),
     Table(PendingTable),
+}
+
+enum InlinePart {
+    Text {
+        text: String,
+        sz: u32,
+        fonts: RunFonts,
+    },
+    Image {
+        cx_emu: i64,
+        cy_emu: i64,
+        width_px: u32,
+        height_px: u32,
+        rgb: Vec<u8>,
+    },
+}
+
+struct PendingMixed {
+    parts: Vec<InlinePart>,
+    indent_twip: i64,
+    before_twip: i64,
+    after_twip: i64,
+    line: LineSpacing,
+    page_break_before: bool,
+    keep_next: bool,
+    keep_lines: bool,
+    widow_control: bool,
 }
 
 struct PendingTable {
@@ -1082,17 +1430,17 @@ fn paragraph_kind(
 ) -> Result<StoryPara, Error> {
     let mut indent = 0i64;
     let mut flow = ParaFlow::default();
-    let mut run: Option<&Element> = None;
+    let mut runs: Vec<&Element> = Vec::new();
     for child in p.element_children() {
         match child.local_name() {
             "pPr" => {
                 parse_plain_ppr(child, &mut indent, &mut flow)?;
             }
-            "r" if run.is_none() => run = Some(child),
+            "r" => runs.push(child),
             _ => return Err(unsupported()),
         }
     }
-    let Some(run) = run else {
+    if runs.is_empty() {
         if p.children.iter().any(|node| match node {
             Node::Element(_) => false,
             Node::Text(text) => !text.trim().is_empty(),
@@ -1101,64 +1449,126 @@ fn paragraph_kind(
             return Err(unsupported());
         }
         return Ok(StoryPara::Empty(flow));
-    };
-    // ? run?????? inline ???? NI?
-    let mut drawing: Option<&Element> = None;
-    let mut has_text = false;
-    for child in run.element_children() {
-        match child.local_name() {
-            "drawing" => {
-                if drawing.is_some() {
-                    return Err(unsupported());
-                }
-                drawing = Some(child);
-            }
-            "t" => {
-                if !element_text(child).is_empty() {
-                    has_text = true;
-                }
-            }
-            "rPr" => {}
-            "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" | "object" | "pict"
-            | "fldChar" | "instrText" => return Err(unsupported()),
-            _ => return Err(unsupported()),
-        }
     }
-    if drawing.is_some() && has_text {
-        return Err(unsupported());
+    let mut parts: Vec<InlinePart> = Vec::new();
+    for run in runs {
+        push_run_parts(pkg, doc_part, run, dpi, defaults, &mut parts)?;
     }
-    if let Some(drawing) = drawing {
-        let img = plain_inline_image(pkg, doc_part, drawing, dpi)?;
-        return Ok(StoryPara::Image(PendingImage {
-            indent_twip: indent,
-            before_twip: flow.before,
-            after_twip: flow.after,
-            page_break_before: flow.page_break_before,
-            keep_next: flow.keep_next,
-            cx_emu: img.0,
-            cy_emu: img.1,
-            width_px: img.2,
-            height_px: img.3,
-            rgb: img.4,
-        }));
-    }
-    let (text, sz, fonts) = plain_run(run, defaults)?;
-    if text.is_empty() {
+    parts.retain(|part| match part {
+        InlinePart::Text { text, .. } => !text.is_empty(),
+        InlinePart::Image { .. } => true,
+    });
+    if parts.is_empty() {
         return Ok(StoryPara::Empty(flow));
     }
-    Ok(StoryPara::Text(PendingText {
-        text,
-        sz,
+    if parts.len() == 1 {
+        return Ok(match parts.pop().ok_or_else(unsupported)? {
+            InlinePart::Text { text, sz, fonts } => StoryPara::Text(PendingText {
+                text,
+                sz,
+                indent_twip: indent,
+                before_twip: flow.before,
+                after_twip: flow.after,
+                fonts,
+                line: flow.line,
+                page_break_before: flow.page_break_before,
+                keep_next: flow.keep_next,
+                keep_lines: flow.keep_lines,
+                widow_control: flow.widow_control,
+            }),
+            InlinePart::Image {
+                cx_emu,
+                cy_emu,
+                width_px,
+                height_px,
+                rgb,
+            } => StoryPara::Image(PendingImage {
+                indent_twip: indent,
+                before_twip: flow.before,
+                after_twip: flow.after,
+                page_break_before: flow.page_break_before,
+                keep_next: flow.keep_next,
+                cx_emu,
+                cy_emu,
+                width_px,
+                height_px,
+                rgb,
+            }),
+        });
+    }
+    Ok(StoryPara::Mixed(PendingMixed {
+        parts,
         indent_twip: indent,
         before_twip: flow.before,
         after_twip: flow.after,
-        fonts,
         line: flow.line,
         page_break_before: flow.page_break_before,
         keep_next: flow.keep_next,
         keep_lines: flow.keep_lines,
         widow_control: flow.widow_control,
     }))
+}
+
+fn push_run_parts(
+    pkg: &Package,
+    doc_part: &str,
+    run: &Element,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    parts: &mut Vec<InlinePart>,
+) -> Result<(), Error> {
+    let mut sz = DEFAULT_SZ;
+    let mut fonts = defaults.clone();
+    let mut pending_text = String::new();
+    let mut saw_text = false;
+    for child in run.element_children() {
+        match child.local_name() {
+            "rPr" => parse_plain_rpr(child, &mut sz, &mut fonts)?,
+            "t" => {
+                saw_text = true;
+                pending_text.push_str(&element_text(child));
+            }
+            "drawing" => {
+                if saw_text {
+                    if pending_text.chars().any(|ch| ch.is_control() || ch == '\t') {
+                        return Err(unsupported());
+                    }
+                    if !pending_text.is_empty() {
+                        parts.push(InlinePart::Text {
+                            text: std::mem::take(&mut pending_text),
+                            sz,
+                            fonts: fonts.clone(),
+                        });
+                    }
+                    saw_text = false;
+                }
+                let img = plain_inline_image(pkg, doc_part, child, dpi)?;
+                parts.push(InlinePart::Image {
+                    cx_emu: img.0,
+                    cy_emu: img.1,
+                    width_px: img.2,
+                    height_px: img.3,
+                    rgb: img.4,
+                });
+            }
+            "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" | "object" | "pict"
+            | "fldChar" | "instrText" => return Err(unsupported()),
+            _ => return Err(unsupported()),
+        }
+    }
+    if saw_text {
+        if pending_text.chars().any(|ch| ch.is_control() || ch == '\t') {
+            return Err(unsupported());
+        }
+        if !pending_text.is_empty() {
+            parts.push(InlinePart::Text {
+                text: pending_text,
+                sz,
+                fonts,
+            });
+        }
+    }
+    Ok(())
 }
 
 fn parse_on_off(el: &Element, default_when_absent_val: bool) -> Result<bool, Error> {
@@ -1278,30 +1688,6 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
     }
     Ok(())
 }
-fn plain_run(run: &Element, defaults: &RunFonts) -> Result<(String, u32, RunFonts), Error> {
-    let mut sz = DEFAULT_SZ;
-    let mut fonts = defaults.clone();
-    let mut text = String::new();
-    let mut saw_text = false;
-    for child in run.element_children() {
-        match child.local_name() {
-            "rPr" => parse_plain_rpr(child, &mut sz, &mut fonts)?,
-            "t" => {
-                if saw_text {
-                    return Err(unsupported());
-                }
-                saw_text = true;
-                text.push_str(&element_text(child));
-            }
-            _ => return Err(unsupported()),
-        }
-    }
-    if !saw_text || text.chars().any(|ch| ch.is_control() || ch == '\t') {
-        return Err(unsupported());
-    }
-    Ok((text, sz, fonts))
-}
-
 fn parse_plain_rpr(rpr: &Element, sz: &mut u32, fonts: &mut RunFonts) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
     for child in rpr.element_children() {
@@ -2345,7 +2731,9 @@ fn parse_plain_cell(
                 }
             }
             "p" => match paragraph_kind(pkg, doc_part, child, dpi, defaults)? {
-                StoryPara::Image(_) | StoryPara::Table(_) => return Err(unsupported()),
+                StoryPara::Image(_) | StoryPara::Mixed(_) | StoryPara::Table(_) => {
+                    return Err(unsupported())
+                }
                 StoryPara::Empty(flow) => paras.push(CellPara::Empty(flow)),
                 StoryPara::Text(text) => paras.push(CellPara::Text(text)),
             },
