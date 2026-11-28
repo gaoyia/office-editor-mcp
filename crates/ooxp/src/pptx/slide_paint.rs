@@ -2,6 +2,7 @@
 //! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满的不透明嵌入 PNG，或两停点、直角、不透明的线性 `a:gradFill`。
 //! 没有或画不了时铺白，不再往下继承。画不了的对象让整页失败，不交出缺一块的图。
 //! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
+//! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；视频或音频的海报 PNG 同样画，不解码媒体流。
 
 use std::io::Cursor;
 
@@ -496,9 +497,6 @@ fn visit(
         match child.local_name() {
             "nvGrpSpPr" | "grpSpPr" | "extLst" => {}
             "pic" => {
-                if transformed(child) || is_media(child) {
-                    return Err(unsupported());
-                }
                 blit_pic(pkg, slide_part, child, chain, rgb, width, height, dpi)?;
             }
             "cxnSp" => paint_cxn(pkg, slide_part, child, chain, rgb, width, height, dpi)?,
@@ -861,7 +859,8 @@ fn paint_elbow(
         elbow_adj(sp_pr, "adj1"),
         elbow_adj(sp_pr, "adj2"),
         elbow_adj(sp_pr, "adj3"),
-     dpi);
+        dpi,
+    );
     if pts.is_empty() {
         return Err(unsupported());
     }
@@ -1015,7 +1014,8 @@ fn paint_curve(
         elbow_adj(sp_pr, "adj1"),
         elbow_adj(sp_pr, "adj2"),
         elbow_adj(sp_pr, "adj3"),
-     dpi);
+        dpi,
+    );
     if pts.is_empty() {
         return Err(unsupported());
     }
@@ -1171,8 +1171,8 @@ fn paint_rect(
             return Err(unsupported());
         }
         paint_tx(
-            sp, stroked.x, stroked.y, stroked.w, stroked.h, rgb, width, height,
-         dpi);
+            sp, stroked.x, stroked.y, stroked.w, stroked.h, rgb, width, height, dpi,
+        );
         return Ok(());
     }
     if let Some((color, x, y, w, h)) = plain_rect(sp, chain, dpi) {
@@ -1209,7 +1209,12 @@ fn paint_rect(
         return Ok(());
     }
     let (x, y, cx, cy) = map_box(xfrm, chain);
-    let (x, y, w, h) = (emu_px(x, dpi), emu_px(y, dpi), emu_px(cx, dpi), emu_px(cy, dpi));
+    let (x, y, w, h) = (
+        emu_px(x, dpi),
+        emu_px(y, dpi),
+        emu_px(cx, dpi),
+        emu_px(cy, dpi),
+    );
     if w <= 0 || h <= 0 {
         return Ok(());
     }
@@ -1300,7 +1305,8 @@ fn paint_ellipse(
         rgb,
         width,
         height,
-     dpi);
+        dpi,
+    );
     Ok(())
 }
 
@@ -1416,7 +1422,9 @@ fn paint_round(
             color,
         );
     }
-    paint_tx(sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi);
+    paint_tx(
+        sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
+    );
     Ok(())
 }
 
@@ -1491,7 +1499,12 @@ fn round_box(
         return Ok(None);
     };
     let (ex, ey, ecx, ecy) = map_box(xfrm, chain);
-    let (x, y, w, h) = (emu_px(ex, dpi), emu_px(ey, dpi), emu_px(ecx, dpi), emu_px(ecy, dpi));
+    let (x, y, w, h) = (
+        emu_px(ex, dpi),
+        emu_px(ey, dpi),
+        emu_px(ecx, dpi),
+        emu_px(ecy, dpi),
+    );
     if w <= 0 || h <= 0 {
         return Ok(None);
     }
@@ -1780,7 +1793,12 @@ fn paint_frame(
         return Err(unsupported());
     };
     let (x, y, cx, cy) = map_box(xfrm, chain);
-    let (x, y, w, h) = (emu_px(x, dpi), emu_px(y, dpi), emu_px(cx, dpi), emu_px(cy, dpi));
+    let (x, y, w, h) = (
+        emu_px(x, dpi),
+        emu_px(y, dpi),
+        emu_px(cx, dpi),
+        emu_px(cy, dpi),
+    );
     if w <= 0 || h <= 0 {
         return Err(unsupported());
     }
@@ -1952,7 +1970,8 @@ fn paint_table(
                 rgb,
                 width,
                 height,
-             dpi);
+                dpi,
+            );
             i += span;
         }
     }
@@ -2235,16 +2254,7 @@ fn paint_medium_style2_header_bottom_bar(
     let x1 = xs[xs.len() - 1];
     let edge = ys[1];
     let bar = dpi.scale_px(MEDIUM_STYLE2_HEADER_BAR_PX);
-    fill_rect(
-        rgb,
-        width,
-        height,
-        x0,
-        edge - bar,
-        x1 - x0,
-        bar * 2,
-        WHITE,
-    );
+    fill_rect(rgb, width, height, x0, edge - bar, x1 - x0, bar * 2, WHITE);
 }
 
 fn header_is_bold_light(tbl: &Element) -> bool {
@@ -2328,7 +2338,17 @@ fn run_rpr(para: &Element) -> Option<&Element> {
         .child_by_local("rPr")
 }
 
-fn paint_tx(sp: &Element, x: i32, y: i32, w: i32, h: i32, rgb: &mut [u8], width: u32, height: u32, dpi: RenderDpi) {
+fn paint_tx(
+    sp: &Element,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+) {
     let Some(tx) = sp.child_by_local("txBody") else {
         return;
     };
@@ -2450,7 +2470,12 @@ fn para_lines(para: &Element, dpi: RenderDpi) -> Vec<TextLine> {
             *rpr = None;
             return;
         }
-        lines.push(text_line(std::mem::take(text), rpr.take(), align.clone(), dpi));
+        lines.push(text_line(
+            std::mem::take(text),
+            rpr.take(),
+            align.clone(),
+            dpi,
+        ));
     };
     for child in para.element_children() {
         match child.local_name() {
@@ -3577,7 +3602,12 @@ fn stroked_rect(
     };
     let (x, y, cx, cy) = xfrm_box(xfrm);
     let (x, y, cx, cy) = super::layout_check::map_emu(x, y, cx, cy, chain);
-    let (x, y, w, h) = (emu_px(x, dpi), emu_px(y, dpi), emu_px(cx, dpi), emu_px(cy, dpi));
+    let (x, y, w, h) = (
+        emu_px(x, dpi),
+        emu_px(y, dpi),
+        emu_px(cx, dpi),
+        emu_px(cy, dpi),
+    );
     if w <= 0 || h <= 0 {
         return Ok(None);
     }
@@ -3894,30 +3924,6 @@ fn turned_box(x: i64, y: i64, cx: i64, cy: i64, rot: Option<&str>) -> Option<(i6
     Some((x + dx / 2, y + dy / 2, cy, cx))
 }
 
-fn transformed(pic: &Element) -> bool {
-    let Some(xfrm) = pic
-        .child_by_local("spPr")
-        .and_then(|sp| sp.child_by_local("xfrm"))
-    else {
-        return false;
-    };
-    if crate::xml::attr_is_true(xfrm, "flipH") || crate::xml::attr_is_true(xfrm, "flipV") {
-        return true;
-    }
-    match xfrm.attr("rot") {
-        Some(raw) => raw.parse::<i64>().ok().unwrap_or(1) != 0,
-        None => false,
-    }
-}
-
-fn is_media(pic: &Element) -> bool {
-    pic.child_by_local("nvPicPr")
-        .and_then(|nv| nv.child_by_local("nvPr"))
-        .is_some_and(|pr| {
-            pr.child_by_local("videoFile").is_some() || pr.child_by_local("audioFile").is_some()
-        })
-}
-
 fn paint_blip_fill(
     pkg: &Package,
     slide_part: &str,
@@ -3988,14 +3994,283 @@ fn blit_pic(
     let dest_w = dest_w as u32;
     let dest_h = dest_h as u32;
     let crop = source_window(fill, image.w, image.h)?;
-    paint_image(
-        rgb, width, height, dest_x, dest_y, dest_w, dest_h, &image, crop,
-    )?;
+    let (flip_h, flip_v, rot) = pic_xfrm(pic)?;
+    if !flip_h && !flip_v && !rot_is_on(rot) {
+        paint_image(
+            rgb, width, height, dest_x, dest_y, dest_w, dest_h, &image, crop,
+        )?;
+        return Ok(());
+    }
+    let mut frame = raster_image(&image, crop, dest_x, dest_y, dest_w, dest_h)?;
+    if flip_h || flip_v {
+        flip_rgba(&mut frame, flip_h, flip_v);
+    }
+    let (out_x, out_y, out_w, out_h) = if rot_is_on(rot) {
+        let (rw, rh, px) = rotate_rgba(&frame.px, frame.w, frame.h, rot)?;
+        frame = Rgba { w: rw, h: rh, px };
+        let cx = dest_x as f64 + f64::from(dest_w) / 2.0;
+        let cy = dest_y as f64 + f64::from(dest_h) / 2.0;
+        let ox = (cx - f64::from(rw) / 2.0).round() as i32;
+        let oy = (cy - f64::from(rh) / 2.0).round() as i32;
+        (ox, oy, rw, rh)
+    } else {
+        (dest_x, dest_y, dest_w, dest_h)
+    };
+    blit_image_window(
+        rgb,
+        width,
+        height,
+        out_x,
+        out_y,
+        out_w,
+        out_h,
+        &frame,
+        0,
+        0,
+        |_, _| 255,
+    );
     Ok(())
 }
 
 /// 裁剪四边落到整像素时，返回原图上的这块。没有裁剪时返回 `None`。
 /// 半像素百分比或空窗口让整页失败。目标尺寸是否等于裁完尺寸由绘制路径决定。
+fn pic_xfrm(pic: &Element) -> Result<(bool, bool, f64), Error> {
+    let Some(xfrm) = pic
+        .child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("xfrm"))
+    else {
+        return Ok((false, false, 0.0));
+    };
+    let flip_h = crate::xml::attr_is_true(xfrm, "flipH");
+    let flip_v = crate::xml::attr_is_true(xfrm, "flipV");
+    let rot = match xfrm.attr("rot") {
+        None => 0.0,
+        Some(raw) => {
+            let n: i64 = raw.parse().map_err(|_| unsupported())?;
+            n as f64 / 60_000.0
+        }
+    };
+    Ok((flip_h, flip_v, rot))
+}
+
+fn rot_is_on(deg: f64) -> bool {
+    let mut deg = deg % 360.0;
+    if deg < 0.0 {
+        deg += 360.0;
+    }
+    deg >= 1e-9 && (deg - 360.0).abs() >= 1e-9
+}
+
+fn raster_image(
+    image: &Rgba,
+    crop: Option<(u32, u32, u32, u32)>,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+) -> Result<Rgba, Error> {
+    let (sx0, sy0, src_w, src_h) = match crop {
+        Some((x, y, w, h)) => (x, y, w, h),
+        None => (0, 0, image.w, image.h),
+    };
+    if src_w == dest_w && src_h == dest_h {
+        return extract_rgba(image, sx0, sy0, src_w, src_h);
+    }
+    if dest_w < src_w || dest_h < src_h || dest_w > MAX_PX || dest_h > MAX_PX {
+        return Err(unsupported());
+    }
+    #[cfg(windows)]
+    {
+        let scaled = if sx0 == 0 && sy0 == 0 && src_w == image.w && src_h == image.h {
+            scale_device_rgba(&image.px, image.w, image.h, dest_w, dest_h)
+        } else {
+            scale_device_rgba_window(
+                &image.px, image.w, image.h, sx0, sy0, src_w, src_h, dest_x, dest_y, dest_w, dest_h,
+            )
+        };
+        let Some(px) = scaled else {
+            return Err(unsupported());
+        };
+        Ok(Rgba {
+            w: dest_w,
+            h: dest_h,
+            px,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let source = extract_rgba(image, sx0, sy0, src_w, src_h)?;
+        if !image_is_opaque(&source) {
+            return Err(unsupported());
+        }
+        Ok(raster_nearest(&source, dest_w, dest_h))
+    }
+}
+
+fn extract_rgba(image: &Rgba, sx: u32, sy: u32, sw: u32, sh: u32) -> Result<Rgba, Error> {
+    if sx.checked_add(sw).is_none_or(|end| end > image.w)
+        || sy.checked_add(sh).is_none_or(|end| end > image.h)
+    {
+        return Err(unsupported());
+    }
+    if sx == 0 && sy == 0 && sw == image.w && sh == image.h {
+        return Ok(Rgba {
+            w: image.w,
+            h: image.h,
+            px: image.px.clone(),
+        });
+    }
+    let mut px = Vec::with_capacity((sw as usize) * (sh as usize) * 4);
+    for row in 0..sh {
+        let i = (((sy + row) as usize) * (image.w as usize) + sx as usize) * 4;
+        px.extend_from_slice(&image.px[i..i + (sw as usize) * 4]);
+    }
+    Ok(Rgba { w: sw, h: sh, px })
+}
+
+#[cfg(not(windows))]
+fn raster_nearest(image: &Rgba, dest_w: u32, dest_h: u32) -> Rgba {
+    let mut px = vec![0u8; dest_w as usize * dest_h as usize * 4];
+    for row in 0..dest_h {
+        let sy = ((row as u64 * image.h as u64) / dest_h as u64).min(image.h as u64 - 1) as u32;
+        for col in 0..dest_w {
+            let sx = ((col as u64 * image.w as u64) / dest_w as u64).min(image.w as u64 - 1) as u32;
+            let si = ((sy as usize) * (image.w as usize) + sx as usize) * 4;
+            let di = ((row as usize) * (dest_w as usize) + col as usize) * 4;
+            px[di..di + 4].copy_from_slice(&image.px[si..si + 4]);
+        }
+    }
+    Rgba {
+        w: dest_w,
+        h: dest_h,
+        px,
+    }
+}
+
+fn flip_rgba(image: &mut Rgba, flip_h: bool, flip_v: bool) {
+    if !flip_h && !flip_v {
+        return;
+    }
+    let w = image.w as usize;
+    let h = image.h as usize;
+    let mut out = vec![0u8; image.px.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let sx = if flip_h { w - 1 - x } else { x };
+            let sy = if flip_v { h - 1 - y } else { y };
+            let si = (sy * w + sx) * 4;
+            let di = (y * w + x) * 4;
+            out[di..di + 4].copy_from_slice(&image.px[si..si + 4]);
+        }
+    }
+    image.px = out;
+}
+
+/// 把 RGBA 绕中心顺时针旋转。DrawingML 的 rot 是顺时针，屏幕 y 向下。
+fn rotate_rgba(
+    src: &[u8],
+    width: u32,
+    height: u32,
+    deg: f64,
+) -> Result<(u32, u32, Vec<u8>), Error> {
+    let expect = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(unsupported)?;
+    if src.len() != expect {
+        return Err(unsupported());
+    }
+    let mut deg = deg % 360.0;
+    if deg < 0.0 {
+        deg += 360.0;
+    }
+    if deg < 1e-9 || (deg - 360.0).abs() < 1e-9 {
+        return Ok((width, height, src.to_vec()));
+    }
+    let rad = deg.to_radians();
+    let (cos, sin) = (rad.cos(), rad.sin());
+    let cx = f64::from(width) / 2.0;
+    let cy = f64::from(height) / 2.0;
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (x, y) in [
+        (0.0, 0.0),
+        (f64::from(width), 0.0),
+        (0.0, f64::from(height)),
+        (f64::from(width), f64::from(height)),
+    ] {
+        let dx = x - cx;
+        let dy = y - cy;
+        let rx = cx + dx * cos - dy * sin;
+        let ry = cy + dx * sin + dy * cos;
+        min_x = min_x.min(rx);
+        min_y = min_y.min(ry);
+        max_x = max_x.max(rx);
+        max_y = max_y.max(ry);
+    }
+    let out_w = (max_x.ceil() - min_x.floor()).max(1.0) as u32;
+    let out_h = (max_y.ceil() - min_y.floor()).max(1.0) as u32;
+    if u64::from(out_w).saturating_mul(u64::from(out_h))
+        > u64::from(MAX_PX).saturating_mul(u64::from(MAX_PX))
+    {
+        return Err(unsupported());
+    }
+    let mut out = vec![0u8; out_w as usize * out_h as usize * 4];
+    let (icos, isin) = (cos, -sin);
+    let ocx = f64::from(out_w) / 2.0;
+    let ocy = f64::from(out_h) / 2.0;
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let dx = f64::from(x) + 0.5 - ocx;
+            let dy = f64::from(y) + 0.5 - ocy;
+            let sx = cx + dx * icos - dy * isin - 0.5;
+            let sy = cy + dx * isin + dy * icos - 0.5;
+            let pix = sample_rgba_at(src, width, height, sx, sy);
+            if pix[3] == 0 {
+                continue;
+            }
+            let i = (y as usize * out_w as usize + x as usize) * 4;
+            out[i..i + 4].copy_from_slice(&pix);
+        }
+    }
+    Ok((out_w, out_h, out))
+}
+
+fn sample_rgba_at(src: &[u8], width: u32, height: u32, x: f64, y: f64) -> [u8; 4] {
+    if width == 0 || height == 0 {
+        return [0, 0, 0, 0];
+    }
+    let x0 = x.floor() as i64;
+    let y0 = y.floor() as i64;
+    let x1 = x0 + 1;
+    let y1 = y0 + 1;
+    let fx = x - x0 as f64;
+    let fy = y - y0 as f64;
+    let p00 = sample_rgba_clamp(src, width, height, x0, y0);
+    let p10 = sample_rgba_clamp(src, width, height, x1, y0);
+    let p01 = sample_rgba_clamp(src, width, height, x0, y1);
+    let p11 = sample_rgba_clamp(src, width, height, x1, y1);
+    let mut out = [0u8; 4];
+    for k in 0..4 {
+        let v = (1.0 - fx) * (1.0 - fy) * f64::from(p00[k])
+            + fx * (1.0 - fy) * f64::from(p10[k])
+            + (1.0 - fx) * fy * f64::from(p01[k])
+            + fx * fy * f64::from(p11[k]);
+        out[k] = v.round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
+fn sample_rgba_clamp(src: &[u8], width: u32, height: u32, x: i64, y: i64) -> [u8; 4] {
+    if x < 0 || y < 0 || x >= i64::from(width) || y >= i64::from(height) {
+        return [0, 0, 0, 0];
+    }
+    let i = (y as usize * width as usize + x as usize) * 4;
+    [src[i], src[i + 1], src[i + 2], src[i + 3]]
+}
+
 fn source_window(
     el: &Element,
     image_w: u32,
@@ -5015,7 +5290,10 @@ mod tests {
         );
         assert_eq!(lines[1].color, [0x11, 0x22, 0x33]);
         assert_eq!(lines[1].latin, "Calibri");
-        assert_eq!(para_line(&doc.root, RenderDpi::DEFAULT).unwrap().text, "AAAA");
+        assert_eq!(
+            para_line(&doc.root, RenderDpi::DEFAULT).unwrap().text,
+            "AAAA"
+        );
     }
 
     #[test]
@@ -5331,7 +5609,8 @@ mod tests {
             50_000,
             50_000,
             50_000,
-         RenderDpi::DEFAULT);
+            RenderDpi::DEFAULT,
+        );
         assert_eq!(
             b4.iter().copied().map(px).collect::<Vec<_>>(),
             vec![
@@ -5353,7 +5632,8 @@ mod tests {
             50_000,
             50_000,
             50_000,
-         RenderDpi::DEFAULT);
+            RenderDpi::DEFAULT,
+        );
         assert_eq!(
             b4h.iter().copied().map(px).collect::<Vec<_>>(),
             vec![
@@ -5375,7 +5655,8 @@ mod tests {
             25_000,
             50_000,
             75_000,
-         RenderDpi::DEFAULT);
+            RenderDpi::DEFAULT,
+        );
         assert_eq!(
             b5.iter().copied().map(px).collect::<Vec<_>>(),
             vec![
@@ -5398,7 +5679,8 @@ mod tests {
             50_000,
             50_000,
             50_000,
-         RenderDpi::DEFAULT);
+            RenderDpi::DEFAULT,
+        );
         assert_eq!(
             b5d.iter().copied().map(px).collect::<Vec<_>>(),
             vec![
@@ -5421,7 +5703,8 @@ mod tests {
             25_000,
             50_000,
             50_000,
-         RenderDpi::DEFAULT);
+            RenderDpi::DEFAULT,
+        );
         assert_eq!(
             mid.iter().copied().map(px).collect::<Vec<_>>(),
             vec![(96.0, 96.0), (144.0, 96.0), (144.0, 288.0), (288.0, 288.0)]
@@ -5495,7 +5778,8 @@ mod tests {
             50_000,
             50_000,
             50_000,
-         RenderDpi::DEFAULT);
+            RenderDpi::DEFAULT,
+        );
         assert_eq!(
             c4,
             vec![
@@ -5522,7 +5806,8 @@ mod tests {
             50_000,
             50_000,
             50_000,
-         RenderDpi::DEFAULT);
+            RenderDpi::DEFAULT,
+        );
         assert_eq!(
             c4h,
             vec![
@@ -5549,7 +5834,8 @@ mod tests {
             25_000,
             50_000,
             75_000,
-         RenderDpi::DEFAULT);
+            RenderDpi::DEFAULT,
+        );
         assert_eq!(
             c5,
             vec![
@@ -5579,7 +5865,8 @@ mod tests {
             50_000,
             50_000,
             50_000,
-         RenderDpi::DEFAULT);
+            RenderDpi::DEFAULT,
+        );
         assert_eq!(
             c5d,
             vec![
@@ -5609,7 +5896,8 @@ mod tests {
             25_000,
             50_000,
             50_000,
-         RenderDpi::DEFAULT);
+            RenderDpi::DEFAULT,
+        );
         assert_eq!(
             c3,
             vec![

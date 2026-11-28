@@ -1,4 +1,4 @@
-//! exportSlideImage：页底、PNG、实心矩形、形状图片填充、渐变、多行文本，以及水平或垂直的直线。没有本页页底时铺白。
+//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画）、实心矩形、形状图片填充、渐变、多行文本，以及水平或垂直的直线。没有本页页底时铺白。
 
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -4233,4 +4233,367 @@ fn vertical_merge_is_not_implemented() {
     .to_string())
     .unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+fn quadrant_png(w: u32, h: u32) -> Vec<u8> {
+    let mut px = Vec::with_capacity((w * h) as usize);
+    let mid_x = w / 2;
+    let mid_y = h / 2;
+    for y in 0..h {
+        for x in 0..w {
+            let color = match (x < mid_x, y < mid_y) {
+                (true, true) => [255, 0, 0, 255],
+                (false, true) => [0, 255, 0, 255],
+                (true, false) => [0, 0, 255, 255],
+                (false, false) => [255, 255, 0, 255],
+            };
+            px.push(color);
+        }
+    }
+    rgba_png(w, h, &px)
+}
+
+fn picture_deck(png: &[u8], x: i64, y: i64, cx: i64, cy: i64, bg: &str, tag: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let png_path = src.with_extension("png");
+    std::fs::write(&png_path, png).unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": bg },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertPicture",
+                "id": "slide:1",
+                "file": png_path.to_string_lossy(),
+                "x": x,
+                "y": y,
+                "cx": cx,
+                "cy": cy
+            }
+        ]
+    }));
+    deck
+}
+
+fn replace_part(src: &Path, dst: &Path, part: &str, bytes: &[u8]) {
+    let src_bytes = std::fs::read(src).unwrap();
+    let mut zip_in = zip::ZipArchive::new(Cursor::new(src_bytes)).unwrap();
+    let mut out = Cursor::new(Vec::new());
+    {
+        let mut zip_out = zip::ZipWriter::new(&mut out);
+        let opt = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for i in 0..zip_in.len() {
+            let mut file = zip_in.by_index(i).unwrap();
+            let name = file.name().to_string();
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).unwrap();
+            if name == part {
+                data = bytes.to_vec();
+            }
+            zip_out.start_file(&name, opt).unwrap();
+            zip_out.write_all(&data).unwrap();
+        }
+        zip_out.finish().unwrap();
+    }
+    std::fs::write(dst, out.into_inner()).unwrap();
+}
+
+fn with_pic_xfrm_attrs(xml: String, extra: &str) -> String {
+    let Some(pic) = xml.find("<p:pic") else {
+        panic!("缺少 p:pic");
+    };
+    let Some(rel) = xml[pic..].find("<a:xfrm") else {
+        panic!("缺少 pic xfrm");
+    };
+    let abs = pic + rel;
+    let Some(gt) = xml[abs..].find('>') else {
+        panic!("xfrm 标签未闭合");
+    };
+    let mut out = String::with_capacity(xml.len() + extra.len() + 1);
+    out.push_str(&xml[..abs + gt]);
+    out.push(' ');
+    out.push_str(extra);
+    out.push_str(&xml[abs + gt..]);
+    out
+}
+
+fn export_picture_xfrm(
+    png: &[u8],
+    x: i64,
+    y: i64,
+    cx: i64,
+    cy: i64,
+    bg: &str,
+    extra: &str,
+    tag: &str,
+) -> (u32, u32, Vec<u8>) {
+    let src = picture_deck(png, x, y, cx, cy, bg, tag);
+    let deck = tmp(&format!("{tag}-xfrm"));
+    rewrite_slide(&src, &deck, |xml| with_pic_xfrm_attrs(xml, extra));
+    let out = tmp(&format!("{tag}-out")).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+/// 1:1 四色块图绕中心顺时针转 90 度后，外接矩形对调，象限颜色跟着转。
+#[test]
+fn rotated_picture_quarter_turn_keeps_center_and_swaps_quadrants() {
+    let w = 40u32;
+    let h = 20u32;
+    let x0 = 100u32;
+    let y0 = 80u32;
+    let png = quadrant_png(w, h);
+    let (pw, ph, rgb) = export_picture_xfrm(
+        &png,
+        i64::from(x0) * 9525,
+        i64::from(y0) * 9525,
+        i64::from(w) * 9525,
+        i64::from(h) * 9525,
+        "AABBCC",
+        "rot=\"5400000\"",
+        "pic-rot90",
+    );
+    assert!(pw >= x0 + w + 20 && ph >= y0 + h + 20);
+    let bg = rgb_at(0xAABBCC);
+    let cx = x0 + w / 2;
+    let cy = y0 + h / 2;
+    // 40x20 转 90 度后外接 20x40，中心不变，左上是 (110, 70)。
+    let nx = cx - h / 2;
+    let ny = cy - w / 2;
+    assert_eq!(
+        pixel(&rgb, pw, nx + 5, ny + 10),
+        rgb_at(0x0000FF),
+        "新左上应是旧左下蓝"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, nx + 15, ny + 10),
+        rgb_at(0xFF0000),
+        "新右上应是旧左上红"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, nx + 5, ny + 30),
+        rgb_at(0xFFFF00),
+        "新左下应是旧右下黄"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, nx + 15, ny + 30),
+        rgb_at(0x00FF00),
+        "新右下应是旧右上绿"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, cx, cy),
+        rgb_at(0x00FF00),
+        "中心附近落到新右上绿之前的边界，改采新框中心"
+    );
+    // 未旋转外框左侧中点应露出页底。
+    assert_eq!(pixel(&rgb, pw, x0 + 2, y0 + h / 2), bg);
+    // 旋转后外框之外仍是页底。
+    assert_eq!(pixel(&rgb, pw, nx.saturating_sub(3), ny + 20), bg);
+}
+
+/// 水平翻转后左右象限对调，位置仍在原框内。
+#[test]
+fn flipped_picture_mirrors_horizontally() {
+    let w = 40u32;
+    let h = 20u32;
+    let x0 = 100u32;
+    let y0 = 80u32;
+    let png = quadrant_png(w, h);
+    let (pw, _, rgb) = export_picture_xfrm(
+        &png,
+        i64::from(x0) * 9525,
+        i64::from(y0) * 9525,
+        i64::from(w) * 9525,
+        i64::from(h) * 9525,
+        "AABBCC",
+        "flipH=\"1\"",
+        "pic-fliph",
+    );
+    assert_eq!(
+        pixel(&rgb, pw, x0 + 5, y0 + 5),
+        rgb_at(0x00FF00),
+        "左上应变绿"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, x0 + 30, y0 + 5),
+        rgb_at(0xFF0000),
+        "右上应变红"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, x0 + 5, y0 + 15),
+        rgb_at(0xFFFF00),
+        "左下应变黄"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, x0 + 30, y0 + 15),
+        rgb_at(0x0000FF),
+        "右下应变蓝"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, x0.saturating_sub(2), y0 + 5),
+        rgb_at(0xAABBCC)
+    );
+}
+
+/// 45 度旋转后墨水会落到未旋转框外，中心仍是原色。
+#[test]
+fn angled_picture_spills_outside_the_unrotated_box() {
+    let w = 40u32;
+    let h = 20u32;
+    let x0 = 120u32;
+    let y0 = 100u32;
+    let png = rgba_png(w, h, &[[200, 30, 40, 255]; 800]);
+    let (pw, _, rgb) = export_picture_xfrm(
+        &png,
+        i64::from(x0) * 9525,
+        i64::from(y0) * 9525,
+        i64::from(w) * 9525,
+        i64::from(h) * 9525,
+        "112233",
+        "rot=\"2700000\"",
+        "pic-rot45",
+    );
+    let ink = [200, 30, 40];
+    let bg = rgb_at(0x112233);
+    let cx = x0 + w / 2;
+    let cy = y0 + h / 2;
+    assert_eq!(pixel(&rgb, pw, cx, cy), ink);
+    // 中心正上方、刚出未旋转上沿约 3 像素，45 度后仍应落在旋转矩形内。
+    let above = pixel(&rgb, pw, cx, y0 - 3);
+    assert_eq!(above, ink, "45 度应画出未旋转框上方的墨, got {above:?}");
+    // 远离外接盒的位置仍是页底。
+    assert_eq!(pixel(&rgb, pw, cx, y0.saturating_sub(25)), bg);
+}
+
+/// 视频对象的海报 PNG 按同样规则旋转后画出，不解码视频流。
+#[test]
+fn rotated_video_poster_is_drawn() {
+    let src = tmp("media-rot-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let mp4 = src.with_extension("mp4");
+    // 最小 ftyp，库按文件头认，不解码。
+    std::fs::write(
+        &mp4,
+        [
+            0x00u8, 0x00, 0x00, 0x18, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm', 0x00, 0x00,
+            0x00, 0x00, b'i', b's', b'o', b'm', b'm', b'p', b'4', b'1',
+        ],
+    )
+    .unwrap();
+    let inserted = tmp("media-rot-ins");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": inserted.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertVideo",
+                "id": "slide:1",
+                "file": mp4.to_string_lossy(),
+                "x": 952500,
+                "y": 762000,
+                "cx": 762000,
+                "cy": 381000
+            }
+        ]
+    }));
+    // 默认海报是 1x1，放大路径未覆盖这种源；换成与目标同尺寸的不透明红图，只验收媒体海报会按 xfrm 旋转。
+    let poster = rgba_png(80, 40, &[[255, 0, 0, 255]; 80 * 40]);
+    let with_poster = tmp("media-rot-poster");
+    replace_part(&inserted, &with_poster, "ppt/media/image1.png", &poster);
+    let deck = tmp("media-rot-deck");
+    rewrite_slide(&with_poster, &deck, |xml| {
+        with_pic_xfrm_attrs(xml, "rot=\"5400000\"")
+    });
+    let out = tmp("media-rot-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (pw, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let bg = rgb_at(0xAABBCC);
+    // 默认海报是 1x1 红，放大到 80x40 后再转 90 度，外接 40x80，中心 (140, 100)。
+    let red = rgb_at(0xFF0000);
+    assert_eq!(pixel(&rgb, pw, 140, 100), red);
+    assert_eq!(pixel(&rgb, pw, 140, 70), red);
+    assert_eq!(pixel(&rgb, pw, 140, 129), red);
+    // 未旋转框的左缘中点应露出页底。
+    assert_eq!(pixel(&rgb, pw, 102, 100), bg);
+}
+
+/// 同时翻转并旋转时整页仍能出图，中心附近有海报墨。
+#[test]
+fn flipped_and_rotated_picture_is_drawn() {
+    let w = 40u32;
+    let h = 20u32;
+    let x0 = 100u32;
+    let y0 = 80u32;
+    let png = quadrant_png(w, h);
+    let (pw, _, rgb) = export_picture_xfrm(
+        &png,
+        i64::from(x0) * 9525,
+        i64::from(y0) * 9525,
+        i64::from(w) * 9525,
+        i64::from(h) * 9525,
+        "AABBCC",
+        "rot=\"5400000\" flipH=\"1\"",
+        "pic-flip-rot",
+    );
+    let cx = x0 + w / 2;
+    let cy = y0 + h / 2;
+    let ink = pixel(&rgb, pw, cx, cy);
+    assert_ne!(ink, rgb_at(0xAABBCC), "翻转加旋转后中心应有图");
 }
