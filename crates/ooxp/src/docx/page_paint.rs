@@ -5,7 +5,7 @@
 //! 单节拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
 //! default 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移）已画；奇偶/首页/页眉页脚内图/表/域仍 NI。
-//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。合并/表样式、浮动绕排仍不画。
+//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐、合并/表样式仍不画。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
 use std::io::Cursor;
@@ -132,6 +132,8 @@ struct ImageBlit {
     height_px: u32,
     /// RGBA，长度 width*height*4。不透明像素 alpha=255 时仍按原色 1:1 拷贝。
     rgba: Vec<u8>,
+    /// true：画在正文文字之上（wp:anchor/@behindDoc=0）。
+    front: bool,
 }
 
 #[derive(Clone)]
@@ -158,11 +160,11 @@ fn layout_of(
     let (story, sect) = body_story(pkg, doc_part, body, dpi, &defaults)?;
     let has_text = story
         .iter()
-        .any(|p| matches!(p, StoryPara::Text(_) | StoryPara::Mixed(_)));
-    let has_image = story
-        .iter()
-        .any(|p| matches!(p, StoryPara::Image(_) | StoryPara::Mixed(_)));
-    let has_table = story.iter().any(|p| matches!(p, StoryPara::Table(_)));
+        .any(|p| matches!(p.para, StoryPara::Text(_) | StoryPara::Mixed(_)));
+    let has_image = story.iter().any(|p| {
+        !p.floats.is_empty() || matches!(p.para, StoryPara::Image(_) | StoryPara::Mixed(_))
+    });
+    let has_table = story.iter().any(|p| matches!(p.para, StoryPara::Table(_)));
     if !sect_is_plain(sect, has_text || has_image || has_table) {
         return Err(unsupported());
     }
@@ -186,7 +188,7 @@ fn layout_of(
     }
     let width = twip_px(page_w, dpi)?;
     let height = twip_px(page_h, dpi)?;
-    let pages = layout_story(&story, left, top, body_w, body_h, dpi)?;
+    let pages = layout_story(&story, left, top, body_w, body_h, page_w, page_h, dpi)?;
     if pages.is_empty() {
         return Err(unsupported());
     }
@@ -274,7 +276,26 @@ fn layout_default_header(
     }
     // 页眉不跨页；可用高度为页高减去页眉顶距。
     let avail = page_h.saturating_sub(header_top);
-    let pages = layout_story(&story, margin_left, header_top, body_w, avail, dpi)?;
+    let items: Vec<StoryItem> = story
+        .into_iter()
+        .map(|para| StoryItem {
+            para,
+            floats: Vec::new(),
+        })
+        .collect();
+    let page_w = margin_left
+        .saturating_add(body_w)
+        .saturating_add(margin_left);
+    let pages = layout_story(
+        &items,
+        margin_left,
+        header_top,
+        body_w,
+        avail,
+        page_w,
+        page_h,
+        dpi,
+    )?;
     if pages.len() != 1 {
         return Err(unsupported());
     }
@@ -326,7 +347,17 @@ fn layout_default_footer(
         return Ok(Vec::new());
     }
     // 先在页顶排版量高度，再把内容底对齐到 page_h - @footer；向上长，不把正文原点上推。
-    let pages = layout_story(&story, margin_left, 0, body_w, page_h, dpi)?;
+    let items: Vec<StoryItem> = story
+        .into_iter()
+        .map(|para| StoryItem {
+            para,
+            floats: Vec::new(),
+        })
+        .collect();
+    let page_w = margin_left
+        .saturating_add(body_w)
+        .saturating_add(margin_left);
+    let pages = layout_story(&items, margin_left, 0, body_w, page_h, page_w, page_h, dpi)?;
     if pages.len() != 1 {
         return Err(unsupported());
     }
@@ -368,8 +399,11 @@ fn hf_plain_story(
     for child in root.element_children() {
         match child.local_name() {
             "p" => {
-                let para = paragraph_kind(pkg, part, child, dpi, defaults)?;
-                match para {
+                let item = paragraph_kind(pkg, part, child, dpi, defaults)?;
+                if !item.floats.is_empty() {
+                    return Err(unsupported());
+                }
+                match item.para {
                     StoryPara::Image(_) | StoryPara::Mixed(_) | StoryPara::Table(_) => {
                         return Err(unsupported())
                     }
@@ -554,11 +588,13 @@ fn lines_fitting_now(y: i64, first_lead: i64, adv: i64, n: usize, page_bottom: i
 /// 显式 `line`/`lineRule` 走 `line_advance_spaced`。段前在段起始计入一次。
 /// 空段占一行当前行距。分页：`pageBreakBefore` / `keepNext` / `keepLines` / 缺省开启的 `widowControl`。
 fn layout_story(
-    story: &[StoryPara],
+    story: &[StoryItem],
     margin_left: i64,
     margin_top: i64,
     body_w: i64,
     body_h: i64,
+    page_w: i64,
+    page_h: i64,
     dpi: RenderDpi,
 ) -> Result<Vec<Page>, Error> {
     // 页底仍按 11 磅单倍行整数条数量化，避免 52 空段分页测试漂移。
@@ -573,16 +609,26 @@ fn layout_story(
     }];
     let mut y = margin_top;
     let mut at_page_top = true;
+    let mut wrap_boxes: Vec<WrapBox> = Vec::new();
 
-    for (idx, para) in story.iter().enumerate() {
+    for (idx, item) in story.iter().enumerate() {
+        let para = &item.para;
+        if !item.floats.is_empty()
+            && matches!(
+                para,
+                StoryPara::Image(_) | StoryPara::Mixed(_) | StoryPara::Table(_)
+            )
+        {
+            return Err(unsupported());
+        }
         if para_page_break_before(para) {
             start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
         }
         if para_keep_next(para) {
             if let Some(next) = story.get(idx + 1) {
-                if !para_page_break_before(next) {
+                if !para_page_break_before(&next.para) {
                     let this_h = para_block_height(para, body_w, dpi)?;
-                    let next_first = para_first_need(next, body_w, dpi)?;
+                    let next_first = para_first_need(&next.para, body_w, dpi)?;
                     let group = this_h.saturating_add(next_first);
                     if y.saturating_add(group) > page_bottom && !at_page_top {
                         if margin_top.saturating_add(group) <= page_bottom {
@@ -614,7 +660,23 @@ fn layout_story(
                     before_use.saturating_add(adv),
                 )?;
                 // 换页后段前仍计（文档首页/段起始与 Word COM 一致；见 first-before 探针）。
-                y = y.saturating_add(before_use).saturating_add(adv);
+                y = y.saturating_add(before_use);
+                let page_index = current_page(&pages);
+                place_floats(
+                    &item.floats,
+                    y,
+                    pages.last_mut().ok_or_else(unsupported)?,
+                    page_index,
+                    &mut wrap_boxes,
+                    page_w,
+                    page_h,
+                    margin_left,
+                    margin_top,
+                    body_w,
+                    body_h,
+                    dpi,
+                )?;
+                y = y.saturating_add(adv);
                 at_page_top = false;
                 y = y.saturating_add(flow.after.max(0));
             }
@@ -649,6 +711,7 @@ fn layout_story(
                         width_px: img.width_px,
                         height_px: img.height_px,
                         rgba: img.rgba.clone(),
+                        front: false,
                     });
                 y = y.saturating_add(h_twip);
                 at_page_top = false;
@@ -781,6 +844,25 @@ fn layout_story(
                 y = y.saturating_add(mixed.after_twip.max(0));
             }
             StoryPara::Text(line) => {
+                if !item.floats.is_empty() || !wrap_boxes.is_empty() {
+                    layout_text_with_floats(
+                        line,
+                        &item.floats,
+                        &mut wrap_boxes,
+                        &mut pages,
+                        &mut y,
+                        &mut at_page_top,
+                        margin_left,
+                        margin_top,
+                        body_w,
+                        body_h,
+                        page_w,
+                        page_h,
+                        page_bottom,
+                        dpi,
+                    )?;
+                    continue;
+                }
                 let content_w = body_w.saturating_sub(line.indent_twip.max(0));
                 if content_w <= 0 {
                     return Err(unsupported());
@@ -1139,6 +1221,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                     width_px: *width_px,
                     height_px: *height_px,
                     rgba: rgba.clone(),
+                    front: false,
                 });
             }
         }
@@ -1309,6 +1392,103 @@ enum StoryPara {
     Table(PendingTable),
 }
 
+struct StoryItem {
+    para: StoryPara,
+    floats: Vec<PendingFloat>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FloatWrap {
+    Square,
+    TopAndBottom,
+    None,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WrapSide {
+    Both,
+    Left,
+    Right,
+    Largest,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HFrom {
+    Page,
+    Margin,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VFrom {
+    Page,
+    Margin,
+    Paragraph,
+}
+
+enum FloatPosH {
+    Offset { from: HFrom, emu: i64 },
+    Align { from: HFrom, align: AlignH },
+}
+
+enum FloatPosV {
+    Offset { from: VFrom, emu: i64 },
+    Align { from: VFrom, align: AlignV },
+}
+
+enum AlignH {
+    Left,
+    Center,
+    Right,
+}
+
+enum AlignV {
+    Top,
+    Center,
+    Bottom,
+}
+
+struct PendingFloat {
+    cx_emu: i64,
+    cy_emu: i64,
+    width_px: u32,
+    height_px: u32,
+    rgba: Vec<u8>,
+    wrap: FloatWrap,
+    side: WrapSide,
+    dist_t: i64,
+    dist_b: i64,
+    dist_l: i64,
+    dist_r: i64,
+    behind: bool,
+    pos_h: FloatPosH,
+    pos_v: FloatPosV,
+}
+
+struct WrapBox {
+    page: usize,
+    left: i64,
+    top: i64,
+    right: i64,
+    bottom: i64,
+    dist_t: i64,
+    dist_b: i64,
+    dist_l: i64,
+    dist_r: i64,
+    mode: FloatWrap,
+    side: WrapSide,
+}
+
+enum DrawnPic {
+    Inline {
+        cx_emu: i64,
+        cy_emu: i64,
+        width_px: u32,
+        height_px: u32,
+        rgba: Vec<u8>,
+    },
+    Float(PendingFloat),
+}
+
 enum InlinePart {
     Text {
         text: String,
@@ -1383,8 +1563,8 @@ fn body_story<'a>(
     body: &'a Element,
     dpi: RenderDpi,
     defaults: &RunFonts,
-) -> Result<(Vec<StoryPara>, &'a Element), Error> {
-    let mut story: Vec<StoryPara> = Vec::new();
+) -> Result<(Vec<StoryItem>, &'a Element), Error> {
+    let mut story: Vec<StoryItem> = Vec::new();
     let mut sect: Option<&Element> = None;
     let children: Vec<&Element> = body.element_children().collect();
     for (index, child) in children.iter().copied().enumerate() {
@@ -1399,9 +1579,10 @@ fn body_story<'a>(
                 if sect.is_some() {
                     return Err(unsupported());
                 }
-                story.push(StoryPara::Table(parse_plain_table(
-                    pkg, doc_part, child, dpi, defaults,
-                )?));
+                story.push(StoryItem {
+                    para: StoryPara::Table(parse_plain_table(pkg, doc_part, child, dpi, defaults)?),
+                    floats: Vec::new(),
+                });
             }
             "sectPr" => {
                 if sect.is_some() || index + 1 != children.len() {
@@ -1427,7 +1608,7 @@ fn paragraph_kind(
     p: &Element,
     dpi: RenderDpi,
     defaults: &RunFonts,
-) -> Result<StoryPara, Error> {
+) -> Result<StoryItem, Error> {
     let mut indent = 0i64;
     let mut flow = ParaFlow::default();
     let mut runs: Vec<&Element> = Vec::new();
@@ -1448,21 +1629,28 @@ fn paragraph_kind(
         }) {
             return Err(unsupported());
         }
-        return Ok(StoryPara::Empty(flow));
+        return Ok(StoryItem {
+            para: StoryPara::Empty(flow),
+            floats: Vec::new(),
+        });
     }
     let mut parts: Vec<InlinePart> = Vec::new();
+    let mut floats: Vec<PendingFloat> = Vec::new();
     for run in runs {
-        push_run_parts(pkg, doc_part, run, dpi, defaults, &mut parts)?;
+        push_run_parts(pkg, doc_part, run, dpi, defaults, &mut parts, &mut floats)?;
     }
     parts.retain(|part| match part {
         InlinePart::Text { text, .. } => !text.is_empty(),
         InlinePart::Image { .. } => true,
     });
     if parts.is_empty() {
-        return Ok(StoryPara::Empty(flow));
+        return Ok(StoryItem {
+            para: StoryPara::Empty(flow),
+            floats,
+        });
     }
     if parts.len() == 1 {
-        return Ok(match parts.pop().ok_or_else(unsupported)? {
+        let para = match parts.pop().ok_or_else(unsupported)? {
             InlinePart::Text { text, sz, fonts } => StoryPara::Text(PendingText {
                 text,
                 sz,
@@ -1494,19 +1682,23 @@ fn paragraph_kind(
                 height_px,
                 rgba,
             }),
-        });
+        };
+        return Ok(StoryItem { para, floats });
     }
-    Ok(StoryPara::Mixed(PendingMixed {
-        parts,
-        indent_twip: indent,
-        before_twip: flow.before,
-        after_twip: flow.after,
-        line: flow.line,
-        page_break_before: flow.page_break_before,
-        keep_next: flow.keep_next,
-        keep_lines: flow.keep_lines,
-        widow_control: flow.widow_control,
-    }))
+    Ok(StoryItem {
+        para: StoryPara::Mixed(PendingMixed {
+            parts,
+            indent_twip: indent,
+            before_twip: flow.before,
+            after_twip: flow.after,
+            line: flow.line,
+            page_break_before: flow.page_break_before,
+            keep_next: flow.keep_next,
+            keep_lines: flow.keep_lines,
+            widow_control: flow.widow_control,
+        }),
+        floats,
+    })
 }
 
 fn push_run_parts(
@@ -1516,6 +1708,7 @@ fn push_run_parts(
     dpi: RenderDpi,
     defaults: &RunFonts,
     parts: &mut Vec<InlinePart>,
+    floats: &mut Vec<PendingFloat>,
 ) -> Result<(), Error> {
     let mut sz = DEFAULT_SZ;
     let mut fonts = defaults.clone();
@@ -1542,14 +1735,22 @@ fn push_run_parts(
                     }
                     saw_text = false;
                 }
-                let img = plain_inline_image(pkg, doc_part, child, dpi)?;
-                parts.push(InlinePart::Image {
-                    cx_emu: img.0,
-                    cy_emu: img.1,
-                    width_px: img.2,
-                    height_px: img.3,
-                    rgba: img.4,
-                });
+                match parse_drawing(pkg, doc_part, child, dpi)? {
+                    DrawnPic::Inline {
+                        cx_emu,
+                        cy_emu,
+                        width_px,
+                        height_px,
+                        rgba,
+                    } => parts.push(InlinePart::Image {
+                        cx_emu,
+                        cy_emu,
+                        width_px,
+                        height_px,
+                        rgba,
+                    }),
+                    DrawnPic::Float(img) => floats.push(img),
+                }
             }
             "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" | "object" | "pict"
             | "fldChar" | "instrText" => return Err(unsupported()),
@@ -1899,7 +2100,7 @@ fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
         for tbl in &page_items.tables {
             paint_table(&mut rgb, layout.width, layout.height, tbl, layout.dpi)?;
         }
-        for img in &page_items.images {
+        for img in page_items.images.iter().filter(|img| !img.front) {
             paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
         }
         for line in &layout.header_texts {
@@ -1910,6 +2111,9 @@ fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
         }
         for line in &page_items.texts {
             paint_text(&mut rgb, layout.width, layout.height, line, layout.dpi)?;
+        }
+        for img in page_items.images.iter().filter(|img| img.front) {
+            paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
         }
     }
     encode_png(layout.width, layout.height, &rgb, layout.dpi)
@@ -2106,7 +2310,7 @@ fn parse_page_id(id: &str) -> Result<u32, Error> {
 }
 
 fn emu_twip(emu: i64) -> Result<i64, Error> {
-    if emu <= 0 {
+    if emu < 0 {
         return Err(unsupported());
     }
     // 914400 EMU = 1440 twip ? /635?
@@ -2126,18 +2330,47 @@ fn emu_px(emu: i64, dpi: RenderDpi) -> Result<u32, Error> {
 }
 
 /// ?? `wp:inline` + ??? PNG?? extent ?????????????????
-fn plain_inline_image(
+fn parse_drawing(
     pkg: &Package,
     doc_part: &str,
     drawing: &Element,
     dpi: RenderDpi,
-) -> Result<(i64, i64, u32, u32, Vec<u8>), Error> {
+) -> Result<DrawnPic, Error> {
     let children: Vec<&Element> = drawing.element_children().collect();
-    if children.len() != 1 || children[0].local_name() != "inline" {
+    if children.len() != 1 {
         return Err(unsupported());
     }
-    let inline = children[0];
-    let extent = inline.child_by_local("extent").ok_or_else(unsupported)?;
+    match children[0].local_name() {
+        "inline" => {
+            let frame = decode_pic_frame(pkg, doc_part, drawing, children[0], dpi, false)?;
+            Ok(DrawnPic::Inline {
+                cx_emu: frame.0,
+                cy_emu: frame.1,
+                width_px: frame.2,
+                height_px: frame.3,
+                rgba: frame.4,
+            })
+        }
+        "anchor" => Ok(DrawnPic::Float(parse_anchor(
+            pkg,
+            doc_part,
+            drawing,
+            children[0],
+            dpi,
+        )?)),
+        _ => Err(unsupported()),
+    }
+}
+
+fn decode_pic_frame(
+    pkg: &Package,
+    doc_part: &str,
+    drawing: &Element,
+    frame: &Element,
+    dpi: RenderDpi,
+    allow_dist: bool,
+) -> Result<(i64, i64, u32, u32, Vec<u8>), Error> {
+    let extent = frame.child_by_local("extent").ok_or_else(unsupported)?;
     let cx: i64 = extent
         .attr_local("cx")
         .ok_or_else(unsupported)?
@@ -2150,18 +2383,16 @@ fn plain_inline_image(
         .map_err(|_| unsupported())?;
     let width_px = emu_px(cx, dpi)?;
     let height_px = emu_px(cy, dpi)?;
-    // ??????inline ??? dist ????? 0?? 0 ? NI?
-    for key in ["distT", "distB", "distL", "distR"] {
-        if let Some(v) = inline.attr_local(key) {
-            if v != "0" {
-                return Err(unsupported());
+    if !allow_dist {
+        for key in ["distT", "distB", "distL", "distR"] {
+            if let Some(v) = frame.attr_local(key) {
+                if v != "0" {
+                    return Err(unsupported());
+                }
             }
         }
     }
-    if inline.child_by_local("anchor").is_some() {
-        return Err(unsupported());
-    }
-    let pic = find_local_desc(inline, "pic").ok_or_else(unsupported)?;
+    let pic = find_local_desc(frame, "pic").ok_or_else(unsupported)?;
     let blip_fill = pic.child_by_local("blipFill").ok_or_else(unsupported)?;
     if blip_fill.child_by_local("tile").is_some() || fill_rect_moves(blip_fill) {
         return Err(unsupported());
@@ -2169,13 +2400,10 @@ fn plain_inline_image(
     let blip = blip_fill.child_by_local("blip").ok_or_else(unsupported)?;
     accept_blip_alpha(blip)?;
     let rid = super::picture::blip_embed(drawing).ok_or_else(unsupported)?;
-    if super::picture::blip_link(drawing).is_some() {
-        // ??? link ??????
-        if super::picture::blip_embed(drawing).is_none() {
-            return Err(unsupported());
-        }
+    if super::picture::blip_link(drawing).is_some() && super::picture::blip_embed(drawing).is_none()
+    {
+        return Err(unsupported());
     }
-    // ?? embed ???? link NI?
     let media = super::picture::resolve_embed(pkg, doc_part, &rid)?;
     let bytes = pkg.get(&media)?;
     let (mut sw, mut sh, mut rgba) = decode_png(bytes)?;
@@ -2187,11 +2415,543 @@ fn plain_inline_image(
     let rgba = if sw == width_px && sh == height_px {
         rgba
     } else {
-        // extent 与源（或裁完）像素不一致时按目标尺寸缩放，不再整页 NI。
-        // 目标宽高仍来自 emu_px 的整数截断，不改成四舍五入。
         scale_rgba(&rgba, sw, sh, width_px, height_px)?
     };
     Ok((cx, cy, width_px, height_px, rgba))
+}
+
+fn parse_bool_attr(raw: Option<&str>, default: bool) -> Result<bool, Error> {
+    match raw {
+        None => Ok(default),
+        Some("1") | Some("true") | Some("on") => Ok(true),
+        Some("0") | Some("false") | Some("off") => Ok(false),
+        Some(_) => Err(unsupported()),
+    }
+}
+
+fn parse_dist_attr(frame: &Element, name: &str, default_emu: i64) -> Result<i64, Error> {
+    let emu: i64 = match frame.attr_local(name) {
+        None => default_emu,
+        Some(raw) => raw.parse().map_err(|_| unsupported())?,
+    };
+    if emu < 0 {
+        return Err(unsupported());
+    }
+    emu_twip(emu)
+}
+
+fn parse_anchor(
+    pkg: &Package,
+    doc_part: &str,
+    drawing: &Element,
+    anchor: &Element,
+    dpi: RenderDpi,
+) -> Result<PendingFloat, Error> {
+    if parse_bool_attr(anchor.attr_local("simplePos"), false)? {
+        return Err(unsupported());
+    }
+    let frame = decode_pic_frame(pkg, doc_part, drawing, anchor, dpi, true)?;
+    let mut wrap = None;
+    let mut side = WrapSide::Both;
+    for child in anchor.element_children() {
+        match child.local_name() {
+            "simplePos" | "positionH" | "positionV" | "extent" | "effectExtent" | "docPr"
+            | "cNvGraphicFramePr" | "graphic" => {}
+            "sizeRelH" | "sizeRelV" => return Err(unsupported()),
+            "wrapPolygon" => return Err(unsupported()),
+            name => {
+                if let Some(kind) = wrap_kind_from_local(name) {
+                    if wrap.is_some() {
+                        return Err(unsupported());
+                    }
+                    if child.child_by_local("wrapPolygon").is_some() {
+                        return Err(unsupported());
+                    }
+                    wrap = Some(kind);
+                    if matches!(kind, FloatWrap::Square) {
+                        side = parse_wrap_side(child)?;
+                    }
+                } else {
+                    return Err(unsupported());
+                }
+            }
+        }
+    }
+    let wrap = wrap.ok_or_else(unsupported)?;
+    let behind = parse_bool_attr(anchor.attr_local("behindDoc"), false)?;
+    Ok(PendingFloat {
+        cx_emu: frame.0,
+        cy_emu: frame.1,
+        width_px: frame.2,
+        height_px: frame.3,
+        rgba: frame.4,
+        wrap,
+        side,
+        dist_t: parse_dist_attr(anchor, "distT", 0)?,
+        dist_b: parse_dist_attr(anchor, "distB", 0)?,
+        dist_l: parse_dist_attr(anchor, "distL", 0)?,
+        dist_r: parse_dist_attr(anchor, "distR", 0)?,
+        behind,
+        pos_h: parse_pos_h(anchor)?,
+        pos_v: parse_pos_v(anchor)?,
+    })
+}
+
+fn wrap_kind_from_local(name: &str) -> Option<FloatWrap> {
+    match name {
+        "wrapSquare" => Some(FloatWrap::Square),
+        "wrapTopAndBottom" => Some(FloatWrap::TopAndBottom),
+        "wrapTight" | "wrapThrough" => Some(FloatWrap::Square),
+        "wrapNone" => Some(FloatWrap::None),
+        _ => None,
+    }
+}
+
+fn parse_wrap_side(el: &Element) -> Result<WrapSide, Error> {
+    match el.attr_local("wrapText") {
+        None | Some("bothSides") => Ok(WrapSide::Both),
+        Some("left") => Ok(WrapSide::Left),
+        Some("right") => Ok(WrapSide::Right),
+        Some("largest") => Ok(WrapSide::Largest),
+        Some(_) => Err(unsupported()),
+    }
+}
+
+fn parse_pos_h(anchor: &Element) -> Result<FloatPosH, Error> {
+    let el = anchor.child_by_local("positionH").ok_or_else(unsupported)?;
+    let from = match el.attr_local("relativeFrom") {
+        Some("page") => HFrom::Page,
+        Some("margin") | Some("column") => HFrom::Margin,
+        _ => return Err(unsupported()),
+    };
+    parse_h_mode(el, from)
+}
+
+fn parse_pos_v(anchor: &Element) -> Result<FloatPosV, Error> {
+    let el = anchor.child_by_local("positionV").ok_or_else(unsupported)?;
+    let from = match el.attr_local("relativeFrom") {
+        Some("page") => VFrom::Page,
+        Some("margin") => VFrom::Margin,
+        Some("paragraph") => VFrom::Paragraph,
+        _ => return Err(unsupported()),
+    };
+    parse_v_mode(el, from)
+}
+
+fn parse_h_mode(el: &Element, from: HFrom) -> Result<FloatPosH, Error> {
+    let mut offset = None;
+    let mut align = None;
+    for child in el.element_children() {
+        match child.local_name() {
+            "posOffset" => {
+                if offset.is_some() || align.is_some() {
+                    return Err(unsupported());
+                }
+                let raw = element_text(child);
+                offset = Some(raw.parse::<i64>().map_err(|_| unsupported())?);
+            }
+            "align" => {
+                if offset.is_some() || align.is_some() {
+                    return Err(unsupported());
+                }
+                align = Some(match element_text(child).as_str() {
+                    "left" => AlignH::Left,
+                    "center" => AlignH::Center,
+                    "right" => AlignH::Right,
+                    _ => return Err(unsupported()),
+                });
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    match (offset, align) {
+        (Some(emu), None) => Ok(FloatPosH::Offset { from, emu }),
+        (None, Some(align)) => Ok(FloatPosH::Align { from, align }),
+        _ => Err(unsupported()),
+    }
+}
+
+fn parse_v_mode(el: &Element, from: VFrom) -> Result<FloatPosV, Error> {
+    let mut offset = None;
+    let mut align = None;
+    for child in el.element_children() {
+        match child.local_name() {
+            "posOffset" => {
+                if offset.is_some() || align.is_some() {
+                    return Err(unsupported());
+                }
+                let raw = element_text(child);
+                offset = Some(raw.parse::<i64>().map_err(|_| unsupported())?);
+            }
+            "align" => {
+                if offset.is_some() || align.is_some() {
+                    return Err(unsupported());
+                }
+                align = Some(match element_text(child).as_str() {
+                    "top" => AlignV::Top,
+                    "center" => AlignV::Center,
+                    "bottom" => AlignV::Bottom,
+                    _ => return Err(unsupported()),
+                });
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    match (offset, align) {
+        (Some(emu), None) => Ok(FloatPosV::Offset { from, emu }),
+        (None, Some(AlignV::Center | AlignV::Bottom)) if from == VFrom::Paragraph => {
+            Err(unsupported())
+        }
+        (None, Some(align)) => Ok(FloatPosV::Align { from, align }),
+        _ => Err(unsupported()),
+    }
+}
+
+fn resolve_pos_h(
+    pos: &FloatPosH,
+    width_twip: i64,
+    page_w: i64,
+    margin_left: i64,
+    body_w: i64,
+) -> Result<i64, Error> {
+    let (origin, span) = match pos {
+        FloatPosH::Offset { from, .. } | FloatPosH::Align { from, .. } => match from {
+            HFrom::Page => (0, page_w),
+            HFrom::Margin => (margin_left, body_w),
+        },
+    };
+    match pos {
+        FloatPosH::Offset { emu, .. } => Ok(origin.saturating_add(emu_twip(*emu)?)),
+        FloatPosH::Align { align, .. } => Ok(match align {
+            AlignH::Left => origin,
+            AlignH::Center => origin.saturating_add((span.saturating_sub(width_twip)) / 2),
+            AlignH::Right => origin.saturating_add(span.saturating_sub(width_twip)),
+        }),
+    }
+}
+
+fn resolve_pos_v(
+    pos: &FloatPosV,
+    height_twip: i64,
+    page_h: i64,
+    margin_top: i64,
+    body_h: i64,
+    para_top: i64,
+) -> Result<i64, Error> {
+    match pos {
+        FloatPosV::Offset { from, emu } => {
+            let origin = match from {
+                VFrom::Page => 0,
+                VFrom::Margin => margin_top,
+                VFrom::Paragraph => para_top,
+            };
+            Ok(origin.saturating_add(emu_twip(*emu)?))
+        }
+        FloatPosV::Align { from, align } => {
+            let (origin, span) = match from {
+                VFrom::Page => (0, page_h),
+                VFrom::Margin => (margin_top, body_h),
+                VFrom::Paragraph => match align {
+                    AlignV::Top => (para_top, 0),
+                    AlignV::Center | AlignV::Bottom => return Err(unsupported()),
+                },
+            };
+            Ok(match align {
+                AlignV::Top => origin,
+                AlignV::Center => origin.saturating_add((span.saturating_sub(height_twip)) / 2),
+                AlignV::Bottom => origin.saturating_add(span.saturating_sub(height_twip)),
+            })
+        }
+    }
+}
+
+fn place_floats(
+    floats: &[PendingFloat],
+    para_top: i64,
+    page: &mut Page,
+    page_index: usize,
+    wrap_boxes: &mut Vec<WrapBox>,
+    page_w: i64,
+    page_h: i64,
+    margin_left: i64,
+    margin_top: i64,
+    body_w: i64,
+    body_h: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    for img in floats {
+        let w_twip = emu_twip(img.cx_emu)?;
+        let h_twip = emu_twip(img.cy_emu)?;
+        if w_twip <= 0 || h_twip <= 0 {
+            return Err(unsupported());
+        }
+        let left = resolve_pos_h(&img.pos_h, w_twip, page_w, margin_left, body_w)?;
+        let top = resolve_pos_v(&img.pos_v, h_twip, page_h, margin_top, body_h, para_top)?;
+        if left < 0 || top < 0 {
+            return Err(unsupported());
+        }
+        let right = left.saturating_add(w_twip);
+        let bottom = top.saturating_add(h_twip);
+        if right > page_w || bottom > page_h {
+            return Err(unsupported());
+        }
+        // 像素框也必须落在页内，paint_image 对越界是失败。
+        let _ = dpi;
+        page.images.push(ImageBlit {
+            left_twip: left,
+            top_twip: top,
+            width_px: img.width_px,
+            height_px: img.height_px,
+            rgba: img.rgba.clone(),
+            front: !img.behind,
+        });
+        if img.wrap != FloatWrap::None {
+            wrap_boxes.push(WrapBox {
+                page: page_index,
+                left,
+                top,
+                right,
+                bottom,
+                dist_t: img.dist_t,
+                dist_b: img.dist_b,
+                dist_l: img.dist_l,
+                dist_r: img.dist_r,
+                mode: img.wrap,
+                side: img.side,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn current_page(pages: &[Page]) -> usize {
+    pages.len().saturating_sub(1)
+}
+
+fn top_and_bottom_bump(boxes: &[WrapBox], page: usize, line_y: i64, line_h: i64) -> Option<i64> {
+    let mut bump = None;
+    for b in boxes
+        .iter()
+        .filter(|b| b.page == page && b.mode == FloatWrap::TopAndBottom)
+    {
+        let top = b.top.saturating_sub(b.dist_t);
+        let bot = b.bottom.saturating_add(b.dist_b);
+        if line_y < bot && line_y.saturating_add(line_h) > top {
+            bump = Some(bump.map_or(bot, |n: i64| n.max(bot)));
+        }
+    }
+    bump
+}
+
+fn square_bottom_bump(boxes: &[WrapBox], page: usize, line_y: i64, line_h: i64) -> Option<i64> {
+    let mut bump = None;
+    for b in boxes
+        .iter()
+        .filter(|b| b.page == page && b.mode == FloatWrap::Square)
+    {
+        let top = b.top.saturating_sub(b.dist_t);
+        let bot = b.bottom.saturating_add(b.dist_b);
+        if line_y < bot && line_y.saturating_add(line_h) > top {
+            bump = Some(bump.map_or(bot, |n: i64| n.max(bot)));
+        }
+    }
+    bump
+}
+
+fn square_gaps(
+    boxes: &[WrapBox],
+    page: usize,
+    line_y: i64,
+    line_h: i64,
+    content_left: i64,
+    content_right: i64,
+) -> Vec<(i64, i64)> {
+    let mut blocked: Vec<(i64, i64)> = Vec::new();
+    let mut sides: Vec<(WrapSide, i64, i64)> = Vec::new();
+    for b in boxes
+        .iter()
+        .filter(|b| b.page == page && b.mode == FloatWrap::Square)
+    {
+        let top = b.top.saturating_sub(b.dist_t);
+        let bot = b.bottom.saturating_add(b.dist_b);
+        if line_y >= bot || line_y.saturating_add(line_h) <= top {
+            continue;
+        }
+        let l = b.left.saturating_sub(b.dist_l);
+        let r = b.right.saturating_add(b.dist_r);
+        blocked.push((l, r));
+        sides.push((b.side, l, r));
+    }
+    if blocked.is_empty() {
+        let w = content_right.saturating_sub(content_left);
+        return if w > 0 {
+            vec![(content_left, w)]
+        } else {
+            Vec::new()
+        };
+    }
+    blocked.sort_by_key(|p| p.0);
+    let mut merged: Vec<(i64, i64)> = Vec::new();
+    for (l, r) in blocked {
+        if let Some(last) = merged.last_mut() {
+            if l <= last.1 {
+                last.1 = last.1.max(r);
+                continue;
+            }
+        }
+        merged.push((l, r));
+    }
+    let mut gaps: Vec<(i64, i64)> = Vec::new();
+    let mut cursor = content_left;
+    for (l, r) in merged {
+        if l > cursor {
+            let w = l - cursor;
+            if w > 0 {
+                gaps.push((cursor, w));
+            }
+        }
+        cursor = cursor.max(r);
+    }
+    if content_right > cursor {
+        gaps.push((cursor, content_right - cursor));
+    }
+    for (side, l, r) in &sides {
+        match side {
+            WrapSide::Both => {}
+            WrapSide::Left => gaps.retain(|(x, w)| x.saturating_add(*w) <= *l),
+            WrapSide::Right => gaps.retain(|(x, _)| *x >= *r),
+            WrapSide::Largest => {}
+        }
+    }
+    if sides.iter().any(|(s, _, _)| *s == WrapSide::Largest) && gaps.len() > 1 {
+        if let Some(best) = gaps.iter().copied().max_by_key(|(_, w)| *w) {
+            gaps = vec![best];
+        }
+    }
+    gaps
+}
+
+fn layout_text_with_floats(
+    line: &PendingText,
+    floats: &[PendingFloat],
+    wrap_boxes: &mut Vec<WrapBox>,
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    margin_left: i64,
+    margin_top: i64,
+    body_w: i64,
+    body_h: i64,
+    page_w: i64,
+    page_h: i64,
+    page_bottom: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let content_w = body_w.saturating_sub(line.indent_twip.max(0));
+    if content_w <= 0 {
+        return Err(unsupported());
+    }
+    let left_twip = margin_left.saturating_add(line.indent_twip);
+    if left_twip < 0 {
+        return Err(unsupported());
+    }
+    let content_right = left_twip.saturating_add(content_w);
+    let adv = line_advance_spaced(line.sz, line.line)?;
+    let first_lead = line.before_twip.max(0);
+    ensure_space(
+        pages,
+        y,
+        at_page_top,
+        margin_top,
+        page_bottom,
+        first_lead.saturating_add(adv),
+    )?;
+    *y = y.saturating_add(first_lead);
+    let page_index = current_page(pages);
+    place_floats(
+        floats,
+        *y,
+        pages.last_mut().ok_or_else(unsupported)?,
+        page_index,
+        wrap_boxes,
+        page_w,
+        page_h,
+        margin_left,
+        margin_top,
+        body_w,
+        body_h,
+        dpi,
+    )?;
+    let mut rest = line.text.clone();
+    let mut stalled = 0u32;
+    while !rest.is_empty() {
+        ensure_space(pages, y, at_page_top, margin_top, page_bottom, adv)?;
+        let page_index = current_page(pages);
+        if let Some(bump) = top_and_bottom_bump(wrap_boxes, page_index, *y, adv) {
+            if bump > *y {
+                *y = bump;
+                *at_page_top = false;
+                stalled = 0;
+                continue;
+            }
+        }
+        let gaps = square_gaps(wrap_boxes, page_index, *y, adv, left_twip, content_right);
+        if gaps.is_empty() {
+            if let Some(bump) = square_bottom_bump(wrap_boxes, page_index, *y, adv) {
+                if bump > *y {
+                    *y = bump;
+                    *at_page_top = false;
+                    stalled = 0;
+                    continue;
+                }
+            }
+            return Err(unsupported());
+        }
+        let mut consumed = false;
+        for (gx, gw) in gaps {
+            if rest.is_empty() {
+                break;
+            }
+            match fit_text_chunk(&rest, line.sz, &line.fonts, gw, dpi)? {
+                Some((prefix, tail)) if !prefix.is_empty() => {
+                    pages
+                        .last_mut()
+                        .ok_or_else(unsupported)?
+                        .texts
+                        .push(TextLine {
+                            text: prefix,
+                            sz: line.sz,
+                            left_twip: gx,
+                            top_twip: *y,
+                            body_w_twip: gw,
+                            fonts: line.fonts.clone(),
+                        });
+                    rest = tail.trim_start().to_string();
+                    consumed = true;
+                }
+                _ => {}
+            }
+        }
+        if !consumed {
+            stalled += 1;
+            if stalled > 2 {
+                return Err(unsupported());
+            }
+            if let Some(bump) = square_bottom_bump(wrap_boxes, page_index, *y, adv) {
+                if bump > *y {
+                    *y = bump;
+                    *at_page_top = false;
+                    continue;
+                }
+            }
+            return Err(unsupported());
+        }
+        stalled = 0;
+        *y = y.saturating_add(adv);
+        *at_page_top = false;
+    }
+    *y = y.saturating_add(line.after_twip.max(0));
+    Ok(())
 }
 
 fn sample_rgba(src: &[u8], src_w: u32, src_h: u32, x: i64, y: i64) -> [f64; 4] {
@@ -2877,13 +3637,19 @@ fn parse_plain_cell(
                     }
                 }
             }
-            "p" => match paragraph_kind(pkg, doc_part, child, dpi, defaults)? {
-                StoryPara::Image(_) | StoryPara::Mixed(_) | StoryPara::Table(_) => {
-                    return Err(unsupported())
+            "p" => {
+                let item = paragraph_kind(pkg, doc_part, child, dpi, defaults)?;
+                if !item.floats.is_empty() {
+                    return Err(unsupported());
                 }
-                StoryPara::Empty(flow) => paras.push(CellPara::Empty(flow)),
-                StoryPara::Text(text) => paras.push(CellPara::Text(text)),
-            },
+                match item.para {
+                    StoryPara::Image(_) | StoryPara::Mixed(_) | StoryPara::Table(_) => {
+                        return Err(unsupported())
+                    }
+                    StoryPara::Empty(flow) => paras.push(CellPara::Empty(flow)),
+                    StoryPara::Text(text) => paras.push(CellPara::Text(text)),
+                }
+            }
             "tbl" => return Err(unsupported()),
             _ => return Err(unsupported()),
         }

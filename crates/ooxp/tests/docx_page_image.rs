@@ -1114,6 +1114,250 @@ fn nonzero_alpha_mod_fix_is_not_implemented() {
 }
 
 #[cfg(windows)]
+fn first_pic_id(src: &std::path::Path) -> String {
+    let RunOutput::Inspect(tree) = run_ok(json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": src.to_string_lossy(),
+        "scope": { "from": 1, "maxParas": 8 }
+    })) else {
+        panic!("inspect");
+    };
+    if let Some(id) = tree["paragraphs"][0]["pictures"][0]["id"].as_str() {
+        return id.to_string();
+    }
+    format!("{}/pic:1", first_para_id(src))
+}
+
+#[cfg(windows)]
+fn apply_float_wrap(src: &std::path::Path, wrap: &str, extra: serde_json::Value) -> PathBuf {
+    let mut op = json!({
+        "op": "setPictureWrap",
+        "id": first_pic_id(src),
+        "kind": "anchor",
+        "wrap": wrap
+    });
+    if let Some(map) = extra.as_object() {
+        for (k, v) in map {
+            op[k] = v.clone();
+        }
+    }
+    apply_ops(src, json!([op]))
+}
+
+#[cfg(windows)]
+fn set_behind_doc(src: &std::path::Path, tag: &str, behind: bool) -> PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let key = "behindDoc=\"";
+        let Some(pos) = xml.find(key) else {
+            panic!("no behindDoc");
+        };
+        let start = pos + key.len();
+        let end = xml[start..].find('"').expect("quote") + start;
+        format!(
+            "{}{}{}",
+            &xml[..start],
+            if behind { "1" } else { "0" },
+            &xml[end..]
+        )
+    })
+}
+
+/// Fixture ink of opaque-64x32-red.png, not pure [255,0,0].
+const FIXTURE_RED: [u8; 3] = [220, 20, 60];
+
+const WRAP11: &str = "This line is intentionally long enough that it should not fit on one A4 content width at Calibri eleven point without wrapping in Word.";
+
+#[cfg(windows)]
+#[test]
+fn float_square_right_leaves_text_on_the_left() {
+    // 图靠正文右缘、square 绕排（左右默认 dist 180 twip = 12px）。文字应留在图左侧。
+    let src = create_text("float-sq-src", WRAP11);
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let doc = apply_float_wrap(
+        &pic,
+        "square",
+        json!({ "alignH": "right", "alignV": "top" }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    // 右对齐：x = 794 - 96 - 64 = 634。
+    assert_eq!(pixel(&rgb, 794, 634, 96), FIXTURE_RED);
+    assert_eq!(pixel(&rgb, 794, 697, 127), FIXTURE_RED);
+    // 文字不应侵入图左 12px 间距之内。
+    for x in 622..698 {
+        for y in 96..128 {
+            if pixel(&rgb, 794, x, y) != FIXTURE_RED && pixel(&rgb, 794, x, y) != [255, 255, 255] {
+                panic!("text ink at ({x},{y}) overlaps square wrap box");
+            }
+        }
+    }
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(y, 96);
+    assert!(
+        x <= 97,
+        "text should still start near the left margin, x={x}"
+    );
+    assert!(w >= 200, "wrapped text plus picture should be wide, w={w}");
+    assert!(h >= 32, "h={h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn float_top_and_bottom_moves_text_below_the_picture() {
+    let src = create_text("float-tb-src", "A");
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let doc = apply_float_wrap(&pic, "topAndBottom", json!({ "offsetX": 0, "offsetY": 0 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(pixel(&rgb, 794, 96, 96), FIXTURE_RED);
+    assert_eq!(
+        ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED),
+        (96, 96, 64, 32)
+    );
+    // 「A」应到图下方，不再与 32px 图并排。
+    let (ax, ay, aw, ah) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert!(ay >= 128, "text should start below the picture, ay={ay}");
+    assert!(ax <= 97, "ax={ax}");
+    assert_eq!((aw, ah), (9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn float_none_behind_lets_text_paint_over_the_picture() {
+    let src = create_text("float-behind-src", "A");
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    // setPictureWrap wrap=none 默认 behindDoc=1。
+    let doc = apply_float_wrap(&pic, "none", json!({ "offsetX": 0, "offsetY": 0 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(pixel(&rgb, 794, 96, 96), FIXTURE_RED);
+    // 「A」墨迹盖在红图上。框左上角 (96,101) 可能仍是底图像素，取字干核对。
+    assert_eq!(
+        ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED),
+        (96, 101, 9, 9)
+    );
+    assert_eq!(pixel(&rgb, 794, 100, 107), [0, 0, 0]);
+}
+
+#[cfg(windows)]
+#[test]
+fn float_none_in_front_covers_text() {
+    let src = create_text("float-front-src", "A");
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let behind = apply_float_wrap(&pic, "none", json!({ "offsetX": 0, "offsetY": 0 }));
+    let doc = set_behind_doc(&behind, "front", false);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    // 图在文字之上，字母被红像素盖住。
+    assert_eq!(pixel(&rgb, 794, 96, 101), FIXTURE_RED);
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 64, 32));
+}
+
+#[cfg(windows)]
+#[test]
+fn float_tight_without_polygon_wraps_like_square() {
+    let src = create_text("float-tight-src", WRAP11);
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let doc = apply_float_wrap(&pic, "tight", json!({ "alignH": "right", "alignV": "top" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(pixel(&rgb, 794, 634, 96), FIXTURE_RED);
+    for x in 622..698 {
+        for y in 96..128 {
+            if pixel(&rgb, 794, x, y) != FIXTURE_RED && pixel(&rgb, 794, x, y) != [255, 255, 255] {
+                panic!("text ink at ({x},{y}) overlaps tight-as-square wrap box");
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn ink_box_of_color(rgb: &[u8], w: u32, h: u32, color: [u8; 3]) -> (u32, u32, u32, u32) {
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    let mut seen = false;
+    for y in 0..h {
+        for x in 0..w {
+            if pixel(rgb, w, x, y) == color {
+                seen = true;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    assert!(seen, "color not found");
+    (min_x, min_y, max_x - min_x + 1, max_y - min_y + 1)
+}
+
+#[cfg(windows)]
+fn ink_box_excluding(rgb: &[u8], w: u32, h: u32, skip: [u8; 3]) -> (u32, u32, u32, u32) {
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    let mut seen = false;
+    for y in 0..h {
+        for x in 0..w {
+            let p = pixel(rgb, w, x, y);
+            if p != [255, 255, 255] && p != skip {
+                seen = true;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    assert!(seen, "no non-skip ink");
+    (min_x, min_y, max_x - min_x + 1, max_y - min_y + 1)
+}
+
+#[cfg(windows)]
 fn empty_cells(rows: usize, cols: usize) -> Vec<Vec<&'static str>> {
     vec![vec![""; cols]; rows]
 }
