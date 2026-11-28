@@ -1,5 +1,5 @@
 //! 幻灯片只读栅格化。先铺页底，再按文档顺序画形状、图、表和文字。
-//! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满的不透明嵌入 PNG，或两停点、直角、不透明的线性 `a:gradFill`。
+//! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满或基本平铺的不透明嵌入 PNG，或两停点、直角、不透明的线性 `a:gradFill`。
 //! 没有或画不了时铺白，不再往下继承。画不了的对象让整页失败，不交出缺一块的图。
 //! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
 //! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；视频或音频的海报 PNG 同样画，不解码媒体流。
@@ -107,7 +107,7 @@ fn paint_page_background(
     rgb: &mut [u8],
     width: u32,
     height: u32,
-    _dpi: RenderDpi,
+    dpi: RenderDpi,
 ) -> Result<(), Error> {
     let layout_part = linked_part(pkg, slide_part, "/slideLayout")?;
     let layout_doc = match &layout_part {
@@ -163,7 +163,7 @@ fn paint_page_background(
         }
         if let Some(pr) = bg.child_by_local("bgPr") {
             if let Some(fill) = page_blip_fill(pr) {
-                if paint_opaque_page_blip(pkg, part, fill, rgb, width, height) {
+                if paint_opaque_page_blip(pkg, part, fill, rgb, width, height, dpi) {
                     return Ok(());
                 }
             }
@@ -221,8 +221,8 @@ fn page_blip_fill(pr: &Element) -> Option<&Element> {
     fill
 }
 
-/// 只画没有旋转、没有裁剪、拉伸铺满、全部不透明的嵌入 PNG。其余页底图返回 false，由调用方铺白。
-/// 不走 t93u 对透明放大的残差接受。
+/// 只画没有旋转、没有裁剪、拉伸铺满或基本平铺、全部不透明的嵌入 PNG。其余页底图返回 false，由调用方铺白。
+/// 不走 t93u 对透明放大的残差接受。负 fillRect、裁剪平铺等未覆盖变体仍铺白，不因此让整页失败。
 fn paint_opaque_page_blip(
     pkg: &Package,
     part: &str,
@@ -230,8 +230,9 @@ fn paint_opaque_page_blip(
     rgb: &mut [u8],
     width: u32,
     height: u32,
+    dpi: RenderDpi,
 ) -> bool {
-    if fill.child_by_local("tile").is_some() || fill_rect_moves(fill) {
+    if fill_rect_moves(fill) {
         return false;
     }
     if let Some(rect) = fill.child_by_local("srcRect") {
@@ -242,6 +243,31 @@ fn paint_opaque_page_blip(
         if cropped {
             return false;
         }
+    }
+    if let Ok(Some(tile)) = parse_tile(fill, dpi) {
+        let Ok(image) = load_blip_png(pkg, part, fill) else {
+            return false;
+        };
+        if !image_is_opaque(&image) {
+            return false;
+        }
+        return paint_tiled_image(
+            rgb,
+            width,
+            height,
+            0,
+            0,
+            width,
+            height,
+            &image,
+            None,
+            tile,
+            |_, _| 255,
+        )
+        .is_ok();
+    }
+    if fill.child_by_local("tile").is_some() {
+        return false;
     }
     let Ok(image) = load_blip_png(pkg, part, fill) else {
         return false;
@@ -2261,6 +2287,7 @@ fn paint_rect(
             rgb,
             width,
             height,
+            dpi,
             |_, _| 255,
         )?;
         paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
@@ -2306,6 +2333,7 @@ fn paint_ellipse(
                 rgb,
                 width,
                 height,
+                dpi,
                 |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
             )?;
         }
@@ -2351,6 +2379,7 @@ fn paint_round(
             rgb,
             width,
             height,
+            dpi,
             |px, py| {
                 if inside_round(px, py, round.x, round.y, round.w, round.h, round.radius) {
                     255
@@ -5048,6 +5077,7 @@ fn paint_blip_fill(
     rgb: &mut [u8],
     width: u32,
     height: u32,
+    dpi: RenderDpi,
     cover: impl Fn(i32, i32) -> u8,
 ) -> Result<(), Error> {
     if dest_w == 0 || dest_h == 0 {
@@ -5055,6 +5085,16 @@ fn paint_blip_fill(
     }
     let image = load_blip_png(pkg, slide_part, fill)?;
     let crop = source_window(fill, image.w, image.h)?;
+    let (dest_x, dest_y, dest_w, dest_h) = fill_rect_dest(fill, dest_x, dest_y, dest_w, dest_h)?;
+    if dest_w == 0 || dest_h == 0 {
+        return Ok(());
+    }
+    if let Some(tile) = parse_tile(fill, dpi)? {
+        paint_tiled_image(
+            rgb, width, height, dest_x, dest_y, dest_w, dest_h, &image, crop, tile, cover,
+        )?;
+        return Ok(());
+    }
     paint_image_covered(
         rgb, width, height, dest_x, dest_y, dest_w, dest_h, &image, crop, cover,
     )?;
@@ -5065,12 +5105,6 @@ fn load_blip_png(pkg: &Package, slide_part: &str, fill: &Element) -> Result<Rgba
     let Some(blip) = fill.child_by_local("blip") else {
         return Err(unsupported());
     };
-    if blip
-        .element_children()
-        .any(|child| child.local_name() != "extLst")
-    {
-        return Err(unsupported());
-    }
     let Some(rid) = blip.attr_local("embed").filter(|s| !s.is_empty()) else {
         return Err(unsupported());
     };
@@ -5079,7 +5113,9 @@ fn load_blip_png(pkg: &Package, slide_part: &str, fill: &Element) -> Result<Rgba
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err(unsupported());
     }
-    decode_png(bytes)
+    let mut image = decode_png(bytes)?;
+    apply_blip_effects(&mut image, blip)?;
+    Ok(image)
 }
 
 fn blit_pic(
@@ -5108,6 +5144,31 @@ fn blit_pic(
     let dest_h = dest_h as u32;
     let crop = source_window(fill, image.w, image.h)?;
     let (flip_h, flip_v, rot) = pic_xfrm(pic)?;
+    let tiled = parse_tile(fill, dpi)?;
+    let moved = fill_rect_moves(fill);
+    if (tiled.is_some() || moved) && (flip_h || flip_v || rot_is_on(rot)) {
+        return Err(unsupported());
+    }
+    let (dest_x, dest_y, dest_w, dest_h) = fill_rect_dest(fill, dest_x, dest_y, dest_w, dest_h)?;
+    if dest_w == 0 || dest_h == 0 {
+        return Ok(());
+    }
+    if let Some(tile) = tiled {
+        paint_tiled_image(
+            rgb,
+            width,
+            height,
+            dest_x,
+            dest_y,
+            dest_w,
+            dest_h,
+            &image,
+            crop,
+            tile,
+            |_, _| 255,
+        )?;
+        return Ok(());
+    }
     if !flip_h && !flip_v && !rot_is_on(rot) {
         paint_image(
             rgb, width, height, dest_x, dest_y, dest_w, dest_h, &image, crop,
@@ -5189,7 +5250,7 @@ fn raster_image(
     if src_w == dest_w && src_h == dest_h {
         return extract_rgba(image, sx0, sy0, src_w, src_h);
     }
-    if dest_w < src_w || dest_h < src_h || dest_w > MAX_PX || dest_h > MAX_PX {
+    if dest_w > MAX_PX || dest_h > MAX_PX {
         return Err(unsupported());
     }
     #[cfg(windows)]
@@ -5396,9 +5457,6 @@ fn source_window(
     } else {
         return Ok(None);
     };
-    if fill.child_by_local("tile").is_some() || fill_rect_moves(fill) {
-        return Err(unsupported());
-    }
     let Some(rect) = fill.child_by_local("srcRect") else {
         return Ok(None);
     };
@@ -5459,6 +5517,320 @@ fn fill_rect_moves(fill: &Element) -> bool {
         rect.attr(name)
             .is_some_and(|raw| raw.parse::<i64>().ok() != Some(0))
     })
+}
+
+fn parse_i64_attr(el: &Element, name: &str) -> Result<Option<i64>, Error> {
+    match el.attr(name) {
+        None => Ok(None),
+        Some(raw) => raw.trim().parse().map(Some).map_err(|_| unsupported()),
+    }
+}
+
+fn percent_round(pct: i64, extent: u32) -> i32 {
+    let prod = i128::from(pct) * i128::from(extent);
+    let n = if prod >= 0 {
+        (prod + 50_000) / 100_000
+    } else {
+        (prod - 50_000) / 100_000
+    };
+    n.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
+}
+
+/// 非负 `fillRect` 把图画进内缩后的目标框。负偏移仍整页失败。
+fn fill_rect_dest(
+    fill: &Element,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+) -> Result<(i32, i32, u32, u32), Error> {
+    let Some(rect) = fill
+        .child_by_local("stretch")
+        .and_then(|stretch| stretch.child_by_local("fillRect"))
+    else {
+        return Ok((dest_x, dest_y, dest_w, dest_h));
+    };
+    let l = parse_i64_attr(rect, "l")?.unwrap_or(0);
+    let t = parse_i64_attr(rect, "t")?.unwrap_or(0);
+    let r = parse_i64_attr(rect, "r")?.unwrap_or(0);
+    let b = parse_i64_attr(rect, "b")?.unwrap_or(0);
+    if l < 0 || t < 0 || r < 0 || b < 0 {
+        return Err(unsupported());
+    }
+    let left = percent_round(l, dest_w);
+    let top = percent_round(t, dest_h);
+    let right = percent_round(r, dest_w);
+    let bottom = percent_round(b, dest_h);
+    if left < 0 || top < 0 || right < 0 || bottom < 0 {
+        return Err(unsupported());
+    }
+    let left = left as u32;
+    let top = top as u32;
+    let right = right as u32;
+    let bottom = bottom as u32;
+    if left.saturating_add(right) >= dest_w || top.saturating_add(bottom) >= dest_h {
+        return Ok((dest_x, dest_y, 0, 0));
+    }
+    Ok((
+        dest_x.saturating_add_unsigned(left),
+        dest_y.saturating_add_unsigned(top),
+        dest_w - left - right,
+        dest_h - top - bottom,
+    ))
+}
+
+#[derive(Clone, Copy)]
+enum TileAlign {
+    Tl,
+    T,
+    Tr,
+    L,
+    Ctr,
+    R,
+    Bl,
+    B,
+    Br,
+}
+
+struct TileSpec {
+    tx: i32,
+    ty: i32,
+    sx: i64,
+    sy: i64,
+    algn: TileAlign,
+}
+
+fn parse_tile(fill: &Element, dpi: RenderDpi) -> Result<Option<TileSpec>, Error> {
+    let Some(tile) = fill.child_by_local("tile") else {
+        return Ok(None);
+    };
+    if let Some(flip) = tile.attr("flip") {
+        let flip = flip.trim();
+        if !flip.is_empty() && !flip.eq_ignore_ascii_case("none") {
+            return Err(unsupported());
+        }
+    }
+    let sx = parse_i64_attr(tile, "sx")?.unwrap_or(100_000);
+    let sy = parse_i64_attr(tile, "sy")?.unwrap_or(100_000);
+    if !(1..=10_000_000).contains(&sx) || !(1..=10_000_000).contains(&sy) {
+        return Err(unsupported());
+    }
+    let tx = emu_px(parse_i64_attr(tile, "tx")?.unwrap_or(0), dpi);
+    let ty = emu_px(parse_i64_attr(tile, "ty")?.unwrap_or(0), dpi);
+    let algn = match tile.attr("algn").map(str::trim) {
+        None | Some("") | Some("tl") => TileAlign::Tl,
+        Some("t") => TileAlign::T,
+        Some("tr") => TileAlign::Tr,
+        Some("l") => TileAlign::L,
+        Some("ctr") => TileAlign::Ctr,
+        Some("r") => TileAlign::R,
+        Some("bl") => TileAlign::Bl,
+        Some("b") => TileAlign::B,
+        Some("br") => TileAlign::Br,
+        Some(_) => return Err(unsupported()),
+    };
+    Ok(Some(TileSpec {
+        tx,
+        ty,
+        sx,
+        sy,
+        algn,
+    }))
+}
+
+fn div_floor(a: i32, b: i32) -> i32 {
+    if b <= 0 {
+        return 0;
+    }
+    if a >= 0 {
+        a / b
+    } else if a % b == 0 {
+        a / b
+    } else {
+        a / b - 1
+    }
+}
+
+fn tile_origin(
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+    tile_w: u32,
+    tile_h: u32,
+    tile: &TileSpec,
+) -> (i32, i32) {
+    let dw = dest_w as i32;
+    let dh = dest_h as i32;
+    let tw = tile_w as i32;
+    let th = tile_h as i32;
+    let (ox, oy) = match tile.algn {
+        TileAlign::Tl => (dest_x, dest_y),
+        TileAlign::T => (dest_x + (dw - tw) / 2, dest_y),
+        TileAlign::Tr => (dest_x + dw - tw, dest_y),
+        TileAlign::L => (dest_x, dest_y + (dh - th) / 2),
+        TileAlign::Ctr => (dest_x + (dw - tw) / 2, dest_y + (dh - th) / 2),
+        TileAlign::R => (dest_x + dw - tw, dest_y + (dh - th) / 2),
+        TileAlign::Bl => (dest_x, dest_y + dh - th),
+        TileAlign::B => (dest_x + (dw - tw) / 2, dest_y + dh - th),
+        TileAlign::Br => (dest_x + dw - tw, dest_y + dh - th),
+    };
+    (ox + tile.tx, oy + tile.ty)
+}
+
+fn paint_tiled_image(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+    image: &Rgba,
+    crop: Option<(u32, u32, u32, u32)>,
+    tile: TileSpec,
+    cover: impl Fn(i32, i32) -> u8,
+) -> Result<(), Error> {
+    if dest_w == 0 || dest_h == 0 {
+        return Ok(());
+    }
+    let (sx0, sy0, src_w, src_h) = match crop {
+        Some((x, y, w, h)) => (x, y, w, h),
+        None => (0, 0, image.w, image.h),
+    };
+    let tile_w = ((i128::from(src_w) * i128::from(tile.sx) + 50_000) / 100_000) as i64;
+    let tile_h = ((i128::from(src_h) * i128::from(tile.sy) + 50_000) / 100_000) as i64;
+    if tile_w < 1 || tile_h < 1 || tile_w as u32 > MAX_PX || tile_h as u32 > MAX_PX {
+        return Err(unsupported());
+    }
+    let tile_w = tile_w as u32;
+    let tile_h = tile_h as u32;
+    let tile_img = if tile_w == src_w && tile_h == src_h {
+        extract_rgba(image, sx0, sy0, src_w, src_h)?
+    } else {
+        raster_image(image, crop, dest_x, dest_y, tile_w, tile_h)?
+    };
+    let (ox, oy) = tile_origin(dest_x, dest_y, dest_w, dest_h, tile_w, tile_h, &tile);
+    let tw = tile_w as i32;
+    let th = tile_h as i32;
+    let col0 = div_floor(dest_x - ox, tw);
+    let row0 = div_floor(dest_y - oy, th);
+    let col1 = div_floor(
+        dest_x.saturating_add_unsigned(dest_w).saturating_sub(1) - ox,
+        tw,
+    );
+    let row1 = div_floor(
+        dest_y.saturating_add_unsigned(dest_h).saturating_sub(1) - oy,
+        th,
+    );
+    for row in row0..=row1 {
+        for col in col0..=col1 {
+            let Some(tx) = ox.checked_add(col.checked_mul(tw).ok_or_else(unsupported)?) else {
+                continue;
+            };
+            let Some(ty) = oy.checked_add(row.checked_mul(th).ok_or_else(unsupported)?) else {
+                continue;
+            };
+            blit_tile_clipped(
+                rgb, width, height, dest_x, dest_y, dest_w, dest_h, tx, ty, tile_w, tile_h,
+                &tile_img, &cover,
+            );
+        }
+    }
+    Ok(())
+}
+
+fn blit_tile_clipped(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    clip_x: i32,
+    clip_y: i32,
+    clip_w: u32,
+    clip_h: u32,
+    tile_x: i32,
+    tile_y: i32,
+    tile_w: u32,
+    tile_h: u32,
+    image: &Rgba,
+    cover: &impl Fn(i32, i32) -> u8,
+) {
+    let clip_x1 = clip_x.saturating_add_unsigned(clip_w);
+    let clip_y1 = clip_y.saturating_add_unsigned(clip_h);
+    let tile_x1 = tile_x.saturating_add_unsigned(tile_w);
+    let tile_y1 = tile_y.saturating_add_unsigned(tile_h);
+    let x0 = tile_x.max(clip_x);
+    let y0 = tile_y.max(clip_y);
+    let x1 = tile_x1.min(clip_x1);
+    let y1 = tile_y1.min(clip_y1);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let sx0 = (x0 - tile_x) as u32;
+    let sy0 = (y0 - tile_y) as u32;
+    blit_image_window(
+        rgb,
+        width,
+        height,
+        x0,
+        y0,
+        (x1 - x0) as u32,
+        (y1 - y0) as u32,
+        image,
+        sx0,
+        sy0,
+        |px, py| cover(px, py),
+    );
+}
+
+fn apply_blip_effects(image: &mut Rgba, blip: &Element) -> Result<(), Error> {
+    for child in blip.element_children() {
+        match child.local_name() {
+            "extLst" => {}
+            "grayscl" => grayscale_image(image),
+            "lumMod" => {
+                let amt = parse_i64_attr(child, "val")?.unwrap_or(100_000);
+                apply_lum(image, amt, 0);
+            }
+            "lumOff" => {
+                let amt = parse_i64_attr(child, "val")?.unwrap_or(0);
+                apply_lum(image, 100_000, amt);
+            }
+            "alphaModFix" => {
+                let amt = parse_i64_attr(child, "amt")?.unwrap_or(100_000);
+                apply_alpha_mod(image, amt);
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
+fn grayscale_image(image: &mut Rgba) {
+    for px in image.px.chunks_exact_mut(4) {
+        let y =
+            (u32::from(px[0]) * 77 + u32::from(px[1]) * 150 + u32::from(px[2]) * 29 + 128) / 256;
+        let y = y.min(255) as u8;
+        px[0] = y;
+        px[1] = y;
+        px[2] = y;
+    }
+}
+
+fn apply_lum(image: &mut Rgba, lum_mod: i64, lum_off: i64) {
+    for px in image.px.chunks_exact_mut(4) {
+        for c in &mut px[..3] {
+            let v = i64::from(*c) * lum_mod / 100_000 + 255 * lum_off / 100_000;
+            *c = v.clamp(0, 255) as u8;
+        }
+    }
+}
+
+fn apply_alpha_mod(image: &mut Rgba, amt: i64) {
+    for px in image.px.chunks_exact_mut(4) {
+        let v = i64::from(px[3]) * amt / 100_000;
+        px[3] = v.clamp(0, 255) as u8;
+    }
 }
 
 fn pic_box(pic: &Element, chain: &[super::layout_check::GroupXfrm]) -> (i64, i64, i64, i64) {
@@ -5557,8 +5929,8 @@ fn paint_image_covered(
         );
         return Ok(());
     }
-    // 缩小，或一边放大一边缩小，未对照官方，整页失败。
-    if dest_w < src_w || dest_h < src_h || dest_w > MAX_PX || dest_h > MAX_PX {
+    // 放大、缩小或单轴缩放走同一套路径。位置和尺寸靠近 Office，残差不自动标通过。
+    if dest_w > MAX_PX || dest_h > MAX_PX {
         return Err(unsupported());
     }
     #[cfg(windows)]

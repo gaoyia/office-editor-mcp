@@ -1994,7 +1994,7 @@ fn theme_page_background_follows_the_measured_color() {
 }
 
 #[test]
-fn shape_blip_fill_is_painted_and_a_tile_fails() {
+fn shape_blip_fill_is_painted() {
     let src = tmp("blip-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -2049,17 +2049,313 @@ fn shape_blip_fill_is_painted_and_a_tile_fails() {
     assert_eq!(pixel(&rgb, w, 239, 143), [0x22, 0x88, 0x44]);
     assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
     assert_eq!(pixel(&rgb, w, 288, 96), [0xAA, 0xBB, 0xCC]);
+}
 
-    let tiled = tmp("blip-tile");
+fn pattern_2x2_png() -> Vec<u8> {
+    rgba_png(
+        2,
+        2,
+        &[
+            [0xFF, 0x00, 0x00, 255],
+            [0x00, 0xFF, 0x00, 255],
+            [0x00, 0x00, 0xFF, 255],
+            [0xFF, 0xFF, 0x00, 255],
+        ],
+    )
+}
+
+fn blip_shape_deck(tag: &str, png: &[u8], cx: i64, cy: i64) -> std::path::PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let png_path = src.with_extension("png");
+    std::fs::write(&png_path, png).unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "fill": { "type": "blip", "file": png_path.to_string_lossy() },
+                "x": 1828800,
+                "y": 914400,
+                "cx": cx,
+                "cy": cy
+            }
+        ]
+    }));
+    deck
+}
+
+fn picture_at_origin(tag: &str, png: &[u8], cx: i64, cy: i64) -> std::path::PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let png_path = src.with_extension("png");
+    std::fs::write(&png_path, png).unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertPicture",
+                "id": "slide:1",
+                "file": png_path.to_string_lossy(),
+                "x": 1828800,
+                "y": 914400,
+                "cx": cx,
+                "cy": cy
+            }
+        ]
+    }));
+    deck
+}
+
+fn export_slide_png(deck: &std::path::Path, tag: &str) -> (u32, Vec<u8>) {
+    let out = tmp(tag).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    (w, rgb)
+}
+
+#[test]
+fn shape_blip_tile_repeats_the_pattern() {
+    let deck = blip_shape_deck("blip-tile", &pattern_2x2_png(), 914400, 914400);
+    let tiled = tmp("blip-tile-painted");
     rewrite_slide(&deck, &tiled, |xml| {
         swap(xml, "<a:stretch><a:fillRect/></a:stretch>", "<a:tile/>")
+    });
+    let (w, rgb) = export_slide_png(&tiled, "blip-tile-out");
+    // 2x2 图案按 1:1 平铺进 96x96 框，原点在 (192,96)。
+    assert_eq!(pixel(&rgb, w, 192, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 193, 96), [0x00, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192, 97), [0x00, 0x00, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 193, 97), [0xFF, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 194, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192 + 95, 96 + 95), [0xFF, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 288, 96), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn shape_blip_tile_offset_shifts_the_pattern() {
+    let deck = blip_shape_deck("blip-tile-tx", &pattern_2x2_png(), 914400, 914400);
+    let painted = tmp("blip-tile-tx-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        swap(
+            xml,
+            "<a:stretch><a:fillRect/></a:stretch>",
+            "<a:tile tx=\"9525\"/>",
+        )
+    });
+    let (w, rgb) = export_slide_png(&painted, "blip-tile-tx-out");
+    // tx=9525 EMU = 1 像素，图案右移，左缘接到上一块的最右列。
+    assert_eq!(pixel(&rgb, w, 192, 96), [0x00, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 193, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn shape_blip_fill_rect_insets_the_image() {
+    let deck = blip_shape_deck(
+        "blip-fillrect",
+        &solid_png(8, 8, [0x22, 0x88, 0x44]),
+        914400,
+        914400,
+    );
+    let painted = tmp("blip-fillrect-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        swap(
+            xml,
+            "<a:stretch><a:fillRect/></a:stretch>",
+            "<a:stretch><a:fillRect l=\"25000\" t=\"25000\" r=\"25000\" b=\"25000\"/></a:stretch>",
+        )
+    });
+    let (w, rgb) = export_slide_png(&painted, "blip-fillrect-out");
+    // 96 像素框内缩 25% → 内框 (216,120) 48x48。
+    assert_eq!(pixel(&rgb, w, 216, 120), [0x22, 0x88, 0x44]);
+    assert_eq!(pixel(&rgb, w, 263, 167), [0x22, 0x88, 0x44]);
+    assert_eq!(pixel(&rgb, w, 215, 120), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 192, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 264, 120), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn shrinking_a_picture_is_drawn() {
+    let deck = picture_at_origin(
+        "scale-shrink",
+        &rgba_png(4, 4, &[[0x22, 0x88, 0x44, 255]; 16]),
+        19050,
+        19050,
+    );
+    let (w, rgb) = export_slide_png(&deck, "scale-shrink-out");
+    assert_eq!(pixel(&rgb, w, 192, 96), [0x22, 0x88, 0x44]);
+    assert_eq!(pixel(&rgb, w, 193, 97), [0x22, 0x88, 0x44]);
+    assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 194, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 192, 98), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn mixed_axis_picture_scale_is_drawn() {
+    let deck = picture_at_origin(
+        "scale-mix",
+        &rgba_png(4, 4, &[[0x22, 0x88, 0x44, 255]; 16]),
+        38100,
+        19050,
+    );
+    let (w, rgb) = export_slide_png(&deck, "scale-mix-out");
+    // 4x4 缩到 4x2：只缩高度。
+    assert_eq!(pixel(&rgb, w, 192, 96), [0x22, 0x88, 0x44]);
+    assert_eq!(pixel(&rgb, w, 195, 97), [0x22, 0x88, 0x44]);
+    assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 196, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 192, 98), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn blip_grayscale_and_lum_mod_are_drawn() {
+    let deck = blip_shape_deck(
+        "blip-gray",
+        &solid_png(8, 8, [0xFF, 0x00, 0x00]),
+        914400,
+        914400,
+    );
+    let gray = tmp("blip-gray-painted");
+    rewrite_slide(&deck, &gray, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            "<a:blip r:embed=\"rId2\"><a:grayscl/></a:blip>",
+        )
+    });
+    let (w, rgb) = export_slide_png(&gray, "blip-gray-out");
+    let p = pixel(&rgb, w, 192 + 40, 96 + 40);
+    assert_eq!(p[0], p[1], "gray r=g {p:?}");
+    assert_eq!(p[1], p[2], "gray g=b {p:?}");
+    assert_ne!(p, [0xFF, 0x00, 0x00]);
+    assert_ne!(p, [0xAA, 0xBB, 0xCC]);
+
+    let lum = tmp("blip-lum-painted");
+    rewrite_slide(&deck, &lum, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            "<a:blip r:embed=\"rId2\"><a:lumMod val=\"50000\"/></a:blip>",
+        )
+    });
+    let (_, rgb) = export_slide_png(&lum, "blip-lum-out");
+    let q = pixel(&rgb, w, 192 + 40, 96 + 40);
+    assert!(q[0] < 0xF0 && q[0] > 0x40, "dimmed red {q:?}");
+    assert!(q[1] < 0x40 && q[2] < 0x40, "not green/blue {q:?}");
+}
+
+#[test]
+fn negative_fill_rect_and_tile_flip_and_duotone_stay_unimplemented() {
+    let deck = blip_shape_deck(
+        "blip-ni",
+        &solid_png(8, 8, [0x22, 0x88, 0x44]),
+        914400,
+        914400,
+    );
+    let neg = tmp("blip-neg-fillrect");
+    rewrite_slide(&deck, &neg, |xml| {
+        swap(
+            xml,
+            "<a:stretch><a:fillRect/></a:stretch>",
+            "<a:stretch><a:fillRect l=\"-10000\"/></a:stretch>",
+        )
     });
     let err = run(&json!({
         "schemaVersion": 1,
         "action": "exportSlideImage",
-        "path": tiled.to_string_lossy(),
+        "path": neg.to_string_lossy(),
         "id": "slide:1",
-        "output": tmp("blip-tile-png").with_extension("png").to_string_lossy()
+        "output": tmp("blip-neg-out").with_extension("png").to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+
+    let flip = tmp("blip-tile-flip");
+    rewrite_slide(&deck, &flip, |xml| {
+        swap(
+            xml,
+            "<a:stretch><a:fillRect/></a:stretch>",
+            "<a:tile flip=\"xy\"/>",
+        )
+    });
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": flip.to_string_lossy(),
+        "id": "slide:1",
+        "output": tmp("blip-flip-out").with_extension("png").to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+
+    let duo = tmp("blip-duotone");
+    rewrite_slide(&deck, &duo, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            "<a:blip r:embed=\"rId2\"><a:duotone><a:srgbClr val=\"FF0000\"/><a:srgbClr val=\"0000FF\"/></a:duotone></a:blip>",
+        )
+    });
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": duo.to_string_lossy(),
+        "id": "slide:1",
+        "output": tmp("blip-duo-out").with_extension("png").to_string_lossy()
     })
     .to_string())
     .unwrap_err();
@@ -3288,62 +3584,6 @@ fn transparent_scale_up_keeps_geometry_on_windows() {
     );
 }
 
-#[test]
-fn shrinking_a_picture_is_not_implemented() {
-    let png = rgba_png(4, 4, &[[0x22, 0x88, 0x44, 255]; 16]);
-    let src = tmp("scale-shrink-src");
-    run_ok(json!({
-        "schemaVersion": 1,
-        "action": "create",
-        "path": src.to_string_lossy(),
-        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
-    }));
-    let tree = {
-        let RunOutput::Inspect(tree) = run_ok(json!({
-            "schemaVersion": 1,
-            "action": "inspect",
-            "path": src.to_string_lossy(),
-            "scope": { "slide": 1 }
-        })) else {
-            panic!("inspect");
-        };
-        tree
-    };
-    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
-    let png_path = src.with_extension("png");
-    std::fs::write(&png_path, png).unwrap();
-    let deck = tmp("scale-shrink-deck");
-    run_ok(json!({
-        "schemaVersion": 1,
-        "action": "apply",
-        "path": src.to_string_lossy(),
-        "output": deck.to_string_lossy(),
-        "ops": [
-            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
-            { "op": "deleteShape", "id": title },
-            {
-                "op": "insertPicture",
-                "id": "slide:1",
-                "file": png_path.to_string_lossy(),
-                "x": 1828800,
-                "y": 914400,
-                "cx": 19050,
-                "cy": 19050
-            }
-        ]
-    }));
-    let err = run(&json!({
-        "schemaVersion": 1,
-        "action": "exportSlideImage",
-        "path": deck.to_string_lossy(),
-        "id": "slide:1",
-        "output": tmp("scale-shrink-out").with_extension("png").to_string_lossy()
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
-}
-
 fn unique_4x4_png() -> Vec<u8> {
     let mut px = Vec::with_capacity(16);
     for (r, g, b) in [
@@ -3455,6 +3695,7 @@ fn export_cropped_picture_slide(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 fn export_cropped_should_fail(
     png: &[u8],
     cx: i64,
@@ -3877,13 +4118,55 @@ fn transparent_crop_then_scale_up_keeps_geometry_on_windows() {
 }
 
 #[test]
-fn shrinking_or_mixed_crop_scale_is_not_implemented() {
+fn cropped_shrink_and_mixed_scale_are_drawn() {
     let png = unique_4x4_png();
-    // 中心 2x2 缩到 1x1
-    export_cropped_should_fail(&png, 9525, 9525, 25000, 25000, 25000, 25000, "cs-shrink");
-    // 一边放大一边缩小
-    export_cropped_should_fail(&png, 38100, 9525, 25000, 25000, 25000, 25000, "cs-mix-wh");
-    export_cropped_should_fail(&png, 9525, 38100, 25000, 25000, 25000, 25000, "cs-mix-hw");
+    // 中心 2x2 缩到 1x1：目标格有图，不是页底。
+    let (w, _, rgb) = export_cropped_picture_slide(
+        &png,
+        1828800,
+        914400,
+        9525,
+        9525,
+        25000,
+        25000,
+        25000,
+        25000,
+        "AABBCC",
+        "cs-shrink",
+    );
+    let p = pixel(&rgb, w, 192, 96);
+    assert_ne!(p, [0xAA, 0xBB, 0xCC], "shrunk crop {p:?}");
+    assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
+    let (w, _, rgb) = export_cropped_picture_slide(
+        &png,
+        1828800,
+        914400,
+        38100,
+        9525,
+        25000,
+        25000,
+        25000,
+        25000,
+        "AABBCC",
+        "cs-mix-wh",
+    );
+    assert_ne!(pixel(&rgb, w, 192, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 192, 97), [0xAA, 0xBB, 0xCC]);
+    let (w, _, rgb) = export_cropped_picture_slide(
+        &png,
+        1828800,
+        914400,
+        9525,
+        38100,
+        25000,
+        25000,
+        25000,
+        25000,
+        "AABBCC",
+        "cs-mix-hw",
+    );
+    assert_ne!(pixel(&rgb, w, 192, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 193, 96), [0xAA, 0xBB, 0xCC]);
 }
 
 #[test]
