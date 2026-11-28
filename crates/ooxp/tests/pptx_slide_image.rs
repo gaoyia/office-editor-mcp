@@ -4621,7 +4621,6 @@ fn horizontal_merge_fill_spans_columns_with_nofill_borders() {
     );
 }
 
-
 fn mark_tc_attrs(xml: String, attrs: &[&str]) -> String {
     let mut out = xml;
     let mut from = 0usize;
@@ -4660,7 +4659,9 @@ fn vertical_merge_fill_spans_rows_with_table_style() {
         }
     }));
     let painted = tmp("vmerge-style-painted");
-    rewrite_slide(&deck, &painted, |xml| mark_tc_attrs(xml, &["rowSpan=\"2\"", "vMerge=\"1\""]));
+    rewrite_slide(&deck, &painted, |xml| {
+        mark_tc_attrs(xml, &["rowSpan=\"2\"", "vMerge=\"1\""])
+    });
     let out = tmp("vmerge-style.png").with_extension("png");
     run_ok(json!({
         "schemaVersion": 1,
@@ -4894,7 +4895,9 @@ fn malformed_vertical_merge_still_fails_the_slide() {
     }));
     let painted = tmp("vmerge-bad-painted");
     // 只有 vMerge、没有锚格 rowSpan，夹具不完整，保持 NI。
-    rewrite_slide(&deck, &painted, |xml| mark_tc_attrs(xml, &["", "vMerge=\"1\""]));
+    rewrite_slide(&deck, &painted, |xml| {
+        mark_tc_attrs(xml, &["", "vMerge=\"1\""])
+    });
     let out = tmp("vmerge-bad.png").with_extension("png");
     let err = run(&json!({
         "schemaVersion": 1,
@@ -4907,7 +4910,6 @@ fn malformed_vertical_merge_still_fails_the_slide() {
     .unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
-
 
 fn quadrant_png(w: u32, h: u32) -> Vec<u8> {
     let mut px = Vec::with_capacity((w * h) as usize);
@@ -5663,7 +5665,6 @@ fn unknown_preset_dash_still_fails_the_slide() {
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
 
-
 fn preset_deck(tag: &str, prst: &str) -> std::path::PathBuf {
     preset_deck_fill(tag, prst, "00AA00", "")
 }
@@ -5773,7 +5774,10 @@ fn common_polygons_and_flowchart_aliases_export() {
         "octagon",
         "pentagon",
     ] {
-        let (w, h, rgb) = export_preset(&preset_deck(&format!("prst-{prst}"), prst), &format!("prst-{prst}"));
+        let (w, h, rgb) = export_preset(
+            &preset_deck(&format!("prst-{prst}"), prst),
+            &format!("prst-{prst}"),
+        );
         assert_eq!((w, h), (1280, 720), "{prst} size");
         assert_eq!(pixel(&rgb, w, 240, 144), fill, "{prst} center");
         // 框外一点，避免雪佛龙/家形把左上顶点画进抗锯齿。
@@ -5789,13 +5793,20 @@ fn common_polygons_and_flowchart_aliases_export() {
         swap(xml, r#"prst="rect""#, r#"prst="flowChartProcess""#)
     });
     let (w, _, rgb) = export_preset(&process, "prst-fc-proc");
-    eprintln!("px 192,96 {:?} 200,100 {:?} 240,144 {:?}", pixel(&rgb, w, 192, 96), pixel(&rgb, w, 200, 100), pixel(&rgb, w, 240, 144));
+    eprintln!(
+        "px 192,96 {:?} 200,100 {:?} 240,144 {:?}",
+        pixel(&rgb, w, 192, 96),
+        pixel(&rgb, w, 200, 100),
+        pixel(&rgb, w, 240, 144)
+    );
     assert_eq!(pixel(&rgb, w, 192, 96), fill);
     assert_eq!(pixel(&rgb, w, 240, 144), fill);
     let decision = tmp("prst-fc-dec");
-    rewrite_slide(&preset_deck("prst-fc-dec-src", "diamond"), &decision, |xml| {
-        swap(xml, r#"prst="diamond""#, r#"prst="flowChartDecision""#)
-    });
+    rewrite_slide(
+        &preset_deck("prst-fc-dec-src", "diamond"),
+        &decision,
+        |xml| swap(xml, r#"prst="diamond""#, r#"prst="flowChartDecision""#),
+    );
     let (w, _, rgb) = export_preset(&decision, "prst-fc-dec");
     assert_eq!(pixel(&rgb, w, 240, 144), fill);
     assert_eq!(pixel(&rgb, w, 192, 96), bg);
@@ -5803,7 +5814,13 @@ fn common_polygons_and_flowchart_aliases_export() {
     rewrite_slide(
         &preset_deck("prst-fc-io-src", "parallelogram"),
         &io,
-        |xml| swap(xml, r#"prst="parallelogram""#, r#"prst="flowChartInputOutput""#),
+        |xml| {
+            swap(
+                xml,
+                r#"prst="parallelogram""#,
+                r#"prst="flowChartInputOutput""#,
+            )
+        },
     );
     let (w, _, rgb) = export_preset(&io, "prst-fc-io");
     assert_eq!(pixel(&rgb, w, 240, 144), fill);
@@ -5818,24 +5835,32 @@ fn rt_triangle_flip_and_rotation_are_applied() {
     assert_eq!(pixel(&rgb, w, 200, 170), fill);
     assert_eq!(pixel(&rgb, w, 270, 110), bg);
     let flipped = tmp("prst-rt-flip");
-    rewrite_slide(&preset_deck("prst-rt-flip-src", "rtTriangle"), &flipped, |xml| {
-        swap(
-            xml,
-            r#"<a:xfrm><a:off x="1828800" y="914400"/>"#,
-            r#"<a:xfrm flipH="1"><a:off x="1828800" y="914400"/>"#,
-        )
-    });
+    rewrite_slide(
+        &preset_deck("prst-rt-flip-src", "rtTriangle"),
+        &flipped,
+        |xml| {
+            swap(
+                xml,
+                r#"<a:xfrm><a:off x="1828800" y="914400"/>"#,
+                r#"<a:xfrm flipH="1"><a:off x="1828800" y="914400"/>"#,
+            )
+        },
+    );
     let (w, _, rgb) = export_preset(&flipped, "prst-rt-flip");
     assert_eq!(pixel(&rgb, w, 270, 170), fill);
     assert_eq!(pixel(&rgb, w, 200, 110), bg);
     let turned = tmp("prst-tri-rot");
-    rewrite_slide(&preset_deck("prst-tri-rot-src", "triangle"), &turned, |xml| {
-        swap(
-            xml,
-            r#"<a:xfrm><a:off x="1828800" y="914400"/>"#,
-            r#"<a:xfrm rot="10800000"><a:off x="1828800" y="914400"/>"#,
-        )
-    });
+    rewrite_slide(
+        &preset_deck("prst-tri-rot-src", "triangle"),
+        &turned,
+        |xml| {
+            swap(
+                xml,
+                r#"<a:xfrm><a:off x="1828800" y="914400"/>"#,
+                r#"<a:xfrm rot="10800000"><a:off x="1828800" y="914400"/>"#,
+            )
+        },
+    );
     let (w, _, rgb) = export_preset(&turned, "prst-tri-rot");
     // 180° 后变成倒三角：原底边左侧应空出，中线靠下仍在新顶点附近。
     assert_eq!(pixel(&rgb, w, 240, 180), fill);
@@ -5850,24 +5875,32 @@ fn parallelogram_adj_val_is_honored() {
     let (w, _, rgb) = export_preset(&preset_deck("prst-para", "parallelogram"), "prst-para");
     assert_eq!(pixel(&rgb, w, 192, 96), bg);
     let flat = tmp("prst-para-adj0");
-    rewrite_slide(&preset_deck("prst-para-adj0-src", "parallelogram"), &flat, |xml| {
-        let xml = if xml.contains("<a:avLst/>") {
-            swap(xml, "<a:avLst/>", r#"<a:avLst><a:gd name="adj" fmla="val 0"/></a:avLst>"#)
-        } else if xml.contains("<a:avLst>") {
-            swap(
-                xml,
-                "<a:avLst>",
-                r#"<a:avLst><a:gd name="adj" fmla="val 0"/>"#,
-            )
-        } else {
-            swap(
-                xml,
-                r#"prst="parallelogram">"#,
-                r#"prst="parallelogram"><a:avLst><a:gd name="adj" fmla="val 0"/></a:avLst>"#,
-            )
-        };
-        xml
-    });
+    rewrite_slide(
+        &preset_deck("prst-para-adj0-src", "parallelogram"),
+        &flat,
+        |xml| {
+            let xml = if xml.contains("<a:avLst/>") {
+                swap(
+                    xml,
+                    "<a:avLst/>",
+                    r#"<a:avLst><a:gd name="adj" fmla="val 0"/></a:avLst>"#,
+                )
+            } else if xml.contains("<a:avLst>") {
+                swap(
+                    xml,
+                    "<a:avLst>",
+                    r#"<a:avLst><a:gd name="adj" fmla="val 0"/>"#,
+                )
+            } else {
+                swap(
+                    xml,
+                    r#"prst="parallelogram">"#,
+                    r#"prst="parallelogram"><a:avLst><a:gd name="adj" fmla="val 0"/></a:avLst>"#,
+                )
+            };
+            xml
+        },
+    );
     let (w, _, rgb) = export_preset(&flat, "prst-para-adj0");
     assert_eq!(pixel(&rgb, w, 192, 96), fill);
     assert_eq!(pixel(&rgb, w, 240, 144), fill);
@@ -5928,6 +5961,119 @@ fn custom_geometry_still_fails_the_slide() {
     );
 }
 
+fn preset_deck_as(tag: &str, from: &str, to: &str) -> std::path::PathBuf {
+    let dst = tmp(tag);
+    rewrite_slide(&preset_deck(&format!("{tag}-src"), from), &dst, |xml| {
+        swap(
+            xml,
+            &format!(r#"prst="{from}""#),
+            &format!(r#"prst="{to}""#),
+        )
+    });
+    dst
+}
+
+#[test]
+fn rounded_rect_variants_fill_the_expected_corners() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    let (w, h, rgb) = export_preset(&preset_deck("prst-r1", "round1Rect"), "prst-r1");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 200, 110), fill);
+    assert_eq!(pixel(&rgb, w, 286, 97), bg);
+    let (w, h, rgb) = export_preset(&preset_deck("prst-r2s", "round2SameRect"), "prst-r2s");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 194, 188), fill);
+    assert_eq!(pixel(&rgb, w, 193, 97), bg);
+    assert_eq!(pixel(&rgb, w, 286, 97), bg);
+    let (w, h, rgb) = export_preset(&preset_deck("prst-r2d", "round2DiagRect"), "prst-r2d");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 286, 110), fill);
+    assert_eq!(pixel(&rgb, w, 200, 180), fill);
+    assert_eq!(pixel(&rgb, w, 193, 97), bg);
+    assert_eq!(pixel(&rgb, w, 286, 190), bg);
+    let (w, h, rgb) = export_preset(&preset_deck("prst-sr", "snipRoundRect"), "prst-sr");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 200, 180), fill);
+    assert_eq!(pixel(&rgb, w, 193, 97), bg);
+    assert_eq!(pixel(&rgb, w, 286, 97), bg);
+}
+
+#[test]
+fn pie_donut_arc_and_block_arc_export() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    let (w, h, rgb) = export_preset(&preset_deck("prst-pie", "pie"), "prst-pie");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 270, 144), fill);
+    assert_eq!(pixel(&rgb, w, 240, 170), fill);
+    assert_eq!(pixel(&rgb, w, 210, 144), fill);
+    assert_eq!(pixel(&rgb, w, 264, 120), bg);
+    assert_eq!(pixel(&rgb, w, 216, 120), fill);
+    let (w, h, rgb) = export_preset(&preset_deck("prst-donut", "donut"), "prst-donut");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), bg);
+    assert_eq!(pixel(&rgb, w, 276, 144), fill);
+    assert_eq!(pixel(&rgb, w, 192, 96), bg);
+    let (w, h, rgb) = export_preset(&preset_deck_as("prst-arc", "rect", "arc"), "prst-arc");
+    assert_eq!((w, h), (1280, 720));
+    // 缺省弧是 270° 到 0° 的四分之一扇形，中心正好在尖角上，采样点取扇形内部。
+    assert_eq!(pixel(&rgb, w, 264, 120), fill);
+    assert_eq!(pixel(&rgb, w, 252, 132), fill);
+    assert_eq!(pixel(&rgb, w, 216, 120), bg);
+    assert_eq!(pixel(&rgb, w, 240, 170), bg);
+    let (w, h, rgb) = export_preset(&preset_deck("prst-barc", "blockArc"), "prst-barc");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), bg);
+    assert_eq!(pixel(&rgb, w, 240, 108), fill);
+    assert_eq!(pixel(&rgb, w, 240, 180), bg);
+}
+
+#[test]
+fn common_callouts_export() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    for prst in [
+        "wedgeRectCallout",
+        "wedgeRoundRectCallout",
+        "wedgeEllipseCallout",
+    ] {
+        let (w, h, rgb) = export_preset(
+            &preset_deck_as(&format!("prst-{prst}"), "rect", prst),
+            &format!("prst-{prst}"),
+        );
+        assert_eq!((w, h), (1280, 720), "{prst} size");
+        assert_eq!(pixel(&rgb, w, 240, 144), fill, "{prst} center");
+        assert_eq!(pixel(&rgb, w, 220, 200), fill, "{prst} pointer");
+        assert_eq!(pixel(&rgb, w, 200, 210), bg, "{prst} beside pointer");
+        assert_eq!(pixel(&rgb, w, 191, 96), bg, "{prst} outside");
+    }
+    let (w, h, rgb) = export_preset(
+        &preset_deck_as("prst-bco1", "rect", "borderCallout1"),
+        "prst-bco1",
+    );
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 200, 110), fill);
+    assert_eq!(pixel(&rgb, w, 191, 96), bg);
+    let (w, h, rgb) = export_preset(
+        &preset_deck_as("prst-bco2", "rect", "borderCallout2"),
+        "prst-bco2",
+    );
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    let (w, h, rgb) = export_preset(
+        &preset_deck_as("prst-bco3", "rect", "borderCallout3"),
+        "prst-bco3",
+    );
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+}
 
 fn series_two() -> serde_json::Value {
     json!([
@@ -6000,14 +6146,20 @@ fn rewrite_chart(src: &Path, dst: &Path, edit: impl FnOnce(String) -> String) {
 
 fn stacked_bar_xml(xml: String) -> String {
     let xml = xml.replace(r#"grouping val="clustered""#, r#"grouping val="stacked""#);
-    assert!(xml.contains(r#"grouping val="stacked""#), "missing stacked grouping");
+    assert!(
+        xml.contains(r#"grouping val="stacked""#),
+        "missing stacked grouping"
+    );
     let xml = if xml.contains("<c:overlap") {
         xml.replace(r#"<c:overlap val="0"/>"#, r#"<c:overlap val="100"/>"#)
             .replace(r#"<c:overlap val="100"/>"#, r#"<c:overlap val="100"/>"#)
     } else {
         xml.replace("</c:barChart>", r#"<c:overlap val="100"/></c:barChart>"#)
     };
-    assert!(xml.contains(r#"<c:overlap val="100"/>"#), "missing overlap 100");
+    assert!(
+        xml.contains(r#"<c:overlap val="100"/>"#),
+        "missing overlap 100"
+    );
     xml.replace("</c:ser>", r#"<c:invertIfNegative val="0"/></c:ser>"#)
 }
 
@@ -6066,7 +6218,12 @@ fn assert_chart_ink(tag: &str, w: u32, h: u32, rgb: &[u8]) {
     assert!(ink > 800, "{tag} expected painted ink, got {ink}");
 }
 
-fn export_chart_ok(tag: &str, typ: &str, series: serde_json::Value, edit: Option<fn(String) -> String>) {
+fn export_chart_ok(
+    tag: &str,
+    typ: &str,
+    series: serde_json::Value,
+    edit: Option<fn(String) -> String>,
+) {
     let src = chart_deck(tag, typ, series);
     let deck = if let Some(edit) = edit {
         let dst = tmp(&format!("{tag}-edit"));
@@ -6101,15 +6258,27 @@ fn doughnut_marker_radar_and_basic_charts_export() {
 
 fn stacked_area_xml(xml: String) -> String {
     let xml = xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#);
-    let xml = xml.replace(r#"crossBetween val="between""#, r#"crossBetween val="midCat""#);
-    assert!(xml.contains(r#"grouping val="stacked""#), "missing stacked area");
-    assert!(xml.contains(r#"crossBetween val="midCat""#), "missing midCat");
+    let xml = xml.replace(
+        r#"crossBetween val="between""#,
+        r#"crossBetween val="midCat""#,
+    );
+    assert!(
+        xml.contains(r#"grouping val="stacked""#),
+        "missing stacked area"
+    );
+    assert!(
+        xml.contains(r#"crossBetween val="midCat""#),
+        "missing midCat"
+    );
     xml
 }
 
 fn stacked_line_xml(xml: String) -> String {
     let xml = xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#);
-    assert!(xml.contains(r#"grouping val="stacked""#), "missing stacked line");
+    assert!(
+        xml.contains(r#"grouping val="stacked""#),
+        "missing stacked line"
+    );
     if xml.contains("<c:marker>") {
         let mut out = String::new();
         let mut rest = xml.as_str();
@@ -6123,35 +6292,87 @@ fn stacked_line_xml(xml: String) -> String {
         out.push_str(rest);
         out
     } else {
-        xml.replace("</c:ser>", r#"<c:marker><c:symbol val="none"/></c:marker></c:ser>"#)
+        xml.replace(
+            "</c:ser>",
+            r#"<c:marker><c:symbol val="none"/></c:marker></c:ser>"#,
+        )
     }
 }
 
 fn percent_col_xml(xml: String) -> String {
-    let xml = stacked_bar_xml(xml).replace(r#"grouping val="stacked""#, r#"grouping val="percentStacked""#);
+    let xml = stacked_bar_xml(xml).replace(
+        r#"grouping val="stacked""#,
+        r#"grouping val="percentStacked""#,
+    );
     percent_axis(xml)
 }
 
 fn percent_area_xml(xml: String) -> String {
-    let xml = stacked_area_xml(xml).replace(r#"grouping val="stacked""#, r#"grouping val="percentStacked""#);
+    let xml = stacked_area_xml(xml).replace(
+        r#"grouping val="stacked""#,
+        r#"grouping val="percentStacked""#,
+    );
     percent_axis(xml)
 }
 
 fn percent_line_xml(xml: String) -> String {
-    let xml = stacked_line_xml(xml).replace(r#"grouping val="stacked""#, r#"grouping val="percentStacked""#);
+    let xml = stacked_line_xml(xml).replace(
+        r#"grouping val="stacked""#,
+        r#"grouping val="percentStacked""#,
+    );
     percent_axis(xml)
 }
 
 #[test]
 fn stacked_and_percent_stacked_charts_export() {
-    export_chart_ok("cht-stacked-col", "col", series_two(), Some(stacked_bar_xml));
-    export_chart_ok("cht-stacked-bar", "bar", series_two(), Some(stacked_bar_xml));
-    export_chart_ok("cht-stacked-area", "area", series_two(), Some(stacked_area_xml));
-    export_chart_ok("cht-stacked-line", "line", series_two(), Some(stacked_line_xml));
-    export_chart_ok("cht-percent-col", "col", series_two(), Some(percent_col_xml));
-    export_chart_ok("cht-percent-bar", "bar", series_two(), Some(percent_col_xml));
-    export_chart_ok("cht-percent-area", "area", series_two(), Some(percent_area_xml));
-    export_chart_ok("cht-percent-line", "line", series_two(), Some(percent_line_xml));
+    export_chart_ok(
+        "cht-stacked-col",
+        "col",
+        series_two(),
+        Some(stacked_bar_xml),
+    );
+    export_chart_ok(
+        "cht-stacked-bar",
+        "bar",
+        series_two(),
+        Some(stacked_bar_xml),
+    );
+    export_chart_ok(
+        "cht-stacked-area",
+        "area",
+        series_two(),
+        Some(stacked_area_xml),
+    );
+    export_chart_ok(
+        "cht-stacked-line",
+        "line",
+        series_two(),
+        Some(stacked_line_xml),
+    );
+    export_chart_ok(
+        "cht-percent-col",
+        "col",
+        series_two(),
+        Some(percent_col_xml),
+    );
+    export_chart_ok(
+        "cht-percent-bar",
+        "bar",
+        series_two(),
+        Some(percent_col_xml),
+    );
+    export_chart_ok(
+        "cht-percent-area",
+        "area",
+        series_two(),
+        Some(percent_area_xml),
+    );
+    export_chart_ok(
+        "cht-percent-line",
+        "line",
+        series_two(),
+        Some(percent_line_xml),
+    );
 }
 
 #[test]
@@ -6245,6 +6466,10 @@ fn incomplete_or_unlisted_chart_variants_still_fail() {
         } else {
             src
         };
-        assert_eq!(export_chart_err(&deck, tag), ErrorCode::NotImplemented, "{tag}");
+        assert_eq!(
+            export_chart_err(&deck, tag),
+            ErrorCode::NotImplemented,
+            "{tag}"
+        );
     }
 }
