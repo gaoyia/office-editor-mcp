@@ -3356,96 +3356,64 @@ fn paint_table(
         .collect();
     let xs = table_grid_edges(x, &col_emus, dpi);
     let ys = table_grid_edges(y, &row_emus, dpi);
-    // 横向合并：锚格 `gridSpan`，后续格 `hMerge`。填色和文字铺满跨列；默认灰边在合并内部不画竖线。
-    // 纵向合并仍整表不画。
-    for tr in &rows {
-        for tc in tr.element_children().filter(|el| el.local_name() == "tc") {
-            if tc.attr_local("rowSpan").is_some_and(|v| v != "1") || attr_on_true(tc, "vMerge") {
-                return Err(unsupported());
-            }
-        }
+    // 横向合并：锚格 `gridSpan`，后续格 `hMerge`。纵向合并：锚格 `rowSpan`，后续格 `vMerge`。
+    // 填色和文字铺满合并框；默认灰边在合并内部不画内线。同时有两种合并的矩形块也可以画。
+    if xs.len() < 2 {
+        return Err(unsupported());
     }
-    for (row_index, tr) in rows.iter().enumerate() {
-        let py = *ys.get(row_index).unwrap_or(&y);
-        let rh = ys.get(row_index + 1).copied().unwrap_or(py) - py;
-        let tcs: Vec<&Element> = tr
-            .element_children()
-            .filter(|el| el.local_name() == "tc")
-            .collect();
-        if tcs.len() + 1 != xs.len() {
-            return Err(unsupported());
-        }
-        let mut i = 0usize;
-        while i < tcs.len() {
-            let tc = tcs[i];
-            if attr_on_true(tc, "hMerge") {
-                return Err(unsupported());
-            }
-            let span = cell_grid_span(tc)?;
-            if i + span > tcs.len() {
-                return Err(unsupported());
-            }
-            for k in 1..span {
-                if !attr_on_true(tcs[i + k], "hMerge") {
-                    return Err(unsupported());
-                }
-            }
-            let px = xs[i];
-            let cw = xs[i + span] - px;
-            let fill = tc
-                .child_by_local("tcPr")
-                .and_then(|pr| pr.child_by_local("solidFill"))
-                .and_then(opaque_rgb)
-                .or_else(|| medium_style2_cell_fill(style, accent1, row_index));
-            if let Some(color) = fill {
-                fill_rect(rgb, width, height, px, py, cw, rh, color);
-            }
-            i += span;
+    let grid = read_table_grid(&rows, xs.len() - 1)?;
+    for span in &grid.spans {
+        let px = xs[span.col];
+        let py = ys[span.row];
+        let cw = xs[span.col + span.col_span] - px;
+        let ch = ys[span.row + span.row_span] - py;
+        let tc = grid.cells[span.row][span.col];
+        let fill = tc
+            .child_by_local("tcPr")
+            .and_then(|pr| pr.child_by_local("solidFill"))
+            .and_then(opaque_rgb)
+            .or_else(|| medium_style2_cell_fill(style, accent1, span.row));
+        if let Some(color) = fill {
+            fill_rect(rgb, width, height, px, py, cw, ch, color);
         }
     }
     if let Some(look) = style {
         if look.first_row {
-            paint_medium_style2_header_bottom_bar(rgb, width, height, &xs, &ys, dpi);
+            paint_medium_style2_header_bottom_bar(rgb, width, height, &xs, &ys, dpi, &grid);
         }
     }
     if should_paint_default_table_grid(tbl) {
-        let vertical_runs = default_grid_vertical_runs(&rows, &ys, xs.len())?;
-        paint_default_table_grid(rgb, width, height, &xs, &ys, dpi, &vertical_runs);
+        let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
+        let horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
+        paint_default_table_grid(
+            rgb,
+            width,
+            height,
+            &xs,
+            &ys,
+            dpi,
+            &vertical_runs,
+            &horizontal_runs,
+        );
     }
-    for (row_index, tr) in rows.iter().enumerate() {
-        let py = *ys.get(row_index).unwrap_or(&y);
-        let rh = ys.get(row_index + 1).copied().unwrap_or(py) - py;
-        let tcs: Vec<&Element> = tr
-            .element_children()
-            .filter(|el| el.local_name() == "tc")
-            .collect();
-        let mut i = 0usize;
-        while i < tcs.len() {
-            let tc = tcs[i];
-            if attr_on_true(tc, "hMerge") {
-                return Err(unsupported());
-            }
-            let span = cell_grid_span(tc)?;
-            if i + span > tcs.len() {
-                return Err(unsupported());
-            }
-            let px = xs[i];
-            let cw = xs[i + span] - px;
-            paint_cell_text(
-                tc,
-                &fonts,
-                header_style && row_index == 0,
-                px,
-                py,
-                cw,
-                rh,
-                rgb,
-                width,
-                height,
-                dpi,
-            );
-            i += span;
-        }
+    for span in &grid.spans {
+        let px = xs[span.col];
+        let py = ys[span.row];
+        let cw = xs[span.col + span.col_span] - px;
+        let ch = ys[span.row + span.row_span] - py;
+        paint_cell_text(
+            grid.cells[span.row][span.col],
+            &fonts,
+            header_style && span.row == 0,
+            px,
+            py,
+            cw,
+            ch,
+            rgb,
+            width,
+            height,
+            dpi,
+        );
     }
     Ok(())
 }
@@ -3458,7 +3426,15 @@ fn attr_on_true(el: &Element, local: &str) -> bool {
 }
 
 fn cell_grid_span(tc: &Element) -> Result<usize, Error> {
-    match tc.attr_local("gridSpan").map(str::trim) {
+    cell_span_attr(tc, "gridSpan")
+}
+
+fn cell_row_span(tc: &Element) -> Result<usize, Error> {
+    cell_span_attr(tc, "rowSpan")
+}
+
+fn cell_span_attr(tc: &Element, local: &str) -> Result<usize, Error> {
+    match tc.attr_local(local).map(str::trim) {
         None | Some("") => Ok(1),
         Some(raw) => {
             let n: usize = raw.parse().map_err(|_| unsupported())?;
@@ -3468,6 +3444,113 @@ fn cell_grid_span(tc: &Element) -> Result<usize, Error> {
             Ok(n)
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct MergeSpan {
+    row: usize,
+    col: usize,
+    row_span: usize,
+    col_span: usize,
+}
+
+struct TableGrid<'a> {
+    cells: Vec<Vec<&'a Element>>,
+    spans: Vec<MergeSpan>,
+}
+
+fn read_table_grid<'a>(rows: &[&'a Element], cols: usize) -> Result<TableGrid<'a>, Error> {
+    if cols == 0 || rows.is_empty() {
+        return Err(unsupported());
+    }
+    let mut cells = Vec::with_capacity(rows.len());
+    for tr in rows {
+        let tcs: Vec<&Element> = tr
+            .element_children()
+            .filter(|el| el.local_name() == "tc")
+            .collect();
+        if tcs.len() != cols {
+            return Err(unsupported());
+        }
+        cells.push(tcs);
+    }
+    let nrows = cells.len();
+    let mut owner: Vec<Vec<Option<usize>>> = vec![vec![None; cols]; nrows];
+    let mut spans = Vec::new();
+    for r in 0..nrows {
+        let mut c = 0usize;
+        while c < cols {
+            let tc = cells[r][c];
+            if attr_on_true(tc, "hMerge") || attr_on_true(tc, "vMerge") {
+                c += 1;
+                continue;
+            }
+            if owner[r][c].is_some() {
+                return Err(unsupported());
+            }
+            let col_span = cell_grid_span(tc)?;
+            let row_span = cell_row_span(tc)?;
+            if c + col_span > cols || r + row_span > nrows {
+                return Err(unsupported());
+            }
+            let idx = spans.len();
+            spans.push(MergeSpan {
+                row: r,
+                col: c,
+                row_span,
+                col_span,
+            });
+            for dr in 0..row_span {
+                for dc in 0..col_span {
+                    if owner[r + dr][c + dc].is_some() {
+                        return Err(unsupported());
+                    }
+                    let other = cells[r + dr][c + dc];
+                    if dr == 0 && dc == 0 {
+                        if attr_on_true(other, "hMerge") || attr_on_true(other, "vMerge") {
+                            return Err(unsupported());
+                        }
+                    } else {
+                        if dr > 0 && !attr_on_true(other, "vMerge") {
+                            return Err(unsupported());
+                        }
+                        if dc > 0 && !attr_on_true(other, "hMerge") {
+                            return Err(unsupported());
+                        }
+                        if cell_grid_span(other)? != 1 || cell_row_span(other)? != 1 {
+                            return Err(unsupported());
+                        }
+                    }
+                    owner[r + dr][c + dc] = Some(idx);
+                }
+            }
+            c += col_span;
+        }
+    }
+    for row_owners in &owner {
+        if row_owners.iter().any(Option::is_none) {
+            return Err(unsupported());
+        }
+    }
+    Ok(TableGrid { cells, spans })
+}
+
+fn merge_covers_vertical_edge(grid: &TableGrid<'_>, row: usize, edge: usize) -> bool {
+    grid.spans.iter().any(|span| {
+        span.row <= row
+            && row < span.row + span.row_span
+            && span.col < edge
+            && edge < span.col + span.col_span
+    })
+}
+
+fn merge_covers_horizontal_edge(grid: &TableGrid<'_>, col: usize, edge: usize) -> bool {
+    grid.spans.iter().any(|span| {
+        span.col <= col
+            && col < span.col + span.col_span
+            && span.row < edge
+            && edge < span.row + span.row_span
+    })
 }
 
 const TABLE_GRID_LN: &[&str] = &["lnL", "lnR", "lnT", "lnB", "lnTlToBr", "lnBlToTr"];
@@ -3502,84 +3585,88 @@ fn paint_default_table_grid(
     ys: &[i32],
     dpi: RenderDpi,
     vertical_runs: &[Vec<(i32, i32)>],
+    horizontal_runs: &[Vec<(i32, i32)>],
 ) {
     if xs.len() < 2 || ys.len() < 2 {
         return;
     }
     let sw = dpi.scale_px(DEFAULT_TABLE_GRID_PX);
-    if !paint_default_table_grid_gdi(rgb, width, height, xs, ys, sw, vertical_runs) {
-        paint_default_table_grid_sharp(rgb, width, height, xs, ys, sw, vertical_runs);
+    if !paint_default_table_grid_gdi(
+        rgb,
+        width,
+        height,
+        xs,
+        ys,
+        sw,
+        vertical_runs,
+        horizontal_runs,
+    ) {
+        paint_default_table_grid_sharp(
+            rgb,
+            width,
+            height,
+            xs,
+            ys,
+            sw,
+            vertical_runs,
+            horizontal_runs,
+        );
     }
 }
 
 fn default_grid_vertical_runs(
-    rows: &[&Element],
+    grid: &TableGrid<'_>,
     ys: &[i32],
     edges: usize,
-) -> Result<Vec<Vec<(i32, i32)>>, Error> {
+) -> Vec<Vec<(i32, i32)>> {
     if edges == 0 || ys.len() < 2 {
-        return Ok(Vec::new());
+        return Vec::new();
     }
-    let mut out = Vec::with_capacity(edges);
-    for edge in 0..edges {
-        out.push(vertical_runs_for_edge(rows, ys, edge)?);
-    }
-    Ok(out)
+    (0..edges)
+        .map(|edge| runs_for_blocked_steps(ys, grid.cells.len(), |row| merge_covers_vertical_edge(grid, row, edge)))
+        .collect()
 }
 
-fn vertical_runs_for_edge(
-    rows: &[&Element],
-    ys: &[i32],
-    edge: usize,
-) -> Result<Vec<(i32, i32)>, Error> {
+fn default_grid_horizontal_runs(
+    grid: &TableGrid<'_>,
+    xs: &[i32],
+    edges: usize,
+) -> Vec<Vec<(i32, i32)>> {
+    if edges == 0 || xs.len() < 2 {
+        return Vec::new();
+    }
+    let cols = xs.len() - 1;
+    (0..edges)
+        .map(|edge| runs_for_blocked_steps(xs, cols, |col| merge_covers_horizontal_edge(grid, col, edge)))
+        .collect()
+}
+
+fn runs_for_blocked_steps(
+    edges: &[i32],
+    steps: usize,
+    blocked: impl Fn(usize) -> bool,
+) -> Vec<(i32, i32)> {
     let mut runs = Vec::new();
     let mut start: Option<i32> = None;
-    for (row_index, tr) in rows.iter().enumerate() {
-        let y0 = *ys.get(row_index).unwrap_or(&ys[0]);
-        let blocked = edge_inside_hmerge(tr, edge)?;
-        if blocked {
+    for i in 0..steps {
+        let p0 = *edges.get(i).unwrap_or(&edges[0]);
+        if blocked(i) {
             if let Some(s) = start.take() {
-                if s != y0 {
-                    runs.push((s, y0));
+                if s != p0 {
+                    runs.push((s, p0));
                 }
             }
         } else if start.is_none() {
-            start = Some(y0);
+            start = Some(p0);
         }
     }
     if let Some(s) = start {
-        let y1 = *ys.last().unwrap_or(&s);
-        if s != y1 {
-            runs.push((s, y1));
+        let p1 = *edges.get(steps).or_else(|| edges.last()).unwrap_or(&s);
+        if s != p1 {
+            runs.push((s, p1));
         }
     }
-    Ok(runs)
-}
-
-fn edge_inside_hmerge(tr: &Element, edge: usize) -> Result<bool, Error> {
-    let tcs: Vec<&Element> = tr
-        .element_children()
-        .filter(|el| el.local_name() == "tc")
-        .collect();
-    let mut i = 0usize;
-    while i < tcs.len() {
-        if attr_on_true(tcs[i], "hMerge") {
-            i += 1;
-            continue;
-        }
-        let span = cell_grid_span(tcs[i])?;
-        if span == 0 {
-            return Err(unsupported());
-        }
-        if i + span > tcs.len() {
-            return Err(unsupported());
-        }
-        if span > 1 && i < edge && edge < i + span {
-            return Ok(true);
-        }
-        i += span;
-    }
-    Ok(false)
+    runs
 }
 
 fn table_grid_edges(origin: i32, spans: &[i64], dpi: RenderDpi) -> Vec<i32> {
@@ -3601,6 +3688,7 @@ fn paint_default_table_grid_gdi(
     ys: &[i32],
     sw: i32,
     vertical_runs: &[Vec<(i32, i32)>],
+    horizontal_runs: &[Vec<(i32, i32)>],
 ) -> bool {
     let x0 = xs[0];
     let x1 = xs[xs.len() - 1];
@@ -3629,10 +3717,23 @@ fn paint_default_table_grid_gdi(
             });
         }
     }
-    for &y in ys {
-        ok &= fill_device_line(x0, y, x1, y, sw, |px, py, cov| {
-            blend_half_black(rgb, width, height, px, py, cov)
-        });
+    for (i, &y) in ys.iter().enumerate() {
+        let full = [(x0, x1)];
+        let runs: &[(i32, i32)] = if horizontal_runs.is_empty() {
+            &full
+        } else if i < horizontal_runs.len() {
+            horizontal_runs[i].as_slice()
+        } else {
+            &full
+        };
+        for &(a, b) in runs {
+            if a == b {
+                continue;
+            }
+            ok &= fill_device_line(a, y, b, y, sw, |px, py, cov| {
+                blend_half_black(rgb, width, height, px, py, cov)
+            });
+        }
     }
     ok
 }
@@ -3645,6 +3746,7 @@ fn paint_default_table_grid_sharp(
     ys: &[i32],
     sw: i32,
     vertical_runs: &[Vec<(i32, i32)>],
+    horizontal_runs: &[Vec<(i32, i32)>],
 ) {
     let y0 = ys[0];
     let y1 = ys[ys.len() - 1];
@@ -3673,10 +3775,24 @@ fn paint_default_table_grid_sharp(
             }
         }
     }
-    for &y in ys {
-        for px in (x0 - inset)..=x1 {
-            for py in (y - inset)..=y {
-                blend_half_black(rgb, width, height, px, py, 255);
+    for (i, &y) in ys.iter().enumerate() {
+        let full = vec![(x0, x1)];
+        let runs = if horizontal_runs.is_empty() {
+            &full
+        } else if i < horizontal_runs.len() {
+            &horizontal_runs[i]
+        } else {
+            &full
+        };
+        for &(a, b) in runs.iter() {
+            if a == b {
+                continue;
+            }
+            let left = if a == x0 { a - inset } else { a };
+            for px in left..=b {
+                for py in (y - inset)..=y {
+                    blend_half_black(rgb, width, height, px, py, 255);
+                }
             }
         }
     }
@@ -3822,15 +3938,29 @@ fn paint_medium_style2_header_bottom_bar(
     xs: &[i32],
     ys: &[i32],
     dpi: RenderDpi,
+    grid: &TableGrid<'_>,
 ) {
     if xs.len() < 2 || ys.len() < 2 {
         return;
     }
-    let x0 = xs[0];
-    let x1 = xs[xs.len() - 1];
     let edge = ys[1];
     let bar = dpi.scale_px(MEDIUM_STYLE2_HEADER_BAR_PX);
-    fill_rect(rgb, width, height, x0, edge - bar, x1 - x0, bar * 2, WHITE);
+    let cols = xs.len() - 1;
+    let mut i = 0usize;
+    while i < cols {
+        if merge_covers_horizontal_edge(grid, i, 1) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        while i < cols && !merge_covers_horizontal_edge(grid, i, 1) {
+            i += 1;
+        }
+        let x0 = xs[start];
+        let x1 = xs[i];
+        fill_rect(rgb, width, height, x0, edge - bar, x1 - x0, bar * 2, WHITE);
+    }
 }
 
 fn header_is_bold_light(tbl: &Element) -> bool {
@@ -7121,7 +7251,7 @@ mod tests {
                 rgb[i..i + 3].copy_from_slice(&color);
             }
         }
-        paint_default_table_grid(&mut rgb, w, h, &[8, 24], &[8, 24], RenderDpi::DEFAULT, &[]);
+        paint_default_table_grid(&mut rgb, w, h, &[8, 24], &[8, 24], RenderDpi::DEFAULT, &[], &[]);
         let at = |x: i32, y: i32| {
             let i = ((y as u32 * w + x as u32) * 3) as usize;
             [rgb[i], rgb[i + 1], rgb[i + 2]]

@@ -4621,9 +4621,259 @@ fn horizontal_merge_fill_spans_columns_with_nofill_borders() {
     );
 }
 
+
+fn mark_tc_attrs(xml: String, attrs: &[&str]) -> String {
+    let mut out = xml;
+    let mut from = 0usize;
+    for attr in attrs {
+        let rel = out[from..].find("<a:tc>").expect("tc");
+        let pos = from + rel;
+        if !attr.is_empty() {
+            out.insert_str(pos + 5, &format!(" {attr}"));
+            from = pos + 6 + attr.len();
+        } else {
+            from = pos + 5;
+        }
+    }
+    out
+}
+
 #[test]
-fn vertical_merge_is_not_implemented() {
-    let deck = tmp("vmerge");
+fn vertical_merge_fill_spans_rows_with_table_style() {
+    let deck = tmp("vmerge-style");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 2,
+                    "cols": 1,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 914400,
+                    "cy": 1828800,
+                    "cells": [[{ "text": "", "fill": "00AA00" }], [{ "text": "", "fill": "EE4455" }]]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("vmerge-style-painted");
+    rewrite_slide(&deck, &painted, |xml| mark_tc_attrs(xml, &["rowSpan=\"2\"", "vMerge=\"1\""]));
+    let out = tmp("vmerge-style.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let top = pixel(&rgb, w, 192 + 40, 96 + 40);
+    let bottom = pixel(&rgb, w, 192 + 40, 192 + 40);
+    assert_eq!(top, [0x00, 0xAA, 0x00], "top of merge {top:?}");
+    assert_eq!(
+        bottom,
+        [0x00, 0xAA, 0x00],
+        "bottom of merge should keep anchor fill {bottom:?}"
+    );
+    // 纵向合并穿过首行底边时，4px 白条在合并框内被抑制。
+    for y in 190u32..=193 {
+        assert_eq!(
+            pixel(&rgb, w, 192 + 40, y),
+            [0x00, 0xAA, 0x00],
+            "header bar suppressed inside vMerge y={y}"
+        );
+    }
+}
+
+#[test]
+fn vertical_merge_with_default_grid_suppresses_inner_horizontal() {
+    let deck = tmp("vmerge-grid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 2,
+                    "cols": 2,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 1828800,
+                    "tableStyleId": null,
+                    "cells": [
+                        [{ "text": "", "fill": "00AA00" }, { "text": "", "fill": "00AA00" }],
+                        [{ "text": "", "fill": "00AA00" }, { "text": "", "fill": "00AA00" }]
+                    ]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("vmerge-grid-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        mark_tc_attrs(xml, &["rowSpan=\"2\"", "", "vMerge=\"1\"", ""])
+    });
+    let out = tmp("vmerge-grid.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    assert_eq!(
+        pixel(&rgb, w, 192 + 40, 192),
+        [0x00, 0xAA, 0x00],
+        "merged column has no inner horizontal"
+    );
+    let unmerged = pixel(&rgb, w, 288 + 48, 192);
+    assert_ne!(
+        unmerged,
+        [0x00, 0xAA, 0x00],
+        "unmerged column keeps inner horizontal {unmerged:?}"
+    );
+    assert_ne!(
+        pixel(&rgb, w, 192 + 40, 96),
+        [0x00, 0xAA, 0x00],
+        "top outer grid"
+    );
+    assert_ne!(
+        pixel(&rgb, w, 192 + 40, 288),
+        [0x00, 0xAA, 0x00],
+        "bottom outer grid"
+    );
+}
+
+#[test]
+fn vertical_merge_text_uses_the_combined_box() {
+    let deck = tmp("vmerge-text");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 2,
+                    "cols": 1,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 1828800,
+                    "tableStyleId": null,
+                    "cells": [[{ "text": "Ay", "fill": "00AA00" }], [{ "text": "", "fill": "00AA00" }]]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("vmerge-text-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        let mut out = mark_tc_attrs(xml, &["rowSpan=\"2\"", "vMerge=\"1\""]);
+        out = out.replacen("<a:tcPr>", "<a:tcPr anchor=\"b\">", 1);
+        out
+    });
+    let out = tmp("vmerge-text.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let mut ink = 0u32;
+    // 单行高 96 像素；底对齐若只按首行框，墨在 y=192 附近。合并框底对齐应落到第二行底部附近。
+    for y in 240u32..288 {
+        for x in 192u32 + 8..192 + 180 {
+            let p = pixel(&rgb, w, x, y);
+            if p != [0x00, 0xAA, 0x00] && p != [0xAA, 0xBB, 0xCC] {
+                if p[0] < 120 && p[1] < 160 {
+                    ink += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        ink >= 8,
+        "bottom-aligned text should sit in the lower row of the merge, ink={ink}"
+    );
+}
+
+#[test]
+fn vertical_and_horizontal_merge_fill_spans_the_block() {
+    let deck = tmp("hvmerge");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 2,
+                    "cols": 2,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 1828800,
+                    "tableStyleId": null,
+                    "cells": [
+                        [{ "text": "", "fill": "00AA00" }, { "text": "", "fill": "EE4455" }],
+                        [{ "text": "", "fill": "3366CC" }, { "text": "", "fill": "FFCC00" }]
+                    ]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("hvmerge-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        mark_tc_attrs(
+            xml,
+            &[
+                "gridSpan=\"2\" rowSpan=\"2\"",
+                "hMerge=\"1\"",
+                "vMerge=\"1\"",
+                "vMerge=\"1\" hMerge=\"1\"",
+            ],
+        )
+    });
+    let out = tmp("hvmerge.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    for (x, y, name) in [
+        (192 + 40, 96 + 40, "top-left"),
+        (192 + 140, 96 + 40, "top-right"),
+        (192 + 40, 192 + 40, "bottom-left"),
+        (192 + 140, 192 + 40, "bottom-right"),
+    ] {
+        let p = pixel(&rgb, w, x, y);
+        assert_eq!(p, [0x00, 0xAA, 0x00], "{name} {p:?}");
+    }
+    assert_eq!(
+        pixel(&rgb, w, 288, 96 + 40),
+        [0x00, 0xAA, 0x00],
+        "inner vertical suppressed"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 40, 192),
+        [0x00, 0xAA, 0x00],
+        "inner horizontal suppressed"
+    );
+}
+
+#[test]
+fn malformed_vertical_merge_still_fails_the_slide() {
+    let deck = tmp("vmerge-bad");
     run_ok(json!({
         "schemaVersion": 1,
         "action": "create",
@@ -4642,16 +4892,10 @@ fn vertical_merge_is_not_implemented() {
             }]
         }
     }));
-    let painted = tmp("vmerge-painted");
-    rewrite_slide(&deck, &painted, |xml| {
-        let mut out = xml;
-        let first = out.find("<a:tc>").expect("first tc");
-        out.insert_str(first + 5, " rowSpan=\"2\"");
-        let second = out[first + 10..].find("<a:tc>").expect("second tc") + first + 10;
-        out.insert_str(second + 5, " vMerge=\"1\"");
-        out
-    });
-    let out = tmp("vmerge.png").with_extension("png");
+    let painted = tmp("vmerge-bad-painted");
+    // 只有 vMerge、没有锚格 rowSpan，夹具不完整，保持 NI。
+    rewrite_slide(&deck, &painted, |xml| mark_tc_attrs(xml, &["", "vMerge=\"1\""]));
+    let out = tmp("vmerge-bad.png").with_extension("png");
     let err = run(&json!({
         "schemaVersion": 1,
         "action": "exportSlideImage",
@@ -4663,6 +4907,7 @@ fn vertical_merge_is_not_implemented() {
     .unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
+
 
 fn quadrant_png(w: u32, h: u32) -> Vec<u8> {
     let mut px = Vec::with_capacity((w * h) as usize);

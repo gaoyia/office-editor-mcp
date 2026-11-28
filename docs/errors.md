@@ -1180,7 +1180,7 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - 两色渐变不是 `srgbClr` 直线、档位不在两端、角度不是 90 度倍数，或矩形上的渐变还带描边，`exportSlideImage` 报 `NotImplemented`。形状上的 `blipFill` 已画拉伸、平铺（`flip` 为 `none` 或省略）和非负 `fillRect` 内缩；对不齐的裁剪、负的 `fillRect`、非 PNG、除灰度 / `lumMod` / `lumOff` / `alphaModFix` 以外的颜色变换，或矩形上还带描边，仍报 `NotImplemented`，不再静默跳过
 - 幻灯片上的组合可以绕中心转 90 度的倍数，也可以水平或垂直翻转。子矩形也可以绕自己的中心转 90 度的倍数，并和组合自己的直角或翻转叠在一起。子矩形自己的水平或垂直翻转不改变这块纯色。组合可以再套一层。里层也可以绕中心转 90 度。里层和外层可以同时绕中心转 90 度。非直角组合把组内已覆盖对象绕中心旋转后贴回；`layoutCheck` 的包围盒仍只按 90 度倍数换算
 - 直线、直角折线和弯曲连接符除原有 1 / 2 像素不透明平头实线外，还可画常见虚线、自定义虚线、圆头或方头、常见线端箭头、常见复合线和其它宽度，并可按 xfrm 绕框中心旋转。渐变或图案描边、半透明描边、效果或三维、无法识别的线型值仍报 `NotImplemented`
-- 幻灯片表的横向合并（锚格 `gridSpan`、后续 `hMerge`）把填色和文字铺满跨列；默认无样式灰边在合并内部不画竖向内线。纵向 `rowSpan`/`vMerge` 仍报 `NotImplemented`
+- 幻灯片表的横向或纵向合并（锚格 `gridSpan`/`rowSpan`、后续 `hMerge`/`vMerge`）把填色和文字铺满合并框；默认无样式灰边在合并内部不画内线。同时有两种合并的矩形块也可以画。缺少对应锚格或继续格、或合并重叠时报 `NotImplemented`
 - 没有描边的实心矩形，填充可以是不透明 `srgbClr`，或没有颜色变换的 `schemeClr`。线写成 `noFill` 时，旁边的虚线和空的效果列表不画。带了颜色变换，或主题里没有这一档，报 `NotImplemented`
 - xlsx 与 docx 上发 `exportSlideImage` 报 `InvalidField`
 - `exportPageImage` 的 id 不是 `page:N` 报 `InvalidId`。页不存在报 `IdNotFound`
