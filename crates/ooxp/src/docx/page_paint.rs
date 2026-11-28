@@ -1,10 +1,10 @@
-//! 把 docx 里没有可见内容的一页，或单节、单段（可换行）的正文（拉丁或东亚文字，系统字体），画成 PNG。
+//! 把 docx 里没有可见内容的一页，或单节/多节、单段（可换行）的正文（拉丁或东亚文字，系统字体），画成 PNG。
 //! 宽高按节的 `w:pgSz`，按请求 DPI 将 twip×dpi/1440 四舍五入。省略或 96 时与历史 `twip×96/1440` 像素一致。
 //! 磅与 EMU 也按请求 DPI 原生换算（磅×dpi/72；嵌入图 extent 为 EMU×dpi/914400 截断，与历史 96 dpi 截断一致）。
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
-//! 单节拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
+//! 单节或多节（nextPage 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
-//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；VML（w:pict）水印仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制编号；脚注跟引用同页，超出一页则不拆条、整页 NI）。罗马数字/芝加哥编号、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、普通数学斜体）已画；矩阵、重音、极限、方程阵列、前置上下标、斜线/无杠分式、自定义括号与其它 OMML 结构仍 NI。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter）已画；rightVertical、复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；图片、重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
+//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；VML（w:pict）水印仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制编号；脚注跟引用同页，超出一页则不拆条、整页 NI）。罗马数字/芝加哥编号、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、普通数学斜体）已画；矩阵、重音、极限、方程阵列、前置上下标、斜线/无杠分式、自定义括号与其它 OMML 结构仍 NI。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter）已画；rightVertical、复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；图片、重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值）已画；continuous / evenPage / oddPage / nextColumn 分节、节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
 //! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框、表内文图混排仍不画。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
@@ -100,8 +100,6 @@ pub fn export_page_image_at(
 }
 
 struct Layout {
-    width: u32,
-    height: u32,
     dpi: RenderDpi,
     /// 下标 0 = page:1。
     pages: Vec<Page>,
@@ -109,6 +107,8 @@ struct Layout {
     headers: Vec<Page>,
     /// 与 `pages` 对齐：每页独立页脚（文字/图/表）。选择与缺省回退同页眉。
     footers: Vec<Page>,
+    /// 与 `pages` 对齐：每页像素宽高（各节 `w:pgSz` 按请求 DPI 换算）。
+    page_sizes: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Default)]
@@ -249,15 +249,53 @@ fn layout_of(
     }
     let body = root.child_by_local("body").ok_or_else(unsupported)?;
     let defaults = parse_plain_defaults(pkg, doc_part)?;
-    let (story, sect) = body_story(pkg, doc_part, body, dpi, &defaults)?;
-    let has_text = story
-        .iter()
-        .any(|p| matches!(p.para, StoryPara::Text(_) | StoryPara::Mixed(_)));
-    let has_image = story.iter().any(|p| {
-        !p.floats.is_empty() || matches!(p.para, StoryPara::Image(_) | StoryPara::Mixed(_))
-    });
-    let has_table = story.iter().any(|p| matches!(p.para, StoryPara::Table(_)));
-    if !sect_is_plain(sect, has_text || has_image || has_table) {
+
+    let sections = body_sections(pkg, doc_part, body, dpi, &defaults)?;
+    if sections.is_empty() {
+        return Err(unsupported());
+    }
+    let last_sect = sections
+        .last()
+        .map(|(_, sect)| *sect)
+        .ok_or_else(unsupported)?;
+    let stories: Vec<&[StoryItem]> = sections.iter().map(|(story, _)| story.as_slice()).collect();
+    let plan = build_note_plan_many(pkg, doc_part, last_sect, &stories, dpi, &defaults)?;
+    let needs_fields = sections.iter().any(|(story, _)| story_has_fields(story));
+    let mut num_pages = 1i64;
+    let mut assembled = None;
+    for _ in 0..8 {
+        assembled = Some(layout_document_sections(
+            pkg, doc_part, &sections, dpi, &defaults, &plan, num_pages,
+        )?);
+        let n =
+            i64::try_from(assembled.as_ref().unwrap().pages.len()).map_err(|_| unsupported())?;
+        if !needs_fields || n == num_pages {
+            break;
+        }
+        num_pages = n;
+    }
+    let assembled = assembled.ok_or_else(unsupported)?;
+    Ok(assembled)
+}
+
+struct SectGeom {
+    page_w: i64,
+    page_h: i64,
+    top: i64,
+    left: i64,
+    body_w: i64,
+    body_h: i64,
+    width_px: u32,
+    height_px: u32,
+    page_start: i64,
+}
+
+fn parse_sect_geom(
+    sect: &Element,
+    dpi: RenderDpi,
+    running_page_no: i64,
+) -> Result<SectGeom, Error> {
+    if !sect_is_plain(sect, true) {
         return Err(unsupported());
     }
     let page_w = page_twip(sect, "w")?;
@@ -278,54 +316,142 @@ fn layout_of(
             }
         }
     }
-    let width = twip_px(page_w, dpi)?;
-    let height = twip_px(page_h, dpi)?;
-    let page_start = sect_page_num_start(sect)?;
-    let plan = build_note_plan(pkg, doc_part, sect, &story, dpi, &defaults)?;
-    let mut pages = layout_body_pages(
-        &story, left, top, body_w, body_h, page_w, page_h, dpi, page_start, &plan,
-    )?;
-    if pages.is_empty() {
+    let width_px = twip_px(page_w, dpi)?;
+    let height_px = twip_px(page_h, dpi)?;
+    let page_start = sect_page_start_or(sect, running_page_no)?;
+    Ok(SectGeom {
+        page_w,
+        page_h,
+        top,
+        left,
+        body_w,
+        body_h,
+        width_px,
+        height_px,
+        page_start,
+    })
+}
+
+fn sect_break_starts_next_page(sect: &Element) -> Result<bool, Error> {
+    let val = sect
+        .child_by_local("type")
+        .and_then(|el| el.attr_local("val"))
+        .unwrap_or("nextPage");
+    match val {
+        "nextPage" => Ok(true),
+        "continuous" | "evenPage" | "oddPage" | "nextColumn" => Ok(false),
+        _ => Err(unsupported()),
+    }
+}
+
+fn layout_document_sections(
+    pkg: &Package,
+    doc_part: &str,
+    sections: &[(Vec<StoryItem>, &Element)],
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    plan: &NotePlan,
+    num_pages: i64,
+) -> Result<Layout, Error> {
+    let mut pages: Vec<Page> = Vec::new();
+    let mut headers: Vec<Page> = Vec::new();
+    let mut footers: Vec<Page> = Vec::new();
+    let mut page_sizes: Vec<(u32, u32)> = Vec::new();
+    let mut running_page_no = 1i64;
+    let comments = super::comment_paint::load_comments(pkg, doc_part)?;
+    let stories: Vec<&[StoryItem]> = sections.iter().map(|(s, _)| s.as_slice()).collect();
+    for (index, (story, sect)) in sections.iter().enumerate() {
+        if index > 0 {
+            let prev = sections[index - 1].1;
+            if !sect_break_starts_next_page(prev)? {
+                return Err(unsupported());
+            }
+        }
+        let geom = parse_sect_geom(sect, dpi, running_page_no)?;
+        let place_endnotes = index + 1 == sections.len();
+        let mut sect_pages = layout_body_pages(
+            story,
+            geom.left,
+            geom.top,
+            geom.body_w,
+            geom.body_h,
+            geom.page_w,
+            geom.page_h,
+            dpi,
+            geom.page_start,
+            num_pages,
+            plan,
+            place_endnotes,
+            if place_endnotes {
+                Some(stories.as_slice())
+            } else {
+                None
+            },
+        )?;
+        if sect_pages.is_empty() {
+            sect_pages = vec![Page::default()];
+        }
+        place_comment_balloons(
+            &mut sect_pages,
+            &comments,
+            geom.left,
+            geom.body_w,
+            geom.page_w,
+            geom.page_h,
+            geom.top,
+            dpi,
+        )?;
+        let sect_headers = layout_headers_for_pages(
+            pkg,
+            doc_part,
+            sect,
+            geom.left,
+            geom.body_w,
+            geom.page_h,
+            dpi,
+            defaults,
+            sect_pages.len(),
+            geom.page_start,
+            num_pages,
+        )?;
+        let sect_footers = layout_footers_for_pages(
+            pkg,
+            doc_part,
+            sect,
+            geom.left,
+            geom.body_w,
+            geom.page_h,
+            dpi,
+            defaults,
+            sect_pages.len(),
+            geom.page_start,
+            num_pages,
+        )?;
+        if sect_headers.len() != sect_pages.len() || sect_footers.len() != sect_pages.len() {
+            return Err(unsupported());
+        }
+        running_page_no = geom
+            .page_start
+            .saturating_add(i64::try_from(sect_pages.len()).map_err(|_| unsupported())?);
+        for _ in 0..sect_pages.len() {
+            page_sizes.push((geom.width_px, geom.height_px));
+        }
+        pages.append(&mut sect_pages);
+        headers.extend(sect_headers);
+        footers.extend(sect_footers);
+    }
+    if pages.is_empty() || page_sizes.len() != pages.len() {
         return Err(unsupported());
     }
-    let comments = super::comment_paint::load_comments(pkg, doc_part)?;
-    place_comment_balloons(
-        &mut pages, &comments, left, body_w, page_w, page_h, top, dpi,
-    )?;
-    // 页眉/页脚在边距区域内绘制，不把正文 y 位移（oracle：blank 页眉时正文 A 仍在 101）。
-    let headers = layout_headers_for_pages(
-        pkg,
-        doc_part,
-        sect,
-        left,
-        body_w,
-        page_h,
-        dpi,
-        &defaults,
-        pages.len(),
-    )?;
-    let footers = layout_footers_for_pages(
-        pkg,
-        doc_part,
-        sect,
-        left,
-        body_w,
-        page_h,
-        dpi,
-        &defaults,
-        pages.len(),
-    )?;
     Ok(Layout {
-        width,
-        height,
         dpi,
         pages,
         headers,
         footers,
+        page_sizes,
     })
 }
 
-/// `w:pgMar/@w:header`：页顶到页眉内容顶。缺省 708（Word 默认半英寸），不是正文 top 的 1440。
 fn header_distance_twip(sect: &Element) -> Result<i64, Error> {
     hf_distance_twip(sect, "header")
 }
@@ -356,18 +482,32 @@ fn sect_title_page(sect: &Element) -> bool {
     super::hf::on_off_opt(sect, "titlePg").unwrap_or(false)
 }
 
-fn sect_page_num_start(sect: &Element) -> Result<i64, Error> {
+fn sect_page_start_or(sect: &Element, fallback: i64) -> Result<i64, Error> {
     let Some(el) = sect.child_by_local("pgNumType") else {
-        return Ok(1);
+        return Ok(fallback);
     };
-    let Some(raw) = el.attr_local("start") else {
-        return Ok(1);
-    };
-    let start: i64 = raw.parse().map_err(|_| unsupported())?;
-    if start < 0 {
+    let mut start: Option<i64> = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "start" => {
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n < 0 {
+                    return Err(unsupported());
+                }
+                start = Some(n);
+            }
+            "fmt" => {
+                if !value.is_empty() && !value.eq_ignore_ascii_case("decimal") {
+                    return Err(unsupported());
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if el.element_children().next().is_some() {
         return Err(unsupported());
     }
-    Ok(start)
+    Ok(start.unwrap_or(fallback))
 }
 
 fn hf_type_for_page(
@@ -397,6 +537,8 @@ fn layout_headers_for_pages(
     dpi: RenderDpi,
     defaults: &RunFonts,
     page_count: usize,
+    page_start: i64,
+    num_pages: i64,
 ) -> Result<Vec<Page>, Error> {
     layout_hf_for_pages(
         pkg,
@@ -409,6 +551,8 @@ fn layout_headers_for_pages(
         dpi,
         defaults,
         page_count,
+        page_start,
+        num_pages,
         layout_header_part,
     )
 }
@@ -423,6 +567,8 @@ fn layout_footers_for_pages(
     dpi: RenderDpi,
     defaults: &RunFonts,
     page_count: usize,
+    page_start: i64,
+    num_pages: i64,
 ) -> Result<Vec<Page>, Error> {
     layout_hf_for_pages(
         pkg,
@@ -435,6 +581,8 @@ fn layout_footers_for_pages(
         dpi,
         defaults,
         page_count,
+        page_start,
+        num_pages,
         layout_footer_part,
     )
 }
@@ -450,6 +598,8 @@ fn layout_hf_for_pages(
     dpi: RenderDpi,
     defaults: &RunFonts,
     page_count: usize,
+    page_start: i64,
+    num_pages: i64,
     layout_part: fn(
         &Package,
         &str,
@@ -464,14 +614,13 @@ fn layout_hf_for_pages(
 ) -> Result<Vec<Page>, Error> {
     let title_pg = sect_title_page(sect);
     let even_and_odd = super::hf::even_and_odd_headers(pkg, doc_part)?;
-    let page_start = sect_page_num_start(sect)?;
     let rels = crate::opc::Relationships::from_package(pkg, doc_part)?;
     let local = match kind {
         super::hf::HfKind::Header => "headerReference",
         super::hf::HfKind::Footer => "footerReference",
     };
     let map = super::hf::explicit_refs(sect, local, kind, doc_part, &rels)?;
-    let num_pages = i64::try_from(page_count).map_err(|_| unsupported())?;
+    let num_section_pages = i64::try_from(page_count).map_err(|_| unsupported())?;
     let mut out = Vec::with_capacity(page_count);
     for i in 0..page_count {
         let typ = hf_type_for_page(title_pg, even_and_odd, i, page_start);
@@ -481,6 +630,7 @@ fn layout_hf_for_pages(
                 let ctx = FieldCtx {
                     page_no: page_start.saturating_add(i as i64),
                     num_pages,
+                    section_pages: num_section_pages,
                 };
                 layout_part(
                     pkg,
@@ -540,6 +690,7 @@ fn layout_header_part(
         dpi,
         field_ctx.page_no,
         field_ctx.num_pages,
+        field_ctx.section_pages,
         &[],
         &NotePlan::default(),
     )?;
@@ -588,6 +739,7 @@ fn layout_footer_part(
         dpi,
         field_ctx.page_no,
         field_ctx.num_pages,
+        field_ctx.section_pages,
         &[],
         &NotePlan::default(),
     )?;
@@ -892,11 +1044,22 @@ fn layout_body_pages(
     page_h: i64,
     dpi: RenderDpi,
     page_start: i64,
+    num_pages: i64,
     plan: &NotePlan,
+    place_endnotes: bool,
+    endnote_stories: Option<&[&[StoryItem]]>,
 ) -> Result<Vec<Page>, Error> {
     let has_fields = story_has_fields(story);
-    let has_notes = !story_note_refs(story).is_empty();
-    if !has_fields && !has_notes {
+    let has_own_notes = !story_note_refs(story).is_empty();
+    let has_endnotes = place_endnotes
+        && endnote_stories.is_some_and(|stories| {
+            stories.iter().any(|s| {
+                story_note_refs(s)
+                    .iter()
+                    .any(|(k, _)| *k == super::para::NoteKind::Endnote)
+            })
+        });
+    if !has_fields && !has_own_notes && !has_endnotes {
         return layout_story(
             story,
             margin_left,
@@ -907,12 +1070,13 @@ fn layout_body_pages(
             page_h,
             dpi,
             page_start,
+            num_pages,
             1,
             &[],
             plan,
         );
     }
-    let mut num_pages = 1i64;
+    let mut section_pages = 1i64;
     let mut reserves: Vec<i64> = vec![0];
     let mut pages;
     let page_bottom = quantized_page_bottom(margin_top, body_h)?;
@@ -930,6 +1094,7 @@ fn layout_body_pages(
             dpi,
             page_start,
             num_pages,
+            section_pages,
             &reserves,
             plan,
         )?;
@@ -942,7 +1107,7 @@ fn layout_body_pages(
             }
             needed.push(h);
         }
-        if n == num_pages && needed == reserves {
+        if n == section_pages && needed == reserves {
             apply_footnote_areas(
                 &mut pages,
                 plan,
@@ -952,19 +1117,23 @@ fn layout_body_pages(
                 body_h,
                 dpi,
             )?;
-            apply_endnotes(
-                &mut pages,
-                story,
-                plan,
-                margin_left,
-                margin_top,
-                body_w,
-                body_h,
-                dpi,
-            )?;
+            if place_endnotes {
+                let fallback = [story];
+                let stories = endnote_stories.unwrap_or(&fallback);
+                apply_endnotes(
+                    &mut pages,
+                    stories,
+                    plan,
+                    margin_left,
+                    margin_top,
+                    body_w,
+                    body_h,
+                    dpi,
+                )?;
+            }
             return Ok(pages);
         }
-        num_pages = n;
+        section_pages = n;
         reserves = needed;
     }
     Err(unsupported())
@@ -981,6 +1150,7 @@ fn layout_story(
     dpi: RenderDpi,
     page_start: i64,
     num_pages: i64,
+    section_pages: i64,
     fn_reserves: &[i64],
     plan: &NotePlan,
 ) -> Result<Vec<Page>, Error> {
@@ -1005,7 +1175,7 @@ fn layout_story(
                     store: &mut Option<StoryPara>,
                     original: &StoryPara|
          -> Result<(), Error> {
-            let ctx = field_ctx_at(pages, page_start, num_pages)?;
+            let ctx = field_ctx_at(pages, page_start, num_pages, section_pages)?;
             *store = resolve_para(original, &ctx)?;
             Ok(())
         };
@@ -2493,57 +2663,74 @@ struct PendingImage {
     rgba: Vec<u8>,
 }
 
-fn body_story<'a>(
+fn body_sections<'a>(
     pkg: &Package,
     doc_part: &str,
     body: &'a Element,
     dpi: RenderDpi,
     defaults: &RunFonts,
-) -> Result<(Vec<StoryItem>, &'a Element), Error> {
-    let mut story: Vec<StoryItem> = Vec::new();
-    let mut sect: Option<&Element> = None;
-    let children: Vec<&Element> = body.element_children().collect();
+) -> Result<Vec<(Vec<StoryItem>, &'a Element)>, Error> {
+    let mut sections: Vec<(Vec<StoryItem>, &'a Element)> = Vec::new();
+    let mut current: Vec<StoryItem> = Vec::new();
+    let mut final_sect: Option<&'a Element> = None;
+    let children: Vec<&'a Element> = body.element_children().collect();
     for (index, child) in children.iter().copied().enumerate() {
         match child.local_name() {
             "p" => {
-                if sect.is_some() {
+                if final_sect.is_some() {
                     return Err(unsupported());
                 }
-                story.push(paragraph_kind(pkg, doc_part, child, dpi, defaults, None)?);
+                current.push(paragraph_kind(pkg, doc_part, child, dpi, defaults, None)?);
+                if let Some(sect) = para_sect_pr(child) {
+                    sections.push((std::mem::take(&mut current), sect));
+                }
             }
             "tbl" => {
-                if sect.is_some() {
+                if final_sect.is_some() {
                     return Err(unsupported());
                 }
-                story.push(StoryItem {
+                current.push(StoryItem {
                     para: StoryPara::Table(parse_plain_table(
                         pkg, doc_part, child, dpi, defaults, 0,
                     )?),
                     floats: Vec::new(),
                 });
             }
-            "sectPr" => {
-                if sect.is_some() || index + 1 != children.len() {
-                    return Err(unsupported());
-                }
-                sect = Some(child);
-            }
             "sdt" => {
-                if sect.is_some() {
+                if final_sect.is_some() {
                     return Err(unsupported());
                 }
-                push_block_sdt(pkg, doc_part, child, dpi, defaults, &mut story)?;
+                if sdt_contains_sect_pr(child) {
+                    return Err(unsupported());
+                }
+                push_block_sdt(pkg, doc_part, child, dpi, defaults, &mut current)?;
+            }
+            "sectPr" => {
+                if final_sect.is_some() || index + 1 != children.len() {
+                    return Err(unsupported());
+                }
+                final_sect = Some(child);
             }
             _ => return Err(unsupported()),
         }
     }
-    let Some(sect) = sect else {
-        return Err(unsupported());
-    };
-    if story.is_empty() {
+    let last = final_sect.ok_or_else(unsupported)?;
+    sections.push((current, last));
+    if sections.is_empty() {
         return Err(unsupported());
     }
-    Ok((story, sect))
+    Ok(sections)
+}
+
+fn para_sect_pr(p: &Element) -> Option<&Element> {
+    p.child_by_local("pPr")?.child_by_local("sectPr")
+}
+
+fn sdt_contains_sect_pr(el: &Element) -> bool {
+    if el.local_name() == "sectPr" {
+        return true;
+    }
+    el.element_children().any(sdt_contains_sect_pr)
 }
 
 fn paragraph_kind(
@@ -2715,13 +2902,20 @@ fn paragraph_kind(
 struct FieldCtx {
     page_no: i64,
     num_pages: i64,
+    section_pages: i64,
 }
 
-fn field_ctx_at(pages: &[Page], page_start: i64, num_pages: i64) -> Result<FieldCtx, Error> {
+fn field_ctx_at(
+    pages: &[Page],
+    page_start: i64,
+    num_pages: i64,
+    section_pages: i64,
+) -> Result<FieldCtx, Error> {
     let index = i64::try_from(current_page(pages)).map_err(|_| unsupported())?;
     Ok(FieldCtx {
         page_no: page_start.saturating_add(index),
         num_pages,
+        section_pages,
     })
 }
 
@@ -3026,15 +3220,29 @@ fn bind_self_in_parts(parts: &mut [InlinePart], kind: super::para::NoteKind, id:
     }
 }
 
-fn build_note_plan(
+fn build_note_plan_many(
     pkg: &Package,
     doc_part: &str,
     sect: &Element,
-    story: &[StoryItem],
+    stories: &[&[StoryItem]],
     dpi: RenderDpi,
     defaults: &RunFonts,
 ) -> Result<NotePlan, Error> {
-    let refs = story_note_refs(story);
+    let mut refs = Vec::new();
+    for story in stories {
+        refs.extend(story_note_refs(story));
+    }
+    build_note_plan_for(pkg, doc_part, sect, refs, dpi, defaults)
+}
+
+fn build_note_plan_for(
+    pkg: &Package,
+    doc_part: &str,
+    sect: &Element,
+    refs: Vec<(super::para::NoteKind, String)>,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+) -> Result<NotePlan, Error> {
     let mut plan = NotePlan {
         footnotes: std::collections::BTreeMap::new(),
         endnotes: std::collections::BTreeMap::new(),
@@ -3379,7 +3587,7 @@ fn apply_footnote_areas(
 
 fn apply_endnotes(
     pages: &mut Vec<Page>,
-    story: &[StoryItem],
+    stories: &[&[StoryItem]],
     plan: &NotePlan,
     margin_left: i64,
     margin_top: i64,
@@ -3389,12 +3597,14 @@ fn apply_endnotes(
 ) -> Result<(), Error> {
     let mut seen = std::collections::BTreeSet::new();
     let mut ids = Vec::new();
-    for (kind, id) in story_note_refs(story) {
-        if kind != super::para::NoteKind::Endnote {
-            continue;
-        }
-        if seen.insert(id.clone()) {
-            ids.push(id);
+    for story in stories {
+        for (kind, id) in story_note_refs(story) {
+            if kind != super::para::NoteKind::Endnote {
+                continue;
+            }
+            if seen.insert(id.clone()) {
+                ids.push(id);
+            }
         }
     }
     if ids.is_empty() {
@@ -3553,7 +3763,8 @@ fn resolve_field_instr(instr: &str, cached: &str, ctx: &FieldCtx) -> Result<Stri
     let name = field_instr_name(instr)?;
     match name.as_str() {
         "PAGE" => Ok(ctx.page_no.to_string()),
-        "NUMPAGES" | "SECTIONPAGES" => Ok(ctx.num_pages.to_string()),
+        "NUMPAGES" => Ok(ctx.num_pages.to_string()),
+        "SECTIONPAGES" => Ok(ctx.section_pages.to_string()),
         "DATE" | "TIME" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TITLE" | "AUTHOR"
         | "LASTSAVEDBY" | "FILENAME" | "SUBJECT" | "KEYWORDS" | "COMMENTS" | "COMPANY"
         | "MANAGER" | "DOCPROPERTY" => Ok(cached.to_string()),
@@ -3680,6 +3891,7 @@ fn emit_field_part(
             &FieldCtx {
                 page_no: 1,
                 num_pages: 1,
+                section_pages: 1,
             },
         )?;
         parts.push(InlinePart::Field {
@@ -4325,6 +4537,7 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                 // Word 缺省开启孤行/寡行控制；显式 val="0" 关闭后仍导出。
                 flow.widow_control = parse_on_off(child, true)?;
             }
+            "sectPr" => {}
             _ => return Err(unsupported()),
         }
     }
@@ -4735,8 +4948,13 @@ fn place_comment_balloons(
 }
 
 fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
-    let mut rgb = vec![255u8; (layout.width as usize) * (layout.height as usize) * 3];
     let idx = (page as usize).saturating_sub(1);
+    let (width, height) = layout
+        .page_sizes
+        .get(idx)
+        .copied()
+        .ok_or_else(unsupported)?;
+    let mut rgb = vec![255u8; (width as usize) * (height as usize) * 3];
     if let Some(page_items) = layout.pages.get(idx) {
         let header = layout.headers.get(idx);
         let footer = layout.footers.get(idx);
@@ -4745,109 +4963,91 @@ fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
             .flat_map(|p| p.images.iter())
             .filter(|img| img.watermark)
         {
-            paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+            paint_image(&mut rgb, width, height, img, layout.dpi)?;
         }
         for img in footer
             .iter()
             .flat_map(|p| p.images.iter())
             .filter(|img| img.watermark)
         {
-            paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+            paint_image(&mut rgb, width, height, img, layout.dpi)?;
         }
         for img in page_items.images.iter().filter(|img| img.watermark) {
-            paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+            paint_image(&mut rgb, width, height, img, layout.dpi)?;
         }
         for tbl in &page_items.tables {
-            paint_table(&mut rgb, layout.width, layout.height, tbl, layout.dpi)?;
+            paint_table(&mut rgb, width, height, tbl, layout.dpi)?;
         }
         for img in page_items
             .images
             .iter()
             .filter(|img| !img.front && !img.watermark)
         {
-            paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+            paint_image(&mut rgb, width, height, img, layout.dpi)?;
         }
         if let Some(header) = layout.headers.get(idx) {
             for tbl in &header.tables {
-                paint_table(&mut rgb, layout.width, layout.height, tbl, layout.dpi)?;
+                paint_table(&mut rgb, width, height, tbl, layout.dpi)?;
             }
             for img in header
                 .images
                 .iter()
                 .filter(|img| !img.front && !img.watermark)
             {
-                paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+                paint_image(&mut rgb, width, height, img, layout.dpi)?;
             }
             for line in &header.texts {
-                paint_text(&mut rgb, layout.width, layout.height, line, layout.dpi)?;
+                paint_text(&mut rgb, width, height, line, layout.dpi)?;
             }
             for math in &header.maths {
-                super::math_paint::paint_math_blit(
-                    &mut rgb,
-                    layout.width,
-                    layout.height,
-                    math,
-                    layout.dpi,
-                )?;
+                super::math_paint::paint_math_blit(&mut rgb, width, height, math, layout.dpi)?;
             }
         }
         if let Some(footer) = layout.footers.get(idx) {
             for tbl in &footer.tables {
-                paint_table(&mut rgb, layout.width, layout.height, tbl, layout.dpi)?;
+                paint_table(&mut rgb, width, height, tbl, layout.dpi)?;
             }
             for img in footer
                 .images
                 .iter()
                 .filter(|img| !img.front && !img.watermark)
             {
-                paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+                paint_image(&mut rgb, width, height, img, layout.dpi)?;
             }
             for line in &footer.texts {
-                paint_text(&mut rgb, layout.width, layout.height, line, layout.dpi)?;
+                paint_text(&mut rgb, width, height, line, layout.dpi)?;
             }
             for math in &footer.maths {
-                super::math_paint::paint_math_blit(
-                    &mut rgb,
-                    layout.width,
-                    layout.height,
-                    math,
-                    layout.dpi,
-                )?;
+                super::math_paint::paint_math_blit(&mut rgb, width, height, math, layout.dpi)?;
             }
         }
         for fill in &page_items.fills {
-            paint_rule(&mut rgb, layout.width, layout.height, fill, layout.dpi)?;
+            paint_rule(&mut rgb, width, height, fill, layout.dpi)?;
         }
         for line in &page_items.texts {
-            paint_text(&mut rgb, layout.width, layout.height, line, layout.dpi)?;
+            paint_text(&mut rgb, width, height, line, layout.dpi)?;
         }
         for math in &page_items.maths {
-            super::math_paint::paint_math_blit(
-                &mut rgb,
-                layout.width,
-                layout.height,
-                math,
-                layout.dpi,
-            )?;
+            super::math_paint::paint_math_blit(&mut rgb, width, height, math, layout.dpi)?;
         }
         for rule in &page_items.rules {
-            paint_rule(&mut rgb, layout.width, layout.height, rule, layout.dpi)?;
+            paint_rule(&mut rgb, width, height, rule, layout.dpi)?;
         }
         if let Some(header) = layout.headers.get(idx) {
             for img in header.images.iter().filter(|img| img.front) {
-                paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+                paint_image(&mut rgb, width, height, img, layout.dpi)?;
             }
         }
         if let Some(footer) = layout.footers.get(idx) {
             for img in footer.images.iter().filter(|img| img.front) {
-                paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+                paint_image(&mut rgb, width, height, img, layout.dpi)?;
             }
         }
         for img in page_items.images.iter().filter(|img| img.front) {
-            paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+            paint_image(&mut rgb, width, height, img, layout.dpi)?;
         }
     }
-    encode_png(layout.width, layout.height, &rgb, layout.dpi)
+    encode_png(width, height, &rgb, layout.dpi)
 }
 
 fn paint_image(

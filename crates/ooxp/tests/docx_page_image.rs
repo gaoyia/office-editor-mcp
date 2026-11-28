@@ -4073,3 +4073,192 @@ fn picture_content_control_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+fn two_section_doc(tag: &str, first: &str, second: &str) -> PathBuf {
+    let src_tag = format!("{tag}-src");
+    let src = tmp(&src_tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": first}, {"text": second}] }
+    }));
+    let id = first_para_id(&src);
+    apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": id, "type": "nextPage" }]),
+    )
+}
+
+fn rewrite_last_sect_page_start(src: &std::path::Path, start: i64) -> PathBuf {
+    use std::io::{Cursor, Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-pgstart.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zout = zip::ZipWriter::new(&mut buf);
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            if name == "word/document.xml" {
+                let mut xml = String::from_utf8(data).unwrap();
+                let needle = "</w:sectPr>";
+                if let Some(at) = xml.rfind(needle) {
+                    let insert = format!("<w:pgNumType w:start=\"{start}\"/>");
+                    xml.insert_str(at, &insert);
+                } else {
+                    panic!("no body sectPr");
+                }
+                data = xml.into_bytes();
+            }
+            let opts = zip::write::SimpleFileOptions::default();
+            zout.start_file(&name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+        zout.finish().unwrap();
+    }
+    std::fs::write(&out, buf.into_inner()).unwrap();
+    out
+}
+
+#[cfg(windows)]
+#[test]
+fn two_next_page_sections_export_each_page() {
+    let doc = two_section_doc("sect-two", "A", "B");
+    let (w1, h1, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_eq!((w1, h1), (794, 1123));
+    assert_eq!((w2, h2), (794, 1123));
+    let a = ink_box(&rgb1, w1, h1);
+    assert_eq!(a.0, 96, "page 1 A left");
+    assert!((80..=110).contains(&a.1), "page 1 A top {}", a.1);
+    let b = ink_box(&rgb2, w2, h2);
+    assert!(
+        (96..=97).contains(&b.0),
+        "page 2 B left should stay near 96, got {}",
+        b.0
+    );
+    assert!((80..=110).contains(&b.1), "page 2 B top {}", b.1);
+    assert_ne!(rgb1, rgb2, "the two section pages should differ");
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn second_section_has_own_page_size_and_margin() {
+    let base = two_section_doc("sect-size", "A", "B");
+    let doc = apply_ops(
+        &base,
+        json!([
+            {
+                "op": "setPageSize",
+                "id": "section:2",
+                "pageWidth": 16838,
+                "pageHeight": 11906,
+                "orient": "landscape"
+            },
+            { "op": "setPageMargin", "id": "section:2", "left": 2880 }
+        ]),
+    );
+    let (w1, h1, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_eq!((w1, h1), (794, 1123));
+    assert_eq!((w2, h2), (1123, 794));
+    let a = ink_box(&rgb1, w1, h1);
+    assert_eq!(a.0, 96, "section 1 keeps default left margin");
+    let b = ink_box(&rgb2, w2, h2);
+    assert!(
+        (190..=194).contains(&b.0),
+        "section 2 left 2880 twip should be near 192 px, got {}",
+        b.0
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn second_section_does_not_reuse_previous_header() {
+    let src = tmp("sect-hf-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{"text": "A"}, {"text": "B"}],
+            "headers": [{ "type": "default", "paragraphs": [{ "text": "H1" }] }]
+        }
+    }));
+    let id = first_para_id(&src);
+    let doc = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": id, "type": "nextPage" }]),
+    );
+    let (w1, h1, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_eq!((w1, h1), (794, 1123));
+    assert_eq!((w2, h2), (794, 1123));
+    let p1 = ink_box(&rgb1, w1, h1);
+    assert_eq!(p1.1, 52, "section 1 keeps its default header, box={p1:?}");
+    let b = ink_box_in(&rgb2, w2, h2, 80, 80, 160, 160).expect("section 2 body");
+    assert!(
+        (80..=110).contains(&b.1),
+        "section 2 body top {}, not a copied header at 52",
+        b.1
+    );
+    assert!(
+        ink_box_in(&rgb2, w2, h2, 80, 40, 200, 70).is_none(),
+        "section 2 must not reuse section 1 header (no fallback when refs are stripped)"
+    );
+    assert_ne!(rgb1, rgb2);
+}
+
+#[cfg(windows)]
+#[test]
+fn second_section_page_start_restarts() {
+    let src = tmp("sect-start-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": ""}, {"text": ""}] }
+    }));
+    let first = first_para_id(&src);
+    let last = last_para_id(&src, 4);
+    let split = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": first, "type": "nextPage" }]),
+    );
+    let with_field = insert_body_field(&split, &last, " PAGE ", Some("0"));
+    let doc = rewrite_last_sect_page_start(&with_field, 5);
+    let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    let ink = ink_box(&rgb2, w2, h2);
+    assert!(ink.2 >= 5 && ink.3 >= 7, "PAGE start=5 ink={ink:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn continuous_section_is_not_implemented() {
+    let src = tmp("sect-cont-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "B"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": id, "type": "continuous" }]),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
