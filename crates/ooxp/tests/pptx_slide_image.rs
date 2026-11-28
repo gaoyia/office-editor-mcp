@@ -4082,7 +4082,7 @@ fn medium_style2_header_and_bands_follow_theme_accent1() {
 }
 
 #[test]
-fn horizontal_merge_with_default_grid_is_not_implemented() {
+fn horizontal_merge_with_default_grid_suppresses_inner_vertical() {
     let deck = tmp("hmerge-grid");
     run_ok(json!({
         "schemaVersion": 1,
@@ -4113,16 +4113,162 @@ fn horizontal_merge_with_default_grid_is_not_implemented() {
         out
     });
     let out = tmp("hmerge-grid.png").with_extension("png");
-    let err = run(&json!({
+    run_ok(json!({
         "schemaVersion": 1,
         "action": "exportSlideImage",
         "path": painted.to_string_lossy(),
         "id": "slide:1",
         "output": out.to_string_lossy()
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let mid_left = pixel(&rgb, w, 192 + 40, 96 + 40);
+    let mid_right = pixel(&rgb, w, 192 + 140, 96 + 40);
+    assert_eq!(mid_left, [0x00, 0xAA, 0x00], "left of merge {mid_left:?}");
+    assert_eq!(
+        mid_right,
+        [0x00, 0xAA, 0x00],
+        "right of merge should keep anchor fill {mid_right:?}"
+    );
+    // 默认 2 像素灰边在合并内部的竖线被抑制，中缝仍是填色。
+    assert_eq!(
+        pixel(&rgb, w, 287, 96 + 40),
+        [0x00, 0xAA, 0x00],
+        "inner vertical left"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 288, 96 + 40),
+        [0x00, 0xAA, 0x00],
+        "inner vertical"
+    );
+    // 外框灰边仍在。
+    assert_ne!(
+        pixel(&rgb, w, 192, 96 + 40),
+        [0x00, 0xAA, 0x00],
+        "left outer grid"
+    );
+    assert_ne!(
+        pixel(&rgb, w, 192 + 191, 96 + 40),
+        [0x00, 0xAA, 0x00],
+        "right outer grid"
+    );
+}
+
+#[test]
+fn horizontal_merge_text_uses_the_combined_box() {
+    let deck = tmp("hmerge-text");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 1,
+                    "cols": 2,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 914400,
+                    "tableStyleId": null,
+                    "cells": [[{ "text": "MMMMMMMMMMMM", "fill": "00AA00" }, { "text": "", "fill": "00AA00" }]]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("hmerge-text-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        let mut out = xml;
+        let first = out.find("<a:tc>").expect("first tc");
+        out.insert_str(first + 5, " gridSpan=\"2\"");
+        let second = out[first + 10..].find("<a:tc>").expect("second tc") + first + 10;
+        out.insert_str(second + 5, " hMerge=\"1\"");
+        out
+    });
+    let out = tmp("hmerge-text.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let mut ink = 0u32;
+    // 单列宽 96 像素，默认左右边距约 10 像素；越过中缝才说明文字按合并框排。
+    for y in 96u32..96 + 96 {
+        for x in 300u32..192 + 180 {
+            let p = pixel(&rgb, w, x, y);
+            if p != [0x00, 0xAA, 0x00] && p != [255, 255, 255] && p != [0, 0, 0] {
+                // 可能是灰边或抗锯齿，不算正文墨。
+            }
+            if p[0] < 40 && p[1] < 80 && p[2] < 40 {
+                ink += 1;
+            } else if p != [0x00, 0xAA, 0x00] && p[0] < 80 && p[1] < 140 {
+                ink += 1;
+            }
+        }
+    }
+    // 黑字叠在绿色上，跨过中缝应有偏暗像素。
+    assert!(
+        ink >= 8,
+        "merged text should spill past mid column, ink={ink}"
+    );
+}
+
+#[test]
+fn horizontal_merge_default_grid_keeps_unmerged_inner_vertical() {
+    let deck = tmp("hmerge-grid-2row");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 2,
+                    "cols": 2,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 1828800,
+                    "tableStyleId": null,
+                    "cells": [
+                        [{ "text": "", "fill": "00AA00" }, { "text": "", "fill": "00AA00" }],
+                        [{ "text": "", "fill": "00AA00" }, { "text": "", "fill": "00AA00" }]
+                    ]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("hmerge-grid-2row-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        let mut out = xml;
+        let first = out.find("<a:tc>").expect("first tc");
+        out.insert_str(first + 5, " gridSpan=\"2\"");
+        let second = out[first + 10..].find("<a:tc>").expect("second tc") + first + 10;
+        out.insert_str(second + 5, " hMerge=\"1\"");
+        out
+    });
+    let out = tmp("hmerge-grid-2row.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    assert_eq!(
+        pixel(&rgb, w, 288, 96 + 40),
+        [0x00, 0xAA, 0x00],
+        "merged row has no inner vertical"
+    );
+    let lower = pixel(&rgb, w, 288, 192 + 48);
+    assert_ne!(
+        lower,
+        [0x00, 0xAA, 0x00],
+        "unmerged row keeps inner vertical {lower:?}"
+    );
 }
 
 #[test]

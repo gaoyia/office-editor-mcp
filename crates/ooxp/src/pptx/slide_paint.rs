@@ -2893,21 +2893,14 @@ fn paint_table(
         .collect();
     let xs = table_grid_edges(x, &col_emus, dpi);
     let ys = table_grid_edges(y, &row_emus, dpi);
-    // 横向合并：锚格 `gridSpan`，后续格 `hMerge`。纵向合并仍整表不画。
-    // 带合并且会走默认无样式灰边时整表不画（灰边交点未差 0，且内线穿过合并区）。
-    let mut has_h_merge = false;
+    // 横向合并：锚格 `gridSpan`，后续格 `hMerge`。填色和文字铺满跨列；默认灰边在合并内部不画竖线。
+    // 纵向合并仍整表不画。
     for tr in &rows {
         for tc in tr.element_children().filter(|el| el.local_name() == "tc") {
             if tc.attr_local("rowSpan").is_some_and(|v| v != "1") || attr_on_true(tc, "vMerge") {
                 return Err(unsupported());
             }
-            if tc.attr_local("gridSpan").is_some() || attr_on_true(tc, "hMerge") {
-                has_h_merge = true;
-            }
         }
-    }
-    if has_h_merge && should_paint_default_table_grid(tbl) {
-        return Err(unsupported());
     }
     for (row_index, tr) in rows.iter().enumerate() {
         let py = *ys.get(row_index).unwrap_or(&y);
@@ -2953,7 +2946,8 @@ fn paint_table(
         }
     }
     if should_paint_default_table_grid(tbl) {
-        paint_default_table_grid(rgb, width, height, &xs, &ys, dpi);
+        let vertical_runs = default_grid_vertical_runs(&rows, &ys, xs.len())?;
+        paint_default_table_grid(rgb, width, height, &xs, &ys, dpi, &vertical_runs);
     }
     for (row_index, tr) in rows.iter().enumerate() {
         let py = *ys.get(row_index).unwrap_or(&y);
@@ -3044,14 +3038,85 @@ fn paint_default_table_grid(
     xs: &[i32],
     ys: &[i32],
     dpi: RenderDpi,
+    vertical_runs: &[Vec<(i32, i32)>],
 ) {
     if xs.len() < 2 || ys.len() < 2 {
         return;
     }
     let sw = dpi.scale_px(DEFAULT_TABLE_GRID_PX);
-    if !paint_default_table_grid_gdi(rgb, width, height, xs, ys, sw) {
-        paint_default_table_grid_sharp(rgb, width, height, xs, ys, sw);
+    if !paint_default_table_grid_gdi(rgb, width, height, xs, ys, sw, vertical_runs) {
+        paint_default_table_grid_sharp(rgb, width, height, xs, ys, sw, vertical_runs);
     }
+}
+
+fn default_grid_vertical_runs(
+    rows: &[&Element],
+    ys: &[i32],
+    edges: usize,
+) -> Result<Vec<Vec<(i32, i32)>>, Error> {
+    if edges == 0 || ys.len() < 2 {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::with_capacity(edges);
+    for edge in 0..edges {
+        out.push(vertical_runs_for_edge(rows, ys, edge)?);
+    }
+    Ok(out)
+}
+
+fn vertical_runs_for_edge(
+    rows: &[&Element],
+    ys: &[i32],
+    edge: usize,
+) -> Result<Vec<(i32, i32)>, Error> {
+    let mut runs = Vec::new();
+    let mut start: Option<i32> = None;
+    for (row_index, tr) in rows.iter().enumerate() {
+        let y0 = *ys.get(row_index).unwrap_or(&ys[0]);
+        let blocked = edge_inside_hmerge(tr, edge)?;
+        if blocked {
+            if let Some(s) = start.take() {
+                if s != y0 {
+                    runs.push((s, y0));
+                }
+            }
+        } else if start.is_none() {
+            start = Some(y0);
+        }
+    }
+    if let Some(s) = start {
+        let y1 = *ys.last().unwrap_or(&s);
+        if s != y1 {
+            runs.push((s, y1));
+        }
+    }
+    Ok(runs)
+}
+
+fn edge_inside_hmerge(tr: &Element, edge: usize) -> Result<bool, Error> {
+    let tcs: Vec<&Element> = tr
+        .element_children()
+        .filter(|el| el.local_name() == "tc")
+        .collect();
+    let mut i = 0usize;
+    while i < tcs.len() {
+        if attr_on_true(tcs[i], "hMerge") {
+            i += 1;
+            continue;
+        }
+        let span = cell_grid_span(tcs[i])?;
+        if span == 0 {
+            return Err(unsupported());
+        }
+        if i + span > tcs.len() {
+            return Err(unsupported());
+        }
+        if span > 1 && i < edge && edge < i + span {
+            return Ok(true);
+        }
+        i += span;
+    }
+    Ok(false)
 }
 
 fn table_grid_edges(origin: i32, spans: &[i64], dpi: RenderDpi) -> Vec<i32> {
@@ -3072,6 +3137,7 @@ fn paint_default_table_grid_gdi(
     xs: &[i32],
     ys: &[i32],
     sw: i32,
+    vertical_runs: &[Vec<(i32, i32)>],
 ) -> bool {
     let x0 = xs[0];
     let x1 = xs[xs.len() - 1];
@@ -3079,10 +3145,26 @@ fn paint_default_table_grid_gdi(
     let y1 = ys[ys.len() - 1];
     let mut ok = true;
     // 每条网格线单独描一次：交点是两次 50% 黑叠色，不能用闭合折线一次覆盖。
-    for &x in xs {
-        ok &= fill_device_line(x, y0, x, y1, sw, |px, py, cov| {
-            blend_half_black(rgb, width, height, px, py, cov)
-        });
+    // 横向合并内部的竖向内线按行断开，不穿过合并区。
+    for (i, &x) in xs.iter().enumerate() {
+        // vertical_runs 为空切片：没有合并信息，整条竖线（无合并灰边不变）。
+        // 某条边对应空段列表：该竖线在表内全部被横向合并挡住，不画。
+        let full = [(y0, y1)];
+        let runs: &[(i32, i32)] = if vertical_runs.is_empty() {
+            &full
+        } else if i < vertical_runs.len() {
+            vertical_runs[i].as_slice()
+        } else {
+            &full
+        };
+        for &(a, b) in runs {
+            if a == b {
+                continue;
+            }
+            ok &= fill_device_line(x, a, x, b, sw, |px, py, cov| {
+                blend_half_black(rgb, width, height, px, py, cov)
+            });
+        }
     }
     for &y in ys {
         ok &= fill_device_line(x0, y, x1, y, sw, |px, py, cov| {
@@ -3099,16 +3181,32 @@ fn paint_default_table_grid_sharp(
     xs: &[i32],
     ys: &[i32],
     sw: i32,
+    vertical_runs: &[Vec<(i32, i32)>],
 ) {
     let y0 = ys[0];
     let y1 = ys[ys.len() - 1];
     let x0 = xs[0];
     let x1 = xs[xs.len() - 1];
     let inset = (sw - 1).max(0);
-    for &x in xs {
-        for py in (y0 - inset)..=y1 {
-            for px in (x - inset)..=x {
-                blend_half_black(rgb, width, height, px, py, 255);
+    for (i, &x) in xs.iter().enumerate() {
+        let full = vec![(y0, y1)];
+        let runs = if vertical_runs.is_empty() {
+            &full
+        } else if i < vertical_runs.len() {
+            &vertical_runs[i]
+        } else {
+            &full
+        };
+        for &(a, b) in runs.iter() {
+            if a == b {
+                continue;
+            }
+            // 表顶仍向上加粗；合并断开处不伸进合并区。
+            let top = if a == y0 { a - inset } else { a };
+            for py in top..=b {
+                for px in (x - inset)..=x {
+                    blend_half_black(rgb, width, height, px, py, 255);
+                }
             }
         }
     }
@@ -6217,7 +6315,7 @@ mod tests {
                 rgb[i..i + 3].copy_from_slice(&color);
             }
         }
-        paint_default_table_grid(&mut rgb, w, h, &[8, 24], &[8, 24], RenderDpi::DEFAULT);
+        paint_default_table_grid(&mut rgb, w, h, &[8, 24], &[8, 24], RenderDpi::DEFAULT, &[]);
         let at = |x: i32, y: i32| {
             let i = ((y as u32 * w + x as u32) * 3) as usize;
             [rgb[i], rgb[i + 1], rgb[i + 2]]
