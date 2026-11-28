@@ -4,7 +4,7 @@
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
 //! 单节拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
-//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；VML（w:pict）水印仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制编号；脚注跟引用同页，超出一页则不拆条、整页 NI）。罗马数字/芝加哥编号、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、普通数学斜体）已画；矩阵、重音、极限、方程阵列、前置上下标、斜线/无杠分式、自定义括号与其它 OMML 结构仍 NI。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter）已画；rightVertical、复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
+//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；VML（w:pict）水印仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制编号；脚注跟引用同页，超出一页则不拆条、整页 NI）。罗马数字/芝加哥编号、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、普通数学斜体）已画；矩阵、重音、极限、方程阵列、前置上下标、斜线/无杠分式、自定义括号与其它 OMML 结构仍 NI。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter）已画；rightVertical、复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；图片、重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
 //! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框、表内文图混排仍不画。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
@@ -32,6 +32,9 @@ const COMMENT_GAP_TWIP: i64 = 80;
 const COMMENT_PAD_TWIP: i64 = 40;
 const COMMENT_AUTHOR_SZ: u32 = 18;
 const COMMENT_TEXT_SZ: u32 = 16;
+const CONTROL_PAD_TWIP: i64 = 30;
+const CONTROL_BORDER_TWIP: i64 = 15;
+const CONTROL_MIN_W_TWIP: i64 = 240;
 
 #[derive(Clone, Debug)]
 struct RunFonts {
@@ -1540,6 +1543,17 @@ enum MixedSeg {
         left_twip: i64,
         id: String,
     },
+    Control {
+        left_twip: i64,
+        width_twip: i64,
+        height_twip: i64,
+        text: String,
+        text_w_twip: i64,
+        sz: u32,
+        fonts: RunFonts,
+        color: [u8; 3],
+        bold: bool,
+    },
 }
 
 fn typo_width_twip(
@@ -1721,6 +1735,46 @@ fn wrap_mixed_lines(
                 x = x.saturating_add(w);
                 height = height.max(line_advance_twip(DEFAULT_SZ)?);
             }
+            InlinePart::Control {
+                text,
+                sz,
+                fonts,
+                color,
+                bold,
+            } => {
+                let adv = line_advance_twip(*sz)?;
+                let (text_w, fonts) = if text.is_empty() {
+                    (0, fonts.clone())
+                } else {
+                    typo_width_control(text, *sz, fonts, dpi, *bold)?
+                };
+                let inner_w = text_w.max(CONTROL_MIN_W_TWIP);
+                let w = inner_w
+                    .saturating_add(CONTROL_PAD_TWIP * 2)
+                    .saturating_add(CONTROL_BORDER_TWIP * 2);
+                let h = adv
+                    .saturating_add(CONTROL_PAD_TWIP * 2)
+                    .saturating_add(CONTROL_BORDER_TWIP * 2);
+                if w > content_w || w <= 0 || h <= 0 {
+                    return Err(unsupported());
+                }
+                if x > 0 && x.saturating_add(w) > content_w {
+                    flush(&mut lines, &mut segs, &mut x, &mut height);
+                }
+                segs.push(MixedSeg::Control {
+                    left_twip: left_base.saturating_add(x),
+                    width_twip: w,
+                    height_twip: h,
+                    text: text.clone(),
+                    text_w_twip: text_w.saturating_add(20),
+                    sz: *sz,
+                    fonts,
+                    color: *color,
+                    bold: *bold,
+                });
+                x = x.saturating_add(w);
+                height = height.max(h);
+            }
             InlinePart::NoteRef { .. } => return Err(unsupported()),
             InlinePart::Text {
                 text,
@@ -1891,6 +1945,43 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                 });
                 page.comment_anchors.push((id.clone(), top));
             }
+            MixedSeg::Control {
+                left_twip,
+                width_twip,
+                height_twip,
+                text,
+                text_w_twip,
+                sz,
+                fonts,
+                color,
+                bold,
+            } => {
+                let top =
+                    top_twip.saturating_add(line.height_twip.saturating_sub(*height_twip).max(0));
+                if top < 0 {
+                    return Err(unsupported());
+                }
+                push_control_chrome(page, *left_twip, top, *width_twip, *height_twip);
+                if !text.is_empty() {
+                    let text_left = left_twip
+                        .saturating_add(CONTROL_BORDER_TWIP)
+                        .saturating_add(CONTROL_PAD_TWIP);
+                    let text_top = top
+                        .saturating_add(CONTROL_BORDER_TWIP)
+                        .saturating_add(CONTROL_PAD_TWIP);
+                    page.texts.push(TextLine {
+                        text: text.clone(),
+                        sz: *sz,
+                        left_twip: text_left,
+                        top_twip: text_top,
+                        body_w_twip: *text_w_twip,
+                        fonts: fonts.clone(),
+                        color: *color,
+                        bold: *bold,
+                        super_script: false,
+                    });
+                }
+            }
         }
     }
     Ok(())
@@ -1945,6 +2036,7 @@ fn mixed_segs_ascent(segs: &[MixedSeg]) -> i64 {
                     ascent = ascent.max((adv * 4) / 5);
                 }
             }
+            MixedSeg::Control { height_twip, .. } => ascent = ascent.max(*height_twip),
         }
     }
     ascent
@@ -1976,6 +2068,7 @@ fn mixed_segs_below(segs: &[MixedSeg]) -> i64 {
                     below = below.max(adv.saturating_sub(a));
                 }
             }
+            MixedSeg::Control { .. } => {}
         }
     }
     below
@@ -2334,6 +2427,13 @@ enum InlinePart {
     CommentRef {
         id: String,
     },
+    Control {
+        text: String,
+        sz: u32,
+        fonts: RunFonts,
+        color: [u8; 3],
+        bold: bool,
+    },
 }
 
 #[derive(Clone)]
@@ -2428,6 +2528,12 @@ fn body_story<'a>(
                 }
                 sect = Some(child);
             }
+            "sdt" => {
+                if sect.is_some() {
+                    return Err(unsupported());
+                }
+                push_block_sdt(pkg, doc_part, child, dpi, defaults, &mut story)?;
+            }
             _ => return Err(unsupported()),
         }
     }
@@ -2455,6 +2561,7 @@ fn paragraph_kind(
     let mut has_math = false;
     let mut has_ruby = false;
     let mut has_comment = false;
+    let mut has_sdt = false;
     for child in p.element_children() {
         match child.local_name() {
             "pPr" => {
@@ -2465,10 +2572,11 @@ fn paragraph_kind(
             "oMath" | "oMathPara" => has_math = true,
             "ruby" => has_ruby = true,
             "commentRangeStart" | "commentRangeEnd" => has_comment = true,
+            "sdt" => has_sdt = true,
             _ => return Err(unsupported()),
         }
     }
-    if runs.is_empty() && simples.is_empty() && !has_math && !has_ruby && !has_comment {
+    if runs.is_empty() && simples.is_empty() && !has_math && !has_ruby && !has_comment && !has_sdt {
         if p.children.iter().any(|node| match node {
             Node::Element(_) => false,
             Node::Text(text) => !text.trim().is_empty(),
@@ -2502,7 +2610,8 @@ fn paragraph_kind(
         | InlinePart::Ruby { .. }
         | InlinePart::CommentStart { .. }
         | InlinePart::CommentEnd { .. }
-        | InlinePart::CommentRef { .. } => true,
+        | InlinePart::CommentRef { .. }
+        | InlinePart::Control { .. } => true,
     });
     if parts.is_empty() {
         return Ok(StoryItem {
@@ -2521,6 +2630,7 @@ fn paragraph_kind(
                     | InlinePart::CommentStart { .. }
                     | InlinePart::CommentEnd { .. }
                     | InlinePart::CommentRef { .. }
+                    | InlinePart::Control { .. }
             )
         })
     {
@@ -2581,7 +2691,8 @@ fn paragraph_kind(
             | InlinePart::Ruby { .. }
             | InlinePart::CommentStart { .. }
             | InlinePart::CommentEnd { .. }
-            | InlinePart::CommentRef { .. } => return Err(unsupported()),
+            | InlinePart::CommentRef { .. }
+            | InlinePart::Control { .. } => return Err(unsupported()),
         };
         return Ok(StoryItem { para, floats });
     }
@@ -3640,6 +3751,12 @@ fn push_para_parts_with_fields(
                     id: comment_mark_id(child)?,
                 });
             }
+            "sdt" => {
+                if open.is_some() {
+                    return Err(unsupported());
+                }
+                push_inline_sdt(child, defaults, parts)?;
+            }
             "fldSimple" => {
                 if open.is_some() {
                     return Err(unsupported());
@@ -4263,6 +4380,7 @@ fn parse_plain_rpr(
                 *bold_set = true;
             }
             "bCs" => bold_cs = Some(parse_on_off(child, true)?),
+            "noProof" => {}
             "lang" => {}
             "rStyle" => match child.attr_local("val").unwrap_or("") {
                 "FootnoteReference" | "EndnoteReference" | "FootnoteText" | "EndnoteText"
@@ -7955,4 +8073,191 @@ fn vline_rgb(
 
 fn unsupported() -> Error {
     Error::with_path(ErrorKind::PageImageUnsupported, "id")
+}
+
+fn typo_width_control(
+    text: &str,
+    sz: u32,
+    fonts: &RunFonts,
+    dpi: RenderDpi,
+    bold: bool,
+) -> Result<(i64, RunFonts), Error> {
+    if let Ok(w) = typo_width_twip(text, sz, fonts, dpi, bold) {
+        return Ok((w, fonts.clone()));
+    }
+    for name in ["Segoe UI Symbol", "Segoe UI", "Calibri"] {
+        let fallback = RunFonts {
+            ascii: name.into(),
+            east_asia: name.into(),
+        };
+        if let Ok(w) = typo_width_twip(text, sz, &fallback, dpi, bold) {
+            return Ok((w, fallback));
+        }
+    }
+    Err(unsupported())
+}
+
+fn sdt_kind_supported(kind: super::sdt::SdtKind) -> bool {
+    !matches!(
+        kind,
+        super::sdt::SdtKind::Picture
+            | super::sdt::SdtKind::RepeatingSection
+            | super::sdt::SdtKind::Group
+            | super::sdt::SdtKind::Equation
+    )
+}
+
+fn sdt_content_ok(content: &Element) -> bool {
+    fn walk(el: &Element) -> bool {
+        match el.local_name() {
+            "drawing" | "object" | "pict" | "oleObject" | "ink" | "ruby" | "oMath"
+            | "oMathPara" | "fldChar" | "footnoteReference" | "endnoteReference"
+            | "commentReference" | "hyperlink" | "tbl" | "p" => false,
+            _ => el.element_children().all(walk),
+        }
+    }
+    content.element_children().all(walk)
+}
+
+fn first_sdt_run_style(
+    content: &Element,
+    defaults: &RunFonts,
+) -> Result<(u32, RunFonts, [u8; 3], bool), Error> {
+    let mut sz = DEFAULT_SZ;
+    let mut fonts = defaults.clone();
+    let mut color = [0u8, 0, 0];
+    let mut color_set = false;
+    let mut bold = false;
+    let mut bold_set = false;
+    let mut sz_set = false;
+    let mut fonts_set = false;
+    for child in content.element_children() {
+        if child.local_name() != "r" {
+            continue;
+        }
+        for g in child.element_children() {
+            if g.local_name() == "rPr" {
+                parse_plain_rpr(
+                    g,
+                    &mut sz,
+                    &mut fonts,
+                    &mut color,
+                    &mut color_set,
+                    &mut bold,
+                    &mut bold_set,
+                    &mut sz_set,
+                    &mut fonts_set,
+                )?;
+            }
+        }
+        break;
+    }
+    Ok((sz, fonts, color, bold))
+}
+
+fn control_display_text(sdt: &Element, kind: super::sdt::SdtKind) -> String {
+    let mut text = super::sdt::sdt_text(sdt);
+    if kind == super::sdt::SdtKind::Checkbox && text.trim().is_empty() {
+        let checked = super::sdt::checkbox_checked(sdt.child_by_local("sdtPr"));
+        text = if checked {
+            super::sdt::CHECKED_MARK
+        } else {
+            super::sdt::UNCHECKED_MARK
+        }
+        .to_string();
+    }
+    text
+}
+
+fn push_inline_sdt(
+    sdt: &Element,
+    defaults: &RunFonts,
+    parts: &mut Vec<InlinePart>,
+) -> Result<(), Error> {
+    let kind = super::sdt::classify(sdt).ok_or_else(unsupported)?;
+    if !sdt_kind_supported(kind) {
+        return Err(unsupported());
+    }
+    let content = sdt.child_by_local("sdtContent").ok_or_else(unsupported)?;
+    if !sdt_content_ok(content) {
+        return Err(unsupported());
+    }
+    let (sz, fonts, color, bold) = first_sdt_run_style(content, defaults)?;
+    let text = control_display_text(sdt, kind);
+    parts.push(InlinePart::Control {
+        text,
+        sz,
+        fonts,
+        color,
+        bold,
+    });
+    Ok(())
+}
+
+fn push_block_sdt<'a>(
+    pkg: &Package,
+    doc_part: &str,
+    sdt: &'a Element,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    story: &mut Vec<StoryItem>,
+) -> Result<(), Error> {
+    let kind = super::sdt::classify(sdt).ok_or_else(unsupported)?;
+    if !sdt_kind_supported(kind) {
+        return Err(unsupported());
+    }
+    let content = sdt.child_by_local("sdtContent").ok_or_else(unsupported)?;
+    for child in content.element_children() {
+        match child.local_name() {
+            "p" => story.push(paragraph_kind(pkg, doc_part, child, dpi, defaults, None)?),
+            "tbl" => story.push(StoryItem {
+                para: StoryPara::Table(parse_plain_table(pkg, doc_part, child, dpi, defaults, 0)?),
+                floats: Vec::new(),
+            }),
+            "sdt" => push_block_sdt(pkg, doc_part, child, dpi, defaults, story)?,
+            "bookmarkStart" | "bookmarkEnd" | "commentRangeStart" | "commentRangeEnd" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
+fn push_control_chrome(page: &mut Page, left: i64, top: i64, width: i64, height: i64) {
+    let b = CONTROL_BORDER_TWIP;
+    page.fills.push(RuleBlit {
+        left_twip: left,
+        top_twip: top,
+        width_twip: width,
+        thickness_twip: height,
+        color: [248, 248, 248],
+    });
+    let border = [160u8, 160, 160];
+    page.fills.push(RuleBlit {
+        left_twip: left,
+        top_twip: top,
+        width_twip: width,
+        thickness_twip: b,
+        color: border,
+    });
+    page.fills.push(RuleBlit {
+        left_twip: left,
+        top_twip: top.saturating_add(height.saturating_sub(b)),
+        width_twip: width,
+        thickness_twip: b,
+        color: border,
+    });
+    page.fills.push(RuleBlit {
+        left_twip: left,
+        top_twip: top,
+        width_twip: b,
+        thickness_twip: height,
+        color: border,
+    });
+    page.fills.push(RuleBlit {
+        left_twip: left.saturating_add(width.saturating_sub(b)),
+        top_twip: top,
+        width_twip: b,
+        thickness_twip: height,
+        color: border,
+    });
 }

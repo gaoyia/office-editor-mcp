@@ -3913,3 +3913,163 @@ fn rewrite_comment_body_ink(src: &std::path::Path) -> PathBuf {
     std::fs::write(&out, buf.into_inner()).unwrap();
     out
 }
+
+fn insert_content_control(
+    src: &std::path::Path,
+    stem: &str,
+    id: &str,
+    extra: serde_json::Value,
+) -> PathBuf {
+    let out = tmp(stem);
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let mut op = json!({
+        "op": "insertContentControl",
+        "id": id,
+    });
+    if let Some(map) = extra.as_object() {
+        for (k, v) in map {
+            op[k] = v.clone();
+        }
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [op]
+    }));
+    out
+}
+
+#[cfg(windows)]
+#[test]
+fn body_plain_text_control_is_drawn() {
+    let src = tmp("sdt-body-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_content_control(
+        &src,
+        "sdt-body",
+        &id,
+        json!({ "kind": "plainText", "text": "已填" }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let a = ink_box_in(&rgb, 794, 1123, 90, 90, 130, 130).expect("body A");
+    assert_eq!(a.0, 96, "body A left");
+    assert!(
+        (80..=110).contains(&a.1),
+        "body A top should stay near 101, got {}",
+        a.1
+    );
+    let ctrl = ink_box_in(&rgb, 794, 1123, 110, 80, 400, 200).expect("plain text control");
+    assert!(
+        ctrl.2 > 20 && ctrl.3 > 10,
+        "plain-text control box={ctrl:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn body_checkbox_control_is_drawn() {
+    let src = tmp("sdt-check-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_content_control(
+        &src,
+        "sdt-check",
+        &id,
+        json!({ "kind": "checkbox", "checked": true }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let a = ink_box_in(&rgb, 794, 1123, 90, 90, 130, 130).expect("body A");
+    assert_eq!(a.0, 96, "body A left");
+    let ctrl = ink_box_in(&rgb, 794, 1123, 110, 80, 280, 200).expect("checkbox control");
+    assert!(ctrl.2 >= 8 && ctrl.3 >= 8, "checkbox box={ctrl:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn dropdown_control_shows_display_value() {
+    let src = tmp("sdt-drop-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_content_control(
+        &src,
+        "sdt-drop",
+        &id,
+        json!({
+            "kind": "dropDown",
+            "text": "选项一",
+            "items": ["选项一", "选项二"]
+        }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let ctrl = ink_box_in(&rgb, 794, 1123, 110, 80, 450, 220).expect("dropdown control");
+    assert!(ctrl.2 > 24 && ctrl.3 > 10, "dropdown display box={ctrl:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_control_is_drawn() {
+    let src = tmp("sdt-tbl-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{"text": ""}],
+            "tables": [{ "cells": [["A", ""], ["", ""]] }]
+        }
+    }));
+    let id = first_table_cell_para_id(&src, false);
+    let doc = insert_content_control(
+        &src,
+        "sdt-tbl",
+        &id,
+        json!({ "kind": "plainText", "text": "单元格" }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let ink = ink_box_in(&rgb, 794, 1123, 90, 90, 400, 400).expect("table cell control");
+    assert!(ink.2 > 16 && ink.3 > 10, "table-cell control box={ink:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn picture_content_control_is_not_implemented() {
+    let src = tmp("sdt-pic-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_content_control(
+        &src,
+        "sdt-pic",
+        &id,
+        json!({
+            "kind": "picture",
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy()
+        }),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}

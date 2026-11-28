@@ -11,9 +11,9 @@ use super::link::{self, LinkStory};
 use super::para::{self, BodyPara};
 use super::{MC_NS, W14_NS};
 
-const CHECKED_MARK: &str = "\u{2612}";
-const UNCHECKED_MARK: &str = "\u{2610}";
-const CHECKBOX_FONT: &str = "MS Gothic";
+pub(crate) const CHECKED_MARK: &str = "\u{2612}";
+pub(crate) const UNCHECKED_MARK: &str = "\u{2610}";
+pub(crate) const CHECKBOX_FONT: &str = "MS Gothic";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SdtKind {
@@ -708,7 +708,7 @@ fn walk_sdts(
     }
 }
 
-fn classify(sdt: &Element) -> Option<SdtKind> {
+pub(crate) fn classify(sdt: &Element) -> Option<SdtKind> {
     let Some(pr) = sdt.child_by_local("sdtPr") else {
         return Some(SdtKind::RichText);
     };
@@ -891,7 +891,7 @@ fn date_full(pr: Option<&Element>) -> Value {
     }
 }
 
-fn sdt_text(sdt: &Element) -> String {
+pub(crate) fn sdt_text(sdt: &Element) -> String {
     let Some(content) = sdt.child_by_local("sdtContent") else {
         return String::new();
     };
@@ -1362,7 +1362,7 @@ fn checkbox_run(parent: &Element, checked: bool) -> Element {
     r
 }
 
-fn checkbox_checked(pr: Option<&Element>) -> bool {
+pub(crate) fn checkbox_checked(pr: Option<&Element>) -> bool {
     let Some(pr) = pr else {
         return false;
     };
