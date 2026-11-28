@@ -1,4 +1,4 @@
-//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画）、实心矩形、形状图片填充、渐变、多行文本，以及水平或垂直的直线。没有本页页底时铺白。
+//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画）、实心矩形、形状图片填充、渐变、多行文本、水平或垂直的直线，以及已覆盖的幻灯片图表子集。没有本页页底时铺白。
 
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -5681,4 +5681,325 @@ fn custom_geometry_still_fails_the_slide() {
         export_preset_err(&dst, "prst-cust"),
         ErrorCode::NotImplemented
     );
+}
+
+
+fn series_two() -> serde_json::Value {
+    json!([
+        {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3]},
+        {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5]}
+    ])
+}
+
+fn series_one() -> serde_json::Value {
+    json!([{"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3]}])
+}
+
+fn chart_deck(tag: &str, typ: &str, series: serde_json::Value) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertChart",
+                "id": "slide:1",
+                "type": typ,
+                "x": 914400,
+                "y": 914400,
+                "cx": 7315200,
+                "cy": 4572000,
+                "series": series
+            }
+        ]
+    }));
+    deck
+}
+
+fn rewrite_chart(src: &Path, dst: &Path, edit: impl FnOnce(String) -> String) {
+    let mut edit = Some(edit);
+    let mut seen = false;
+    rewrite_named(src, dst, |name, xml| {
+        if name.starts_with("ppt/charts/chart") && name.ends_with(".xml") {
+            seen = true;
+            edit.take().expect("one chart part")(xml)
+        } else {
+            xml
+        }
+    });
+    assert!(seen, "missing chart part");
+}
+
+fn stacked_bar_xml(xml: String) -> String {
+    let xml = xml.replace(r#"grouping val="clustered""#, r#"grouping val="stacked""#);
+    assert!(xml.contains(r#"grouping val="stacked""#), "missing stacked grouping");
+    let xml = if xml.contains("<c:overlap") {
+        xml.replace(r#"<c:overlap val="0"/>"#, r#"<c:overlap val="100"/>"#)
+            .replace(r#"<c:overlap val="100"/>"#, r#"<c:overlap val="100"/>"#)
+    } else {
+        xml.replace("</c:barChart>", r#"<c:overlap val="100"/></c:barChart>"#)
+    };
+    assert!(xml.contains(r#"<c:overlap val="100"/>"#), "missing overlap 100");
+    xml.replace("</c:ser>", r#"<c:invertIfNegative val="0"/></c:ser>"#)
+}
+
+fn percent_axis(xml: String) -> String {
+    let xml = xml.replace(
+        r#"<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+        r#"<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/><c:min val="0"/><c:max val="1"/></c:scaling>"#,
+    );
+    let xml = xml.replace(
+        r#"<c:numFmt formatCode="General" sourceLinked="1"/>"#,
+        r#"<c:numFmt formatCode="0%" sourceLinked="1"/>"#,
+    );
+    assert!(xml.contains(r#"<c:min val="0"/>"#), "missing percent min");
+    assert!(xml.contains(r#"formatCode="0%""#), "missing percent format");
+    xml
+}
+
+fn export_chart(deck: &Path, tag: &str) -> (u32, u32, Vec<u8>) {
+    let out = tmp(tag).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_rgb(&std::fs::read(&out).unwrap())
+}
+
+fn export_chart_err(deck: &Path, tag: &str) -> ErrorCode {
+    let out = tmp(tag).with_extension("png");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err()
+    .code()
+}
+
+fn assert_chart_ink(tag: &str, w: u32, h: u32, rgb: &[u8]) {
+    assert_eq!((w, h), (1280, 720), "{tag} size");
+    assert_eq!(pixel(rgb, w, 0, 0), [0xAA, 0xBB, 0xCC], "{tag} page corner");
+    let mut ink = 0usize;
+    for y in 0..h {
+        for x in 0..w {
+            let p = pixel(rgb, w, x, y);
+            if p[0].abs_diff(0xAA) > 8 || p[1].abs_diff(0xBB) > 8 || p[2].abs_diff(0xCC) > 8 {
+                ink += 1;
+            }
+        }
+    }
+    assert!(ink > 800, "{tag} expected painted ink, got {ink}");
+}
+
+fn export_chart_ok(tag: &str, typ: &str, series: serde_json::Value, edit: Option<fn(String) -> String>) {
+    let src = chart_deck(tag, typ, series);
+    let deck = if let Some(edit) = edit {
+        let dst = tmp(&format!("{tag}-edit"));
+        rewrite_chart(&src, &dst, edit);
+        dst
+    } else {
+        src
+    };
+    let (w, h, rgb) = export_chart(&deck, tag);
+    assert_chart_ink(tag, w, h, &rgb);
+}
+
+#[test]
+fn doughnut_marker_radar_and_basic_charts_export() {
+    export_chart_ok("cht-col", "col", series_two(), None);
+    export_chart_ok("cht-bar", "bar", series_two(), None);
+    export_chart_ok("cht-line", "line", series_two(), None);
+    export_chart_ok("cht-area", "area", series_two(), None);
+    export_chart_ok("cht-pie", "pie", series_one(), None);
+    export_chart_ok("cht-doughnut", "doughnut", series_one(), None);
+    export_chart_ok("cht-radar", "radar", series_two(), None);
+    export_chart_ok(
+        "cht-scatter",
+        "scatter",
+        json!([
+            {"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3]},
+            {"name": "S2", "categories": [1, 2, 3], "values": [1, 2, 5]}
+        ]),
+        None,
+    );
+}
+
+fn stacked_area_xml(xml: String) -> String {
+    let xml = xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#);
+    let xml = xml.replace(r#"crossBetween val="between""#, r#"crossBetween val="midCat""#);
+    assert!(xml.contains(r#"grouping val="stacked""#), "missing stacked area");
+    assert!(xml.contains(r#"crossBetween val="midCat""#), "missing midCat");
+    xml
+}
+
+fn stacked_line_xml(xml: String) -> String {
+    let xml = xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#);
+    assert!(xml.contains(r#"grouping val="stacked""#), "missing stacked line");
+    if xml.contains("<c:marker>") {
+        let mut out = String::new();
+        let mut rest = xml.as_str();
+        while let Some(start) = rest.find("<c:marker>") {
+            out.push_str(&rest[..start]);
+            out.push_str(r#"<c:marker><c:symbol val="none"/></c:marker>"#);
+            let after = &rest[start + "<c:marker>".len()..];
+            let end = after.find("</c:marker>").expect("marker close");
+            rest = &after[end + "</c:marker>".len()..];
+        }
+        out.push_str(rest);
+        out
+    } else {
+        xml.replace("</c:ser>", r#"<c:marker><c:symbol val="none"/></c:marker></c:ser>"#)
+    }
+}
+
+fn percent_col_xml(xml: String) -> String {
+    let xml = stacked_bar_xml(xml).replace(r#"grouping val="stacked""#, r#"grouping val="percentStacked""#);
+    percent_axis(xml)
+}
+
+fn percent_area_xml(xml: String) -> String {
+    let xml = stacked_area_xml(xml).replace(r#"grouping val="stacked""#, r#"grouping val="percentStacked""#);
+    percent_axis(xml)
+}
+
+fn percent_line_xml(xml: String) -> String {
+    let xml = stacked_line_xml(xml).replace(r#"grouping val="stacked""#, r#"grouping val="percentStacked""#);
+    percent_axis(xml)
+}
+
+#[test]
+fn stacked_and_percent_stacked_charts_export() {
+    export_chart_ok("cht-stacked-col", "col", series_two(), Some(stacked_bar_xml));
+    export_chart_ok("cht-stacked-bar", "bar", series_two(), Some(stacked_bar_xml));
+    export_chart_ok("cht-stacked-area", "area", series_two(), Some(stacked_area_xml));
+    export_chart_ok("cht-stacked-line", "line", series_two(), Some(stacked_line_xml));
+    export_chart_ok("cht-percent-col", "col", series_two(), Some(percent_col_xml));
+    export_chart_ok("cht-percent-bar", "bar", series_two(), Some(percent_col_xml));
+    export_chart_ok("cht-percent-area", "area", series_two(), Some(percent_area_xml));
+    export_chart_ok("cht-percent-line", "line", series_two(), Some(percent_line_xml));
+}
+
+#[test]
+fn bubble_stock_surface_and_of_pie_charts_export() {
+    export_chart_ok(
+        "cht-bubble",
+        "bubble",
+        json!([{"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3], "sizes": [10, 20, 15]}]),
+        None,
+    );
+    export_chart_ok(
+        "cht-stock",
+        "stock",
+        json!([
+            {"name": "High", "categories": ["A", "B", "C"], "values": [10, 12, 11]},
+            {"name": "Low", "categories": ["A", "B", "C"], "values": [4, 5, 6]},
+            {"name": "Close", "categories": ["A", "B", "C"], "values": [7, 9, 8]}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-surface",
+        "surface",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3]},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5]},
+            {"name": "S3", "categories": ["A", "B", "C"], "values": [3, 1, 2]}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-ofpie",
+        "ofPie",
+        json!([{"name": "S1", "categories": ["A", "B", "C", "D", "E"], "values": [5, 4, 3, 2, 1]}]),
+        None,
+    );
+}
+
+#[test]
+fn incomplete_or_unlisted_chart_variants_still_fail() {
+    let cases: &[(&str, &str, serde_json::Value, Option<fn(String) -> String>)] = &[
+        (
+            "ni-stack-col-grouping-only",
+            "col",
+            series_two(),
+            Some(|xml| xml.replace(r#"grouping val="clustered""#, r#"grouping val="stacked""#)),
+        ),
+        (
+            "ni-stack-area-between",
+            "area",
+            series_two(),
+            Some(|xml| xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#)),
+        ),
+        (
+            "ni-stack-line-auto-marker",
+            "line",
+            series_two(),
+            Some(|xml| xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#)),
+        ),
+        (
+            "ni-doughnut-hole-5",
+            "doughnut",
+            series_one(),
+            Some(|xml| xml.replace(r#"holeSize val="50""#, r#"holeSize val="5""#)),
+        ),
+        (
+            "ni-radar-standard",
+            "radar",
+            series_two(),
+            Some(|xml| xml.replace(r#"radarStyle val="marker""#, r#"radarStyle val="standard""#)),
+        ),
+        (
+            "ni-radar-filled",
+            "radar",
+            series_two(),
+            Some(|xml| xml.replace(r#"radarStyle val="marker""#, r#"radarStyle val="filled""#)),
+        ),
+        (
+            "ni-bar-of-pie",
+            "ofPie",
+            json!([{"name": "S1", "categories": ["A", "B", "C", "D", "E"], "values": [5, 4, 3, 2, 1]}]),
+            Some(|xml| xml.replace(r#"ofPieType val="pie""#, r#"ofPieType val="bar""#)),
+        ),
+    ];
+    for (tag, typ, series, edit) in cases {
+        let src = chart_deck(tag, typ, series.clone());
+        let deck = if let Some(edit) = edit {
+            let dst = tmp(&format!("{tag}-edit"));
+            rewrite_chart(&src, &dst, edit);
+            dst
+        } else {
+            src
+        };
+        assert_eq!(export_chart_err(&deck, tag), ErrorCode::NotImplemented, "{tag}");
+    }
 }
