@@ -130,8 +130,8 @@ struct ImageBlit {
     top_twip: i64,
     width_px: u32,
     height_px: u32,
-    /// 不透明 RGB，长度 width*height*3。
-    rgb: Vec<u8>,
+    /// RGBA，长度 width*height*4。不透明像素 alpha=255 时仍按原色 1:1 拷贝。
+    rgba: Vec<u8>,
 }
 
 #[derive(Clone)]
@@ -648,7 +648,7 @@ fn layout_story(
                         top_twip: y,
                         width_px: img.width_px,
                         height_px: img.height_px,
-                        rgb: img.rgb.clone(),
+                        rgba: img.rgba.clone(),
                     });
                 y = y.saturating_add(h_twip);
                 at_page_top = false;
@@ -961,7 +961,7 @@ enum MixedSeg {
         height_twip: i64,
         width_px: u32,
         height_px: u32,
-        rgb: Vec<u8>,
+        rgba: Vec<u8>,
     },
 }
 
@@ -1034,7 +1034,7 @@ fn wrap_mixed_lines(
                 cy_emu,
                 width_px,
                 height_px,
-                rgb,
+                rgba,
             } => {
                 let w = emu_twip(*cx_emu)?;
                 let h = emu_twip(*cy_emu)?;
@@ -1049,7 +1049,7 @@ fn wrap_mixed_lines(
                     height_twip: h,
                     width_px: *width_px,
                     height_px: *height_px,
-                    rgb: rgb.clone(),
+                    rgba: rgba.clone(),
                 });
                 x = x.saturating_add(w);
                 height = height.max(h);
@@ -1126,7 +1126,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                 height_twip,
                 width_px,
                 height_px,
-                rgb,
+                rgba,
             } => {
                 let top =
                     top_twip.saturating_add(line.height_twip.saturating_sub(*height_twip).max(0));
@@ -1138,7 +1138,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                     top_twip: top,
                     width_px: *width_px,
                     height_px: *height_px,
-                    rgb: rgb.clone(),
+                    rgba: rgba.clone(),
                 });
             }
         }
@@ -1320,7 +1320,7 @@ enum InlinePart {
         cy_emu: i64,
         width_px: u32,
         height_px: u32,
-        rgb: Vec<u8>,
+        rgba: Vec<u8>,
     },
 }
 
@@ -1374,7 +1374,7 @@ struct PendingImage {
     cy_emu: i64,
     width_px: u32,
     height_px: u32,
-    rgb: Vec<u8>,
+    rgba: Vec<u8>,
 }
 
 fn body_story<'a>(
@@ -1481,7 +1481,7 @@ fn paragraph_kind(
                 cy_emu,
                 width_px,
                 height_px,
-                rgb,
+                rgba,
             } => StoryPara::Image(PendingImage {
                 indent_twip: indent,
                 before_twip: flow.before,
@@ -1492,7 +1492,7 @@ fn paragraph_kind(
                 cy_emu,
                 width_px,
                 height_px,
-                rgb,
+                rgba,
             }),
         });
     }
@@ -1548,7 +1548,7 @@ fn push_run_parts(
                     cy_emu: img.1,
                     width_px: img.2,
                     height_px: img.3,
-                    rgb: img.4,
+                    rgba: img.4,
                 });
             }
             "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" | "object" | "pict"
@@ -1932,13 +1932,45 @@ fn paint_image(
     if x0 + w > page_w as i32 || y0 + h > page_h as i32 {
         return Err(unsupported());
     }
-    // 1:1 ??????????? PPT HighQualityBicubic?
+    let src_stride = (img.width_px as usize) * 4;
+    let expect = src_stride
+        .checked_mul(img.height_px as usize)
+        .ok_or_else(unsupported)?;
+    if img.rgba.len() != expect {
+        return Err(unsupported());
+    }
+    let opaque = img.rgba.chunks_exact(4).all(|px| px[3] == 255);
     for row in 0..img.height_px {
-        let src_off = (row as usize) * (img.width_px as usize) * 3;
+        let src_off = (row as usize) * src_stride;
         let dst_y = (y0 as u32).saturating_add(row);
         let dst_off = (dst_y as usize * page_w as usize + x0 as usize) * 3;
-        let n = (img.width_px as usize) * 3;
-        rgb[dst_off..dst_off + n].copy_from_slice(&img.rgb[src_off..src_off + n]);
+        if opaque {
+            for col in 0..img.width_px as usize {
+                let s = src_off + col * 4;
+                let d = dst_off + col * 3;
+                rgb[d..d + 3].copy_from_slice(&img.rgba[s..s + 3]);
+            }
+        } else {
+            for col in 0..img.width_px as usize {
+                let s = src_off + col * 4;
+                let a = img.rgba[s + 3];
+                if a == 0 {
+                    continue;
+                }
+                let d = dst_off + col * 3;
+                if a == 255 {
+                    rgb[d..d + 3].copy_from_slice(&img.rgba[s..s + 3]);
+                    continue;
+                }
+                let c = u16::from(a);
+                let inv = 255 - c;
+                for k in 0..3 {
+                    let src = u16::from(img.rgba[s + k]);
+                    let dst = u16::from(rgb[d + k]);
+                    rgb[d + k] = ((src * c + 127) / 255 + (dst * inv + 127) / 255) as u8;
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -2129,19 +2161,13 @@ fn plain_inline_image(
     if inline.child_by_local("anchor").is_some() {
         return Err(unsupported());
     }
-    // blipFill??? srcRect??? blip ? alpha?
     let pic = find_local_desc(inline, "pic").ok_or_else(unsupported)?;
     let blip_fill = pic.child_by_local("blipFill").ok_or_else(unsupported)?;
-    if blip_fill.child_by_local("srcRect").is_some() {
+    if blip_fill.child_by_local("tile").is_some() || fill_rect_moves(blip_fill) {
         return Err(unsupported());
     }
     let blip = blip_fill.child_by_local("blip").ok_or_else(unsupported)?;
-    if blip.element_children().any(|el| {
-        let n = el.local_name();
-        n == "alphaModFix" || n == "alpha" || n.contains("alpha")
-    }) {
-        return Err(unsupported());
-    }
+    accept_blip_alpha(blip)?;
     let rid = super::picture::blip_embed(drawing).ok_or_else(unsupported)?;
     if super::picture::blip_link(drawing).is_some() {
         // ??? link ??????
@@ -2152,30 +2178,36 @@ fn plain_inline_image(
     // ?? embed ???? link NI?
     let media = super::picture::resolve_embed(pkg, doc_part, &rid)?;
     let bytes = pkg.get(&media)?;
-    let (sw, sh, rgb) = decode_opaque_png(bytes)?;
-    let rgb = if sw == width_px && sh == height_px {
-        rgb
+    let (mut sw, mut sh, mut rgba) = decode_png(bytes)?;
+    if let Some((sx, sy, cw, ch)) = src_rect_window(blip_fill, sw, sh)? {
+        rgba = crop_rgba(&rgba, sw, sh, sx, sy, cw, ch)?;
+        sw = cw;
+        sh = ch;
+    }
+    let rgba = if sw == width_px && sh == height_px {
+        rgba
     } else {
-        // extent 与源像素不一致时按目标尺寸缩放，不再整页 NI。
+        // extent 与源（或裁完）像素不一致时按目标尺寸缩放，不再整页 NI。
         // 目标宽高仍来自 emu_px 的整数截断，不改成四舍五入。
-        scale_rgb(&rgb, sw, sh, width_px, height_px)?
+        scale_rgba(&rgba, sw, sh, width_px, height_px)?
     };
-    Ok((cx, cy, width_px, height_px, rgb))
+    Ok((cx, cy, width_px, height_px, rgba))
 }
 
-fn sample_rgb(src: &[u8], src_w: u32, src_h: u32, x: i64, y: i64) -> [f64; 3] {
+fn sample_rgba(src: &[u8], src_w: u32, src_h: u32, x: i64, y: i64) -> [f64; 4] {
     let x = x.clamp(0, i64::from(src_w) - 1) as usize;
     let y = y.clamp(0, i64::from(src_h) - 1) as usize;
-    let i = (y * src_w as usize + x) * 3;
+    let i = (y * src_w as usize + x) * 4;
     [
         f64::from(src[i]),
         f64::from(src[i + 1]),
         f64::from(src[i + 2]),
+        f64::from(src[i + 3]),
     ]
 }
 
-/// 双线性把源 RGB 缩到 extent 像素。纯色图保持原色；尺寸以截断后的 extent 为准。
-fn scale_rgb(
+/// 双线性把源 RGBA 缩到 extent 像素。尺寸以截断后的 extent 为准。
+fn scale_rgba(
     src: &[u8],
     src_w: u32,
     src_h: u32,
@@ -2193,7 +2225,7 @@ fn scale_rgb(
     }
     let expect = (src_w as usize)
         .checked_mul(src_h as usize)
-        .and_then(|n| n.checked_mul(3))
+        .and_then(|n| n.checked_mul(4))
         .ok_or_else(unsupported)?;
     if src.len() != expect {
         return Err(unsupported());
@@ -2201,7 +2233,7 @@ fn scale_rgb(
     if src_w == dest_w && src_h == dest_h {
         return Ok(src.to_vec());
     }
-    let mut dest = vec![0u8; (dest_w as usize) * (dest_h as usize) * 3];
+    let mut dest = vec![0u8; (dest_w as usize) * (dest_h as usize) * 4];
     let sw = f64::from(src_w);
     let sh = f64::from(src_h);
     let dw = f64::from(dest_w);
@@ -2216,12 +2248,12 @@ fn scale_rgb(
             let x0 = sx.floor() as i64;
             let fx = sx - x0 as f64;
             let x1 = x0 + 1;
-            let c00 = sample_rgb(src, src_w, src_h, x0, y0);
-            let c10 = sample_rgb(src, src_w, src_h, x1, y0);
-            let c01 = sample_rgb(src, src_w, src_h, x0, y1);
-            let c11 = sample_rgb(src, src_w, src_h, x1, y1);
-            let o = (y as usize * dest_w as usize + x as usize) * 3;
-            for c in 0..3 {
+            let c00 = sample_rgba(src, src_w, src_h, x0, y0);
+            let c10 = sample_rgba(src, src_w, src_h, x1, y0);
+            let c01 = sample_rgba(src, src_w, src_h, x0, y1);
+            let c11 = sample_rgba(src, src_w, src_h, x1, y1);
+            let o = (y as usize * dest_w as usize + x as usize) * 4;
+            for c in 0..4 {
                 let v0 = c00[c] + (c10[c] - c00[c]) * fx;
                 let v1 = c01[c] + (c11[c] - c01[c]) * fx;
                 dest[o + c] = (v0 + (v1 - v0) * fy).round().clamp(0.0, 255.0) as u8;
@@ -2229,6 +2261,127 @@ fn scale_rgb(
         }
     }
     Ok(dest)
+}
+
+fn crop_rgba(
+    src: &[u8],
+    src_w: u32,
+    src_h: u32,
+    sx: u32,
+    sy: u32,
+    sw: u32,
+    sh: u32,
+) -> Result<Vec<u8>, Error> {
+    if sx.checked_add(sw).is_none_or(|end| end > src_w)
+        || sy.checked_add(sh).is_none_or(|end| end > src_h)
+        || sw == 0
+        || sh == 0
+    {
+        return Err(unsupported());
+    }
+    let expect = (src_w as usize)
+        .checked_mul(src_h as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(unsupported)?;
+    if src.len() != expect {
+        return Err(unsupported());
+    }
+    if sx == 0 && sy == 0 && sw == src_w && sh == src_h {
+        return Ok(src.to_vec());
+    }
+    let mut dest = Vec::with_capacity((sw as usize) * (sh as usize) * 4);
+    for row in 0..sh {
+        let i = (((sy + row) as usize) * (src_w as usize) + sx as usize) * 4;
+        dest.extend_from_slice(&src[i..i + (sw as usize) * 4]);
+    }
+    Ok(dest)
+}
+
+/// 裁剪四边落到整像素时，返回源图上的窗口。没有裁剪或全 0 时返回 `None`。
+/// 半像素百分比或空窗口让整页失败。与 PPT `source_window` / `percent_px` 同一套算法。
+fn src_rect_window(
+    blip_fill: &Element,
+    image_w: u32,
+    image_h: u32,
+) -> Result<Option<(u32, u32, u32, u32)>, Error> {
+    let Some(rect) = blip_fill.child_by_local("srcRect") else {
+        return Ok(None);
+    };
+    let (l, t, r, b) = (
+        percent_attr(rect, "l")?,
+        percent_attr(rect, "t")?,
+        percent_attr(rect, "r")?,
+        percent_attr(rect, "b")?,
+    );
+    if l == 0 && t == 0 && r == 0 && b == 0 {
+        return Ok(None);
+    }
+    let left = percent_px(l, image_w).ok_or_else(unsupported)?;
+    let top = percent_px(t, image_h).ok_or_else(unsupported)?;
+    let right = percent_px(r, image_w).ok_or_else(unsupported)?;
+    let bottom = percent_px(b, image_h).ok_or_else(unsupported)?;
+    let Some(src_w) = image_w.checked_sub(left).and_then(|w| w.checked_sub(right)) else {
+        return Err(unsupported());
+    };
+    let Some(src_h) = image_h.checked_sub(top).and_then(|h| h.checked_sub(bottom)) else {
+        return Err(unsupported());
+    };
+    if src_w == 0 || src_h == 0 {
+        return Err(unsupported());
+    }
+    Ok(Some((left, top, src_w, src_h)))
+}
+
+fn percent_attr(el: &Element, name: &str) -> Result<i64, Error> {
+    match el.attr_local(name) {
+        None => Ok(0),
+        Some(raw) => raw.parse().map_err(|_| unsupported()),
+    }
+}
+
+/// 百分比换成像素。离整像素超过半个百分比量化步长时不认。
+fn percent_px(pct: i64, extent: u32) -> Option<u32> {
+    if pct < 0 {
+        return None;
+    }
+    let prod = i128::from(pct) * i128::from(extent);
+    let n = (prod + 50_000) / 100_000;
+    let err = (prod - n * 100_000).abs();
+    if err * 2 > i128::from(extent) || n > i128::from(extent) {
+        return None;
+    }
+    Some(n as u32)
+}
+
+fn fill_rect_moves(fill: &Element) -> bool {
+    let Some(rect) = fill
+        .child_by_local("stretch")
+        .and_then(|stretch| stretch.child_by_local("fillRect"))
+    else {
+        return false;
+    };
+    ["l", "t", "r", "b"].iter().any(|name| {
+        rect.attr_local(name)
+            .is_some_and(|raw| raw.parse::<i64>().ok() != Some(0))
+    })
+}
+
+/// 空或 amt=100000 的 `a:alphaModFix` 视为无操作。其它 alpha 效果仍 NI。
+fn accept_blip_alpha(blip: &Element) -> Result<(), Error> {
+    for el in blip.element_children() {
+        let n = el.local_name();
+        if n == "alphaModFix" {
+            match el.attr_local("amt") {
+                None | Some("100000") => {}
+                Some(_) => return Err(unsupported()),
+            }
+            continue;
+        }
+        if n == "alpha" || n.contains("alpha") {
+            return Err(unsupported());
+        }
+    }
+    Ok(())
 }
 
 fn find_local_desc<'a>(root: &'a Element, local: &str) -> Option<&'a Element> {
@@ -2243,7 +2396,7 @@ fn find_local_desc<'a>(root: &'a Element, local: &str) -> Option<&'a Element> {
     None
 }
 
-fn decode_opaque_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Error> {
+fn decode_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Error> {
     let decoder = png::Decoder::new(Cursor::new(bytes));
     let mut reader = decoder.read_info().map_err(|_| unsupported())?;
     let info = reader.info();
@@ -2255,31 +2408,28 @@ fn decode_opaque_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Error> {
     let mut buf = vec![0u8; reader.output_buffer_size()];
     let frame = reader.next_frame(&mut buf).map_err(|_| unsupported())?;
     let data = &buf[..frame.buffer_size()];
-    let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+    let mut rgba = Vec::with_capacity((w as usize) * (h as usize) * 4);
     match frame.color_type {
         png::ColorType::Rgb => {
             if frame.bit_depth != png::BitDepth::Eight {
                 return Err(unsupported());
             }
-            rgb.extend_from_slice(data);
+            for chunk in data.as_chunks::<3>().0 {
+                rgba.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+            }
         }
         png::ColorType::Rgba => {
             if frame.bit_depth != png::BitDepth::Eight {
                 return Err(unsupported());
             }
-            for chunk in data.as_chunks::<4>().0 {
-                if chunk[3] != 255 {
-                    return Err(unsupported());
-                }
-                rgb.extend_from_slice(&chunk[..3]);
-            }
+            rgba.extend_from_slice(data);
         }
         png::ColorType::Grayscale => {
             if frame.bit_depth != png::BitDepth::Eight {
                 return Err(unsupported());
             }
             for &g in data {
-                rgb.extend_from_slice(&[g, g, g]);
+                rgba.extend_from_slice(&[g, g, g, 255]);
             }
         }
         png::ColorType::GrayscaleAlpha => {
@@ -2287,18 +2437,15 @@ fn decode_opaque_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), Error> {
                 return Err(unsupported());
             }
             for chunk in data.as_chunks::<2>().0 {
-                if chunk[1] != 255 {
-                    return Err(unsupported());
-                }
-                rgb.extend_from_slice(&[chunk[0], chunk[0], chunk[0]]);
+                rgba.extend_from_slice(&[chunk[0], chunk[0], chunk[0], chunk[1]]);
             }
         }
         _ => return Err(unsupported()),
     }
-    if rgb.len() != (w as usize) * (h as usize) * 3 {
+    if rgba.len() != (w as usize) * (h as usize) * 4 {
         return Err(unsupported());
     }
-    Ok((w, h, rgb))
+    Ok((w, h, rgba))
 }
 
 /// 空单元格自动行高（仅 DEFAULT_SZ / 空单元格路径）。

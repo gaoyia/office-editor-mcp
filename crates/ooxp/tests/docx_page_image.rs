@@ -932,7 +932,185 @@ fn mixed_inline_png_wraps_following_text_to_the_next_line() {
     assert_eq!(y, 96);
     assert!(w >= 200, "wrapped text should still be wide, w={w}");
     // 图高 32 + 至少一行文字（约 18px 行盒，墨迹再矮一点）
+
     assert!(h >= 40, "text should wrap below the picture, h={h}");
+}
+
+#[cfg(windows)]
+fn after_blip(xml: &str, insert: &str) -> String {
+    if let Some(pos) = xml.find("</a:blip>") {
+        let end = pos + "</a:blip>".len();
+        format!("{}{}{}", &xml[..end], insert, &xml[end..])
+    } else if let Some(pos) = xml.find("<a:blip ") {
+        let rel = xml[pos..].find("/>").expect("self-closing blip");
+        let end = pos + rel + 2;
+        format!("{}{}{}", &xml[..end], insert, &xml[end..])
+    } else {
+        panic!("no a:blip in document.xml");
+    }
+}
+
+#[cfg(windows)]
+fn insert_src_rect(src: &std::path::Path, tag: &str, l: i64, t: i64, r: i64, b: i64) -> PathBuf {
+    let rect = format!(r#"<a:srcRect l="{l}" t="{t}" r="{r}" b="{b}"/>"#);
+    rewrite_document_xml(src, tag, |xml| after_blip(xml, &rect))
+}
+
+#[cfg(windows)]
+fn insert_alpha_mod_fix(src: &std::path::Path, tag: &str, amt: Option<&str>) -> PathBuf {
+    let tag_xml = match amt {
+        None => "<a:alphaModFix/>".to_string(),
+        Some(amt) => format!(r#"<a:alphaModFix amt="{amt}"/>"#),
+    };
+    rewrite_document_xml(src, tag, |xml| {
+        // Turn a self-closing blip into an element so the fix lives inside it.
+        if let Some(pos) = xml.find("<a:blip ") {
+            if let Some(rel) = xml[pos..].find("/>") {
+                let end = pos + rel;
+                // `<a:blip .../>` → `<a:blip ...>FIX</a:blip>`
+                return format!("{}>{}</a:blip>{}", &xml[..end], tag_xml, &xml[end + 2..]);
+            }
+        }
+        if let Some(pos) = xml.find("<a:blip ") {
+            if let Some(gt) = xml[pos..].find('>') {
+                let end = pos + gt + 1;
+                return format!("{}{}{}", &xml[..end], tag_xml, &xml[end..]);
+            }
+        }
+        panic!("no a:blip in document.xml");
+    })
+}
+
+#[cfg(windows)]
+fn pixel(rgb: &[u8], page_w: u32, x: u32, y: u32) -> [u8; 3] {
+    let i = (y as usize * page_w as usize + x as usize) * 3;
+    [rgb[i], rgb[i + 1], rgb[i + 2]]
+}
+
+#[cfg(windows)]
+#[test]
+fn cropped_inline_png_keeps_source_pixels_when_extent_matches_window() {
+    // 64×32 四色图，四边各裁 25%（整像素 16/8），窗口 32×16，extent 亦为 32×16。
+    let src = create_inline_png("crop-11-src", "quad-64x32.png", 304_800, 152_400, None);
+    let doc = insert_src_rect(&src, "rect", 25_000, 25_000, 25_000, 25_000);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 32, 16));
+    assert_eq!(pixel(&rgb, 794, 96, 96), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 111, 96), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 112, 96), [0, 255, 0]);
+    assert_eq!(pixel(&rgb, 794, 127, 96), [0, 255, 0]);
+    assert_eq!(pixel(&rgb, 794, 96, 103), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 96, 104), [0, 0, 255]);
+    assert_eq!(pixel(&rgb, 794, 112, 104), [255, 255, 0]);
+    assert_eq!(pixel(&rgb, 794, 127, 111), [255, 255, 0]);
+}
+
+#[cfg(windows)]
+#[test]
+fn cropped_inline_png_scales_to_extent() {
+    // 同样裁出 32×16，再按 extent 拉到 64×32。四色块内部应保持原色。
+    let src = create_inline_png("crop-scale-src", "quad-64x32.png", 609_600, 304_800, None);
+    let doc = insert_src_rect(&src, "rect", 25_000, 25_000, 25_000, 25_000);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 64, 32));
+    assert_eq!(pixel(&rgb, 794, 104, 104), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 136, 104), [0, 255, 0]);
+    assert_eq!(pixel(&rgb, 794, 104, 120), [0, 0, 255]);
+    assert_eq!(pixel(&rgb, 794, 136, 120), [255, 255, 0]);
+}
+
+#[cfg(windows)]
+#[test]
+fn cropped_inline_png_rejects_half_pixel_src_rect() {
+    // 1% of 64px is not a whole pixel (same percent_px rule as PPT).
+    let src = create_inline_png("crop-half-src", "quad-64x32.png", 609_600, 304_800, None);
+    let doc = insert_src_rect(&src, "rect", 1_000, 0, 0, 0);
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportPageImage",
+        "path": doc.to_string_lossy(),
+        "id": "page:1",
+        "output": png_path(&doc, "page:1").to_string_lossy(),
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn transparent_inline_png_right_half_is_clear() {
+    let doc = create_inline_png(
+        "alpha-left",
+        "alpha-64x32-left-red.png",
+        609_600,
+        304_800,
+        None,
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 32, 32));
+    assert_eq!(pixel(&rgb, 794, 96, 96), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 127, 127), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 128, 96), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, 794, 159, 127), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn transparent_inline_png_half_alpha_composites_over_white() {
+    // 128/255 红叠白：与 PPT blend_src_over 同一套整数公式，结果是 (255,127,127)。
+    let doc = create_inline_png(
+        "alpha-128",
+        "alpha-64x32-red-128.png",
+        609_600,
+        304_800,
+        None,
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 64, 32));
+    assert_eq!(pixel(&rgb, 794, 96, 96), [255, 127, 127]);
+    assert_eq!(pixel(&rgb, 794, 127, 111), [255, 127, 127]);
+}
+
+#[cfg(windows)]
+#[test]
+fn noop_alpha_mod_fix_still_exports_opaque_png() {
+    let src = create_inline_png(
+        "alpha-fix-src",
+        "opaque-64x32-red.png",
+        609_600,
+        304_800,
+        None,
+    );
+    let empty = insert_alpha_mod_fix(&src, "empty", None);
+    let (_, _, rgb) = decode_png(&export(&empty, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 64, 32));
+    let full = insert_alpha_mod_fix(&src, "amt", Some("100000"));
+    let (_, _, rgb) = decode_png(&export(&full, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 64, 32));
+}
+
+#[cfg(windows)]
+#[test]
+fn nonzero_alpha_mod_fix_is_not_implemented() {
+    let src = create_inline_png(
+        "alpha-amt-src",
+        "opaque-64x32-red.png",
+        609_600,
+        304_800,
+        None,
+    );
+    let doc = insert_alpha_mod_fix(&src, "amt50", Some("50000"));
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportPageImage",
+        "path": doc.to_string_lossy(),
+        "id": "page:1",
+        "output": png_path(&doc, "page:1").to_string_lossy(),
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
 
 #[cfg(windows)]
