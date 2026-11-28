@@ -4597,3 +4597,207 @@ fn flipped_and_rotated_picture_is_drawn() {
     let ink = pixel(&rgb, pw, cx, cy);
     assert_ne!(ink, rgb_at(0xAABBCC), "翻转加旋转后中心应有图");
 }
+
+fn two_rect_group_deck(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "fill": "EE4455",
+                "x": 1828800,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 457200
+            },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "fill": "112233",
+                "x": 2743200,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 457200
+            }
+        ]
+    }));
+    let placed = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": deck.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let ids: Vec<&str> = placed["slides"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|shape| shape["id"].as_str().unwrap())
+        .collect();
+    let grouped = tmp(&format!("{tag}-grouped"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": deck.to_string_lossy(),
+        "output": grouped.to_string_lossy(),
+        "ops": [{
+            "op": "groupShapes",
+            "id": "slide:1",
+            "ids": ids
+        }]
+    }));
+    grouped
+}
+
+fn export_group_with_rot(src: &Path, rot: &str, tag: &str) -> (u32, u32, Vec<u8>) {
+    let turned = tmp(tag);
+    rewrite_slide(src, &turned, |xml| {
+        xml.replace(
+            "<a:xfrm><a:off x=\"1828800\" y=\"914400\"/><a:ext cx=\"1828800\"",
+            &format!("<a:xfrm {rot}><a:off x=\"1828800\" y=\"914400\"/><a:ext cx=\"1828800\""),
+        )
+    });
+    let out = tmp(&format!("{tag}-out")).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": turned.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+/// 左右两块纯色矩形组成的组合绕中心顺时针转 45 度后，子块跟着转，墨水落到未旋转框外。
+#[test]
+fn angled_group_rotates_children_about_the_group_center() {
+    let grouped = two_rect_group_deck("grp45");
+    let (w, _, rgb) = export_group_with_rot(&grouped, "rot=\"2700000\"", "grp45-rot");
+    let bg = rgb_at(0xAABBCC);
+    let left = [0xEE, 0x44, 0x55];
+    let right = [0x11, 0x22, 0x33];
+    // 未旋转组合在 (192,96) 尺寸 192x48，中心 (288,120)。
+    // 左块中心 (240,120) 转 45 度后约 (254,86)；右块中心 (336,120) 约 (322,154)。
+    assert_eq!(pixel(&rgb, w, 254, 86), left, "left child after 45 deg");
+    assert_eq!(pixel(&rgb, w, 322, 154), right, "right child after 45 deg");
+    // 中心正上方、刚出未旋转上沿，仍应落在旋转后的左半。
+    assert_eq!(pixel(&rgb, w, 288, 91), left, "spill above unrotated box");
+    // 未旋转左缘中点在旋转后应露出页底。
+    assert_eq!(
+        pixel(&rgb, w, 197, 120),
+        bg,
+        "old left mid becomes background"
+    );
+    assert_eq!(pixel(&rgb, w, 288, 46), bg, "far above stays background");
+}
+
+/// 先水平翻转再转 45 度：左右颜色对调后再绕中心旋转。
+#[test]
+fn angled_group_flip_then_rotates() {
+    let grouped = two_rect_group_deck("grp45f");
+    let (w, _, rgb) = export_group_with_rot(&grouped, "rot=\"2700000\" flipH=\"1\"", "grp45-flip");
+    let left = [0xEE, 0x44, 0x55];
+    let right = [0x11, 0x22, 0x33];
+    // flipH 后原左块到右侧，再转 45 度：原右中心轨迹上应是 EE4455。
+    assert_eq!(
+        pixel(&rgb, w, 322, 154),
+        left,
+        "flipped left child follows right track"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 254, 86),
+        right,
+        "flipped right child follows left track"
+    );
+}
+
+/// 非 90 度组合里的图片随组旋转，中心附近仍有图。
+#[test]
+fn angled_group_rotates_a_picture() {
+    let w = 40u32;
+    let h = 20u32;
+    let x0 = 192u32;
+    let y0 = 96u32;
+    let png = quadrant_png(w, h);
+    let src = picture_deck(
+        &png,
+        i64::from(x0) * 9525,
+        i64::from(y0) * 9525,
+        i64::from(w) * 9525,
+        i64::from(h) * 9525,
+        "AABBCC",
+        "grp-pic-src",
+    );
+    let x = i64::from(x0) * 9525;
+    let y = i64::from(y0) * 9525;
+    let cx = i64::from(w) * 9525;
+    let cy = i64::from(h) * 9525;
+    let turned = tmp("grp-pic-rot");
+    rewrite_slide(&src, &turned, |xml| {
+        let open = "<p:pic";
+        let close = "</p:pic>";
+        let Some(a) = xml.find(open) else {
+            panic!("缺少 p:pic");
+        };
+        let Some(rel) = xml[a..].find(close) else {
+            panic!("缺少 p:pic 结束标签");
+        };
+        let b = a + rel + close.len();
+        let wrap_open = format!(
+            "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"20\" name=\"组合 1\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm rot=\"2700000\"><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/><a:chOff x=\"{x}\" y=\"{y}\"/><a:chExt cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm></p:grpSpPr>"
+        );
+        let mut out = String::new();
+        out.push_str(&xml[..a]);
+        out.push_str(&wrap_open);
+        out.push_str(&xml[a..b]);
+        out.push_str("</p:grpSp>");
+        out.push_str(&xml[b..]);
+        out
+    });
+    let out = tmp("grp-pic-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": turned.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (pw, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let cxp = x0 + w / 2;
+    let cyp = y0 + h / 2;
+    assert_ne!(
+        pixel(&rgb, pw, cxp, cyp),
+        rgb_at(0xAABBCC),
+        "group-rotated picture should keep ink at the center"
+    );
+}

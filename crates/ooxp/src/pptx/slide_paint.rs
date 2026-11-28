@@ -3,6 +3,7 @@
 //! 没有或画不了时铺白，不再往下继承。画不了的对象让整页失败，不交出缺一块的图。
 //! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
 //! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；视频或音频的海报 PNG 同样画，不解码媒体流。
+//! 组合可按任意角度绕中心旋转：90 度倍数仍走整数换算；其它角度把组内已覆盖对象绕中心旋转后贴回。
 
 use std::io::Cursor;
 
@@ -504,11 +505,12 @@ fn visit(
             "graphicFrame" => paint_frame(pkg, slide_part, child, chain, rgb, width, height, dpi)?,
             "grpSp" => {
                 if group_turns(child) {
-                    return Err(unsupported());
+                    paint_rotated_group(pkg, slide_part, child, chain, rgb, width, height, dpi)?;
+                } else {
+                    let mut next = chain.to_vec();
+                    next.push(super::layout_check::group_xfrm(child));
+                    visit(pkg, slide_part, child, &next, rgb, width, height, dpi)?;
                 }
-                let mut next = chain.to_vec();
-                next.push(super::layout_check::group_xfrm(child));
-                visit(pkg, slide_part, child, &next, rgb, width, height, dpi)?;
             }
             "AlternateContent" => {
                 if let Some(choice) = child.child_by_local("Choice") {
@@ -521,7 +523,7 @@ fn visit(
     Ok(())
 }
 
-/// 不是 90 度倍数的旋转，子形状不再是实心外接矩形。翻转和直角倍数可以画。
+/// 不是 90 度倍数的组合旋转走 `paint_rotated_group`。翻转和直角倍数仍走整数换算。
 fn group_turns(grp: &Element) -> bool {
     let Some(xfrm) = grp
         .child_by_local("grpSpPr")
@@ -535,6 +537,157 @@ fn group_turns(grp: &Element) -> bool {
     raw.parse::<i64>()
         .ok()
         .is_none_or(|n| n.rem_euclid(5_400_000) != 0)
+}
+
+fn paint_rotated_group(
+    pkg: &Package,
+    slide_part: &str,
+    grp: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let deg = group_rot_deg(grp)?;
+    let mut next = chain.to_vec();
+    next.push(super::layout_check::group_xfrm(grp));
+    if !rot_is_on(deg) {
+        return visit(pkg, slide_part, grp, &next, rgb, width, height, dpi);
+    }
+    let pix = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(3))
+        .ok_or_else(unsupported)?;
+    let mut black = vec![0u8; pix];
+    let mut white = vec![255u8; pix];
+    visit(pkg, slide_part, grp, &next, &mut black, width, height, dpi)?;
+    visit(pkg, slide_part, grp, &next, &mut white, width, height, dpi)?;
+    let Some(xfrm) = grp
+        .child_by_local("grpSpPr")
+        .and_then(|pr| pr.child_by_local("xfrm"))
+    else {
+        return Err(unsupported());
+    };
+    let (x, y, cx, cy) = xfrm_box(xfrm);
+    let (x, y, cx, cy) = super::layout_check::map_emu(x, y, cx, cy, chain);
+    if cx <= 0 || cy <= 0 {
+        return Err(unsupported());
+    }
+    let dest_x = emu_px(x, dpi);
+    let dest_y = emu_px(y, dpi);
+    let dest_w = emu_px(cx, dpi);
+    let dest_h = emu_px(cy, dpi);
+    if dest_w <= 0 || dest_h <= 0 {
+        return Err(unsupported());
+    }
+    let dest_w = dest_w as u32;
+    let dest_h = dest_h as u32;
+    let frame = recover_group_rgba(
+        &black, &white, width, height, dest_x, dest_y, dest_w, dest_h,
+    )?;
+    let (rw, rh, px) = rotate_rgba(&frame.px, frame.w, frame.h, deg)?;
+    let cxp = dest_x as f64 + f64::from(dest_w) / 2.0;
+    let cyp = dest_y as f64 + f64::from(dest_h) / 2.0;
+    let ox = (cxp - f64::from(rw) / 2.0).round() as i32;
+    let oy = (cyp - f64::from(rh) / 2.0).round() as i32;
+    blit_image_window(
+        rgb,
+        width,
+        height,
+        ox,
+        oy,
+        rw,
+        rh,
+        &Rgba { w: rw, h: rh, px },
+        0,
+        0,
+        |_, _| 255,
+    );
+    Ok(())
+}
+
+fn group_rot_deg(grp: &Element) -> Result<f64, Error> {
+    let Some(xfrm) = grp
+        .child_by_local("grpSpPr")
+        .and_then(|pr| pr.child_by_local("xfrm"))
+    else {
+        return Ok(0.0);
+    };
+    match xfrm.attr("rot") {
+        None => Ok(0.0),
+        Some(raw) => {
+            let n: i64 = raw.parse().map_err(|_| unsupported())?;
+            Ok(n as f64 / 60_000.0)
+        }
+    }
+}
+
+fn recover_group_rgba(
+    black: &[u8],
+    white: &[u8],
+    width: u32,
+    height: u32,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+) -> Result<Rgba, Error> {
+    let expect = (dest_w as usize)
+        .checked_mul(dest_h as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(unsupported)?;
+    let mut px = vec![0u8; expect];
+    for row in 0..dest_h {
+        let y = dest_y + row as i32;
+        for col in 0..dest_w {
+            let x = dest_x + col as i32;
+            if y < 0 || x < 0 || y >= height as i32 || x >= width as i32 {
+                continue;
+            }
+            let si = ((y as usize) * (width as usize) + x as usize) * 3;
+            let br = black[si];
+            let bg = black[si + 1];
+            let bb = black[si + 2];
+            let wr = white[si];
+            let wg = white[si + 1];
+            let wb = white[si + 2];
+            let da = (i32::from(wr) - i32::from(br) + i32::from(wg) - i32::from(bg)
+                + i32::from(wb)
+                - i32::from(bb))
+                / 3;
+            let alpha = (255 - da.clamp(0, 255)) as u8;
+            if alpha == 0 {
+                continue;
+            }
+            let (r, g, b) = if alpha == 255 {
+                (br, bg, bb)
+            } else {
+                (
+                    unpremultiply(br, alpha),
+                    unpremultiply(bg, alpha),
+                    unpremultiply(bb, alpha),
+                )
+            };
+            let i = ((row as usize) * (dest_w as usize) + col as usize) * 4;
+            px[i] = r;
+            px[i + 1] = g;
+            px[i + 2] = b;
+            px[i + 3] = alpha;
+        }
+    }
+    Ok(Rgba {
+        w: dest_w,
+        h: dest_h,
+        px,
+    })
+}
+
+fn unpremultiply(channel: u8, alpha: u8) -> u8 {
+    if alpha == 0 {
+        return 0;
+    }
+    ((u16::from(channel) * 255 + u16::from(alpha) / 2) / u16::from(alpha)) as u8
 }
 
 fn map_box(xfrm: &Element, chain: &[super::layout_check::GroupXfrm]) -> (i64, i64, i64, i64) {

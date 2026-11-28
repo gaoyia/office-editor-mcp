@@ -1176,9 +1176,9 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - 没有描边的纯色矩形转 90 度的倍数，或做水平、垂直翻转时，按锚点外接矩形铺色。线是 `noFill` 时，虚线、斜接和隐藏线不画。其它角度报 `NotImplemented`
 - docx 与 pptx 上发 `exportSheetImage` 报 `InvalidField`
 - `exportSlideImage` 的 id 不是 `slide:N` 报 `InvalidId`。页不存在报 `IdNotFound`
-- 图带旋转、要缩放的裁剪，或还有别的画不了的对象，`exportSlideImage` 报 `NotImplemented`。页底画不了时铺白，不因此报错
+- 图带缩小或一边放大一边缩小的裁剪，或还有别的画不了的对象，`exportSlideImage` 报 `NotImplemented`。页底画不了时铺白，不因此报错
 - 两色渐变不是 `srgbClr` 直线、档位不在两端、角度不是 90 度倍数，或矩形上的渐变还带描边，`exportSlideImage` 报 `NotImplemented`。形状上画不了的 `blipFill`（平铺、`fillRect` 偏移、对不齐的裁剪、非 PNG、带颜色变换，或矩形上还带描边）同样报 `NotImplemented`，不再静默跳过
-- 幻灯片上的组合可以绕中心转 90 度的倍数，也可以水平或垂直翻转。子矩形也可以绕自己的中心转 90 度的倍数，并和组合自己的直角或翻转叠在一起。子矩形自己的水平或垂直翻转不改变这块纯色。组合可以再套一层。里层也可以绕中心转 90 度。里层和外层可以同时绕中心转 90 度。其它角度整页报 `NotImplemented`
+- 幻灯片上的组合可以绕中心转 90 度的倍数，也可以水平或垂直翻转。子矩形也可以绕自己的中心转 90 度的倍数，并和组合自己的直角或翻转叠在一起。子矩形自己的水平或垂直翻转不改变这块纯色。组合可以再套一层。里层也可以绕中心转 90 度。里层和外层可以同时绕中心转 90 度。非直角组合把组内已覆盖对象绕中心旋转后贴回；`layoutCheck` 的包围盒仍只按 90 度倍数换算
 - 没有描边的实心矩形，填充可以是不透明 `srgbClr`，或没有颜色变换的 `schemeClr`。线写成 `noFill` 时，旁边的虚线和空的效果列表不画。带了颜色变换，或主题里没有这一档，报 `NotImplemented`
 - xlsx 与 docx 上发 `exportSlideImage` 报 `InvalidField`
 - `exportPageImage` 的 id 不是 `page:N` 报 `InvalidId`。页不存在报 `IdNotFound`
