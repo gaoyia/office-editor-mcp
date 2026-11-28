@@ -2985,3 +2985,228 @@ fn table_cell_page_field_is_drawn() {
     assert!(box_.2 >= 193, "table width {box_:?}");
     assert!(box_.3 >= 38, "table height {box_:?}");
 }
+
+#[cfg(windows)]
+fn rewrite_header_xml(
+    src: &std::path::Path,
+    tag: &str,
+    edit: impl FnOnce(&str) -> String,
+) -> PathBuf {
+    use std::io::{Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-{tag}.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut zout = ZipWriter::new(std::fs::File::create(&out).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut edit = Some(edit);
+    let mut saw = false;
+    for i in 0..zin.len() {
+        let mut file = zin.by_index(i).unwrap();
+        let name = file.name().to_string();
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf).unwrap();
+        if name.starts_with("word/header") && name.ends_with(".xml") {
+            let xml = String::from_utf8(buf).unwrap();
+            let next = (edit.take().expect("one header"))(&xml);
+            buf = next.into_bytes();
+            saw = true;
+        }
+        zout.start_file(name, opts).unwrap();
+        zout.write_all(&buf).unwrap();
+    }
+    zout.finish().unwrap();
+    assert!(saw, "no word/header*.xml in {src:?}");
+    out
+}
+
+#[cfg(windows)]
+fn insert_document_watermark(src: &std::path::Path, tag: &str, op: serde_json::Value) -> PathBuf {
+    let out = src.with_file_name(format!("{tag}.docx"));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [op]
+    }));
+    out
+}
+
+#[cfg(windows)]
+fn grayish_ink_count(rgb: &[u8], w: u32, h: u32) -> u32 {
+    let mut n = 0u32;
+    for y in 0..h {
+        for x in 0..w {
+            let p = pixel(rgb, w, x, y);
+            if p == [255, 255, 255] || p == [0, 0, 0] {
+                continue;
+            }
+            let maxc = p[0].max(p[1]).max(p[2]);
+            let minc = p[0].min(p[1]).min(p[2]);
+            if maxc >= 80 && minc <= 230 && maxc - minc <= 40 {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+fn a_has_black(rgb: &[u8], w: u32, box_: (u32, u32, u32, u32)) -> bool {
+    let (x0, y0, bw, bh) = box_;
+    for y in y0..y0.saturating_add(bh) {
+        for x in x0..x0.saturating_add(bw) {
+            let p = pixel(rgb, w, x, y);
+            if p == [0, 0, 0] {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn grayish_ink_box_excluding(
+    rgb: &[u8],
+    w: u32,
+    h: u32,
+    skip_x0: u32,
+    skip_y0: u32,
+    skip_x1: u32,
+    skip_y1: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    let mut minx = w;
+    let mut miny = h;
+    let mut maxx = 0u32;
+    let mut maxy = 0u32;
+    let mut found = false;
+    for y in 0..h {
+        for x in 0..w {
+            if x >= skip_x0 && x < skip_x1 && y >= skip_y0 && y < skip_y1 {
+                continue;
+            }
+            let p = pixel(rgb, w, x, y);
+            let maxc = p[0].max(p[1]).max(p[2]);
+            let minc = p[0].min(p[1]).min(p[2]);
+            if maxc >= 80 && minc <= 230 && maxc - minc <= 40 {
+                found = true;
+                minx = minx.min(x);
+                miny = miny.min(y);
+                maxx = maxx.max(x);
+                maxy = maxy.max(y);
+            }
+        }
+    }
+    if found {
+        Some((minx, miny, maxx - minx + 1, maxy - miny + 1))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn text_watermark_is_drawn_centered_and_behind_body_text() {
+    let src = tmp("wm-text0");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_document_watermark(
+        &src,
+        "wm-text",
+        json!({
+            "op": "insertWatermark",
+            "id": "docx:document",
+            "text": "DRAFT"
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 120, 120).expect("body A");
+    assert_eq!(a, (96, 101, 9, 9), "body A box={a:?}");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black on top of the watermark, box={a:?}"
+    );
+    let (x, y, bw, bh) =
+        grayish_ink_box_excluding(&rgb, 794, 1123, 80, 90, 130, 130).expect("gray watermark");
+    let cx = x + bw / 2;
+    let cy = y + bh / 2;
+    assert!(
+        (300..500).contains(&cx) && (400..750).contains(&cy) && bh > 80 && bw > 80,
+        "watermark ink should sit near the page center, got box=({x},{y},{bw},{bh}) center=({cx},{cy})"
+    );
+    let gray = grayish_ink_count(&rgb, 794, 1123);
+    assert!(gray > 40, "expected gray watermark ink, gray={gray}");
+}
+
+#[cfg(windows)]
+#[test]
+fn picture_watermark_is_drawn_centered() {
+    let src = tmp("wm-pic0");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": ""}] }
+    }));
+    let png = fixture_png("opaque-64x32-red.png");
+    let doc = insert_document_watermark(
+        &src,
+        "wm-pic",
+        json!({
+            "op": "insertWatermark",
+            "id": "docx:document",
+            "file": png.to_string_lossy()
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let red = fixture_red_box(&rgb, 794, 1123).expect("picture watermark red");
+    assert_eq!((red.2, red.3), (64, 32), "red={red:?}");
+    let cx = red.0 + red.2 / 2;
+    let cy = red.1 + red.3 / 2;
+    assert!(
+        (397i32 - cx as i32).unsigned_abs() <= 8 && (561i32 - cy as i32).unsigned_abs() <= 8,
+        "picture watermark should be page-centered, red={red:?} center=({cx},{cy})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn vml_pict_watermark_is_not_implemented() {
+    let src = tmp("wm-vml0");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{"text": "A"}],
+            "headers": [{ "type": "default", "paragraphs": [{"text": ""}] }]
+        }
+    }));
+    let doc = rewrite_header_xml(&src, "wm-vml", |xml| {
+        let needle = "</w:p>";
+        let pos = xml.find(needle).expect("header para");
+        let pict = concat!(
+            "<w:r><w:pict>",
+            r##"<v:shape id="PowerPlusWaterMarkObject" style="position:absolute;width:100pt;height:50pt" type="#_x0000_t136">"##,
+            r#"<v:textpath style="font-family:Calibri;font-size:48pt" string="DRAFT"/>"#,
+            "</v:shape></w:pict></w:r>",
+        );
+        format!("{}{}{}", &xml[..pos], pict, &xml[pos..])
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}

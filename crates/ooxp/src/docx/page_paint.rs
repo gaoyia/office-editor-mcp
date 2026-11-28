@@ -4,7 +4,7 @@
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
 //! 单节拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
-//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
+//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；VML（w:pict）水印仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
 //! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框、表内文图混排仍不画。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
@@ -199,6 +199,8 @@ struct ImageBlit {
     rgba: Vec<u8>,
     /// true：画在正文文字之上（wp:anchor/@behindDoc=0）。
     front: bool,
+    /// true：页眉/页脚 DrawingML 水印，先于正文表与正文文字绘制。
+    watermark: bool,
 }
 
 #[derive(Clone)]
@@ -1019,6 +1021,7 @@ fn layout_story(
                         height_px: img.height_px,
                         rgba: img.rgba.clone(),
                         front: false,
+                        watermark: false,
                     });
                 y = y.saturating_add(h_twip);
                 at_page_top = false;
@@ -1585,6 +1588,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                     height_px: *height_px,
                     rgba: rgba.clone(),
                     front: false,
+                    watermark: false,
                 });
             }
         }
@@ -1834,6 +1838,7 @@ struct PendingFloat {
     dist_l: i64,
     dist_r: i64,
     behind: bool,
+    watermark: bool,
     pos_h: FloatPosH,
     pos_v: FloatPosV,
 }
@@ -2551,6 +2556,45 @@ fn push_para_parts_with_fields(
                                 pending_text.push_str(&element_text(grandchild));
                             }
                         }
+                        "AlternateContent" => {
+                            if open.is_some() {
+                                return Err(unsupported());
+                            }
+                            let Some(drawing) = ac_choice_drawing(grandchild) else {
+                                return Err(unsupported());
+                            };
+                            if saw_text {
+                                push_resolved_text(
+                                    parts,
+                                    std::mem::take(&mut pending_text),
+                                    sz,
+                                    &fonts,
+                                    color,
+                                    color_set,
+                                    bold,
+                                    bold_set,
+                                    sz_set,
+                                    fonts_set,
+                                )?;
+                                saw_text = false;
+                            }
+                            match parse_drawing(pkg, doc_part, drawing, dpi)? {
+                                DrawnPic::Inline {
+                                    cx_emu,
+                                    cy_emu,
+                                    width_px,
+                                    height_px,
+                                    rgba,
+                                } => parts.push(InlinePart::Image {
+                                    cx_emu,
+                                    cy_emu,
+                                    width_px,
+                                    height_px,
+                                    rgba,
+                                }),
+                                DrawnPic::Float(img) => floats.push(img),
+                            }
+                        }
                         "drawing" => {
                             if open.is_some() {
                                 return Err(unsupported());
@@ -3076,17 +3120,44 @@ fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
     let mut rgb = vec![255u8; (layout.width as usize) * (layout.height as usize) * 3];
     let idx = (page as usize).saturating_sub(1);
     if let Some(page_items) = layout.pages.get(idx) {
+        let header = layout.headers.get(idx);
+        let footer = layout.footers.get(idx);
+        for img in header
+            .iter()
+            .flat_map(|p| p.images.iter())
+            .filter(|img| img.watermark)
+        {
+            paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+        }
+        for img in footer
+            .iter()
+            .flat_map(|p| p.images.iter())
+            .filter(|img| img.watermark)
+        {
+            paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+        }
+        for img in page_items.images.iter().filter(|img| img.watermark) {
+            paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+        }
         for tbl in &page_items.tables {
             paint_table(&mut rgb, layout.width, layout.height, tbl, layout.dpi)?;
         }
-        for img in page_items.images.iter().filter(|img| !img.front) {
+        for img in page_items
+            .images
+            .iter()
+            .filter(|img| !img.front && !img.watermark)
+        {
             paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
         }
         if let Some(header) = layout.headers.get(idx) {
             for tbl in &header.tables {
                 paint_table(&mut rgb, layout.width, layout.height, tbl, layout.dpi)?;
             }
-            for img in header.images.iter().filter(|img| !img.front) {
+            for img in header
+                .images
+                .iter()
+                .filter(|img| !img.front && !img.watermark)
+            {
                 paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
             }
             for line in &header.texts {
@@ -3097,7 +3168,11 @@ fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
             for tbl in &footer.tables {
                 paint_table(&mut rgb, layout.width, layout.height, tbl, layout.dpi)?;
             }
-            for img in footer.images.iter().filter(|img| !img.front) {
+            for img in footer
+                .images
+                .iter()
+                .filter(|img| !img.front && !img.watermark)
+            {
                 paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
             }
             for line in &footer.texts {
@@ -3133,12 +3208,9 @@ fn paint_image(
 ) -> Result<(), Error> {
     let x0 = twip_px_unclamped(img.left_twip, dpi)? as i32;
     let y0 = twip_px_unclamped(img.top_twip, dpi)? as i32;
-    if x0 < 0 || y0 < 0 {
-        return Err(unsupported());
-    }
     let w = img.width_px as i32;
     let h = img.height_px as i32;
-    if x0 + w > page_w as i32 || y0 + h > page_h as i32 {
+    if !img.watermark && (x0 < 0 || y0 < 0 || x0 + w > page_w as i32 || y0 + h > page_h as i32) {
         return Err(unsupported());
     }
     let src_stride = (img.width_px as usize) * 4;
@@ -3340,6 +3412,321 @@ fn emu_px(emu: i64, dpi: RenderDpi) -> Result<u32, Error> {
 }
 
 /// ?? `wp:inline` + ??? PNG?? extent ?????????????????
+fn ac_choice_drawing(ac: &Element) -> Option<&Element> {
+    for child in ac.element_children() {
+        if child.local_name() == "Choice" {
+            if let Some(drawing) = find_local_desc(child, "drawing") {
+                return Some(drawing);
+            }
+        }
+    }
+    None
+}
+
+fn xfrm_rot_deg(root: &Element) -> Result<f64, Error> {
+    let Some(xfrm) = find_local_desc(root, "xfrm") else {
+        return Ok(0.0);
+    };
+    if parse_bool_attr(xfrm.attr_local("flipH"), false)?
+        || parse_bool_attr(xfrm.attr_local("flipV"), false)?
+    {
+        return Err(unsupported());
+    }
+    let Some(raw) = xfrm.attr_local("rot") else {
+        return Ok(0.0);
+    };
+    if raw == "0" {
+        return Ok(0.0);
+    }
+    let units: i64 = raw.parse().map_err(|_| unsupported())?;
+    Ok(units as f64 / 60_000.0)
+}
+
+fn px_to_twip(px: i64, dpi: RenderDpi) -> i64 {
+    (px as f64 * 1440.0 / dpi.get()).round() as i64
+}
+
+fn blend_rgba(dst: &mut [u8], width: u32, height: u32, x: i32, y: i32, color: [u8; 3], cov: u8) {
+    if cov == 0 || x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+        return;
+    }
+    let i = (y as usize * width as usize + x as usize) * 4;
+    if cov == 255 {
+        dst[i..i + 3].copy_from_slice(&color);
+        dst[i + 3] = 255;
+        return;
+    }
+    let src_a = u16::from(cov);
+    let dst_a = u16::from(dst[i + 3]);
+    let out_a = src_a + (dst_a * (255 - src_a) + 127) / 255;
+    if out_a == 0 {
+        dst[i..i + 4].fill(0);
+        return;
+    }
+    for k in 0..3 {
+        let src = u16::from(color[k]) * src_a;
+        let keep = u16::from(dst[i + k]) * dst_a * (255 - src_a) / 255;
+        dst[i + k] = ((src + keep + out_a / 2) / out_a) as u8;
+    }
+    dst[i + 3] = out_a as u8;
+}
+
+fn rotate_rgba(
+    src: &[u8],
+    width: u32,
+    height: u32,
+    deg: f64,
+) -> Result<(u32, u32, Vec<u8>), Error> {
+    let expect = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(unsupported)?;
+    if src.len() != expect {
+        return Err(unsupported());
+    }
+    let mut deg = deg % 360.0;
+    if deg < 0.0 {
+        deg += 360.0;
+    }
+    if deg < 1e-9 || (deg - 360.0).abs() < 1e-9 {
+        return Ok((width, height, src.to_vec()));
+    }
+    let rad = deg.to_radians();
+    let (cos, sin) = (rad.cos(), rad.sin());
+    let cx = f64::from(width) / 2.0;
+    let cy = f64::from(height) / 2.0;
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (x, y) in [
+        (0.0, 0.0),
+        (f64::from(width), 0.0),
+        (0.0, f64::from(height)),
+        (f64::from(width), f64::from(height)),
+    ] {
+        let dx = x - cx;
+        let dy = y - cy;
+        let rx = cx + dx * cos - dy * sin;
+        let ry = cy + dx * sin + dy * cos;
+        min_x = min_x.min(rx);
+        min_y = min_y.min(ry);
+        max_x = max_x.max(rx);
+        max_y = max_y.max(ry);
+    }
+    let out_w = (max_x.ceil() - min_x.floor()).max(1.0) as u32;
+    let out_h = (max_y.ceil() - min_y.floor()).max(1.0) as u32;
+    if u64::from(out_w).saturating_mul(u64::from(out_h)) > MAX_PX.saturating_mul(MAX_PX) {
+        return Err(unsupported());
+    }
+    let mut out = vec![0u8; out_w as usize * out_h as usize * 4];
+    // 逆旋转：目标像素映射回源（顺时针 θ 的逆是 -θ）。
+    let (icos, isin) = (cos, -sin);
+    let ocx = f64::from(out_w) / 2.0;
+    let ocy = f64::from(out_h) / 2.0;
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let dx = f64::from(x) + 0.5 - ocx;
+            let dy = f64::from(y) + 0.5 - ocy;
+            let sx = cx + dx * icos - dy * isin - 0.5;
+            let sy = cy + dx * isin + dy * icos - 0.5;
+            let pix = sample_rgba_at(src, width, height, sx, sy);
+            if pix[3] == 0 {
+                continue;
+            }
+            let i = (y as usize * out_w as usize + x as usize) * 4;
+            out[i..i + 4].copy_from_slice(&pix);
+        }
+    }
+    Ok((out_w, out_h, out))
+}
+
+fn sample_rgba_at(src: &[u8], width: u32, height: u32, x: f64, y: f64) -> [u8; 4] {
+    if width == 0 || height == 0 {
+        return [0, 0, 0, 0];
+    }
+    let x0 = x.floor() as i64;
+    let y0 = y.floor() as i64;
+    let x1 = x0 + 1;
+    let y1 = y0 + 1;
+    let fx = x - x0 as f64;
+    let fy = y - y0 as f64;
+    let p00 = sample_rgba_clamp(src, width, height, x0, y0);
+    let p10 = sample_rgba_clamp(src, width, height, x1, y0);
+    let p01 = sample_rgba_clamp(src, width, height, x0, y1);
+    let p11 = sample_rgba_clamp(src, width, height, x1, y1);
+    let mut out = [0u8; 4];
+    for k in 0..4 {
+        let v = (1.0 - fx) * (1.0 - fy) * f64::from(p00[k])
+            + fx * (1.0 - fy) * f64::from(p10[k])
+            + (1.0 - fx) * fy * f64::from(p01[k])
+            + fx * fy * f64::from(p11[k]);
+        out[k] = v.round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
+fn sample_rgba_clamp(src: &[u8], width: u32, height: u32, x: i64, y: i64) -> [u8; 4] {
+    if x < 0 || y < 0 || x >= i64::from(width) || y >= i64::from(height) {
+        return [0, 0, 0, 0];
+    }
+    let i = (y as usize * width as usize + x as usize) * 4;
+    [src[i], src[i + 1], src[i + 2], src[i + 3]]
+}
+
+fn render_text_watermark(
+    drawing: &Element,
+    frame: &Element,
+    dpi: RenderDpi,
+) -> Result<(i64, i64, u32, u32, Vec<u8>), Error> {
+    if !super::watermark::is_watermark_drawing(drawing) {
+        return Err(unsupported());
+    }
+    let wsp = find_local_desc(frame, "wsp").ok_or_else(unsupported)?;
+    let content = find_local_desc(wsp, "txbxContent").ok_or_else(unsupported)?;
+    let mut paras = 0u32;
+    let mut text = String::new();
+    let mut sz = DEFAULT_SZ;
+    let mut fonts = RunFonts::default();
+    let mut color = [0xc0u8, 0xc0, 0xc0];
+    let mut color_set = false;
+    let mut bold = false;
+    let mut bold_set = false;
+    let mut sz_set = false;
+    let mut fonts_set = false;
+    let mut saw_rpr = false;
+    for child in content.element_children() {
+        match child.local_name() {
+            "p" => {
+                paras = paras.saturating_add(1);
+                if paras > 1 {
+                    return Err(unsupported());
+                }
+                for pchild in child.element_children() {
+                    match pchild.local_name() {
+                        "pPr" => {
+                            for pp in pchild.element_children() {
+                                match pp.local_name() {
+                                    "rPr" => {
+                                        parse_plain_rpr(
+                                            pp,
+                                            &mut sz,
+                                            &mut fonts,
+                                            &mut color,
+                                            &mut color_set,
+                                            &mut bold,
+                                            &mut bold_set,
+                                            &mut sz_set,
+                                            &mut fonts_set,
+                                        )?;
+                                        saw_rpr = true;
+                                    }
+                                    "jc" | "spacing" | "ind" => {}
+                                    _ => return Err(unsupported()),
+                                }
+                            }
+                        }
+                        "r" => {
+                            for rchild in pchild.element_children() {
+                                match rchild.local_name() {
+                                    "rPr" => {
+                                        parse_plain_rpr(
+                                            rchild,
+                                            &mut sz,
+                                            &mut fonts,
+                                            &mut color,
+                                            &mut color_set,
+                                            &mut bold,
+                                            &mut bold_set,
+                                            &mut sz_set,
+                                            &mut fonts_set,
+                                        )?;
+                                        saw_rpr = true;
+                                    }
+                                    "t" => text.push_str(&element_text(rchild)),
+                                    "br" | "cr" | "tab" => return Err(unsupported()),
+                                    _ => return Err(unsupported()),
+                                }
+                            }
+                        }
+                        _ => return Err(unsupported()),
+                    }
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    let _ = saw_rpr;
+    if text.is_empty() {
+        return Err(unsupported());
+    }
+    let extent = frame.child_by_local("extent").ok_or_else(unsupported)?;
+    let cx: i64 = extent
+        .attr_local("cx")
+        .ok_or_else(unsupported)?
+        .parse()
+        .map_err(|_| unsupported())?;
+    let cy: i64 = extent
+        .attr_local("cy")
+        .ok_or_else(unsupported)?
+        .parse()
+        .map_err(|_| unsupported())?;
+    let width_px = emu_px(cx, dpi)?;
+    let height_px = emu_px(cy, dpi)?;
+    if width_px == 0 || height_px == 0 {
+        return Err(unsupported());
+    }
+    if u64::from(width_px).saturating_mul(u64::from(height_px)) > MAX_PX.saturating_mul(MAX_PX) {
+        return Err(unsupported());
+    }
+    let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
+    let ascii = open_run_face(sz, dpi, &fonts.ascii, bold)?;
+    let east = if text.chars().any(is_east_asia_char) {
+        Some(open_run_face(sz, dpi, &fonts.east_asia, bold)?)
+    } else {
+        None
+    };
+    let typo_w = typo_width_mixed(&text, &ascii, east.as_ref());
+    let line_h = f64::from(twip_px_unclamped(line_advance_twip(sz)?, dpi)?);
+    let mut x = ((f64::from(width_px) - typo_w) / 2.0).max(0.0);
+    let y = ((f64::from(height_px) - line_h) / 2.0).max(0.0);
+    let mut buf = String::new();
+    let mut current_is_ea: Option<bool> = None;
+    let mut flush = |buf: &mut String, is_ea: bool, x: &mut f64| {
+        if buf.is_empty() {
+            return;
+        }
+        let face = if is_ea {
+            east.as_ref().unwrap_or(&ascii)
+        } else {
+            &ascii
+        };
+        let adv = face.typo_width(buf);
+        face.draw(buf, *x, y, color, |px, py, color, cov| {
+            blend_rgba(&mut rgba, width_px, height_px, px, py, color, cov);
+        });
+        *x += adv;
+        buf.clear();
+    };
+    for ch in text.chars() {
+        let is_ea = is_east_asia_char(ch);
+        if current_is_ea != Some(is_ea) && !buf.is_empty() {
+            flush(&mut buf, current_is_ea.unwrap_or(false), &mut x);
+        }
+        current_is_ea = Some(is_ea);
+        buf.push(ch);
+    }
+    if !buf.is_empty() {
+        flush(&mut buf, current_is_ea.unwrap_or(false), &mut x);
+    }
+    let rot = xfrm_rot_deg(wsp)?;
+    if rot != 0.0 {
+        let (rw, rh, rotated) = rotate_rgba(&rgba, width_px, height_px, rot)?;
+        return Ok((cx, cy, rw, rh, rotated));
+    }
+    Ok((cx, cy, width_px, height_px, rgba))
+}
+
 fn parse_drawing(
     pkg: &Package,
     doc_part: &str,
@@ -3460,7 +3847,31 @@ fn parse_anchor(
     if parse_bool_attr(anchor.attr_local("simplePos"), false)? {
         return Err(unsupported());
     }
-    let frame = decode_pic_frame(pkg, doc_part, drawing, anchor, dpi, true)?;
+    let (mut cx_emu, mut cy_emu, mut width_px, mut height_px, mut rgba, watermark) =
+        if find_local_desc(anchor, "pic").is_some() {
+            let frame = decode_pic_frame(pkg, doc_part, drawing, anchor, dpi, true)?;
+            (
+                frame.0,
+                frame.1,
+                frame.2,
+                frame.3,
+                frame.4,
+                super::watermark::is_watermark_drawing(drawing),
+            )
+        } else {
+            let frame = render_text_watermark(drawing, anchor, dpi)?;
+            (frame.0, frame.1, frame.2, frame.3, frame.4, true)
+        };
+    if find_local_desc(anchor, "pic").is_some() {
+        let rot = xfrm_rot_deg(anchor)?;
+        if rot != 0.0 {
+            let (rw, rh, rotated) = rotate_rgba(&rgba, width_px, height_px, rot)?;
+            width_px = rw;
+            height_px = rh;
+            rgba = rotated;
+        }
+    }
+    let _ = (&mut cx_emu, &mut cy_emu);
     let mut wrap = None;
     let mut side = WrapSide::Both;
     for child in anchor.element_children() {
@@ -3490,13 +3901,14 @@ fn parse_anchor(
     let wrap = wrap.ok_or_else(unsupported)?;
     let behind = parse_bool_attr(anchor.attr_local("behindDoc"), false)?;
     Ok(PendingFloat {
-        cx_emu: frame.0,
-        cy_emu: frame.1,
-        width_px: frame.2,
-        height_px: frame.3,
-        rgba: frame.4,
+        cx_emu,
+        cy_emu,
+        width_px,
+        height_px,
+        rgba,
         wrap,
         side,
+        watermark,
         dist_t: parse_dist_attr(anchor, "distT", 0)?,
         dist_b: parse_dist_attr(anchor, "distB", 0)?,
         dist_l: parse_dist_attr(anchor, "distL", 0)?,
@@ -3700,13 +4112,21 @@ fn place_floats(
         if left < 0 || top < 0 {
             return Err(unsupported());
         }
-        let right = left.saturating_add(w_twip);
-        let bottom = top.saturating_add(h_twip);
-        if right > page_w || bottom > page_h {
+        let ext_w_px = i64::from(emu_px(img.cx_emu, dpi)?);
+        let ext_h_px = i64::from(emu_px(img.cy_emu, dpi)?);
+        let mut left = left;
+        let mut top = top;
+        let dw = i64::from(img.width_px) - ext_w_px;
+        let dh = i64::from(img.height_px) - ext_h_px;
+        if dw != 0 || dh != 0 {
+            left = left.saturating_sub(px_to_twip(dw / 2, dpi));
+            top = top.saturating_sub(px_to_twip(dh / 2, dpi));
+        }
+        let right = left.saturating_add(px_to_twip(i64::from(img.width_px), dpi));
+        let bottom = top.saturating_add(px_to_twip(i64::from(img.height_px), dpi));
+        if (left < 0 || top < 0 || right > page_w || bottom > page_h) && !img.watermark {
             return Err(unsupported());
         }
-        // 像素框也必须落在页内，paint_image 对越界是失败。
-        let _ = dpi;
         page.images.push(ImageBlit {
             left_twip: left,
             top_twip: top,
@@ -3714,6 +4134,7 @@ fn place_floats(
             height_px: img.height_px,
             rgba: img.rgba.clone(),
             front: !img.behind,
+            watermark: img.watermark,
         });
         if img.wrap != FloatWrap::None {
             wrap_boxes.push(WrapBox {
@@ -4552,6 +4973,7 @@ fn place_table_cells(
                             height_px: img.height_px,
                             rgba: img.rgba.clone(),
                             front: false,
+                            watermark: false,
                         });
                     }
                     y = y.saturating_add(h).saturating_add(img.after_twip.max(0));
