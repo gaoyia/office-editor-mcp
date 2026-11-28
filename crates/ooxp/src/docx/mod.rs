@@ -3,6 +3,7 @@
 mod apply;
 mod biblio;
 mod charts;
+mod comment_paint;
 mod comments;
 mod connector;
 mod create;

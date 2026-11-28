@@ -3766,3 +3766,150 @@ fn ruby_right_vertical_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+fn insert_comment_on(
+    src: &std::path::Path,
+    tag: &str,
+    start: &str,
+    end: &str,
+    text: &str,
+    author: &str,
+) -> PathBuf {
+    let out = src.with_file_name(format!("{tag}.docx"));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [{
+            "op": "insertComment",
+            "start": start,
+            "end": end,
+            "text": text,
+            "author": author
+        }]
+    }));
+    out
+}
+
+#[cfg(windows)]
+#[test]
+fn body_comment_is_drawn() {
+    let src = tmp("cmt-body-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_comment_on(&src, "cmt-body", &id, &id, "批注甲", "Alice");
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 130, 130).expect("body A");
+    assert_eq!(a.0, 96, "body left box={a:?}");
+    assert!(
+        (96..=110).contains(&a.1),
+        "body A should stay near the origin, box={a:?}"
+    );
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    let balloon = ink_box_in(&rgb, 794, 1123, 680, 80, 794, 400).expect("margin balloon");
+    assert!(
+        balloon.2 > 20 && balloon.3 > 16,
+        "comment balloon should appear in the right margin, box={balloon:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_comment_is_drawn() {
+    let src = tmp("cmt-tbl-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{"text": ""}],
+            "tables": [{ "cells": [["A", ""], ["", ""]] }]
+        }
+    }));
+    let id = first_table_cell_para_id(&src, false);
+    let doc = insert_comment_on(&src, "cmt-tbl", &id, &id, "单元格批注", "Alice");
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let balloon = ink_box_in(&rgb, 794, 1123, 680, 80, 794, 450).expect("cell comment balloon");
+    assert!(
+        balloon.2 > 16 && balloon.3 > 12,
+        "table-cell comment balloon box={balloon:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn ink_comment_is_not_implemented() {
+    let src = tmp("cmt-ink-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_comment_on(&src, "cmt-ink-base", &id, &id, "文本", "Ink");
+    let ink = rewrite_comment_body_ink(&doc);
+    let err = export(&ink, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+fn rewrite_comment_body_ink(src: &std::path::Path) -> PathBuf {
+    use std::io::{Cursor, Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-ink.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zout = zip::ZipWriter::new(&mut buf);
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            if name == "word/comments.xml" {
+                let mut xml = String::from_utf8(data).unwrap();
+                if let Some(at) = xml.find("</w:p>") {
+                    xml.insert_str(
+                        at,
+                        "<inkml:ink xmlns:inkml=\"http://www.w3.org/2003/InkML\"/>",
+                    );
+                } else {
+                    panic!("no comment para");
+                }
+                if !xml.contains("xmlns:inkml") {
+                    xml = xml.replacen(
+                        "<w:comments ",
+                        "<w:comments xmlns:inkml=\"http://www.w3.org/2003/InkML\" ",
+                        1,
+                    );
+                }
+                data = xml.into_bytes();
+            }
+            let opts = zip::write::SimpleFileOptions::default();
+            zout.start_file(&name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+        zout.finish().unwrap();
+    }
+    std::fs::write(&out, buf.into_inner()).unwrap();
+    out
+}
