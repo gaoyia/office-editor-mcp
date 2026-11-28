@@ -722,7 +722,7 @@ fn map_box(xfrm: &Element, chain: &[super::layout_check::GroupXfrm]) -> (i64, i6
     super::layout_check::map_emu(x, y, cx, cy, chain)
 }
 
-/// 矩形、椭圆、圆角矩形和里面的文字。描边、半透明或转角对不上的矩形整块留空，页继续画。
+/// 矩形、椭圆、圆角矩形、常见多边形预设和里面的文字。描边、半透明或转角对不上的矩形整块留空，页继续画。未列出的预设或自定义路径让整页失败。
 fn paint_sp(
     pkg: &Package,
     part: &str,
@@ -753,8 +753,442 @@ fn paint_sp(
         "curvedConnector2" | "curvedConnector3" | "curvedConnector4" | "curvedConnector5" => {
             paint_curve(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi)
         }
-        _ => Err(unsupported()),
+        _ => paint_preset_geom(pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi),
     }
+}
+
+/// 常见多边形预设：不透明纯色或没有颜色变换的主题色填充。
+/// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
+/// 渐变、图片、图案、半透明、效果或三维，以及未列出的预设或自定义路径，整页失败。
+/// 简单描边可省略不画。
+fn paint_preset_geom(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+    prst: &str,
+    chain: &[super::layout_check::GroupXfrm],
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if sp_pr
+        .child_by_local("effectLst")
+        .is_some_and(|lst| lst.element_children().next().is_some())
+        || sp_pr.child_by_local("scene3d").is_some()
+        || sp_pr.child_by_local("sp3d").is_some()
+    {
+        return Err(unsupported());
+    }
+    if prst.is_empty() {
+        return Err(unsupported());
+    }
+    let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
+        return Ok(());
+    };
+    let (x, y, cx, cy) = map_box(xfrm, chain);
+    let (xf, yf, wf, hf) = (emu_f(x, dpi), emu_f(y, dpi), emu_f(cx, dpi), emu_f(cy, dpi));
+    if wf <= 0.0 || hf <= 0.0 {
+        return Ok(());
+    }
+    let geom = sp_pr.child_by_local("prstGeom");
+    let Some(local) = preset_polygon(prst, wf, hf, geom) else {
+        return Err(unsupported());
+    };
+    let flip_h = crate::xml::attr_is_true(xfrm, "flipH");
+    let flip_v = crate::xml::attr_is_true(xfrm, "flipV");
+    let ang = rot_radians(xfrm.attr("rot"))?;
+    let cxp = xf + wf / 2.0;
+    let cyp = yf + hf / 2.0;
+    let mut pts = Vec::with_capacity(local.len());
+    for (px, py) in local {
+        let mut qx = xf + px;
+        let mut qy = yf + py;
+        if flip_h {
+            qx = 2.0 * cxp - qx;
+        }
+        if flip_v {
+            qy = 2.0 * cyp - qy;
+        }
+        pts.push(rotate_about(qx, qy, cxp, cyp, ang));
+    }
+    if let Some(color) = preset_fill_color(pkg, part, sp_pr)? {
+        fill_poly(rgb, width, height, &pts, color);
+    }
+    let (tx, ty, tw, th) = (
+        emu_px(x, dpi),
+        emu_px(y, dpi),
+        emu_px(cx, dpi),
+        emu_px(cy, dpi),
+    );
+    if tw > 0 && th > 0 {
+        paint_tx(sp, tx, ty, tw, th, rgb, width, height, dpi);
+    }
+    Ok(())
+}
+
+fn preset_fill_color(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+) -> Result<Option<[u8; 3]>, Error> {
+    if let Some(fill) = sp_pr.child_by_local("solidFill") {
+        if let Some(color) = opaque_rgb(fill) {
+            return Ok(Some(color));
+        }
+        if let Some(color) = scheme_rect_color(pkg, part, sp_pr)? {
+            return Ok(Some(color));
+        }
+        return Err(unsupported());
+    }
+    if sp_pr.child_by_local("gradFill").is_some()
+        || sp_pr.child_by_local("blipFill").is_some()
+        || sp_pr.child_by_local("pattFill").is_some()
+    {
+        return Err(unsupported());
+    }
+    Ok(None)
+}
+
+fn av_val(geom: Option<&Element>, name: &str, default: i64) -> i64 {
+    let Some(geom) = geom else {
+        return default;
+    };
+    let Some(av) = geom.child_by_local("avLst") else {
+        return default;
+    };
+    for gd in av.element_children() {
+        if gd.local_name() != "gd" {
+            continue;
+        }
+        if gd.attr("name") != Some(name) {
+            continue;
+        }
+        let Some(fmla) = gd.attr("fmla") else {
+            continue;
+        };
+        let Some(rest) = fmla.strip_prefix("val ") else {
+            continue;
+        };
+        if let Ok(v) = rest.trim().parse::<i64>() {
+            return v;
+        }
+    }
+    default
+}
+
+fn pin(v: i64, lo: i64, hi: i64) -> i64 {
+    v.max(lo).min(hi)
+}
+
+fn preset_polygon(prst: &str, w: f64, h: f64, geom: Option<&Element>) -> Option<Vec<(f64, f64)>> {
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let ss = w.min(h);
+    Some(match prst {
+        "triangle" => {
+            let adj = pin(av_val(geom, "adj", 50_000), 0, 100_000) as f64 / 100_000.0;
+            vec![(w * adj, 0.0), (w, h), (0.0, h)]
+        }
+        "rtTriangle" => vec![(0.0, 0.0), (w, h), (0.0, h)],
+        "diamond" | "flowChartDecision" => {
+            vec![(w / 2.0, 0.0), (w, h / 2.0), (w / 2.0, h), (0.0, h / 2.0)]
+        }
+        "parallelogram" | "flowChartInputOutput" => {
+            let adj = pin(av_val(geom, "adj", 25_000), 0, 100_000) as f64 / 100_000.0;
+            let x = (w * adj).min(w);
+            vec![(x, 0.0), (w, 0.0), (w - x, h), (0.0, h)]
+        }
+        "trapezoid" => {
+            let adj = pin(av_val(geom, "adj", 25_000), 0, 50_000) as f64 / 100_000.0;
+            let x = (w * adj).min(w / 2.0);
+            vec![(x, 0.0), (w - x, 0.0), (w, h), (0.0, h)]
+        }
+        "flowChartProcess" => vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)],
+        "flowChartExtract" => vec![(w / 2.0, 0.0), (w, h), (0.0, h)],
+        "flowChartMerge" => vec![(0.0, 0.0), (w, 0.0), (w / 2.0, h)],
+        "pentagon" => regular_poly(5, w, h),
+        "hexagon" => {
+            let adj = pin(av_val(geom, "adj", 25_000), 0, 50_000) as f64 / 100_000.0;
+            let x = (w * adj).min(w / 2.0);
+            vec![
+                (x, 0.0),
+                (w - x, 0.0),
+                (w, h / 2.0),
+                (w - x, h),
+                (x, h),
+                (0.0, h / 2.0),
+            ]
+        }
+        "heptagon" => regular_poly(7, w, h),
+        "octagon" => {
+            let adj = pin(av_val(geom, "adj", 29_289), 0, 50_000) as f64 / 100_000.0;
+            let a = (ss * adj).min(w / 2.0).min(h / 2.0);
+            vec![
+                (a, 0.0),
+                (w - a, 0.0),
+                (w, a),
+                (w, h - a),
+                (w - a, h),
+                (a, h),
+                (0.0, h - a),
+                (0.0, a),
+            ]
+        }
+        "decagon" => regular_poly(10, w, h),
+        "dodecagon" => regular_poly(12, w, h),
+        "star4" => star_poly(4, w, h, av_val(geom, "adj", 12_500)),
+        "star5" => star_poly(5, w, h, av_val(geom, "adj", 19_047)),
+        "star6" => star_poly(6, w, h, av_val(geom, "adj", 28_868)),
+        "star8" => star_poly(8, w, h, av_val(geom, "adj", 37_500)),
+        "star16" => star_poly(16, w, h, av_val(geom, "adj", 37_500)),
+        "star24" => star_poly(24, w, h, av_val(geom, "adj", 37_500)),
+        "star32" => star_poly(32, w, h, av_val(geom, "adj", 37_500)),
+        "plus" => plus_poly(w, h, ss, av_val(geom, "adj", 25_000)),
+        "homePlate" => {
+            let adj = pin(av_val(geom, "adj", 50_000), 0, 100_000) as f64 / 100_000.0;
+            let tip = (ss * adj).min(w);
+            let x = w - tip;
+            vec![(0.0, 0.0), (x, 0.0), (w, h / 2.0), (x, h), (0.0, h)]
+        }
+        "chevron" => {
+            let adj = pin(av_val(geom, "adj", 50_000), 0, 100_000) as f64 / 100_000.0;
+            let x = (w * adj).min(w);
+            vec![
+                (0.0, 0.0),
+                (x, 0.0),
+                (w, h / 2.0),
+                (x, h),
+                (0.0, h),
+                (w - x, h / 2.0),
+            ]
+        }
+        "rightArrow" => right_arrow_poly(w, h, ss, geom, false),
+        "leftArrow" => mirror_h(right_arrow_poly(w, h, ss, geom, false), w),
+        "upArrow" => mirror_v(swap_xy(right_arrow_poly(h, w, ss, geom, false)), h),
+        "downArrow" => swap_xy(right_arrow_poly(h, w, ss, geom, false)),
+        "leftRightArrow" => left_right_arrow_poly(w, h, ss, geom),
+        "upDownArrow" => swap_xy(left_right_arrow_poly(h, w, ss, geom)),
+        "quadArrow" => quad_arrow_poly(w, h, ss, geom),
+        "notchedRightArrow" => right_arrow_poly(w, h, ss, geom, true),
+        "lightningBolt" => lightning_poly(w, h),
+        "snip1Rect" => {
+            let a = snip_len(ss, av_val(geom, "adj", 16_667), w, h);
+            vec![(0.0, 0.0), (w - a, 0.0), (w, a), (w, h), (0.0, h)]
+        }
+        "snip2SameRect" => {
+            let a = snip_len(ss, av_val(geom, "adj", 16_667), w, h);
+            vec![(a, 0.0), (w - a, 0.0), (w, a), (w, h), (0.0, h), (0.0, a)]
+        }
+        "snip2DiagRect" => {
+            let a1 = snip_len(ss, av_val(geom, "adj1", 16_667), w, h);
+            let a2 = snip_len(ss, av_val(geom, "adj2", 16_667), w, h);
+            vec![
+                (a1, 0.0),
+                (w, 0.0),
+                (w, h - a2),
+                (w - a2, h),
+                (0.0, h),
+                (0.0, a1),
+            ]
+        }
+        _ => return None,
+    })
+}
+
+fn snip_len(ss: f64, adj: i64, w: f64, h: f64) -> f64 {
+    let a = pin(adj, 0, 50_000) as f64 / 100_000.0;
+    (ss * a).min(w).min(h)
+}
+
+fn regular_poly(n: u32, w: f64, h: f64) -> Vec<(f64, f64)> {
+    let cx = w / 2.0;
+    let cy = h / 2.0;
+    let rx = w / 2.0;
+    let ry = h / 2.0;
+    (0..n)
+        .map(|i| {
+            let ang = -std::f64::consts::FRAC_PI_2
+                + std::f64::consts::TAU * (i as f64) / (n as f64);
+            (cx + rx * ang.cos(), cy + ry * ang.sin())
+        })
+        .collect()
+}
+
+fn star_poly(n: u32, w: f64, h: f64, adj: i64) -> Vec<(f64, f64)> {
+    let inner = pin(adj, 0, 50_000) as f64 / 50_000.0;
+    let cx = w / 2.0;
+    let cy = h / 2.0;
+    let rx = w / 2.0;
+    let ry = h / 2.0;
+    let count = n * 2;
+    (0..count)
+        .map(|i| {
+            let ang = -std::f64::consts::FRAC_PI_2
+                + std::f64::consts::PI * (i as f64) / (n as f64);
+            let r = if i % 2 == 0 { 1.0 } else { inner };
+            (cx + rx * r * ang.cos(), cy + ry * r * ang.sin())
+        })
+        .collect()
+}
+
+fn plus_poly(w: f64, h: f64, ss: f64, adj: i64) -> Vec<(f64, f64)> {
+    // adj 是从中心到臂缘的一半厚度，相对 ss 的十万分之一；缺省 25000 时臂宽为 ss/4。
+    let a = pin(adj, 0, 50_000) as f64 / 100_000.0;
+    let half = (ss * a).min(w / 2.0).min(h / 2.0);
+    let x1 = w / 2.0 - half;
+    let x2 = w / 2.0 + half;
+    let y1 = h / 2.0 - half;
+    let y2 = h / 2.0 + half;
+    vec![
+        (x1, 0.0),
+        (x2, 0.0),
+        (x2, y1),
+        (w, y1),
+        (w, y2),
+        (x2, y2),
+        (x2, h),
+        (x1, h),
+        (x1, y2),
+        (0.0, y2),
+        (0.0, y1),
+        (x1, y1),
+    ]
+}
+
+fn right_arrow_poly(
+    w: f64,
+    h: f64,
+    ss: f64,
+    geom: Option<&Element>,
+    notched: bool,
+) -> Vec<(f64, f64)> {
+    let a1 = pin(av_val(geom, "adj1", 50_000), 0, 100_000) as f64 / 100_000.0;
+    let max2 = if ss > 0.0 {
+        (100_000.0 * w / ss).min(100_000.0)
+    } else {
+        100_000.0
+    };
+    let a2 = pin(av_val(geom, "adj2", 50_000), 0, max2 as i64) as f64 / 100_000.0;
+    let head = (ss * a2).min(w);
+    let x1 = w - head;
+    let shaft = (h * a1).min(h);
+    let y1 = ((h - shaft) / 2.0).max(0.0);
+    let y2 = h - y1;
+    if notched && head < x1 {
+        vec![
+            (head, y1),
+            (x1, y1),
+            (x1, 0.0),
+            (w, h / 2.0),
+            (x1, h),
+            (x1, y2),
+            (head, y2),
+            (0.0, h / 2.0),
+        ]
+    } else {
+        vec![
+            (0.0, y1),
+            (x1, y1),
+            (x1, 0.0),
+            (w, h / 2.0),
+            (x1, h),
+            (x1, y2),
+            (0.0, y2),
+        ]
+    }
+}
+
+fn left_right_arrow_poly(w: f64, h: f64, ss: f64, geom: Option<&Element>) -> Vec<(f64, f64)> {
+    let a1 = pin(av_val(geom, "adj1", 50_000), 0, 100_000) as f64 / 100_000.0;
+    let max2 = if ss > 0.0 {
+        (50_000.0 * w / ss).min(50_000.0)
+    } else {
+        50_000.0
+    };
+    let a2 = pin(av_val(geom, "adj2", 50_000), 0, max2 as i64) as f64 / 100_000.0;
+    let head = (ss * a2).min(w / 2.0);
+    let x1 = head;
+    let x2 = w - head;
+    let shaft = (h * a1).min(h);
+    let y1 = ((h - shaft) / 2.0).max(0.0);
+    let y2 = h - y1;
+    vec![
+        (0.0, h / 2.0),
+        (x1, 0.0),
+        (x1, y1),
+        (x2, y1),
+        (x2, 0.0),
+        (w, h / 2.0),
+        (x2, h),
+        (x2, y2),
+        (x1, y2),
+        (x1, h),
+    ]
+}
+
+fn quad_arrow_poly(w: f64, h: f64, ss: f64, geom: Option<&Element>) -> Vec<(f64, f64)> {
+    let a1 = pin(av_val(geom, "adj1", 22_500), 0, 50_000) as f64 / 100_000.0;
+    let a2 = pin(av_val(geom, "adj2", 22_500), 0, 50_000) as f64 / 100_000.0;
+    let a3 = pin(av_val(geom, "adj3", 22_500), 0, 50_000) as f64 / 100_000.0;
+    let hl = (ss * a2).min(w / 2.0).min(h / 2.0);
+    let hw = (ss * a1).min(w / 2.0).min(h / 2.0);
+    let sh = (ss * a3 / 2.0).min(hw).min(w / 2.0).min(h / 2.0);
+    let cx = w / 2.0;
+    let cy = h / 2.0;
+    vec![
+        (cx, 0.0),
+        (cx + hw, hl),
+        (cx + sh, hl),
+        (w - hl, cy - sh),
+        (w - hl, cy - hw),
+        (w, cy),
+        (w - hl, cy + hw),
+        (w - hl, cy + sh),
+        (cx + sh, h - hl),
+        (cx + hw, h - hl),
+        (cx, h),
+        (cx - hw, h - hl),
+        (cx - sh, h - hl),
+        (hl, cy + sh),
+        (hl, cy + hw),
+        (0.0, cy),
+        (hl, cy - hw),
+        (hl, cy - sh),
+        (cx - sh, hl),
+        (cx - hw, hl),
+    ]
+}
+
+fn lightning_poly(w: f64, h: f64) -> Vec<(f64, f64)> {
+    const UNIT: [(f64, f64); 11] = [
+        (0.60, 0.00),
+        (0.40, 0.36),
+        (0.53, 0.36),
+        (0.20, 0.76),
+        (0.35, 0.76),
+        (0.10, 1.00),
+        (0.48, 0.62),
+        (0.32, 0.62),
+        (0.72, 0.28),
+        (0.58, 0.28),
+        (0.90, 0.00),
+    ];
+    UNIT.iter().map(|(x, y)| (w * x, h * y)).collect()
+}
+
+fn mirror_h(pts: Vec<(f64, f64)>, w: f64) -> Vec<(f64, f64)> {
+    pts.into_iter().map(|(x, y)| (w - x, y)).collect()
+}
+
+fn mirror_v(pts: Vec<(f64, f64)>, h: f64) -> Vec<(f64, f64)> {
+    pts.into_iter().map(|(x, y)| (x, h - y)).collect()
+}
+
+fn swap_xy(pts: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    pts.into_iter().map(|(x, y)| (y, x)).collect()
 }
 
 fn paint_cxn(

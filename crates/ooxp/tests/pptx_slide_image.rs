@@ -5417,3 +5417,268 @@ fn unknown_preset_dash_still_fails_the_slide() {
     .unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
+
+
+fn preset_deck(tag: &str, prst: &str) -> std::path::PathBuf {
+    preset_deck_fill(tag, prst, "00AA00", "")
+}
+
+fn preset_deck_fill(tag: &str, prst: &str, fill: &str, text: &str) -> std::path::PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": prst,
+                "text": text,
+                "fill": fill,
+                "line": { "color": null },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 914400
+            }
+        ]
+    }));
+    deck
+}
+
+fn export_preset(deck: &std::path::Path, tag: &str) -> (u32, u32, Vec<u8>) {
+    let out = tmp(tag).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_rgb(&std::fs::read(&out).unwrap())
+}
+
+fn export_preset_err(deck: &std::path::Path, tag: &str) -> ErrorCode {
+    let out = tmp(tag).with_extension("png");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err()
+    .code()
+}
+
+#[test]
+fn triangle_and_diamond_fill_the_expected_region() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    let (w, h, rgb) = export_preset(&preset_deck("prst-tri", "triangle"), "prst-tri");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 160), fill);
+    assert_eq!(pixel(&rgb, w, 192, 110), bg);
+    assert_eq!(pixel(&rgb, w, 191, 96), bg);
+    let (w, h, rgb) = export_preset(&preset_deck("prst-dia", "diamond"), "prst-dia");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 192, 96), bg);
+    assert_eq!(pixel(&rgb, w, 287, 96), bg);
+}
+
+#[test]
+fn common_polygons_and_flowchart_aliases_export() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    for prst in [
+        "parallelogram",
+        "trapezoid",
+        "hexagon",
+        "plus",
+        "rightArrow",
+        "star5",
+        "chevron",
+        "homePlate",
+        "notchedRightArrow",
+        "octagon",
+        "pentagon",
+    ] {
+        let (w, h, rgb) = export_preset(&preset_deck(&format!("prst-{prst}"), prst), &format!("prst-{prst}"));
+        assert_eq!((w, h), (1280, 720), "{prst} size");
+        assert_eq!(pixel(&rgb, w, 240, 144), fill, "{prst} center");
+        // 框外一点，避免雪佛龙/家形把左上顶点画进抗锯齿。
+        assert_eq!(pixel(&rgb, w, 191, 96), bg, "{prst} outside");
+    }
+    let (w, h, rgb) = export_preset(&preset_deck("prst-bolt", "lightningBolt"), "prst-bolt");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 191, 96), bg);
+    let ink = (96..192).any(|y| (192..288).any(|x| pixel(&rgb, w, x, y) == fill));
+    assert!(ink, "lightningBolt should fill some pixels in the box");
+    let process = tmp("prst-fc-proc");
+    rewrite_slide(&preset_deck("prst-fc-proc-src", "rect"), &process, |xml| {
+        swap(xml, r#"prst="rect""#, r#"prst="flowChartProcess""#)
+    });
+    let (w, _, rgb) = export_preset(&process, "prst-fc-proc");
+    eprintln!("px 192,96 {:?} 200,100 {:?} 240,144 {:?}", pixel(&rgb, w, 192, 96), pixel(&rgb, w, 200, 100), pixel(&rgb, w, 240, 144));
+    assert_eq!(pixel(&rgb, w, 192, 96), fill);
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    let decision = tmp("prst-fc-dec");
+    rewrite_slide(&preset_deck("prst-fc-dec-src", "diamond"), &decision, |xml| {
+        swap(xml, r#"prst="diamond""#, r#"prst="flowChartDecision""#)
+    });
+    let (w, _, rgb) = export_preset(&decision, "prst-fc-dec");
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 192, 96), bg);
+    let io = tmp("prst-fc-io");
+    rewrite_slide(
+        &preset_deck("prst-fc-io-src", "parallelogram"),
+        &io,
+        |xml| swap(xml, r#"prst="parallelogram""#, r#"prst="flowChartInputOutput""#),
+    );
+    let (w, _, rgb) = export_preset(&io, "prst-fc-io");
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 192, 96), bg);
+}
+
+#[test]
+fn rt_triangle_flip_and_rotation_are_applied() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    let (w, _, rgb) = export_preset(&preset_deck("prst-rt", "rtTriangle"), "prst-rt");
+    assert_eq!(pixel(&rgb, w, 200, 170), fill);
+    assert_eq!(pixel(&rgb, w, 270, 110), bg);
+    let flipped = tmp("prst-rt-flip");
+    rewrite_slide(&preset_deck("prst-rt-flip-src", "rtTriangle"), &flipped, |xml| {
+        swap(
+            xml,
+            r#"<a:xfrm><a:off x="1828800" y="914400"/>"#,
+            r#"<a:xfrm flipH="1"><a:off x="1828800" y="914400"/>"#,
+        )
+    });
+    let (w, _, rgb) = export_preset(&flipped, "prst-rt-flip");
+    assert_eq!(pixel(&rgb, w, 270, 170), fill);
+    assert_eq!(pixel(&rgb, w, 200, 110), bg);
+    let turned = tmp("prst-tri-rot");
+    rewrite_slide(&preset_deck("prst-tri-rot-src", "triangle"), &turned, |xml| {
+        swap(
+            xml,
+            r#"<a:xfrm><a:off x="1828800" y="914400"/>"#,
+            r#"<a:xfrm rot="10800000"><a:off x="1828800" y="914400"/>"#,
+        )
+    });
+    let (w, _, rgb) = export_preset(&turned, "prst-tri-rot");
+    // 180° 后变成倒三角：原底边左侧应空出，中线靠下仍在新顶点附近。
+    assert_eq!(pixel(&rgb, w, 240, 180), fill);
+    assert_eq!(pixel(&rgb, w, 200, 180), bg);
+    assert_eq!(pixel(&rgb, w, 210, 110), fill);
+}
+
+#[test]
+fn parallelogram_adj_val_is_honored() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    let (w, _, rgb) = export_preset(&preset_deck("prst-para", "parallelogram"), "prst-para");
+    assert_eq!(pixel(&rgb, w, 192, 96), bg);
+    let flat = tmp("prst-para-adj0");
+    rewrite_slide(&preset_deck("prst-para-adj0-src", "parallelogram"), &flat, |xml| {
+        let xml = if xml.contains("<a:avLst/>") {
+            swap(xml, "<a:avLst/>", r#"<a:avLst><a:gd name="adj" fmla="val 0"/></a:avLst>"#)
+        } else if xml.contains("<a:avLst>") {
+            swap(
+                xml,
+                "<a:avLst>",
+                r#"<a:avLst><a:gd name="adj" fmla="val 0"/>"#,
+            )
+        } else {
+            swap(
+                xml,
+                r#"prst="parallelogram">"#,
+                r#"prst="parallelogram"><a:avLst><a:gd name="adj" fmla="val 0"/></a:avLst>"#,
+            )
+        };
+        xml
+    });
+    let (w, _, rgb) = export_preset(&flat, "prst-para-adj0");
+    assert_eq!(pixel(&rgb, w, 192, 96), fill);
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+}
+
+#[test]
+fn preset_shape_text_does_not_fail_the_slide() {
+    let (w, h, rgb) = export_preset(
+        &preset_deck_fill("prst-text", "diamond", "00AA00", "Hi"),
+        "prst-text",
+    );
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
+}
+
+#[test]
+fn curved_or_unknown_preset_still_fails_the_slide() {
+    assert_eq!(
+        export_preset_err(&preset_deck("prst-smile", "smileyFace"), "prst-smile"),
+        ErrorCode::NotImplemented
+    );
+}
+
+fn replace_prst_geom(xml: String, replacement: &str) -> String {
+    let start = xml.find("<a:prstGeom").expect("prstGeom");
+    let rest = &xml[start..];
+    let end = if let Some(i) = rest.find("</a:prstGeom>") {
+        start + i + "</a:prstGeom>".len()
+    } else if let Some(i) = rest.find("/>") {
+        start + i + 2
+    } else {
+        panic!("prstGeom 没有结尾");
+    };
+    format!("{}{}{}", &xml[..start], replacement, &xml[end..])
+}
+
+#[test]
+fn custom_geometry_still_fails_the_slide() {
+    let dst = tmp("prst-cust");
+    rewrite_slide(&preset_deck("prst-cust-src", "rect"), &dst, |xml| {
+        replace_prst_geom(
+            xml,
+            concat!(
+                r#"<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/>"#,
+                r#"<a:rect l="l" t="t" r="r" b="b"/>"#,
+                r#"<a:pathLst><a:path w="21600" h="21600">"#,
+                r#"<a:moveTo><a:pt x="0" y="0"/></a:moveTo>"#,
+                r#"<a:lnTo><a:pt x="21600" y="0"/></a:lnTo>"#,
+                r#"<a:lnTo><a:pt x="21600" y="21600"/></a:lnTo>"#,
+                r#"<a:lnTo><a:pt x="0" y="21600"/></a:lnTo>"#,
+                r#"<a:close/></a:path></a:pathLst></a:custGeom>"#
+            ),
+        )
+    });
+    assert_eq!(
+        export_preset_err(&dst, "prst-cust"),
+        ErrorCode::NotImplemented
+    );
+}
