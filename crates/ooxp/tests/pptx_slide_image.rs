@@ -4801,3 +4801,190 @@ fn angled_group_rotates_a_picture() {
         "group-rotated picture should keep ink at the center"
     );
 }
+
+fn connector_h_deck(tag: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "connectors": [{
+                    "prst": "straightConnector1",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 762000
+                }]
+            }]
+        }
+    }));
+    src
+}
+
+fn export_h_line_ln(
+    src: &Path,
+    ln_attrs: &str,
+    ln_children: &str,
+    w: &str,
+    tag: &str,
+) -> (u32, u32, Vec<u8>) {
+    let dst = tmp(tag);
+    rewrite_slide(src, &dst, |xml| {
+        let xml = swap(xml, "cy=\"762000\"", "cy=\"0\"");
+        let xml = swap(xml, "w=\"12700\"", &format!("w=\"{w}\"{ln_attrs}"));
+        if ln_children.is_empty() {
+            xml
+        } else {
+            swap(
+                xml,
+                &format!("<a:ln w=\"{w}\"{ln_attrs}><a:solidFill>"),
+                &format!("<a:ln w=\"{w}\"{ln_attrs}>{ln_children}<a:solidFill>"),
+            )
+        }
+    });
+    let out = tmp(&format!("{tag}-png")).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": dst.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+#[test]
+fn compound_sng_keeps_the_two_pixel_horizontal_line() {
+    let src = connector_h_deck("line-sng-src");
+    let (w, h, rgb) = export_h_line_ln(&src, " cmpd=\"sng\"", "", "19050", "line-sng");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 96, 95), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 96, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 287, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 288, 96), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 96, 97), [255, 255, 255]);
+}
+
+#[test]
+fn dashed_horizontal_line_has_gaps_on_the_stroke() {
+    let src = connector_h_deck("line-dash-src");
+    let (w, h, rgb) = export_h_line_ln(&src, "", "<a:prstDash val=\"dash\"/>", "9525", "line-dash");
+    assert_eq!((w, h), (1280, 720));
+    let mut ink = 0u32;
+    let mut gap = 0u32;
+    for x in 96..=288 {
+        if pixel(&rgb, w, x, 96) != [255, 255, 255] {
+            ink += 1;
+        } else {
+            gap += 1;
+        }
+    }
+    assert!(ink >= 20, "ink={ink}");
+    assert!(gap >= 10, "gap={gap}");
+    assert_eq!(pixel(&rgb, w, 192, 80), [255, 255, 255]);
+}
+
+#[test]
+fn arrow_tail_marks_the_end_of_a_horizontal_line() {
+    let src = connector_h_deck("line-arrow-src");
+    let (w, h, rgb) = export_h_line_ln(
+        &src,
+        "",
+        "<a:tailEnd type=\"triangle\" w=\"lg\" len=\"lg\"/>",
+        "9525",
+        "line-arrow",
+    );
+    assert_eq!((w, h), (1280, 720));
+    assert_ne!(pixel(&rgb, w, 120, 96), [255, 255, 255]);
+    let mut wide = 0u32;
+    for y in 90..=102 {
+        if pixel(&rgb, w, 284, y) != [255, 255, 255] {
+            wide += 1;
+        }
+    }
+    assert!(wide >= 3, "arrow height pixels={wide}");
+}
+
+#[test]
+fn round_cap_and_other_width_are_drawn() {
+    let src = connector_h_deck("line-cap-src");
+    let (w, h, rgb) = export_h_line_ln(&src, " cap=\"rnd\"", "", "38100", "line-cap");
+    assert_eq!((w, h), (1280, 720));
+    // 38100 EMU at 96 dpi is 4 px; a round cap extends past the geometric end.
+    assert_ne!(pixel(&rgb, w, 192, 96), [255, 255, 255]);
+    assert_ne!(pixel(&rgb, w, 192, 95), [255, 255, 255]);
+    assert_ne!(pixel(&rgb, w, 96, 96), [255, 255, 255]);
+}
+
+#[test]
+fn double_compound_line_paints_two_tracks() {
+    let src = connector_h_deck("line-dbl-src");
+    let (w, h, rgb) = export_h_line_ln(&src, " cmpd=\"dbl\"", "", "38100", "line-dbl");
+    assert_eq!((w, h), (1280, 720));
+    let mut ink_rows = 0u32;
+    for y in 90..=102 {
+        if pixel(&rgb, w, 192, y) != [255, 255, 255] {
+            ink_rows += 1;
+        }
+    }
+    assert!(ink_rows >= 2, "compound rows={ink_rows}");
+    assert_ne!(pixel(&rgb, w, 192, 96), [255, 255, 255]);
+}
+
+#[test]
+fn angled_line_rotates_about_the_box_center() {
+    let src = connector_h_deck("line-rot-src");
+    let dst = tmp("line-rot-45");
+    rewrite_slide(&src, &dst, |xml| {
+        let xml = swap(xml, "cy=\"762000\"", "cy=\"0\"");
+        let xml = swap(xml, "w=\"12700\"", "w=\"9525\"");
+        swap(
+            xml,
+            "<a:xfrm><a:off x=\"914400\" y=\"914400\"/>",
+            "<a:xfrm rot=\"2700000\"><a:off x=\"914400\" y=\"914400\"/>",
+        )
+    });
+    let out = tmp("line-rot-45-png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": dst.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    assert_eq!((w, h), (1280, 720));
+    // unrotated from (96,96) to (288,96); 45° about (192,96) keeps the center.
+    assert_ne!(pixel(&rgb, w, 192, 96), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 96, 96), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 288, 96), [255, 255, 255]);
+    assert_ne!(pixel(&rgb, w, 124, 28), [255, 255, 255]);
+    assert_ne!(pixel(&rgb, w, 259, 163), [255, 255, 255]);
+}
+
+#[test]
+fn unknown_preset_dash_still_fails_the_slide() {
+    let src = connector_h_deck("line-bad-dash-src");
+    let dst = tmp("line-bad-dash");
+    rewrite_slide(&src, &dst, |xml| {
+        let xml = swap(xml, "cy=\"762000\"", "cy=\"0\"");
+        swap(
+            xml,
+            "<a:ln w=\"12700\"><a:solidFill>",
+            "<a:ln w=\"12700\"><a:prstDash val=\"unknown\"/><a:solidFill>",
+        )
+    });
+    let out = tmp("line-bad-dash-png").with_extension("png");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": dst.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}

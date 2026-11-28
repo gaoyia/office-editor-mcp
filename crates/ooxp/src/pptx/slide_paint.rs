@@ -4,6 +4,7 @@
 //! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
 //! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；视频或音频的海报 PNG 同样画，不解码媒体流。
 //! 组合可按任意角度绕中心旋转：90 度倍数仍走整数换算；其它角度把组内已覆盖对象绕中心旋转后贴回。
+//! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。
 
 use std::io::Cursor;
 
@@ -762,6 +763,7 @@ fn paint_cxn(
 }
 
 /// 水平、垂直或角到角的直线 / 直连接线。直角折线见 `paint_elbow`。弯曲连接符见 `paint_curve`。
+/// 1 / 2 像素不透明平头实线仍走原来的对齐路径；虚线、箭头、圆头或方头、复合线和其它宽度走近似路径。
 fn paint_line(
     pkg: &Package,
     part: &str,
@@ -793,59 +795,133 @@ fn paint_line(
     };
     let flip_h = crate::xml::attr_is_true(xfrm, "flipH");
     let flip_v = crate::xml::attr_is_true(xfrm, "flipV");
-    let (x, y, cx, cy) = xfrm_box(xfrm);
-    let Some((x, y, cx, cy)) = turned_box(x, y, cx, cy, xfrm.attr("rot")) else {
-        return Err(unsupported());
+    let (lx, ly, lcx, lcy) = xfrm_box(xfrm);
+    let ang = rot_radians(xfrm.attr("rot"))?;
+    let mapped = if let Some((x, y, cx, cy)) = turned_box(lx, ly, lcx, lcy, xfrm.attr("rot")) {
+        Some(super::layout_check::map_emu(x, y, cx, cy, chain))
+    } else {
+        None
     };
-    let (x, y, cx, cy) = super::layout_check::map_emu(x, y, cx, cy, chain);
+    let (x, y, cx, cy) =
+        mapped.unwrap_or_else(|| super::layout_check::map_emu(lx, ly, lcx, lcy, chain));
     if cx == 0 && cy == 0 {
         return Err(unsupported());
     }
-    reject_fancy_line(sp_pr)?;
     let (color, stroke_f) = line_stroke(pkg, part, sp, sp_pr, dpi)?;
-    let sw = stroke_f.round().max(0.0) as i32;
-    if sw != 1 && sw != 2 {
+    if stroke_f <= 0.0 {
         return Err(unsupported());
     }
-    if cx == 0 || cy == 0 {
-        if flip_h || flip_v {
-            return Err(unsupported());
-        }
-        if cy == 0 {
-            paint_h_line(
-                rgb,
-                width,
-                height,
-                emu_px(x, dpi),
-                emu_px(x + cx, dpi),
-                emu_px(y, dpi),
-                sw,
-                color,
-            );
+    let style = parse_line_style(sp_pr, stroke_f)?;
+    let sw = stroke_f.round().max(0.0) as i32;
+    if style.exact_solid() && (sw == 1 || sw == 2) && mapped.is_some() {
+        if cx == 0 || cy == 0 {
+            if cy == 0 {
+                paint_h_line(
+                    rgb,
+                    width,
+                    height,
+                    emu_px(x, dpi),
+                    emu_px(x + cx, dpi),
+                    emu_px(y, dpi),
+                    sw,
+                    color,
+                );
+                return Ok(());
+            }
+            let y0 = emu_px(y, dpi);
+            let y1 = emu_px(y + cy, dpi);
+            if sw == 1 && y0 == y1 {
+                return Err(unsupported());
+            }
+            paint_v_line(rgb, width, height, emu_px(x, dpi), y0, y1, sw, color);
             return Ok(());
         }
-        let y0 = emu_px(y, dpi);
-        let y1 = emu_px(y + cy, dpi);
-        if sw == 1 && y0 == y1 {
+        let x0 = emu_px(if flip_h { x + cx } else { x }, dpi);
+        let y0 = emu_px(if flip_v { y + cy } else { y }, dpi);
+        let x1 = emu_px(if flip_h { x } else { x + cx }, dpi);
+        let y1 = emu_px(if flip_v { y } else { y + cy }, dpi);
+        if x0 == x1 && y0 == y1 {
             return Err(unsupported());
         }
-        paint_v_line(rgb, width, height, emu_px(x, dpi), y0, y1, sw, color);
+        if !paint_diag_line(rgb, width, height, x0, y0, x1, y1, sw, color) {
+            return Err(unsupported());
+        }
         return Ok(());
     }
-    let x0 = emu_px(if flip_h { x + cx } else { x }, dpi);
-    let y0 = emu_px(if flip_v { y + cy } else { y }, dpi);
-    let x1 = emu_px(if flip_h { x } else { x + cx }, dpi);
-    let y1 = emu_px(if flip_v { y } else { y + cy }, dpi);
-    if x0 == x1 && y0 == y1 {
+    let p0 = (
+        emu_f(if flip_h { x + cx } else { x }, dpi),
+        emu_f(if flip_v { y + cy } else { y }, dpi),
+    );
+    let p1 = (
+        emu_f(if flip_h { x } else { x + cx }, dpi),
+        emu_f(if flip_v { y } else { y + cy }, dpi),
+    );
+    let mid = (
+        (emu_f(x, dpi) + emu_f(x + cx, dpi)) * 0.5,
+        (emu_f(y, dpi) + emu_f(y + cy, dpi)) * 0.5,
+    );
+    let ang = if mapped.is_some() { 0.0 } else { ang };
+    let p0 = rotate_about(p0.0, p0.1, mid.0, mid.1, ang);
+    let p1 = rotate_about(p1.0, p1.1, mid.0, mid.1, ang);
+    if (p0.0 - p1.0).hypot(p0.1 - p1.1) <= 1e-9 {
         return Err(unsupported());
     }
-    if !paint_diag_line(rgb, width, height, x0, y0, x1, y1, sw, color) {
-        return Err(unsupported());
-    }
+    paint_styled_polyline(rgb, width, height, &[p0, p1], stroke_f, &style, color);
     Ok(())
 }
 
-/// 虚线、箭头和指定了非平头线帽的直线仍整页失败。
+/// 直线上的复合线：缺省或 `sng` 当单线；其它常见复合线画平行细线。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineCompound {
+    Sng,
+    Dbl,
+    ThickThin,
+    ThinThick,
+    Tri,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineCapKind {
+    Flat,
+    Round,
+    Square,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineEndKind {
+    Triangle,
+    Arrow,
+    Stealth,
+    Diamond,
+    Oval,
+}
+
+#[derive(Clone, Copy)]
+struct LineEndStyle {
+    kind: LineEndKind,
+    width_mul: f64,
+    len_mul: f64,
+}
+
+struct LineStyle {
+    cap: LineCapKind,
+    compound: LineCompound,
+    dash: Option<Vec<f64>>,
+    head: Option<LineEndStyle>,
+    tail: Option<LineEndStyle>,
+}
+
+impl LineStyle {
+    fn exact_solid(&self) -> bool {
+        self.cap == LineCapKind::Flat
+            && self.compound == LineCompound::Sng
+            && self.dash.is_none()
+            && self.head.is_none()
+            && self.tail.is_none()
+    }
+}
+
+/// 虚线、箭头和指定了非平头线帽的直线仍整页失败。`cmpd="sng"` 按单线画。
 fn reject_fancy_line(sp_pr: &Element) -> Result<(), Error> {
     let Some(ln) = sp_pr.child_by_local("ln") else {
         return Ok(());
@@ -853,7 +929,7 @@ fn reject_fancy_line(sp_pr: &Element) -> Result<(), Error> {
     if ln.attr("cap").is_some_and(|cap| cap != "flat") {
         return Err(unsupported());
     }
-    if ln.attr("cmpd").is_some() {
+    if ln.attr("cmpd").is_some_and(|cmpd| cmpd != "sng") {
         return Err(unsupported());
     }
     if let Some(dash) = ln.child_by_local("prstDash") {
@@ -868,6 +944,781 @@ fn reject_fancy_line(sp_pr: &Element) -> Result<(), Error> {
         return Err(unsupported());
     }
     Ok(())
+}
+
+fn parse_line_style(sp_pr: &Element, stroke_f: f64) -> Result<LineStyle, Error> {
+    let Some(ln) = sp_pr.child_by_local("ln") else {
+        return Ok(LineStyle {
+            cap: LineCapKind::Flat,
+            compound: LineCompound::Sng,
+            dash: None,
+            head: None,
+            tail: None,
+        });
+    };
+    let cap = match ln.attr("cap").unwrap_or("flat") {
+        "flat" => LineCapKind::Flat,
+        "rnd" => LineCapKind::Round,
+        "sq" => LineCapKind::Square,
+        _ => return Err(unsupported()),
+    };
+    let compound = match ln.attr("cmpd").unwrap_or("sng") {
+        "sng" => LineCompound::Sng,
+        "dbl" => LineCompound::Dbl,
+        "thickThin" => LineCompound::ThickThin,
+        "thinThick" => LineCompound::ThinThick,
+        "tri" => LineCompound::Tri,
+        _ => return Err(unsupported()),
+    };
+    if ln.child_by_local("prstDash").is_some() && ln.child_by_local("custDash").is_some() {
+        return Err(unsupported());
+    }
+    let dash = if let Some(cust) = ln.child_by_local("custDash") {
+        Some(cust_dash_pattern(cust, stroke_f)?)
+    } else if let Some(dash) = ln.child_by_local("prstDash") {
+        preset_dash_pattern(dash.attr("val").unwrap_or("solid"), stroke_f)?
+    } else {
+        None
+    };
+    Ok(LineStyle {
+        cap,
+        compound,
+        dash,
+        head: parse_line_end(ln.child_by_local("headEnd"))?,
+        tail: parse_line_end(ln.child_by_local("tailEnd"))?,
+    })
+}
+
+fn preset_dash_pattern(name: &str, width: f64) -> Result<Option<Vec<f64>>, Error> {
+    let pairs: &[(f64, f64)] = match name {
+        "solid" => return Ok(None),
+        "dash" => &[(4.0, 3.0)],
+        "dashDot" => &[(4.0, 3.0), (1.0, 3.0)],
+        "dot" => &[(1.0, 3.0)],
+        "lgDash" => &[(8.0, 3.0)],
+        "lgDashDot" => &[(8.0, 3.0), (1.0, 3.0)],
+        "lgDashDotDot" => &[(8.0, 3.0), (1.0, 3.0), (1.0, 3.0)],
+        "sysDash" => &[(3.0, 1.0)],
+        "sysDot" => &[(1.0, 1.0)],
+        "sysDashDot" => &[(3.0, 1.0), (1.0, 1.0)],
+        "sysDashDotDot" => &[(3.0, 1.0), (1.0, 1.0), (1.0, 1.0)],
+        _ => return Err(unsupported()),
+    };
+    if width <= 0.0 {
+        return Err(unsupported());
+    }
+    Ok(Some(
+        pairs
+            .iter()
+            .flat_map(|(on, off)| [*on * width, *off * width])
+            .collect(),
+    ))
+}
+
+fn cust_dash_pattern(cust: &Element, width: f64) -> Result<Vec<f64>, Error> {
+    if width <= 0.0 {
+        return Err(unsupported());
+    }
+    let mut out = Vec::new();
+    for ds in cust.element_children() {
+        if ds.local_name() != "ds" {
+            return Err(unsupported());
+        }
+        let d = percent_emu(ds.attr("d").ok_or_else(unsupported)?)?;
+        let sp = percent_emu(ds.attr("sp").ok_or_else(unsupported)?)?;
+        out.push(d * width);
+        out.push(sp * width);
+    }
+    if out.is_empty() || out.len() > 64 {
+        return Err(unsupported());
+    }
+    Ok(out)
+}
+
+fn percent_emu(raw: &str) -> Result<f64, Error> {
+    let n: f64 = raw.parse().map_err(|_| unsupported())?;
+    if !n.is_finite() || n < 0.0 || n > 10_000_000.0 {
+        return Err(unsupported());
+    }
+    Ok(n / 100_000.0)
+}
+
+fn parse_line_end(el: Option<&Element>) -> Result<Option<LineEndStyle>, Error> {
+    let Some(el) = el else {
+        return Ok(None);
+    };
+    let kind = match el.attr("type").unwrap_or("none") {
+        "none" => return Ok(None),
+        "triangle" => LineEndKind::Triangle,
+        "arrow" => LineEndKind::Arrow,
+        "stealth" => LineEndKind::Stealth,
+        "diamond" => LineEndKind::Diamond,
+        "oval" => LineEndKind::Oval,
+        _ => return Err(unsupported()),
+    };
+    Ok(Some(LineEndStyle {
+        kind,
+        width_mul: end_mul(el.attr("w").unwrap_or("med"))?,
+        len_mul: end_mul(el.attr("len").unwrap_or("med"))?,
+    }))
+}
+
+fn end_mul(raw: &str) -> Result<f64, Error> {
+    match raw {
+        "sm" => Ok(2.0),
+        "med" => Ok(3.0),
+        "lg" => Ok(5.0),
+        _ => Err(unsupported()),
+    }
+}
+
+fn rot_radians(rot: Option<&str>) -> Result<f64, Error> {
+    let Some(raw) = rot else {
+        return Ok(0.0);
+    };
+    let n: i64 = raw.parse().map_err(|_| unsupported())?;
+    let wrapped = n.rem_euclid(FULL_TURN);
+    if wrapped == 0 {
+        return Ok(0.0);
+    }
+    Ok(wrapped as f64 * std::f64::consts::PI / 10_800_000.0)
+}
+
+fn rotate_about(px: f64, py: f64, cx: f64, cy: f64, ang: f64) -> (f64, f64) {
+    if ang == 0.0 {
+        return (px, py);
+    }
+    let (sin, cos) = ang.sin_cos();
+    let dx = px - cx;
+    let dy = py - cy;
+    (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+}
+
+fn rotate_pts(pts: &[(f32, f32)], cx: f64, cy: f64, ang: f64) -> Vec<(f32, f32)> {
+    if ang == 0.0 {
+        return pts.to_vec();
+    }
+    pts.iter()
+        .map(|(x, y)| {
+            let (nx, ny) = rotate_about(*x as f64, *y as f64, cx, cy, ang);
+            (nx as f32, ny as f32)
+        })
+        .collect()
+}
+
+fn compound_stripes(kind: LineCompound, width: f64) -> Vec<(f64, f64)> {
+    match kind {
+        LineCompound::Sng => vec![(0.0, width)],
+        LineCompound::Dbl => {
+            let s = width / 3.0;
+            vec![(-width / 3.0, s), (width / 3.0, s)]
+        }
+        LineCompound::ThickThin => {
+            vec![(-0.25 * width, 0.5 * width), (0.375 * width, 0.25 * width)]
+        }
+        LineCompound::ThinThick => {
+            vec![(-0.375 * width, 0.25 * width), (0.25 * width, 0.5 * width)]
+        }
+        LineCompound::Tri => {
+            let s = width / 5.0;
+            vec![(-0.4 * width, s), (0.0, s), (0.4 * width, s)]
+        }
+    }
+}
+
+fn offset_polyline(pts: &[(f64, f64)], offset: f64) -> Vec<(f64, f64)> {
+    if offset == 0.0 || pts.len() < 2 {
+        return pts.to_vec();
+    }
+    let mut out = Vec::with_capacity(pts.len());
+    for i in 0..pts.len() {
+        let (dx, dy) = if i + 1 < pts.len() {
+            (pts[i + 1].0 - pts[i].0, pts[i + 1].1 - pts[i].1)
+        } else {
+            (pts[i].0 - pts[i - 1].0, pts[i].1 - pts[i - 1].1)
+        };
+        let len = (dx * dx + dy * dy).sqrt();
+        if len <= 1e-9 {
+            out.push(pts[i]);
+            continue;
+        }
+        // 路径方向顺时针法线（y 向下）
+        let nx = dy / len;
+        let ny = -dx / len;
+        out.push((pts[i].0 + nx * offset, pts[i].1 + ny * offset));
+    }
+    out
+}
+
+fn flatten_beziers(pts: &[(f32, f32)]) -> Vec<(f64, f64)> {
+    if pts.len() < 4 {
+        return pts.iter().map(|(x, y)| (*x as f64, *y as f64)).collect();
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 3 < pts.len() {
+        let p0 = (pts[i].0 as f64, pts[i].1 as f64);
+        let p1 = (pts[i + 1].0 as f64, pts[i + 1].1 as f64);
+        let p2 = (pts[i + 2].0 as f64, pts[i + 2].1 as f64);
+        let p3 = (pts[i + 3].0 as f64, pts[i + 3].1 as f64);
+        if out.is_empty() {
+            out.push(p0);
+        }
+        let steps = 16;
+        for s in 1..=steps {
+            let t = s as f64 / steps as f64;
+            out.push(cubic_at(p0, p1, p2, p3, t));
+        }
+        i += 3;
+    }
+    out
+}
+
+fn cubic_at(p0: (f64, f64), p1: (f64, f64), p2: (f64, f64), p3: (f64, f64), t: f64) -> (f64, f64) {
+    let u = 1.0 - t;
+    let a = u * u * u;
+    let b = 3.0 * u * u * t;
+    let c = 3.0 * u * t * t;
+    let d = t * t * t;
+    (
+        a * p0.0 + b * p1.0 + c * p2.0 + d * p3.0,
+        a * p0.1 + b * p1.1 + c * p2.1 + d * p3.1,
+    )
+}
+
+fn polyline_len(pts: &[(f64, f64)]) -> f64 {
+    pts.windows(2)
+        .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+        .sum()
+}
+
+fn point_along(pts: &[(f64, f64)], dist: f64) -> Option<((f64, f64), (f64, f64))> {
+    if pts.len() < 2 {
+        return None;
+    }
+    let mut left = dist;
+    for w in pts.windows(2) {
+        let dx = w[1].0 - w[0].0;
+        let dy = w[1].1 - w[0].1;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len <= 1e-9 {
+            continue;
+        }
+        if left <= len {
+            let t = left / len;
+            return Some(((w[0].0 + dx * t, w[0].1 + dy * t), (dx / len, dy / len)));
+        }
+        left -= len;
+    }
+    let last = pts[pts.len() - 1];
+    let prev = pts[pts.len() - 2];
+    let dx = last.0 - prev.0;
+    let dy = last.1 - prev.1;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len <= 1e-9 {
+        return Some((last, (1.0, 0.0)));
+    }
+    Some((last, (dx / len, dy / len)))
+}
+
+fn trim_polyline(pts: &[(f64, f64)], head: f64, tail: f64) -> Vec<(f64, f64)> {
+    let total = polyline_len(pts);
+    if pts.len() < 2 || total <= head + tail + 1e-6 {
+        return Vec::new();
+    }
+    let start = head.max(0.0);
+    let end = (total - tail.max(0.0)).max(start);
+    let Some((p0, _)) = point_along(pts, start) else {
+        return Vec::new();
+    };
+    let Some((p1, _)) = point_along(pts, end) else {
+        return Vec::new();
+    };
+    let mut out = vec![p0];
+    let mut acc = 0.0;
+    for w in pts.windows(2) {
+        let len = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+        let next = acc + len;
+        if next > start + 1e-9 && acc < end - 1e-9 && next < end - 1e-9 && acc >= start {
+            // fall through, add w[1] below if inside
+        }
+        if next > start + 1e-9 && next < end - 1e-9 {
+            out.push(w[1]);
+        }
+        acc = next;
+    }
+    out.push(p1);
+    out
+}
+
+fn dash_polylines(pts: &[(f64, f64)], pattern: &[f64]) -> Vec<Vec<(f64, f64)>> {
+    if pattern.is_empty() {
+        return vec![pts.to_vec()];
+    }
+    let period: f64 = pattern.iter().sum();
+    if period <= 1e-9 {
+        return vec![pts.to_vec()];
+    }
+    let mut out = Vec::new();
+    let mut current: Vec<(f64, f64)> = Vec::new();
+    let mut on = true;
+    let mut slot = 0usize;
+    let mut remain = pattern[0];
+    for w in pts.windows(2) {
+        let dx = w[1].0 - w[0].0;
+        let dy = w[1].1 - w[0].1;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len <= 1e-9 {
+            continue;
+        }
+        let mut t0 = 0.0;
+        let mut left = len;
+        if current.is_empty() && on {
+            current.push(w[0]);
+        }
+        while left > 1e-9 {
+            if remain <= 1e-9 {
+                if on && current.len() >= 2 {
+                    out.push(std::mem::take(&mut current));
+                } else {
+                    current.clear();
+                }
+                slot = (slot + 1) % pattern.len();
+                on = slot % 2 == 0;
+                remain = pattern[slot];
+                if on {
+                    let t = t0;
+                    current.push((w[0].0 + dx * t / len, w[0].1 + dy * t / len));
+                }
+                continue;
+            }
+            let step = remain.min(left);
+            t0 += step;
+            left -= step;
+            remain -= step;
+            let p = (w[0].0 + dx * t0 / len, w[0].1 + dy * t0 / len);
+            if on {
+                if current.is_empty() {
+                    current.push((
+                        w[0].0 + dx * (t0 - step) / len,
+                        w[0].1 + dy * (t0 - step) / len,
+                    ));
+                }
+                current.push(p);
+            }
+        }
+    }
+    if on && current.len() >= 2 {
+        out.push(current);
+    }
+    out
+}
+
+fn paint_styled_polyline(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    pts: &[(f64, f64)],
+    stroke_f: f64,
+    style: &LineStyle,
+    color: [u8; 3],
+) {
+    if pts.len() < 2 || stroke_f <= 0.0 {
+        return;
+    }
+    let total = polyline_len(pts);
+    if total <= 1e-9 {
+        return;
+    }
+    let head_in = style
+        .head
+        .map(|e| e.len_mul * stroke_f * 0.75)
+        .unwrap_or(0.0);
+    let tail_in = style
+        .tail
+        .map(|e| e.len_mul * stroke_f * 0.75)
+        .unwrap_or(0.0);
+    let trimmed = trim_polyline(pts, head_in, tail_in);
+    let runs = if let Some(pattern) = style.dash.as_deref() {
+        if trimmed.len() >= 2 {
+            dash_polylines(&trimmed, pattern)
+        } else {
+            Vec::new()
+        }
+    } else if trimmed.len() >= 2 {
+        vec![trimmed]
+    } else {
+        Vec::new()
+    };
+    for (offset, stripe) in compound_stripes(style.compound, stroke_f) {
+        for run in &runs {
+            let shifted = offset_polyline(run, offset);
+            stroke_open_polyline(rgb, width, height, &shifted, stripe, style.cap, color);
+        }
+    }
+    if let Some(end) = style.head {
+        if let Some((p, dir)) = point_along(pts, 0.0) {
+            paint_line_end(
+                rgb,
+                width,
+                height,
+                p,
+                (-dir.0, -dir.1),
+                stroke_f,
+                end,
+                color,
+            );
+        }
+    }
+    if let Some(end) = style.tail {
+        if let Some((p, dir)) = point_along(pts, total) {
+            paint_line_end(rgb, width, height, p, dir, stroke_f, end, color);
+        }
+    }
+}
+
+fn stroke_open_polyline(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    pts: &[(f64, f64)],
+    stroke_f: f64,
+    cap: LineCapKind,
+    color: [u8; 3],
+) {
+    if pts.len() < 2 || stroke_f <= 0.0 {
+        return;
+    }
+    for w in pts.windows(2) {
+        stroke_segment(rgb, width, height, w[0], w[1], stroke_f, cap, color);
+    }
+    if pts.len() > 2 && cap != LineCapKind::Flat {
+        let half = stroke_f * 0.5;
+        for p in &pts[1..pts.len() - 1] {
+            fill_disc(rgb, width, height, p.0, p.1, half, color);
+        }
+    } else if pts.len() > 2 {
+        let half = stroke_f * 0.5;
+        for p in &pts[1..pts.len() - 1] {
+            fill_disc(rgb, width, height, p.0, p.1, half, color);
+        }
+    }
+}
+
+fn stroke_segment(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    p0: (f64, f64),
+    p1: (f64, f64),
+    stroke_f: f64,
+    cap: LineCapKind,
+    color: [u8; 3],
+) {
+    let half = stroke_f * 0.5;
+    let dx = p1.0 - p0.0;
+    let dy = p1.1 - p0.1;
+    let len = (dx * dx + dy * dy).sqrt();
+    let pad =
+        half + if cap == LineCapKind::Square {
+            half
+        } else {
+            0.0
+        } + 1.0;
+    let min_x = (p0.0.min(p1.0) - pad).floor() as i32;
+    let min_y = (p0.1.min(p1.1) - pad).floor() as i32;
+    let max_x = (p0.0.max(p1.0) + pad).ceil() as i32;
+    let max_y = (p0.1.max(p1.1) + pad).ceil() as i32;
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            let cov = segment_cover(px, py, p0, p1, len, half, cap);
+            if cov > 0 {
+                blend(rgb, width, height, px, py, color, cov);
+            }
+        }
+    }
+}
+
+fn segment_cover(
+    px: i32,
+    py: i32,
+    p0: (f64, f64),
+    p1: (f64, f64),
+    len: f64,
+    half: f64,
+    cap: LineCapKind,
+) -> u8 {
+    let cx = px as f64 + 0.5;
+    let cy = py as f64 + 0.5;
+    let dx = p1.0 - p0.0;
+    let dy = p1.1 - p0.1;
+    let ax = cx - p0.0;
+    let ay = cy - p0.1;
+    let (t, dist) = if len <= 1e-9 {
+        (0.0, (ax * ax + ay * ay).sqrt())
+    } else {
+        let t = (ax * dx + ay * dy) / (len * len);
+        match cap {
+            LineCapKind::Flat => {
+                if t < 0.0 || t > 1.0 {
+                    return 0;
+                }
+                let sx = p0.0 + t * dx;
+                let sy = p0.1 + t * dy;
+                (t, (cx - sx).hypot(cy - sy))
+            }
+            LineCapKind::Round => {
+                let tc = t.clamp(0.0, 1.0);
+                let sx = p0.0 + tc * dx;
+                let sy = p0.1 + tc * dy;
+                (t, (cx - sx).hypot(cy - sy))
+            }
+            LineCapKind::Square => {
+                let e = if len > 0.0 { half / len } else { 0.0 };
+                if t < -e || t > 1.0 + e {
+                    return 0;
+                }
+                let tc = t.clamp(-e, 1.0 + e);
+                let sx = p0.0 + tc * dx;
+                let sy = p0.1 + tc * dy;
+                (t, (cx - sx).hypot(cy - sy))
+            }
+        }
+    };
+    let _ = t;
+    aa_cover(half, dist)
+}
+
+fn aa_cover(half: f64, dist: f64) -> u8 {
+    let lo = half - 0.5;
+    let hi = half + 0.5;
+    if dist <= lo {
+        255
+    } else if dist >= hi {
+        0
+    } else {
+        ((hi - dist) * 255.0).round().clamp(0.0, 255.0) as u8
+    }
+}
+
+fn fill_disc(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    color: [u8; 3],
+) {
+    if radius <= 0.0 {
+        return;
+    }
+    let pad = radius + 1.0;
+    let min_x = (cx - pad).floor() as i32;
+    let min_y = (cy - pad).floor() as i32;
+    let max_x = (cx + pad).ceil() as i32;
+    let max_y = (cy + pad).ceil() as i32;
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            let dist = (px as f64 + 0.5 - cx).hypot(py as f64 + 0.5 - cy);
+            let cov = aa_cover(radius, dist);
+            if cov > 0 {
+                blend(rgb, width, height, px, py, color, cov);
+            }
+        }
+    }
+}
+
+fn fill_poly(rgb: &mut [u8], width: u32, height: u32, pts: &[(f64, f64)], color: [u8; 3]) {
+    if pts.len() < 3 {
+        return;
+    }
+    let min_x = pts
+        .iter()
+        .map(|p| p.0)
+        .fold(f64::INFINITY, f64::min)
+        .floor() as i32
+        - 1;
+    let min_y = pts
+        .iter()
+        .map(|p| p.1)
+        .fold(f64::INFINITY, f64::min)
+        .floor() as i32
+        - 1;
+    let max_x = pts
+        .iter()
+        .map(|p| p.0)
+        .fold(f64::NEG_INFINITY, f64::max)
+        .ceil() as i32
+        + 1;
+    let max_y = pts
+        .iter()
+        .map(|p| p.1)
+        .fold(f64::NEG_INFINITY, f64::max)
+        .ceil() as i32
+        + 1;
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            let cov = poly_cover(px as f64 + 0.5, py as f64 + 0.5, pts);
+            if cov > 0 {
+                blend(rgb, width, height, px, py, color, cov);
+            }
+        }
+    }
+}
+
+fn poly_cover(x: f64, y: f64, pts: &[(f64, f64)]) -> u8 {
+    let mut inside = false;
+    let mut j = pts.len() - 1;
+    let mut min_d = f64::INFINITY;
+    for i in 0..pts.len() {
+        let a = pts[i];
+        let b = pts[j];
+        if ((a.1 > y) != (b.1 > y)) && (x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1 + 1e-15) + a.0) {
+            inside = !inside;
+        }
+        min_d = min_d.min(dist_to_seg(x, y, a, b));
+        j = i;
+    }
+    if inside {
+        if min_d >= 0.5 {
+            255
+        } else {
+            ((min_d + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8
+        }
+    } else if min_d >= 0.5 {
+        0
+    } else {
+        ((0.5 - min_d) * 255.0).round().clamp(0.0, 255.0) as u8
+    }
+}
+
+fn dist_to_seg(x: f64, y: f64, a: (f64, f64), b: (f64, f64)) -> f64 {
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let len2 = dx * dx + dy * dy;
+    if len2 <= 1e-18 {
+        return (x - a.0).hypot(y - a.1);
+    }
+    let t = ((x - a.0) * dx + (y - a.1) * dy) / len2;
+    let t = t.clamp(0.0, 1.0);
+    (x - (a.0 + t * dx)).hypot(y - (a.1 + t * dy))
+}
+
+fn paint_line_end(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    tip: (f64, f64),
+    dir: (f64, f64),
+    stroke_f: f64,
+    end: LineEndStyle,
+    color: [u8; 3],
+) {
+    let mut dx = dir.0;
+    let mut dy = dir.1;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len <= 1e-9 {
+        dx = 1.0;
+        dy = 0.0;
+    } else {
+        dx /= len;
+        dy /= len;
+    }
+    let px = -dy;
+    let py = dx;
+    let hw = end.width_mul * stroke_f * 0.5;
+    let hl = end.len_mul * stroke_f;
+    let back = (tip.0 - dx * hl, tip.1 - dy * hl);
+    match end.kind {
+        LineEndKind::Triangle | LineEndKind::Arrow => {
+            fill_poly(
+                rgb,
+                width,
+                height,
+                &[
+                    tip,
+                    (back.0 + px * hw, back.1 + py * hw),
+                    (back.0 - px * hw, back.1 - py * hw),
+                ],
+                color,
+            );
+        }
+        LineEndKind::Stealth => {
+            let notch = (tip.0 - dx * hl * 0.65, tip.1 - dy * hl * 0.65);
+            fill_poly(
+                rgb,
+                width,
+                height,
+                &[
+                    tip,
+                    (back.0 + px * hw, back.1 + py * hw),
+                    notch,
+                    (back.0 - px * hw, back.1 - py * hw),
+                ],
+                color,
+            );
+        }
+        LineEndKind::Diamond => {
+            let mid = (tip.0 - dx * hl * 0.5, tip.1 - dy * hl * 0.5);
+            fill_poly(
+                rgb,
+                width,
+                height,
+                &[
+                    tip,
+                    (mid.0 + px * hw, mid.1 + py * hw),
+                    back,
+                    (mid.0 - px * hw, mid.1 - py * hw),
+                ],
+                color,
+            );
+        }
+        LineEndKind::Oval => {
+            // 把椭圆近似成沿方向拉长的圆盘：先画覆盖轴对齐的椭圆（旋转采样）
+            fill_rotated_ellipse(rgb, width, height, tip, back, hw, color);
+        }
+    }
+}
+
+fn fill_rotated_ellipse(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    tip: (f64, f64),
+    back: (f64, f64),
+    hw: f64,
+    color: [u8; 3],
+) {
+    let cx = (tip.0 + back.0) * 0.5;
+    let cy = (tip.1 + back.1) * 0.5;
+    let ax = (tip.0 - back.0) * 0.5;
+    let ay = (tip.1 - back.1) * 0.5;
+    let alen = (ax * ax + ay * ay).sqrt().max(1e-9);
+    let ux = ax / alen;
+    let uy = ay / alen;
+    let vx = -uy;
+    let vy = ux;
+    let rx = alen;
+    let ry = hw;
+    let pad = rx.max(ry) + 1.0;
+    let min_x = (cx - pad).floor() as i32;
+    let min_y = (cy - pad).floor() as i32;
+    let max_x = (cx + pad).ceil() as i32;
+    let max_y = (cy + pad).ceil() as i32;
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            let dx = px as f64 + 0.5 - cx;
+            let dy = py as f64 + 0.5 - cy;
+            let u = (dx * ux + dy * uy) / rx;
+            let v = (dx * vx + dy * vy) / ry;
+            let dist = (u * u + v * v).sqrt();
+            let cov = aa_cover(1.0, dist);
+            if cov > 0 {
+                blend(rgb, width, height, px, py, color, cov);
+            }
+        }
+    }
 }
 
 /// 1 像素和 2 像素不透明实线斜线走 GDI+ 抗锯齿，覆盖率与 PowerPoint 16.0 对齐。
@@ -947,7 +1798,7 @@ fn paint_v_line(
 
 /// 直角折线连接符。`bentConnector2` 是 L，`bentConnector3` 是带 `adj1` 的 Z。
 /// `bentConnector4` 带 `adj1` / `adj2`，`bentConnector5` 再带 `adj3`，转折按 ECMA-376 预设几何。
-/// 不透明实线 1 或 2 像素，可带翻转。1 像素无像素偏移，2 像素半像素偏移，圆角接缝，平头线帽。
+/// 不透明实线 1 或 2 像素仍走原来的对齐路径，可带翻转。虚线、箭头、圆头或方头、复合线、其它宽度或非直角旋转走近似路径。1 像素无像素偏移，2 像素半像素偏移，圆角接缝，平头线帽。
 fn paint_elbow(
     pkg: &Package,
     part: &str,
@@ -977,13 +1828,7 @@ fn paint_elbow(
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
     };
-    if xfrm.attr("rot").is_some_and(|raw| {
-        raw.parse::<i64>()
-            .ok()
-            .is_some_and(|n| n.rem_euclid(FULL_TURN) != 0)
-    }) {
-        return Err(unsupported());
-    }
+    let ang = rot_radians(xfrm.attr("rot"))?;
     let prst = sp_pr
         .child_by_local("prstGeom")
         .and_then(|geom| geom.attr("prst"))
@@ -995,12 +1840,12 @@ fn paint_elbow(
     if cx == 0 && cy == 0 {
         return Err(unsupported());
     }
-    reject_fancy_line(sp_pr)?;
     let (color, stroke_f) = line_stroke(pkg, part, sp, sp_pr, dpi)?;
-    let sw = stroke_f.round().max(0.0) as i32;
-    if sw != 1 && sw != 2 {
+    if stroke_f <= 0.0 {
         return Err(unsupported());
     }
+    let style = parse_line_style(sp_pr, stroke_f)?;
+    let sw = stroke_f.round().max(0.0) as i32;
     let pts = elbow_points(
         prst,
         x,
@@ -1017,9 +1862,22 @@ fn paint_elbow(
     if pts.is_empty() {
         return Err(unsupported());
     }
-    if !paint_elbow_line(rgb, width, height, &pts, sw, color) {
-        return Err(unsupported());
+    let mid = (
+        (emu_f(x, dpi) + emu_f(x + cx, dpi)) * 0.5,
+        (emu_f(y, dpi) + emu_f(y + cy, dpi)) * 0.5,
+    );
+    let pts = rotate_pts(&pts, mid.0, mid.1, ang);
+    if style.exact_solid() && (sw == 1 || sw == 2) {
+        if !paint_elbow_line(rgb, width, height, &pts, sw, color) {
+            return Err(unsupported());
+        }
+        return Ok(());
     }
+    let pts: Vec<(f64, f64)> = pts
+        .iter()
+        .map(|(px, py)| (*px as f64, *py as f64))
+        .collect();
+    paint_styled_polyline(rgb, width, height, &pts, stroke_f, &style, color);
     Ok(())
 }
 
@@ -1101,7 +1959,7 @@ fn paint_elbow_line(
 
 /// 弯曲连接符。`curvedConnector2` 是一段三次贝塞尔，`curvedConnector3` 是带 `adj1` 的两段三次贝塞尔。
 /// `curvedConnector4` / `curvedConnector5` 按同一套 ECMA-376 预设再加 `adj2` / `adj3` 的多段三次贝塞尔。
-/// 不透明实线 1 或 2 像素，可带翻转。1 像素无像素偏移，2 像素半像素偏移，圆角接缝，平头线帽。
+/// 不透明实线 1 或 2 像素仍走原来的对齐路径，可带翻转。虚线、箭头、圆头或方头、复合线、其它宽度或非直角旋转走近似路径。1 像素无像素偏移，2 像素半像素偏移，圆角接缝，平头线帽。
 /// 控制点按 ECMA-376 预设几何做 EMU 整数运算后再换成分数像素。
 fn paint_curve(
     pkg: &Package,
@@ -1132,13 +1990,7 @@ fn paint_curve(
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
     };
-    if xfrm.attr("rot").is_some_and(|raw| {
-        raw.parse::<i64>()
-            .ok()
-            .is_some_and(|n| n.rem_euclid(FULL_TURN) != 0)
-    }) {
-        return Err(unsupported());
-    }
+    let ang = rot_radians(xfrm.attr("rot"))?;
     let prst = sp_pr
         .child_by_local("prstGeom")
         .and_then(|geom| geom.attr("prst"))
@@ -1150,12 +2002,12 @@ fn paint_curve(
     if cx == 0 && cy == 0 {
         return Err(unsupported());
     }
-    reject_fancy_line(sp_pr)?;
     let (color, stroke_f) = line_stroke(pkg, part, sp, sp_pr, dpi)?;
-    let sw = stroke_f.round().max(0.0) as i32;
-    if sw != 1 && sw != 2 {
+    if stroke_f <= 0.0 {
         return Err(unsupported());
     }
+    let style = parse_line_style(sp_pr, stroke_f)?;
+    let sw = stroke_f.round().max(0.0) as i32;
     let pts = curve_points(
         prst,
         x,
@@ -1172,9 +2024,19 @@ fn paint_curve(
     if pts.is_empty() {
         return Err(unsupported());
     }
-    if !paint_curve_line(rgb, width, height, &pts, sw, color) {
-        return Err(unsupported());
+    let mid = (
+        (emu_f(x, dpi) + emu_f(x + cx, dpi)) * 0.5,
+        (emu_f(y, dpi) + emu_f(y + cy, dpi)) * 0.5,
+    );
+    let pts = rotate_pts(&pts, mid.0, mid.1, ang);
+    if style.exact_solid() && (sw == 1 || sw == 2) {
+        if !paint_curve_line(rgb, width, height, &pts, sw, color) {
+            return Err(unsupported());
+        }
+        return Ok(());
     }
+    let flat = flatten_beziers(&pts);
+    paint_styled_polyline(rgb, width, height, &flat, stroke_f, &style, color);
     Ok(())
 }
 
