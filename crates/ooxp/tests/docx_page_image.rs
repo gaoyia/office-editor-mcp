@@ -2781,3 +2781,127 @@ fn table_nested_table_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
+
+#[cfg(windows)]
+fn insert_body_field(
+    src: &std::path::Path,
+    para_id: &str,
+    instr: &str,
+    result: Option<&str>,
+) -> PathBuf {
+    let mut op = json!({
+        "op": "insertField",
+        "id": para_id,
+        "instr": instr
+    });
+    if let Some(result) = result {
+        op["result"] = json!(result);
+    }
+    apply_ops(src, json!([op]))
+}
+
+#[cfg(windows)]
+fn last_para_id(src: &std::path::Path, max_paras: u32) -> String {
+    let RunOutput::Inspect(tree) = run_ok(json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": src.to_string_lossy(),
+        "scope": { "from": 1, "maxParas": max_paras }
+    })) else {
+        panic!("inspect");
+    };
+    let paras = tree["paragraphs"].as_array().expect("paragraphs");
+    paras
+        .last()
+        .and_then(|p| p["id"].as_str())
+        .expect("last para id")
+        .to_string()
+}
+
+#[cfg(windows)]
+#[test]
+fn body_page_field_uses_printed_page_number() {
+    let src = tmp("body-page");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": paragraphs(52) }
+    }));
+    let first = first_para_id(&src);
+    let last = last_para_id(&src, 52);
+    let mid = insert_body_field(&src, &first, " PAGE ", Some("9"));
+    let doc = insert_body_field(&mid, &last, " PAGE ", Some("9"));
+    let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
+    let a = ink_box(&p1, 794, 1123);
+    let b = ink_box(&p2, 794, 1123);
+    assert!(a.1 >= 96 && a.1 <= 110, "page 1 body field y={:?}", a);
+    assert!(b.1 >= 96 && b.1 <= 110, "page 2 body field y={:?}", b);
+    assert_ne!(
+        a, b,
+        "printed page numbers 1 and 2 should differ, got {a:?} {b:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn body_numpages_field_is_drawn() {
+    let src = tmp("body-numpages");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": paragraphs(52) }
+    }));
+    let first = first_para_id(&src);
+    let last = last_para_id(&src, 52);
+    let mid = insert_body_field(&src, &first, " NUMPAGES ", Some("0"));
+    let doc = insert_body_field(&mid, &last, " NUMPAGES ", Some("0"));
+    let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
+    let a = ink_box(&p1, 794, 1123);
+    let b = ink_box(&p2, 794, 1123);
+    assert_eq!(a.2, b.2);
+    assert_eq!(a.3, b.3);
+    assert!(a.2 >= 6 && a.3 >= 8, "NUMPAGES ink {a:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn body_date_field_uses_cached_result() {
+    let src = create_text("body-date", "");
+    let doc = insert_body_field(&src, &first_para_id(&src), " DATE ", Some("XYZ"));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let box_ = ink_box(&rgb, 794, 1123);
+    assert_eq!(
+        box_.1, 101,
+        "body DATE should use the body origin y, got {box_:?}"
+    );
+    assert!(box_.2 >= 18 && box_.2 <= 28, "XYZ width {box_:?}");
+    assert_eq!(box_.3, 9);
+}
+
+#[cfg(windows)]
+#[test]
+fn body_unsupported_field_is_not_implemented() {
+    let src = create_text("body-toc", "");
+    let doc = insert_body_field(&src, &first_para_id(&src), " TOC ", Some("x"));
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_page_field_is_drawn() {
+    let src = create_empty_table("tbl-page-field0", 2, 2);
+    let pid = first_table_cell_para_id(&src, false);
+    let doc = insert_body_field(&src, &pid, " PAGE ", Some("9"));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let box_ = ink_box(&rgb, 794, 1123);
+    // 空表 193×38，加上页码字形后盒子应仍覆盖网格并有内容墨迹。
+    assert!(box_.0 <= 97, "table left {box_:?}");
+    assert!(box_.1 >= 110 && box_.1 <= 120, "table top {box_:?}");
+    assert!(box_.2 >= 193, "table width {box_:?}");
+    assert!(box_.3 >= 38, "table height {box_:?}");
+}

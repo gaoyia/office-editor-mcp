@@ -4,7 +4,7 @@
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
 //! 单节拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
-//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；单元格内浮动图与嵌套表仍 NI。页眉页脚内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
+//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；单元格内浮动图与嵌套表仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
 //! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框、表内文图混排仍不画。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
@@ -255,7 +255,10 @@ fn layout_of(
     }
     let width = twip_px(page_w, dpi)?;
     let height = twip_px(page_h, dpi)?;
-    let pages = layout_story(&story, left, top, body_w, body_h, page_w, page_h, dpi)?;
+    let page_start = sect_page_num_start(sect)?;
+    let pages = layout_body_pages(
+        &story, left, top, body_w, body_h, page_w, page_h, dpi, page_start,
+    )?;
     if pages.is_empty() {
         return Err(unsupported());
     }
@@ -505,6 +508,8 @@ fn layout_header_part(
         page_w,
         page_h,
         dpi,
+        field_ctx.page_no,
+        field_ctx.num_pages,
     )?;
     if pages.len() != 1 {
         return Err(unsupported());
@@ -540,7 +545,18 @@ fn layout_footer_part(
     let page_w = margin_left
         .saturating_add(body_w)
         .saturating_add(margin_left);
-    let pages = layout_story(&items, margin_left, 0, body_w, page_h, page_w, page_h, dpi)?;
+    let pages = layout_story(
+        &items,
+        margin_left,
+        0,
+        body_w,
+        page_h,
+        page_w,
+        page_h,
+        dpi,
+        field_ctx.page_no,
+        field_ctx.num_pages,
+    )?;
     if pages.len() != 1 {
         return Err(unsupported());
     }
@@ -810,6 +826,55 @@ fn lines_fitting_now(y: i64, first_lead: i64, adv: i64, n: usize, page_bottom: i
 /// 多段流式排版。缺省行距见 `line_advance_twip`（Calibri TTF 2500/2048）；
 /// 显式 `line`/`lineRule` 走 `line_advance_spaced`。段前在段起始计入一次。
 /// 空段占一行当前行距。分页：`pageBreakBefore` / `keepNext` / `keepLines` / 缺省开启的 `widowControl`。
+fn layout_body_pages(
+    story: &[StoryItem],
+    margin_left: i64,
+    margin_top: i64,
+    body_w: i64,
+    body_h: i64,
+    page_w: i64,
+    page_h: i64,
+    dpi: RenderDpi,
+    page_start: i64,
+) -> Result<Vec<Page>, Error> {
+    if !story_has_fields(story) {
+        return layout_story(
+            story,
+            margin_left,
+            margin_top,
+            body_w,
+            body_h,
+            page_w,
+            page_h,
+            dpi,
+            page_start,
+            1,
+        );
+    }
+    let mut num_pages = 1i64;
+    let mut pages;
+    for _ in 0..8 {
+        pages = layout_story(
+            story,
+            margin_left,
+            margin_top,
+            body_w,
+            body_h,
+            page_w,
+            page_h,
+            dpi,
+            page_start,
+            num_pages,
+        )?;
+        let n = i64::try_from(pages.len()).map_err(|_| unsupported())?;
+        if n == num_pages {
+            return Ok(pages);
+        }
+        num_pages = n;
+    }
+    Err(unsupported())
+}
+
 fn layout_story(
     story: &[StoryItem],
     margin_left: i64,
@@ -819,6 +884,8 @@ fn layout_story(
     page_w: i64,
     page_h: i64,
     dpi: RenderDpi,
+    page_start: i64,
+    num_pages: i64,
 ) -> Result<Vec<Page>, Error> {
     // 页底仍按 11 磅单倍行整数条数量化，避免 52 空段分页测试漂移。
     let adv11 = line_advance_twip(DEFAULT_SZ)?;
@@ -835,7 +902,18 @@ fn layout_story(
     let mut wrap_boxes: Vec<WrapBox> = Vec::new();
 
     for (idx, item) in story.iter().enumerate() {
-        let para = &item.para;
+        let mut resolved_store: Option<StoryPara> = None;
+        let mut next_store: Option<StoryPara> = None;
+        let bind = |pages: &[Page],
+                    store: &mut Option<StoryPara>,
+                    original: &StoryPara|
+         -> Result<(), Error> {
+            let ctx = field_ctx_at(pages, page_start, num_pages)?;
+            *store = resolve_para(original, &ctx)?;
+            Ok(())
+        };
+        bind(&pages, &mut resolved_store, &item.para)?;
+        let para = resolved_store.as_ref().unwrap_or(&item.para);
         if !item.floats.is_empty()
             && matches!(
                 para,
@@ -846,21 +924,27 @@ fn layout_story(
         }
         if para_page_break_before(para) {
             start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+            bind(&pages, &mut resolved_store, &item.para)?;
         }
+        let para = resolved_store.as_ref().unwrap_or(&item.para);
         if para_keep_next(para) {
             if let Some(next) = story.get(idx + 1) {
-                if !para_page_break_before(&next.para) {
+                bind(&pages, &mut next_store, &next.para)?;
+                let next_para = next_store.as_ref().unwrap_or(&next.para);
+                if !para_page_break_before(next_para) {
                     let this_h = para_block_height(para, body_w, dpi)?;
-                    let next_first = para_first_need(&next.para, body_w, dpi)?;
+                    let next_first = para_first_need(next_para, body_w, dpi)?;
                     let group = this_h.saturating_add(next_first);
                     if y.saturating_add(group) > page_bottom && !at_page_top {
                         if margin_top.saturating_add(group) <= page_bottom {
                             start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                            bind(&pages, &mut resolved_store, &item.para)?;
                         }
                     }
                 }
             }
         }
+        let para = resolved_store.as_ref().unwrap_or(&item.para);
         match para {
             StoryPara::Empty(flow) => {
                 let adv = line_advance_spaced(DEFAULT_SZ, flow.line)?;
@@ -954,6 +1038,12 @@ fn layout_story(
                     page_bottom,
                     table_h,
                 )?;
+                bind(&pages, &mut resolved_store, &item.para)?;
+                let para = resolved_store.as_ref().unwrap_or(&item.para);
+                let StoryPara::Table(table) = para else {
+                    return Err(unsupported());
+                };
+                let row_heights = table_row_heights(table, dpi)?;
                 let left_twip = margin_left.saturating_add(table.indent_twip.max(0));
                 let table_w: i64 = table.col_widths.iter().copied().sum();
                 if table_w > body_w.saturating_sub(table.indent_twip.max(0)) {
@@ -982,11 +1072,14 @@ fn layout_story(
                 if left_base < 0 {
                     return Err(unsupported());
                 }
-                let lines = wrap_mixed_lines(mixed, left_base, content_w, dpi)?;
+                let first_lead = mixed.before_twip.max(0);
+                let after_twip = mixed.after_twip.max(0);
+                let keep_lines = mixed.keep_lines;
+                let widow_control = mixed.widow_control;
+                let mut lines = wrap_mixed_lines(mixed, left_base, content_w, dpi)?;
                 if lines.is_empty() {
                     return Err(unsupported());
                 }
-                let first_lead = mixed.before_twip.max(0);
                 let total =
                     first_lead.saturating_add(lines.iter().map(|l| l.height_twip).sum::<i64>());
                 // keepLines：整段能放到下一整页就先换页。
@@ -1002,11 +1095,13 @@ fn layout_story(
                     }
                     ok
                 };
-                if mixed.keep_lines && !fits_here && !at_page_top {
+                let mut moved = false;
+                if keep_lines && !fits_here && !at_page_top {
                     if margin_top.saturating_add(total) <= page_bottom {
                         start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                        moved = true;
                     }
-                } else if mixed.widow_control && lines.len() >= 2 && !fits_here {
+                } else if widow_control && lines.len() >= 2 && !fits_here {
                     // 按行高估算当前页还能放下几行。
                     let mut yy = y.saturating_add(first_lead);
                     let mut fit = 0usize;
@@ -1020,6 +1115,7 @@ fn layout_story(
                     let n = lines.len();
                     if fit == 1 && !at_page_top && margin_top.saturating_add(total) <= page_bottom {
                         start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                        moved = true;
                     } else if fit == n - 1 {
                         let take_here = n - 2;
                         for (i, line) in lines.into_iter().enumerate() {
@@ -1040,8 +1136,29 @@ fn layout_story(
                             y = y.saturating_add(line.height_twip);
                             at_page_top = false;
                         }
-                        y = y.saturating_add(mixed.after_twip.max(0));
+                        y = y.saturating_add(after_twip);
                         continue;
+                    }
+                }
+                // 整段因首行放不下而换页时，先换页再按落地页重算 PAGE / NUMPAGES。
+                if !moved && !at_page_top {
+                    let need = first_lead.saturating_add(lines[0].height_twip);
+                    if y.saturating_add(need) > page_bottom
+                        && margin_top.saturating_add(need) <= page_bottom
+                    {
+                        start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                        moved = true;
+                    }
+                }
+                if moved {
+                    bind(&pages, &mut resolved_store, &item.para)?;
+                    let para = resolved_store.as_ref().unwrap_or(&item.para);
+                    let StoryPara::Mixed(mixed) = para else {
+                        return Err(unsupported());
+                    };
+                    lines = wrap_mixed_lines(mixed, left_base, content_w, dpi)?;
+                    if lines.is_empty() {
+                        return Err(unsupported());
                     }
                 }
                 for (i, line) in lines.into_iter().enumerate() {
@@ -1059,7 +1176,7 @@ fn layout_story(
                     y = y.saturating_add(line.height_twip);
                     at_page_top = false;
                 }
-                y = y.saturating_add(mixed.after_twip.max(0));
+                y = y.saturating_add(after_twip);
             }
             StoryPara::Text(line) => {
                 if !item.floats.is_empty() || !wrap_boxes.is_empty() {
@@ -1413,6 +1530,7 @@ fn wrap_mixed_lines(
                     }
                 }
             }
+            InlinePart::Field { .. } => return Err(unsupported()),
         }
     }
     flush(&mut lines, &mut segs, &mut x, &mut height);
@@ -1575,6 +1693,7 @@ fn open_run_face(sz: u32, dpi: RenderDpi, name: &str, bold: bool) -> Result<Face
     Face::open_named(px, bold, name).ok_or_else(unsupported)
 }
 
+#[derive(Clone)]
 struct PendingText {
     text: String,
     sz: u32,
@@ -1744,9 +1863,22 @@ enum DrawnPic {
     Float(PendingFloat),
 }
 
+#[derive(Clone)]
 enum InlinePart {
     Text {
         text: String,
+        sz: u32,
+        fonts: RunFonts,
+        color: [u8; 3],
+        color_set: bool,
+        bold: bool,
+        bold_set: bool,
+        sz_set: bool,
+        fonts_set: bool,
+    },
+    Field {
+        instr: String,
+        cached: String,
         sz: u32,
         fonts: RunFonts,
         color: [u8; 3],
@@ -1765,6 +1897,7 @@ enum InlinePart {
     },
 }
 
+#[derive(Clone)]
 struct PendingMixed {
     parts: Vec<InlinePart>,
     indent_twip: i64,
@@ -1777,6 +1910,7 @@ struct PendingMixed {
     widow_control: bool,
 }
 
+#[derive(Clone)]
 struct PendingTable {
     indent_twip: i64,
     col_widths: Vec<i64>,
@@ -1790,12 +1924,14 @@ struct PendingTable {
     merges: Vec<MergeRect>,
 }
 
+#[derive(Clone, Copy)]
 enum RowHeight {
     Auto,
     AtLeast(i64),
     Exact(i64),
 }
 
+#[derive(Clone)]
 enum CellPara {
     Empty(ParaFlow),
     Text(PendingText),
@@ -1803,6 +1939,7 @@ enum CellPara {
     Mixed(PendingMixed),
 }
 
+#[derive(Clone)]
 struct PendingImage {
     indent_twip: i64,
     before_twip: i64,
@@ -1879,7 +2016,7 @@ fn paragraph_kind(
                 parse_plain_ppr(child, &mut indent, &mut flow)?;
             }
             "r" => runs.push(child),
-            "fldSimple" if field_ctx.is_some() => simples.push(child),
+            "fldSimple" => simples.push(child),
             _ => return Err(unsupported()),
         }
     }
@@ -1898,24 +2035,19 @@ fn paragraph_kind(
     }
     let mut parts: Vec<InlinePart> = Vec::new();
     let mut floats: Vec<PendingFloat> = Vec::new();
-    if let Some(ctx) = field_ctx {
-        push_para_parts_with_fields(
-            pkg,
-            doc_part,
-            p,
-            dpi,
-            defaults,
-            ctx,
-            &mut parts,
-            &mut floats,
-        )?;
-    } else {
-        for run in runs {
-            push_run_parts(pkg, doc_part, run, dpi, defaults, &mut parts, &mut floats)?;
-        }
-    }
+    push_para_parts_with_fields(
+        pkg,
+        doc_part,
+        p,
+        dpi,
+        defaults,
+        field_ctx,
+        &mut parts,
+        &mut floats,
+    )?;
     parts.retain(|part| match part {
         InlinePart::Text { text, .. } => !text.is_empty(),
+        InlinePart::Field { .. } => true,
         InlinePart::Image { .. } => true,
     });
     if parts.is_empty() {
@@ -1924,7 +2056,7 @@ fn paragraph_kind(
             floats,
         });
     }
-    if parts.len() == 1 {
+    if parts.len() == 1 && !parts.iter().any(|p| matches!(p, InlinePart::Field { .. })) {
         let para = match parts.pop().ok_or_else(unsupported)? {
             InlinePart::Text {
                 text,
@@ -1974,6 +2106,7 @@ fn paragraph_kind(
                 height_px,
                 rgba,
             }),
+            InlinePart::Field { .. } => return Err(unsupported()),
         };
         return Ok(StoryItem { para, floats });
     }
@@ -1996,6 +2129,155 @@ fn paragraph_kind(
 struct FieldCtx {
     page_no: i64,
     num_pages: i64,
+}
+
+fn field_ctx_at(pages: &[Page], page_start: i64, num_pages: i64) -> Result<FieldCtx, Error> {
+    let index = i64::try_from(current_page(pages)).map_err(|_| unsupported())?;
+    Ok(FieldCtx {
+        page_no: page_start.saturating_add(index),
+        num_pages,
+    })
+}
+
+fn parts_have_fields(parts: &[InlinePart]) -> bool {
+    parts
+        .iter()
+        .any(|part| matches!(part, InlinePart::Field { .. }))
+}
+
+fn cell_para_has_fields(para: &CellPara) -> bool {
+    match para {
+        CellPara::Mixed(mixed) => parts_have_fields(&mixed.parts),
+        CellPara::Empty(_) | CellPara::Text(_) | CellPara::Image(_) => false,
+    }
+}
+
+fn para_has_fields(para: &StoryPara) -> bool {
+    match para {
+        StoryPara::Mixed(mixed) => parts_have_fields(&mixed.parts),
+        StoryPara::Table(table) => table.rows.iter().any(|row| {
+            row.cells
+                .iter()
+                .any(|cell| cell.paras.iter().any(cell_para_has_fields))
+        }),
+        StoryPara::Empty(_) | StoryPara::Text(_) | StoryPara::Image(_) => false,
+    }
+}
+
+fn story_has_fields(story: &[StoryItem]) -> bool {
+    story.iter().any(|item| para_has_fields(&item.para))
+}
+
+fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<InlinePart>, Error> {
+    let mut out = Vec::with_capacity(parts.len());
+    for part in parts {
+        match part {
+            InlinePart::Field {
+                instr,
+                cached,
+                sz,
+                fonts,
+                color,
+                color_set,
+                bold,
+                bold_set,
+                sz_set,
+                fonts_set,
+            } => {
+                let text = resolve_field_instr(instr, cached, ctx)?;
+                if !text.is_empty() {
+                    out.push(InlinePart::Text {
+                        text,
+                        sz: *sz,
+                        fonts: fonts.clone(),
+                        color: *color,
+                        color_set: *color_set,
+                        bold: *bold,
+                        bold_set: *bold_set,
+                        sz_set: *sz_set,
+                        fonts_set: *fonts_set,
+                    });
+                }
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    Ok(out)
+}
+
+fn clone_mixed_with_parts(mixed: &PendingMixed, parts: Vec<InlinePart>) -> PendingMixed {
+    PendingMixed {
+        parts,
+        indent_twip: mixed.indent_twip,
+        before_twip: mixed.before_twip,
+        after_twip: mixed.after_twip,
+        line: mixed.line,
+        page_break_before: mixed.page_break_before,
+        keep_next: mixed.keep_next,
+        keep_lines: mixed.keep_lines,
+        widow_control: mixed.widow_control,
+    }
+}
+
+fn resolve_cell_para(para: &CellPara, ctx: &FieldCtx) -> Result<CellPara, Error> {
+    match para {
+        CellPara::Mixed(mixed) if parts_have_fields(&mixed.parts) => Ok(CellPara::Mixed(
+            clone_mixed_with_parts(mixed, resolve_parts(&mixed.parts, ctx)?),
+        )),
+        other => Ok(other.clone()),
+    }
+}
+
+fn resolve_table(table: &PendingTable, ctx: &FieldCtx) -> Result<PendingTable, Error> {
+    let mut rows = Vec::with_capacity(table.rows.len());
+    for row in &table.rows {
+        let mut cells = Vec::with_capacity(row.cells.len());
+        for cell in &row.cells {
+            let mut paras = Vec::with_capacity(cell.paras.len());
+            for para in &cell.paras {
+                paras.push(resolve_cell_para(para, ctx)?);
+            }
+            cells.push(PendingCellBuild {
+                fill: cell.fill,
+                tc_w: cell.tc_w,
+                grid_span: cell.grid_span,
+                v_merge: cell.v_merge,
+                v_align: cell.v_align,
+                paras,
+            });
+        }
+        rows.push(PendingRowBuild {
+            height: row.height,
+            cells,
+        });
+    }
+    Ok(PendingTable {
+        indent_twip: table.indent_twip,
+        col_widths: table.col_widths.clone(),
+        margin_top: table.margin_top,
+        margin_left: table.margin_left,
+        margin_bottom: table.margin_bottom,
+        margin_right: table.margin_right,
+        rows,
+        fills: table.fills.clone(),
+        borders: table.borders,
+        merges: table.merges.clone(),
+    })
+}
+
+/// None：无需改写，可继续借用原段。
+fn resolve_para(para: &StoryPara, ctx: &FieldCtx) -> Result<Option<StoryPara>, Error> {
+    if !para_has_fields(para) {
+        return Ok(None);
+    }
+    match para {
+        StoryPara::Mixed(mixed) => Ok(Some(StoryPara::Mixed(clone_mixed_with_parts(
+            mixed,
+            resolve_parts(&mixed.parts, ctx)?,
+        )))),
+        StoryPara::Table(table) => Ok(Some(StoryPara::Table(resolve_table(table, ctx)?))),
+        StoryPara::Empty(_) | StoryPara::Text(_) | StoryPara::Image(_) => Ok(None),
+    }
 }
 
 fn resolve_field_instr(instr: &str, cached: &str, ctx: &FieldCtx) -> Result<String, Error> {
@@ -2101,13 +2383,57 @@ fn push_resolved_text(
     Ok(())
 }
 
+fn emit_field_part(
+    parts: &mut Vec<InlinePart>,
+    instr: &str,
+    cached: &str,
+    ctx: Option<&FieldCtx>,
+    sz: u32,
+    fonts: &RunFonts,
+    color: [u8; 3],
+    color_set: bool,
+    bold: bool,
+    bold_set: bool,
+    sz_set: bool,
+    fonts_set: bool,
+) -> Result<(), Error> {
+    if let Some(ctx) = ctx {
+        let text = resolve_field_instr(instr, cached, ctx)?;
+        push_resolved_text(
+            parts, text, sz, fonts, color, color_set, bold, bold_set, sz_set, fonts_set,
+        )
+    } else {
+        let _ = resolve_field_instr(
+            instr,
+            cached,
+            &FieldCtx {
+                page_no: 1,
+                num_pages: 1,
+            },
+        )?;
+        parts.push(InlinePart::Field {
+            instr: instr.to_string(),
+            cached: cached.to_string(),
+            sz,
+            fonts: fonts.clone(),
+            color,
+            color_set,
+            bold,
+            bold_set,
+            sz_set,
+            fonts_set,
+        });
+        Ok(())
+    }
+}
+
 fn push_para_parts_with_fields(
     pkg: &Package,
     doc_part: &str,
     p: &Element,
     dpi: RenderDpi,
     defaults: &RunFonts,
-    ctx: &FieldCtx,
+    ctx: Option<&FieldCtx>,
     parts: &mut Vec<InlinePart>,
     floats: &mut Vec<PendingFloat>,
 ) -> Result<(), Error> {
@@ -2121,10 +2447,11 @@ fn push_para_parts_with_fields(
                 }
                 let instr = child.attr_local("instr").ok_or_else(unsupported)?;
                 let cached = fld_simple_cached(child);
-                let text = resolve_field_instr(instr, &cached, ctx)?;
-                push_resolved_text(
+                emit_field_part(
                     parts,
-                    text,
+                    instr,
+                    &cached,
+                    ctx,
                     DEFAULT_SZ,
                     defaults,
                     [0, 0, 0],
@@ -2183,10 +2510,9 @@ fn push_para_parts_with_fields(
                                     let Some((instr, _in_result, cached)) = open.take() else {
                                         return Err(unsupported());
                                     };
-                                    let text = resolve_field_instr(&instr, &cached, ctx)?;
-                                    push_resolved_text(
-                                        parts, text, sz, &fonts, color, color_set, bold, bold_set,
-                                        sz_set, fonts_set,
+                                    emit_field_part(
+                                        parts, &instr, &cached, ctx, sz, &fonts, color, color_set,
+                                        bold, bold_set, sz_set, fonts_set,
                                     )?;
                                 }
                                 _ => return Err(unsupported()),
@@ -4792,6 +5118,17 @@ fn apply_style_to_cell(cell: &mut PendingCellBuild, bits: &CellStyleBits) {
                         fonts,
                         fonts_set,
                         ..
+                    }
+                    | InlinePart::Field {
+                        bold,
+                        bold_set,
+                        color,
+                        color_set,
+                        sz,
+                        sz_set,
+                        fonts,
+                        fonts_set,
+                        ..
                     } = part
                     {
                         if !*bold_set {
@@ -5167,11 +5504,13 @@ fn parse_plain_table(
     })
 }
 
+#[derive(Clone)]
 struct PendingRowBuild {
     height: RowHeight,
     cells: Vec<PendingCellBuild>,
 }
 
+#[derive(Clone)]
 struct PendingCellBuild {
     fill: Option<[u8; 3]>,
     tc_w: Option<i64>,
