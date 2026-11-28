@@ -4,7 +4,7 @@
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
 //! 单节拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
-//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；VML（w:pict）水印仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
+//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；VML（w:pict）水印仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制编号；脚注跟引用同页，超出一页则不拆条、整页 NI）。罗马数字/芝加哥编号、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
 //! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框、表内文图混排仍不画。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
@@ -108,6 +108,17 @@ struct Page {
     texts: Vec<TextLine>,
     images: Vec<ImageBlit>,
     tables: Vec<TableBlit>,
+    rules: Vec<RuleBlit>,
+    note_refs: Vec<(super::para::NoteKind, String)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RuleBlit {
+    left_twip: i64,
+    top_twip: i64,
+    width_twip: i64,
+    thickness_twip: i64,
+    color: [u8; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,6 +224,7 @@ struct TextLine {
     fonts: RunFonts,
     color: [u8; 3],
     bold: bool,
+    super_script: bool,
 }
 
 fn layout_of(
@@ -258,8 +270,9 @@ fn layout_of(
     let width = twip_px(page_w, dpi)?;
     let height = twip_px(page_h, dpi)?;
     let page_start = sect_page_num_start(sect)?;
+    let plan = build_note_plan(pkg, doc_part, sect, &story, dpi, &defaults)?;
     let pages = layout_body_pages(
-        &story, left, top, body_w, body_h, page_w, page_h, dpi, page_start,
+        &story, left, top, body_w, body_h, page_w, page_h, dpi, page_start, &plan,
     )?;
     if pages.is_empty() {
         return Err(unsupported());
@@ -512,6 +525,8 @@ fn layout_header_part(
         dpi,
         field_ctx.page_no,
         field_ctx.num_pages,
+        &[],
+        &NotePlan::default(),
     )?;
     if pages.len() != 1 {
         return Err(unsupported());
@@ -558,6 +573,8 @@ fn layout_footer_part(
         dpi,
         field_ctx.page_no,
         field_ctx.num_pages,
+        &[],
+        &NotePlan::default(),
     )?;
     if pages.len() != 1 {
         return Err(unsupported());
@@ -674,11 +691,7 @@ fn ensure_space(
     if *at_page_top {
         return Err(unsupported());
     }
-    pages.push(Page {
-        texts: Vec::new(),
-        images: Vec::new(),
-        tables: Vec::new(),
-    });
+    pages.push(Page::default());
     *y = margin_top;
     *at_page_top = true;
     if *y + need > page_bottom {
@@ -691,11 +704,7 @@ fn start_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &mut bool, ma
     if *at_page_top {
         return;
     }
-    pages.push(Page {
-        texts: Vec::new(),
-        images: Vec::new(),
-        tables: Vec::new(),
-    });
+    pages.push(Page::default());
     *y = margin_top;
     *at_page_top = true;
 }
@@ -838,8 +847,11 @@ fn layout_body_pages(
     page_h: i64,
     dpi: RenderDpi,
     page_start: i64,
+    plan: &NotePlan,
 ) -> Result<Vec<Page>, Error> {
-    if !story_has_fields(story) {
+    let has_fields = story_has_fields(story);
+    let has_notes = !story_note_refs(story).is_empty();
+    if !has_fields && !has_notes {
         return layout_story(
             story,
             margin_left,
@@ -851,10 +863,16 @@ fn layout_body_pages(
             dpi,
             page_start,
             1,
+            &[],
+            plan,
         );
     }
     let mut num_pages = 1i64;
+    let mut reserves: Vec<i64> = vec![0];
     let mut pages;
+    let page_bottom = quantized_page_bottom(margin_top, body_h)?;
+    let usable = page_bottom.saturating_sub(margin_top);
+    let min_body = line_advance_twip(DEFAULT_SZ)?;
     for _ in 0..8 {
         pages = layout_story(
             story,
@@ -867,12 +885,42 @@ fn layout_body_pages(
             dpi,
             page_start,
             num_pages,
+            &reserves,
+            plan,
         )?;
         let n = i64::try_from(pages.len()).map_err(|_| unsupported())?;
-        if n == num_pages {
+        let mut needed = Vec::with_capacity(pages.len());
+        for page in &pages {
+            let h = footnote_area_height(&page.note_refs, plan, body_w, dpi)?;
+            if h > 0 && h.saturating_add(min_body) > usable {
+                return Err(unsupported());
+            }
+            needed.push(h);
+        }
+        if n == num_pages && needed == reserves {
+            apply_footnote_areas(
+                &mut pages,
+                plan,
+                margin_left,
+                margin_top,
+                body_w,
+                body_h,
+                dpi,
+            )?;
+            apply_endnotes(
+                &mut pages,
+                story,
+                plan,
+                margin_left,
+                margin_top,
+                body_w,
+                body_h,
+                dpi,
+            )?;
             return Ok(pages);
         }
         num_pages = n;
+        reserves = needed;
     }
     Err(unsupported())
 }
@@ -888,17 +936,19 @@ fn layout_story(
     dpi: RenderDpi,
     page_start: i64,
     num_pages: i64,
+    fn_reserves: &[i64],
+    plan: &NotePlan,
 ) -> Result<Vec<Page>, Error> {
     // 页底仍按 11 磅单倍行整数条数量化，避免 52 空段分页测试漂移。
     let adv11 = line_advance_twip(DEFAULT_SZ)?;
     let lines_fit = (body_h as u64).saturating_mul(LINE_DEN) / LINE_NUM;
     let usable = (lines_fit as i64).saturating_mul(adv11).min(body_h);
     let page_bottom = margin_top.saturating_add(usable);
-    let mut pages: Vec<Page> = vec![Page {
-        texts: Vec::new(),
-        images: Vec::new(),
-        tables: Vec::new(),
-    }];
+    let mut pages: Vec<Page> = vec![Page::default()];
+    let body_limit = |pages: &[Page]| -> i64 {
+        let i = pages.len().saturating_sub(1);
+        page_bottom.saturating_sub(*fn_reserves.get(i).unwrap_or(&0))
+    };
     let mut y = margin_top;
     let mut at_page_top = true;
     let mut wrap_boxes: Vec<WrapBox> = Vec::new();
@@ -934,11 +984,12 @@ fn layout_story(
                 bind(&pages, &mut next_store, &next.para)?;
                 let next_para = next_store.as_ref().unwrap_or(&next.para);
                 if !para_page_break_before(next_para) {
-                    let this_h = para_block_height(para, body_w, dpi)?;
-                    let next_first = para_first_need(next_para, body_w, dpi)?;
+                    let this_h = para_block_height(&resolve_notes_para(para, plan)?, body_w, dpi)?;
+                    let next_first =
+                        para_first_need(&resolve_notes_para(next_para, plan)?, body_w, dpi)?;
                     let group = this_h.saturating_add(next_first);
-                    if y.saturating_add(group) > page_bottom && !at_page_top {
-                        if margin_top.saturating_add(group) <= page_bottom {
+                    if y.saturating_add(group) > body_limit(&pages) && !at_page_top {
+                        if margin_top.saturating_add(group) <= body_limit(&pages) {
                             start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
                             bind(&pages, &mut resolved_store, &item.para)?;
                         }
@@ -947,25 +998,29 @@ fn layout_story(
             }
         }
         let para = resolved_store.as_ref().unwrap_or(&item.para);
+        let notes_owned = resolve_notes_para(para, plan)?;
+        let para = &notes_owned;
+        let note_page_at = pages.len();
         match para {
             StoryPara::Empty(flow) => {
                 let adv = line_advance_spaced(DEFAULT_SZ, flow.line)?;
                 let before_use = flow.before.max(0);
                 if flow.keep_lines {
                     let total = before_use.saturating_add(adv);
-                    if y.saturating_add(total) > page_bottom
+                    if y.saturating_add(total) > body_limit(&pages)
                         && !at_page_top
-                        && margin_top.saturating_add(total) <= page_bottom
+                        && margin_top.saturating_add(total) <= body_limit(&pages)
                     {
                         start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
                     }
                 }
+                let fn_limit = body_limit(&pages);
                 ensure_space(
                     &mut pages,
                     &mut y,
                     &mut at_page_top,
                     margin_top,
-                    page_bottom,
+                    fn_limit,
                     before_use.saturating_add(adv),
                 )?;
                 // 换页后段前仍计（文档首页/段起始与 Word COM 一致；见 first-before 探针）。
@@ -992,12 +1047,13 @@ fn layout_story(
             StoryPara::Image(img) => {
                 let before_use = img.before_twip.max(0);
                 let h_twip = emu_twip(img.cy_emu)?;
+                let fn_limit = body_limit(&pages);
                 ensure_space(
                     &mut pages,
                     &mut y,
                     &mut at_page_top,
                     margin_top,
-                    page_bottom,
+                    fn_limit,
                     before_use.saturating_add(h_twip),
                 )?;
                 let before_use = img.before_twip.max(0);
@@ -1033,17 +1089,19 @@ fn layout_story(
                 if table_h <= 0 || table.col_widths.is_empty() || row_heights.is_empty() {
                     return Err(unsupported());
                 }
+                let fn_limit = body_limit(&pages);
                 ensure_space(
                     &mut pages,
                     &mut y,
                     &mut at_page_top,
                     margin_top,
-                    page_bottom,
+                    fn_limit,
                     table_h,
                 )?;
                 bind(&pages, &mut resolved_store, &item.para)?;
                 let para = resolved_store.as_ref().unwrap_or(&item.para);
-                let StoryPara::Table(table) = para else {
+                let notes_owned = resolve_notes_para(para, plan)?;
+                let StoryPara::Table(table) = &notes_owned else {
                     return Err(unsupported());
                 };
                 let row_heights = table_row_heights(table, dpi)?;
@@ -1090,7 +1148,7 @@ fn layout_story(
                     let mut yy = y.saturating_add(first_lead);
                     let mut ok = true;
                     for line in &lines {
-                        if yy.saturating_add(line.height_twip) > page_bottom {
+                        if yy.saturating_add(line.height_twip) > body_limit(&pages) {
                             ok = false;
                             break;
                         }
@@ -1100,7 +1158,7 @@ fn layout_story(
                 };
                 let mut moved = false;
                 if keep_lines && !fits_here && !at_page_top {
-                    if margin_top.saturating_add(total) <= page_bottom {
+                    if margin_top.saturating_add(total) <= body_limit(&pages) {
                         start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
                         moved = true;
                     }
@@ -1109,14 +1167,17 @@ fn layout_story(
                     let mut yy = y.saturating_add(first_lead);
                     let mut fit = 0usize;
                     for line in &lines {
-                        if yy.saturating_add(line.height_twip) > page_bottom {
+                        if yy.saturating_add(line.height_twip) > body_limit(&pages) {
                             break;
                         }
                         yy = yy.saturating_add(line.height_twip);
                         fit += 1;
                     }
                     let n = lines.len();
-                    if fit == 1 && !at_page_top && margin_top.saturating_add(total) <= page_bottom {
+                    if fit == 1
+                        && !at_page_top
+                        && margin_top.saturating_add(total) <= body_limit(&pages)
+                    {
                         start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
                         moved = true;
                     } else if fit == n - 1 {
@@ -1126,12 +1187,13 @@ fn layout_story(
                                 start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
                             }
                             let lead = if i == 0 { first_lead } else { 0 };
+                            let fn_limit = body_limit(&pages);
                             ensure_space(
                                 &mut pages,
                                 &mut y,
                                 &mut at_page_top,
                                 margin_top,
-                                page_bottom,
+                                fn_limit,
                                 lead.saturating_add(line.height_twip),
                             )?;
                             y = y.saturating_add(lead);
@@ -1146,8 +1208,8 @@ fn layout_story(
                 // 整段因首行放不下而换页时，先换页再按落地页重算 PAGE / NUMPAGES。
                 if !moved && !at_page_top {
                     let need = first_lead.saturating_add(lines[0].height_twip);
-                    if y.saturating_add(need) > page_bottom
-                        && margin_top.saturating_add(need) <= page_bottom
+                    if y.saturating_add(need) > body_limit(&pages)
+                        && margin_top.saturating_add(need) <= body_limit(&pages)
                     {
                         start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
                         moved = true;
@@ -1156,7 +1218,8 @@ fn layout_story(
                 if moved {
                     bind(&pages, &mut resolved_store, &item.para)?;
                     let para = resolved_store.as_ref().unwrap_or(&item.para);
-                    let StoryPara::Mixed(mixed) = para else {
+                    let notes_owned = resolve_notes_para(para, plan)?;
+                    let StoryPara::Mixed(mixed) = &notes_owned else {
                         return Err(unsupported());
                     };
                     lines = wrap_mixed_lines(mixed, left_base, content_w, dpi)?;
@@ -1166,12 +1229,13 @@ fn layout_story(
                 }
                 for (i, line) in lines.into_iter().enumerate() {
                     let lead = if i == 0 { first_lead } else { 0 };
+                    let fn_limit = body_limit(&pages);
                     ensure_space(
                         &mut pages,
                         &mut y,
                         &mut at_page_top,
                         margin_top,
-                        page_bottom,
+                        fn_limit,
                         lead.saturating_add(line.height_twip),
                     )?;
                     y = y.saturating_add(lead);
@@ -1183,6 +1247,7 @@ fn layout_story(
             }
             StoryPara::Text(line) => {
                 if !item.floats.is_empty() || !wrap_boxes.is_empty() {
+                    let fn_limit = body_limit(&pages);
                     layout_text_with_floats(
                         line,
                         &item.floats,
@@ -1196,7 +1261,7 @@ fn layout_story(
                         body_h,
                         page_w,
                         page_h,
-                        page_bottom,
+                        fn_limit,
                         dpi,
                     )?;
                     continue;
@@ -1220,13 +1285,16 @@ fn layout_story(
                 let total = first_lead.saturating_add(
                     adv.saturating_mul(i64::try_from(n).map_err(|_| unsupported())?),
                 );
-                let fit = lines_fitting_now(y, first_lead, adv, n, page_bottom);
+                let fit = lines_fitting_now(y, first_lead, adv, n, body_limit(&pages));
                 if line.keep_lines && fit < n && !at_page_top {
-                    if margin_top.saturating_add(total) <= page_bottom {
+                    if margin_top.saturating_add(total) <= body_limit(&pages) {
                         start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
                     }
                 } else if line.widow_control && n >= 2 && fit < n {
-                    if fit == 1 && !at_page_top && margin_top.saturating_add(total) <= page_bottom {
+                    if fit == 1
+                        && !at_page_top
+                        && margin_top.saturating_add(total) <= body_limit(&pages)
+                    {
                         // 孤行：第一行不能单独留在页底。
                         start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
                     } else if fit == n - 1 {
@@ -1237,12 +1305,13 @@ fn layout_story(
                                 start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
                             }
                             let lead = if i == 0 { first_lead } else { 0 };
+                            let fn_limit = body_limit(&pages);
                             ensure_space(
                                 &mut pages,
                                 &mut y,
                                 &mut at_page_top,
                                 margin_top,
-                                page_bottom,
+                                fn_limit,
                                 lead.saturating_add(adv),
                             )?;
                             y = y.saturating_add(lead);
@@ -1259,6 +1328,7 @@ fn layout_story(
                                     fonts: line.fonts.clone(),
                                     color: line.color,
                                     bold: line.bold,
+                                    super_script: false,
                                 });
                             y = y.saturating_add(adv);
                             at_page_top = false;
@@ -1269,12 +1339,13 @@ fn layout_story(
                 }
                 for (i, row) in rows.into_iter().enumerate() {
                     let lead = if i == 0 { first_lead } else { 0 };
+                    let fn_limit = body_limit(&pages);
                     ensure_space(
                         &mut pages,
                         &mut y,
                         &mut at_page_top,
                         margin_top,
-                        page_bottom,
+                        fn_limit,
                         lead.saturating_add(adv),
                     )?;
                     y = y.saturating_add(lead);
@@ -1291,12 +1362,25 @@ fn layout_story(
                             fonts: line.fonts.clone(),
                             color: line.color,
                             bold: line.bold,
+                            super_script: false,
                         });
                     y = y.saturating_add(adv);
                     at_page_top = false;
                 }
                 y = y.saturating_add(line.after_twip.max(0));
             }
+        }
+        let refs = para_note_refs(&item.para);
+        if !refs.is_empty() {
+            if pages.len() != note_page_at {
+                // 含注引用的段若在段中跨页，不猜测注归属哪一页。
+                return Err(unsupported());
+            }
+            pages
+                .last_mut()
+                .ok_or_else(unsupported)?
+                .note_refs
+                .extend(refs);
         }
     }
     Ok(pages)
@@ -1382,6 +1466,7 @@ enum MixedSeg {
         body_w_twip: i64,
         color: [u8; 3],
         bold: bool,
+        super_script: bool,
     },
     Image {
         left_twip: i64,
@@ -1488,15 +1573,18 @@ fn wrap_mixed_lines(
                 x = x.saturating_add(w);
                 height = height.max(h);
             }
+            InlinePart::NoteRef { .. } => return Err(unsupported()),
             InlinePart::Text {
                 text,
                 sz,
                 fonts,
                 color,
                 bold,
+                super_script,
+                line_sz,
                 ..
             } => {
-                let adv = line_advance_spaced(*sz, mixed.line)?;
+                let adv = line_advance_spaced(*line_sz, mixed.line)?;
                 let mut rest = text.clone();
                 while !rest.is_empty() {
                     let avail = content_w.saturating_sub(x);
@@ -1522,6 +1610,7 @@ fn wrap_mixed_lines(
                                 body_w_twip: avail.max(0),
                                 color: *color,
                                 bold: *bold,
+                                super_script: *super_script,
                             });
                             x = x.saturating_add(tw.max(0));
                             height = height.max(adv);
@@ -1554,10 +1643,17 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                 body_w_twip,
                 color,
                 bold,
+                super_script,
+                ..
             } => {
                 let adv = line_advance_twip(*sz)?;
                 // 与行盒底对齐，使文字靠近同行图的底（接近 Word 基线对齐）。
-                let top = top_twip.saturating_add(line.height_twip.saturating_sub(adv).max(0));
+                // 上标贴行顶，避免与正文同一基线。
+                let top = if *super_script {
+                    top_twip
+                } else {
+                    top_twip.saturating_add(line.height_twip.saturating_sub(adv).max(0))
+                };
                 page.texts.push(TextLine {
                     text: text.clone(),
                     sz: *sz,
@@ -1567,6 +1663,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                     fonts: fonts.clone(),
                     color: *color,
                     bold: *bold,
+                    super_script: *super_script,
                 });
             }
             MixedSeg::Image {
@@ -1701,6 +1798,7 @@ fn open_run_face(sz: u32, dpi: RenderDpi, name: &str, bold: bool) -> Result<Face
 struct PendingText {
     text: String,
     sz: u32,
+    super_script: bool,
     indent_twip: i64,
     before_twip: i64,
     after_twip: i64,
@@ -1762,6 +1860,7 @@ impl Default for ParaFlow {
     }
 }
 
+#[derive(Clone)]
 enum StoryPara {
     Empty(ParaFlow),
     Text(PendingText),
@@ -1872,6 +1971,20 @@ enum DrawnPic {
 enum InlinePart {
     Text {
         text: String,
+        sz: u32,
+        fonts: RunFonts,
+        color: [u8; 3],
+        color_set: bool,
+        bold: bool,
+        bold_set: bool,
+        sz_set: bool,
+        fonts_set: bool,
+        super_script: bool,
+        line_sz: u32,
+    },
+    NoteRef {
+        kind: super::para::NoteKind,
+        id: String,
         sz: u32,
         fonts: RunFonts,
         color: [u8; 3],
@@ -2055,8 +2168,7 @@ fn paragraph_kind(
     )?;
     parts.retain(|part| match part {
         InlinePart::Text { text, .. } => !text.is_empty(),
-        InlinePart::Field { .. } => true,
-        InlinePart::Image { .. } => true,
+        InlinePart::Field { .. } | InlinePart::NoteRef { .. } | InlinePart::Image { .. } => true,
     });
     if parts.is_empty() {
         return Ok(StoryItem {
@@ -2064,7 +2176,11 @@ fn paragraph_kind(
             floats,
         });
     }
-    if parts.len() == 1 && !parts.iter().any(|p| matches!(p, InlinePart::Field { .. })) {
+    if parts.len() == 1
+        && !parts
+            .iter()
+            .any(|p| matches!(p, InlinePart::Field { .. } | InlinePart::NoteRef { .. }))
+    {
         let para = match parts.pop().ok_or_else(unsupported)? {
             InlinePart::Text {
                 text,
@@ -2076,6 +2192,7 @@ fn paragraph_kind(
                 bold_set,
                 sz_set,
                 fonts_set,
+                ..
             } => StoryPara::Text(PendingText {
                 text,
                 sz,
@@ -2095,6 +2212,7 @@ fn paragraph_kind(
                 sz_set,
                 fonts_set,
                 jc: flow.jc,
+                super_script: false,
             }),
             InlinePart::Image {
                 cx_emu,
@@ -2114,7 +2232,7 @@ fn paragraph_kind(
                 height_px,
                 rgba,
             }),
-            InlinePart::Field { .. } => return Err(unsupported()),
+            InlinePart::Field { .. } | InlinePart::NoteRef { .. } => return Err(unsupported()),
         };
         return Ok(StoryItem { para, floats });
     }
@@ -2181,6 +2299,679 @@ fn story_has_fields(story: &[StoryItem]) -> bool {
     story.iter().any(|item| para_has_fields(&item.para))
 }
 
+const NOTE_BODY_SZ: u32 = 20;
+const SEP_WIDTH_TWIP: i64 = 2880;
+const SEP_THICKNESS_TWIP: i64 = 15;
+const SEP_GAP_BEFORE_TWIP: i64 = 120;
+const SEP_GAP_AFTER_TWIP: i64 = 60;
+
+fn super_sz(sz: u32) -> u32 {
+    (sz * 2 / 3).max(8)
+}
+
+fn para_note_refs(para: &StoryPara) -> Vec<(super::para::NoteKind, String)> {
+    match para {
+        StoryPara::Mixed(mixed) => parts_note_refs(&mixed.parts),
+        StoryPara::Table(table) => table_note_refs(table),
+        StoryPara::Empty(_) | StoryPara::Text(_) | StoryPara::Image(_) => Vec::new(),
+    }
+}
+
+fn parts_note_refs(parts: &[InlinePart]) -> Vec<(super::para::NoteKind, String)> {
+    parts
+        .iter()
+        .filter_map(|part| match part {
+            InlinePart::NoteRef { kind, id, .. } => Some((*kind, id.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn cell_para_note_refs(para: &CellPara) -> Vec<(super::para::NoteKind, String)> {
+    match para {
+        CellPara::Mixed(mixed) => parts_note_refs(&mixed.parts),
+        CellPara::Table(table) => table_note_refs(table),
+        CellPara::Empty(_) | CellPara::Text(_) | CellPara::Image(_) => Vec::new(),
+    }
+}
+
+fn table_note_refs(table: &PendingTable) -> Vec<(super::para::NoteKind, String)> {
+    table
+        .rows
+        .iter()
+        .flat_map(|row| {
+            row.cells
+                .iter()
+                .flat_map(|cell| cell.paras.iter().flat_map(cell_para_note_refs))
+        })
+        .collect()
+}
+
+fn story_note_refs(story: &[StoryItem]) -> Vec<(super::para::NoteKind, String)> {
+    story
+        .iter()
+        .flat_map(|item| para_note_refs(&item.para))
+        .collect()
+}
+
+#[derive(Default)]
+struct NoteDef {
+    paras: Vec<StoryItem>,
+}
+
+#[derive(Default)]
+struct NotePlan {
+    footnotes: std::collections::BTreeMap<String, NoteDef>,
+    endnotes: std::collections::BTreeMap<String, NoteDef>,
+    fn_numbers: std::collections::BTreeMap<String, u32>,
+    en_numbers: std::collections::BTreeMap<String, u32>,
+}
+
+fn note_number(plan: &NotePlan, kind: super::para::NoteKind, id: &str) -> Option<u32> {
+    match kind {
+        super::para::NoteKind::Footnote => plan.fn_numbers.get(id).copied(),
+        super::para::NoteKind::Endnote => plan.en_numbers.get(id).copied(),
+    }
+}
+
+fn note_def<'a>(plan: &'a NotePlan, kind: super::para::NoteKind, id: &str) -> Option<&'a NoteDef> {
+    match kind {
+        super::para::NoteKind::Footnote => plan.footnotes.get(id),
+        super::para::NoteKind::Endnote => plan.endnotes.get(id),
+    }
+}
+
+fn sect_note_pr_is_plain(pr: &Element) -> bool {
+    pr.element_children().all(|child| match child.local_name() {
+        "numFmt" => matches!(child.attr_local("val").unwrap_or("decimal"), "decimal"),
+        "numStart" => child
+            .attr_local("val")
+            .and_then(|s| s.parse::<u32>().ok())
+            .is_some(),
+        "numRestart" => matches!(
+            child.attr_local("val").unwrap_or("continuous"),
+            "continuous"
+        ),
+        "pos" => matches!(
+            child.attr_local("val"),
+            None | Some("pageBottom") | Some("docEnd")
+        ),
+        "footnote" | "endnote" => true,
+        _ => false,
+    })
+}
+
+fn pr_u32(pr: Option<&Element>, local: &str, default: u32) -> Result<u32, Error> {
+    let Some(pr) = pr else {
+        return Ok(default);
+    };
+    let Some(el) = pr.child_by_local(local) else {
+        return Ok(default);
+    };
+    let raw = el.attr_local("val").ok_or_else(unsupported)?;
+    raw.parse().map_err(|_| unsupported())
+}
+
+fn pr_val<'a>(pr: Option<&'a Element>, local: &str) -> Option<&'a str> {
+    pr.and_then(|p| p.child_by_local(local))
+        .and_then(|el| el.attr_local("val"))
+}
+
+fn load_note_settings(
+    pkg: &Package,
+    doc_part: &str,
+    sect: &Element,
+    kind: super::para::NoteKind,
+) -> Result<(u32, Option<String>), Error> {
+    let mut fmt = None;
+    let mut start = 1u32;
+    let mut pos = None;
+    if let Some(settings_part) = super::notes::settings_part_name(pkg, doc_part)? {
+        if let Ok(bytes) = pkg.get(&settings_part) {
+            let doc = xml::parse(bytes)?;
+            if let Some(pr) = doc.root.child_by_local(kind.pr_local()) {
+                if !sect_note_pr_is_plain(pr) {
+                    return Err(unsupported());
+                }
+                fmt = pr_val(Some(pr), "numFmt").map(str::to_string);
+                start = pr_u32(Some(pr), "numStart", 1)?;
+                pos = pr_val(Some(pr), "pos").map(str::to_string);
+            }
+        }
+    }
+    if let Some(pr) = sect.child_by_local(kind.pr_local()) {
+        if !sect_note_pr_is_plain(pr) {
+            return Err(unsupported());
+        }
+        if let Some(v) = pr_val(Some(pr), "numFmt") {
+            fmt = Some(v.to_string());
+        }
+        start = pr_u32(Some(pr), "numStart", start)?;
+        if let Some(v) = pr_val(Some(pr), "pos") {
+            pos = Some(v.to_string());
+        }
+    }
+    if let Some(fmt) = fmt.as_deref() {
+        if fmt != "decimal" {
+            return Err(unsupported());
+        }
+    }
+    if let Some(restart) = pos.as_deref() {
+        let _ = restart;
+    }
+    if let Some(pos) = pos.as_deref() {
+        match (kind, pos) {
+            (super::para::NoteKind::Footnote, "pageBottom") => {}
+            (super::para::NoteKind::Endnote, "docEnd") => {}
+            (super::para::NoteKind::Footnote, "beneathText")
+            | (super::para::NoteKind::Endnote, "sectEnd") => {
+                return Err(unsupported());
+            }
+            (_, "pageBottom" | "docEnd") => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok((start, pos))
+}
+
+fn load_note_defs(
+    pkg: &Package,
+    doc_part: &str,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    kind: super::para::NoteKind,
+) -> Result<std::collections::BTreeMap<String, NoteDef>, Error> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(part) = super::notes::part_name(pkg, doc_part, kind)? else {
+        return Ok(out);
+    };
+    let doc = xml::parse(pkg.get(&part)?)?;
+    for el in super::notes::user_notes(&doc.root, kind) {
+        let id = el.attr_local("id").ok_or_else(unsupported)?.to_string();
+        let mut paras = Vec::new();
+        for child in el.element_children() {
+            match child.local_name() {
+                "p" => {
+                    let mut item = paragraph_kind(pkg, part.as_str(), child, dpi, defaults, None)?;
+                    bind_self_note_refs(&mut item.para, kind, &id);
+                    if !item.floats.is_empty() {
+                        return Err(unsupported());
+                    }
+                    paras.push(item);
+                }
+                "tbl" => {
+                    paras.push(StoryItem {
+                        para: StoryPara::Table(parse_plain_table(
+                            pkg,
+                            part.as_str(),
+                            child,
+                            dpi,
+                            defaults,
+                            0,
+                        )?),
+                        floats: Vec::new(),
+                    });
+                }
+                _ => return Err(unsupported()),
+            }
+        }
+        if paras.is_empty() {
+            return Err(unsupported());
+        }
+        out.insert(id, NoteDef { paras });
+    }
+    Ok(out)
+}
+
+fn bind_self_note_refs(para: &mut StoryPara, kind: super::para::NoteKind, id: &str) {
+    match para {
+        StoryPara::Mixed(mixed) => bind_self_in_parts(&mut mixed.parts, kind, id),
+        StoryPara::Table(table) => {
+            for row in &mut table.rows {
+                for cell in &mut row.cells {
+                    for p in &mut cell.paras {
+                        match p {
+                            CellPara::Mixed(mixed) => {
+                                bind_self_in_parts(&mut mixed.parts, kind, id)
+                            }
+                            CellPara::Table(inner) => {
+                                let mut wrap = StoryPara::Table((**inner).clone());
+                                bind_self_note_refs(&mut wrap, kind, id);
+                                if let StoryPara::Table(t) = wrap {
+                                    **inner = t;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn bind_self_in_parts(parts: &mut [InlinePart], kind: super::para::NoteKind, id: &str) {
+    for part in parts {
+        if let InlinePart::NoteRef {
+            kind: k,
+            id: ref_id,
+            ..
+        } = part
+        {
+            if *k == kind && ref_id.is_empty() {
+                *ref_id = id.to_string();
+            }
+        }
+    }
+}
+
+fn build_note_plan(
+    pkg: &Package,
+    doc_part: &str,
+    sect: &Element,
+    story: &[StoryItem],
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+) -> Result<NotePlan, Error> {
+    let refs = story_note_refs(story);
+    let mut plan = NotePlan {
+        footnotes: std::collections::BTreeMap::new(),
+        endnotes: std::collections::BTreeMap::new(),
+        fn_numbers: std::collections::BTreeMap::new(),
+        en_numbers: std::collections::BTreeMap::new(),
+    };
+    if refs.is_empty() {
+        return Ok(plan);
+    }
+    let (fn_start, _) = load_note_settings(pkg, doc_part, sect, super::para::NoteKind::Footnote)?;
+    let (en_start, _) = load_note_settings(pkg, doc_part, sect, super::para::NoteKind::Endnote)?;
+    if refs
+        .iter()
+        .any(|(k, _)| *k == super::para::NoteKind::Footnote)
+    {
+        plan.footnotes = load_note_defs(
+            pkg,
+            doc_part,
+            dpi,
+            defaults,
+            super::para::NoteKind::Footnote,
+        )?;
+    }
+    if refs
+        .iter()
+        .any(|(k, _)| *k == super::para::NoteKind::Endnote)
+    {
+        plan.endnotes =
+            load_note_defs(pkg, doc_part, dpi, defaults, super::para::NoteKind::Endnote)?;
+    }
+    let mut fn_n = fn_start;
+    let mut en_n = en_start;
+    for (kind, id) in refs {
+        match kind {
+            super::para::NoteKind::Footnote => {
+                if !plan.footnotes.contains_key(&id) {
+                    return Err(unsupported());
+                }
+                if let std::collections::btree_map::Entry::Vacant(e) = plan.fn_numbers.entry(id) {
+                    e.insert(fn_n);
+                    fn_n = fn_n.saturating_add(1);
+                }
+            }
+            super::para::NoteKind::Endnote => {
+                if !plan.endnotes.contains_key(&id) {
+                    return Err(unsupported());
+                }
+                if let std::collections::btree_map::Entry::Vacant(e) = plan.en_numbers.entry(id) {
+                    e.insert(en_n);
+                    en_n = en_n.saturating_add(1);
+                }
+            }
+        }
+    }
+    Ok(plan)
+}
+
+fn note_block_height(
+    def: &NoteDef,
+    plan: &NotePlan,
+    body_w: i64,
+    dpi: RenderDpi,
+) -> Result<i64, Error> {
+    let mut h = 0i64;
+    for item in &def.paras {
+        let para = resolve_notes_para(&item.para, plan)?;
+        h = h.saturating_add(para_block_height(&para, body_w, dpi)?);
+    }
+    if h <= 0 {
+        return Err(unsupported());
+    }
+    Ok(h)
+}
+
+fn footnote_area_height(
+    ids: &[(super::para::NoteKind, String)],
+    plan: &NotePlan,
+    body_w: i64,
+    dpi: RenderDpi,
+) -> Result<i64, Error> {
+    let mut h = 0i64;
+    let mut any = false;
+    for (kind, id) in ids {
+        if *kind != super::para::NoteKind::Footnote {
+            continue;
+        }
+        let def = note_def(plan, *kind, id).ok_or_else(unsupported)?;
+        h = h.saturating_add(note_block_height(def, plan, body_w, dpi)?);
+        any = true;
+    }
+    if !any {
+        return Ok(0);
+    }
+    Ok(h.saturating_add(SEP_GAP_BEFORE_TWIP)
+        .saturating_add(SEP_THICKNESS_TWIP)
+        .saturating_add(SEP_GAP_AFTER_TWIP))
+}
+
+fn place_note_def(
+    page: &mut Page,
+    def: &NoteDef,
+    plan: &NotePlan,
+    margin_left: i64,
+    body_w: i64,
+    y: &mut i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    for item in &def.paras {
+        let para = resolve_notes_para(&item.para, plan)?;
+        match &para {
+            StoryPara::Empty(flow) => {
+                let adv = line_advance_spaced(NOTE_BODY_SZ, flow.line)?;
+                *y = y.saturating_add(flow.before.max(0)).saturating_add(adv);
+            }
+            StoryPara::Text(text) => {
+                *y = y.saturating_add(text.before_twip.max(0));
+                let sz = if text.sz_set { text.sz } else { NOTE_BODY_SZ };
+                let adv = line_advance_spaced(sz, text.line)?;
+                let left = margin_left.saturating_add(text.indent_twip.max(0));
+                page.texts.push(TextLine {
+                    text: text.text.clone(),
+                    sz,
+                    left_twip: left,
+                    top_twip: *y,
+                    body_w_twip: body_w.saturating_sub(text.indent_twip.max(0)),
+                    fonts: text.fonts.clone(),
+                    color: text.color,
+                    bold: text.bold,
+                    super_script: text.super_script,
+                });
+                *y = y.saturating_add(adv).saturating_add(text.after_twip.max(0));
+            }
+            StoryPara::Mixed(mixed) => {
+                *y = y.saturating_add(mixed.before_twip.max(0));
+                let content_w = body_w.saturating_sub(mixed.indent_twip.max(0));
+                let left_base = margin_left.saturating_add(mixed.indent_twip.max(0));
+                let lines = wrap_mixed_lines(mixed, left_base, content_w, dpi)?;
+                for line in &lines {
+                    place_mixed_line(page, line, *y)?;
+                    *y = y.saturating_add(line.height_twip);
+                }
+                *y = y.saturating_add(mixed.after_twip.max(0));
+            }
+            StoryPara::Table(table) => {
+                let row_heights = table_row_heights(table, dpi)?;
+                let table_h: i64 = row_heights.iter().copied().sum();
+                let left = margin_left.saturating_add(table.indent_twip.max(0));
+                page.tables.push(TableBlit {
+                    left_twip: left,
+                    top_twip: *y,
+                    col_widths: table.col_widths.clone(),
+                    row_heights: row_heights.clone(),
+                    fills: table.fills.clone(),
+                    borders: table.borders,
+                    merges: table.merges.clone(),
+                });
+                place_table_cells(table, left, *y, &row_heights, dpi, page)?;
+                *y = y.saturating_add(table_h);
+            }
+            StoryPara::Image(img) => {
+                *y = y.saturating_add(img.before_twip.max(0));
+                let h = emu_twip(img.cy_emu)?;
+                page.images.push(ImageBlit {
+                    left_twip: margin_left.saturating_add(img.indent_twip.max(0)),
+                    top_twip: *y,
+                    width_px: img.width_px,
+                    height_px: img.height_px,
+                    rgba: img.rgba.clone(),
+                    front: false,
+                    watermark: false,
+                });
+                *y = y.saturating_add(h).saturating_add(img.after_twip.max(0));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn place_separator(page: &mut Page, margin_left: i64, y: &mut i64) {
+    *y = y.saturating_add(SEP_GAP_BEFORE_TWIP);
+    page.rules.push(RuleBlit {
+        left_twip: margin_left,
+        top_twip: *y,
+        width_twip: SEP_WIDTH_TWIP,
+        thickness_twip: SEP_THICKNESS_TWIP,
+        color: [0, 0, 0],
+    });
+    *y = y
+        .saturating_add(SEP_THICKNESS_TWIP)
+        .saturating_add(SEP_GAP_AFTER_TWIP);
+}
+
+fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Result<Vec<InlinePart>, Error> {
+    let mut out = Vec::with_capacity(parts.len());
+    for part in parts {
+        match part {
+            InlinePart::NoteRef {
+                kind,
+                id,
+                sz,
+                fonts,
+                color,
+                color_set,
+                bold,
+                bold_set,
+                sz_set,
+                fonts_set,
+            } => {
+                let n = note_number(plan, *kind, id).ok_or_else(unsupported)?;
+                out.push(InlinePart::Text {
+                    text: n.to_string(),
+                    sz: super_sz(*sz),
+                    fonts: fonts.clone(),
+                    color: *color,
+                    color_set: *color_set,
+                    bold: *bold,
+                    bold_set: *bold_set,
+                    sz_set: *sz_set,
+                    fonts_set: *fonts_set,
+                    super_script: true,
+                    line_sz: *sz,
+                });
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    Ok(out)
+}
+
+fn resolve_notes_para(para: &StoryPara, plan: &NotePlan) -> Result<StoryPara, Error> {
+    match para {
+        StoryPara::Mixed(mixed) => {
+            let parts = resolve_notes_parts(&mixed.parts, plan)?;
+            Ok(StoryPara::Mixed(clone_mixed_with_parts(mixed, parts)))
+        }
+        StoryPara::Table(table) => Ok(StoryPara::Table(resolve_notes_table(table, plan)?)),
+        other => Ok(other.clone()),
+    }
+}
+
+fn resolve_notes_cell(para: &CellPara, plan: &NotePlan) -> Result<CellPara, Error> {
+    match para {
+        CellPara::Mixed(mixed) => {
+            let parts = resolve_notes_parts(&mixed.parts, plan)?;
+            Ok(CellPara::Mixed(clone_mixed_with_parts(mixed, parts)))
+        }
+        CellPara::Table(table) => Ok(CellPara::Table(Box::new(resolve_notes_table(table, plan)?))),
+        other => Ok(other.clone()),
+    }
+}
+
+fn resolve_notes_table(table: &PendingTable, plan: &NotePlan) -> Result<PendingTable, Error> {
+    let mut out = table.clone();
+    for row in &mut out.rows {
+        for cell in &mut row.cells {
+            let mut paras = Vec::with_capacity(cell.paras.len());
+            for p in &cell.paras {
+                paras.push(resolve_notes_cell(p, plan)?);
+            }
+            cell.paras = paras;
+        }
+    }
+    Ok(out)
+}
+
+fn paint_rule(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    rule: &RuleBlit,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let x0 = twip_px_unclamped(rule.left_twip, dpi)? as i32;
+    let y0 = twip_px_unclamped(rule.top_twip, dpi)? as i32;
+    let rw = twip_px_unclamped(rule.width_twip, dpi)?.max(1) as i32;
+    let rh = twip_px_unclamped(rule.thickness_twip, dpi)?.max(1) as i32;
+    for y in y0..(y0 + rh) {
+        if y < 0 || y >= height as i32 {
+            continue;
+        }
+        for x in x0..(x0 + rw) {
+            if x < 0 || x >= width as i32 {
+                continue;
+            }
+            let i = (y as usize * width as usize + x as usize) * 3;
+            rgb[i..i + 3].copy_from_slice(&rule.color);
+        }
+    }
+    Ok(())
+}
+
+fn quantized_page_bottom(margin_top: i64, body_h: i64) -> Result<i64, Error> {
+    let adv11 = line_advance_twip(DEFAULT_SZ)?;
+    let lines_fit = (body_h as u64).saturating_mul(LINE_DEN) / LINE_NUM;
+    let usable = (lines_fit as i64).saturating_mul(adv11).min(body_h);
+    Ok(margin_top.saturating_add(usable))
+}
+
+fn apply_footnote_areas(
+    pages: &mut [Page],
+    plan: &NotePlan,
+    margin_left: i64,
+    margin_top: i64,
+    body_w: i64,
+    body_h: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let page_bottom = quantized_page_bottom(margin_top, body_h)?;
+    for page in pages.iter_mut() {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut ids = Vec::new();
+        for (kind, id) in &page.note_refs {
+            if *kind != super::para::NoteKind::Footnote {
+                continue;
+            }
+            if seen.insert(id.clone()) {
+                ids.push(id.clone());
+            }
+        }
+        if ids.is_empty() {
+            continue;
+        }
+        let reserve = footnote_area_height(
+            &page.note_refs.iter().cloned().collect::<Vec<_>>(),
+            plan,
+            body_w,
+            dpi,
+        )?;
+        if reserve <= 0 {
+            continue;
+        }
+        let mut y = page_bottom.saturating_sub(reserve);
+        place_separator(page, margin_left, &mut y);
+        for id in ids {
+            let def =
+                note_def(plan, super::para::NoteKind::Footnote, &id).ok_or_else(unsupported)?;
+            place_note_def(page, def, plan, margin_left, body_w, &mut y, dpi)?;
+        }
+    }
+    Ok(())
+}
+
+fn apply_endnotes(
+    pages: &mut Vec<Page>,
+    story: &[StoryItem],
+    plan: &NotePlan,
+    margin_left: i64,
+    margin_top: i64,
+    body_w: i64,
+    body_h: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut ids = Vec::new();
+    for (kind, id) in story_note_refs(story) {
+        if kind != super::para::NoteKind::Endnote {
+            continue;
+        }
+        if seen.insert(id.clone()) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let page_bottom = quantized_page_bottom(margin_top, body_h)?;
+    let last = pages.last().ok_or_else(unsupported)?;
+    let has_fn = last
+        .note_refs
+        .iter()
+        .any(|(k, _)| *k == super::para::NoteKind::Footnote);
+    let content_bottom = page_content_bottom(last, dpi)?;
+    let mut y;
+    if has_fn || content_bottom.saturating_add(SEP_GAP_BEFORE_TWIP) >= page_bottom {
+        pages.push(Page::default());
+        y = margin_top;
+    } else {
+        y = content_bottom;
+    }
+    let page = pages.last_mut().ok_or_else(unsupported)?;
+    place_separator(page, margin_left, &mut y);
+    for id in ids {
+        let def = note_def(plan, super::para::NoteKind::Endnote, &id).ok_or_else(unsupported)?;
+        let h = note_block_height(def, plan, body_w, dpi)?;
+        if y.saturating_add(h) > page_bottom && y > margin_top {
+            pages.push(Page::default());
+            y = margin_top;
+        }
+        let page = pages.last_mut().ok_or_else(unsupported)?;
+        if y.saturating_add(h) > page_bottom {
+            return Err(unsupported());
+        }
+        place_note_def(page, def, plan, margin_left, body_w, &mut y, dpi)?;
+    }
+    Ok(())
+}
+
 fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<InlinePart>, Error> {
     let mut out = Vec::with_capacity(parts.len());
     for part in parts {
@@ -2209,6 +3000,8 @@ fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<InlinePart>
                         bold_set: *bold_set,
                         sz_set: *sz_set,
                         fonts_set: *fonts_set,
+                        super_script: false,
+                        line_sz: *sz,
                     });
                 }
             }
@@ -2395,6 +3188,8 @@ fn push_resolved_text(
         bold_set,
         sz_set,
         fonts_set,
+        super_script: false,
+        line_sz: sz,
     });
     Ok(())
 }
@@ -2631,6 +3426,58 @@ fn push_para_parts_with_fields(
                                 DrawnPic::Float(img) => floats.push(img),
                             }
                         }
+                        "footnoteReference" | "endnoteReference" | "footnoteRef" | "endnoteRef" => {
+                            if open.is_some() {
+                                return Err(unsupported());
+                            }
+                            if grandchild.attr_local("customMarkFollows").is_some() {
+                                return Err(unsupported());
+                            }
+                            if grandchild.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let kind = match grandchild.local_name() {
+                                "footnoteReference" | "footnoteRef" => {
+                                    super::para::NoteKind::Footnote
+                                }
+                                _ => super::para::NoteKind::Endnote,
+                            };
+                            let id = match grandchild.local_name() {
+                                "footnoteRef" | "endnoteRef" => String::new(),
+                                _ => grandchild
+                                    .attr_local("id")
+                                    .filter(|s| !s.is_empty())
+                                    .ok_or_else(unsupported)?
+                                    .to_string(),
+                            };
+                            if saw_text {
+                                push_resolved_text(
+                                    parts,
+                                    std::mem::take(&mut pending_text),
+                                    sz,
+                                    &fonts,
+                                    color,
+                                    color_set,
+                                    bold,
+                                    bold_set,
+                                    sz_set,
+                                    fonts_set,
+                                )?;
+                                saw_text = false;
+                            }
+                            parts.push(InlinePart::NoteRef {
+                                kind,
+                                id,
+                                sz,
+                                fonts: fonts.clone(),
+                                color,
+                                color_set,
+                                bold,
+                                bold_set,
+                                sz_set,
+                                fonts_set,
+                            });
+                        }
                         "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" | "object"
                         | "pict" => return Err(unsupported()),
                         _ => return Err(unsupported()),
@@ -2712,6 +3559,8 @@ fn push_run_parts(
                             bold_set,
                             sz_set,
                             fonts_set,
+                            super_script: false,
+                            line_sz: sz,
                         });
                     }
                     saw_text = false;
@@ -2753,6 +3602,8 @@ fn push_run_parts(
                 bold_set,
                 sz_set,
                 fonts_set,
+                super_script: false,
+                line_sz: sz,
             });
         }
     }
@@ -2924,6 +3775,10 @@ fn parse_plain_rpr(
             }
             "bCs" => bold_cs = Some(parse_on_off(child, true)?),
             "lang" => {}
+            "rStyle" => match child.attr_local("val").unwrap_or("") {
+                "FootnoteReference" | "EndnoteReference" | "FootnoteText" | "EndnoteText" => {}
+                _ => return Err(unsupported()),
+            },
             _ => return Err(unsupported()),
         }
     }
@@ -2992,6 +3847,7 @@ fn sect_is_plain(sect: &Element, _has_text: bool) -> bool {
                 child.attr_local("num").unwrap_or("1") == "1"
                     && child.element_children().next().is_none()
             }
+            "footnotePr" | "endnotePr" => sect_note_pr_is_plain(child),
             _ => false,
         })
 }
@@ -3181,6 +4037,9 @@ fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
         }
         for line in &page_items.texts {
             paint_text(&mut rgb, layout.width, layout.height, line, layout.dpi)?;
+        }
+        for rule in &page_items.rules {
+            paint_rule(&mut rgb, layout.width, layout.height, rule, layout.dpi)?;
         }
         if let Some(header) = layout.headers.get(idx) {
             for img in header.images.iter().filter(|img| img.front) {
@@ -4358,6 +5217,7 @@ fn layout_text_with_floats(
                             fonts: line.fonts.clone(),
                             color: line.color,
                             bold: line.bold,
+                            super_script: false,
                         });
                     rest = tail.trim_start().to_string();
                     consumed = true;
@@ -4953,6 +5813,7 @@ fn place_table_cells(
                             fonts: line.fonts.clone(),
                             color: line.color,
                             bold: line.bold,
+                            super_script: false,
                         });
                         y = y.saturating_add(adv);
                     }

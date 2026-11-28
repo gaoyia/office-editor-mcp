@@ -3210,3 +3210,221 @@ fn vml_pict_watermark_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
+
+fn insert_note_on_first_para(src: &std::path::Path, tag: &str, op: &str, text: &str) -> PathBuf {
+    let id = first_para_id(src);
+    let out = src.with_file_name(format!("{tag}.docx"));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [{ "op": op, "id": id, "text": text }]
+    }));
+    out
+}
+
+#[cfg(windows)]
+#[test]
+fn footnote_mark_and_body_are_drawn() {
+    let src = tmp("fn-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_note_on_first_para(&src, "fn-one", "insertFootnote", "Note");
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 90, 180, 140).expect("body A + mark");
+    assert_eq!(a.0, 96, "body left box={a:?}");
+    assert!(
+        (96..=103).contains(&a.1),
+        "body top should stay near the origin, box={a:?}"
+    );
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Footnote area sits above the bottom margin (~96 px).
+    let bottom = ink_box_in(&rgb, 794, 1123, 90, 900, 500, 1040).expect("footnote area");
+    assert!(
+        bottom.1 >= 900 && bottom.1 + bottom.3 <= 1040 && bottom.2 > 20,
+        "footnote ink should sit near the page bottom, got {bottom:?}"
+    );
+    let mut has_note = false;
+    for y in bottom.1..bottom.1 + bottom.3 {
+        for x in bottom.0..bottom.0 + bottom.2 {
+            if pixel(&rgb, 794, x, y) == [0, 0, 0] {
+                has_note = true;
+            }
+        }
+    }
+    assert!(
+        has_note,
+        "footnote body should have black ink, box={bottom:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn two_footnotes_are_numbered_sequentially() {
+    let src = tmp("fn2-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "AB"}] }
+    }));
+    let first = insert_note_on_first_para(&src, "fn2-one", "insertFootnote", "One");
+    let id = first_para_id(&first);
+    let doc = first.with_file_name("fn2-two.docx");
+    if doc.exists() {
+        std::fs::remove_file(&doc).unwrap();
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": first.to_string_lossy(),
+        "output": doc.to_string_lossy(),
+        "ops": [{ "op": "insertFootnote", "id": id, "text": "Two" }]
+    }));
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let bottom = ink_box_in(&rgb, 794, 1123, 90, 850, 500, 1040).expect("two footnotes");
+    assert!(
+        bottom.3 > 24,
+        "two footnote bodies should stack, box={bottom:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn endnote_is_drawn_after_body() {
+    let src = tmp("en-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_note_on_first_para(&src, "en-one", "insertEndnote", "End");
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 90, 180, 130).expect("body A + mark");
+    assert_eq!(a.0, 96, "body left box={a:?}");
+    assert!(
+        (96..=103).contains(&a.1),
+        "body top should stay near the origin, box={a:?}"
+    );
+    let rest =
+        ink_box_in(&rgb, 794, 1123, 90, a.1 + a.3 + 2, 500, 800).expect("endnote after body");
+    assert!(
+        rest.1 > 110 && rest.1 < 250,
+        "endnote should start after the body paragraph, got {rest:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn footnote_in_table_cell_is_drawn() {
+    let src = tmp("fn-tbl-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{"text": ""}],
+            "tables": [{ "cells": [["A", ""], ["", ""]] }]
+        }
+    }));
+    let RunOutput::Inspect(tree) = run_ok(json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": src.to_string_lossy(),
+        "scope": { "from": 1, "maxParas": 20, "tables": true }
+    })) else {
+        panic!("inspect");
+    };
+    let cell_id = tree["tables"][0]["rows"][0]["cells"][0]["paragraphs"][0]["id"]
+        .as_str()
+        .expect("cell para")
+        .to_string();
+    let doc = src.with_file_name("fn-tbl.docx");
+    if doc.exists() {
+        std::fs::remove_file(&doc).unwrap();
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": doc.to_string_lossy(),
+        "ops": [{ "op": "insertFootnote", "id": cell_id, "text": "Cell" }]
+    }));
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let bottom = ink_box_in(&rgb, 794, 1123, 90, 850, 500, 1040).expect("cell footnote");
+    assert!(
+        bottom.2 > 10 && bottom.3 > 8,
+        "table-cell footnote box={bottom:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn footnote_roman_num_fmt_is_not_implemented() {
+    let src = tmp("fn-roman-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_note_on_first_para(&src, "fn-roman", "insertFootnote", "Note");
+    let roman = rewrite_sect_footnote_fmt(&doc, "lowerRoman");
+    let err = export(&roman, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+fn rewrite_sect_footnote_fmt(src: &std::path::Path, fmt: &str) -> PathBuf {
+    use std::io::{Cursor, Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-{}.docx",
+        src.file_stem().unwrap().to_string_lossy(),
+        fmt
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zout = zip::ZipWriter::new(&mut buf);
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            if name == "word/document.xml" {
+                let mut xml = String::from_utf8(data).unwrap();
+                let pr =
+                    format!("<w:footnotePr><w:numFmt w:val=\"{fmt}\"/></w:footnotePr></w:sectPr>");
+                if xml.contains("</w:sectPr>") {
+                    xml = xml.replacen("</w:sectPr>", &pr, 1);
+                } else {
+                    panic!("no sectPr");
+                }
+                data = xml.into_bytes();
+            }
+            let opts = zip::write::SimpleFileOptions::default();
+            zout.start_file(&name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+        zout.finish().unwrap();
+    }
+    std::fs::write(&out, buf.into_inner()).unwrap();
+    out
+}
