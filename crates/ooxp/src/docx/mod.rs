@@ -22,6 +22,7 @@ mod inspect;
 mod link;
 mod math;
 mod math_expr;
+mod math_paint;
 mod model3d;
 mod notes;
 mod numbering;

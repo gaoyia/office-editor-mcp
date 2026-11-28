@@ -3428,3 +3428,175 @@ fn rewrite_sect_footnote_fmt(src: &std::path::Path, fmt: &str) -> PathBuf {
     std::fs::write(&out, buf.into_inner()).unwrap();
     out
 }
+
+fn insert_math_on_first_para(src: &std::path::Path, tag: &str, op: serde_json::Value) -> PathBuf {
+    let id = first_para_id(src);
+    let out = src.with_file_name(format!("{tag}.docx"));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let mut obj = op;
+    obj["id"] = json!(id);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [obj]
+    }));
+    out
+}
+
+fn frac_expr() -> serde_json::Value {
+    json!([{
+        "type": "frac",
+        "num": [{ "type": "text", "text": "a" }],
+        "den": [{ "type": "text", "text": "b" }]
+    }])
+}
+
+#[cfg(windows)]
+#[test]
+fn display_fraction_is_drawn_below_body() {
+    let src = tmp("math-frac-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-frac",
+        json!({ "op": "insertMath", "kind": "display", "expr": frac_expr() }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert_eq!((a.0, a.1), (96, 101), "body origin box={a:?}");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    let math = ink_box_in(&rgb, 794, 1123, 200, 110, 600, 400).expect("display fraction");
+    assert!(
+        math.2 > 8 && math.3 > 12,
+        "fraction should have width and height, box={math:?}"
+    );
+    assert!(
+        math.1 > a.1 + a.3,
+        "display math should sit below body A, body={a:?} math={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn inline_superscript_is_drawn_with_body() {
+    let src = tmp("math-sup-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-sup",
+        json!({
+            "op": "insertMath",
+            "kind": "inline",
+            "expr": [{
+                "type": "sSup",
+                "e": [{ "type": "text", "text": "x" }],
+                "sup": [{ "type": "text", "text": "2" }]
+            }]
+        }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let box_ = ink_box_in(&rgb, 794, 1123, 90, 90, 250, 180).expect("A and x^2");
+    assert_eq!(box_.0, 96, "body left box={box_:?}");
+    assert!(
+        (96..=110).contains(&box_.1),
+        "inline math should stay near the body origin, box={box_:?}"
+    );
+    assert!(
+        box_.2 > 12,
+        "A plus superscript should be wider than A alone, box={box_:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn radical_and_nary_are_drawn() {
+    let src = tmp("math-rad-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let rad = insert_math_on_first_para(
+        &src,
+        "math-rad",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "rad",
+                "degHide": true,
+                "e": [{ "type": "text", "text": "x" }]
+            }]
+        }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&rad, "page:1").unwrap());
+    let math = ink_box_in(&rgb, 794, 1123, 200, 110, 600, 400).expect("radical");
+    assert!(math.2 > 8 && math.3 > 8, "radical box={math:?}");
+
+    let nary = insert_math_on_first_para(
+        &src,
+        "math-nary",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "nary",
+                "chr": "∑",
+                "sub": [{ "type": "text", "text": "i=1" }],
+                "sup": [{ "type": "text", "text": "n" }],
+                "e": [{ "type": "text", "text": "i" }]
+            }]
+        }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&nary, "page:1").unwrap());
+    let math = ink_box_in(&rgb, 794, 1123, 200, 110, 650, 450).expect("nary");
+    assert!(math.2 > 12 && math.3 > 16, "sum box={math:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn math_matrix_is_not_implemented() {
+    let src = tmp("math-mat-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-mat",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "mat",
+                "rows": [
+                    { "cells": [[{ "type": "text", "text": "1" }]] },
+                    { "cells": [[{ "type": "text", "text": "2" }]] }
+                ]
+            }]
+        }),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}

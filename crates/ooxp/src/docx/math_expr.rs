@@ -175,6 +175,10 @@ pub fn expr_of_omath(om: &Element) -> Vec<Value> {
     nodes_to_json(&read_seq(om))
 }
 
+pub(crate) fn nodes_of_omath(om: &Element) -> Vec<MathNode> {
+    read_seq(om)
+}
+
 impl MathBody {
     pub fn to_omath(&self) -> Element {
         let mut om = match self {

@@ -1,0 +1,637 @@
+//! 把已解析的 OMML `MathNode` 排成可画的盒子。只覆盖稳定子集；其余报 NI。
+
+use crate::error::{Error, ErrorKind};
+use crate::render_dpi::RenderDpi;
+use crate::xlsx::Face;
+
+use super::math_expr::{FracType, MathNode};
+
+const LINE_NUM: u64 = 550_000;
+const LINE_DEN: u64 = 2048;
+const DEFAULT_SZ: u32 = 22;
+const BAR_THICK_TWIP: i64 = 15;
+const BAR_GAP_TWIP: i64 = 40;
+const BAR_PAD_TWIP: i64 = 60;
+const SCRIPT_GAP_TWIP: i64 = 20;
+const RAD_PAD_TWIP: i64 = 40;
+
+#[derive(Clone)]
+pub(crate) struct MathGlyph {
+    pub text: String,
+    pub sz: u32,
+    pub italic: bool,
+    pub font: String,
+    pub color: [u8; 3],
+    pub left_twip: i64,
+    pub top_twip: i64,
+}
+
+#[derive(Clone)]
+pub(crate) struct MathRule {
+    pub left_twip: i64,
+    pub top_twip: i64,
+    pub width_twip: i64,
+    pub thickness_twip: i64,
+    pub color: [u8; 3],
+}
+
+#[derive(Clone)]
+pub(crate) struct MathLayout {
+    pub width_twip: i64,
+    pub height_twip: i64,
+    pub ascent_twip: i64,
+    pub glyphs: Vec<MathGlyph>,
+    pub rules: Vec<MathRule>,
+}
+
+#[derive(Clone)]
+pub(crate) struct MathBlit {
+    pub left_twip: i64,
+    pub top_twip: i64,
+    pub layout: MathLayout,
+}
+
+fn unsupported() -> Error {
+    Error::with_path(ErrorKind::PageImageUnsupported, "id")
+}
+
+fn line_advance_twip(sz: u32) -> Result<i64, Error> {
+    let n = if sz == DEFAULT_SZ {
+        LINE_NUM / LINE_DEN
+    } else {
+        u64::from(sz).saturating_mul(25_000) / LINE_DEN
+    };
+    i64::try_from(n).map_err(|_| unsupported())
+}
+
+fn text_ascent(sz: u32) -> Result<i64, Error> {
+    let adv = line_advance_twip(sz)?;
+    Ok((adv * 4) / 5)
+}
+
+fn script_sz(sz: u32) -> u32 {
+    (sz * 2 / 3).max(8)
+}
+
+fn math_italic(ch: char) -> bool {
+    ch.is_ascii_alphabetic() || ('\u{0391}'..='\u{03C9}').contains(&ch)
+}
+
+fn font_name() -> &'static str {
+    "Cambria Math"
+}
+
+fn open_face(sz: u32, dpi: RenderDpi, italic: bool) -> Result<Face, Error> {
+    let pt = (sz as f32) / 2.0;
+    let px = dpi.pt_to_px_font(f64::from(pt)) as f32;
+    for name in ["Cambria Math", "Cambria", "Calibri"] {
+        if let Some(face) = Face::open_cell(px, false, italic, name) {
+            return Ok(face);
+        }
+        if let Some(face) = Face::open_named(px, false, name) {
+            return Ok(face);
+        }
+    }
+    Err(unsupported())
+}
+
+fn typo_width_twip(text: &str, sz: u32, dpi: RenderDpi, italic: bool) -> Result<i64, Error> {
+    if text.is_empty() {
+        return Ok(0);
+    }
+    let face = open_face(sz, dpi, italic)?;
+    let px = face.typo_width(text);
+    Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
+}
+
+fn empty_box() -> MathLayout {
+    MathLayout {
+        width_twip: 0,
+        height_twip: 0,
+        ascent_twip: 0,
+        glyphs: Vec::new(),
+        rules: Vec::new(),
+    }
+}
+
+fn shift(mut layout: MathLayout, dx: i64, dy: i64) -> MathLayout {
+    for g in &mut layout.glyphs {
+        g.left_twip = g.left_twip.saturating_add(dx);
+        g.top_twip = g.top_twip.saturating_add(dy);
+    }
+    for r in &mut layout.rules {
+        r.left_twip = r.left_twip.saturating_add(dx);
+        r.top_twip = r.top_twip.saturating_add(dy);
+    }
+    layout
+}
+
+fn hbox(parts: Vec<MathLayout>, gap: i64) -> Result<MathLayout, Error> {
+    if parts.is_empty() {
+        return Ok(empty_box());
+    }
+    let mut ascent = 0i64;
+    let mut descent = 0i64;
+    for p in &parts {
+        ascent = ascent.max(p.ascent_twip);
+        descent = descent.max(p.height_twip.saturating_sub(p.ascent_twip));
+    }
+    let mut width = 0i64;
+    let mut glyphs = Vec::new();
+    let mut rules = Vec::new();
+    for (i, p) in parts.into_iter().enumerate() {
+        if i > 0 {
+            width = width.saturating_add(gap);
+        }
+        let dy = ascent.saturating_sub(p.ascent_twip);
+        let shifted = shift(p, width, dy);
+        width = width.saturating_add(shifted.width_twip);
+        glyphs.extend(shifted.glyphs);
+        rules.extend(shifted.rules);
+    }
+    Ok(MathLayout {
+        width_twip: width.max(0),
+        height_twip: ascent.saturating_add(descent).max(1),
+        ascent_twip: ascent,
+        glyphs,
+        rules,
+    })
+}
+
+fn layout_text_run(text: &str, sz: u32, dpi: RenderDpi) -> Result<MathLayout, Error> {
+    if text.is_empty() {
+        return Ok(empty_box());
+    }
+    let adv = line_advance_twip(sz)?;
+    let ascent = text_ascent(sz)?;
+    let mut x = 0i64;
+    let mut glyphs = Vec::new();
+    let mut buf = String::new();
+    let mut italic = false;
+    let flush = |buf: &mut String,
+                 italic: bool,
+                 x: &mut i64,
+                 glyphs: &mut Vec<MathGlyph>,
+                 sz: u32,
+                 dpi: RenderDpi|
+     -> Result<(), Error> {
+        if buf.is_empty() {
+            return Ok(());
+        }
+        let w = typo_width_twip(buf, sz, dpi, italic)?;
+        glyphs.push(MathGlyph {
+            text: std::mem::take(buf),
+            sz,
+            italic,
+            font: font_name().into(),
+            color: [0, 0, 0],
+            left_twip: *x,
+            top_twip: 0,
+        });
+        *x = x.saturating_add(w);
+        Ok(())
+    };
+    for ch in text.chars() {
+        let it = math_italic(ch);
+        if !buf.is_empty() && it != italic {
+            flush(&mut buf, italic, &mut x, &mut glyphs, sz, dpi)?;
+        }
+        italic = it;
+        buf.push(ch);
+    }
+    flush(&mut buf, italic, &mut x, &mut glyphs, sz, dpi)?;
+    Ok(MathLayout {
+        width_twip: x.max(0),
+        height_twip: adv.max(1),
+        ascent_twip: ascent,
+        glyphs,
+        rules: Vec::new(),
+    })
+}
+
+pub(crate) fn layout_math(
+    nodes: &[MathNode],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    layout_seq(nodes, sz, display, dpi)
+}
+
+fn layout_seq(
+    nodes: &[MathNode],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    if nodes.is_empty() {
+        return Ok(empty_box());
+    }
+    let mut parts = Vec::with_capacity(nodes.len());
+    for n in nodes {
+        parts.push(layout_node(n, sz, display, dpi)?);
+    }
+    hbox(parts, 0)
+}
+
+fn layout_node(
+    node: &MathNode,
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    match node {
+        MathNode::Text { text, brk } => {
+            if *brk {
+                return Err(unsupported());
+            }
+            layout_text_run(text, sz, dpi)
+        }
+        MathNode::Frac {
+            frac_type,
+            num,
+            den,
+        } => {
+            if *frac_type != FracType::Bar {
+                return Err(unsupported());
+            }
+            layout_frac(num, den, sz, display, dpi)
+        }
+        MathNode::Rad { deg_hide, deg, e } => layout_rad(*deg_hide, deg, e, sz, display, dpi),
+        MathNode::SSub { e, sub } => layout_scripts(e, Some(sub), None, sz, display, dpi),
+        MathNode::SSup { e, sup } => layout_scripts(e, None, Some(sup), sz, display, dpi),
+        MathNode::SSubSup { e, sub, sup } => {
+            layout_scripts(e, Some(sub), Some(sup), sz, display, dpi)
+        }
+        MathNode::Nary { chr, sub, sup, e } => {
+            layout_nary(chr.as_deref(), sub, sup, e, sz, display, dpi)
+        }
+        MathNode::Delim { args } => layout_delim(args, sz, display, dpi),
+        MathNode::Func { f_name, e } => {
+            let name = layout_seq(f_name, sz, display, dpi)?;
+            let body = layout_seq(e, sz, display, dpi)?;
+            hbox(vec![name, body], SCRIPT_GAP_TWIP)
+        }
+        MathNode::SPre { .. }
+        | MathNode::Mat { .. }
+        | MathNode::Acc { .. }
+        | MathNode::Bar { .. }
+        | MathNode::LimLow { .. }
+        | MathNode::LimUpp { .. }
+        | MathNode::EqArr { .. }
+        | MathNode::Phant { .. }
+        | MathNode::BorderBox { .. }
+        | MathNode::Other { .. } => Err(unsupported()),
+    }
+}
+
+fn layout_frac(
+    num: &[MathNode],
+    den: &[MathNode],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let num = layout_seq(num, sz, display, dpi)?;
+    let den = layout_seq(den, sz, display, dpi)?;
+    let inner = num.width_twip.max(den.width_twip);
+    let bar_w = inner.saturating_add(BAR_PAD_TWIP.saturating_mul(2)).max(1);
+    let num_x = (bar_w.saturating_sub(num.width_twip) / 2).max(0);
+    let den_x = (bar_w.saturating_sub(den.width_twip) / 2).max(0);
+    let mut glyphs = Vec::new();
+    let mut rules = Vec::new();
+    let num_s = shift(num, num_x, 0);
+    let bar_y = num_s.height_twip.saturating_add(BAR_GAP_TWIP);
+    let den_y = bar_y
+        .saturating_add(BAR_THICK_TWIP)
+        .saturating_add(BAR_GAP_TWIP);
+    let den_s = shift(den, den_x, den_y);
+    glyphs.extend(num_s.glyphs);
+    rules.extend(num_s.rules);
+    rules.push(MathRule {
+        left_twip: 0,
+        top_twip: bar_y,
+        width_twip: bar_w,
+        thickness_twip: BAR_THICK_TWIP,
+        color: [0, 0, 0],
+    });
+    glyphs.extend(den_s.glyphs);
+    rules.extend(den_s.rules);
+    let height = den_y.saturating_add(den_s.height_twip).max(1);
+    // 基线略低于分数线，使行内公式的分数线靠近正文中轴。
+    let ascent = bar_y.saturating_add(BAR_THICK_TWIP / 2).saturating_add(40);
+    Ok(MathLayout {
+        width_twip: bar_w,
+        height_twip: height,
+        ascent_twip: ascent.min(height),
+        glyphs,
+        rules,
+    })
+}
+
+fn layout_rad(
+    deg_hide: bool,
+    deg: &[MathNode],
+    e: &[MathNode],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let body = layout_seq(e, sz, display, dpi)?;
+    let surd = layout_text_run("√", sz, dpi)?;
+    let surd_w = surd.width_twip;
+    let surd_h = surd.height_twip;
+    let bar_y = 0i64;
+    let body_x = surd_w;
+    // 根号字形顶与底包住主体；主体略右移，上头加横线。
+    let content_h = body.height_twip.saturating_add(BAR_GAP_TWIP);
+    let surd_dy = content_h.saturating_sub(surd_h).max(0);
+    let body_y = BAR_GAP_TWIP.saturating_add(BAR_THICK_TWIP);
+    let mut laid = shift(surd, 0, surd_dy);
+    let body_s = shift(body, body_x, body_y);
+    let bar_w = body_s.width_twip.saturating_add(RAD_PAD_TWIP).max(1);
+    laid.rules.push(MathRule {
+        left_twip: body_x,
+        top_twip: bar_y,
+        width_twip: bar_w,
+        thickness_twip: BAR_THICK_TWIP,
+        color: [0, 0, 0],
+    });
+    let width = body_x.saturating_add(bar_w);
+    let mut height = body_y
+        .saturating_add(body_s.height_twip)
+        .max(laid.height_twip.saturating_add(surd_dy));
+    let mut ascent = body_s
+        .ascent_twip
+        .saturating_add(body_y)
+        .max(laid.ascent_twip.saturating_add(surd_dy));
+    laid.glyphs.extend(body_s.glyphs);
+    laid.rules.extend(body_s.rules);
+    if !deg_hide && !deg.is_empty() {
+        let deg_box = layout_seq(deg, script_sz(sz), false, dpi)?;
+        let deg_x = 0i64;
+        let deg_y = 0i64;
+        // 次数靠左上，把盒子向右下撑开。
+        let shift_x = deg_box.width_twip.saturating_sub(surd_w / 3).max(0);
+        laid = shift(laid, shift_x, deg_box.height_twip / 3);
+        let deg_s = shift(deg_box, deg_x, deg_y);
+        let new_w = laid
+            .width_twip
+            .saturating_add(shift_x)
+            .max(deg_s.width_twip);
+        height = laid
+            .height_twip
+            .saturating_add(deg_s.height_twip / 3)
+            .max(deg_s.height_twip);
+        ascent = laid.ascent_twip.saturating_add(deg_s.height_twip / 3);
+        laid.glyphs.extend(deg_s.glyphs);
+        laid.rules.extend(deg_s.rules);
+        laid.width_twip = new_w;
+        laid.height_twip = height;
+        laid.ascent_twip = ascent.min(height);
+        return Ok(laid);
+    }
+    laid.width_twip = width;
+    laid.height_twip = height.max(1);
+    laid.ascent_twip = ascent.min(laid.height_twip);
+    Ok(laid)
+}
+
+fn layout_scripts(
+    base: &[MathNode],
+    sub: Option<&[MathNode]>,
+    sup: Option<&[MathNode]>,
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let base = layout_seq(base, sz, display, dpi)?;
+    let ss = script_sz(sz);
+    let sub = match sub {
+        Some(n) if !n.is_empty() => Some(layout_seq(n, ss, false, dpi)?),
+        _ => None,
+    };
+    let sup = match sup {
+        Some(n) if !n.is_empty() => Some(layout_seq(n, ss, false, dpi)?),
+        _ => None,
+    };
+    let script_w = sub
+        .as_ref()
+        .map(|b| b.width_twip)
+        .unwrap_or(0)
+        .max(sup.as_ref().map(|b| b.width_twip).unwrap_or(0));
+    let sup_shift = (base.ascent_twip * 2 / 5).max(line_advance_twip(ss)? / 3);
+    let sub_shift =
+        (base.height_twip.saturating_sub(base.ascent_twip) * 2 / 5).max(line_advance_twip(ss)? / 4);
+    let script_x = base.width_twip.saturating_add(SCRIPT_GAP_TWIP);
+    let mut ascent = base.ascent_twip;
+    let mut descent = base.height_twip.saturating_sub(base.ascent_twip);
+    if let Some(sup) = &sup {
+        ascent = ascent.max(sup.ascent_twip.saturating_add(sup_shift));
+    }
+    if let Some(sub) = &sub {
+        descent = descent.max(
+            sub.height_twip
+                .saturating_sub(sub.ascent_twip)
+                .saturating_add(sub_shift),
+        );
+    }
+    let height = ascent.saturating_add(descent).max(1);
+    let base_dy = ascent.saturating_sub(base.ascent_twip);
+    let mut out = shift(base, 0, base_dy);
+    if let Some(sup) = sup {
+        let top = ascent
+            .saturating_sub(sup.ascent_twip)
+            .saturating_sub(sup_shift);
+        let s = shift(sup, script_x, top.max(0));
+        out.glyphs.extend(s.glyphs);
+        out.rules.extend(s.rules);
+    }
+    if let Some(sub) = sub {
+        let top = ascent
+            .saturating_add(sub_shift)
+            .saturating_sub(sub.ascent_twip);
+        let s = shift(sub, script_x, top.max(0));
+        out.glyphs.extend(s.glyphs);
+        out.rules.extend(s.rules);
+    }
+    out.width_twip = script_x.saturating_add(script_w);
+    out.height_twip = height;
+    out.ascent_twip = ascent;
+    Ok(out)
+}
+
+fn layout_nary(
+    chr: Option<&str>,
+    sub: &[MathNode],
+    sup: &[MathNode],
+    e: &[MathNode],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let op_ch = chr.unwrap_or("∫");
+    let op_sz = if display { (sz * 3 / 2).max(sz) } else { sz };
+    if display {
+        return layout_nary_display(op_ch, op_sz, sub, sup, e, sz, dpi);
+    }
+    let cluster = layout_scripts(
+        &[MathNode::Text {
+            text: op_ch.to_string(),
+            brk: false,
+        }],
+        if sub.is_empty() { None } else { Some(sub) },
+        if sup.is_empty() { None } else { Some(sup) },
+        op_sz,
+        false,
+        dpi,
+    )?;
+    let body = layout_seq(e, sz, display, dpi)?;
+    hbox(vec![cluster, body], SCRIPT_GAP_TWIP)
+}
+
+fn layout_nary_display(
+    op_ch: &str,
+    op_sz: u32,
+    sub: &[MathNode],
+    sup: &[MathNode],
+    e: &[MathNode],
+    sz: u32,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let op = layout_text_run(op_ch, op_sz, dpi)?;
+    let ss = script_sz(sz);
+    let sub_box = if sub.is_empty() {
+        empty_box()
+    } else {
+        layout_seq(sub, ss, false, dpi)?
+    };
+    let sup_box = if sup.is_empty() {
+        empty_box()
+    } else {
+        layout_seq(sup, ss, false, dpi)?
+    };
+    let body = layout_seq(e, sz, true, dpi)?;
+    let col_w = op
+        .width_twip
+        .max(sub_box.width_twip)
+        .max(sup_box.width_twip);
+    let mut glyphs = Vec::new();
+    let mut rules = Vec::new();
+    let mut y = 0i64;
+    let sup_w = sup_box.width_twip;
+    let sup_h = sup_box.height_twip;
+    if sup_h > 0 {
+        let s = shift(sup_box, (col_w.saturating_sub(sup_w) / 2).max(0), y);
+        glyphs.extend(s.glyphs);
+        rules.extend(s.rules);
+        y = y.saturating_add(sup_h);
+    }
+    let op_w = op.width_twip;
+    let op_h = op.height_twip;
+    let op_asc = op.ascent_twip;
+    let op_s = shift(op, (col_w.saturating_sub(op_w) / 2).max(0), y);
+    let op_top = y;
+    glyphs.extend(op_s.glyphs);
+    rules.extend(op_s.rules);
+    y = y.saturating_add(op_h);
+    let sub_w = sub_box.width_twip;
+    let sub_h = sub_box.height_twip;
+    if sub_h > 0 {
+        let s = shift(sub_box, (col_w.saturating_sub(sub_w) / 2).max(0), y);
+        glyphs.extend(s.glyphs);
+        rules.extend(s.rules);
+        y = y.saturating_add(sub_h);
+    }
+    let col = MathLayout {
+        width_twip: col_w,
+        height_twip: y.max(1),
+        ascent_twip: op_top.saturating_add(op_asc),
+        glyphs,
+        rules,
+    };
+    hbox(vec![col, body], SCRIPT_GAP_TWIP.max(40))
+}
+
+fn layout_delim(
+    args: &[Vec<MathNode>],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let left = layout_text_run("(", sz, dpi)?;
+    let right = layout_text_run(")", sz, dpi)?;
+    let comma = layout_text_run(",", sz, dpi)?;
+    let mut parts = vec![left];
+    for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+            parts.push(comma.clone());
+        }
+        parts.push(layout_seq(arg, sz, display, dpi)?);
+    }
+    parts.push(right);
+    hbox(parts, 0)
+}
+
+fn twip_px(twip: i64, dpi: RenderDpi) -> Result<i32, Error> {
+    let v = dpi.twip_to_px_round(twip);
+    i32::try_from(v).map_err(|_| unsupported())
+}
+
+fn blend(rgb: &mut [u8], width: u32, height: u32, x: i32, y: i32, color: [u8; 3], cov: u8) {
+    if cov == 0 || x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+        return;
+    }
+    let i = (y as usize * width as usize + x as usize) * 3;
+    if cov == 255 {
+        rgb[i..i + 3].copy_from_slice(&color);
+        return;
+    }
+    let c = u16::from(cov);
+    let inv = 255 - c;
+    for (k, src) in color.into_iter().enumerate() {
+        let dst = u16::from(rgb[i + k]);
+        rgb[i + k] = ((u16::from(src) * c + 127) / 255 + (dst * inv + 127) / 255) as u8;
+    }
+}
+
+pub(crate) fn paint_math_blit(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    blit: &MathBlit,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let ox = blit.left_twip;
+    let oy = blit.top_twip;
+    for g in &blit.layout.glyphs {
+        if g.text.is_empty() {
+            continue;
+        }
+        let face = open_face(g.sz, dpi, g.italic)?;
+        let x = f64::from(twip_px(ox.saturating_add(g.left_twip), dpi)?);
+        let y = f64::from(twip_px(oy.saturating_add(g.top_twip), dpi)?);
+        face.draw(&g.text, x, y, g.color, |px, py, color, cov| {
+            blend(rgb, width, height, px, py, color, cov);
+        });
+    }
+    for r in &blit.layout.rules {
+        let x0 = twip_px(ox.saturating_add(r.left_twip), dpi)?;
+        let y0 = twip_px(oy.saturating_add(r.top_twip), dpi)?;
+        let rw = twip_px(r.width_twip, dpi)?.max(1);
+        let rh = twip_px(r.thickness_twip, dpi)?.max(1);
+        for y in y0..(y0 + rh) {
+            if y < 0 || y >= height as i32 {
+                continue;
+            }
+            for x in x0..(x0 + rw) {
+                if x < 0 || x >= width as i32 {
+                    continue;
+                }
+                let i = (y as usize * width as usize + x as usize) * 3;
+                rgb[i..i + 3].copy_from_slice(&r.color);
+            }
+        }
+    }
+    Ok(())
+}
