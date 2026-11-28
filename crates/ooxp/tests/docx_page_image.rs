@@ -2769,15 +2769,95 @@ fn table_cell_float_picture_is_not_implemented() {
 }
 
 #[cfg(windows)]
-#[test]
-fn table_nested_table_is_not_implemented() {
-    let src = create_empty_table("tbl-nested0", 2, 2);
-    let doc = rewrite_document_xml(&src, "nested", |xml| {
+fn inject_nested_table(src: &std::path::Path, tag: &str, inner_cell: &str, depth: u32) -> PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
         let needle = "</w:tc>";
         let pos = xml.find(needle).expect("first cell end");
-        let nested = "<w:tbl><w:tblPr></w:tblPr><w:tblGrid><w:gridCol w:w=\"720\"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>";
+        let pr = concat!(
+            "<w:tblPr><w:tblCellMar>",
+            r#"<w:top w:w="0" w:type="dxa"/>"#,
+            r#"<w:left w:w="0" w:type="dxa"/>"#,
+            r#"<w:bottom w:w="0" w:type="dxa"/>"#,
+            r#"<w:right w:w="0" w:type="dxa"/>"#,
+            "</w:tblCellMar></w:tblPr>",
+        );
+        let mut nested = format!(
+            "<w:tbl>{pr}<w:tblGrid><w:gridCol w:w=\"720\"/></w:tblGrid><w:tr><w:tc>{inner_cell}</w:tc></w:tr></w:tbl>"
+        );
+        for _ in 1..depth {
+            nested = format!(
+                "<w:tbl>{pr}<w:tblGrid><w:gridCol w:w=\"720\"/></w:tblGrid><w:tr><w:tc>{nested}<w:p/></w:tc></w:tr></w:tbl>"
+            );
+        }
         format!("{}{}{}", &xml[..pos], nested, &xml[pos..])
-    });
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn nested_table_in_cell_is_drawn_and_grows_the_row() {
+    let src = create_empty_table("tbl-nested0", 2, 2);
+    let empty = decode_png(&export(&src, "page:1").unwrap());
+    let empty_box = ink_box(&empty.2, 794, 1123);
+    assert_eq!(empty_box, (96, 114, 193, 38));
+    let doc = inject_nested_table(&src, "nested", "<w:p/>", 1);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, y), (96, 114), "box=({x},{y},{w},{h})");
+    assert!(
+        w >= 193 && h > 38,
+        "nested table should keep the outer grid and grow the row, got ({x},{y},{w},{h})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn nested_table_cell_text_is_drawn() {
+    let src = create_empty_table("tbl-nested-a0", 2, 2);
+    let doc = inject_nested_table(
+        &src,
+        "nested-a",
+        "<w:p><w:r><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/></w:rPr><w:t>A</w:t></w:r></w:p>",
+        1,
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, y), (96, 114), "box=({x},{y},{w},{h})");
+    assert!(h > 38, "nested text row should grow, got h={h}");
+    let mut marked = 0u32;
+    for yy in y.saturating_add(2)..y.saturating_add(h).saturating_sub(2) {
+        for xx in x.saturating_add(8)..x.saturating_add(60) {
+            let i = ((yy * 794 + xx) * 3) as usize;
+            if rgb[i..i + 3] != [255, 255, 255] && rgb[i..i + 3] != [0, 0, 0] {
+                marked += 1;
+            }
+            if rgb[i..i + 3] != [255, 255, 255] {
+                marked += 1;
+            }
+        }
+    }
+    assert!(
+        marked > 10,
+        "expected inner-cell ink (A or inner grid) in the first cell, marked={marked} box=({x},{y},{w},{h})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn nested_table_eight_levels_is_drawn() {
+    let src = create_empty_table("tbl-nest8-0", 2, 2);
+    let doc = inject_nested_table(&src, "nest8", "<w:p/>", 8);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, y), (96, 114), "box=({x},{y},{w},{h})");
+    assert!(h > 38, "eight nested tables should grow the row, got h={h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn nested_table_nine_levels_is_not_implemented() {
+    let src = create_empty_table("tbl-nest9-0", 2, 2);
+    let doc = inject_nested_table(&src, "nest9", "<w:p/>", 9);
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 }

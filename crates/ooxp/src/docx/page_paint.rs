@@ -4,7 +4,7 @@
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
 //! 单节拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
-//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；单元格内浮动图与嵌套表仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
+//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
 //! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框、表内文图混排仍不画。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
@@ -645,7 +645,7 @@ fn hf_story(
             }
             "tbl" => {
                 story.push(StoryItem {
-                    para: StoryPara::Table(parse_plain_table(pkg, part, child, dpi, defaults)?),
+                    para: StoryPara::Table(parse_plain_table(pkg, part, child, dpi, defaults, 0)?),
                     floats: Vec::new(),
                 });
             }
@@ -1050,16 +1050,16 @@ fn layout_story(
                     return Err(unsupported());
                 }
                 let page = pages.last_mut().ok_or_else(unsupported)?;
-                place_table_cells(table, left_twip, y, &row_heights, dpi, page)?;
                 page.tables.push(TableBlit {
                     left_twip,
                     top_twip: y,
                     col_widths: table.col_widths.clone(),
-                    row_heights,
+                    row_heights: row_heights.clone(),
                     fills: table.fills.clone(),
                     borders: table.borders,
                     merges: table.merges.clone(),
                 });
+                place_table_cells(table, left_twip, y, &row_heights, dpi, page)?;
                 y = y.saturating_add(table_h);
                 at_page_top = false;
             }
@@ -1937,6 +1937,7 @@ enum CellPara {
     Text(PendingText),
     Image(PendingImage),
     Mixed(PendingMixed),
+    Table(Box<PendingTable>),
 }
 
 #[derive(Clone)]
@@ -1976,7 +1977,9 @@ fn body_story<'a>(
                     return Err(unsupported());
                 }
                 story.push(StoryItem {
-                    para: StoryPara::Table(parse_plain_table(pkg, doc_part, child, dpi, defaults)?),
+                    para: StoryPara::Table(parse_plain_table(
+                        pkg, doc_part, child, dpi, defaults, 0,
+                    )?),
                     floats: Vec::new(),
                 });
             }
@@ -2148,6 +2151,11 @@ fn parts_have_fields(parts: &[InlinePart]) -> bool {
 fn cell_para_has_fields(para: &CellPara) -> bool {
     match para {
         CellPara::Mixed(mixed) => parts_have_fields(&mixed.parts),
+        CellPara::Table(table) => table.rows.iter().any(|row| {
+            row.cells
+                .iter()
+                .any(|cell| cell.paras.iter().any(cell_para_has_fields))
+        }),
         CellPara::Empty(_) | CellPara::Text(_) | CellPara::Image(_) => false,
     }
 }
@@ -2224,6 +2232,9 @@ fn resolve_cell_para(para: &CellPara, ctx: &FieldCtx) -> Result<CellPara, Error>
         CellPara::Mixed(mixed) if parts_have_fields(&mixed.parts) => Ok(CellPara::Mixed(
             clone_mixed_with_parts(mixed, resolve_parts(&mixed.parts, ctx)?),
         )),
+        CellPara::Table(table) if cell_para_has_fields(para) => {
+            Ok(CellPara::Table(Box::new(resolve_table(table, ctx)?)))
+        }
         other => Ok(other.clone()),
     }
 }
@@ -4292,6 +4303,9 @@ fn cell_paras_height(
             CellPara::Mixed(mixed) => {
                 height = height.saturating_add(cell_mixed_para_height(mixed, col_w, table, dpi)?);
             }
+            CellPara::Table(inner) => {
+                height = height.saturating_add(cell_nested_table_height(inner, col_w, table, dpi)?);
+            }
         }
     }
     Ok(height)
@@ -4399,6 +4413,25 @@ fn cell_mixed_para_height(
         h = h.saturating_add(mixed_line_cell_height(line, mixed.line)?);
     }
     Ok(h)
+}
+
+fn cell_nested_table_height(
+    inner: &PendingTable,
+    col_w: i64,
+    outer: &PendingTable,
+    dpi: RenderDpi,
+) -> Result<i64, Error> {
+    let content_w = inner_cell_width(col_w, outer, inner.indent_twip)?;
+    let inner_w: i64 = inner.col_widths.iter().copied().sum();
+    if inner_w <= 0 || inner_w > content_w {
+        return Err(unsupported());
+    }
+    let row_h = table_row_heights(inner, dpi)?;
+    let table_h: i64 = row_h.iter().copied().sum();
+    if table_h <= 0 {
+        return Err(unsupported());
+    }
+    Ok(table_h)
 }
 
 fn mixed_line_cell_height(line: &MixedLine, spacing: LineSpacing) -> Result<i64, Error> {
@@ -4543,6 +4576,34 @@ fn place_table_cells(
                         y = y.saturating_add(h);
                     }
                     y = y.saturating_add(mixed.after_twip.max(0));
+                }
+                CellPara::Table(inner) => {
+                    let content_w = inner_cell_width(col_w, table, inner.indent_twip)?;
+                    let inner_w: i64 = inner.col_widths.iter().copied().sum();
+                    if inner_w <= 0 || inner_w > content_w {
+                        return Err(unsupported());
+                    }
+                    let row_h = table_row_heights(inner, dpi)?;
+                    let table_h: i64 = row_h.iter().copied().sum();
+                    if table_h <= 0 {
+                        return Err(unsupported());
+                    }
+                    if y.saturating_add(table_h) <= cell_bottom && y >= 0 {
+                        let left_twip = cell_left
+                            .saturating_add(table.margin_left.max(0))
+                            .saturating_add(inner.indent_twip.max(0));
+                        page.tables.push(TableBlit {
+                            left_twip,
+                            top_twip: y,
+                            col_widths: inner.col_widths.clone(),
+                            row_heights: row_h.clone(),
+                            fills: inner.fills.clone(),
+                            borders: inner.borders,
+                            merges: inner.merges.clone(),
+                        });
+                        place_table_cells(inner, left_twip, y, &row_h, dpi, page)?;
+                    }
+                    y = y.saturating_add(table_h);
                 }
             }
         }
@@ -5154,7 +5215,7 @@ fn apply_style_to_cell(cell: &mut PendingCellBuild, bits: &CellStyleBits) {
                     }
                 }
             }
-            CellPara::Empty(_) | CellPara::Image(_) => {}
+            CellPara::Empty(_) | CellPara::Image(_) | CellPara::Table(_) => {}
         }
     }
 }
@@ -5275,7 +5336,7 @@ fn cell_has_visible_text(paras: &[CellPara]) -> bool {
     paras.iter().any(|p| match p {
         CellPara::Text(t) => !t.text.is_empty(),
         CellPara::Empty(_) => false,
-        CellPara::Image(_) | CellPara::Mixed(_) => true,
+        CellPara::Image(_) | CellPara::Mixed(_) | CellPara::Table(_) => true,
     })
 }
 
@@ -5311,13 +5372,19 @@ fn row_span_height(row_heights: &[i64], r0: usize, r1: usize) -> Result<i64, Err
         .fold(0i64, i64::saturating_add))
 }
 
+const MAX_TABLE_NEST: u32 = 8;
+
 fn parse_plain_table(
     pkg: &Package,
     doc_part: &str,
     tbl: &Element,
     dpi: RenderDpi,
     defaults: &RunFonts,
+    nest: u32,
 ) -> Result<PendingTable, Error> {
+    if nest > MAX_TABLE_NEST {
+        return Err(unsupported());
+    }
     let mut indent = 0i64;
     let mut margin_top = 0i64;
     let mut margin_left = 108i64;
@@ -5419,6 +5486,7 @@ fn parse_plain_table(
                 col_widths.len(),
                 dpi,
                 defaults,
+                nest,
             )?),
             "bookmarkStart" | "bookmarkEnd" => {}
             _ => return Err(unsupported()),
@@ -5527,6 +5595,7 @@ fn parse_plain_row(
     _expect_cols: usize,
     dpi: RenderDpi,
     defaults: &RunFonts,
+    nest: u32,
 ) -> Result<PendingRowBuild, Error> {
     let mut height = RowHeight::Auto;
     let mut cells: Vec<PendingCellBuild> = Vec::new();
@@ -5562,7 +5631,7 @@ fn parse_plain_row(
                     }
                 }
             }
-            "tc" => cells.push(parse_plain_cell(pkg, doc_part, child, dpi, defaults)?),
+            "tc" => cells.push(parse_plain_cell(pkg, doc_part, child, dpi, defaults, nest)?),
             "tblPrEx" => return Err(unsupported()),
             _ => return Err(unsupported()),
         }
@@ -5579,6 +5648,7 @@ fn parse_plain_cell(
     tc: &Element,
     dpi: RenderDpi,
     defaults: &RunFonts,
+    nest: u32,
 ) -> Result<PendingCellBuild, Error> {
     let mut fill = None;
     let mut tc_w = None;
@@ -5662,7 +5732,16 @@ fn parse_plain_cell(
                     StoryPara::Mixed(mixed) => paras.push(CellPara::Mixed(mixed)),
                 }
             }
-            "tbl" => return Err(unsupported()),
+            "tbl" => {
+                paras.push(CellPara::Table(Box::new(parse_plain_table(
+                    pkg,
+                    doc_part,
+                    child,
+                    dpi,
+                    defaults,
+                    nest.saturating_add(1),
+                )?)));
+            }
             _ => return Err(unsupported()),
         }
     }
