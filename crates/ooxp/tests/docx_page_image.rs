@@ -1870,3 +1870,245 @@ fn table_cell_cjk_wrap_grows_the_row() {
     assert_eq!(y, 114, "y={y}");
     assert!(h > 38, "w={w} h={h}");
 }
+
+fn rewrite_pkg_xml(
+    src: &std::path::Path,
+    tag: &str,
+    part: &str,
+    edit: impl FnOnce(&str) -> String,
+) -> PathBuf {
+    use std::io::{Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-{tag}.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut zout = ZipWriter::new(std::fs::File::create(&out).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut edit = Some(edit);
+    let mut found = false;
+    for i in 0..zin.len() {
+        let mut file = zin.by_index(i).unwrap();
+        let name = file.name().to_string();
+        let mut data = Vec::new();
+        file.read_to_end(&mut data).unwrap();
+        if name == part {
+            found = true;
+            let xml = edit.take().expect(part)(&String::from_utf8(data).unwrap());
+            zout.start_file(name, opts).unwrap();
+            zout.write_all(xml.as_bytes()).unwrap();
+        } else {
+            zout.start_file(name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+    }
+    assert!(found, "missing part {part}");
+    zout.finish().unwrap();
+    out
+}
+
+fn add_table_style(src: &std::path::Path, tag: &str, style_xml: &str) -> PathBuf {
+    rewrite_pkg_xml(src, tag, "word/styles.xml", |xml| {
+        assert!(xml.contains("</w:styles>"), "styles.xml");
+        xml.replacen("</w:styles>", &format!("{style_xml}</w:styles>"), 1)
+    })
+}
+
+fn table_line_ys(rgb: &[u8], page_w: u32, x: u32, y0: u32, y1: u32) -> Vec<u32> {
+    (y0..y1)
+        .filter(|&y| pixel(rgb, page_w, x, y) == [0, 0, 0])
+        .collect()
+}
+
+#[cfg(windows)]
+#[test]
+fn merge_horizontal_hides_the_mid_v_in_that_row() {
+    let src = create_empty_table("merge-h", 2, 2);
+    let doc = apply_ops(
+        &src,
+        json!([{
+            "op": "mergeCells",
+            "id": "table:1",
+            "startRow": 1,
+            "startCol": 1,
+            "endRow": 1,
+            "endCol": 2
+        }]),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let (x, y, bw, bh) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, y, bw), (96, 114, 193), "box=({x},{y},{bw},{bh})");
+    // 合并可能保留被并格的空段，第一行会变高；用网格横线定位中缝。
+    let ys = table_line_ys(&rgb, 794, 144, 100, 220);
+    assert!(ys.len() >= 3, "grid ys={ys:?} h={bh}");
+    let mid0 = (ys[0] + ys[1]) / 2;
+    let mid1 = (ys[1] + ys[2]) / 2;
+    assert_eq!(
+        pixel(&rgb, 794, 192, mid0),
+        [255, 255, 255],
+        "row0 mid v y={mid0} ys={ys:?}"
+    );
+    assert_eq!(
+        pixel(&rgb, 794, 192, mid1),
+        [0, 0, 0],
+        "row1 mid v y={mid1} ys={ys:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn merge_vertical_hides_the_mid_h_in_that_col() {
+    let src = create_table("merge-v", vec![vec!["A", ""], vec!["", ""]]);
+    let doc = apply_ops(
+        &src,
+        json!([{
+            "op": "mergeCells",
+            "id": "table:1",
+            "startRow": 1,
+            "startCol": 1,
+            "endRow": 2,
+            "endCol": 1
+        }]),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let (x, y, bw, bh) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, y), (96, 114), "origin x={x} y={y}");
+    assert_eq!(bw, 193, "w={bw}");
+    // 左列中缝横线应消失，右列中缝仍在；字母 A 仍落在表内。
+    assert_eq!(pixel(&rgb, 794, 144, 132), [255, 255, 255], "col0 mid h");
+    assert_eq!(pixel(&rgb, 794, 240, 132), [0, 0, 0], "col1 mid h");
+    assert!(
+        (96..192).any(|px| (114..151).any(
+            |py| pixel(&rgb, 794, px, py) == [0, 0, 0] && !(px == 96 || py == 114 || py == 151)
+        )),
+        "expected letter ink inside the merged left cell, box=({x},{y},{bw},{bh})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn table_style_first_row_fill_is_applied() {
+    let src = create_empty_table("style-first", 2, 2);
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="FillFirst">"#,
+            r#"<w:name w:val="FillFirst"/>"#,
+            r#"<w:tblStylePr w:type="firstRow">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="00AA66"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:FillFirst",
+            "look": {
+                "firstRow": true,
+                "lastRow": false,
+                "firstColumn": false,
+                "lastColumn": false,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let fill = [0u8, 170, 102];
+    assert_eq!(pixel(&rgb, 794, 144, 123), fill, "first row fill");
+    assert_eq!(pixel(&rgb, 794, 240, 123), fill, "first row second cell");
+    assert_eq!(pixel(&rgb, 794, 144, 141), [255, 255, 255], "second row");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_style_band1_horz_fill_is_applied() {
+    let src = create_empty_table("style-band", 3, 2);
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="BandH">"#,
+            r#"<w:name w:val="BandH"/>"#,
+            r#"<w:tblStylePr w:type="band1Horz">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="00AAFF"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:BandH",
+            "look": {
+                "firstRow": false,
+                "lastRow": false,
+                "firstColumn": false,
+                "lastColumn": false,
+                "bandedRows": true,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let ys = table_line_ys(&rgb, 794, 144, 100, 220);
+    assert!(ys.len() >= 4, "expected 4 grid lines, got {ys:?}");
+    let mid = |i: usize| (ys[i] + ys[i + 1]) / 2;
+    let fill = [0u8, 170, 255];
+    assert_eq!(
+        pixel(&rgb, 794, 144, mid(0)),
+        fill,
+        "row0 band1 y={}",
+        mid(0)
+    );
+    assert_eq!(
+        pixel(&rgb, 794, 144, mid(1)),
+        [255, 255, 255],
+        "row1 band2 y={}",
+        mid(1)
+    );
+    assert_eq!(
+        pixel(&rgb, 794, 144, mid(2)),
+        fill,
+        "row2 band1 y={}",
+        mid(2)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn table_style_theme_color_is_not_implemented() {
+    let src = create_empty_table("style-theme", 2, 2);
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="ThemeFill">"#,
+            r#"<w:name w:val="ThemeFill"/>"#,
+            r#"<w:tblStylePr w:type="wholeTable">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent1"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:ThemeFill"
+        }]),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}

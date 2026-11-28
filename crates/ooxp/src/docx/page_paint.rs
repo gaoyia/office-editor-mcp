@@ -5,7 +5,7 @@
 //! 单节拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
 //! default 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移）已画；奇偶/首页/页眉页脚内图/表/域仍 NI。
-//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐、合并/表样式仍不画。
+//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框、表内文图混排仍不画。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
 use std::io::Cursor;
@@ -109,20 +109,82 @@ struct Page {
     tables: Vec<TableBlit>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VMerge {
+    Restart,
+    Continue,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VAlign {
+    Top,
+    Center,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AlignPara {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BorderEdge {
+    on: bool,
+    color: [u8; 3],
+}
+
+impl BorderEdge {
+    fn off() -> Self {
+        Self {
+            on: false,
+            color: [0, 0, 0],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BorderSet {
+    top: BorderEdge,
+    left: BorderEdge,
+    bottom: BorderEdge,
+    right: BorderEdge,
+    inside_h: BorderEdge,
+    inside_v: BorderEdge,
+}
+
+impl BorderSet {
+    fn all_off() -> Self {
+        Self {
+            top: BorderEdge::off(),
+            left: BorderEdge::off(),
+            bottom: BorderEdge::off(),
+            right: BorderEdge::off(),
+            inside_h: BorderEdge::off(),
+            inside_v: BorderEdge::off(),
+        }
+    }
+}
+
+/// 合并区 [r0, r1) × [c0, c1)，origin 为左上 restart / 未合并格。
+#[derive(Clone, Copy, Debug)]
+struct MergeRect {
+    r0: usize,
+    c0: usize,
+    r1: usize,
+    c1: usize,
+}
+
 struct TableBlit {
     left_twip: i64,
     top_twip: i64,
     col_widths: Vec<i64>,
     row_heights: Vec<i64>,
-    /// (row, col, rgb)
-    fills: Vec<(usize, usize, [u8; 3])>,
-    /// 四边+内外：true=画 1px 黑单线（本切片只认 single）。
-    border_top: bool,
-    border_left: bool,
-    border_bottom: bool,
-    border_right: bool,
-    border_inside_h: bool,
-    border_inside_v: bool,
+    /// (r0, c0, r1, c1, rgb)，右开区间。
+    fills: Vec<(usize, usize, usize, usize, [u8; 3])>,
+    borders: BorderSet,
+    merges: Vec<MergeRect>,
 }
 
 struct ImageBlit {
@@ -144,6 +206,8 @@ struct TextLine {
     top_twip: i64,
     body_w_twip: i64,
     fonts: RunFonts,
+    color: [u8; 3],
+    bold: bool,
 }
 
 fn layout_of(
@@ -529,7 +593,8 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
             if content_w <= 0 {
                 return Err(unsupported());
             }
-            let rows = wrap_text_lines(&line.text, line.sz, content_w, dpi, &line.fonts)?;
+            let rows =
+                wrap_text_lines(&line.text, line.sz, content_w, dpi, &line.fonts, line.bold)?;
             let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
             if n <= 0 {
                 return Err(unsupported());
@@ -745,12 +810,8 @@ fn layout_story(
                     col_widths: table.col_widths.clone(),
                     row_heights,
                     fills: table.fills.clone(),
-                    border_top: table.border_top,
-                    border_left: table.border_left,
-                    border_bottom: table.border_bottom,
-                    border_right: table.border_right,
-                    border_inside_h: table.border_inside_h,
-                    border_inside_v: table.border_inside_v,
+                    borders: table.borders,
+                    merges: table.merges.clone(),
                 });
                 y = y.saturating_add(table_h);
                 at_page_top = false;
@@ -871,7 +932,8 @@ fn layout_story(
                 if left_twip < 0 {
                     return Err(unsupported());
                 }
-                let rows = wrap_text_lines(&line.text, line.sz, content_w, dpi, &line.fonts)?;
+                let rows =
+                    wrap_text_lines(&line.text, line.sz, content_w, dpi, &line.fonts, line.bold)?;
                 let n = rows.len();
                 if n == 0 {
                     return Err(unsupported());
@@ -918,6 +980,8 @@ fn layout_story(
                                     top_twip: y,
                                     body_w_twip: content_w,
                                     fonts: line.fonts.clone(),
+                                    color: line.color,
+                                    bold: line.bold,
                                 });
                             y = y.saturating_add(adv);
                             at_page_top = false;
@@ -948,6 +1012,8 @@ fn layout_story(
                             top_twip: y,
                             body_w_twip: content_w,
                             fonts: line.fonts.clone(),
+                            color: line.color,
+                            bold: line.bold,
                         });
                     y = y.saturating_add(adv);
                     at_page_top = false;
@@ -1037,6 +1103,8 @@ enum MixedSeg {
         fonts: RunFonts,
         left_twip: i64,
         body_w_twip: i64,
+        color: [u8; 3],
+        bold: bool,
     },
     Image {
         left_twip: i64,
@@ -1047,12 +1115,18 @@ enum MixedSeg {
     },
 }
 
-fn typo_width_twip(text: &str, sz: u32, fonts: &RunFonts, dpi: RenderDpi) -> Result<i64, Error> {
-    let ascii = open_run_face(sz, dpi, &fonts.ascii)?;
+fn typo_width_twip(
+    text: &str,
+    sz: u32,
+    fonts: &RunFonts,
+    dpi: RenderDpi,
+    bold: bool,
+) -> Result<i64, Error> {
+    let ascii = open_run_face(sz, dpi, &fonts.ascii, bold)?;
     let east = if fonts.east_asia == fonts.ascii {
         None
     } else {
-        Some(open_run_face(sz, dpi, &fonts.east_asia)?)
+        Some(open_run_face(sz, dpi, &fonts.east_asia, bold)?)
     };
     let px = typo_width_mixed(text, &ascii, east.as_ref());
     Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
@@ -1064,6 +1138,7 @@ fn fit_text_chunk(
     fonts: &RunFonts,
     avail_twip: i64,
     dpi: RenderDpi,
+    bold: bool,
 ) -> Result<Option<(String, String)>, Error> {
     if text.is_empty() {
         return Ok(Some((String::new(), String::new())));
@@ -1071,7 +1146,7 @@ fn fit_text_chunk(
     if avail_twip <= 0 {
         return Ok(None);
     }
-    let rows = match wrap_text_lines(text, sz, avail_twip, dpi, fonts) {
+    let rows = match wrap_text_lines(text, sz, avail_twip, dpi, fonts, bold) {
         Err(_) => return Ok(None),
         Ok(rows) => rows,
     };
@@ -1136,12 +1211,19 @@ fn wrap_mixed_lines(
                 x = x.saturating_add(w);
                 height = height.max(h);
             }
-            InlinePart::Text { text, sz, fonts } => {
+            InlinePart::Text {
+                text,
+                sz,
+                fonts,
+                color,
+                bold,
+                ..
+            } => {
                 let adv = line_advance_spaced(*sz, mixed.line)?;
                 let mut rest = text.clone();
                 while !rest.is_empty() {
                     let avail = content_w.saturating_sub(x);
-                    match fit_text_chunk(&rest, *sz, fonts, avail, dpi)? {
+                    match fit_text_chunk(&rest, *sz, fonts, avail, dpi, *bold)? {
                         None if x > 0 => {
                             flush(&mut lines, &mut segs, &mut x, &mut height);
                         }
@@ -1154,13 +1236,15 @@ fn wrap_mixed_lines(
                                 }
                                 return Err(unsupported());
                             }
-                            let tw = typo_width_twip(&chunk, *sz, fonts, dpi)?;
+                            let tw = typo_width_twip(&chunk, *sz, fonts, dpi, *bold)?;
                             segs.push(MixedSeg::Text {
                                 text: chunk,
                                 sz: *sz,
                                 fonts: fonts.clone(),
                                 left_twip: left_base.saturating_add(x),
                                 body_w_twip: avail.max(0),
+                                color: *color,
+                                bold: *bold,
                             });
                             x = x.saturating_add(tw.max(0));
                             height = height.max(adv);
@@ -1190,6 +1274,8 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                 fonts,
                 left_twip,
                 body_w_twip,
+                color,
+                bold,
             } => {
                 let adv = line_advance_twip(*sz)?;
                 // 与行盒底对齐，使文字靠近同行图的底（接近 Word 基线对齐）。
@@ -1201,6 +1287,8 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                     top_twip: top,
                     body_w_twip: *body_w_twip,
                     fonts: fonts.clone(),
+                    color: *color,
+                    bold: *bold,
                 });
             }
             MixedSeg::Image {
@@ -1235,12 +1323,13 @@ fn wrap_text_lines(
     body_w_twip: i64,
     dpi: RenderDpi,
     fonts: &RunFonts,
+    bold: bool,
 ) -> Result<Vec<String>, Error> {
-    let ascii = open_run_face(sz, dpi, &fonts.ascii)?;
+    let ascii = open_run_face(sz, dpi, &fonts.ascii, bold)?;
     let east = if fonts.east_asia == fonts.ascii {
         None
     } else {
-        Some(open_run_face(sz, dpi, &fonts.east_asia)?)
+        Some(open_run_face(sz, dpi, &fonts.east_asia, bold)?)
     };
     let max_w = f64::from(twip_px_unclamped(body_w_twip, dpi)?);
     if typo_width_mixed(text, &ascii, east.as_ref()) <= max_w {
@@ -1322,11 +1411,11 @@ fn face_for_char<'a>(ch: char, ascii: &'a Face, east: Option<&'a Face>) -> &'a F
     }
 }
 
-fn open_run_face(sz: u32, dpi: RenderDpi, name: &str) -> Result<Face, Error> {
+fn open_run_face(sz: u32, dpi: RenderDpi, name: &str, bold: bool) -> Result<Face, Error> {
     reject_theme_font(name)?;
     let pt = (sz as f32) / 2.0;
     let px = dpi.pt_to_px_font(f64::from(pt)) as f32;
-    Face::open_named(px, false, name).ok_or_else(unsupported)
+    Face::open_named(px, bold, name).ok_or_else(unsupported)
 }
 
 struct PendingText {
@@ -1341,6 +1430,13 @@ struct PendingText {
     keep_next: bool,
     keep_lines: bool,
     widow_control: bool,
+    color: [u8; 3],
+    color_set: bool,
+    bold: bool,
+    bold_set: bool,
+    sz_set: bool,
+    fonts_set: bool,
+    jc: Option<AlignPara>,
 }
 
 /// OOXML `w:spacing/@w:line` + `@w:lineRule`。缺省 `auto/240` 与历史单倍行距相同。
@@ -1368,6 +1464,7 @@ struct ParaFlow {
     keep_next: bool,
     keep_lines: bool,
     widow_control: bool,
+    jc: Option<AlignPara>,
 }
 
 impl Default for ParaFlow {
@@ -1380,6 +1477,7 @@ impl Default for ParaFlow {
             keep_next: false,
             keep_lines: false,
             widow_control: true,
+            jc: None,
         }
     }
 }
@@ -1494,6 +1592,12 @@ enum InlinePart {
         text: String,
         sz: u32,
         fonts: RunFonts,
+        color: [u8; 3],
+        color_set: bool,
+        bold: bool,
+        bold_set: bool,
+        sz_set: bool,
+        fonts_set: bool,
     },
     Image {
         cx_emu: i64,
@@ -1524,13 +1628,9 @@ struct PendingTable {
     margin_bottom: i64,
     margin_right: i64,
     rows: Vec<PendingRowBuild>,
-    fills: Vec<(usize, usize, [u8; 3])>,
-    border_top: bool,
-    border_left: bool,
-    border_bottom: bool,
-    border_right: bool,
-    border_inside_h: bool,
-    border_inside_v: bool,
+    fills: Vec<(usize, usize, usize, usize, [u8; 3])>,
+    borders: BorderSet,
+    merges: Vec<MergeRect>,
 }
 
 enum RowHeight {
@@ -1651,7 +1751,17 @@ fn paragraph_kind(
     }
     if parts.len() == 1 {
         let para = match parts.pop().ok_or_else(unsupported)? {
-            InlinePart::Text { text, sz, fonts } => StoryPara::Text(PendingText {
+            InlinePart::Text {
+                text,
+                sz,
+                fonts,
+                color,
+                color_set,
+                bold,
+                bold_set,
+                sz_set,
+                fonts_set,
+            } => StoryPara::Text(PendingText {
                 text,
                 sz,
                 indent_twip: indent,
@@ -1663,6 +1773,13 @@ fn paragraph_kind(
                 keep_next: flow.keep_next,
                 keep_lines: flow.keep_lines,
                 widow_control: flow.widow_control,
+                color,
+                color_set,
+                bold,
+                bold_set,
+                sz_set,
+                fonts_set,
+                jc: flow.jc,
             }),
             InlinePart::Image {
                 cx_emu,
@@ -1712,11 +1829,27 @@ fn push_run_parts(
 ) -> Result<(), Error> {
     let mut sz = DEFAULT_SZ;
     let mut fonts = defaults.clone();
+    let mut color = [0u8, 0, 0];
+    let mut color_set = false;
+    let mut bold = false;
+    let mut bold_set = false;
+    let mut sz_set = false;
+    let mut fonts_set = false;
     let mut pending_text = String::new();
     let mut saw_text = false;
     for child in run.element_children() {
         match child.local_name() {
-            "rPr" => parse_plain_rpr(child, &mut sz, &mut fonts)?,
+            "rPr" => parse_plain_rpr(
+                child,
+                &mut sz,
+                &mut fonts,
+                &mut color,
+                &mut color_set,
+                &mut bold,
+                &mut bold_set,
+                &mut sz_set,
+                &mut fonts_set,
+            )?,
             "t" => {
                 saw_text = true;
                 pending_text.push_str(&element_text(child));
@@ -1731,6 +1864,12 @@ fn push_run_parts(
                             text: std::mem::take(&mut pending_text),
                             sz,
                             fonts: fonts.clone(),
+                            color,
+                            color_set,
+                            bold,
+                            bold_set,
+                            sz_set,
+                            fonts_set,
                         });
                     }
                     saw_text = false;
@@ -1766,6 +1905,12 @@ fn push_run_parts(
                 text: pending_text,
                 sz,
                 fonts,
+                color,
+                color_set,
+                bold,
+                bold_set,
+                sz_set,
+                fonts_set,
             });
         }
     }
@@ -1866,10 +2011,7 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                 };
             }
             "jc" => {
-                let val = child.attr_local("val").unwrap_or("left");
-                if val != "left" && val != "start" {
-                    return Err(unsupported());
-                }
+                flow.jc = Some(parse_jc_val(child.attr_local("val").unwrap_or("left"))?);
             }
             "pageBreakBefore" => {
                 flow.page_break_before = parse_on_off(child, true)?;
@@ -1889,29 +2031,68 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
     }
     Ok(())
 }
-fn parse_plain_rpr(rpr: &Element, sz: &mut u32, fonts: &mut RunFonts) -> Result<(), Error> {
+fn parse_plain_rpr(
+    rpr: &Element,
+    sz: &mut u32,
+    fonts: &mut RunFonts,
+    color: &mut [u8; 3],
+    color_set: &mut bool,
+    bold: &mut bool,
+    bold_set: &mut bool,
+    sz_set: &mut bool,
+    fonts_set: &mut bool,
+) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
+    let mut bold_cs: Option<bool> = None;
     for child in rpr.element_children() {
         match child.local_name() {
-            "sz" => *sz = parse_sz(child)?,
+            "sz" => {
+                *sz = parse_sz(child)?;
+                *sz_set = true;
+            }
             "szCs" => sz_cs = Some(parse_sz(child)?),
             "rFonts" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
                 apply_rfonts_attrs(child, fonts)?;
+                *fonts_set = true;
             }
             "color" => {
+                if attr_has_theme(child) {
+                    return Err(unsupported());
+                }
+                if child.attrs.iter().any(|(name, _)| {
+                    let local = local_of(name);
+                    local != "val" && local != "color"
+                }) {
+                    return Err(unsupported());
+                }
                 let val = child.attr_local("val").unwrap_or("auto");
-                if val != "auto" && !val.eq_ignore_ascii_case("000000") {
-                    return Err(unsupported());
+                if val.eq_ignore_ascii_case("auto") {
+                    *color = [0, 0, 0];
+                } else {
+                    *color = parse_rgb_hex(val)?;
                 }
-                if child.attrs.iter().any(|(name, _)| local_of(name) != "val") {
-                    return Err(unsupported());
-                }
+                *color_set = true;
             }
+            "b" => {
+                *bold = parse_on_off(child, true)?;
+                *bold_set = true;
+            }
+            "bCs" => bold_cs = Some(parse_on_off(child, true)?),
             "lang" => {}
             _ => return Err(unsupported()),
+        }
+    }
+    if let Some(other) = bold_cs {
+        if *bold_set {
+            if other != *bold {
+                return Err(unsupported());
+            }
+        } else {
+            *bold = other;
+            *bold_set = true;
         }
     }
     if let Some(other) = sz_cs {
@@ -2186,11 +2367,16 @@ fn paint_text(
     line: &TextLine,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    let ascii = open_run_face(line.sz, dpi, &line.fonts.ascii)?;
+    let ascii = open_run_face(line.sz, dpi, &line.fonts.ascii, line.bold)?;
     let east = if line.fonts.east_asia == line.fonts.ascii {
         None
     } else {
-        Some(open_run_face(line.sz, dpi, &line.fonts.east_asia)?)
+        Some(open_run_face(
+            line.sz,
+            dpi,
+            &line.fonts.east_asia,
+            line.bold,
+        )?)
     };
     let body_w = f64::from(twip_px_unclamped(line.body_w_twip, dpi)?);
     if typo_width_mixed(&line.text, &ascii, east.as_ref()) > body_w {
@@ -2209,7 +2395,7 @@ fn paint_text(
                 &ascii
             };
             let adv = face.typo_width(&buf);
-            face.draw(&buf, x, y, [0, 0, 0], |px, py, color, cov| {
+            face.draw(&buf, x, y, line.color, |px, py, color, cov| {
                 blend(rgb, width, height, px, py, color, cov);
             });
             x += adv;
@@ -2224,7 +2410,7 @@ fn paint_text(
         } else {
             &ascii
         };
-        face.draw(&buf, x, y, [0, 0, 0], |px, py, color, cov| {
+        face.draw(&buf, x, y, line.color, |px, py, color, cov| {
             blend(rgb, width, height, px, py, color, cov);
         });
     }
@@ -2912,7 +3098,7 @@ fn layout_text_with_floats(
             if rest.is_empty() {
                 break;
             }
-            match fit_text_chunk(&rest, line.sz, &line.fonts, gw, dpi)? {
+            match fit_text_chunk(&rest, line.sz, &line.fonts, gw, dpi, line.bold)? {
                 Some((prefix, tail)) if !prefix.is_empty() => {
                     pages
                         .last_mut()
@@ -2925,6 +3111,8 @@ fn layout_text_with_floats(
                             top_twip: *y,
                             body_w_twip: gw,
                             fonts: line.fonts.clone(),
+                            color: line.color,
+                            bold: line.bold,
                         });
                     rest = tail.trim_start().to_string();
                     consumed = true;
@@ -3274,7 +3462,8 @@ fn cell_paras_height(
             }
             CellPara::Text(line) => {
                 let content_w = inner_cell_width(col_w, table, line.indent_twip)?;
-                let rows = wrap_text_lines(&line.text, line.sz, content_w, dpi, &line.fonts)?;
+                let rows =
+                    wrap_text_lines(&line.text, line.sz, content_w, dpi, &line.fonts, line.bold)?;
                 let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
                 if n <= 0 {
                     return Err(unsupported());
@@ -3293,15 +3482,33 @@ fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<Vec<i64>, E
     if table.rows.is_empty() || table.col_widths.is_empty() {
         return Err(unsupported());
     }
-    let mut heights = Vec::with_capacity(table.rows.len());
-    for row in &table.rows {
-        if row.cells.len() != table.col_widths.len() {
+    let n_cols = table.col_widths.len();
+    let n_rows = table.rows.len();
+    let merges = &table.merges;
+    let mut heights = Vec::with_capacity(n_rows);
+    for (ri, row) in table.rows.iter().enumerate() {
+        let mut content = 0i64;
+        let mut saw_unmerged = false;
+        let mut ci = 0usize;
+        for cell in &row.cells {
+            let c0 = ci;
+            let c1 = ci + cell.grid_span as usize;
+            if c1 > n_cols {
+                return Err(unsupported());
+            }
+            if cell.v_merge.is_none() {
+                saw_unmerged = true;
+                let w = col_span_width(&table.col_widths, c0, c1)?;
+                let h = cell_paras_height(&cell.paras, w, table, dpi)?;
+                content = content.max(h);
+            }
+            ci = c1;
+        }
+        if ci != n_cols {
             return Err(unsupported());
         }
-        let mut content = 0i64;
-        for (ci, cell) in row.cells.iter().enumerate() {
-            let h = cell_paras_height(&cell.paras, table.col_widths[ci], table, dpi)?;
-            content = content.max(h);
+        if !saw_unmerged {
+            content = cell_line_box_spaced(DEFAULT_SZ, LineSpacing::default())?;
         }
         let with_mar = content
             .saturating_add(table.margin_top.max(0))
@@ -3315,6 +3522,26 @@ fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<Vec<i64>, E
             return Err(unsupported());
         }
         heights.push(height);
+        let _ = ri;
+    }
+    for m in merges {
+        if m.r1 <= m.r0 + 1 {
+            continue;
+        }
+        let origin = origin_cell_at(&table.rows, m.r0, m.c0)?;
+        let w = col_span_width(&table.col_widths, m.c0, m.c1)?;
+        let need = cell_paras_height(&origin.paras, w, table, dpi)?
+            .saturating_add(table.margin_top.max(0))
+            .saturating_add(table.margin_bottom.max(0));
+        let sum_h = row_span_height(&heights, m.r0, m.r1)?;
+        if need > sum_h {
+            if let Some(idx) = (m.r0..m.r1)
+                .rev()
+                .find(|&i| !matches!(table.rows[i].height, RowHeight::Exact(_)))
+            {
+                heights[idx] = heights[idx].saturating_add(need - sum_h);
+            }
+        }
     }
     Ok(heights)
 }
@@ -3327,55 +3554,804 @@ fn table_text_lines(
     dpi: RenderDpi,
 ) -> Result<Vec<TextLine>, Error> {
     let mut texts = Vec::new();
-    let mut row_top = table_top;
-    for (ri, row) in table.rows.iter().enumerate() {
-        let row_h = *row_heights.get(ri).ok_or_else(unsupported)?;
-        let row_bottom = row_top.saturating_add(row_h);
-        let mut cell_left = table_left;
-        for (ci, cell) in row.cells.iter().enumerate() {
-            let col_w = *table.col_widths.get(ci).ok_or_else(unsupported)?;
-            let mut y = row_top.saturating_add(table.margin_top.max(0));
-            for para in &cell.paras {
-                match para {
-                    CellPara::Empty(flow) => {
-                        y = y
-                            .saturating_add(flow.before.max(0))
-                            .saturating_add(cell_line_box_spaced(DEFAULT_SZ, flow.line)?)
-                            .saturating_add(flow.after.max(0));
-                    }
-                    CellPara::Text(line) => {
-                        let content_w = inner_cell_width(col_w, table, line.indent_twip)?;
-                        let left_twip = cell_left
-                            .saturating_add(table.margin_left.max(0))
-                            .saturating_add(line.indent_twip.max(0));
-                        let rows =
-                            wrap_text_lines(&line.text, line.sz, content_w, dpi, &line.fonts)?;
-                        let adv = cell_line_box_spaced(line.sz, line.line)?;
-                        y = y.saturating_add(line.before_twip.max(0));
-                        for row_text in rows {
-                            // exact 行高时裁掉超出行底的行，避免盖住下一行。
-                            if y.saturating_add(adv) > row_bottom {
-                                break;
-                            }
-                            texts.push(TextLine {
-                                text: row_text,
-                                sz: line.sz,
-                                left_twip,
-                                top_twip: y,
-                                body_w_twip: content_w,
-                                fonts: line.fonts.clone(),
-                            });
-                            y = y.saturating_add(adv);
+    let n_cols = table.col_widths.len();
+    for m in &table.merges {
+        let origin = origin_cell_at(&table.rows, m.r0, m.c0)?;
+        if matches!(origin.v_merge, Some(VMerge::Continue)) {
+            continue;
+        }
+        let col_w = col_span_width(&table.col_widths, m.c0, m.c1)?;
+        let span_h = row_span_height(row_heights, m.r0, m.r1)?;
+        let cell_left = table_left.saturating_add(
+            table.col_widths[..m.c0]
+                .iter()
+                .copied()
+                .fold(0i64, i64::saturating_add),
+        );
+        let cell_top = table_top.saturating_add(
+            row_heights[..m.r0]
+                .iter()
+                .copied()
+                .fold(0i64, i64::saturating_add),
+        );
+        let cell_bottom = cell_top.saturating_add(span_h);
+        let content_h = cell_paras_height(&origin.paras, col_w, table, dpi)?;
+        let inner_h = span_h
+            .saturating_sub(table.margin_top.max(0))
+            .saturating_sub(table.margin_bottom.max(0));
+        let extra = (inner_h.saturating_sub(content_h)).max(0);
+        let shift = match origin.v_align {
+            VAlign::Top => 0,
+            VAlign::Center => extra / 2,
+            VAlign::Bottom => extra,
+        };
+        let mut y = cell_top
+            .saturating_add(table.margin_top.max(0))
+            .saturating_add(shift);
+        for para in &origin.paras {
+            match para {
+                CellPara::Empty(flow) => {
+                    y = y
+                        .saturating_add(flow.before.max(0))
+                        .saturating_add(cell_line_box_spaced(DEFAULT_SZ, flow.line)?)
+                        .saturating_add(flow.after.max(0));
+                }
+                CellPara::Text(line) => {
+                    let content_w = inner_cell_width(col_w, table, line.indent_twip)?;
+                    let base_left = cell_left
+                        .saturating_add(table.margin_left.max(0))
+                        .saturating_add(line.indent_twip.max(0));
+                    let rows = wrap_text_lines(
+                        &line.text,
+                        line.sz,
+                        content_w,
+                        dpi,
+                        &line.fonts,
+                        line.bold,
+                    )?;
+                    let adv = cell_line_box_spaced(line.sz, line.line)?;
+                    y = y.saturating_add(line.before_twip.max(0));
+                    for row_text in rows {
+                        if y.saturating_add(adv) > cell_bottom {
+                            break;
                         }
-                        y = y.saturating_add(line.after_twip.max(0));
+                        let text_w =
+                            typo_width_twip(&row_text, line.sz, &line.fonts, dpi, line.bold)?;
+                        let left_twip = match line.jc.unwrap_or(AlignPara::Left) {
+                            AlignPara::Left => base_left,
+                            AlignPara::Center => base_left
+                                .saturating_add(((content_w.saturating_sub(text_w)) / 2).max(0)),
+                            AlignPara::Right => {
+                                base_left.saturating_add(content_w.saturating_sub(text_w).max(0))
+                            }
+                        };
+                        texts.push(TextLine {
+                            text: row_text,
+                            sz: line.sz,
+                            left_twip,
+                            top_twip: y,
+                            body_w_twip: content_w,
+                            fonts: line.fonts.clone(),
+                            color: line.color,
+                            bold: line.bold,
+                        });
+                        y = y.saturating_add(adv);
+                    }
+                    y = y.saturating_add(line.after_twip.max(0));
+                }
+            }
+        }
+        let _ = n_cols;
+    }
+    Ok(texts)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TableLook {
+    first_row: bool,
+    last_row: bool,
+    first_column: bool,
+    last_column: bool,
+    no_h_band: bool,
+    no_v_band: bool,
+}
+
+impl TableLook {
+    /// Word 缺省 tblLook 常为 04A0：firstRow + firstColumn + noVBand。
+    fn word_default() -> Self {
+        Self {
+            first_row: true,
+            last_row: false,
+            first_column: true,
+            last_column: false,
+            no_h_band: false,
+            no_v_band: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FillSpec {
+    Unset,
+    Auto,
+    Solid([u8; 3]),
+}
+
+impl Default for FillSpec {
+    fn default() -> Self {
+        Self::Unset
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct CellStyleBits {
+    fill: FillSpec,
+    bold: Option<bool>,
+    color: Option<[u8; 3]>,
+    sz: Option<u32>,
+    fonts: Option<RunFonts>,
+    jc: Option<AlignPara>,
+}
+
+#[derive(Clone, Debug)]
+struct TableStyleDef {
+    whole: CellStyleBits,
+    first_row: CellStyleBits,
+    last_row: CellStyleBits,
+    first_col: CellStyleBits,
+    last_col: CellStyleBits,
+    band1_h: CellStyleBits,
+    band2_h: CellStyleBits,
+    band1_v: CellStyleBits,
+    band2_v: CellStyleBits,
+    nw: CellStyleBits,
+    ne: CellStyleBits,
+    sw: CellStyleBits,
+    se: CellStyleBits,
+    borders: Option<BorderSet>,
+    row_band_size: u32,
+    col_band_size: u32,
+}
+
+impl Default for TableStyleDef {
+    fn default() -> Self {
+        Self {
+            whole: CellStyleBits::default(),
+            first_row: CellStyleBits::default(),
+            last_row: CellStyleBits::default(),
+            first_col: CellStyleBits::default(),
+            last_col: CellStyleBits::default(),
+            band1_h: CellStyleBits::default(),
+            band2_h: CellStyleBits::default(),
+            band1_v: CellStyleBits::default(),
+            band2_v: CellStyleBits::default(),
+            nw: CellStyleBits::default(),
+            ne: CellStyleBits::default(),
+            sw: CellStyleBits::default(),
+            se: CellStyleBits::default(),
+            borders: None,
+            row_band_size: 1,
+            col_band_size: 1,
+        }
+    }
+}
+
+fn overlay_bits(dst: &mut CellStyleBits, src: &CellStyleBits) {
+    match src.fill {
+        FillSpec::Unset => {}
+        other => dst.fill = other,
+    }
+    if src.bold.is_some() {
+        dst.bold = src.bold;
+    }
+    if src.color.is_some() {
+        dst.color = src.color;
+    }
+    if src.sz.is_some() {
+        dst.sz = src.sz;
+    }
+    if src.fonts.is_some() {
+        dst.fonts = src.fonts.clone();
+    }
+    if src.jc.is_some() {
+        dst.jc = src.jc;
+    }
+}
+
+fn resolve_cell_style(
+    def: &TableStyleDef,
+    look: TableLook,
+    r: usize,
+    c: usize,
+    n_rows: usize,
+    n_cols: usize,
+) -> CellStyleBits {
+    let mut bits = def.whole.clone();
+    let row_band = def.row_band_size.max(1) as usize;
+    let col_band = def.col_band_size.max(1) as usize;
+    if !look.no_h_band && n_rows > 0 {
+        let start = if look.first_row { 1 } else { 0 };
+        let end = if look.last_row && n_rows > start {
+            n_rows - 1
+        } else {
+            n_rows
+        };
+        if r >= start && r < end && end > start {
+            let band = (r - start) / row_band;
+            if band % 2 == 0 {
+                overlay_bits(&mut bits, &def.band1_h);
+            } else {
+                overlay_bits(&mut bits, &def.band2_h);
+            }
+        }
+    }
+    if !look.no_v_band && n_cols > 0 {
+        let start = if look.first_column { 1 } else { 0 };
+        let end = if look.last_column && n_cols > start {
+            n_cols - 1
+        } else {
+            n_cols
+        };
+        if c >= start && c < end && end > start {
+            let band = (c - start) / col_band;
+            if band % 2 == 0 {
+                overlay_bits(&mut bits, &def.band1_v);
+            } else {
+                overlay_bits(&mut bits, &def.band2_v);
+            }
+        }
+    }
+    if look.first_row && r == 0 {
+        overlay_bits(&mut bits, &def.first_row);
+    }
+    if look.last_row && n_rows > 0 && r + 1 == n_rows {
+        overlay_bits(&mut bits, &def.last_row);
+    }
+    if look.first_column && c == 0 {
+        overlay_bits(&mut bits, &def.first_col);
+    }
+    if look.last_column && n_cols > 0 && c + 1 == n_cols {
+        overlay_bits(&mut bits, &def.last_col);
+    }
+    if look.first_row && look.first_column && r == 0 && c == 0 {
+        overlay_bits(&mut bits, &def.nw);
+    }
+    if look.first_row && look.last_column && r == 0 && n_cols > 0 && c + 1 == n_cols {
+        overlay_bits(&mut bits, &def.ne);
+    }
+    if look.last_row && look.first_column && n_rows > 0 && r + 1 == n_rows && c == 0 {
+        overlay_bits(&mut bits, &def.sw);
+    }
+    if look.last_row
+        && look.last_column
+        && n_rows > 0
+        && n_cols > 0
+        && r + 1 == n_rows
+        && c + 1 == n_cols
+    {
+        overlay_bits(&mut bits, &def.se);
+    }
+    bits
+}
+
+fn parse_tbl_look(el: &Element) -> Result<TableLook, Error> {
+    let from_val = |raw: &str| -> Result<TableLook, Error> {
+        let bits = u32::from_str_radix(raw, 16).map_err(|_| unsupported())?;
+        Ok(TableLook {
+            first_row: bits & 0x0020 != 0,
+            last_row: bits & 0x0040 != 0,
+            first_column: bits & 0x0080 != 0,
+            last_column: bits & 0x0100 != 0,
+            no_h_band: bits & 0x0200 != 0,
+            no_v_band: bits & 0x0400 != 0,
+        })
+    };
+    let has_flag = el.attrs.iter().any(|(name, _)| {
+        matches!(
+            local_of(name),
+            "firstRow" | "lastRow" | "firstColumn" | "lastColumn" | "noHBand" | "noVBand"
+        )
+    });
+    if has_flag {
+        let on = |key: &str, default: bool| -> Result<bool, Error> {
+            match el.attr_local(key) {
+                None => Ok(default),
+                Some(v) => match v {
+                    "1" | "true" | "on" => Ok(true),
+                    "0" | "false" | "off" => Ok(false),
+                    _ => Err(unsupported()),
+                },
+            }
+        };
+        Ok(TableLook {
+            first_row: on("firstRow", true)?,
+            last_row: on("lastRow", false)?,
+            first_column: on("firstColumn", true)?,
+            last_column: on("lastColumn", false)?,
+            no_h_band: on("noHBand", false)?,
+            no_v_band: on("noVBand", true)?,
+        })
+    } else if let Some(val) = el.attr_local("val") {
+        from_val(val)
+    } else {
+        Ok(TableLook::word_default())
+    }
+}
+
+fn attr_has_theme(el: &Element) -> bool {
+    el.attrs
+        .iter()
+        .any(|(name, _)| local_of(name).starts_with("theme"))
+}
+
+fn parse_style_fill(shd: &Element) -> Result<FillSpec, Error> {
+    if attr_has_theme(shd) {
+        return Err(unsupported());
+    }
+    let val = shd.attr_local("val").unwrap_or("clear");
+    let fill = shd.attr_local("fill").unwrap_or("auto");
+    match val {
+        "nil" | "none" => Ok(FillSpec::Auto),
+        "clear" | "solid" => {
+            if fill.eq_ignore_ascii_case("auto") {
+                Ok(FillSpec::Auto)
+            } else {
+                Ok(FillSpec::Solid(parse_rgb_hex(fill)?))
+            }
+        }
+        _ => Err(unsupported()),
+    }
+}
+
+fn parse_border_edge(el: &Element) -> Result<BorderEdge, Error> {
+    if attr_has_theme(el) {
+        return Err(unsupported());
+    }
+    let val = el.attr_local("val").unwrap_or("nil");
+    match val {
+        "nil" | "none" => Ok(BorderEdge::off()),
+        "single" => {
+            let color = el.attr_local("color").unwrap_or("auto");
+            let rgb = if color.eq_ignore_ascii_case("auto") || color.eq_ignore_ascii_case("000000")
+            {
+                [0, 0, 0]
+            } else {
+                parse_rgb_hex(color)?
+            };
+            let sz = el.attr_local("sz").unwrap_or("4");
+            if sz != "4" && sz != "2" && sz != "8" {
+                return Err(unsupported());
+            }
+            Ok(BorderEdge {
+                on: true,
+                color: rgb,
+            })
+        }
+        _ => Err(unsupported()),
+    }
+}
+
+fn parse_border_set(el: &Element) -> Result<BorderSet, Error> {
+    let mut set = BorderSet::all_off();
+    for b in el.element_children() {
+        let edge = parse_border_edge(b)?;
+        match b.local_name() {
+            "top" => set.top = edge,
+            "left" | "start" => set.left = edge,
+            "bottom" => set.bottom = edge,
+            "right" | "end" => set.right = edge,
+            "insideH" => set.inside_h = edge,
+            "insideV" => set.inside_v = edge,
+            "tl2br" | "tr2bl" => {
+                if edge.on {
+                    return Err(unsupported());
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(set)
+}
+
+fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error> {
+    let mut sz = bits.sz.unwrap_or(DEFAULT_SZ);
+    let mut fonts = bits.fonts.clone().unwrap_or_default();
+    let mut color = bits.color.unwrap_or([0, 0, 0]);
+    let mut color_set = bits.color.is_some();
+    let mut bold = bits.bold.unwrap_or(false);
+    let mut bold_set = bits.bold.is_some();
+    let mut sz_set = bits.sz.is_some();
+    let mut fonts_set = bits.fonts.is_some();
+    parse_plain_rpr(
+        rpr,
+        &mut sz,
+        &mut fonts,
+        &mut color,
+        &mut color_set,
+        &mut bold,
+        &mut bold_set,
+        &mut sz_set,
+        &mut fonts_set,
+    )?;
+    if bold_set {
+        bits.bold = Some(bold);
+    }
+    if color_set {
+        bits.color = Some(color);
+    }
+    // 样式里出现 sz / rFonts 即覆盖。
+    let mut saw_sz = false;
+    let mut saw_fonts = false;
+    for child in rpr.element_children() {
+        match child.local_name() {
+            "sz" | "szCs" => saw_sz = true,
+            "rFonts" => saw_fonts = true,
+            _ => {}
+        }
+    }
+    if saw_sz {
+        bits.sz = Some(sz);
+    }
+    if saw_fonts {
+        bits.fonts = Some(fonts);
+    }
+    Ok(())
+}
+
+fn parse_style_ppr_jc(ppr: &Element, bits: &mut CellStyleBits) -> Result<(), Error> {
+    if let Some(jc) = ppr.child_by_local("jc") {
+        bits.jc = Some(parse_jc_val(jc.attr_local("val").unwrap_or("left"))?);
+    }
+    Ok(())
+}
+
+fn parse_jc_val(val: &str) -> Result<AlignPara, Error> {
+    match val {
+        "left" | "start" => Ok(AlignPara::Left),
+        "center" => Ok(AlignPara::Center),
+        "right" | "end" => Ok(AlignPara::Right),
+        _ => Err(unsupported()),
+    }
+}
+
+fn apply_style_pr(
+    el: &Element,
+    bits: &mut CellStyleBits,
+    mut borders: Option<&mut Option<BorderSet>>,
+) -> Result<(), Error> {
+    match el.local_name() {
+        "tblPr" => {
+            for p in el.element_children() {
+                match p.local_name() {
+                    "tblBorders" => {
+                        if let Some(slot) = borders.as_mut() {
+                            **slot = Some(parse_border_set(p)?);
+                        }
+                    }
+                    "shd" => bits.fill = parse_style_fill(p)?,
+                    "tblStyleRowBandSize"
+                    | "tblStyleColBandSize"
+                    | "tblW"
+                    | "tblInd"
+                    | "tblLayout"
+                    | "tblCellMar"
+                    | "jc"
+                    | "tblLook"
+                    | "tblOverlap" => {}
+                    _ => {}
+                }
+            }
+        }
+        "tcPr" => {
+            for p in el.element_children() {
+                match p.local_name() {
+                    "shd" => bits.fill = parse_style_fill(p)?,
+                    "tcBorders" => {
+                        // 条件单元格边框本切片不画，避免假称完整；有 theme 时仍 NI。
+                        if p.element_children().any(attr_has_theme) {
+                            return Err(unsupported());
+                        }
+                    }
+                    "tcW" | "tcMar" | "vAlign" | "cnfStyle" | "gridSpan" | "vMerge" | "noWrap"
+                    | "textDirection" | "tcFitText" | "hideMark" => {}
+                    _ => {}
+                }
+            }
+        }
+        "pPr" => parse_style_ppr_jc(el, bits)?,
+        "rPr" => parse_style_rpr(el, bits)?,
+        "trPr" => {}
+        _ => {}
+    }
+    Ok(())
+}
+
+fn apply_table_style_el(def: &mut TableStyleDef, style: &Element) -> Result<(), Error> {
+    for child in style.element_children() {
+        match child.local_name() {
+            "name" | "basedOn" | "next" | "link" | "autoRedefine" | "hidden" | "uiPriority"
+            | "semiHidden" | "unhideWhenUsed" | "qFormat" | "locked" | "personal"
+            | "personalCompose" | "personalReply" | "rsid" | "aliases" => {}
+            "tblPr" => {
+                for p in child.element_children() {
+                    match p.local_name() {
+                        "tblStyleRowBandSize" => {
+                            let raw = p.attr_local("val").ok_or_else(unsupported)?;
+                            let n: u32 = raw.parse().map_err(|_| unsupported())?;
+                            if n == 0 {
+                                return Err(unsupported());
+                            }
+                            def.row_band_size = n;
+                        }
+                        "tblStyleColBandSize" => {
+                            let raw = p.attr_local("val").ok_or_else(unsupported)?;
+                            let n: u32 = raw.parse().map_err(|_| unsupported())?;
+                            if n == 0 {
+                                return Err(unsupported());
+                            }
+                            def.col_band_size = n;
+                        }
+                        "tblBorders" => def.borders = Some(parse_border_set(p)?),
+                        "shd" => def.whole.fill = parse_style_fill(p)?,
+                        _ => {}
                     }
                 }
             }
-            cell_left = cell_left.saturating_add(col_w);
+            "trPr" => {}
+            "tcPr" => apply_style_pr(child, &mut def.whole, Some(&mut def.borders))?,
+            "pPr" => apply_style_pr(child, &mut def.whole, None)?,
+            "rPr" => apply_style_pr(child, &mut def.whole, None)?,
+            "tblStylePr" => {
+                let ty = child.attr_local("type").ok_or_else(unsupported)?;
+                let is_whole = ty == "wholeTable";
+                let bits = match ty {
+                    "wholeTable" => &mut def.whole,
+                    "firstRow" => &mut def.first_row,
+                    "lastRow" => &mut def.last_row,
+                    "firstColumn" => &mut def.first_col,
+                    "lastColumn" => &mut def.last_col,
+                    "band1Horz" => &mut def.band1_h,
+                    "band2Horz" => &mut def.band2_h,
+                    "band1Vert" => &mut def.band1_v,
+                    "band2Vert" => &mut def.band2_v,
+                    "nwCell" => &mut def.nw,
+                    "neCell" => &mut def.ne,
+                    "swCell" => &mut def.sw,
+                    "seCell" => &mut def.se,
+                    _ => return Err(unsupported()),
+                };
+                for p in child.element_children() {
+                    if is_whole {
+                        apply_style_pr(p, bits, Some(&mut def.borders))?;
+                    } else {
+                        apply_style_pr(p, bits, None)?;
+                    }
+                }
+            }
+            _ => return Err(unsupported()),
         }
-        row_top = row_bottom;
     }
-    Ok(texts)
+    Ok(())
+}
+
+fn load_table_style(pkg: &Package, doc_part: &str, style_id: &str) -> Result<TableStyleDef, Error> {
+    let part = styles::styles_part(pkg, doc_part)?.ok_or_else(unsupported)?;
+    let doc = xml::parse(pkg.get(&part)?)?;
+    let mut chain: Vec<&Element> = Vec::new();
+    let mut cur = style_id.to_string();
+    for _ in 0..16 {
+        let el = styles::find_style(&doc.root, &cur).ok_or_else(unsupported)?;
+        if el.attr_local("type") != Some("table") {
+            return Err(unsupported());
+        }
+        if chain
+            .iter()
+            .any(|s| s.attr_local("styleId") == Some(cur.as_str()))
+        {
+            return Err(unsupported());
+        }
+        chain.push(el);
+        match el
+            .child_by_local("basedOn")
+            .and_then(|e| e.attr_local("val"))
+        {
+            Some(base) if !base.is_empty() => cur = base.to_string(),
+            _ => break,
+        }
+    }
+    chain.reverse();
+    let mut def = TableStyleDef::default();
+    for el in chain {
+        apply_table_style_el(&mut def, el)?;
+    }
+    Ok(def)
+}
+
+fn apply_style_to_cell(cell: &mut PendingCellBuild, bits: &CellStyleBits) {
+    if cell.fill.is_none() {
+        match bits.fill {
+            FillSpec::Solid(rgb) => cell.fill = Some(rgb),
+            FillSpec::Auto | FillSpec::Unset => {}
+        }
+    }
+    for para in &mut cell.paras {
+        if let CellPara::Text(text) = para {
+            if !text.bold_set {
+                if let Some(bold) = bits.bold {
+                    text.bold = bold;
+                }
+            }
+            if !text.color_set {
+                if let Some(color) = bits.color {
+                    text.color = color;
+                }
+            }
+            if !text.sz_set {
+                if let Some(sz) = bits.sz {
+                    text.sz = sz;
+                }
+            }
+            if !text.fonts_set {
+                if let Some(fonts) = bits.fonts.clone() {
+                    text.fonts = fonts;
+                }
+            }
+            if text.jc.is_none() {
+                text.jc = bits.jc;
+            }
+        }
+    }
+}
+
+/// 把每行的单元格映射到网格列，校验 gridSpan 之和，并解析 vMerge 延续到 restart。
+fn normalize_merges(rows: &[PendingRowBuild], n_cols: usize) -> Result<Vec<MergeRect>, Error> {
+    if rows.is_empty() || n_cols == 0 {
+        return Err(unsupported());
+    }
+    let n_rows = rows.len();
+    let mut owner: Vec<Vec<Option<(usize, usize)>>> = vec![vec![None; n_cols]; n_rows];
+    let mut starts: Vec<(usize, usize, usize)> = Vec::new(); // r0, c0, c1
+    for (ri, row) in rows.iter().enumerate() {
+        let mut ci = 0usize;
+        for cell in &row.cells {
+            let span = cell.grid_span as usize;
+            if span == 0 || ci + span > n_cols {
+                return Err(unsupported());
+            }
+            let c0 = ci;
+            let c1 = ci + span;
+            match cell.v_merge {
+                Some(VMerge::Continue) => {
+                    if cell_has_visible_text(&cell.paras) {
+                        return Err(unsupported());
+                    }
+                    if ri == 0 {
+                        return Err(unsupported());
+                    }
+                    let (or, oc) = owner[ri - 1][c0].ok_or_else(unsupported)?;
+                    let origin = origin_cell_at(rows, or, oc)?;
+                    if origin.grid_span as usize != span {
+                        return Err(unsupported());
+                    }
+                    if origin.v_merge == Some(VMerge::Continue) {
+                        return Err(unsupported());
+                    }
+                    for c in c0..c1 {
+                        if owner[ri][c].is_some() {
+                            return Err(unsupported());
+                        }
+                        // 延续必须与上一行同一 origin 且列对齐。
+                        if owner[ri - 1][c] != Some((or, oc)) {
+                            return Err(unsupported());
+                        }
+                        owner[ri][c] = Some((or, oc));
+                    }
+                }
+                Some(VMerge::Restart) | None => {
+                    for c in c0..c1 {
+                        if owner[ri][c].is_some() {
+                            return Err(unsupported());
+                        }
+                        owner[ri][c] = Some((ri, c0));
+                    }
+                    starts.push((ri, c0, c1));
+                }
+            }
+            ci = c1;
+        }
+        if ci != n_cols {
+            return Err(unsupported());
+        }
+    }
+    if owner.iter().any(|row| row.iter().any(|c| c.is_none())) {
+        return Err(unsupported());
+    }
+    let mut merges = Vec::new();
+    for (r0, c0, c1) in starts {
+        let mut r1 = r0 + 1;
+        for r in r0 + 1..n_rows {
+            if (c0..c1).all(|c| owner[r][c] == Some((r0, c0))) {
+                r1 = r + 1;
+            } else {
+                break;
+            }
+        }
+        merges.push(MergeRect { r0, c0, r1, c1 });
+    }
+    Ok(merges)
+}
+
+fn origin_cell_at<'a>(
+    rows: &'a [PendingRowBuild],
+    r: usize,
+    c: usize,
+) -> Result<&'a PendingCellBuild, Error> {
+    let row = rows.get(r).ok_or_else(unsupported)?;
+    let mut ci = 0usize;
+    for cell in &row.cells {
+        let next = ci + cell.grid_span as usize;
+        if ci == c {
+            return Ok(cell);
+        }
+        ci = next;
+    }
+    Err(unsupported())
+}
+
+fn origin_cell_at_mut<'a>(
+    rows: &'a mut [PendingRowBuild],
+    r: usize,
+    c: usize,
+) -> Result<&'a mut PendingCellBuild, Error> {
+    let row = rows.get_mut(r).ok_or_else(unsupported)?;
+    let mut ci = 0usize;
+    for cell in &mut row.cells {
+        let next = ci + cell.grid_span as usize;
+        if ci == c {
+            return Ok(cell);
+        }
+        ci = next;
+    }
+    Err(unsupported())
+}
+
+fn cell_has_visible_text(paras: &[CellPara]) -> bool {
+    paras.iter().any(|p| match p {
+        CellPara::Text(t) => !t.text.is_empty(),
+        CellPara::Empty(_) => false,
+    })
+}
+
+fn merge_covers_h(merges: &[MergeRect], y_index: usize, col: usize) -> bool {
+    merges
+        .iter()
+        .any(|m| m.r0 < y_index && y_index < m.r1 && m.c0 <= col && col < m.c1)
+}
+
+fn merge_covers_v(merges: &[MergeRect], x_index: usize, row: usize) -> bool {
+    merges
+        .iter()
+        .any(|m| m.c0 < x_index && x_index < m.c1 && m.r0 <= row && row < m.r1)
+}
+
+fn col_span_width(col_widths: &[i64], c0: usize, c1: usize) -> Result<i64, Error> {
+    if c1 <= c0 || c1 > col_widths.len() {
+        return Err(unsupported());
+    }
+    Ok(col_widths[c0..c1]
+        .iter()
+        .copied()
+        .fold(0i64, i64::saturating_add))
+}
+
+fn row_span_height(row_heights: &[i64], r0: usize, r1: usize) -> Result<i64, Error> {
+    if r1 <= r0 || r1 > row_heights.len() {
+        return Err(unsupported());
+    }
+    Ok(row_heights[r0..r1]
+        .iter()
+        .copied()
+        .fold(0i64, i64::saturating_add))
 }
 
 fn parse_plain_table(
@@ -3392,13 +4368,11 @@ fn parse_plain_table(
     let mut margin_right = 108i64;
     let mut tbl_w_auto = true;
     let mut col_widths: Vec<i64> = Vec::new();
-    let mut border_top = false;
-    let mut border_left = false;
-    let mut border_bottom = false;
-    let mut border_right = false;
-    let mut border_inside_h = false;
-    let mut border_inside_v = false;
+    let mut borders = BorderSet::all_off();
     let mut saw_borders = false;
+    let mut style_id: Option<String> = None;
+    let mut look = TableLook::word_default();
+    let mut saw_look = false;
     let mut rows: Vec<PendingRowBuild> = Vec::new();
 
     for child in tbl.element_children() {
@@ -3406,10 +4380,13 @@ fn parse_plain_table(
             "tblPr" => {
                 for p in child.element_children() {
                     match p.local_name() {
-                        "tblLook" | "jc" => {}
+                        "jc" => {}
+                        "tblLook" => {
+                            look = parse_tbl_look(p)?;
+                            saw_look = true;
+                        }
                         "tblW" => {
                             // 缺省或 type=auto：列宽认各列一致的 dxa tcW（Word 会忽略过期 tblGrid）。
-                            // 官方 wide PDF：grid 2880+720，但 tcW 均为 2880，竖线在 96/288/480。
                             let ty = p.attr_local("type").unwrap_or("auto");
                             match ty {
                                 "auto" => tbl_w_auto = true,
@@ -3427,23 +4404,7 @@ fn parse_plain_table(
                         }
                         "tblBorders" => {
                             saw_borders = true;
-                            for b in p.element_children() {
-                                let on = border_is_single_black(b)?;
-                                match b.local_name() {
-                                    "top" => border_top = on,
-                                    "left" | "start" => border_left = on,
-                                    "bottom" => border_bottom = on,
-                                    "right" | "end" => border_right = on,
-                                    "insideH" => border_inside_h = on,
-                                    "insideV" => border_inside_v = on,
-                                    "tl2br" | "tr2bl" => {
-                                        if on {
-                                            return Err(unsupported());
-                                        }
-                                    }
-                                    _ => return Err(unsupported()),
-                                }
-                            }
+                            borders = parse_border_set(p)?;
                         }
                         "tblCellMar" => parse_tbl_cell_mar(
                             p,
@@ -3458,9 +4419,29 @@ fn parse_plain_table(
                                 return Err(unsupported());
                             }
                         }
-                        "tblStyle" | "tblOverlap" | "shd" | "tblCaption" | "tblDescription" => {
-                            return Err(unsupported());
+                        "tblStyle" => {
+                            let val = p.attr_local("val").ok_or_else(unsupported)?;
+                            if val.is_empty() {
+                                return Err(unsupported());
+                            }
+                            style_id = Some(val.to_string());
                         }
+                        "shd" => {
+                            // 表级填充在样式之后按缺省铺到还没有直接填色的单元格。
+                            if attr_has_theme(p) {
+                                return Err(unsupported());
+                            }
+                            // 记下：解析完再应用。此处暂存到 look 之外的局部。
+                            // 用 style_id 之后的 direct_fill。
+                        }
+                        "tblCaption" | "tblDescription" => {}
+                        "tblOverlap" => {
+                            let val = p.attr_local("val").unwrap_or("never");
+                            if val != "never" {
+                                return Err(unsupported());
+                            }
+                        }
+                        "tblStyleRowBandSize" | "tblStyleColBandSize" => {}
                         _ => return Err(unsupported()),
                     }
                 }
@@ -3489,31 +4470,67 @@ fn parse_plain_table(
     if col_widths.is_empty() || rows.is_empty() {
         return Err(unsupported());
     }
-    for row in &rows {
-        if row.cells.len() != col_widths.len() {
-            return Err(unsupported());
+
+    // 再扫一遍表级 shd（上面分支占位）。
+    let mut table_fill: FillSpec = FillSpec::Unset;
+    if let Some(pr) = tbl.child_by_local("tblPr") {
+        if let Some(shd) = pr.child_by_local("shd") {
+            table_fill = parse_style_fill(shd)?;
+        }
+        if let Some(sz) = pr.child_by_local("tblStyleRowBandSize") {
+            let _ = sz;
         }
     }
+
+    let mut style_def = TableStyleDef::default();
+    if let Some(sid) = style_id.as_deref() {
+        style_def = load_table_style(pkg, doc_part, sid)?;
+        if !saw_look {
+            look = TableLook::word_default();
+        }
+        if !saw_borders {
+            if let Some(style_borders) = style_def.borders {
+                borders = style_borders;
+                saw_borders = true;
+            }
+        }
+    }
+    if !saw_borders {
+        borders = BorderSet::all_off();
+    }
+
     if tbl_w_auto {
         if let Some(preferred) = preferred_auto_col_widths(&rows, col_widths.len()) {
             col_widths = preferred;
         }
     }
-    // 缺省建表骨架带 single 边；若没有任何 tblBorders，按无边处理。
-    if !saw_borders {
-        border_top = false;
-        border_left = false;
-        border_bottom = false;
-        border_right = false;
-        border_inside_h = false;
-        border_inside_v = false;
-    }
-    let mut fills = Vec::new();
-    for (ri, row) in rows.iter().enumerate() {
-        for (ci, cell) in row.cells.iter().enumerate() {
-            if let Some(rgb) = cell.fill {
-                fills.push((ri, ci, rgb));
+
+    let merges = normalize_merges(&rows, col_widths.len())?;
+    let n_rows = rows.len();
+    let n_cols = col_widths.len();
+    if style_id.is_some() || !matches!(table_fill, FillSpec::Unset) {
+        for m in &merges {
+            let bits = if style_id.is_some() {
+                resolve_cell_style(&style_def, look, m.r0, m.c0, n_rows, n_cols)
+            } else {
+                CellStyleBits::default()
+            };
+            let cell = origin_cell_at_mut(&mut rows, m.r0, m.c0)?;
+            if cell.fill.is_none() {
+                match table_fill {
+                    FillSpec::Solid(rgb) => cell.fill = Some(rgb),
+                    FillSpec::Auto | FillSpec::Unset => {}
+                }
             }
+            apply_style_to_cell(cell, &bits);
+        }
+    }
+
+    let mut fills = Vec::new();
+    for m in &merges {
+        let cell = origin_cell_at(&rows, m.r0, m.c0)?;
+        if let Some(rgb) = cell.fill {
+            fills.push((m.r0, m.c0, m.r1, m.c1, rgb));
         }
     }
     Ok(PendingTable {
@@ -3525,12 +4542,8 @@ fn parse_plain_table(
         margin_right,
         rows,
         fills,
-        border_top,
-        border_left,
-        border_bottom,
-        border_right,
-        border_inside_h,
-        border_inside_v,
+        borders,
+        merges,
     })
 }
 
@@ -3542,6 +4555,9 @@ struct PendingRowBuild {
 struct PendingCellBuild {
     fill: Option<[u8; 3]>,
     tc_w: Option<i64>,
+    grid_span: u32,
+    v_merge: Option<VMerge>,
+    v_align: VAlign,
     paras: Vec<CellPara>,
 }
 
@@ -3549,7 +4565,7 @@ fn parse_plain_row(
     pkg: &Package,
     doc_part: &str,
     tr: &Element,
-    expect_cols: usize,
+    _expect_cols: usize,
     dpi: RenderDpi,
     defaults: &RunFonts,
 ) -> Result<PendingRowBuild, Error> {
@@ -3579,8 +4595,10 @@ fn parse_plain_row(
                                 _ => return Err(unsupported()),
                             }
                         }
-                        "gridAfter" | "gridBefore" | "wAfter" | "wBefore" | "tblHeader"
-                        | "cantSplit" => return Err(unsupported()),
+                        "gridAfter" | "gridBefore" | "wAfter" | "wBefore" => {
+                            return Err(unsupported())
+                        }
+                        "tblHeader" | "cantSplit" | "cnfStyle" => {}
                         _ => return Err(unsupported()),
                     }
                 }
@@ -3590,7 +4608,7 @@ fn parse_plain_row(
             _ => return Err(unsupported()),
         }
     }
-    if expect_cols != 0 && cells.len() != expect_cols {
+    if cells.is_empty() {
         return Err(unsupported());
     }
     Ok(PendingRowBuild { height, cells })
@@ -3605,6 +4623,9 @@ fn parse_plain_cell(
 ) -> Result<PendingCellBuild, Error> {
     let mut fill = None;
     let mut tc_w = None;
+    let mut grid_span: u32 = 1;
+    let mut v_merge = None;
+    let mut v_align = VAlign::Top;
     let mut paras: Vec<CellPara> = Vec::new();
     for child in tc.element_children() {
         match child.local_name() {
@@ -3627,12 +4648,44 @@ fn parse_plain_cell(
                             }
                         }
                         "shd" => {
-                            fill = Some(parse_shd_fill(p)?);
+                            if attr_has_theme(p) {
+                                return Err(unsupported());
+                            }
+                            match parse_style_fill(p)? {
+                                FillSpec::Solid(rgb) => fill = Some(rgb),
+                                FillSpec::Auto | FillSpec::Unset => {}
+                            }
                         }
-                        "gridSpan" | "hMerge" | "vMerge" | "tcBorders" | "tcMar" | "vAlign"
-                        | "noWrap" | "textDirection" | "tcFitText" | "hideMark" => {
+                        "gridSpan" => {
+                            let raw = p.attr_local("val").ok_or_else(unsupported)?;
+                            let n: u32 = raw.parse().map_err(|_| unsupported())?;
+                            if n < 1 {
+                                return Err(unsupported());
+                            }
+                            grid_span = n;
+                        }
+                        "vMerge" => {
+                            let val = p.attr_local("val").unwrap_or("restart");
+                            v_merge = Some(match val {
+                                "restart" => VMerge::Restart,
+                                "continue" => VMerge::Continue,
+                                _ => return Err(unsupported()),
+                            });
+                        }
+                        "vAlign" => {
+                            let val = p.attr_local("val").unwrap_or("top");
+                            v_align = match val {
+                                "top" => VAlign::Top,
+                                "center" => VAlign::Center,
+                                "bottom" => VAlign::Bottom,
+                                _ => return Err(unsupported()),
+                            };
+                        }
+                        "hMerge" => return Err(unsupported()),
+                        "tcBorders" | "tcMar" | "noWrap" | "textDirection" | "tcFitText" => {
                             return Err(unsupported());
                         }
+                        "hideMark" | "cnfStyle" => {}
                         _ => return Err(unsupported()),
                     }
                 }
@@ -3657,13 +4710,24 @@ fn parse_plain_cell(
     if paras.is_empty() {
         return Err(unsupported());
     }
-    Ok(PendingCellBuild { fill, tc_w, paras })
+    Ok(PendingCellBuild {
+        fill,
+        tc_w,
+        grid_span,
+        v_merge,
+        v_align,
+        paras,
+    })
 }
 
-/// 	blW=auto 且每一列的 dxa 	cW 在各行都一致时，用它作列宽。
-/// Word 16.0 对空表走首选单元格宽，不沿用可能过期的 	blGrid。
 fn preferred_auto_col_widths(rows: &[PendingRowBuild], n: usize) -> Option<Vec<i64>> {
     if n == 0 || rows.is_empty() {
+        return None;
+    }
+    if rows
+        .iter()
+        .any(|row| row.cells.len() != n || row.cells.iter().any(|c| c.grid_span != 1))
+    {
         return None;
     }
     let mut widths = Vec::with_capacity(n);
@@ -3677,6 +4741,7 @@ fn preferred_auto_col_widths(rows: &[PendingRowBuild], n: usize) -> Option<Vec<i
     Some(widths)
 }
 
+#[allow(dead_code)]
 fn parse_shd_fill(shd: &Element) -> Result<[u8; 3], Error> {
     let fill = shd.attr_local("fill").ok_or_else(unsupported)?;
     if fill.eq_ignore_ascii_case("auto") {
@@ -3699,6 +4764,7 @@ fn parse_rgb_hex(raw: &str) -> Result<[u8; 3], Error> {
 }
 
 /// 本切片只画 `single` + `auto`/`000000`；`nil`/`none` 为无边；其它 NI。
+#[allow(dead_code)]
 fn border_is_single_black(el: &Element) -> Result<bool, Error> {
     let val = el.attr_local("val").unwrap_or("nil");
     match val {
@@ -3751,54 +4817,62 @@ fn paint_table(
         return Err(unsupported());
     }
 
-    // 填色：有边时内缩 1px，避免盖住网格线。
-    let inset = if tbl.border_top
-        || tbl.border_left
-        || tbl.border_bottom
-        || tbl.border_right
-        || tbl.border_inside_h
-        || tbl.border_inside_v
-    {
-        1
-    } else {
-        0
-    };
-    for &(r, c, color) in &tbl.fills {
-        if r + 1 >= ys.len() || c + 1 >= xs.len() {
+    let b = &tbl.borders;
+    let inset =
+        if b.top.on || b.left.on || b.bottom.on || b.right.on || b.inside_h.on || b.inside_v.on {
+            1
+        } else {
+            0
+        };
+    for &(r0, c0, r1, c1, color) in &tbl.fills {
+        if r1 >= ys.len() || c1 >= xs.len() || r1 <= r0 || c1 <= c0 {
             return Err(unsupported());
         }
-        let x1 = xs[c] + inset;
-        let y1 = ys[r] + inset;
-        let x2 = xs[c + 1] - inset;
-        let y2 = ys[r + 1] - inset;
+        let x1 = xs[c0] + inset;
+        let y1 = ys[r0] + inset;
+        let x2 = xs[c1] - inset;
+        let y2 = ys[r1] - inset;
         fill_rect_rgb(rgb, page_w, page_h, x1, y1, x2, y2, color)?;
     }
 
-    let black = [0u8, 0u8, 0u8];
-    // 横线
-    for (i, &y) in ys.iter().enumerate() {
-        let draw = if i == 0 {
-            tbl.border_top
-        } else if i + 1 == ys.len() {
-            tbl.border_bottom
+    let n_rows = tbl.row_heights.len();
+    let n_cols = tbl.col_widths.len();
+    // 横线：按列分段，穿过纵向合并内部的段不画。无合并时与整段横线像素一致。
+    for i in 0..ys.len() {
+        let edge = if i == 0 {
+            b.top
+        } else if i == n_rows {
+            b.bottom
         } else {
-            tbl.border_inside_h
+            b.inside_h
         };
-        if draw {
-            hline_rgb(rgb, page_w, page_h, xs[0], *xs.last().unwrap(), y, black)?;
+        if !edge.on {
+            continue;
+        }
+        for c in 0..n_cols {
+            if merge_covers_h(&tbl.merges, i, c) {
+                continue;
+            }
+            hline_rgb(rgb, page_w, page_h, xs[c], xs[c + 1], ys[i], edge.color)?;
         }
     }
-    // 竖线
-    for (i, &x) in xs.iter().enumerate() {
-        let draw = if i == 0 {
-            tbl.border_left
-        } else if i + 1 == xs.len() {
-            tbl.border_right
+    // 竖线：按行分段，穿过横向合并内部的段不画。
+    for i in 0..xs.len() {
+        let edge = if i == 0 {
+            b.left
+        } else if i == n_cols {
+            b.right
         } else {
-            tbl.border_inside_v
+            b.inside_v
         };
-        if draw {
-            vline_rgb(rgb, page_w, page_h, ys[0], *ys.last().unwrap(), x, black)?;
+        if !edge.on {
+            continue;
+        }
+        for r in 0..n_rows {
+            if merge_covers_v(&tbl.merges, i, r) {
+                continue;
+            }
+            vline_rgb(rgb, page_w, page_h, ys[r], ys[r + 1], xs[i], edge.color)?;
         }
     }
     Ok(())
