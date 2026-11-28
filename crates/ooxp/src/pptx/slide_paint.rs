@@ -1,8 +1,8 @@
 //! 幻灯片只读栅格化。先铺页底，再按文档顺序画形状、图、表和文字。
-//! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满或基本平铺的不透明嵌入 PNG，或两停点、直角、不透明的线性 `a:gradFill`。
+//! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满或基本平铺的不透明嵌入 PNG，或 Windows 上的 JPEG / GIF / BMP / TIFF，或两停点、直角、不透明的线性 `a:gradFill`。
 //! 没有或画不了时铺白，不再往下继承。画不了的对象让整页失败，不交出缺一块的图。
 //! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
-//! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；视频或音频的海报 PNG 同样画，不解码媒体流。
+//! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；Windows 上 JPEG、GIF、BMP 和 TIFF 同样走这条路径。视频或音频的海报若是这些格式同样画，不解码媒体流。
 //! 组合可按任意角度绕中心旋转：90 度倍数仍走整数换算；其它角度把组内已覆盖对象绕中心旋转后贴回。
 //! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。
 
@@ -17,9 +17,9 @@ use super::picture;
 use super::shape;
 use super::ExportedMedia;
 use crate::xlsx::{
-    fill_device_beziers, fill_device_ellipse, fill_device_line, fill_device_opaque_round_rect,
-    fill_device_polyline, fill_device_rotated_rect, fill_device_round_rect,
-    fill_device_stroked_rect, Face,
+    decode_device_raster, fill_device_beziers, fill_device_ellipse, fill_device_line,
+    fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
+    fill_device_round_rect, fill_device_stroked_rect, Face,
 };
 #[cfg(windows)]
 use crate::xlsx::{scale_device_rgba, scale_device_rgba_window};
@@ -221,7 +221,7 @@ fn page_blip_fill(pr: &Element) -> Option<&Element> {
     fill
 }
 
-/// 只画没有旋转、没有裁剪、拉伸铺满或基本平铺、全部不透明的嵌入 PNG。其余页底图返回 false，由调用方铺白。
+/// 只画没有旋转、没有裁剪、拉伸铺满或基本平铺、全部不透明的嵌入 PNG，或 Windows 上同样条件的 JPEG / GIF / BMP / TIFF。其余页底图返回 false，由调用方铺白。
 /// 不走 t93u 对透明放大的残差接受。负 fillRect、裁剪平铺等未覆盖变体仍铺白，不因此让整页失败。
 fn paint_opaque_page_blip(
     pkg: &Package,
@@ -6165,10 +6165,7 @@ fn load_blip_png(pkg: &Package, slide_part: &str, fill: &Element) -> Result<Rgba
     };
     let part = opc::resolve_id(pkg, slide_part, rid)?;
     let bytes = pkg.get(&part)?;
-    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        return Err(unsupported());
-    }
-    let mut image = decode_png(bytes)?;
+    let mut image = decode_raster(bytes)?;
     apply_blip_effects(&mut image, blip)?;
     Ok(image)
 }
@@ -6899,6 +6896,30 @@ struct Rgba {
     w: u32,
     h: u32,
     px: Vec<u8>,
+}
+
+fn decode_raster(bytes: &[u8]) -> Result<Rgba, Error> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return decode_png(bytes);
+    }
+    if is_gdiplus_raster(bytes) {
+        let Some((w, h, px)) = decode_device_raster(bytes) else {
+            return Err(unsupported());
+        };
+        if px.len() != (w as usize) * (h as usize) * 4 {
+            return Err(unsupported());
+        }
+        return Ok(Rgba { w, h, px });
+    }
+    Err(unsupported())
+}
+
+fn is_gdiplus_raster(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || bytes.starts_with(b"BM")
+        || (bytes.len() >= 8 && (bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*")))
 }
 
 fn decode_png(bytes: &[u8]) -> Result<Rgba, Error> {

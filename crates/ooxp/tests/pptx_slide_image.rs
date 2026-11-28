@@ -1,4 +1,4 @@
-//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画）、实心矩形、形状图片填充、渐变、多行文本、水平或垂直的直线，以及已覆盖的幻灯片图表子集。没有本页页底时铺白。
+//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画），以及 Windows 上的 JPEG、GIF、BMP 和 TIFF、实心矩形、形状图片填充、渐变、多行文本、水平或垂直的直线，以及已覆盖的幻灯片图表子集。没有本页页底时铺白。
 
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -5272,6 +5272,292 @@ fn flipped_and_rotated_picture_is_drawn() {
     let cy = y0 + h / 2;
     let ink = pixel(&rgb, pw, cx, cy);
     assert_ne!(ink, rgb_at(0xAABBCC), "翻转加旋转后中心应有图");
+}
+
+fn raster_fixture(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pptx-raster")
+        .join(name);
+    std::fs::read(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
+}
+
+fn picture_from_bytes(tag: &str, bytes: &[u8], ext: &str, cx: i64, cy: i64) -> std::path::PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let media = src.with_extension(ext);
+    std::fs::write(&media, bytes).unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertPicture",
+                "id": "slide:1",
+                "file": media.to_string_lossy(),
+                "x": 1828800,
+                "y": 914400,
+                "cx": cx,
+                "cy": cy
+            }
+        ]
+    }));
+    deck
+}
+
+fn export_picture_bytes(
+    tag: &str,
+    bytes: &[u8],
+    ext: &str,
+    cx: i64,
+    cy: i64,
+) -> (u32, u32, Vec<u8>) {
+    let deck = picture_from_bytes(tag, bytes, ext, cx, cy);
+    let out = tmp(tag).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_rgb(&std::fs::read(&out).unwrap())
+}
+
+#[cfg(not(windows))]
+fn export_picture_bytes_err(tag: &str, bytes: &[u8], ext: &str) -> ErrorCode {
+    let deck = picture_from_bytes(tag, bytes, ext, 914400, 914400);
+    let out = tmp(tag).with_extension("png");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err()
+    .code()
+}
+
+fn unique_4x4_colors() -> [[u8; 3]; 16] {
+    [
+        [0xFF, 0x00, 0x00],
+        [0x00, 0xFF, 0x00],
+        [0x00, 0x00, 0xFF],
+        [0xFF, 0xFF, 0x00],
+        [0xFF, 0x00, 0xFF],
+        [0x00, 0xFF, 0xFF],
+        [0x11, 0x22, 0x33],
+        [0x44, 0x55, 0x66],
+        [0x77, 0x88, 0x99],
+        [0xAA, 0xBB, 0xCC],
+        [0xDD, 0xEE, 0xFF],
+        [0x01, 0x02, 0x03],
+        [0x04, 0x05, 0x06],
+        [0x07, 0x08, 0x09],
+        [0x0A, 0x0B, 0x0C],
+        [0x0D, 0x0E, 0x0F],
+    ]
+}
+
+fn assert_unique_4x4_at(rgb: &[u8], w: u32, x0: u32, y0: u32, flip_h: bool) {
+    let colors = unique_4x4_colors();
+    for y in 0..4u32 {
+        for x in 0..4u32 {
+            let src_x = if flip_h { 3 - x } else { x };
+            let expected = colors[(y * 4 + src_x) as usize];
+            assert_eq!(
+                pixel(rgb, w, x0 + x, y0 + y),
+                expected,
+                "pixel ({}, {})",
+                x0 + x,
+                y0 + y
+            );
+        }
+    }
+}
+
+#[test]
+fn jpeg_gif_bmp_and_tiff_pictures_are_drawn() {
+    let bg = rgb_at(0xAABBCC);
+    #[cfg(windows)]
+    {
+        let (w, h, rgb) = export_picture_bytes(
+            "pic-bmp",
+            &raster_fixture("unique-4x4.bmp"),
+            "bmp",
+            4 * 9525,
+            4 * 9525,
+        );
+        assert_eq!((w, h), (1280, 720));
+        assert_unique_4x4_at(&rgb, w, 192, 96, false);
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+        let (w, _, rgb) = export_picture_bytes(
+            "pic-gif",
+            &raster_fixture("unique-4x4.gif"),
+            "gif",
+            4 * 9525,
+            4 * 9525,
+        );
+        assert_unique_4x4_at(&rgb, w, 192, 96, false);
+        let (w, _, rgb) = export_picture_bytes(
+            "pic-tif",
+            &raster_fixture("unique-4x4.tif"),
+            "tif",
+            4 * 9525,
+            4 * 9525,
+        );
+        assert_unique_4x4_at(&rgb, w, 192, 96, false);
+        let (w, _, rgb) = export_picture_bytes(
+            "pic-jpg",
+            &raster_fixture("left-red-right-blue-32x16.jpg"),
+            "jpg",
+            32 * 9525,
+            16 * 9525,
+        );
+        let left = pixel(&rgb, w, 192 + 8, 96 + 8);
+        let right = pixel(&rgb, w, 192 + 24, 96 + 8);
+        assert!(
+            left[0] > 200 && left[1] < 40 && left[2] < 40,
+            "jpeg left {left:?}"
+        );
+        assert!(
+            right[2] > 200 && right[0] < 40 && right[1] < 40,
+            "jpeg right {right:?}"
+        );
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+    }
+    #[cfg(not(windows))]
+    {
+        assert_eq!(
+            export_picture_bytes_err(
+                "pic-jpg-ni",
+                &raster_fixture("left-red-right-blue-32x16.jpg"),
+                "jpg"
+            ),
+            ErrorCode::NotImplemented
+        );
+        assert_eq!(
+            export_picture_bytes_err("pic-bmp-ni", &raster_fixture("unique-4x4.bmp"), "bmp"),
+            ErrorCode::NotImplemented
+        );
+    }
+}
+
+#[test]
+fn bmp_picture_flip_and_shape_fill_reuse_the_png_path() {
+    let bg = rgb_at(0xAABBCC);
+    #[cfg(windows)]
+    {
+        let src = picture_from_bytes(
+            "pic-bmp-flip-src",
+            &raster_fixture("unique-4x4.bmp"),
+            "bmp",
+            4 * 9525,
+            4 * 9525,
+        );
+        let flipped = tmp("pic-bmp-flip");
+        rewrite_slide(&src, &flipped, |xml| {
+            with_pic_xfrm_attrs(xml, r#"flipH="1""#)
+        });
+        let (w, _, rgb) = {
+            let out = tmp("pic-bmp-flip-out").with_extension("png");
+            run_ok(json!({
+                "schemaVersion": 1,
+                "action": "exportSlideImage",
+                "path": flipped.to_string_lossy(),
+                "id": "slide:1",
+                "output": out.to_string_lossy()
+            }));
+            decode_rgb(&std::fs::read(&out).unwrap())
+        };
+        assert_unique_4x4_at(&rgb, w, 192, 96, true);
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+
+        let fill = blip_shape_deck("blip-bmp-src", &unique_4x4_png(), 8 * 9525, 8 * 9525);
+        let with_bmp = tmp("blip-bmp");
+        replace_part(
+            &fill,
+            &with_bmp,
+            "ppt/media/image1.png",
+            &raster_fixture("unique-4x4.bmp"),
+        );
+        let (w, rgb) = export_slide_png(&with_bmp, "blip-bmp-out");
+        // 形状在 (192,96)，8×8 像素，四色块被放大，中心附近不应是页底。
+        assert_ne!(pixel(&rgb, w, 196, 100), bg);
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = bg;
+    }
+}
+
+#[test]
+fn webp_and_emf_pictures_still_fail_the_slide() {
+    // insertPicture 会拒绝 WebP；先插入 PNG，再换成 WebP 字节，检查导出仍失败。
+    let src = picture_from_bytes("pic-webp-src", &unique_4x4_png(), "png", 4 * 9525, 4 * 9525);
+    let webp = tmp("pic-webp");
+    replace_part(
+        &src,
+        &webp,
+        "ppt/media/image1.png",
+        &raster_fixture("solid-green-8x8.webp"),
+    );
+    let out = tmp("pic-webp-out").with_extension("png");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": webp.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err()
+    .code();
+    assert_eq!(err, ErrorCode::NotImplemented);
+    let src = picture_from_bytes("pic-emf-src", &unique_4x4_png(), "png", 4 * 9525, 4 * 9525);
+    let emf = tmp("pic-emf");
+    replace_part(
+        &src,
+        &emf,
+        "ppt/media/image1.png",
+        b"not-a-supported-raster-image",
+    );
+    let out = tmp("pic-emf-out").with_extension("png");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": emf.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err()
+    .code();
+    assert_eq!(err, ErrorCode::NotImplemented);
 }
 
 fn two_rect_group_deck(tag: &str) -> PathBuf {
