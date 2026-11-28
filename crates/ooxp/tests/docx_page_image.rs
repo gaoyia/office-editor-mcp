@@ -1672,27 +1672,6 @@ fn header_and_body_stack_without_body_shift() {
     assert!(w >= 8);
 }
 
-#[cfg(windows)]
-#[test]
-fn header_with_table_is_not_implemented() {
-    let src = tmp("hdr-tbl");
-    run_ok(json!({
-        "schemaVersion": 1,
-        "action": "create",
-        "path": src.to_string_lossy(),
-        "document": {
-            "paragraphs": [{ "text": "" }],
-            "headers": [{
-                "type": "default",
-                "paragraphs": [{ "text": "" }],
-                "tables": [{ "cells": [["", ""], ["", ""]] }]
-            }]
-        }
-    }));
-    let err = export(&src, "page:1").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
-}
-
 fn create_with_footer(tag: &str, body: &str, footer: &str) -> PathBuf {
     let src = tmp(tag);
     run_ok(json!({
@@ -1766,27 +1745,6 @@ fn header_footer_and_body_stack_without_body_shift() {
     assert_eq!(y, 52); // header top
     assert!(y + h > 1068, "h={h} bottom={}", y + h - 1);
     assert!(w >= 8);
-}
-
-#[cfg(windows)]
-#[test]
-fn footer_with_table_is_not_implemented() {
-    let src = tmp("ftr-tbl");
-    run_ok(json!({
-        "schemaVersion": 1,
-        "action": "create",
-        "path": src.to_string_lossy(),
-        "document": {
-            "paragraphs": [{ "text": "" }],
-            "footers": [{
-                "type": "default",
-                "paragraphs": [{ "text": "" }],
-                "tables": [{ "cells": [["", ""], ["", ""]] }]
-            }]
-        }
-    }));
-    let err = export(&src, "page:1").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
 
 fn create_hf(
@@ -2000,9 +1958,135 @@ fn even_and_odd_uses_even_footer_on_page_two() {
     assert_eq!(y, 1062, "x={x} y={y} w={w} h={h}");
 }
 
+fn inspect_tree(src: &std::path::Path) -> serde_json::Value {
+    let RunOutput::Inspect(tree) = run_ok(json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": src.to_string_lossy(),
+        "scope": { "from": 1, "maxParas": 20, "headerFooter": true }
+    })) else {
+        panic!("inspect");
+    };
+    tree
+}
+
+fn first_hf_para_id(src: &std::path::Path, kind: &str, typ: &str) -> String {
+    let tree = inspect_tree(src);
+    let arr = if kind == "header" {
+        tree.get("headers")
+            .or_else(|| tree.pointer("/document/headers"))
+    } else {
+        tree.get("footers")
+            .or_else(|| tree.pointer("/document/footers"))
+    };
+    let arr = arr.and_then(|v| v.as_array()).unwrap_or_else(|| {
+        panic!("no {kind}s in inspect: {tree}");
+    });
+    for item in arr {
+        if item
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("default")
+            == typ
+        {
+            if let Some(id) = item.pointer("/paragraphs/0/id").and_then(|v| v.as_str()) {
+                return id.to_string();
+            }
+        }
+    }
+    // 创建后的页眉段落 id 常见为 header:{type}:1/para:…
+    if let Some(id) = arr
+        .first()
+        .and_then(|item| item.pointer("/paragraphs/0/id"))
+        .and_then(|v| v.as_str())
+    {
+        return id.to_string();
+    }
+    panic!("no {kind}:{typ} para id in {tree}");
+}
+
+fn insert_hf_picture(src: &std::path::Path, typ: &str, kind: &str) -> PathBuf {
+    let pid = first_hf_para_id(src, kind, typ);
+    apply_ops(
+        src,
+        json!([{
+            "op": "insertPicture",
+            "id": pid,
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    )
+}
+
+fn insert_hf_field(
+    src: &std::path::Path,
+    typ: &str,
+    kind: &str,
+    instr: &str,
+    result: Option<&str>,
+) -> PathBuf {
+    let pid = first_hf_para_id(src, kind, typ);
+    let mut op = json!({
+        "op": "insertField",
+        "id": pid,
+        "instr": instr
+    });
+    if let Some(result) = result {
+        op["result"] = json!(result);
+    }
+    apply_ops(src, json!([op]))
+}
+
+fn pixel_ink_at(rgb: &[u8], w: u32, x: u32, y: u32) -> bool {
+    let i = ((y * w + x) as usize) * 3;
+    rgb[i] != 255 || rgb[i + 1] != 255 || rgb[i + 2] != 255
+}
+
+fn ink_box_in(
+    rgb: &[u8],
+    w: u32,
+    h: u32,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    let mut minx = w;
+    let mut miny = h;
+    let mut maxx = 0u32;
+    let mut maxy = 0u32;
+    let mut found = false;
+    for y in y0..y1.min(h) {
+        for x in x0..x1.min(w) {
+            if pixel_ink_at(rgb, w, x, y) {
+                found = true;
+                if x < minx {
+                    minx = x;
+                }
+                if y < miny {
+                    miny = y;
+                }
+                if x > maxx {
+                    maxx = x;
+                }
+                if y > maxy {
+                    maxy = y;
+                }
+            }
+        }
+    }
+    if found {
+        Some((minx, miny, maxx - minx + 1, maxy - miny + 1))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
 #[test]
-fn first_header_with_table_is_not_implemented() {
-    let src = tmp("hdr-first-tbl");
+fn header_table_is_drawn_in_header_band() {
+    let src = tmp("hdr-tbl-drawn");
     run_ok(json!({
         "schemaVersion": 1,
         "action": "create",
@@ -2010,13 +2094,165 @@ fn first_header_with_table_is_not_implemented() {
         "document": {
             "paragraphs": [{ "text": "" }],
             "headers": [{
+                "type": "default",
+                "paragraphs": [{ "text": "" }],
+                "tables": [{ "cells": [["", ""], ["", ""]] }]
+            }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(y < 96, "header table should sit above the body top, y={y}");
+    assert!(w >= 180 && h >= 30, "x={x} y={y} w={w} h={h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn footer_table_is_drawn_near_bottom() {
+    let src = tmp("ftr-tbl-drawn");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "footers": [{
+                "type": "default",
+                "paragraphs": [{ "text": "" }],
+                "tables": [{ "cells": [["", ""], ["", ""]] }]
+            }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        y + h > 1000,
+        "footer table should sit near the bottom, y={y} h={h}"
+    );
+    assert!(w >= 180 && h >= 30, "x={x} y={y} w={w} h={h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn first_header_table_is_drawn_only_on_first_page() {
+    let src = tmp("hdr-first-tbl-drawn");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": paragraphs(52),
+            "headers": [{
                 "type": "first",
                 "paragraphs": [{ "text": "" }],
                 "tables": [{ "cells": [["", ""], ["", ""]] }]
             }]
         }
     }));
-    let err = export(&src, "page:1").unwrap_err();
+    let (_, _, p1) = decode_png(&export(&src, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&p1, 794, 1123);
+    assert!(y < 96 && w >= 180 && h >= 30, "x={x} y={y} w={w} h={h}");
+    let (_, _, p2) = decode_png(&export(&src, "page:2").unwrap());
+    assert!(
+        p2.iter().all(|&b| b == 255),
+        "page 2 has no default header and must stay blank"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn header_inline_png_is_drawn_in_header_band() {
+    let src = create_hf("hdr-pic-src", 1, "", &[("default", "")], &[]);
+    let doc = insert_hf_picture(&src, "default", "header");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!((w, h), (64, 32), "x={x} y={y} w={w} h={h}");
+    assert!(x == 96 || x == 97, "x={x}");
+    assert!(y < 96, "header image should sit above body top, y={y}");
+}
+
+#[cfg(windows)]
+#[test]
+fn footer_inline_png_is_drawn_near_bottom() {
+    let src = create_hf("ftr-pic-src", 1, "", &[], &[("default", "")]);
+    let doc = insert_hf_picture(&src, "default", "footer");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!((w, h), (64, 32), "x={x} y={y} w={w} h={h}");
+    assert!(y > 1000, "footer image should sit near the bottom, y={y}");
+}
+
+#[cfg(windows)]
+#[test]
+fn header_image_does_not_shift_body_origin() {
+    let src = create_hf("hdr-pic-body-src", 1, "A", &[("default", "")], &[]);
+    let doc = insert_hf_picture(&src, "default", "header");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    // 正文 A 仍在 (96,101,9,9)；页眉图在其上方，不能把正文顶下去。
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    let body = ink_box_in(&rgb, 794, 1123, 90, 96, 200, 200);
+    assert!(
+        y < 96,
+        "header image should remain in the header band, ink={x},{y},{w},{h}"
+    );
+    assert!(
+        body.is_some(),
+        "body A should still be visible below the header image, union={x},{y},{w},{h}"
+    );
+    let (bx, by, bw, bh) = body.unwrap();
+    assert_eq!(
+        (bx, by, bw, bh),
+        (96, 101, 9, 9),
+        "body A origin moved: {bx},{by},{bw},{bh}; union={x},{y},{w},{h}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn header_page_field_uses_printed_page_number() {
+    let src = create_hf("hdr-page-src", 52, "", &[("default", "")], &[]);
+    let doc = insert_hf_field(&src, "default", "header", " PAGE ", Some("9"));
+    let (_, _, p1) = export_rgb(&doc, "page:1");
+    let (_, _, p2) = export_rgb(&doc, "page:2");
+    let b1 = ink_box(&p1, 794, 1123);
+    let b2 = ink_box(&p2, 794, 1123);
+    assert_eq!(b1.1, 52, "page 1 header field y={:?}", b1);
+    assert_eq!(b2.1, 52, "page 2 header field y={:?}", b2);
+    assert_ne!(p1, p2, "PAGE must change between page 1 and page 2");
+}
+
+#[cfg(windows)]
+#[test]
+fn header_numpages_field_is_drawn() {
+    let src = create_hf("hdr-numpages-src", 52, "", &[("default", "")], &[]);
+    let doc = insert_hf_field(&src, "default", "header", " NUMPAGES ", Some("0"));
+    let (_, _, p1) = export_rgb(&doc, "page:1");
+    let (_, _, p2) = export_rgb(&doc, "page:2");
+    let (_, y1, w1, h1) = ink_box(&p1, 794, 1123);
+    assert_eq!(y1, 52);
+    assert!(w1 >= 5 && h1 >= 7, "NUMPAGES ink w={w1} h={h1}");
+    assert_eq!(p1, p2, "NUMPAGES should be the same on every page");
+}
+
+#[cfg(windows)]
+#[test]
+fn header_date_field_uses_cached_result() {
+    let src = create_hf("hdr-date-src", 1, "", &[("default", "")], &[]);
+    let doc = insert_hf_field(&src, "default", "header", " DATE ", Some("XYZ"));
+    let (_, _, rgb) = export_rgb(&doc, "page:1");
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(y, 52, "x={x} y={y} w={w} h={h}");
+    assert!(
+        w >= 20,
+        "cached DATE result XYZ should be wider than one letter, w={w}"
+    );
+}
+
+#[test]
+fn header_unsupported_field_is_not_implemented() {
+    let src = create_hf("hdr-toc-src", 1, "", &[("default", "")], &[]);
+    let doc = insert_hf_field(&src, "default", "header", " TOC ", Some("x"));
+    let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
 

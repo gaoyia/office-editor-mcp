@@ -4,7 +4,7 @@
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
 //! 单节拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
-//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画；页眉页脚内图/表/域仍 NI。
+//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。页眉页脚内 PAGE、NUMPAGES 与单节 SECTIONPAGES 按印刷页码与总页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
 //! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框、表内文图混排仍不画。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
@@ -97,12 +97,13 @@ struct Layout {
     dpi: RenderDpi,
     /// 下标 0 = page:1。
     pages: Vec<Page>,
-    /// 与 `pages` 对齐：每页独立页眉文字（无则空）。按 titlePg / evenAndOddHeaders 选 first / even / default 部件；缺部件则空白，不回退到 default。
-    header_texts: Vec<Vec<TextLine>>,
-    /// 与 `pages` 对齐：每页独立页脚文字（无则空）。选择与缺省回退同页眉。
-    footer_texts: Vec<Vec<TextLine>>,
+    /// 与 `pages` 对齐：每页独立页眉（文字/图/表）。按 titlePg / evenAndOddHeaders 选 first / even / default 部件；缺部件则空白，不回退到 default。
+    headers: Vec<Page>,
+    /// 与 `pages` 对齐：每页独立页脚（文字/图/表）。选择与缺省回退同页眉。
+    footers: Vec<Page>,
 }
 
+#[derive(Clone, Default)]
 struct Page {
     texts: Vec<TextLine>,
     images: Vec<ImageBlit>,
@@ -176,6 +177,7 @@ struct MergeRect {
     c1: usize,
 }
 
+#[derive(Clone)]
 struct TableBlit {
     left_twip: i64,
     top_twip: i64,
@@ -187,6 +189,7 @@ struct TableBlit {
     merges: Vec<MergeRect>,
 }
 
+#[derive(Clone)]
 struct ImageBlit {
     left_twip: i64,
     top_twip: i64,
@@ -257,7 +260,7 @@ fn layout_of(
         return Err(unsupported());
     }
     // 页眉/页脚在边距区域内绘制，不把正文 y 位移（oracle：blank 页眉时正文 A 仍在 101）。
-    let header_texts = layout_headers_for_pages(
+    let headers = layout_headers_for_pages(
         pkg,
         doc_part,
         sect,
@@ -268,7 +271,7 @@ fn layout_of(
         &defaults,
         pages.len(),
     )?;
-    let footer_texts = layout_footers_for_pages(
+    let footers = layout_footers_for_pages(
         pkg,
         doc_part,
         sect,
@@ -284,8 +287,8 @@ fn layout_of(
         height,
         dpi,
         pages,
-        header_texts,
-        footer_texts,
+        headers,
+        footers,
     })
 }
 
@@ -361,7 +364,7 @@ fn layout_headers_for_pages(
     dpi: RenderDpi,
     defaults: &RunFonts,
     page_count: usize,
-) -> Result<Vec<Vec<TextLine>>, Error> {
+) -> Result<Vec<Page>, Error> {
     layout_hf_for_pages(
         pkg,
         doc_part,
@@ -387,7 +390,7 @@ fn layout_footers_for_pages(
     dpi: RenderDpi,
     defaults: &RunFonts,
     page_count: usize,
-) -> Result<Vec<Vec<TextLine>>, Error> {
+) -> Result<Vec<Page>, Error> {
     layout_hf_for_pages(
         pkg,
         doc_part,
@@ -423,8 +426,9 @@ fn layout_hf_for_pages(
         i64,
         RenderDpi,
         &RunFonts,
-    ) -> Result<Vec<TextLine>, Error>,
-) -> Result<Vec<Vec<TextLine>>, Error> {
+        &FieldCtx,
+    ) -> Result<Page, Error>,
+) -> Result<Vec<Page>, Error> {
     let title_pg = sect_title_page(sect);
     let even_and_odd = super::hf::even_and_odd_headers(pkg, doc_part)?;
     let page_start = sect_page_num_start(sect)?;
@@ -434,26 +438,31 @@ fn layout_hf_for_pages(
         super::hf::HfKind::Footer => "footerReference",
     };
     let map = super::hf::explicit_refs(sect, local, kind, doc_part, &rels)?;
-    let mut cache: [Option<Vec<TextLine>>; 3] = [None, None, None];
-    let slot = |hf_type: super::hf::HfType| match hf_type {
-        super::hf::HfType::Default => 0,
-        super::hf::HfType::Even => 1,
-        super::hf::HfType::First => 2,
-    };
+    let num_pages = i64::try_from(page_count).map_err(|_| unsupported())?;
     let mut out = Vec::with_capacity(page_count);
     for i in 0..page_count {
         let typ = hf_type_for_page(title_pg, even_and_odd, i, page_start);
-        let idx = slot(typ);
-        if cache[idx].is_none() {
-            let texts = match map.get(&typ) {
-                None => Vec::new(),
-                Some(part) => {
-                    layout_part(pkg, part, sect, margin_left, body_w, page_h, dpi, defaults)?
-                }
-            };
-            cache[idx] = Some(texts);
-        }
-        out.push(cache[idx].as_ref().expect("just filled").clone());
+        let page = match map.get(&typ) {
+            None => Page::default(),
+            Some(part) => {
+                let ctx = FieldCtx {
+                    page_no: page_start.saturating_add(i as i64),
+                    num_pages,
+                };
+                layout_part(
+                    pkg,
+                    part,
+                    sect,
+                    margin_left,
+                    body_w,
+                    page_h,
+                    dpi,
+                    defaults,
+                    &ctx,
+                )?
+            }
+        };
+        out.push(page);
     }
     Ok(out)
 }
@@ -467,7 +476,8 @@ fn layout_header_part(
     page_h: i64,
     dpi: RenderDpi,
     defaults: &RunFonts,
-) -> Result<Vec<TextLine>, Error> {
+    field_ctx: &FieldCtx,
+) -> Result<Page, Error> {
     let header_top = header_distance_twip(sect)?;
     if header_top >= page_h {
         return Err(unsupported());
@@ -477,19 +487,12 @@ fn layout_header_part(
     if doc.root.local_name() != "hdr" {
         return Err(unsupported());
     }
-    let story = hf_plain_story(pkg, part, &doc.root, dpi, defaults)?;
-    if story.is_empty() {
-        return Ok(Vec::new());
+    let items = hf_story(pkg, part, &doc.root, dpi, defaults, Some(field_ctx))?;
+    if items.is_empty() {
+        return Ok(Page::default());
     }
     // 页眉不跨页；可用高度为页高减去页眉顶距。
     let avail = page_h.saturating_sub(header_top);
-    let items: Vec<StoryItem> = story
-        .into_iter()
-        .map(|para| StoryItem {
-            para,
-            floats: Vec::new(),
-        })
-        .collect();
     let page_w = margin_left
         .saturating_add(body_w)
         .saturating_add(margin_left);
@@ -506,11 +509,7 @@ fn layout_header_part(
     if pages.len() != 1 {
         return Err(unsupported());
     }
-    let page = &pages[0];
-    if !page.images.is_empty() || !page.tables.is_empty() {
-        return Err(unsupported());
-    }
-    Ok(page.texts.clone())
+    Ok(pages.into_iter().next().ok_or_else(unsupported)?)
 }
 
 fn layout_footer_part(
@@ -522,7 +521,8 @@ fn layout_footer_part(
     page_h: i64,
     dpi: RenderDpi,
     defaults: &RunFonts,
-) -> Result<Vec<TextLine>, Error> {
+    field_ctx: &FieldCtx,
+) -> Result<Page, Error> {
     let footer_dist = footer_distance_twip(sect)?;
     if footer_dist <= 0 || footer_dist >= page_h {
         return Err(unsupported());
@@ -532,18 +532,11 @@ fn layout_footer_part(
     if doc.root.local_name() != "ftr" {
         return Err(unsupported());
     }
-    let story = hf_plain_story(pkg, part, &doc.root, dpi, defaults)?;
-    if story.is_empty() {
-        return Ok(Vec::new());
+    let items = hf_story(pkg, part, &doc.root, dpi, defaults, Some(field_ctx))?;
+    if items.is_empty() {
+        return Ok(Page::default());
     }
     // 先在页顶排版量高度，再把内容底对齐到 page_h - @footer；向上长，不把正文原点上推。
-    let items: Vec<StoryItem> = story
-        .into_iter()
-        .map(|para| StoryItem {
-            para,
-            floats: Vec::new(),
-        })
-        .collect();
     let page_w = margin_left
         .saturating_add(body_w)
         .saturating_add(margin_left);
@@ -551,56 +544,95 @@ fn layout_footer_part(
     if pages.len() != 1 {
         return Err(unsupported());
     }
-    let page = &pages[0];
-    if !page.images.is_empty() || !page.tables.is_empty() {
-        return Err(unsupported());
+    let mut page = pages.into_iter().next().ok_or_else(unsupported)?;
+    if page_is_empty(&page) {
+        return Ok(Page::default());
     }
-    if page.texts.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut content_bottom = 0i64;
-    for line in &page.texts {
-        let bottom = line.top_twip.saturating_add(line_advance_twip(line.sz)?);
-        if bottom > content_bottom {
-            content_bottom = bottom;
-        }
-    }
+    let content_bottom = page_content_bottom(&page, dpi)?;
     let target_bottom = page_h - footer_dist;
     let shift = target_bottom - content_bottom;
-    let mut texts = page.texts.clone();
-    for line in &mut texts {
+    shift_page(&mut page, shift)?;
+    Ok(page)
+}
+
+fn page_is_empty(page: &Page) -> bool {
+    page.texts.is_empty() && page.images.is_empty() && page.tables.is_empty()
+}
+
+fn page_content_bottom(page: &Page, dpi: RenderDpi) -> Result<i64, Error> {
+    let mut bottom = 0i64;
+    for line in &page.texts {
+        let b = line.top_twip.saturating_add(line_advance_twip(line.sz)?);
+        if b > bottom {
+            bottom = b;
+        }
+    }
+    for img in &page.images {
+        let h = (f64::from(img.height_px) * 1440.0 / dpi.get()).round() as i64;
+        let b = img.top_twip.saturating_add(h.max(0));
+        if b > bottom {
+            bottom = b;
+        }
+    }
+    for tbl in &page.tables {
+        let h = tbl
+            .row_heights
+            .iter()
+            .copied()
+            .fold(0i64, i64::saturating_add);
+        let b = tbl.top_twip.saturating_add(h);
+        if b > bottom {
+            bottom = b;
+        }
+    }
+    Ok(bottom)
+}
+
+fn shift_page(page: &mut Page, shift: i64) -> Result<(), Error> {
+    for line in &mut page.texts {
         let top = line.top_twip.checked_add(shift).ok_or_else(unsupported)?;
         if top < 0 {
             return Err(unsupported());
         }
         line.top_twip = top;
     }
-    Ok(texts)
+    for img in &mut page.images {
+        let top = img.top_twip.checked_add(shift).ok_or_else(unsupported)?;
+        if top < 0 {
+            return Err(unsupported());
+        }
+        img.top_twip = top;
+    }
+    for tbl in &mut page.tables {
+        let top = tbl.top_twip.checked_add(shift).ok_or_else(unsupported)?;
+        if top < 0 {
+            return Err(unsupported());
+        }
+        tbl.top_twip = top;
+    }
+    Ok(())
 }
 
-fn hf_plain_story(
+fn hf_story(
     pkg: &Package,
     part: &str,
     root: &Element,
     dpi: RenderDpi,
     defaults: &RunFonts,
-) -> Result<Vec<StoryPara>, Error> {
+    field_ctx: Option<&FieldCtx>,
+) -> Result<Vec<StoryItem>, Error> {
     let mut story = Vec::new();
     for child in root.element_children() {
         match child.local_name() {
             "p" => {
-                let item = paragraph_kind(pkg, part, child, dpi, defaults)?;
-                if !item.floats.is_empty() {
-                    return Err(unsupported());
-                }
-                match item.para {
-                    StoryPara::Image(_) | StoryPara::Mixed(_) | StoryPara::Table(_) => {
-                        return Err(unsupported())
-                    }
-                    other => story.push(other),
-                }
+                story.push(paragraph_kind(pkg, part, child, dpi, defaults, field_ctx)?);
             }
-            // 表/图/内容控件/域等：明确 NI，不静默丢。
+            "tbl" => {
+                story.push(StoryItem {
+                    para: StoryPara::Table(parse_plain_table(pkg, part, child, dpi, defaults)?),
+                    floats: Vec::new(),
+                });
+            }
             _ => return Err(unsupported()),
         }
     }
@@ -1799,7 +1831,7 @@ fn body_story<'a>(
                 if sect.is_some() {
                     return Err(unsupported());
                 }
-                story.push(paragraph_kind(pkg, doc_part, child, dpi, defaults)?);
+                story.push(paragraph_kind(pkg, doc_part, child, dpi, defaults, None)?);
             }
             "tbl" => {
                 if sect.is_some() {
@@ -1834,20 +1866,23 @@ fn paragraph_kind(
     p: &Element,
     dpi: RenderDpi,
     defaults: &RunFonts,
+    field_ctx: Option<&FieldCtx>,
 ) -> Result<StoryItem, Error> {
     let mut indent = 0i64;
     let mut flow = ParaFlow::default();
     let mut runs: Vec<&Element> = Vec::new();
+    let mut simples: Vec<&Element> = Vec::new();
     for child in p.element_children() {
         match child.local_name() {
             "pPr" => {
                 parse_plain_ppr(child, &mut indent, &mut flow)?;
             }
             "r" => runs.push(child),
+            "fldSimple" if field_ctx.is_some() => simples.push(child),
             _ => return Err(unsupported()),
         }
     }
-    if runs.is_empty() {
+    if runs.is_empty() && simples.is_empty() {
         if p.children.iter().any(|node| match node {
             Node::Element(_) => false,
             Node::Text(text) => !text.trim().is_empty(),
@@ -1862,8 +1897,21 @@ fn paragraph_kind(
     }
     let mut parts: Vec<InlinePart> = Vec::new();
     let mut floats: Vec<PendingFloat> = Vec::new();
-    for run in runs {
-        push_run_parts(pkg, doc_part, run, dpi, defaults, &mut parts, &mut floats)?;
+    if let Some(ctx) = field_ctx {
+        push_para_parts_with_fields(
+            pkg,
+            doc_part,
+            p,
+            dpi,
+            defaults,
+            ctx,
+            &mut parts,
+            &mut floats,
+        )?;
+    } else {
+        for run in runs {
+            push_run_parts(pkg, doc_part, run, dpi, defaults, &mut parts, &mut floats)?;
+        }
     }
     parts.retain(|part| match part {
         InlinePart::Text { text, .. } => !text.is_empty(),
@@ -1942,6 +1990,292 @@ fn paragraph_kind(
         }),
         floats,
     })
+}
+
+struct FieldCtx {
+    page_no: i64,
+    num_pages: i64,
+}
+
+fn resolve_field_instr(instr: &str, cached: &str, ctx: &FieldCtx) -> Result<String, Error> {
+    let name = field_instr_name(instr)?;
+    match name.as_str() {
+        "PAGE" => Ok(ctx.page_no.to_string()),
+        "NUMPAGES" | "SECTIONPAGES" => Ok(ctx.num_pages.to_string()),
+        "DATE" | "TIME" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TITLE" | "AUTHOR"
+        | "LASTSAVEDBY" | "FILENAME" | "SUBJECT" | "KEYWORDS" | "COMMENTS" | "COMPANY"
+        | "MANAGER" | "DOCPROPERTY" => Ok(cached.to_string()),
+        _ => Err(unsupported()),
+    }
+}
+
+fn field_instr_name(instr: &str) -> Result<String, Error> {
+    let s = instr.trim();
+    let mut chars = s.chars().peekable();
+    let mut name = String::new();
+    while let Some(&ch) = chars.peek() {
+        if ch.is_ascii_alphabetic() {
+            name.push(ch.to_ascii_uppercase());
+            chars.next();
+        } else {
+            break;
+        }
+    }
+    if name.is_empty() {
+        return Err(unsupported());
+    }
+    let rest: String = chars.collect();
+    let mut pending = rest.as_str();
+    while let Some(idx) = pending.find('\\') {
+        let after = pending[idx + 1..].trim_start();
+        let (switch, leftover) = after.split_at(
+            after
+                .find(|c: char| c.is_whitespace())
+                .unwrap_or(after.len()),
+        );
+        let switch = switch.trim();
+        if switch.is_empty() {
+            return Err(unsupported());
+        }
+        let flag = switch.as_bytes()[0].to_ascii_uppercase() as char;
+        let arg = switch[1..].trim();
+        match flag {
+            '*' => {
+                let kind = arg.trim_matches('"').to_ascii_uppercase();
+                if kind != "MERGEFORMAT" && kind != "ARABIC" {
+                    return Err(unsupported());
+                }
+            }
+            '@' => {
+                // 日期格式开关：本切片只用包内已保存的域结果，不按开关现场计算。
+            }
+            'P' if name == "FILENAME" => {}
+            _ => return Err(unsupported()),
+        }
+        pending = leftover;
+        // skip quoted argument after \@ "..." if the quote was separate
+        let trimmed = pending.trim_start();
+        if trimmed.starts_with('"') {
+            if let Some(end) = trimmed[1..].find('"') {
+                pending = &trimmed[end + 2..];
+            }
+        }
+    }
+    Ok(name)
+}
+
+fn fld_simple_cached(el: &Element) -> String {
+    element_text(el)
+}
+
+fn push_resolved_text(
+    parts: &mut Vec<InlinePart>,
+    text: String,
+    sz: u32,
+    fonts: &RunFonts,
+    color: [u8; 3],
+    color_set: bool,
+    bold: bool,
+    bold_set: bool,
+    sz_set: bool,
+    fonts_set: bool,
+) -> Result<(), Error> {
+    if text.chars().any(|ch| ch.is_control() || ch == '\t') {
+        return Err(unsupported());
+    }
+    if text.is_empty() {
+        return Ok(());
+    }
+    parts.push(InlinePart::Text {
+        text,
+        sz,
+        fonts: fonts.clone(),
+        color,
+        color_set,
+        bold,
+        bold_set,
+        sz_set,
+        fonts_set,
+    });
+    Ok(())
+}
+
+fn push_para_parts_with_fields(
+    pkg: &Package,
+    doc_part: &str,
+    p: &Element,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    ctx: &FieldCtx,
+    parts: &mut Vec<InlinePart>,
+    floats: &mut Vec<PendingFloat>,
+) -> Result<(), Error> {
+    let mut open: Option<(String, bool, String)> = None;
+    for child in p.element_children() {
+        match child.local_name() {
+            "pPr" => {}
+            "fldSimple" => {
+                if open.is_some() {
+                    return Err(unsupported());
+                }
+                let instr = child.attr_local("instr").ok_or_else(unsupported)?;
+                let cached = fld_simple_cached(child);
+                let text = resolve_field_instr(instr, &cached, ctx)?;
+                push_resolved_text(
+                    parts,
+                    text,
+                    DEFAULT_SZ,
+                    defaults,
+                    [0, 0, 0],
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                )?;
+            }
+            "r" => {
+                let mut sz = DEFAULT_SZ;
+                let mut fonts = defaults.clone();
+                let mut color = [0u8, 0, 0];
+                let mut color_set = false;
+                let mut bold = false;
+                let mut bold_set = false;
+                let mut sz_set = false;
+                let mut fonts_set = false;
+                let mut pending_text = String::new();
+                let mut saw_text = false;
+                let mut handled_field = false;
+                for grandchild in child.element_children() {
+                    match grandchild.local_name() {
+                        "rPr" => parse_plain_rpr(
+                            grandchild,
+                            &mut sz,
+                            &mut fonts,
+                            &mut color,
+                            &mut color_set,
+                            &mut bold,
+                            &mut bold_set,
+                            &mut sz_set,
+                            &mut fonts_set,
+                        )?,
+                        "fldChar" => {
+                            handled_field = true;
+                            match grandchild.attr_local("fldCharType").unwrap_or("") {
+                                "begin" => {
+                                    if open.is_some() {
+                                        return Err(unsupported());
+                                    }
+                                    open = Some((String::new(), false, String::new()));
+                                }
+                                "separate" => {
+                                    let Some((instr, in_result, cached)) = open.as_mut() else {
+                                        return Err(unsupported());
+                                    };
+                                    if *in_result {
+                                        return Err(unsupported());
+                                    }
+                                    let _ = (instr, cached);
+                                    *in_result = true;
+                                }
+                                "end" => {
+                                    let Some((instr, _in_result, cached)) = open.take() else {
+                                        return Err(unsupported());
+                                    };
+                                    let text = resolve_field_instr(&instr, &cached, ctx)?;
+                                    push_resolved_text(
+                                        parts, text, sz, &fonts, color, color_set, bold, bold_set,
+                                        sz_set, fonts_set,
+                                    )?;
+                                }
+                                _ => return Err(unsupported()),
+                            }
+                        }
+                        "instrText" => {
+                            handled_field = true;
+                            let Some((instr, in_result, _)) = open.as_mut() else {
+                                return Err(unsupported());
+                            };
+                            if *in_result {
+                                return Err(unsupported());
+                            }
+                            instr.push_str(&element_text(grandchild));
+                        }
+                        "t" => {
+                            if let Some((_, in_result, cached)) = open.as_mut() {
+                                handled_field = true;
+                                if !*in_result {
+                                    return Err(unsupported());
+                                }
+                                cached.push_str(&element_text(grandchild));
+                            } else {
+                                saw_text = true;
+                                pending_text.push_str(&element_text(grandchild));
+                            }
+                        }
+                        "drawing" => {
+                            if open.is_some() {
+                                return Err(unsupported());
+                            }
+                            if saw_text {
+                                push_resolved_text(
+                                    parts,
+                                    std::mem::take(&mut pending_text),
+                                    sz,
+                                    &fonts,
+                                    color,
+                                    color_set,
+                                    bold,
+                                    bold_set,
+                                    sz_set,
+                                    fonts_set,
+                                )?;
+                                saw_text = false;
+                            }
+                            match parse_drawing(pkg, doc_part, grandchild, dpi)? {
+                                DrawnPic::Inline {
+                                    cx_emu,
+                                    cy_emu,
+                                    width_px,
+                                    height_px,
+                                    rgba,
+                                } => parts.push(InlinePart::Image {
+                                    cx_emu,
+                                    cy_emu,
+                                    width_px,
+                                    height_px,
+                                    rgba,
+                                }),
+                                DrawnPic::Float(img) => floats.push(img),
+                            }
+                        }
+                        "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" | "object"
+                        | "pict" => return Err(unsupported()),
+                        _ => return Err(unsupported()),
+                    }
+                }
+                if !handled_field && saw_text {
+                    push_resolved_text(
+                        parts,
+                        pending_text,
+                        sz,
+                        &fonts,
+                        color,
+                        color_set,
+                        bold,
+                        bold_set,
+                        sz_set,
+                        fonts_set,
+                    )?;
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if open.is_some() {
+        return Err(unsupported());
+    }
+    Ok(())
 }
 
 fn push_run_parts(
@@ -2410,14 +2744,40 @@ fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
         for img in page_items.images.iter().filter(|img| !img.front) {
             paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
         }
-        for line in layout.header_texts.get(idx).into_iter().flatten() {
-            paint_text(&mut rgb, layout.width, layout.height, line, layout.dpi)?;
+        if let Some(header) = layout.headers.get(idx) {
+            for tbl in &header.tables {
+                paint_table(&mut rgb, layout.width, layout.height, tbl, layout.dpi)?;
+            }
+            for img in header.images.iter().filter(|img| !img.front) {
+                paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+            }
+            for line in &header.texts {
+                paint_text(&mut rgb, layout.width, layout.height, line, layout.dpi)?;
+            }
         }
-        for line in layout.footer_texts.get(idx).into_iter().flatten() {
-            paint_text(&mut rgb, layout.width, layout.height, line, layout.dpi)?;
+        if let Some(footer) = layout.footers.get(idx) {
+            for tbl in &footer.tables {
+                paint_table(&mut rgb, layout.width, layout.height, tbl, layout.dpi)?;
+            }
+            for img in footer.images.iter().filter(|img| !img.front) {
+                paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+            }
+            for line in &footer.texts {
+                paint_text(&mut rgb, layout.width, layout.height, line, layout.dpi)?;
+            }
         }
         for line in &page_items.texts {
             paint_text(&mut rgb, layout.width, layout.height, line, layout.dpi)?;
+        }
+        if let Some(header) = layout.headers.get(idx) {
+            for img in header.images.iter().filter(|img| img.front) {
+                paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+            }
+        }
+        if let Some(footer) = layout.footers.get(idx) {
+            for img in footer.images.iter().filter(|img| img.front) {
+                paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
+            }
         }
         for img in page_items.images.iter().filter(|img| img.front) {
             paint_image(&mut rgb, layout.width, layout.height, img, layout.dpi)?;
@@ -4817,7 +5177,7 @@ fn parse_plain_cell(
                 }
             }
             "p" => {
-                let item = paragraph_kind(pkg, doc_part, child, dpi, defaults)?;
+                let item = paragraph_kind(pkg, doc_part, child, dpi, defaults, None)?;
                 if !item.floats.is_empty() {
                     return Err(unsupported());
                 }
