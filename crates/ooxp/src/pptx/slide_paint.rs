@@ -4607,8 +4607,9 @@ fn paint_rect(
         return Ok(());
     }
     if sp_pr.child_by_local("gradFill").is_some() {
-        let grad = linear_gradient(pkg, part, sp_pr).ok_or_else(unsupported)?;
-        fill_gradient(rgb, width, height, x, y, w, h, grad);
+        if let Some(grad) = shape_gradient(pkg, part, sp_pr) {
+            fill_gradient(rgb, width, height, x, y, w, h, grad);
+        }
         overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
         paint_rect_inner_and_tx(
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
@@ -4689,7 +4690,7 @@ fn parse_shape_line_fill(
         return Ok(Some(ShapeLineFill::Patt(parse_patt_fill(pkg, part, el)?)));
     }
     if let Some(el) = ln.child_by_local("gradFill") {
-        return Ok(linear_gradient_el(pkg, part, el).map(ShapeLineFill::Grad));
+        return Ok(shape_gradient_el(pkg, part, el).map(ShapeLineFill::Grad));
     }
     if ln.child_by_local("blipFill").is_some() {
         return Ok(Some(ShapeLineFill::Blip));
@@ -5230,7 +5231,7 @@ fn paint_turned_rect_remainder(
         let patt = parse_patt_fill(pkg, part, fill)?;
         fill_rings_pattern(rgb, width, height, &rings, patt, dpi, xf, yf);
     } else if sp_pr.child_by_local("gradFill").is_some() {
-        if let Some(grad) = linear_gradient(pkg, part, sp_pr) {
+        if let Some(grad) = shape_gradient(pkg, part, sp_pr) {
             fill_rings_gradient(
                 rgb, width, height, &rings, &grad, xf, yf, wf, hf, ang, flip_h, flip_v,
             );
@@ -6291,7 +6292,7 @@ fn shape_paint(pkg: &Package, part: &str, sp_pr: &Element) -> Result<(RgbaFill, 
             None,
         ));
     }
-    if let Some(grad) = linear_gradient(pkg, part, sp_pr) {
+    if let Some(grad) = shape_gradient(pkg, part, sp_pr) {
         return Ok((
             RgbaFill {
                 color: grad.start.color,
@@ -6302,7 +6303,8 @@ fn shape_paint(pkg: &Package, part: &str, sp_pr: &Element) -> Result<(RgbaFill, 
         ));
     }
     if sp_pr.child_by_local("gradFill").is_some() {
-        return Err(unsupported());
+        // 无法解析时跳过填充，不再整页失败。页底仍走原来的铺白路径。
+        return Ok((empty_fill(), None));
     }
     // blipFill 由 paint_* 另画；这里不当成纯色，避免盖住图片。
     Ok((empty_fill(), None))
@@ -6348,12 +6350,13 @@ fn connector_stroke(
             });
         }
         if ln.child_by_local("gradFill").is_some() {
-            let grad = line_linear_gradient(pkg, part, sp_pr).ok_or_else(unsupported)?;
-            return Ok(ConnectorStroke {
-                color: grad.start.color,
-                width: stroke_width_f(sp_pr, dpi),
-                grad: Some(grad),
-            });
+            if let Some(grad) = line_linear_gradient(pkg, part, sp_pr) {
+                return Ok(ConnectorStroke {
+                    color: grad.start.color,
+                    width: stroke_width_f(sp_pr, dpi),
+                    grad: Some(grad),
+                });
+            }
         }
     }
     let (color, width) = line_stroke(pkg, part, sp, sp_pr, dpi)?;
@@ -6365,9 +6368,10 @@ fn connector_stroke(
 }
 
 fn line_linear_gradient(pkg: &Package, part: &str, sp_pr: &Element) -> Option<LinearGrad> {
-    let grad = linear_gradient_el(pkg, part, sp_pr.child_by_local("ln")?.child_by_local("gradFill")?)?;
+    let mut grad = shape_gradient_el(pkg, part, sp_pr.child_by_local("ln")?.child_by_local("gradFill")?)?;
     if grad.path.is_some() {
-        return None;
+        grad.path = None;
+        grad.ang = 0;
     }
     Some(grad)
 }
@@ -6572,6 +6576,95 @@ fn linear_gradient_el(pkg: &Package, part: &str, grad: &Element) -> Option<Linea
             b: coord("b")?,
         }),
         ..built
+    })
+}
+
+/// 形状上的渐变：缺 fillToRect、缺 lin/path、或同时写了 lin 与 path 时尽量画出来，不再因此整页失败。
+/// 页底仍走 linear_gradient，未覆盖的路径渐变继续铺白。
+fn shape_gradient(pkg: &Package, part: &str, sp_pr: &Element) -> Option<LinearGrad> {
+    shape_gradient_el(pkg, part, sp_pr.child_by_local("gradFill")?)
+}
+
+fn shape_gradient_el(pkg: &Package, part: &str, grad: &Element) -> Option<LinearGrad> {
+    let raw: Vec<&Element> = grad
+        .child_by_local("gsLst")?
+        .element_children()
+        .filter(|el| el.local_name() == "gs")
+        .collect();
+    let mut parsed: Vec<(i64, GradStop)> = Vec::new();
+    for el in raw {
+        let Some(pos) = el.attr("pos").unwrap_or("0").parse::<i64>().ok() else {
+            continue;
+        };
+        let Some((color, alpha)) = gs_rgba(pkg, part, el) else {
+            continue;
+        };
+        parsed.push((pos, GradStop { color, alpha }));
+    }
+    if parsed.is_empty() {
+        return None;
+    }
+    parsed.sort_by_key(|item| item.0);
+    if parsed.len() == 1 {
+        let stop = parsed[0].1;
+        parsed = vec![(0, stop), (100_000, stop)];
+    }
+    let start = parsed[0].1;
+    let end = parsed[parsed.len() - 1].1;
+    let built = LinearGrad {
+        start,
+        end,
+        ang: 0,
+        path: None,
+        stops: parsed,
+    };
+    let lin = grad.child_by_local("lin");
+    let path_el = grad.child_by_local("path");
+    if let Some(path_el) = path_el {
+        if let Some(path) = parse_shape_path_grad(path_el) {
+            return Some(LinearGrad {
+                path: Some(path),
+                ..built
+            });
+        }
+        if lin.is_none() {
+            return Some(built);
+        }
+    }
+    if let Some(lin) = lin {
+        let ang: i64 = lin.attr("ang").unwrap_or("0").parse().unwrap_or(0);
+        return Some(LinearGrad { ang, ..built });
+    }
+    Some(built)
+}
+
+fn parse_shape_path_grad(path: &Element) -> Option<PathGrad> {
+    let kind = match path.attr("path")? {
+        "circle" => PathKind::Circle,
+        "rect" => PathKind::Rect,
+        "shape" => PathKind::Shape,
+        _ => return None,
+    };
+    let Some(fill_to) = path.child_by_local("fillToRect") else {
+        // Office 省略 fillToRect 时按中心焦点画，不是全 0。
+        return Some(PathGrad {
+            kind,
+            l: 50_000,
+            t: 50_000,
+            r: 50_000,
+            b: 50_000,
+        });
+    };
+    let coord = |name: &str| match fill_to.attr(name) {
+        None => Some(0),
+        Some(raw) => raw.parse().ok().or(Some(0)),
+    };
+    Some(PathGrad {
+        kind,
+        l: coord("l")?,
+        t: coord("t")?,
+        r: coord("r")?,
+        b: coord("b")?,
     })
 }
 
@@ -11215,25 +11308,26 @@ fn paint_geom_layers(
             fill_rings_pattern(rgb, width, height, &layer.rings, patt, dpi, box_x, box_y);
         }
     } else if sp_pr.child_by_local("gradFill").is_some() {
-        let grad = linear_gradient(pkg, part, sp_pr).ok_or_else(unsupported)?;
-        for layer in layers {
-            if layer.fill == super::geom_path::FillShade::None {
-                continue;
+        if let Some(grad) = shape_gradient(pkg, part, sp_pr) {
+            for layer in layers {
+                if layer.fill == super::geom_path::FillShade::None {
+                    continue;
+                }
+                fill_rings_gradient(
+                    rgb,
+                    width,
+                    height,
+                    &layer.rings,
+                    &grad,
+                    box_x,
+                    box_y,
+                    box_w,
+                    box_h,
+                    shape_rot,
+                    flip_h,
+                    flip_v,
+                );
             }
-            fill_rings_gradient(
-                rgb,
-                width,
-                height,
-                &layer.rings,
-                &grad,
-                box_x,
-                box_y,
-                box_w,
-                box_h,
-                shape_rot,
-                flip_h,
-                flip_v,
-            );
         }
     } else if let Some(fill) = sp_pr.child_by_local("blipFill") {
         for layer in layers {
@@ -11928,7 +12022,7 @@ fn shape_fill_sampler(
         }
         return FillSampler::None;
     }
-    if let Some(grad) = linear_gradient(pkg, part, sp_pr) {
+    if let Some(grad) = shape_gradient(pkg, part, sp_pr) {
         return FillSampler::Grad {
             grad,
             box_x,
@@ -12102,10 +12196,11 @@ fn paint_turned_rect_grad_or_blip(
     ];
     let rings = [ring.clone()];
     if has_grad {
-        let grad = linear_gradient(pkg, part, sp_pr).ok_or_else(unsupported)?;
-        fill_rings_gradient(
-            rgb, width, height, &rings, &grad, xf, yf, wf, hf, ang, flip_h, flip_v,
-        );
+        if let Some(grad) = shape_gradient(pkg, part, sp_pr) {
+            fill_rings_gradient(
+                rgb, width, height, &rings, &grad, xf, yf, wf, hf, ang, flip_h, flip_v,
+            );
+        }
     } else if let Some(fill) = sp_pr.child_by_local("blipFill") {
         paint_rings_blip(
             pkg, part, fill, rgb, width, height, dpi, &rings, xf, yf, wf, hf, ang, flip_h, flip_v,
@@ -13720,9 +13815,11 @@ fn overlay_fill(
         let rgba = color_rgba(pkg, part, clr).ok_or_else(unsupported)?;
         return Ok(OverlayFill::Solid(rgba));
     }
-    if let Some(grad) = node.child_by_local("gradFill") {
-        let grad = linear_gradient_el(pkg, part, grad).ok_or_else(unsupported)?;
-        return Ok(OverlayFill::Grad(grad));
+    if let Some(fill) = node.child_by_local("gradFill") {
+        if let Some(grad) = shape_gradient_el(pkg, part, fill) {
+            return Ok(OverlayFill::Grad(grad));
+        }
+        return Ok(OverlayFill::Solid(([0, 0, 0], 0)));
     }
     if let Some(patt) = node.child_by_local("pattFill") {
         return Ok(OverlayFill::Patt(parse_patt_fill(pkg, part, patt)?));

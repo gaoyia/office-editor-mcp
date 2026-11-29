@@ -10399,6 +10399,71 @@ fn with_named_path_gradient(xml: String, path: &str) -> String {
     out
 }
 
+fn with_path_gradient_no_fill_to(xml: String, path: &str) -> String {
+    let Some(start) = xml.find("<a:lin") else {
+        panic!("no linear gradient: {xml}");
+    };
+    let rest = &xml[start..];
+    let end = if let Some(rel) = rest.find("/>") {
+        start + rel + 2
+    } else if let Some(rel) = rest.find("</a:lin>") {
+        start + rel + "</a:lin>".len()
+    } else {
+        panic!("no lin end: {xml}");
+    };
+    let mut out = String::new();
+    out.push_str(&xml[..start]);
+    out.push_str(&format!(r#"<a:path path="{path}"/>"#));
+    out.push_str(&xml[end..]);
+    out
+}
+
+fn keep_lin_and_add_path(xml: String) -> String {
+    let Some(start) = xml.find("<a:lin") else {
+        panic!("no linear gradient: {xml}");
+    };
+    let rest = &xml[start..];
+    let end = if let Some(rel) = rest.find("/>") {
+        start + rel + 2
+    } else if let Some(rel) = rest.find("</a:lin>") {
+        start + rel + "</a:lin>".len()
+    } else {
+        panic!("no lin end: {xml}");
+    };
+    let mut out = String::new();
+    out.push_str(&xml[..end]);
+    out.push_str(r#"<a:path path="circle"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path>"#);
+    out.push_str(&xml[end..]);
+    out
+}
+
+fn strip_lin_or_path(xml: String) -> String {
+    let mut out = xml;
+    if let Some(start) = out.find("<a:lin") {
+        let rest = &out[start..];
+        let end = if let Some(rel) = rest.find("/>") {
+            start + rel + 2
+        } else if let Some(rel) = rest.find("</a:lin>") {
+            start + rel + "</a:lin>".len()
+        } else {
+            panic!("no lin end: {out}");
+        };
+        out = format!("{}{}", &out[..start], &out[end..]);
+    }
+    if let Some(start) = out.find("<a:path") {
+        let rest = &out[start..];
+        let end = if let Some(rel) = rest.find("/>") {
+            start + rel + 2
+        } else if let Some(rel) = rest.find("</a:path>") {
+            start + rel + "</a:path>".len()
+        } else {
+            panic!("no path end: {out}");
+        };
+        out = format!("{}{}", &out[..start], &out[end..]);
+    }
+    out
+}
+
 #[test]
 fn non_right_angle_gradient_on_a_preset_is_clipped_to_the_shape() {
     let page = rgb_at(0xAABBCC);
@@ -10710,6 +10775,57 @@ fn path_gradients_keep_mid_stops_and_many_stops() {
     let edge = pixel(&rgb, w, 240, 100);
     assert!(center[0] > 200 && center[2] < 80, "20-stop path center stays red {center:?}");
     assert!(edge[2] > edge[0], "20-stop path toward the side goes blue {edge:?}");
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn unparsed_path_gradients_on_shapes_still_export() {
+    let page = rgb_at(0xAABBCC);
+    let base = preset_grad_deck("unparsed-path-base", "rect", 0);
+
+    let no_fillto = tmp("unparsed-path-nofillto");
+    rewrite_slide(&base, &no_fillto, |xml| {
+        with_path_gradient_no_fill_to(xml, "circle")
+    });
+    let (w, rgb) = export_slide_png(&no_fillto, "unparsed-path-nofillto-out");
+    assert_ne!(
+        pixel(&rgb, w, 240, 144),
+        page,
+        "path without fillToRect should still paint"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+
+    let no_kind = tmp("unparsed-path-nokind");
+    rewrite_slide(&base, &no_kind, strip_lin_or_path);
+    let (w, rgb) = export_slide_png(&no_kind, "unparsed-path-nokind-out");
+    assert_ne!(
+        pixel(&rgb, w, 240, 144),
+        page,
+        "gradFill without lin/path should still paint"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+
+    let both = tmp("unparsed-path-both");
+    rewrite_slide(&base, &both, keep_lin_and_add_path);
+    let (w, rgb) = export_slide_png(&both, "unparsed-path-both-out");
+    assert_ne!(
+        pixel(&rgb, w, 240, 144),
+        page,
+        "lin plus path should still paint"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+
+    let tri = preset_grad_deck("unparsed-path-tri", "triangle", 0);
+    let tri_deck = tmp("unparsed-path-tri-deck");
+    rewrite_slide(&tri, &tri_deck, |xml| {
+        with_path_gradient_no_fill_to(xml, "shape")
+    });
+    let (w, rgb) = export_slide_png(&tri_deck, "unparsed-path-tri-out");
+    assert_ne!(
+        pixel(&rgb, w, 240, 130),
+        page,
+        "triangle path grad without fillToRect should still paint"
+    );
     assert_eq!(pixel(&rgb, w, 50, 50), page);
 }
 
