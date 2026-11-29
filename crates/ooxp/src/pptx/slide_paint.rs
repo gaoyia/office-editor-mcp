@@ -2259,6 +2259,88 @@ fn rotate_about(px: f64, py: f64, cx: f64, cy: f64, ang: f64) -> (f64, f64) {
     (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
 }
 
+/// 画布坐标回到未旋转、未翻转的局部框。先逆旋转再取消翻转。
+fn world_to_local(
+    x: f64,
+    y: f64,
+    cx: f64,
+    cy: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
+) -> (f64, f64) {
+    let (mut x, mut y) = rotate_about(x, y, cx, cy, -ang);
+    if flip_h {
+        x = 2.0 * cx - x;
+    }
+    if flip_v {
+        y = 2.0 * cy - y;
+    }
+    (x, y)
+}
+
+/// 旋转后外接框，含 `pad` 像素边距。翻转不改变外接框。
+fn turned_aabb(x: f64, y: f64, w: f64, h: f64, ang: f64, pad: f64) -> (i32, i32, i32, i32) {
+    let cx = x + w / 2.0;
+    let cy = y + h / 2.0;
+    let pts = [
+        rotate_about(x, y, cx, cy, ang),
+        rotate_about(x + w, y, cx, cy, ang),
+        rotate_about(x + w, y + h, cx, cy, ang),
+        rotate_about(x, y + h, cx, cy, ang),
+    ];
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (px, py) in pts {
+        min_x = min_x.min(px);
+        min_y = min_y.min(py);
+        max_x = max_x.max(px);
+        max_y = max_y.max(py);
+    }
+    (
+        (min_x - pad).floor() as i32,
+        (min_y - pad).floor() as i32,
+        (max_x + pad).ceil() as i32,
+        (max_y + pad).ceil() as i32,
+    )
+}
+
+fn ellipse_cover_at(lx: f64, ly: f64, cx: f64, cy: f64, rx: f64, ry: f64) -> f64 {
+    if rx <= 0.0 || ry <= 0.0 {
+        return 0.0;
+    }
+    let nx = (lx - cx) / rx;
+    let ny = (ly - cy) / ry;
+    let unit = (nx * nx + ny * ny).sqrt();
+    (0.5 - (unit - 1.0) * rx.min(ry)).clamp(0.0, 1.0)
+}
+
+fn inside_round_at(lx: f64, ly: f64, x: f64, y: f64, w: f64, h: f64, radius: f64) -> bool {
+    if lx < x || ly < y || lx >= x + w || ly >= y + h {
+        return false;
+    }
+    let r = radius.max(0.0).min(w / 2.0).min(h / 2.0);
+    if r <= 0.0 {
+        return true;
+    }
+    let (cx, cy) = if lx < x + r && ly < y + r {
+        (x + r, y + r)
+    } else if lx >= x + w - r && ly < y + r {
+        (x + w - r, y + r)
+    } else if lx < x + r && ly >= y + h - r {
+        (x + r, y + h - r)
+    } else if lx >= x + w - r && ly >= y + h - r {
+        (x + w - r, y + h - r)
+    } else {
+        return true;
+    };
+    let dx = lx - cx;
+    let dy = ly - cy;
+    dx * dx + dy * dy <= r * r
+}
+
 fn rotate_pts(pts: &[(f32, f32)], cx: f64, cy: f64, ang: f64) -> Vec<(f32, f32)> {
     if ang == 0.0 {
         return pts.to_vec();
@@ -3436,6 +3518,20 @@ fn paint_ellipse(
     let Some(oval) = oval_box(sp_pr, chain, dpi)? else {
         return Ok(());
     };
+    if oval_is_turned(&oval) {
+        return paint_ellipse_turned(
+            pkg,
+            part,
+            sp,
+            sp_pr,
+            rgb,
+            width,
+            height,
+            dpi,
+            &oval,
+            shadow.as_ref(),
+        );
+    }
     if let Some(shadow) = shadow.as_ref() {
         let cx = oval.x + oval.w / 2.0;
         let cy = oval.y + oval.h / 2.0;
@@ -3535,6 +3631,20 @@ fn paint_round(
     let Some(round) = round_box(sp_pr, chain, dpi)? else {
         return Ok(());
     };
+    if round_is_turned(&round) {
+        return paint_round_turned(
+            pkg,
+            part,
+            sp,
+            sp_pr,
+            rgb,
+            width,
+            height,
+            dpi,
+            &round,
+            shadow.as_ref(),
+        );
+    }
     if let Some(shadow) = shadow.as_ref() {
         paint_parsed_outer_shadow(
             rgb,
@@ -3682,6 +3792,341 @@ fn paint_round(
     Ok(())
 }
 
+fn paint_ellipse_turned(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    oval: &Oval,
+    shadow: Option<&super::outer_shadow::OuterShadow>,
+) -> Result<(), Error> {
+    let cx = oval.x + oval.w / 2.0;
+    let cy = oval.y + oval.h / 2.0;
+    let rx = oval.w / 2.0;
+    let ry = oval.h / 2.0;
+    let pad = oval.stroke_f.max(0.0) + 2.0;
+    let (x0, y0, x1, y1) = turned_aabb(oval.x, oval.y, oval.w, oval.h, oval.ang, pad);
+    let cover = |px: i32, py: i32| -> u8 {
+        let (lx, ly) = world_to_local(
+            f64::from(px) + 0.5,
+            f64::from(py) + 0.5,
+            cx,
+            cy,
+            oval.ang,
+            oval.flip_h,
+            oval.flip_v,
+        );
+        cover_byte(ellipse_cover_at(lx, ly, cx, cy, rx, ry), 255)
+    };
+    if let Some(shadow) = shadow {
+        paint_parsed_outer_shadow(
+            rgb, width, height, dpi, shadow, oval.ang, x0, y0, x1, y1, cover,
+        );
+    }
+    if let Some(fill) = sp_pr.child_by_local("blipFill") {
+        paint_turned_blip(
+            pkg,
+            part,
+            fill,
+            rgb,
+            width,
+            height,
+            dpi,
+            oval.x,
+            oval.y,
+            oval.w,
+            oval.h,
+            oval.ang,
+            oval.flip_h,
+            oval.flip_v,
+            x0,
+            y0,
+            x1,
+            y1,
+            |lx, ly| cover_byte(ellipse_cover_at(lx, ly, cx, cy, rx, ry), 255),
+        )?;
+    }
+    if let Some(fill) = sp_pr.child_by_local("pattFill") {
+        let patt = parse_patt_fill(pkg, part, fill)?;
+        paint_turned_patt(
+            rgb,
+            width,
+            height,
+            dpi,
+            patt,
+            oval.x,
+            oval.y,
+            x0,
+            y0,
+            x1,
+            y1,
+            cx,
+            cy,
+            oval.ang,
+            oval.flip_h,
+            oval.flip_v,
+            |lx, ly| cover_byte(ellipse_cover_at(lx, ly, cx, cy, rx, ry), 255),
+        );
+    }
+    fill_ellipse_turned(rgb, width, height, oval);
+    paint_tx(
+        sp,
+        oval.x.round() as i32,
+        oval.y.round() as i32,
+        oval.w.round() as i32,
+        oval.h.round() as i32,
+        rgb,
+        width,
+        height,
+        dpi,
+    );
+    Ok(())
+}
+
+fn paint_round_turned(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    round: &Round,
+    shadow: Option<&super::outer_shadow::OuterShadow>,
+) -> Result<(), Error> {
+    let cx = round.xf + round.wf / 2.0;
+    let cy = round.yf + round.hf / 2.0;
+    let pad = round.stroke_f.max(0.0) + 2.0;
+    let (x0, y0, x1, y1) = turned_aabb(round.xf, round.yf, round.wf, round.hf, round.ang, pad);
+    let cover = |px: i32, py: i32| -> u8 {
+        let (lx, ly) = world_to_local(
+            f64::from(px) + 0.5,
+            f64::from(py) + 0.5,
+            cx,
+            cy,
+            round.ang,
+            round.flip_h,
+            round.flip_v,
+        );
+        if inside_round_at(
+            lx,
+            ly,
+            round.xf,
+            round.yf,
+            round.wf,
+            round.hf,
+            round.radius_f,
+        ) {
+            255
+        } else {
+            0
+        }
+    };
+    if let Some(shadow) = shadow {
+        paint_parsed_outer_shadow(
+            rgb, width, height, dpi, shadow, round.ang, x0, y0, x1, y1, cover,
+        );
+    }
+    if let Some(fill) = sp_pr.child_by_local("blipFill") {
+        paint_turned_blip(
+            pkg,
+            part,
+            fill,
+            rgb,
+            width,
+            height,
+            dpi,
+            round.xf,
+            round.yf,
+            round.wf,
+            round.hf,
+            round.ang,
+            round.flip_h,
+            round.flip_v,
+            x0,
+            y0,
+            x1,
+            y1,
+            |lx, ly| {
+                if inside_round_at(
+                    lx,
+                    ly,
+                    round.xf,
+                    round.yf,
+                    round.wf,
+                    round.hf,
+                    round.radius_f,
+                ) {
+                    255
+                } else {
+                    0
+                }
+            },
+        )?;
+    }
+    if let Some(fill) = sp_pr.child_by_local("pattFill") {
+        let patt = parse_patt_fill(pkg, part, fill)?;
+        paint_turned_patt(
+            rgb,
+            width,
+            height,
+            dpi,
+            patt,
+            round.xf,
+            round.yf,
+            x0,
+            y0,
+            x1,
+            y1,
+            cx,
+            cy,
+            round.ang,
+            round.flip_h,
+            round.flip_v,
+            |lx, ly| {
+                if inside_round_at(
+                    lx,
+                    ly,
+                    round.xf,
+                    round.yf,
+                    round.wf,
+                    round.hf,
+                    round.radius_f,
+                ) {
+                    255
+                } else {
+                    0
+                }
+            },
+        );
+    }
+    fill_round_turned(rgb, width, height, round);
+    paint_tx(
+        sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
+    );
+    Ok(())
+}
+
+fn paint_turned_patt(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    patt: super::pattern_fill::PatternFill,
+    origin_x: f64,
+    origin_y: f64,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cx: f64,
+    cy: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
+    cover_at: impl Fn(f64, f64) -> u8,
+) {
+    let dpi_f = dpi.get();
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (lx, ly) = world_to_local(
+                f64::from(px) + 0.5,
+                f64::from(py) + 0.5,
+                cx,
+                cy,
+                ang,
+                flip_h,
+                flip_v,
+            );
+            let cov = cover_at(lx, ly);
+            if cov == 0 {
+                continue;
+            }
+            let dx = (lx - origin_x).floor() as i32;
+            let dy = (ly - origin_y).floor() as i32;
+            blend(
+                rgb,
+                width,
+                height,
+                px,
+                py,
+                patt.color_at(dx, dy, dpi_f),
+                cov,
+            );
+        }
+    }
+}
+
+fn paint_turned_blip(
+    pkg: &Package,
+    part: &str,
+    fill: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover_at: impl Fn(f64, f64) -> u8,
+) -> Result<(), Error> {
+    if parse_tile(fill, dpi)?.is_some() || fill_rect_moves(fill) {
+        return Err(unsupported());
+    }
+    let image = load_blip_png(pkg, part, fill)?;
+    let crop = source_window(fill, image.w, image.h)?;
+    let cx = box_x + box_w / 2.0;
+    let cy = box_y + box_h / 2.0;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (lx, ly) = world_to_local(
+                f64::from(px) + 0.5,
+                f64::from(py) + 0.5,
+                cx,
+                cy,
+                ang,
+                flip_h,
+                flip_v,
+            );
+            let cov = cover_at(lx, ly);
+            if cov == 0 {
+                continue;
+            }
+            if box_w <= 0.0 || box_h <= 0.0 {
+                continue;
+            }
+            let u = (lx - box_x) / box_w;
+            let v = (ly - box_y) / box_h;
+            let Some((color, alpha)) = sample_rgba(&image, u, v, crop) else {
+                continue;
+            };
+            blend(
+                rgb,
+                width,
+                height,
+                px,
+                py,
+                color,
+                cover_byte(1.0, alpha).min(cov),
+            );
+        }
+    }
+    Ok(())
+}
+
 struct Oval {
     x: f64,
     y: f64,
@@ -3692,6 +4137,9 @@ struct Oval {
     stroke: Option<[u8; 3]>,
     /// 描边宽度，单位是像素。12700 EMU 是 1.333。
     stroke_f: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
 }
 
 struct Round {
@@ -3710,6 +4158,13 @@ struct Round {
     stroke_f: f64,
     edge_r: i32,
     edge_b: i32,
+    xf: f64,
+    yf: f64,
+    wf: f64,
+    hf: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
 }
 
 fn oval_box(
@@ -3717,9 +4172,6 @@ fn oval_box(
     chain: &[super::layout_check::GroupXfrm],
     dpi: RenderDpi,
 ) -> Result<Option<Oval>, Error> {
-    if rotated(sp_pr) {
-        return Err(unsupported());
-    }
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Ok(None);
     };
@@ -3738,6 +4190,9 @@ fn oval_box(
         grad,
         stroke: stroke_color(sp_pr)?,
         stroke_f: stroke_width_f(sp_pr, dpi),
+        ang: rot_radians(xfrm.attr("rot"))?,
+        flip_h: crate::xml::attr_is_true(xfrm, "flipH"),
+        flip_v: crate::xml::attr_is_true(xfrm, "flipV"),
     }))
 }
 
@@ -3746,9 +4201,6 @@ fn round_box(
     chain: &[super::layout_check::GroupXfrm],
     dpi: RenderDpi,
 ) -> Result<Option<Round>, Error> {
-    if rotated(sp_pr) {
-        return Err(unsupported());
-    }
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Ok(None);
     };
@@ -3777,6 +4229,13 @@ fn round_box(
         stroke_f: stroke_width_f(sp_pr, dpi),
         edge_r: emu_px(ex.saturating_add(ecx), dpi),
         edge_b: emu_px(ey.saturating_add(ecy), dpi),
+        xf: emu_f(ex, dpi),
+        yf: emu_f(ey, dpi),
+        wf: emu_f(ecx, dpi),
+        hf: emu_f(ecy, dpi),
+        ang: rot_radians(xfrm.attr("rot"))?,
+        flip_h: crate::xml::attr_is_true(xfrm, "flipH"),
+        flip_v: crate::xml::attr_is_true(xfrm, "flipV"),
     }))
 }
 
@@ -5339,6 +5798,10 @@ fn srgb_mix(start: u8, end: u8, share: f64) -> u8 {
 /// 画椭圆。有描边时外接矩形右和下各加 1 像素，和 PowerPoint 16.0 序号圆一致。
 /// 边缘交给 GDI+ 的抗锯齿。GDI+ 不可用时退回半像素覆盖。
 fn fill_ellipse(rgb: &mut [u8], width: u32, height: u32, oval: &Oval) {
+    if oval.ang != 0.0 || ((oval.flip_h || oval.flip_v) && oval.grad.is_some()) {
+        fill_ellipse_turned(rgb, width, height, oval);
+        return;
+    }
     if oval.grad.is_some()
         && oval.stroke.is_none()
         && fill_ellipse_device_grad(rgb, width, height, oval)
@@ -5349,6 +5812,225 @@ fn fill_ellipse(rgb: &mut [u8], width: u32, height: u32, oval: &Oval) {
         return;
     }
     fill_ellipse_ramp(rgb, width, height, oval);
+}
+
+fn oval_is_turned(oval: &Oval) -> bool {
+    oval.ang != 0.0 || oval.flip_h || oval.flip_v
+}
+
+fn oval_paint_color(oval: &Oval, lx: f64, ly: f64) -> ([u8; 3], u8) {
+    if let Some(grad) = oval.grad {
+        let w = oval.w.round().clamp(1.0, 100_000.0) as i32;
+        let h = oval.h.round().clamp(1.0, 100_000.0) as i32;
+        grad_at(
+            &grad,
+            (lx - oval.x).floor() as i32,
+            (ly - oval.y).floor() as i32,
+            w,
+            h,
+        )
+    } else {
+        (oval.fill.color, oval.fill.alpha)
+    }
+}
+
+/// 绕框中心旋转或翻转后的椭圆：在局部框里取覆盖率和渐变。接近 Office，残差不自动标通过。
+fn fill_ellipse_turned(rgb: &mut [u8], width: u32, height: u32, oval: &Oval) {
+    let path_rx = oval.w / 2.0;
+    let path_ry = oval.h / 2.0;
+    if path_rx <= 0.0 || path_ry <= 0.0 {
+        return;
+    }
+    let inset = if oval.stroke.is_some() {
+        oval.stroke_f / 2.0
+    } else {
+        0.0
+    };
+    let fill_rx = (path_rx - inset).max(0.0);
+    let fill_ry = (path_ry - inset).max(0.0);
+    let cx = oval.x + path_rx;
+    let cy = oval.y + path_ry;
+    let same = oval
+        .stroke
+        .is_some_and(|color| oval.fill.on && color == oval.fill.color);
+    let outer_rx = if same { fill_rx } else { path_rx + inset };
+    let outer_ry = if same { fill_ry } else { path_ry + inset };
+    let pad = outer_rx.max(outer_ry) - path_rx.min(path_ry) + 2.0;
+    let (x0, y0, x1, y1) = turned_aabb(oval.x, oval.y, oval.w, oval.h, oval.ang, pad.max(2.0));
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (lx, ly) = world_to_local(
+                f64::from(px) + 0.5,
+                f64::from(py) + 0.5,
+                cx,
+                cy,
+                oval.ang,
+                oval.flip_h,
+                oval.flip_v,
+            );
+            let fill_cov = if oval.fill.on && fill_rx > 0.0 && fill_ry > 0.0 {
+                ellipse_cover_at(lx, ly, cx, cy, fill_rx, fill_ry)
+            } else {
+                0.0
+            };
+            if let Some(color) = oval.stroke {
+                if !same && outer_rx > 0.0 && outer_ry > 0.0 {
+                    let outer = ellipse_cover_at(lx, ly, cx, cy, outer_rx, outer_ry);
+                    let stroke_cov = (outer - fill_cov).clamp(0.0, 1.0);
+                    if oval.fill.on && fill_cov > 0.0 {
+                        let (fill_color, alpha) = oval_paint_color(oval, lx, ly);
+                        blend(
+                            rgb,
+                            width,
+                            height,
+                            px,
+                            py,
+                            fill_color,
+                            cover_byte(fill_cov, alpha),
+                        );
+                    }
+                    if stroke_cov > 0.0 {
+                        blend(
+                            rgb,
+                            width,
+                            height,
+                            px,
+                            py,
+                            color,
+                            cover_byte(stroke_cov, 255),
+                        );
+                    }
+                    continue;
+                }
+            }
+            if fill_cov > 0.0 {
+                let (color, alpha) = oval_paint_color(oval, lx, ly);
+                blend(
+                    rgb,
+                    width,
+                    height,
+                    px,
+                    py,
+                    color,
+                    cover_byte(fill_cov, alpha),
+                );
+            }
+        }
+    }
+}
+
+fn round_is_turned(round: &Round) -> bool {
+    round.ang != 0.0 || round.flip_h || round.flip_v
+}
+
+fn round_paint_color(round: &Round, lx: f64, ly: f64) -> ([u8; 3], u8) {
+    if let Some(grad) = round.grad {
+        let w = round.wf.round().clamp(1.0, 100_000.0) as i32;
+        let h = round.hf.round().clamp(1.0, 100_000.0) as i32;
+        grad_at(
+            &grad,
+            (lx - round.xf).floor() as i32,
+            (ly - round.yf).floor() as i32,
+            w,
+            h,
+        )
+    } else {
+        (round.fill.color, round.fill.alpha)
+    }
+}
+
+/// 绕框中心旋转或翻转后的圆角矩形。拐角按局部框判断。接近 Office，残差不自动标通过。
+fn fill_round_turned(rgb: &mut [u8], width: u32, height: u32, round: &Round) {
+    let pad = round.stroke_f.max(0.0) + 2.0;
+    let (x0, y0, x1, y1) = turned_aabb(round.xf, round.yf, round.wf, round.hf, round.ang, pad);
+    let cx = round.xf + round.wf / 2.0;
+    let cy = round.yf + round.hf / 2.0;
+    let inset = if round.stroke.is_some() {
+        (round.stroke_f / 2.0)
+            .min(round.wf / 2.0)
+            .min(round.hf / 2.0)
+    } else {
+        0.0
+    };
+    let fill_x = round.xf + inset;
+    let fill_y = round.yf + inset;
+    let fill_w = (round.wf - 2.0 * inset).max(0.0);
+    let fill_h = (round.hf - 2.0 * inset).max(0.0);
+    let fill_r = (round.radius_f - inset).max(0.0);
+    let outer_x = round.xf - inset;
+    let outer_y = round.yf - inset;
+    let outer_w = round.wf + 2.0 * inset;
+    let outer_h = round.hf + 2.0 * inset;
+    let outer_r = round.radius_f + inset;
+    let same = round
+        .stroke
+        .is_some_and(|color| round.fill.on && color == round.fill.color);
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (lx, ly) = world_to_local(
+                f64::from(px) + 0.5,
+                f64::from(py) + 0.5,
+                cx,
+                cy,
+                round.ang,
+                round.flip_h,
+                round.flip_v,
+            );
+            let in_fill = round.fill.on
+                && fill_w > 0.0
+                && fill_h > 0.0
+                && inside_round_at(lx, ly, fill_x, fill_y, fill_w, fill_h, fill_r);
+            if let Some(color) = round.stroke {
+                if !same && inset > 0.0 {
+                    let in_outer =
+                        inside_round_at(lx, ly, outer_x, outer_y, outer_w, outer_h, outer_r);
+                    if in_fill {
+                        let (fill_color, alpha) = round_paint_color(round, lx, ly);
+                        blend(rgb, width, height, px, py, fill_color, alpha);
+                    }
+                    if in_outer && !in_fill {
+                        blend(rgb, width, height, px, py, color, 255);
+                    }
+                    continue;
+                }
+            }
+            if in_fill {
+                let (color, alpha) = round_paint_color(round, lx, ly);
+                blend(rgb, width, height, px, py, color, alpha);
+            }
+        }
+    }
+}
+
+fn sample_rgba(
+    image: &Rgba,
+    u: f64,
+    v: f64,
+    crop: Option<(u32, u32, u32, u32)>,
+) -> Option<([u8; 3], u8)> {
+    if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+        return None;
+    }
+    let (sx, sy, sw, sh) = match crop {
+        Some((x, y, w, h)) => (x, y, w, h),
+        None => (0, 0, image.w, image.h),
+    };
+    if sw == 0 || sh == 0 {
+        return None;
+    }
+    let x = sx.saturating_add(((u * f64::from(sw)).floor() as u32).min(sw.saturating_sub(1)));
+    let y = sy.saturating_add(((v * f64::from(sh)).floor() as u32).min(sh.saturating_sub(1)));
+    if x >= image.w || y >= image.h {
+        return None;
+    }
+    let i = ((y * image.w + x) * 4) as usize;
+    if i + 3 >= image.px.len() {
+        return None;
+    }
+    Some((
+        [image.px[i], image.px[i + 1], image.px[i + 2]],
+        image.px[i + 3],
+    ))
 }
 
 /// 渐变椭圆用 GDI+ 覆盖率，再按像素取渐变色。软件斜坡对不上 Office 16.0 的抗锯齿边。
@@ -8214,6 +8896,9 @@ mod tests {
             grad: None,
             stroke: Some([46, 117, 182]),
             stroke_f: 1.333,
+            ang: 0.0,
+            flip_h: false,
+            flip_v: false,
         };
         assert_eq!(ellipse_device_box(&oval, true), Some((105, 226, 74, 74)));
         assert_eq!(ellipse_device_box(&oval, false), Some((105, 226, 73, 73)));
@@ -8351,6 +9036,9 @@ mod tests {
                 grad: None,
                 stroke: Some([46, 117, 182]),
                 stroke_f: 1.333,
+                ang: 0.0,
+                flip_h: false,
+                flip_v: false,
             },
         );
         let at = |x: usize, y: usize| {

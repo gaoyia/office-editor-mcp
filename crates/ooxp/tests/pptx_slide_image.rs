@@ -6154,6 +6154,151 @@ fn connector_outer_shadow_still_fails_the_slide() {
     export_must_fail(&deck, "shdw-cxn-out");
 }
 
+fn with_xfrm_rot(xml: String, rot: &str, flip_h: bool, flip_v: bool) -> String {
+    let mut attrs = format!(r#"rot="{rot}""#);
+    if flip_h {
+        attrs.push_str(r#" flipH="1""#);
+    }
+    if flip_v {
+        attrs.push_str(r#" flipV="1""#);
+    }
+    let needle = "<p:spPr><a:xfrm>";
+    let Some(at) = xml.find(needle) else {
+        panic!("no shape xfrm: {xml}");
+    };
+    let mut out = String::new();
+    out.push_str(&xml[..at]);
+    out.push_str("<p:spPr><a:xfrm ");
+    out.push_str(&attrs);
+    out.push('>');
+    out.push_str(&xml[at + needle.len()..]);
+    out
+}
+
+#[test]
+fn quarter_turn_ellipse_swaps_the_axes_about_the_center() {
+    let mid = solid_shape_deck("rotov-ell-90", "ellipse", 1_828_800, 914_400, 160, 40);
+    let deck = tmp("rotov-ell-90-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "5400000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-ell-90-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 272, 116), fill, "center");
+    assert_eq!(
+        pixel(&rgb, w, 272, 50),
+        fill,
+        "along the rotated major axis"
+    );
+    assert_eq!(pixel(&rgb, w, 200, 116), page, "old left side should clear");
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn quarter_turn_round_rect_swaps_the_axes_about_the_center() {
+    let mid = solid_shape_deck("rotov-rr-90", "roundRect", 1_828_800, 914_400, 160, 40);
+    let deck = tmp("rotov-rr-90-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "5400000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-rr-90-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 272, 116), fill, "center");
+    assert_eq!(pixel(&rgb, w, 272, 50), fill, "along the rotated long side");
+    assert_eq!(pixel(&rgb, w, 200, 116), page, "old left side should clear");
+}
+
+#[test]
+fn angled_ellipse_and_round_rect_spill_outside_the_unrotated_box() {
+    let mid = solid_shape_deck("rotov-ell-45", "ellipse", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("rotov-ell-45-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-ell-45-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "ellipse center");
+    let spilled = pixel(&rgb, w, 252, 140);
+    assert_eq!(
+        spilled, fill,
+        "45° ellipse should spill below the box {spilled:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 191, 95), page);
+
+    let mid = solid_shape_deck("rotov-rr-45", "roundRect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("rotov-rr-45-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-rr-45-out");
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "roundRect center");
+    let spilled = pixel(&rgb, w, 252, 140);
+    assert_eq!(
+        spilled, fill,
+        "45° roundRect should spill below the box {spilled:?}"
+    );
+}
+
+#[test]
+fn flipped_and_rotated_ellipse_and_round_rect_are_drawn() {
+    let mid = solid_shape_deck("rotov-ell-flip", "ellipse", 1_828_800, 914_400, 160, 40);
+    let deck = tmp("rotov-ell-flip-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", true, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-ell-flip-out");
+    let fill = rgb_at(0x112233);
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 272, 116), fill, "flipped 45° ellipse center");
+    assert_eq!(pixel(&rgb, w, 191, 95), page);
+
+    let mid = solid_shape_deck("rotov-rr-flip", "roundRect", 1_828_800, 914_400, 160, 40);
+    let deck = tmp("rotov-rr-flip-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "5400000", false, true)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-rr-flip-out");
+    assert_eq!(
+        pixel(&rgb, w, 272, 116),
+        fill,
+        "flipped 90° roundRect center"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 272, 50),
+        fill,
+        "flipped 90° roundRect vertical arm"
+    );
+}
+
+#[test]
+fn rotated_ellipse_keeps_a_parsable_outer_shadow() {
+    let mid = solid_shape_deck("rotov-ell-shdw", "ellipse", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("rotov-ell-shdw-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        let xml = with_xfrm_rot(xml, "2700000", false, false);
+        inject_every_sp_pr_effect(
+            xml,
+            &outer_shdw_xml(
+                r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-ell-shdw-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "shape under the shadow");
+    let shadow = pixel(&rgb, w, 260, 148);
+    assert_ne!(
+        shadow, page,
+        "shadow should land outside the fill {shadow:?}"
+    );
+    assert_ne!(shadow, fill);
+}
+
 fn two_rect_group_deck(tag: &str) -> PathBuf {
     let src = tmp(&format!("{tag}-src"));
     run_ok(json!({
