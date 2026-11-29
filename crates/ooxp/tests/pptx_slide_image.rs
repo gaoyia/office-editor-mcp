@@ -5914,7 +5914,7 @@ fn vertical_and_horizontal_merge_fill_spans_the_block() {
 }
 
 #[test]
-fn malformed_vertical_merge_still_fails_the_slide() {
+fn malformed_vertical_merge_still_exports() {
     let deck = tmp("vmerge-bad");
     run_ok(json!({
         "schemaVersion": 1,
@@ -5935,21 +5935,195 @@ fn malformed_vertical_merge_still_fails_the_slide() {
         }
     }));
     let painted = tmp("vmerge-bad-painted");
-    // 只有 vMerge、没有锚格 rowSpan，夹具不完整，保持 NI。
+    // 只有 vMerge、没有锚格 rowSpan：两格各自画出，不再整页失败。
     rewrite_slide(&deck, &painted, |xml| {
         mark_tc_attrs(xml, &["", "vMerge=\"1\""])
     });
     let out = tmp("vmerge-bad.png").with_extension("png");
-    let err = run(&json!({
+    run_ok(json!({
         "schemaVersion": 1,
         "action": "exportSlideImage",
         "path": painted.to_string_lossy(),
         "id": "slide:1",
         "output": out.to_string_lossy()
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    }));
+    let (w, _h, rgb) = decode_rgb(&std::fs::read(&out).unwrap());
+    assert_eq!(
+        pixel(&rgb, w, 192 + 48, 96 + 48),
+        [0x00, 0xAA, 0x00],
+        "top cell fill"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 48, 96 + 144),
+        [0x00, 0xAA, 0x00],
+        "bottom cell fill"
+    );
+}
+
+#[test]
+fn malformed_horizontal_merge_still_exports() {
+    let deck = tmp("hmerge-bad");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 1,
+                    "cols": 2,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 914400,
+                    "cells": [[{ "text": "", "fill": "00AA00" }, { "text": "", "fill": "00AA00" }]]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("hmerge-bad-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        mark_tc_attrs(xml, &["", "hMerge=\"1\""])
+    });
+    let out = tmp("hmerge-bad.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _h, rgb) = decode_rgb(&std::fs::read(&out).unwrap());
+    assert_eq!(
+        pixel(&rgb, w, 192 + 48, 96 + 48),
+        [0x00, 0xAA, 0x00],
+        "left cell fill"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 144, 96 + 48),
+        [0x00, 0xAA, 0x00],
+        "right cell fill"
+    );
+}
+
+#[test]
+fn merge_without_continuation_flag_still_exports() {
+    let deck = tmp("hmerge-nocont");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 1,
+                    "cols": 2,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 914400,
+                    "cells": [[{ "text": "", "fill": "00AA00" }, { "text": "", "fill": "EE4455" }]]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("hmerge-nocont-painted");
+    // 锚格有 gridSpan、后续格没有 hMerge：仍按合并框画锚格填色。
+    rewrite_slide(&deck, &painted, |xml| {
+        mark_tc_attrs(xml, &["gridSpan=\"2\"", ""])
+    });
+    let out = tmp("hmerge-nocont.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _h, rgb) = decode_rgb(&std::fs::read(&out).unwrap());
+    assert_eq!(
+        pixel(&rgb, w, 192 + 48, 96 + 48),
+        [0x00, 0xAA, 0x00],
+        "left of merged fill"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96, 96 + 48),
+        [0x00, 0xAA, 0x00],
+        "inner vertical uses anchor fill"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 144, 96 + 48),
+        [0x00, 0xAA, 0x00],
+        "right of merged fill"
+    );
+}
+
+#[test]
+fn overlapping_merges_still_export() {
+    let deck = tmp("merge-overlap");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 2,
+                    "cols": 2,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 1828800,
+                    "cells": [
+                        [{ "text": "A", "fill": "00AA00" }, { "text": "B", "fill": "EE4455" }],
+                        [{ "text": "C", "fill": "3366CC" }, { "text": "D", "fill": "FFCC00" }]
+                    ]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("merge-overlap-painted");
+    // 右上 rowSpan=2 与左下 gridSpan=2 重叠：先到的合并保住，后到的缩到空余格。
+    rewrite_slide(&deck, &painted, |xml| {
+        mark_tc_attrs(
+            xml,
+            &[
+                "",
+                "rowSpan=\"2\"",
+                "gridSpan=\"2\"",
+                "vMerge=\"1\"",
+            ],
+        )
+    });
+    let out = tmp("merge-overlap.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _h, rgb) = decode_rgb(&std::fs::read(&out).unwrap());
+    assert_eq!(
+        pixel(&rgb, w, 192 + 48, 96 + 48),
+        [0x00, 0xAA, 0x00],
+        "top-left A"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 144, 96 + 48),
+        [0xEE, 0x44, 0x55],
+        "top-right B"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 48, 96 + 144),
+        [0x33, 0x66, 0xCC],
+        "bottom-left C"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 144, 96 + 144),
+        [0xEE, 0x44, 0x55],
+        "bottom-right follows first merge B"
+    );
 }
 
 fn quadrant_png(w: u32, h: u32) -> Vec<u8> {

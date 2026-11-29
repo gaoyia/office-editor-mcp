@@ -7986,6 +7986,7 @@ fn paint_table(
     let ys = table_grid_edges(y, &row_emus, dpi);
     // 横向合并：锚格 `gridSpan`，后续格 `hMerge`。纵向合并：锚格 `rowSpan`，后续格 `vMerge`。
     // 填色和文字铺满合并框；默认灰边在合并内部不画内线。同时有两种合并的矩形块也可以画。
+    // 缺锚格、缺继续标记、或合并重叠时仍尽量画，不再因此整页失败。
     if xs.len() < 2 {
         return Err(unsupported());
     }
@@ -8113,18 +8114,22 @@ fn read_table_grid<'a>(rows: &[&'a Element], cols: usize) -> Result<TableGrid<'a
     for r in 0..nrows {
         let mut c = 0usize;
         while c < cols {
+            if owner[r][c].is_some() {
+                c += 1;
+                continue;
+            }
             let tc = cells[r][c];
+            // 只有继续标记、还没有锚格认领的格子稍后按独立 1x1 画。
             if attr_on_true(tc, "hMerge") || attr_on_true(tc, "vMerge") {
                 c += 1;
                 continue;
             }
-            if owner[r][c].is_some() {
-                return Err(unsupported());
-            }
-            let col_span = cell_grid_span(tc)?;
-            let row_span = cell_row_span(tc)?;
-            if c + col_span > cols || r + row_span > nrows {
-                return Err(unsupported());
+            let want_col = cell_grid_span(tc)?;
+            let want_row = cell_row_span(tc)?;
+            let (row_span, col_span) = free_span_size(&owner, r, c, want_row, want_col);
+            if row_span == 0 || col_span == 0 {
+                c += 1;
+                continue;
             }
             let idx = spans.len();
             spans.push(MergeSpan {
@@ -8135,37 +8140,64 @@ fn read_table_grid<'a>(rows: &[&'a Element], cols: usize) -> Result<TableGrid<'a
             });
             for dr in 0..row_span {
                 for dc in 0..col_span {
-                    if owner[r + dr][c + dc].is_some() {
-                        return Err(unsupported());
-                    }
-                    let other = cells[r + dr][c + dc];
-                    if dr == 0 && dc == 0 {
-                        if attr_on_true(other, "hMerge") || attr_on_true(other, "vMerge") {
-                            return Err(unsupported());
-                        }
-                    } else {
-                        if dr > 0 && !attr_on_true(other, "vMerge") {
-                            return Err(unsupported());
-                        }
-                        if dc > 0 && !attr_on_true(other, "hMerge") {
-                            return Err(unsupported());
-                        }
-                        if cell_grid_span(other)? != 1 || cell_row_span(other)? != 1 {
-                            return Err(unsupported());
-                        }
-                    }
                     owner[r + dr][c + dc] = Some(idx);
                 }
             }
             c += col_span;
         }
     }
-    for row_owners in &owner {
-        if row_owners.iter().any(Option::is_none) {
-            return Err(unsupported());
+    // 缺锚格的继续格按自己的填色画成 1x1，不整页失败。
+    for r in 0..nrows {
+        for c in 0..cols {
+            if owner[r][c].is_none() {
+                let idx = spans.len();
+                spans.push(MergeSpan {
+                    row: r,
+                    col: c,
+                    row_span: 1,
+                    col_span: 1,
+                });
+                owner[r][c] = Some(idx);
+            }
         }
     }
     Ok(TableGrid { cells, spans })
+}
+
+/// 从锚格起取不被已有合并占用的最大前缀矩形；越出网格的跨度直接截断。
+fn free_span_size(
+    owner: &[Vec<Option<usize>>],
+    row: usize,
+    col: usize,
+    mut row_span: usize,
+    mut col_span: usize,
+) -> (usize, usize) {
+    let nrows = owner.len();
+    let ncols = owner.first().map(|r| r.len()).unwrap_or(0);
+    row_span = row_span.min(nrows.saturating_sub(row));
+    col_span = col_span.min(ncols.saturating_sub(col));
+    if row_span == 0 || col_span == 0 {
+        return (0, 0);
+    }
+    let rect_free = |rs: usize, cs: usize| {
+        (0..rs).all(|dr| (0..cs).all(|dc| owner[row + dr][col + dc].is_none()))
+    };
+    if rect_free(row_span, col_span) {
+        return (row_span, col_span);
+    }
+    let mut best_rs = 0usize;
+    let mut best_cs = 0usize;
+    for rs in 1..=row_span {
+        let mut cs = col_span;
+        while cs > 0 && !rect_free(rs, cs) {
+            cs -= 1;
+        }
+        if cs > 0 && rs * cs >= best_rs * best_cs {
+            best_rs = rs;
+            best_cs = cs;
+        }
+    }
+    (best_rs, best_cs)
 }
 
 fn merge_covers_vertical_edge(grid: &TableGrid<'_>, row: usize, edge: usize) -> bool {

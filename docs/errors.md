@@ -1185,7 +1185,7 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - 常见圆环箭头（`leftCircularArrow`、`circularArrow`、`leftRightCircularArrow`）以及同批按官方路径定义接入的常见预设（U 形或弯曲箭头、括号和大括号、弦形和楔形、其余星形、数学运算符、其余常见流程图预设、卷轴和缎带等）会画。接近 Office，残差不自动标通过。动作按钮、齿轮（`gear6` / `gear9`）、印章（`irregularSeal1` / `irregularSeal2`）、选项卡形（`cornerTabs` / `plaqueTabs` / `squareTabs`）、漏斗和图表标记（`chartPlus` / `chartStar` / `chartX`）同样按官方路径定义画出
 - 幻灯片上的组合可以绕中心转 90 度的倍数，也可以水平或垂直翻转。子矩形也可以绕自己的中心转 90 度的倍数，并和组合自己的直角或翻转叠在一起。子矩形自己的水平或垂直翻转不改变这块纯色。组合可以再套一层。里层也可以绕中心转 90 度。里层和外层可以同时绕中心转 90 度。非直角组合把组内已覆盖对象绕中心旋转后贴回；`layoutCheck` 的包围盒仍只按 90 度倍数换算
 - 直线、直角折线和弯曲连接符除原有 1 / 2 像素不透明平头实线外，还可画常见虚线、自定义虚线、圆头或方头、常见线端箭头、常见复合线和其它宽度，并可按 xfrm 绕框中心旋转。渐变或图案描边、半透明描边、未覆盖的效果、无法识别的线型值仍报 `NotImplemented`
-- 幻灯片表的横向或纵向合并（锚格 `gridSpan`/`rowSpan`、后续 `hMerge`/`vMerge`）把填色和文字铺满合并框；默认无样式灰边在合并内部不画内线。同时有两种合并的矩形块也可以画。缺少对应锚格或继续格、或合并重叠时报 `NotImplemented`
+- 幻灯片表的横向或纵向合并（锚格 `gridSpan`/`rowSpan`、后续 `hMerge`/`vMerge`）把填色和文字铺满合并框；默认无样式灰边在合并内部不画内线。同时有两种合并的矩形块也可以画。缺少对应锚格或继续格、或合并重叠时仍尽量画，不再因此整页失败
 - 没有描边的实心矩形，填充可以是不透明 `srgbClr`，或没有颜色变换的 `schemeClr`。线写成 `noFill` 时，旁边的虚线和空的效果列表不画。带了颜色变换，或主题里没有这一档，报 `NotImplemented`
 - xlsx 与 docx 上发 `exportSlideImage` 报 `InvalidField`
 - `exportPageImage` 的 id 不是 `page:N` 报 `InvalidId`。页不存在报 `IdNotFound`
