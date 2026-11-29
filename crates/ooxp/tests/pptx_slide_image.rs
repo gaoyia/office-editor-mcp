@@ -7042,27 +7042,122 @@ fn webp_emf_and_wmf_pictures_are_drawn() {
 }
 
 #[test]
-fn unsupported_raster_bytes_still_fail_the_slide() {
-    let src = picture_from_bytes("pic-bad-src", &unique_4x4_png(), "png", 4 * 9525, 4 * 9525);
+fn unsupported_raster_bytes_are_skipped_and_the_slide_still_exports() {
+    let src = tmp("pic-bad-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "prst": "rect",
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 96 * 9525,
+                    "cy": 96 * 9525,
+                    "fill": "00AA00",
+                    "text": ""
+                }]
+            }]
+        }
+    }));
+    let png_path = tmp("pic-bad-tiny").with_extension("png");
+    std::fs::write(&png_path, unique_4x4_png()).unwrap();
+    let with_pic = tmp("pic-bad-with-pic");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": with_pic.to_string_lossy(),
+        "ops": [{
+            "op": "insertPicture",
+            "id": "slide:1",
+            "file": png_path.to_string_lossy(),
+            "x": 1828800 + 116 * 9525,
+            "y": 914400,
+            "cx": 96 * 9525,
+            "cy": 96 * 9525
+        }]
+    }));
     let bad = tmp("pic-bad");
     replace_part(
-        &src,
+        &with_pic,
         &bad,
         "ppt/media/image1.png",
         b"not-a-supported-raster-image",
     );
     let out = tmp("pic-bad-out").with_extension("png");
-    let err = run(&json!({
+    run_ok(json!({
         "schemaVersion": 1,
         "action": "exportSlideImage",
         "path": bad.to_string_lossy(),
         "id": "slide:1",
         "output": out.to_string_lossy()
-    })
-    .to_string())
-    .unwrap_err()
-    .code();
-    assert_eq!(err, ErrorCode::NotImplemented);
+    }));
+    let (w, _h, rgb) = decode_rgb(&std::fs::read(&out).unwrap());
+    assert_eq!(
+        pixel(&rgb, w, 192 + 48, 96 + 48),
+        [0x00, 0xAA, 0x00],
+        "green rect still paints"
+    );
+}
+
+#[test]
+fn line_inv_is_drawn_bottom_left_to_top_right() {
+    let src = tmp("lineinv-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "connectors": [{
+                    "prst": "line",
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 96 * 9525,
+                    "cy": 96 * 9525
+                }]
+            }]
+        }
+    }));
+    let mid = tmp("lineinv-bg");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [{ "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" }]
+    }));
+    let painted = tmp("lineinv-painted");
+    rewrite_slide(&mid, &painted, |xml| {
+        xml.replace(r#"w="12700""#, r#"w="19050""#)
+            .replace(r#"prst="line""#, r#"prst="lineInv""#)
+            .replace(
+                r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="3" name="连接线 3"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>"#,
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="形状 3"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#,
+            )
+            .replace("</p:cxnSp>", "</p:sp>")
+    });
+    let out = tmp("lineinv-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _h, rgb) = decode_rgb(&std::fs::read(&out).unwrap());
+    let bg = [0xAA, 0xBB, 0xCC];
+    assert_eq!(pixel(&rgb, w, 200, 104), bg, "top-left stays background");
+    assert_eq!(pixel(&rgb, w, 280, 184), bg, "bottom-right stays background");
+    let tr = pixel(&rgb, w, 280, 104);
+    let bl = pixel(&rgb, w, 200, 184);
+    let mid = pixel(&rgb, w, 240, 144);
+    assert!(tr[0] < 40 && tr[1] < 40 && tr[2] < 40, "top-right is the line: {tr:?}");
+    assert!(bl[0] < 40 && bl[1] < 40 && bl[2] < 40, "bottom-left is the line: {bl:?}");
+    assert!(mid[0] < 40 && mid[1] < 40 && mid[2] < 40, "center is the line: {mid:?}");
 }
 
 fn patt_fill_xml(prst: &str, fg: &str, bg: &str) -> String {

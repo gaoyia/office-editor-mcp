@@ -263,7 +263,7 @@ fn paint_opaque_page_blip(
         }
     }
     if let Ok(Some(tile)) = parse_tile(fill, dpi) {
-        let Ok(image) = load_blip_png(pkg, part, fill, dpi) else {
+        let Ok(Some(image)) = load_blip_png(pkg, part, fill, dpi) else {
             return false;
         };
         if !image_is_opaque(&image) {
@@ -287,7 +287,7 @@ fn paint_opaque_page_blip(
     if fill.child_by_local("tile").is_some() {
         return false;
     }
-    let Ok(image) = load_blip_png(pkg, part, fill, dpi) else {
+    let Ok(Some(image)) = load_blip_png(pkg, part, fill, dpi) else {
         return false;
     };
     if !image_is_opaque(&image) {
@@ -1059,7 +1059,7 @@ fn paint_sp(
         "rect" => paint_rect(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi),
         "ellipse" => paint_ellipse(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi),
         "roundRect" => paint_round(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi),
-        "line" | "straightConnector1" => {
+        "line" | "lineInv" | "straightConnector1" => {
             paint_line(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi)
         }
         "bentConnector2" | "bentConnector3" | "bentConnector4" | "bentConnector5" => {
@@ -1850,7 +1850,9 @@ fn paint_rings_blip(
     let Some((min_x, min_y, max_x, max_y)) = rings_pixel_bounds(&parts) else {
         return Ok(());
     };
-    let prepared = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi)?;
+    let Some(prepared) = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi)? else {
+        return Ok(());
+    };
     let cx = box_x + box_w / 2.0;
     let cy = box_y + box_h / 2.0;
     for py in min_y..=max_y {
@@ -2864,7 +2866,7 @@ fn paint_cxn(
         .and_then(|geom| geom.attr("prst"))
         .unwrap_or("");
     match prst {
-        "line" | "straightConnector1" => {
+        "line" | "lineInv" | "straightConnector1" => {
             paint_line(pkg, part, cxn, sp_pr, chain, rgb, width, height, dpi)
         }
         "bentConnector2" | "bentConnector3" | "bentConnector4" | "bentConnector5" => {
@@ -2895,7 +2897,12 @@ fn paint_line(
         return Err(unsupported());
     };
     let flip_h = crate::xml::attr_is_true(xfrm, "flipH");
-    let flip_v = crate::xml::attr_is_true(xfrm, "flipV");
+    // lineInv 是 line 沿竖直方向对调端点：从左下到右上。
+    let inv = sp_pr
+        .child_by_local("prstGeom")
+        .and_then(|geom| geom.attr("prst"))
+        == Some("lineInv");
+    let flip_v = crate::xml::attr_is_true(xfrm, "flipV") ^ inv;
     let (lx, ly, lcx, lcy) = xfrm_box(xfrm);
     let ang = rot_radians(xfrm.attr("rot"))?;
     let mapped = if let Some((x, y, cx, cy)) = turned_box(lx, ly, lcx, lcy, xfrm.attr("rot")) {
@@ -6102,7 +6109,9 @@ fn paint_turned_blip(
     if box_w <= 0.0 || box_h <= 0.0 {
         return Ok(());
     }
-    let prepared = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi)?;
+    let Some(prepared) = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi)? else {
+        return Ok(());
+    };
     let cx = box_x + box_w / 2.0;
     let cy = box_y + box_h / 2.0;
     for py in y0..y1 {
@@ -12083,7 +12092,7 @@ fn shape_fill_sampler(
         }
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
-        if let Ok(prepared) = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi) {
+        if let Ok(Some(prepared)) = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi) {
             return FillSampler::Blip {
                 image: prepared.image,
                 crop: prepared.crop,
@@ -12368,7 +12377,9 @@ fn paint_blip_fill(
     if dest_w == 0 || dest_h == 0 {
         return Ok(());
     }
-    let image = load_blip_png(pkg, slide_part, fill, dpi)?;
+    let Some(image) = load_blip_png(pkg, slide_part, fill, dpi)? else {
+        return Ok(());
+    };
     let crop = source_window(fill, image.w, image.h)?;
     let clip_x = dest_x;
     let clip_y = dest_y;
@@ -12397,7 +12408,7 @@ fn paint_blip_fill(
     Ok(())
 }
 
-fn load_blip_png(pkg: &Package, slide_part: &str, fill: &Element, dpi: RenderDpi) -> Result<Rgba, Error> {
+fn load_blip_png(pkg: &Package, slide_part: &str, fill: &Element, dpi: RenderDpi) -> Result<Option<Rgba>, Error> {
     let Some(blip) = fill.child_by_local("blip") else {
         return Err(unsupported());
     };
@@ -12406,9 +12417,13 @@ fn load_blip_png(pkg: &Package, slide_part: &str, fill: &Element, dpi: RenderDpi
     };
     let part = opc::resolve_id(pkg, slide_part, rid)?;
     let bytes = pkg.get(&part)?;
-    let mut image = decode_raster(bytes)?;
+    // 无法解码的媒体跳过该图，不因此整页失败。未知 blip 色变换仍由 apply_blip_effects 整页失败。
+    let mut image = match decode_raster(bytes) {
+        Ok(image) => image,
+        Err(_) => return Ok(None),
+    };
     apply_blip_effects(pkg, slide_part, &mut image, blip, dpi)?;
-    Ok(image)
+    Ok(Some(image))
 }
 
 fn blit_pic(
@@ -12424,7 +12439,9 @@ fn blit_pic(
     let Some(fill) = pic.child_by_local("blipFill") else {
         return Err(unsupported());
     };
-    let image = load_blip_png(pkg, slide_part, fill, dpi)?;
+    let Some(image) = load_blip_png(pkg, slide_part, fill, dpi)? else {
+        return Ok(());
+    };
     let (x, y, cx, cy) = pic_box(pic, chain);
     let dest_w = emu_px(cx, dpi);
     let dest_h = emu_px(cy, dpi);
@@ -13288,8 +13305,10 @@ fn prepare_blip_fill(
     box_w: f64,
     box_h: f64,
     dpi: RenderDpi,
-) -> Result<PreparedBlip, Error> {
-    let image = load_blip_png(pkg, part, fill, dpi)?;
+) -> Result<Option<PreparedBlip>, Error> {
+    let Some(image) = load_blip_png(pkg, part, fill, dpi)? else {
+        return Ok(None);
+    };
     let crop = source_window(fill, image.w, image.h)?;
     let (dest_x, dest_y, dest_w, dest_h) = box_dest(box_x, box_y, box_w, box_h);
     let (dest_x, dest_y, dest_w, dest_h) = fill_rect_dest(fill, dest_x, dest_y, dest_w, dest_h)?;
@@ -13299,7 +13318,7 @@ fn prepare_blip_fill(
         )?),
         None => None,
     };
-    Ok(PreparedBlip {
+    Ok(Some(PreparedBlip {
         image,
         crop,
         box_x,
@@ -13312,7 +13331,7 @@ fn prepare_blip_fill(
         dest_h,
         inset: fill_rect_moves(fill),
         tile,
-    })
+    }))
 }
 
 fn prepare_tile(
@@ -13857,7 +13876,9 @@ fn overlay_fill(
         return Ok(OverlayFill::Patt(parse_patt_fill(pkg, part, patt)?));
     }
     if let Some(fill) = node.child_by_local("blipFill") {
-        let image = load_blip_png(pkg, part, fill, dpi)?;
+        let Some(image) = load_blip_png(pkg, part, fill, dpi)? else {
+            return Ok(OverlayFill::Solid(([0, 0, 0], 0)));
+        };
         let crop = source_window(fill, image.w, image.h)?;
         if let Some(spec) = parse_tile(fill, dpi)? {
             let dest_w = image.w;
