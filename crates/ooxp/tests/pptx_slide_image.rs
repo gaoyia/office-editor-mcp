@@ -6154,6 +6154,184 @@ fn connector_outer_shadow_still_fails_the_slide() {
     export_must_fail(&deck, "shdw-cxn-out");
 }
 
+fn glow_xml(rad: &str, color_xml: &str) -> String {
+    format!(r#"<a:glow rad="{rad}">{color_xml}</a:glow>"#)
+}
+
+fn tight_reflection_xml() -> &'static str {
+    r#"<a:reflection blurRad="6350" stA="50000" endA="300" endPos="35000" dist="0" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/>"#
+}
+
+#[test]
+fn glow_halo_is_drawn_outside_a_rect() {
+    let mid = solid_shape_deck("glow-rect", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("glow-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &format!(
+                "<a:effectLst>{}</a:effectLst>",
+                glow_xml(
+                    "127000",
+                    r#"<a:srgbClr val="FF0000"><a:alpha val="40000"/><a:lumMod val="80000"/></a:srgbClr>"#,
+                )
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "glow-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "fill center");
+    let halo = pixel(&rgb, w, 188, 116);
+    assert_ne!(halo, page, "glow just outside the box {halo:?}");
+    assert_ne!(halo, fill);
+    assert_eq!(pixel(&rgb, w, 50, 50), page, "far pixel stays the page");
+}
+
+#[test]
+fn common_reflection_is_drawn_below_a_rect() {
+    let mid = solid_shape_deck("refl-rect", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("refl-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &format!("<a:effectLst>{}</a:effectLst>", tight_reflection_xml()),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "refl-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "fill center");
+    let near = pixel(&rgb, w, 232, 140);
+    assert_ne!(near, page, "reflection just below the box {near:?}");
+    assert_ne!(near, fill);
+    let far = pixel(&rgb, w, 232, 180);
+    assert_eq!(far, page, "past endPos stays the page {far:?}");
+}
+
+#[test]
+fn glow_and_outer_shadow_together_still_export() {
+    let mid = solid_shape_deck("glow-shdw", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("glow-shdw-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &format!(
+                "<a:effectLst>{}{}</a:effectLst>",
+                outer_shdw_xml(
+                    r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
+                    r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+                )
+                .replace("<a:effectLst>", "")
+                .replace("</a:effectLst>", ""),
+                glow_xml(
+                    "127000",
+                    r#"<a:srgbClr val="FF0000"><a:alpha val="40000"/></a:srgbClr>"#,
+                )
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "glow-shdw-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill);
+    let halo = pixel(&rgb, w, 188, 116);
+    assert_ne!(halo, page, "glow {halo:?}");
+    assert_ne!(halo, fill);
+    let shadow = pixel(&rgb, w, 232 + 7, 136 + 7);
+    assert_ne!(shadow, page, "shadow {shadow:?}");
+    assert_ne!(shadow, fill);
+}
+
+#[test]
+fn glow_and_common_reflection_together_still_export() {
+    let mid = solid_shape_deck("glow-refl", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("glow-refl-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &format!(
+                "<a:effectLst>{}{}</a:effectLst>",
+                glow_xml(
+                    "127000",
+                    r#"<a:srgbClr val="FF0000"><a:alpha val="40000"/></a:srgbClr>"#,
+                ),
+                tight_reflection_xml()
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "glow-refl-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill);
+    let halo = pixel(&rgb, w, 188, 116);
+    assert_ne!(halo, page, "glow {halo:?}");
+    let near = pixel(&rgb, w, 232, 140);
+    assert_ne!(near, page, "reflection {near:?}");
+    assert_ne!(near, fill);
+}
+
+#[test]
+fn glow_is_drawn_on_a_triangle() {
+    let mid = solid_shape_deck("glow-tri", "triangle", 1_828_800, 914_400, 96, 96);
+    let deck = tmp("glow-tri-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &format!(
+                "<a:effectLst>{}</a:effectLst>",
+                glow_xml(
+                    "127000",
+                    r#"<a:srgbClr val="FF0000"><a:alpha val="40000"/></a:srgbClr>"#,
+                )
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "glow-tri-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    // 默认三角形顶点在顶边中点，底边在 y=192。底边中点外侧应有发光。
+    let inside = pixel(&rgb, w, 192 + 48, 96 + 72);
+    assert_eq!(inside, fill, "triangle fill {inside:?}");
+    let halo = pixel(&rgb, w, 192 + 48, 192 + 4);
+    assert_ne!(halo, page, "triangle glow {halo:?}");
+    assert_ne!(halo, fill);
+}
+
+#[test]
+fn soft_edge_and_preset_shadow_still_fail_the_slide() {
+    let mid = solid_shape_deck("fx-ni-mid", "rect", 1_828_800, 914_400, 16, 16);
+    let soft = tmp("fx-soft-deck");
+    rewrite_slide(&mid, &soft, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            r#"<a:effectLst><a:softEdge rad="50800"/></a:effectLst>"#,
+        )
+    });
+    export_must_fail(&soft, "fx-soft-out");
+    let prst = tmp("fx-prst-deck");
+    rewrite_slide(&mid, &prst, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            r#"<a:effectLst><a:prstShdw prst="shdw1"><a:srgbClr val="000000"/></a:prstShdw></a:effectLst>"#,
+        )
+    });
+    export_must_fail(&prst, "fx-prst-out");
+}
+
+#[test]
+fn scaled_reflection_still_fails_the_slide() {
+    let mid = solid_shape_deck("fx-refl-scale-mid", "rect", 1_828_800, 914_400, 16, 16);
+    let deck = tmp("fx-refl-scale-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            r#"<a:effectLst><a:reflection sy="-50000" stA="50000" endA="300" endPos="35000"/></a:effectLst>"#,
+        )
+    });
+    export_must_fail(&deck, "fx-refl-scale-out");
+}
+
 fn with_xfrm_rot(xml: String, rot: &str, flip_h: bool, flip_v: bool) -> String {
     let mut attrs = format!(r#"rot="{rot}""#);
     if flip_h {

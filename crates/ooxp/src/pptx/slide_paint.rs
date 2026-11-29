@@ -795,7 +795,7 @@ fn paint_preset_geom(
     if sp_pr.child_by_local("scene3d").is_some() || sp_pr.child_by_local("sp3d").is_some() {
         return Err(unsupported());
     }
-    let shadow = parse_shape_outer_shadow(pkg, part, sp_pr)?;
+    let effects = parse_shape_effects(pkg, part, sp_pr)?;
     if prst.is_empty() {
         return Err(unsupported());
     }
@@ -833,9 +833,10 @@ fn paint_preset_geom(
     };
     let rings: Vec<_> = shape.rings.into_iter().map(&map_pts).collect();
     let strokes: Vec<_> = shape.strokes.into_iter().map(&map_pts).collect();
-    if let Some(shadow) = shadow.as_ref() {
-        paint_rings_outer_shadow(rgb, width, height, dpi, shadow, ang, &rings);
-    }
+    paint_rings_effects(
+        pkg, part, sp_pr, rgb, width, height, dpi, &effects, ang, &rings, xf, yf, wf, hf, flip_h,
+        flip_v,
+    );
     if let Some(fill) = sp_pr.child_by_local("pattFill") {
         let patt = parse_patt_fill(pkg, part, fill)?;
         fill_rings_pattern(rgb, width, height, &rings, patt, dpi, xf, yf);
@@ -3529,9 +3530,9 @@ fn paint_rect(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    let shadow = parse_shape_outer_shadow(pkg, part, sp_pr)?;
-    if let Some(shadow) = shadow.as_ref() {
-        paint_rect_outer_shadow(sp_pr, chain, dpi, rgb, width, height, shadow)?;
+    let effects = parse_shape_effects(pkg, part, sp_pr)?;
+    if !effects.is_empty() {
+        paint_rect_effects(pkg, part, sp_pr, chain, dpi, rgb, width, height, &effects)?;
     }
     if let Some(stroked) = stroked_rect(pkg, part, sp_pr, chain, dpi)? {
         if !paint_stroked_rect(
@@ -3685,25 +3686,16 @@ fn paint_ellipse(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    let shadow = parse_shape_outer_shadow(pkg, part, sp_pr)?;
+    let effects = parse_shape_effects(pkg, part, sp_pr)?;
     let Some(oval) = oval_box(sp_pr, chain, dpi)? else {
         return Ok(());
     };
     if oval_is_turned(&oval) {
         return paint_ellipse_turned(
-            pkg,
-            part,
-            sp,
-            sp_pr,
-            rgb,
-            width,
-            height,
-            dpi,
-            &oval,
-            shadow.as_ref(),
+            pkg, part, sp, sp_pr, rgb, width, height, dpi, &oval, &effects,
         );
     }
-    if let Some(shadow) = shadow.as_ref() {
+    if !effects.is_empty() {
         let cx = oval.x + oval.w / 2.0;
         let cy = oval.y + oval.h / 2.0;
         let rx = oval.w / 2.0;
@@ -3712,18 +3704,28 @@ fn paint_ellipse(
         let y0 = oval.y.floor() as i32 - 1;
         let x1 = (oval.x + oval.w).ceil() as i32 + 1;
         let y1 = (oval.y + oval.h).ceil() as i32 + 1;
-        paint_parsed_outer_shadow(
+        let sampler = shape_fill_sampler(
+            pkg, part, sp_pr, oval.x, oval.y, oval.w, oval.h, 0.0, false, false, dpi,
+        );
+        paint_shape_effects(
             rgb,
             width,
             height,
             dpi,
-            shadow,
+            &effects,
             0.0,
+            oval.x,
+            oval.y,
+            oval.w,
+            oval.h,
+            false,
+            false,
             x0,
             y0,
             x1,
             y1,
             |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
+            |px, py| sampler.color_at(px, py),
         );
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
@@ -3798,32 +3800,42 @@ fn paint_round(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    let shadow = parse_shape_outer_shadow(pkg, part, sp_pr)?;
+    let effects = parse_shape_effects(pkg, part, sp_pr)?;
     let Some(round) = round_box(sp_pr, chain, dpi)? else {
         return Ok(());
     };
     if round_is_turned(&round) {
         return paint_round_turned(
-            pkg,
-            part,
-            sp,
-            sp_pr,
-            rgb,
-            width,
-            height,
-            dpi,
-            &round,
-            shadow.as_ref(),
+            pkg, part, sp, sp_pr, rgb, width, height, dpi, &round, &effects,
         );
     }
-    if let Some(shadow) = shadow.as_ref() {
-        paint_parsed_outer_shadow(
+    if !effects.is_empty() {
+        let sampler = shape_fill_sampler(
+            pkg,
+            part,
+            sp_pr,
+            f64::from(round.x),
+            f64::from(round.y),
+            f64::from(round.w),
+            f64::from(round.h),
+            0.0,
+            false,
+            false,
+            dpi,
+        );
+        paint_shape_effects(
             rgb,
             width,
             height,
             dpi,
-            shadow,
+            &effects,
             0.0,
+            f64::from(round.x),
+            f64::from(round.y),
+            f64::from(round.w),
+            f64::from(round.h),
+            false,
+            false,
             round.x,
             round.y,
             round.x + round.w,
@@ -3835,6 +3847,7 @@ fn paint_round(
                     0
                 }
             },
+            |px, py| sampler.color_at(px, py),
         );
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
@@ -3973,7 +3986,7 @@ fn paint_ellipse_turned(
     height: u32,
     dpi: RenderDpi,
     oval: &Oval,
-    shadow: Option<&super::outer_shadow::OuterShadow>,
+    effects: &super::outer_shadow::ShapeEffects,
 ) -> Result<(), Error> {
     let cx = oval.x + oval.w / 2.0;
     let cy = oval.y + oval.h / 2.0;
@@ -3993,9 +4006,39 @@ fn paint_ellipse_turned(
         );
         cover_byte(ellipse_cover_at(lx, ly, cx, cy, rx, ry), 255)
     };
-    if let Some(shadow) = shadow {
-        paint_parsed_outer_shadow(
-            rgb, width, height, dpi, shadow, oval.ang, x0, y0, x1, y1, cover,
+    if !effects.is_empty() {
+        let sampler = shape_fill_sampler(
+            pkg,
+            part,
+            sp_pr,
+            oval.x,
+            oval.y,
+            oval.w,
+            oval.h,
+            oval.ang,
+            oval.flip_h,
+            oval.flip_v,
+            dpi,
+        );
+        paint_shape_effects(
+            rgb,
+            width,
+            height,
+            dpi,
+            effects,
+            oval.ang,
+            oval.x,
+            oval.y,
+            oval.w,
+            oval.h,
+            oval.flip_h,
+            oval.flip_v,
+            x0,
+            y0,
+            x1,
+            y1,
+            cover,
+            |px, py| sampler.color_at(px, py),
         );
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
@@ -4068,7 +4111,7 @@ fn paint_round_turned(
     height: u32,
     dpi: RenderDpi,
     round: &Round,
-    shadow: Option<&super::outer_shadow::OuterShadow>,
+    effects: &super::outer_shadow::ShapeEffects,
 ) -> Result<(), Error> {
     let cx = round.xf + round.wf / 2.0;
     let cy = round.yf + round.hf / 2.0;
@@ -4098,9 +4141,39 @@ fn paint_round_turned(
             0
         }
     };
-    if let Some(shadow) = shadow {
-        paint_parsed_outer_shadow(
-            rgb, width, height, dpi, shadow, round.ang, x0, y0, x1, y1, cover,
+    if !effects.is_empty() {
+        let sampler = shape_fill_sampler(
+            pkg,
+            part,
+            sp_pr,
+            round.xf,
+            round.yf,
+            round.wf,
+            round.hf,
+            round.ang,
+            round.flip_h,
+            round.flip_v,
+            dpi,
+        );
+        paint_shape_effects(
+            rgb,
+            width,
+            height,
+            dpi,
+            effects,
+            round.ang,
+            round.xf,
+            round.yf,
+            round.wf,
+            round.hf,
+            round.flip_h,
+            round.flip_v,
+            x0,
+            y0,
+            x1,
+            y1,
+            cover,
+            |px, py| sampler.color_at(px, py),
         );
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
@@ -7110,12 +7183,34 @@ fn scheme_rgb_val(pkg: &Package, part: &str, name: &str) -> Option<[u8; 3]> {
     )
 }
 
-fn parse_shape_outer_shadow(
+fn parse_shape_effects(
     pkg: &Package,
     part: &str,
     props: &Element,
-) -> Result<Option<super::outer_shadow::OuterShadow>, Error> {
-    super::outer_shadow::parse_outer_shadow(props, |clr| resolve_shadow_color(pkg, part, clr))
+) -> Result<super::outer_shadow::ShapeEffects, Error> {
+    super::outer_shadow::parse_shape_effects(
+        props,
+        |clr| resolve_shadow_color(pkg, part, clr),
+        |clr| resolve_effect_color(pkg, part, clr),
+    )
+}
+
+fn resolve_effect_color(pkg: &Package, part: &str, clr: &Element) -> Option<([u8; 3], u8)> {
+    let mut alpha = 255u8;
+    for child in clr.element_children() {
+        if child.local_name() != "alpha" {
+            continue;
+        }
+        let val: u32 = child.attr("val")?.parse().ok()?;
+        alpha = ((u64::from(val.min(100_000)) * 255 + 50_000) / 100_000) as u8;
+    }
+    let rgb = match clr.local_name() {
+        "srgbClr" => parse_rgb(clr.attr("val")?)?,
+        "schemeClr" => scheme_rgb_val(pkg, part, clr.attr("val")?)?,
+        "prstClr" => super::outer_shadow::preset_rgb(clr.attr("val")?)?,
+        _ => return None,
+    };
+    Some((rgb, alpha))
 }
 
 fn resolve_shadow_color(pkg: &Package, part: &str, clr: &Element) -> Option<([u8; 3], u8)> {
@@ -7154,101 +7249,109 @@ fn paint_parsed_outer_shadow(
     );
 }
 
-fn paint_box_outer_shadow(
+fn paint_shape_effects(
     rgb: &mut [u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
-    shadow: &super::outer_shadow::OuterShadow,
+    effects: &super::outer_shadow::ShapeEffects,
     shape_rot: f64,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    flip_h: bool,
+    flip_v: bool,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+    color_at: impl Fn(i32, i32) -> ([u8; 3], u8),
 ) {
-    if w <= 0 || h <= 0 {
+    if effects.is_empty() {
         return;
     }
-    paint_parsed_outer_shadow(
-        rgb,
-        width,
-        height,
-        dpi,
-        shadow,
-        shape_rot,
-        x,
-        y,
-        x + w,
-        y + h,
-        |px, py| {
-            if px >= x && px < x + w && py >= y && py < y + h {
-                255
-            } else {
-                0
-            }
-        },
-    );
+    if let Some(reflection) = effects.reflection.as_ref() {
+        super::outer_shadow::paint_reflection(
+            rgb, width, height, dpi, reflection, shape_rot, box_x, box_y, box_w, box_h, flip_h,
+            flip_v, x0, y0, x1, y1, &cover, &color_at,
+        );
+    }
+    if let Some(shadow) = effects.shadow.as_ref() {
+        paint_parsed_outer_shadow(
+            rgb, width, height, dpi, shadow, shape_rot, x0, y0, x1, y1, &cover,
+        );
+    }
+    if let Some(glow) = effects.glow.as_ref() {
+        super::outer_shadow::paint_glow(rgb, width, height, dpi, glow, x0, y0, x1, y1, &cover);
+    }
 }
 
-fn paint_rings_outer_shadow(
+fn paint_rings_effects(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
     rgb: &mut [u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
-    shadow: &super::outer_shadow::OuterShadow,
+    effects: &super::outer_shadow::ShapeEffects,
     shape_rot: f64,
     rings: &[Vec<(f64, f64)>],
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    flip_h: bool,
+    flip_v: bool,
 ) {
+    if effects.is_empty() {
+        return;
+    }
     let parts: Vec<&[(f64, f64)]> = rings
         .iter()
         .map(|ring| ring.as_slice())
         .filter(|ring| ring.len() >= 3)
         .collect();
-    if parts.is_empty() {
+    let Some((x0, y0, x1, y1)) = rings_pixel_bounds(&parts) else {
         return;
-    }
-    let mut min_x = f64::INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    for pts in &parts {
-        for p in *pts {
-            min_x = min_x.min(p.0);
-            min_y = min_y.min(p.1);
-            max_x = max_x.max(p.0);
-            max_y = max_y.max(p.1);
-        }
-    }
-    if !min_x.is_finite() {
-        return;
-    }
-    let x0 = min_x.floor() as i32 - 1;
-    let y0 = min_y.floor() as i32 - 1;
-    let x1 = max_x.ceil() as i32 + 1;
-    let y1 = max_y.ceil() as i32 + 1;
-    paint_parsed_outer_shadow(
+    };
+    let sampler = shape_fill_sampler(
+        pkg, part, sp_pr, box_x, box_y, box_w, box_h, shape_rot, flip_h, flip_v, dpi,
+    );
+    paint_shape_effects(
         rgb,
         width,
         height,
         dpi,
-        shadow,
+        effects,
         shape_rot,
+        box_x,
+        box_y,
+        box_w,
+        box_h,
+        flip_h,
+        flip_v,
         x0,
         y0,
         x1,
         y1,
         |px, py| poly_cover_rings(px as f64 + 0.5, py as f64 + 0.5, &parts),
+        |px, py| sampler.color_at(px, py),
     );
 }
 
-fn paint_rect_outer_shadow(
+fn paint_rect_effects(
+    pkg: &Package,
+    part: &str,
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     dpi: RenderDpi,
     rgb: &mut [u8],
     width: u32,
     height: u32,
-    shadow: &super::outer_shadow::OuterShadow,
+    effects: &super::outer_shadow::ShapeEffects,
 ) -> Result<(), Error> {
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Ok(());
@@ -7259,14 +7362,43 @@ fn paint_rect_outer_shadow(
         return Ok(());
     }
     let ang = rot_radians(xfrm.attr("rot"))?;
-    if ang == 0.0 {
+    let flip_h = crate::xml::attr_is_true(xfrm, "flipH");
+    let flip_v = crate::xml::attr_is_true(xfrm, "flipV");
+    if ang == 0.0 && !flip_h && !flip_v {
         let (x, y, w, h) = (
             emu_px(x, dpi),
             emu_px(y, dpi),
             emu_px(cx, dpi),
             emu_px(cy, dpi),
         );
-        paint_box_outer_shadow(rgb, width, height, dpi, shadow, ang, x, y, w, h);
+        let sampler =
+            shape_fill_sampler(pkg, part, sp_pr, xf, yf, wf, hf, ang, flip_h, flip_v, dpi);
+        paint_shape_effects(
+            rgb,
+            width,
+            height,
+            dpi,
+            effects,
+            ang,
+            xf,
+            yf,
+            wf,
+            hf,
+            flip_h,
+            flip_v,
+            x,
+            y,
+            x + w,
+            y + h,
+            |px, py| {
+                if px >= x && px < x + w && py >= y && py < y + h {
+                    255
+                } else {
+                    0
+                }
+            },
+            |px, py| sampler.color_at(px, py),
+        );
         return Ok(());
     }
     let cxp = xf + wf / 2.0;
@@ -7277,50 +7409,309 @@ fn paint_rect_outer_shadow(
         rotate_about(xf + wf, yf + hf, cxp, cyp, ang),
         rotate_about(xf, yf + hf, cxp, cyp, ang),
     ];
-    paint_rings_outer_shadow(rgb, width, height, dpi, shadow, ang, &[ring]);
+    paint_rings_effects(
+        pkg,
+        part,
+        sp_pr,
+        rgb,
+        width,
+        height,
+        dpi,
+        effects,
+        ang,
+        &[ring],
+        xf,
+        yf,
+        wf,
+        hf,
+        flip_h,
+        flip_v,
+    );
     Ok(())
 }
 
-fn paint_pic_outer_shadow(
+fn paint_pic_effects(
     rgb: &mut [u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
-    shadow: &super::outer_shadow::OuterShadow,
+    effects: &super::outer_shadow::ShapeEffects,
+    image: &Rgba,
+    crop: Option<(u32, u32, u32, u32)>,
     dest_x: i32,
     dest_y: i32,
     dest_w: u32,
     dest_h: u32,
+    flip_h: bool,
+    flip_v: bool,
     rot: f64,
 ) {
-    if !rot_is_on(rot) {
-        paint_box_outer_shadow(
-            rgb,
-            width,
-            height,
-            dpi,
-            shadow,
-            rot,
-            dest_x,
-            dest_y,
-            dest_w as i32,
-            dest_h as i32,
-        );
-        return;
-    }
     let xf = f64::from(dest_x);
     let yf = f64::from(dest_y);
     let wf = f64::from(dest_w);
     let hf = f64::from(dest_h);
     let cxp = xf + wf / 2.0;
     let cyp = yf + hf / 2.0;
-    let ring = vec![
-        rotate_about(xf, yf, cxp, cyp, rot),
-        rotate_about(xf + wf, yf, cxp, cyp, rot),
-        rotate_about(xf + wf, yf + hf, cxp, cyp, rot),
-        rotate_about(xf, yf + hf, cxp, cyp, rot),
-    ];
-    paint_rings_outer_shadow(rgb, width, height, dpi, shadow, rot, &[ring]);
+    let cover = |px: i32, py: i32| -> u8 {
+        if !rot_is_on(rot) && !flip_h && !flip_v {
+            if px >= dest_x
+                && px < dest_x + dest_w as i32
+                && py >= dest_y
+                && py < dest_y + dest_h as i32
+            {
+                return 255;
+            }
+            return 0;
+        }
+        let (lx, ly) = world_to_local(
+            f64::from(px) + 0.5,
+            f64::from(py) + 0.5,
+            cxp,
+            cyp,
+            rot,
+            flip_h,
+            flip_v,
+        );
+        if lx >= xf && lx < xf + wf && ly >= yf && ly < yf + hf {
+            255
+        } else {
+            0
+        }
+    };
+    let color_at = |px: i32, py: i32| -> ([u8; 3], u8) {
+        let (lx, ly) = world_to_local(
+            f64::from(px) + 0.5,
+            f64::from(py) + 0.5,
+            cxp,
+            cyp,
+            rot,
+            flip_h,
+            flip_v,
+        );
+        let u = (lx - xf) / wf;
+        let v = (ly - yf) / hf;
+        sample_rgba(image, u, v, crop).unwrap_or(([0, 0, 0], 0))
+    };
+    let (x0, y0, x1, y1) = if rot_is_on(rot) {
+        turned_aabb(xf, yf, wf, hf, rot, 1.0)
+    } else {
+        (
+            dest_x,
+            dest_y,
+            dest_x + dest_w as i32,
+            dest_y + dest_h as i32,
+        )
+    };
+    paint_shape_effects(
+        rgb, width, height, dpi, effects, rot, xf, yf, wf, hf, flip_h, flip_v, x0, y0, x1, y1,
+        cover, color_at,
+    );
+}
+
+enum FillSampler {
+    None,
+    Solid {
+        color: [u8; 3],
+        alpha: u8,
+    },
+    Grad {
+        grad: LinearGrad,
+        box_x: f64,
+        box_y: f64,
+        box_w: f64,
+        box_h: f64,
+        ang: f64,
+        flip_h: bool,
+        flip_v: bool,
+    },
+    Patt {
+        patt: super::pattern_fill::PatternFill,
+        box_x: f64,
+        box_y: f64,
+        ang: f64,
+        flip_h: bool,
+        flip_v: bool,
+        cx: f64,
+        cy: f64,
+        dpi: f64,
+    },
+    Blip {
+        image: Rgba,
+        crop: Option<(u32, u32, u32, u32)>,
+        box_x: f64,
+        box_y: f64,
+        box_w: f64,
+        box_h: f64,
+        ang: f64,
+        flip_h: bool,
+        flip_v: bool,
+    },
+}
+
+impl FillSampler {
+    fn color_at(&self, px: i32, py: i32) -> ([u8; 3], u8) {
+        match self {
+            FillSampler::None => ([0, 0, 0], 0),
+            FillSampler::Solid { color, alpha } => (*color, *alpha),
+            FillSampler::Grad {
+                grad,
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+                ang,
+                flip_h,
+                flip_v,
+            } => {
+                let cx = box_x + box_w / 2.0;
+                let cy = box_y + box_h / 2.0;
+                let (lx, ly) = world_to_local(
+                    f64::from(px) + 0.5,
+                    f64::from(py) + 0.5,
+                    cx,
+                    cy,
+                    *ang,
+                    *flip_h,
+                    *flip_v,
+                );
+                let col = (lx - box_x).floor() as i32;
+                let row = (ly - box_y).floor() as i32;
+                let gw = box_w.round().clamp(1.0, 100_000.0) as i32;
+                let gh = box_h.round().clamp(1.0, 100_000.0) as i32;
+                grad_at(grad, col, row, gw, gh)
+            }
+            FillSampler::Patt {
+                patt,
+                box_x,
+                box_y,
+                ang,
+                flip_h,
+                flip_v,
+                cx,
+                cy,
+                dpi,
+            } => {
+                let (lx, ly) = world_to_local(
+                    f64::from(px) + 0.5,
+                    f64::from(py) + 0.5,
+                    *cx,
+                    *cy,
+                    *ang,
+                    *flip_h,
+                    *flip_v,
+                );
+                (
+                    patt.color_at(
+                        (lx - box_x).floor() as i32,
+                        (ly - box_y).floor() as i32,
+                        *dpi,
+                    ),
+                    255,
+                )
+            }
+            FillSampler::Blip {
+                image,
+                crop,
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+                ang,
+                flip_h,
+                flip_v,
+            } => {
+                if *box_w <= 0.0 || *box_h <= 0.0 {
+                    return ([0, 0, 0], 0);
+                }
+                let cx = box_x + box_w / 2.0;
+                let cy = box_y + box_h / 2.0;
+                let (lx, ly) = world_to_local(
+                    f64::from(px) + 0.5,
+                    f64::from(py) + 0.5,
+                    cx,
+                    cy,
+                    *ang,
+                    *flip_h,
+                    *flip_v,
+                );
+                let u = (lx - box_x) / box_w;
+                let v = (ly - box_y) / box_h;
+                sample_rgba(image, u, v, *crop).unwrap_or(([0, 0, 0], 0))
+            }
+        }
+    }
+}
+
+fn shape_fill_sampler(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
+    dpi: RenderDpi,
+) -> FillSampler {
+    if let Some(fill) = sp_pr.child_by_local("solidFill") {
+        if let Some((color, alpha)) = rgba_of(fill) {
+            return FillSampler::Solid { color, alpha };
+        }
+        if let Ok(Some(color)) = scheme_rect_color(pkg, part, sp_pr) {
+            return FillSampler::Solid { color, alpha: 255 };
+        }
+        return FillSampler::None;
+    }
+    if let Some(grad) = linear_gradient(sp_pr) {
+        return FillSampler::Grad {
+            grad,
+            box_x,
+            box_y,
+            box_w,
+            box_h,
+            ang,
+            flip_h,
+            flip_v,
+        };
+    }
+    if let Some(fill) = sp_pr.child_by_local("pattFill") {
+        if let Ok(patt) = parse_patt_fill(pkg, part, fill) {
+            return FillSampler::Patt {
+                patt,
+                box_x,
+                box_y,
+                ang,
+                flip_h,
+                flip_v,
+                cx: box_x + box_w / 2.0,
+                cy: box_y + box_h / 2.0,
+                dpi: dpi.get(),
+            };
+        }
+    }
+    if let Some(fill) = sp_pr.child_by_local("blipFill") {
+        let tiled = parse_tile(fill, dpi).ok().flatten().is_some();
+        if !tiled && !fill_rect_moves(fill) {
+            if let Ok(image) = load_blip_png(pkg, part, fill) {
+                if let Ok(crop) = source_window(fill, image.w, image.h) {
+                    return FillSampler::Blip {
+                        image,
+                        crop,
+                        box_x,
+                        box_y,
+                        box_w,
+                        box_h,
+                        ang,
+                        flip_h,
+                        flip_v,
+                    };
+                }
+            }
+        }
+    }
+    FillSampler::None
 }
 
 fn theme_doc(pkg: &Package, master_part: &str) -> Option<crate::xml::Document> {
@@ -7650,9 +8041,11 @@ fn blit_pic(
         return Ok(());
     }
     if let Some(sp_pr) = pic.child_by_local("spPr") {
-        if let Some(shadow) = parse_shape_outer_shadow(pkg, slide_part, sp_pr)? {
-            paint_pic_outer_shadow(
-                rgb, width, height, dpi, &shadow, dest_x, dest_y, dest_w, dest_h, rot,
+        let effects = parse_shape_effects(pkg, slide_part, sp_pr)?;
+        if !effects.is_empty() {
+            paint_pic_effects(
+                rgb, width, height, dpi, &effects, &image, crop, dest_x, dest_y, dest_w, dest_h,
+                flip_h, flip_v, rot,
             );
         }
     }

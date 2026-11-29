@@ -1,7 +1,9 @@
-//! 幻灯片形状和图片上可稳定落地的 `a:outerShdw`。
+//! 幻灯片形状和图片上可稳定落地的 `a:effectLst` 子集。
 //!
-//! 只画偏移、模糊、颜色和不透明度。缩放或倾斜、内阴影、预设阴影、发光、映像和柔化边缘
-//! 仍让整页失败。接近 Office，不是官方核或像素的唯一锁定；残差留待审页，不自动标通过。
+//! 外阴影画偏移、模糊、颜色和不透明度。发光画轮廓外的色晕。常见映像按局部框底边
+//! 做垂直翻转并沿竖直方向淡出。可同时存在的简单组合（外阴影、发光、常见映像）会一起画。
+//! 缩放或倾斜的外阴影、内阴影、预设阴影、柔化边缘，以及带缩放或倾斜的映像仍让整页失败。
+//! 接近 Office，不是官方核或像素的唯一锁定；残差留待审页，不自动标通过。
 
 use crate::error::{Error, ErrorKind};
 use crate::render_dpi::RenderDpi;
@@ -18,46 +20,147 @@ pub(crate) struct OuterShadow {
     pub rot_with_shape: bool,
 }
 
+/// 轮廓外的发光。`rad` 是模糊半径，单位 EMU。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Glow {
+    pub color: [u8; 3],
+    pub alpha: u8,
+    pub rad_emu: f64,
+}
+
+/// 常见垂直映像。按局部框底边翻转，并用起止透明度和位置淡出。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Reflection {
+    pub blur_emu: f64,
+    pub st_a: f64,
+    pub st_pos: f64,
+    pub end_a: f64,
+    pub end_pos: f64,
+    pub dist_emu: f64,
+    pub rot_with_shape: bool,
+}
+
+/// 一条 `effectLst` 里已覆盖的效果。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct ShapeEffects {
+    pub shadow: Option<OuterShadow>,
+    pub glow: Option<Glow>,
+    pub reflection: Option<Reflection>,
+}
+
+impl ShapeEffects {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.shadow.is_none() && self.glow.is_none() && self.reflection.is_none()
+    }
+}
+
 fn unsupported() -> Error {
     Error::with_path(ErrorKind::SlideImageUnsupported, "id")
 }
 
-/// `spPr` 上没有效果、空的 `effectLst`，或只有一条结构上可画的 `outerShdw` 时返回 true。
+/// `spPr` 上没有效果、空的 `effectLst`，或只含已覆盖的外阴影 / 发光 / 常见映像时返回 true。
 /// 颜色要在出图时再解析；解不出则整页失败。连接符不要用这个放行。
 pub(crate) fn effect_lst_is_supported_or_empty(sp_pr: &Element) -> bool {
-    match outer_shadow_element(sp_pr.child_by_local("effectLst")) {
-        Ok(_) => true,
-        Err(_) => false,
-    }
+    effect_lst_structure_ok(sp_pr.child_by_local("effectLst"))
 }
 
-/// 解析 `spPr` / `pic` 上的 `a:effectLst`。没有或空列表返回 `None`。
-/// 只有一条可画的 `outerShdw` 时返回它。其它效果或未覆盖的属性返回错误。
+fn effect_lst_structure_ok(list: Option<&Element>) -> bool {
+    parse_effect_children(list).is_ok()
+}
+
+/// 解析 `spPr` / `pic` 上的 `a:effectLst`。没有或空列表返回空的 `ShapeEffects`。
+/// 可同时包含一条可画的 `outerShdw`、`glow` 和常见 `reflection`。其它效果或未覆盖的属性返回错误。
+pub(crate) fn parse_shape_effects(
+    props: &Element,
+    resolve_shadow: impl Fn(&Element) -> Option<([u8; 3], u8)>,
+    resolve_effect: impl Fn(&Element) -> Option<([u8; 3], u8)>,
+) -> Result<ShapeEffects, Error> {
+    let nodes = parse_effect_children(props.child_by_local("effectLst"))?;
+    let mut effects = ShapeEffects::default();
+    if let Some(node) = nodes.shadow {
+        effects.shadow = Some(read_outer_shadow(node, &resolve_shadow)?);
+    }
+    if let Some(node) = nodes.glow {
+        effects.glow = Some(read_glow(node, &resolve_effect)?);
+    }
+    if let Some(node) = nodes.reflection {
+        effects.reflection = Some(read_reflection(node)?);
+    }
+    Ok(effects)
+}
+
+/// 兼容旧调用：只取外阴影。列表里若有已覆盖的发光或映像，这里仍返回那条外阴影。
 pub(crate) fn parse_outer_shadow(
     props: &Element,
     resolve_color: impl Fn(&Element) -> Option<([u8; 3], u8)>,
 ) -> Result<Option<OuterShadow>, Error> {
-    let Some(node) = outer_shadow_element(props.child_by_local("effectLst"))? else {
-        return Ok(None);
-    };
-    Ok(Some(read_outer_shadow(node, resolve_color)?))
+    Ok(parse_shape_effects(props, &resolve_color, &resolve_color)?.shadow)
 }
 
-fn outer_shadow_element(list: Option<&Element>) -> Result<Option<&Element>, Error> {
+struct EffectNodes<'a> {
+    shadow: Option<&'a Element>,
+    glow: Option<&'a Element>,
+    reflection: Option<&'a Element>,
+}
+
+fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Error> {
     let Some(list) = list else {
-        return Ok(None);
+        return Ok(EffectNodes {
+            shadow: None,
+            glow: None,
+            reflection: None,
+        });
     };
-    let mut kids = list.element_children();
-    let Some(first) = kids.next() else {
-        return Ok(None);
+    let mut nodes = EffectNodes {
+        shadow: None,
+        glow: None,
+        reflection: None,
     };
-    if kids.next().is_some() || first.local_name() != "outerShdw" {
-        return Err(unsupported());
+    for child in list.element_children() {
+        match child.local_name() {
+            "outerShdw" => {
+                if nodes.shadow.is_some() || !scale_is_identity(child) || has_skew(child) {
+                    return Err(unsupported());
+                }
+                nodes.shadow = Some(child);
+            }
+            "glow" => {
+                if nodes.glow.is_some() {
+                    return Err(unsupported());
+                }
+                nodes.glow = Some(child);
+            }
+            "reflection" => {
+                if nodes.reflection.is_some() || !reflection_is_supported(child) {
+                    return Err(unsupported());
+                }
+                nodes.reflection = Some(child);
+            }
+            _ => return Err(unsupported()),
+        }
     }
-    if !scale_is_identity(first) || has_skew(first) {
-        return Err(unsupported());
+    Ok(nodes)
+}
+
+fn reflection_is_supported(node: &Element) -> bool {
+    scale_is_identity_or_flip(node.attr("sx"), false)
+        && scale_is_identity_or_flip(node.attr("sy"), true)
+        && !has_skew(node)
+}
+
+fn scale_is_identity_or_flip(raw: Option<&str>, allow_neg: bool) -> bool {
+    let Some(raw) = raw else {
+        return true;
+    };
+    if raw == "100000" || raw == "100%" {
+        return true;
     }
-    Ok(Some(first))
+    if allow_neg && (raw == "-100000" || raw == "-100%") {
+        return true;
+    }
+    raw.parse::<i64>()
+        .ok()
+        .is_some_and(|n| n == 100_000 || (allow_neg && n == -100_000))
 }
 
 fn scale_is_identity(shadow: &Element) -> bool {
@@ -127,6 +230,67 @@ fn on_off(raw: Option<&str>, default: bool) -> bool {
         None => default,
         Some(value) => value == "1" || value.eq_ignore_ascii_case("true"),
     }
+}
+
+fn read_glow(
+    glow: &Element,
+    resolve_color: impl Fn(&Element) -> Option<([u8; 3], u8)>,
+) -> Result<Glow, Error> {
+    let mut color = None;
+    for child in glow.element_children() {
+        let Some(pair) = resolve_color(child) else {
+            return Err(unsupported());
+        };
+        color = Some(pair);
+    }
+    let Some((color, alpha)) = color else {
+        return Err(unsupported());
+    };
+    Ok(Glow {
+        color,
+        alpha,
+        rad_emu: emu_attr(glow, "rad"),
+    })
+}
+
+fn read_reflection(node: &Element) -> Result<Reflection, Error> {
+    Ok(Reflection {
+        blur_emu: emu_attr(node, "blurRad"),
+        st_a: unit_percent(node.attr("stA"), 1.0),
+        st_pos: unit_percent(node.attr("stPos"), 0.0),
+        end_a: unit_percent(node.attr("endA"), 0.0),
+        end_pos: unit_percent(node.attr("endPos"), 1.0),
+        dist_emu: emu_attr(node, "dist"),
+        rot_with_shape: on_off(node.attr("rotWithShape"), true),
+    })
+}
+
+fn unit_percent(raw: Option<&str>, default: f64) -> f64 {
+    let Some(raw) = raw else {
+        return default;
+    };
+    let n = if let Some(trimmed) = raw.strip_suffix('%') {
+        trimmed.parse::<f64>().ok().map(|v| v * 1_000.0)
+    } else {
+        raw.parse::<f64>().ok()
+    };
+    n.filter(|v| v.is_finite())
+        .map(|v| (v / 100_000.0).clamp(0.0, 1.0))
+        .unwrap_or(default)
+}
+
+fn fade_alpha(t: f64, effect: &Reflection) -> f64 {
+    if t <= effect.st_pos {
+        return effect.st_a;
+    }
+    if t >= effect.end_pos {
+        return effect.end_a;
+    }
+    if effect.end_pos <= effect.st_pos {
+        return effect.st_a;
+    }
+    let u = (t - effect.st_pos) / (effect.end_pos - effect.st_pos);
+    effect.st_a * (1.0 - u) + effect.end_a * u
 }
 
 /// 先把外阴影画在形状或图片下面。画布尺寸不变，超出的部分裁掉。
@@ -297,6 +461,288 @@ pub(crate) fn preset_rgb(name: &str) -> Option<[u8; 3]> {
     })
 }
 
+/// 把发光画在形状轮廓外面。画布尺寸不变，超出的部分裁掉。
+pub(crate) fn paint_glow(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    glow: &Glow,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+) {
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let rad_px = dpi.emu_to_px_f(glow.rad_emu).max(0.0).min(64.0);
+    if rad_px <= 0.5 && glow.alpha == 0 {
+        return;
+    }
+    let radius = if rad_px > 0.5 {
+        rad_px.round().max(1.0) as i32
+    } else {
+        0
+    };
+    if radius == 0 {
+        return;
+    }
+    let bx0 = x0 - radius;
+    let by0 = y0 - radius;
+    let bx1 = x1 + radius;
+    let by1 = y1 + radius;
+    let bw = bx1 - bx0;
+    let bh = by1 - by0;
+    if bw <= 0 || bh <= 0 {
+        return;
+    }
+    let max_px = 4_096i32 * 4_096;
+    if i64::from(bw) * i64::from(bh) > i64::from(max_px) {
+        return;
+    }
+    let mut mask = vec![0.0_f32; (bw as usize) * (bh as usize)];
+    let mut orig = vec![0.0_f32; mask.len()];
+    let scale = f32::from(glow.alpha) / 255.0;
+    for y in (y0 - radius)..(y1 + radius) {
+        for x in (x0 - radius)..(x1 + radius) {
+            let cov = cover(x, y);
+            if cov == 0 {
+                continue;
+            }
+            let dx = x - bx0;
+            let dy = y - by0;
+            if dx >= 0 && dy >= 0 && dx < bw && dy < bh {
+                let i = (dy * bw + dx) as usize;
+                let a = f32::from(cov) / 255.0;
+                orig[i] = a;
+                mask[i] = a * scale;
+            }
+        }
+    }
+    let blurred = box_blur_approx(bw as u32, bh as u32, &mask, radius);
+    let color = [
+        f64::from(glow.color[0]),
+        f64::from(glow.color[1]),
+        f64::from(glow.color[2]),
+    ];
+    for y in 0..bh {
+        for x in 0..bw {
+            let halo = (blurred[(y * bw + x) as usize] as f64)
+                * (1.0 - orig[(y * bw + x) as usize] as f64);
+            if halo <= 0.0 {
+                continue;
+            }
+            blend_over(rgb, width, height, bx0 + x, by0 + y, color, halo);
+        }
+    }
+}
+
+/// 把常见垂直映像画在形状下面。`box_*` 是未旋转的局部框（画布像素）。
+/// `color_at` 给出源像素上形状自己的颜色；残差不自动标通过。
+pub(crate) fn paint_reflection(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effect: &Reflection,
+    shape_rot: f64,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    flip_h: bool,
+    flip_v: bool,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+    color_at: impl Fn(i32, i32) -> ([u8; 3], u8),
+) {
+    if box_w <= 0.0 || box_h <= 0.0 || x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let dist_px = dpi.emu_to_px_f(effect.dist_emu).max(0.0);
+    let blur_px = dpi.emu_to_px_f(effect.blur_emu).max(0.0).min(64.0);
+    let radius = if blur_px > 0.5 {
+        blur_px.round().max(1.0) as i32
+    } else {
+        0
+    };
+    let ang = if effect.rot_with_shape {
+        shape_rot
+    } else {
+        0.0
+    };
+    let cx = box_x + box_w / 2.0;
+    let cy = box_y + box_h / 2.0;
+    let local_bottom = box_y + box_h;
+    // 映像在局部坐标里占一块与原框同宽、高度约为 endPos*h + dist 的区域。
+    let vis_h = box_h * effect.end_pos.max(0.15).min(1.0) + dist_px + 2.0;
+    let corners = [
+        (box_x, local_bottom + dist_px),
+        (box_x + box_w, local_bottom + dist_px),
+        (box_x + box_w, local_bottom + dist_px + vis_h),
+        (box_x, local_bottom + dist_px + vis_h),
+    ];
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (px, py) in corners {
+        let (wx, wy) = local_to_world(px, py, cx, cy, ang, flip_h, flip_v);
+        min_x = min_x.min(wx);
+        min_y = min_y.min(wy);
+        max_x = max_x.max(wx);
+        max_y = max_y.max(wy);
+    }
+    let bx0 = min_x.floor() as i32 - 1 - radius;
+    let by0 = min_y.floor() as i32 - 1 - radius;
+    let bx1 = max_x.ceil() as i32 + 1 + radius;
+    let by1 = max_y.ceil() as i32 + 1 + radius;
+    let bw = bx1 - bx0;
+    let bh = by1 - by0;
+    if bw <= 0 || bh <= 0 {
+        return;
+    }
+    let max_px = 4_096i32 * 4_096;
+    if i64::from(bw) * i64::from(bh) > i64::from(max_px) {
+        return;
+    }
+    let mut acc = vec![0.0_f32; (bw as usize) * (bh as usize) * 4];
+    for py in by0..by1 {
+        for px in bx0..bx1 {
+            let (lx, ly) = world_to_local(
+                f64::from(px) + 0.5,
+                f64::from(py) + 0.5,
+                cx,
+                cy,
+                ang,
+                flip_h,
+                flip_v,
+            );
+            let t = (ly - (local_bottom + dist_px)) / box_h;
+            if t < -0.05 || t > 1.05 {
+                continue;
+            }
+            let fade = fade_alpha(t.clamp(0.0, 1.0), effect);
+            if fade <= 0.0 {
+                continue;
+            }
+            let src_ly = 2.0 * local_bottom + dist_px - ly;
+            let (sx, sy) = local_to_world(lx, src_ly, cx, cy, ang, flip_h, flip_v);
+            let src_x = sx.floor() as i32;
+            let src_y = sy.floor() as i32;
+            if src_x < x0 - 1 || src_y < y0 - 1 || src_x > x1 || src_y > y1 {
+                continue;
+            }
+            let cov = cover(src_x, src_y);
+            if cov == 0 {
+                continue;
+            }
+            let (color, ca) = color_at(src_x, src_y);
+            let a = (f32::from(cov) / 255.0) * (f32::from(ca) / 255.0) * fade as f32;
+            if a <= 0.0 {
+                continue;
+            }
+            let dx = px - bx0;
+            let dy = py - by0;
+            if dx < 0 || dy < 0 || dx >= bw || dy >= bh {
+                continue;
+            }
+            let i = ((dy * bw + dx) * 4) as usize;
+            acc[i] += f32::from(color[0]) * a;
+            acc[i + 1] += f32::from(color[1]) * a;
+            acc[i + 2] += f32::from(color[2]) * a;
+            acc[i + 3] = (acc[i + 3] + a).min(1.0);
+        }
+    }
+    if radius > 0 {
+        let mut alpha = vec![0.0_f32; (bw as usize) * (bh as usize)];
+        for i in 0..alpha.len() {
+            alpha[i] = acc[i * 4 + 3];
+        }
+        let blurred = box_blur_approx(bw as u32, bh as u32, &alpha, radius);
+        for i in 0..alpha.len() {
+            let old = acc[i * 4 + 3];
+            let new = blurred[i];
+            if old > 1e-6 {
+                let s = new / old;
+                acc[i * 4] *= s;
+                acc[i * 4 + 1] *= s;
+                acc[i * 4 + 2] *= s;
+            }
+            acc[i * 4 + 3] = new;
+        }
+    }
+    for y in 0..bh {
+        for x in 0..bw {
+            let i = ((y * bw + x) * 4) as usize;
+            let a = acc[i + 3] as f64;
+            if a <= 0.0 {
+                continue;
+            }
+            let color = [
+                (acc[i] as f64 / a).clamp(0.0, 255.0),
+                (acc[i + 1] as f64 / a).clamp(0.0, 255.0),
+                (acc[i + 2] as f64 / a).clamp(0.0, 255.0),
+            ];
+            blend_over(rgb, width, height, bx0 + x, by0 + y, color, a);
+        }
+    }
+}
+
+fn world_to_local(
+    x: f64,
+    y: f64,
+    cx: f64,
+    cy: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
+) -> (f64, f64) {
+    let (mut x, mut y) = rotate_point(x, y, cx, cy, -ang);
+    if flip_h {
+        x = 2.0 * cx - x;
+    }
+    if flip_v {
+        y = 2.0 * cy - y;
+    }
+    (x, y)
+}
+
+fn local_to_world(
+    x: f64,
+    y: f64,
+    cx: f64,
+    cy: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
+) -> (f64, f64) {
+    let mut x = x;
+    let mut y = y;
+    if flip_h {
+        x = 2.0 * cx - x;
+    }
+    if flip_v {
+        y = 2.0 * cy - y;
+    }
+    rotate_point(x, y, cx, cy, ang)
+}
+
+fn rotate_point(x: f64, y: f64, cx: f64, cy: f64, ang: f64) -> (f64, f64) {
+    if ang == 0.0 {
+        return (x, y);
+    }
+    let (sin, cos) = ang.sin_cos();
+    let dx = x - cx;
+    let dy = y - cy;
+    (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,5 +830,33 @@ mod tests {
         assert!(parse_outer_shadow(&scaled_doc.root, resolve_srgb).is_err());
         assert!(!effect_lst_is_supported_or_empty(&inner_doc.root));
         assert!(!effect_lst_is_supported_or_empty(&scaled_doc.root));
+    }
+
+    #[test]
+    fn parses_glow_and_common_reflection_together() {
+        let xml = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:glow rad="101600"><a:srgbClr val="FF0000"><a:alpha val="40000"/></a:srgbClr></a:glow><a:reflection blurRad="6350" stA="50000" endA="300" endPos="35000" dist="0" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/></a:effectLst></p:spPr>"#;
+        let doc = parse_xml(xml);
+        let fx = parse_shape_effects(&doc.root, resolve_srgb, resolve_srgb).unwrap();
+        let glow = fx.glow.unwrap();
+        assert_eq!(glow.color, [255, 0, 0]);
+        assert_eq!(glow.alpha, 102);
+        assert_eq!(glow.rad_emu, 101600.0);
+        let reflection = fx.reflection.unwrap();
+        assert!((reflection.st_a - 0.5).abs() < 1e-6);
+        assert!((reflection.end_pos - 0.35).abs() < 1e-6);
+        assert!(!reflection.rot_with_shape);
+        assert!(effect_lst_is_supported_or_empty(&doc.root));
+    }
+
+    #[test]
+    fn soft_edge_and_preset_shadow_still_fail() {
+        let soft = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:softEdge rad="50800"/></a:effectLst></p:spPr>"#;
+        let prst = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:prstShdw prst="shdw1"><a:srgbClr val="000000"/></a:prstShdw></a:effectLst></p:spPr>"#;
+        let soft_doc = parse_xml(soft);
+        let prst_doc = parse_xml(prst);
+        assert!(parse_shape_effects(&soft_doc.root, resolve_srgb, resolve_srgb).is_err());
+        assert!(parse_shape_effects(&prst_doc.root, resolve_srgb, resolve_srgb).is_err());
+        assert!(!effect_lst_is_supported_or_empty(&soft_doc.root));
+        assert!(!effect_lst_is_supported_or_empty(&prst_doc.root));
     }
 }
