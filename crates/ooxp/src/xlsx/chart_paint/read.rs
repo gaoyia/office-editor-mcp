@@ -1155,10 +1155,22 @@ pub(super) fn read_chart_hosted(
             && wrappers[1].local_name() == "areaChart";
         let official_area_col_combo = slide
             && kind == PlotKind::StandardArea
-            && wrappers[1].local_name() == "barChart";
+            && bar_chart_dir(wrappers[1]) == Some("col");
         let official_bar_col_combo = slide
             && kind == PlotKind::ClusteredBar
-            && wrappers[1].local_name() == "barChart";
+            && bar_chart_dir(wrappers[1]) == Some("col");
+        let official_line_col_combo = slide
+            && kind == PlotKind::StandardLine
+            && bar_chart_dir(wrappers[1]) == Some("col");
+        let official_line_bar_combo = slide
+            && kind == PlotKind::StandardLine
+            && bar_chart_dir(wrappers[1]) == Some("bar");
+        let official_area_bar_combo = slide
+            && kind == PlotKind::StandardArea
+            && bar_chart_dir(wrappers[1]) == Some("bar");
+        let official_col_bar_combo = slide
+            && kind == PlotKind::ClusteredColumn
+            && bar_chart_dir(wrappers[1]) == Some("bar");
         let official_three_secondary = slide
             && wrappers.len() == 3
             && official_like_slide_secondary_wrappers(&wrappers);
@@ -1183,6 +1195,10 @@ pub(super) fn read_chart_hosted(
             && !official_line_area_combo
             && !official_area_col_combo
             && !official_bar_col_combo
+            && !official_line_col_combo
+            && !official_line_bar_combo
+            && !official_area_bar_combo
+            && !official_col_bar_combo
         {
             return Err(unsupported());
         }
@@ -1215,7 +1231,7 @@ pub(super) fn read_chart_hosted(
                 return Err(unsupported());
             }
         }
-        if official_area_col_combo || official_bar_col_combo {
+        if official_area_col_combo || official_bar_col_combo || official_line_col_combo {
             let dir = wrappers[1]
                 .child_by_local("barDir")
                 .and_then(|el| el.attr_local("val"))
@@ -1228,10 +1244,24 @@ pub(super) fn read_chart_hosted(
                 return Err(unsupported());
             }
         }
-        if kind == PlotKind::StandardLine
-            || official_col_line_combo
-            || official_bar_line_combo
-            || official_area_line_combo
+        if official_line_bar_combo || official_area_bar_combo || official_col_bar_combo {
+            let dir = wrappers[1]
+                .child_by_local("barDir")
+                .and_then(|el| el.attr_local("val"))
+                .unwrap_or("col");
+            let grouping = wrappers[1]
+                .child_by_local("grouping")
+                .and_then(|el| el.attr_local("val"))
+                .unwrap_or("clustered");
+            if dir != "bar" || grouping != "clustered" {
+                return Err(unsupported());
+            }
+        }
+        if wrappers[1].local_name() == "lineChart"
+            && (kind == PlotKind::StandardLine
+                || official_col_line_combo
+                || official_bar_line_combo
+                || official_area_line_combo)
         {
             let grouping = wrappers[1]
                 .child_by_local("grouping")

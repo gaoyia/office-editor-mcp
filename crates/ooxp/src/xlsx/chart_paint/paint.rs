@@ -1683,6 +1683,19 @@ pub(super) fn paint(
     } else {
         None
     };
+    // Official remaps a clustered-bar series on a column-style F21
+    // secondary (valAx r) to a top value axis, and still paints
+    // horizontal bars. Close-enough composition of already-locked bar
+    // geometry; not a general F26 combo lock.
+    let secondary_bars_on_top = secondary_scale.is_some()
+        && chart
+            .series
+            .iter()
+            .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::ClusteredBar)
+        && chart
+            .series
+            .iter()
+            .all(|ser| !ser.on_secondary || ser.plot_kind == PlotKind::ClusteredBar);
     let (axis_min, axis_max, step) = (scale.min, scale.max, scale.major);
     let log_base = scale.log_base;
     let ticks = if let Some(base) = log_base {
@@ -1774,28 +1787,39 @@ pub(super) fn paint(
                 .copied()
                 .map(|v| fmt_tick_with(v, sec.tick_format))
                 .collect();
-            let widest = labels
-                .iter()
-                .map(|label| {
-                    let width = text_width(font, gdi.as_ref(), label, label_px);
-                    let hanging = if label.starts_with('-') {
-                        text_width(font, gdi.as_ref(), "-", label_px) / 2.0
-                    } else {
-                        0.0
-                    };
-                    (width - hanging).ceil() as i32
-                })
-                .max()
-                .unwrap_or(0);
-            // Reserve the mirrored label column between the plot and the
-            // already-reserved legend. The right axis sits on the new plot
-            // edge; labels start TICK_GAP to its right. Not a 1px fudge.
-            let gutter = widest + canvas.dpi.scale_px(TICK_GAP);
-            plot_r -= gutter;
-            if plot_r <= plot_x {
-                return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+            if secondary_bars_on_top {
+                // Official paints the secondary bar values on a top axis.
+                // Reuse the bar-chart top-label gutter; do not also keep a
+                // right-axis column that official does not draw.
+                plot_y += canvas.plot_leading(INSET_BOTTOM) - canvas.plot_leading(INSET_TOP);
+                if plot_b <= plot_y {
+                    return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+                }
+                (ticks, labels, plot_r)
+            } else {
+                let widest = labels
+                    .iter()
+                    .map(|label| {
+                        let width = text_width(font, gdi.as_ref(), label, label_px);
+                        let hanging = if label.starts_with('-') {
+                            text_width(font, gdi.as_ref(), "-", label_px) / 2.0
+                        } else {
+                            0.0
+                        };
+                        (width - hanging).ceil() as i32
+                    })
+                    .max()
+                    .unwrap_or(0);
+                // Reserve the mirrored label column between the plot and the
+                // already-reserved legend. The right axis sits on the new plot
+                // edge; labels start TICK_GAP to its right. Not a 1px fudge.
+                let gutter = widest + canvas.dpi.scale_px(TICK_GAP);
+                plot_r -= gutter;
+                if plot_r <= plot_x {
+                    return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+                }
+                (ticks, labels, plot_r)
             }
-            (ticks, labels, plot_r)
         } else {
             (Vec::new(), Vec::new(), plot_r)
         };
@@ -1822,7 +1846,7 @@ pub(super) fn paint(
     } else {
         axis_x - canvas.dpi.scale_px(TICK_OUT)
     };
-    let grid_x1 = if secondary_scale.is_some() {
+    let grid_x1 = if secondary_scale.is_some() && !secondary_bars_on_top {
         right_axis_x + canvas.dpi.scale_px(TICK_OUT)
     } else {
         plot_r
@@ -1939,6 +1963,21 @@ pub(super) fn paint(
                         Some(true),
                     );
                 }
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::ClusteredBar)
+                {
+                    draw_clustered_bars(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.reversed,
+                        Some(true),
+                    );
+                }
             } else {
                 paint_combo_layers(
                     canvas,
@@ -2038,6 +2077,21 @@ pub(super) fn paint(
                         Some(true),
                     );
                 }
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::ClusteredBar)
+                {
+                    draw_clustered_bars(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.reversed,
+                        Some(true),
+                    );
+                }
             } else if chart
                 .series
                 .iter()
@@ -2111,6 +2165,16 @@ pub(super) fn paint(
                         sec.major,
                         sec.log_base,
                         sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
+                } else if sec_kind == PlotKind::ClusteredBar {
+                    draw_clustered_bars(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
                         sec.reversed,
                         Some(true),
                     );
@@ -2191,21 +2255,61 @@ pub(super) fn paint(
         scale.value_labels_visible(),
     );
     if let Some(sec) = secondary_scale.as_ref() {
-        canvas.vline_i(right_axis_x, plot_y, plot_b, INK);
-        draw_right_tick_labels(
-            canvas,
-            font,
-            gdi.as_ref(),
-            label_px,
-            &plot,
-            right_axis_x,
-            &secondary_ticks,
-            &secondary_tick_labels,
-            sec.min,
-            sec.max,
-            sec.log_base,
-            sec.reversed,
-        );
+        if secondary_bars_on_top {
+            // Official F21 bar-on-secondary: values run along X, axis at the
+            // top of the plot. Reuse the same-type secondary bar top axis.
+            let top_y = plot_y;
+            canvas.hline_i(plot_x, plot_r, top_y, INK);
+            if sec.major.is_finite() && sec.major > 0.0 {
+                for value in tick_values(sec.min + sec.minor, sec.max, sec.minor) {
+                    let at_major = (value - sec.min) / sec.major;
+                    if (at_major - at_major.round()).abs() < 1e-8 {
+                        continue;
+                    }
+                    let x = x_of_dir(value, sec.min, sec.max, &plot, sec.reversed).round() as i32;
+                    canvas.vline_i(
+                        x,
+                        top_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
+                        top_y + canvas.dpi.scale_px(VAL_MINOR_ARM),
+                        INK,
+                    );
+                }
+            }
+            if sec.value_labels_visible() {
+                let tick_h = text_height(font, label_px);
+                let label_top = f64::from(top_y) - canvas.dpi.scale_f(10.0) - tick_h;
+                for (tick, label) in secondary_ticks.iter().zip(&secondary_tick_labels) {
+                    let w = text_width(font, gdi.as_ref(), label, label_px);
+                    let x = x_of_dir(*tick, sec.min, sec.max, &plot, sec.reversed) - w / 2.0;
+                    draw_text(
+                        canvas,
+                        font,
+                        gdi.as_ref(),
+                        label,
+                        x,
+                        label_top,
+                        label_px,
+                        INK,
+                    );
+                }
+            }
+        } else {
+            canvas.vline_i(right_axis_x, plot_y, plot_b, INK);
+            draw_right_tick_labels(
+                canvas,
+                font,
+                gdi.as_ref(),
+                label_px,
+                &plot,
+                right_axis_x,
+                &secondary_ticks,
+                &secondary_tick_labels,
+                sec.min,
+                sec.max,
+                sec.log_base,
+                sec.reversed,
+            );
+        }
     }
     if !title_lines.is_empty() {
         let face = title_face.as_ref().or(gdi.as_ref());

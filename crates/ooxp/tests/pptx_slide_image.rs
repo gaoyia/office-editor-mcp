@@ -12799,6 +12799,70 @@ fn volume_stock_and_leftover_style_combos_export() {
         ]),
         Some(f21_secondary_onecat_xml),
     );
+    export_chart_ok(
+        "cht-combo-line-col-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "line"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "col"}
+        ]),
+        Some(f21_secondary_axes_xml),
+    );
+    export_chart_ok(
+        "cht-combo-line-bar-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "line"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "bar"}
+        ]),
+        Some(f21_secondary_axes_xml),
+    );
+    export_chart_ok(
+        "cht-combo-area-bar-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "area"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "bar"}
+        ]),
+        Some(f21_secondary_axes_xml),
+    );
+    export_chart_ok(
+        "cht-combo-col-bar-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "bar"}
+        ]),
+        Some(f21_secondary_axes_xml),
+    );
+    export_chart_ok(
+        "cht-combo-col-area-line-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "area"},
+            {"name": "S3", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "line"}
+        ]),
+        Some(f21_secondary_last_wrapper_xml),
+    );
+    export_chart_ok(
+        "cht-combo-line-area-onecat-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "line"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "area"}
+        ]),
+        Some(f21_secondary_onecat_xml),
+    );
+    export_chart_ok(
+        "cht-combo-col-line-onecat-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "line"}
+        ]),
+        Some(f21_secondary_onecat_xml),
+    );
 }
 
 fn f21_secondary_axes_xml(xml: String) -> String {
