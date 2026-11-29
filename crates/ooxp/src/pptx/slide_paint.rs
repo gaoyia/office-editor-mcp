@@ -616,14 +616,17 @@ fn paint_inkml(
     box_cx: i64,
     box_cy: i64,
 ) {
-    let (max_x, max_y, unit) = ink_context_space(root, box_cx, box_cy);
-    let default_brush = ink_brush(root, None, unit, max_x, box_cx, dpi);
+    let (chan_max_x, chan_max_y, unit) = ink_context_space(root, box_cx, box_cy);
+    let (min_x, max_x, min_y, max_y) = ink_fit_space(root, chan_max_x, chan_max_y);
+    let default_brush = ink_brush(root, None, unit, chan_max_x, box_cx, dpi);
     for trace in ink_descendants(root).into_iter().filter(|el| el.local_name() == "trace") {
-        let pts = ink_trace_points(trace, box_x, box_y, box_cx, box_cy, max_x, max_y, dpi);
+        let pts = ink_trace_points(
+            trace, box_x, box_y, box_cx, box_cy, min_x, max_x, min_y, max_y, dpi,
+        );
         if pts.len() < 2 {
             continue;
         }
-        let brush = ink_brush(root, trace.attr_local("brushRef"), unit, max_x, box_cx, dpi)
+        let brush = ink_brush(root, trace.attr_local("brushRef"), unit, chan_max_x, box_cx, dpi)
             .or(default_brush);
         let Some(brush) = brush else {
             continue;
@@ -631,7 +634,7 @@ fn paint_inkml(
         if brush.width_px <= 0.0 {
             continue;
         }
-        stroke_open_polyline(rgb, width, height, &pts, brush.width_px, LineCapKind::Round, brush.color);
+        stroke_open_polyline_union(rgb, width, height, &pts, brush.width_px, LineCapKind::Round, brush.color);
     }
 }
 
@@ -773,16 +776,7 @@ fn ink_len_to_emu(val: f64, unit: &str, max_x: f64, box_cx: i64) -> i64 {
     emu.round().clamp(0.0, 100_000_000.0) as i64
 }
 
-fn ink_trace_points(
-    trace: &Element,
-    box_x: i64,
-    box_y: i64,
-    box_cx: i64,
-    box_cy: i64,
-    max_x: f64,
-    max_y: f64,
-    dpi: RenderDpi,
-) -> Vec<(f64, f64)> {
+fn ink_trace_nums(trace: &Element) -> Vec<f64> {
     let mut nums = Vec::new();
     for tok in trace.text_content().split(|c: char| c == ',' || c.is_whitespace()) {
         if tok.is_empty() {
@@ -792,23 +786,75 @@ fn ink_trace_points(
             nums.push(n);
         }
     }
+    nums
+}
+
+fn ink_fit_space(root: &Element, chan_max_x: f64, chan_max_y: f64) -> (f64, f64, f64, f64) {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut any = false;
+    for trace in ink_descendants(root)
+        .into_iter()
+        .filter(|el| el.local_name() == "trace")
+    {
+        let nums = ink_trace_nums(trace);
+        for pair in nums.chunks(2) {
+            if pair.len() < 2 {
+                break;
+            }
+            any = true;
+            min_x = min_x.min(pair[0]);
+            max_x = max_x.max(pair[0]);
+            min_y = min_y.min(pair[1]);
+            max_y = max_y.max(pair[1]);
+        }
+    }
+    let (x0, x1) = if any && max_x > min_x {
+        (min_x, max_x)
+    } else {
+        (0.0, chan_max_x)
+    };
+    let (y0, y1) = if any && max_y > min_y {
+        (min_y, max_y)
+    } else {
+        (0.0, chan_max_y)
+    };
+    (x0, x1, y0, y1)
+}
+
+fn ink_trace_points(
+    trace: &Element,
+    box_x: i64,
+    box_y: i64,
+    box_cx: i64,
+    box_cy: i64,
+    min_x: f64,
+    max_x: f64,
+    min_y: f64,
+    max_y: f64,
+    dpi: RenderDpi,
+) -> Vec<(f64, f64)> {
+    let nums = ink_trace_nums(trace);
     let mut pts = Vec::new();
     for pair in nums.chunks(2) {
         if pair.len() < 2 {
             break;
         }
-        let x = ink_map(pair[0], box_x, box_cx, max_x, dpi);
-        let y = ink_map(pair[1], box_y, box_cy, max_y, dpi);
+        let x = ink_map(pair[0], box_x, box_cx, min_x, max_x, dpi);
+        let y = ink_map(pair[1], box_y, box_cy, min_y, max_y, dpi);
         pts.push((x, y));
     }
     pts
 }
 
-fn ink_map(value: f64, origin: i64, ext: i64, max: f64, dpi: RenderDpi) -> f64 {
-    let t = if max.abs() > f64::EPSILON {
-        value / max
+fn ink_map(value: f64, origin: i64, ext: i64, min: f64, max: f64, dpi: RenderDpi) -> f64 {
+    let span = max - min;
+    let t = if span.abs() > f64::EPSILON {
+        (value - min) / span
     } else {
-        0.0
+        0.5
     };
     emu_f(origin, dpi) + t * emu_f(ext, dpi)
 }
@@ -3379,6 +3425,76 @@ fn stroke_open_polyline(
         let half = stroke_f * 0.5;
         for p in &pts[1..pts.len() - 1] {
             fill_disc(rgb, width, height, p.0, p.1, half, color);
+        }
+    }
+}
+
+fn stroke_open_polyline_union(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    pts: &[(f64, f64)],
+    stroke_f: f64,
+    cap: LineCapKind,
+    color: [u8; 3],
+) {
+    if pts.len() < 2 || stroke_f <= 0.0 {
+        return;
+    }
+    let half = stroke_f * 0.5;
+    let pad = half
+        + if cap == LineCapKind::Square {
+            half
+        } else {
+            0.0
+        }
+        + 1.0;
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    for w in pts.windows(2) {
+        min_x = min_x.min((w[0].0.min(w[1].0) - pad).floor() as i32);
+        min_y = min_y.min((w[0].1.min(w[1].1) - pad).floor() as i32);
+        max_x = max_x.max((w[0].0.max(w[1].0) + pad).ceil() as i32);
+        max_y = max_y.max((w[0].1.max(w[1].1) + pad).ceil() as i32);
+    }
+    min_x = min_x.max(0);
+    min_y = min_y.max(0);
+    max_x = max_x.min(width as i32 - 1);
+    max_y = max_y.min(height as i32 - 1);
+    if min_x > max_x || min_y > max_y {
+        return;
+    }
+    let cov_w = (max_x - min_x + 1) as usize;
+    let mut cov = vec![0u8; cov_w * (max_y - min_y + 1) as usize];
+    for w in pts.windows(2) {
+        let p0 = w[0];
+        let p1 = w[1];
+        let len = (p1.0 - p0.0).hypot(p1.1 - p0.1);
+        let smin_x = ((p0.0.min(p1.0) - pad).floor() as i32).max(min_x);
+        let smin_y = ((p0.1.min(p1.1) - pad).floor() as i32).max(min_y);
+        let smax_x = ((p0.0.max(p1.0) + pad).ceil() as i32).min(max_x);
+        let smax_y = ((p0.1.max(p1.1) + pad).ceil() as i32).min(max_y);
+        for py in smin_y..=smax_y {
+            for px in smin_x..=smax_x {
+                let c = segment_cover(px, py, p0, p1, len, half, cap);
+                if c == 0 {
+                    continue;
+                }
+                let i = (py - min_y) as usize * cov_w + (px - min_x) as usize;
+                if c > cov[i] {
+                    cov[i] = c;
+                }
+            }
+        }
+    }
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            let c = cov[(py - min_y) as usize * cov_w + (px - min_x) as usize];
+            if c > 0 {
+                blend(rgb, width, height, px, py, color, c);
+            }
         }
     }
 }

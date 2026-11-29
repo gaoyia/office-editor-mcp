@@ -9907,11 +9907,17 @@ fn ink_himetric_stroke_is_painted() {
     let deck = ink_stroke_deck("ink-himetric");
     let (w, rgb) = export_slide_png(&deck, "ink-himetric-out");
     assert_eq!(pixel(&rgb, w, 0, 0), [0xAA, 0xBB, 0xCC]);
-    // 框 192,96 起 400×200。点 (1000,1000)/(10583,5292) 约 (230,134)，笔宽约 7.6px。
-    let ink = pixel(&rgb, w, 230, 134);
+    // 框 192,96 起 400×200。官方把轨迹包围盒贴合到内容部件框：
+    // (1000,1000)→(192,96)，第一段中点约 (236,196)。笔宽 200 himetric ≈ 7.6px。
+    let start = pixel(&rgb, w, 192, 96);
     assert!(
-        ink[2] > ink[0] + 40 && ink[2] > ink[1] + 20,
-        "expected blue ink, got {ink:?}"
+        start[2] > start[0] + 40 && start[2] > start[1] + 20,
+        "expected blue ink at fitted start, got {start:?}"
+    );
+    let mid = pixel(&rgb, w, 236, 196);
+    assert!(
+        mid[2] > mid[0] + 40 && mid[2] > mid[1] + 20,
+        "expected blue ink at first-segment mid, got {mid:?}"
     );
 }
 
