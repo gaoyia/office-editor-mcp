@@ -7685,12 +7685,111 @@ fn rotated_rect_tiled_blip_fill_is_drawn() {
     assert_eq!(pixel(&rgb, w, 50, 50), page);
 }
 
+fn with_path_gradient(xml: String) -> String {
+    let Some(start) = xml.find("<a:lin") else {
+        panic!("no linear gradient: {xml}");
+    };
+    let rest = &xml[start..];
+    let end = if let Some(rel) = rest.find("/>") {
+        start + rel + 2
+    } else if let Some(rel) = rest.find("</a:lin>") {
+        start + rel + "</a:lin>".len()
+    } else {
+        panic!("no lin end: {xml}");
+    };
+    let mut out = String::new();
+    out.push_str(&xml[..start]);
+    out.push_str(
+        r#"<a:path path="circle"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path>"#,
+    );
+    out.push_str(&xml[end..]);
+    out
+}
+
 #[test]
-fn non_right_angle_gradient_on_a_preset_still_fails_the_slide() {
-    export_must_fail(
+fn non_right_angle_gradient_on_a_preset_is_clipped_to_the_shape() {
+    let page = rgb_at(0xAABBCC);
+    let (w, rgb) = export_slide_png(
         &preset_grad_deck("prst-tri-ang-grad", "triangle", 2_700_000),
         "prst-tri-ang-grad-out",
     );
+    let upper = pixel(&rgb, w, 240, 130);
+    let left = pixel(&rgb, w, 210, 180);
+    let right = pixel(&rgb, w, 270, 180);
+    assert_ne!(upper, page, "triangle interior should be filled {upper:?}");
+    assert_ne!(left, page, "triangle left base should be filled {left:?}");
+    assert_ne!(right, page, "triangle right base should be filled {right:?}");
+    assert_eq!(pixel(&rgb, w, 192, 110), page);
+    assert_ne!(
+        left, right,
+        "45° gradient should differ across the base {left:?} {right:?}"
+    );
+    assert!(
+        upper[0] > upper[2],
+        "upper-left side of a 45° fill should be redder {upper:?}"
+    );
+    assert!(
+        right[2] > right[0],
+        "lower-right side of a 45° fill should be bluer {right:?}"
+    );
+}
+
+#[test]
+fn non_right_angle_gradient_is_painted_on_ellipse_round_rect_and_rotated_rect() {
+    let page = rgb_at(0xAABBCC);
+    let (w, rgb) = export_slide_png(
+        &preset_grad_deck("ell-ang-grad", "ellipse", 2_700_000),
+        "ell-ang-grad-out",
+    );
+    let mid = pixel(&rgb, w, 240, 144);
+    let up_left = pixel(&rgb, w, 220, 120);
+    let down_right = pixel(&rgb, w, 260, 168);
+    assert_ne!(mid, page, "ellipse center should be filled {mid:?}");
+    assert_ne!(up_left, down_right, "45° ellipse should vary {up_left:?} {down_right:?}");
+    assert!(
+        up_left[0] > down_right[0],
+        "upper-left should be redder than lower-right {up_left:?} {down_right:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+
+    let (w, rgb) = export_slide_png(
+        &preset_grad_deck("rr-ang-grad", "roundRect", 2_700_000),
+        "rr-ang-grad-out",
+    );
+    let mid = pixel(&rgb, w, 240, 144);
+    let up_left = pixel(&rgb, w, 210, 110);
+    let down_right = pixel(&rgb, w, 270, 178);
+    assert_ne!(mid, page, "round rect center should be filled {mid:?}");
+    assert_ne!(
+        up_left, down_right,
+        "45° round rect should vary {up_left:?} {down_right:?}"
+    );
+    assert!(
+        up_left[0] > down_right[0],
+        "upper-left should be redder than lower-right {up_left:?} {down_right:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 191, 95), page);
+
+    let mid_deck = preset_grad_deck("rect-rot-ang-grad", "rect", 2_700_000);
+    let deck = tmp("rect-rot-ang-grad-deck");
+    rewrite_slide(&mid_deck, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rect-rot-ang-grad-out");
+    let mid = pixel(&rgb, w, 240, 144);
+    assert_ne!(
+        mid, page,
+        "rotated rect center should be filled {mid:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn path_gradient_on_a_preset_still_fails_the_slide() {
+    let mid = preset_grad_deck("prst-tri-path-grad", "triangle", 0);
+    let deck = tmp("prst-tri-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_path_gradient);
+    export_must_fail(&deck, "prst-tri-path-grad-out");
 }
 
 #[test]

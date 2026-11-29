@@ -1,5 +1,5 @@
 //! 幻灯片只读栅格化。先铺页底，再按文档顺序画形状、图、表和文字。
-//! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满或基本平铺的不透明嵌入 PNG，或 Windows 上的 JPEG / GIF / BMP / TIFF，或两停点、直角、不透明的线性 `a:gradFill`。
+//! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满或基本平铺的不透明嵌入 PNG，或 Windows 上的 JPEG / GIF / BMP / TIFF，或两停点、不透明的线性 `a:gradFill`（含非直角）。
 //! 没有或画不了时铺白，不再往下继承。画不了的对象让整页失败，不交出缺一块的图。
 //! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
 //! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；Windows 上 JPEG、GIF、BMP 和 TIFF 同样走这条路径。视频或音频的海报若是这些格式同样画，不解码媒体流。
@@ -99,7 +99,7 @@ fn parse_slide_id(id: &str) -> Result<usize, Error> {
 const WHITE: [u8; 3] = [255, 255, 255];
 
 /// 本页有 `p:bg` 就用本页，否则用版式，再否则用母版。
-/// 这一层写了页底但画不成纯色、不透明拉伸 PNG 或两停点直角不透明线性渐变时铺白，不再往下继承。
+/// 这一层写了页底但画不成纯色、不透明拉伸 PNG 或两停点不透明线性渐变（含非直角）时铺白，不再往下继承。
 fn paint_page_background(
     pkg: &Package,
     slide_part: &str,
@@ -778,7 +778,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 两停点直角线性渐变和 blipFill（简单拉伸、平铺或非负 fillRect 内缩）会画（含旋转或翻转，按局部框取样，残差不自动标通过）。路径或非直角渐变、三维，以及不能求值的自定义路径或仍未列出的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。常见预设阴影会把不带缩放或倾斜的 shdw1、shdw2、shdw5、shdw6、shdw13、shdw14、shdw17、shdw18 映射为已落地的外阴影并画在填充下面。缩放或倾斜阴影、带缩放或倾斜的预设阴影和带缩放或倾斜的映像仍整页失败。
+/// 两停点线性渐变（含非直角）和 blipFill（简单拉伸、平铺或非负 fillRect 内缩）会画（含旋转或翻转，按局部框取样，残差不自动标通过）。路径渐变、三维，以及不能求值的自定义路径或仍未列出的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。常见预设阴影会把不带缩放或倾斜的 shdw1、shdw2、shdw5、shdw6、shdw13、shdw14、shdw17、shdw18 映射为已落地的外阴影并画在填充下面。缩放或倾斜阴影、带缩放或倾斜的预设阴影和带缩放或倾斜的映像仍整页失败。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -4868,9 +4868,6 @@ fn linear_gradient(sp_pr: &Element) -> Option<LinearGrad> {
         .unwrap_or("0")
         .parse()
         .ok()?;
-    if ang.rem_euclid(FULL_TURN) % RIGHT_ANGLE != 0 {
-        return None;
-    }
     Some(LinearGrad {
         start: GradStop {
             color: c0,
@@ -6106,12 +6103,29 @@ fn grad_along(grad: &LinearGrad, col: i32, row: i32, w: i32, h: i32) -> f64 {
         return 0.0;
     }
     let turn = grad.ang.rem_euclid(FULL_TURN);
-    let quarter = turn / RIGHT_ANGLE;
-    match quarter {
-        1 => (f64::from(row) + 0.5) / f64::from(h),
-        2 => (f64::from(w - 1 - col) + 0.5) / f64::from(w),
-        3 => (f64::from(h - 1 - row) + 0.5) / f64::from(h),
-        _ => (f64::from(col) + 0.5) / f64::from(w),
+    if turn % RIGHT_ANGLE == 0 {
+        let quarter = turn / RIGHT_ANGLE;
+        return match quarter {
+            1 => (f64::from(row) + 0.5) / f64::from(h),
+            2 => (f64::from(w - 1 - col) + 0.5) / f64::from(w),
+            3 => (f64::from(h - 1 - row) + 0.5) / f64::from(h),
+            _ => (f64::from(col) + 0.5) / f64::from(w),
+        };
+    }
+    let theta = (turn as f64) * std::f64::consts::PI / (FULL_TURN as f64 / 2.0);
+    let (cos, sin) = (theta.cos(), theta.sin());
+    let x = f64::from(col) + 0.5;
+    let y = f64::from(row) + 0.5;
+    let wf = f64::from(w);
+    let hf = f64::from(h);
+    let proj = x * cos + y * sin;
+    let min = wf * cos.min(0.0) + hf * sin.min(0.0);
+    let max = wf * cos.max(0.0) + hf * sin.max(0.0);
+    let span = max - min;
+    if span.abs() < f64::EPSILON {
+        0.0
+    } else {
+        ((proj - min) / span).clamp(0.0, 1.0)
     }
 }
 
