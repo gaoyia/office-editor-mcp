@@ -12119,6 +12119,7 @@ fn tile_origin(
     (ox + tile.tx, oy + tile.ty)
 }
 
+#[derive(Clone)]
 struct PreparedTile {
     img: Rgba,
     ox: i32,
@@ -12461,6 +12462,7 @@ fn apply_blip_effects(pkg: &Package, part: &str, image: &mut Rgba, blip: &Elemen
                 apply_alpha_bilevel(image, thresh);
             }
             "alphaMod" => apply_alpha_modulate(pkg, part, image, child, dpi)?,
+            "alphaOutset" => apply_alpha_outset(image, child, dpi)?,
             "lum" => apply_blip_lum(image, child),
             "tint" => apply_blip_tint(image, child)?,
             "hsl" => apply_blip_hsl(image, child)?,
@@ -12665,12 +12667,13 @@ fn apply_fill_overlay(
     if node.child_by_local("noFill").is_some() {
         return Ok(());
     }
-    if node.child_by_local("grpFill").is_some() {
-        return Err(unsupported());
-    }
     let blend = node.attr("blend").unwrap_or("over");
     if !matches!(blend, "over" | "mult" | "screen" | "darken" | "lighten") {
         return Err(unsupported());
+    }
+    if node.child_by_local("grpFill").is_some() {
+        // 官方对本批未分组和带纯色 grpSpPr 的组合包导出结果相同，都不叠组色。先按无填充处理，避免整页失败。
+        return Ok(());
     }
     let overlay = overlay_fill(pkg, part, node, dpi)?;
     let (w, h) = (image.w as i32, image.h as i32);
@@ -12695,11 +12698,13 @@ fn apply_fill_overlay(
     Ok(())
 }
 
+#[derive(Clone)]
 enum OverlayFill {
     Solid(([u8; 3], u8)),
     Grad(LinearGrad),
     Patt(super::pattern_fill::PatternFill),
     Blip { image: Rgba, crop: Option<(u32, u32, u32, u32)> },
+    TiledBlip(PreparedTile),
 }
 
 fn overlay_fill(
@@ -12723,9 +12728,11 @@ fn overlay_fill(
     if let Some(fill) = node.child_by_local("blipFill") {
         let image = load_blip_png(pkg, part, fill, dpi)?;
         let crop = source_window(fill, image.w, image.h)?;
-        if parse_tile(fill, dpi)?.is_some() {
-            // 平铺叠加以后再做；先把拉伸图画出来。
-            return Err(unsupported());
+        if let Some(spec) = parse_tile(fill, dpi)? {
+            let dest_w = image.w;
+            let dest_h = image.h;
+            let prepared = prepare_tile(&image, crop, 0, 0, dest_w, dest_h, spec)?;
+            return Ok(OverlayFill::TiledBlip(prepared));
         }
         return Ok(OverlayFill::Blip { image, crop });
     }
@@ -12738,6 +12745,7 @@ fn overlay_color_at(overlay: &OverlayFill, x: i32, y: i32, w: i32, h: i32, dpi: 
         OverlayFill::Grad(grad) => grad_at(grad, x, y, w, h),
         OverlayFill::Patt(patt) => (patt.color_at(x, y, dpi.get()), 255),
         OverlayFill::Blip { image, crop } => sample_stretched_blip(image, *crop, x, y, w, h),
+        OverlayFill::TiledBlip(tile) => sample_tiled_blip(tile, x, y),
     }
 }
 
@@ -12757,6 +12765,30 @@ fn sample_stretched_blip(
     sample_rgba(image, u, v, crop).unwrap_or(([0, 0, 0], 0))
 }
 
+fn sample_tiled_blip(tile: &PreparedTile, x: i32, y: i32) -> ([u8; 3], u8) {
+    if tile.tw <= 0 || tile.th <= 0 || tile.img.w == 0 || tile.img.h == 0 {
+        return ([0, 0, 0], 0);
+    }
+    let col = div_floor(x - tile.ox, tile.tw);
+    let row = div_floor(y - tile.oy, tile.th);
+    let mut lx = x - tile.ox - col * tile.tw;
+    let mut ly = y - tile.oy - row * tile.th;
+    if tile.flip_x && col.rem_euclid(2) != 0 {
+        lx = tile.tw - 1 - lx;
+    }
+    if tile.flip_y && row.rem_euclid(2) != 0 {
+        ly = tile.th - 1 - ly;
+    }
+    if lx < 0 || ly < 0 || (lx as u32) >= tile.img.w || (ly as u32) >= tile.img.h {
+        return ([0, 0, 0], 0);
+    }
+    let i = ((ly as u32 * tile.img.w + lx as u32) * 4) as usize;
+    (
+        [tile.img.px[i], tile.img.px[i + 1], tile.img.px[i + 2]],
+        tile.img.px[i + 3],
+    )
+}
+
 fn apply_alpha_bilevel(image: &mut Rgba, thresh: i64) {
     let cut = ((thresh.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u8;
     for px in image.px.chunks_exact_mut(4) {
@@ -12772,16 +12804,139 @@ fn apply_alpha_modulate(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let cont = node.child_by_local("cont").ok_or_else(unsupported)?;
-    let kids: Vec<&Element> = cont.element_children().collect();
-    if kids.len() != 1 {
-        return Err(unsupported());
-    }
-    let map = alpha_mod_map(pkg, part, image, kids[0], dpi)?;
+    let map = alpha_mod_container(pkg, part, image, cont, dpi)?;
     if map.len() != (image.w as usize) * (image.h as usize) {
         return Err(unsupported());
     }
     for (px, a) in image.px.chunks_exact_mut(4).zip(map) {
         px[3] = ((u32::from(px[3]) * u32::from(a) + 127) / 255) as u8;
+    }
+    Ok(())
+}
+
+fn alpha_mod_container(
+    pkg: &Package,
+    part: &str,
+    image: &Rgba,
+    cont: &Element,
+    dpi: RenderDpi,
+) -> Result<Vec<u8>, Error> {
+    let kind = cont.attr("type").map(str::trim).unwrap_or("sib");
+    let kids: Vec<&Element> = cont.element_children().collect();
+    let n = (image.w as usize) * (image.h as usize);
+    if kids.is_empty() {
+        return Ok(vec![255; n]);
+    }
+    if kind == "tree" {
+        let mut work = image.clone();
+        for kid in kids {
+            apply_alpha_mod_step(pkg, part, &mut work, kid, dpi)?;
+        }
+        return Ok(work.px.chunks_exact(4).map(|px| px[3]).collect());
+    }
+    if kind != "sib" {
+        return Err(unsupported());
+    }
+    let mut acc = vec![255u8; n];
+    for kid in kids {
+        let map = alpha_mod_map(pkg, part, image, kid, dpi)?;
+        if map.len() != n {
+            return Err(unsupported());
+        }
+        for (a, b) in acc.iter_mut().zip(map) {
+            *a = ((u32::from(*a) * u32::from(b) + 127) / 255) as u8;
+        }
+    }
+    Ok(acc)
+}
+
+fn apply_alpha_mod_step(
+    pkg: &Package,
+    part: &str,
+    work: &mut Rgba,
+    effect: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    match effect.local_name() {
+        "cont" | "alphaMod" => {
+            let cont = if effect.local_name() == "alphaMod" {
+                effect.child_by_local("cont").ok_or_else(unsupported)?
+            } else {
+                effect
+            };
+            let map = alpha_mod_container(pkg, part, work, cont, dpi)?;
+            for (px, a) in work.px.chunks_exact_mut(4).zip(map) {
+                px[3] = ((u32::from(px[3]) * u32::from(a) + 127) / 255) as u8;
+            }
+            Ok(())
+        }
+        "alphaModFix" => {
+            let amt = parse_i64_attr(effect, "amt")?.unwrap_or(100_000);
+            apply_alpha_mod(work, amt);
+            Ok(())
+        }
+        "alphaRepl" => apply_alpha_repl(work, effect),
+        "alphaInv" => {
+            apply_alpha_inv(work);
+            Ok(())
+        }
+        "alphaCeiling" => {
+            apply_alpha_ceiling(work);
+            Ok(())
+        }
+        "alphaFloor" => {
+            apply_alpha_floor(work);
+            Ok(())
+        }
+        "alphaBiLevel" => {
+            let thresh = parse_i64_attr(effect, "thresh")?.unwrap_or(50_000);
+            apply_alpha_bilevel(work, thresh);
+            Ok(())
+        }
+        "alphaOutset" => apply_alpha_outset(work, effect, dpi),
+        "blur" => apply_blip_blur(work, effect, dpi),
+        "softEdge" => apply_alpha_soft_edge(work, effect, dpi),
+        "fill" => apply_fill_as_alpha_source(pkg, part, work, effect, dpi),
+        "fillOverlay" => apply_fill_overlay(pkg, part, work, effect, dpi),
+        "glow" => apply_glow_alpha(work, effect, dpi),
+        "grayscl" => {
+            grayscale_image(work);
+            Ok(())
+        }
+        "lum" => {
+            apply_blip_lum(work, effect);
+            Ok(())
+        }
+        "tint" => apply_blip_tint(work, effect),
+        "hsl" => apply_blip_hsl(work, effect),
+        _ => Err(unsupported()),
+    }
+}
+
+fn apply_fill_as_alpha_source(
+    pkg: &Package,
+    part: &str,
+    work: &mut Rgba,
+    effect: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if effect.child_by_local("noFill").is_some() || effect.child_by_local("grpFill").is_some() {
+        for px in work.px.chunks_exact_mut(4) {
+            px[3] = 0;
+        }
+        return Ok(());
+    }
+    let overlay = overlay_fill(pkg, part, effect, dpi)?;
+    let (w, h) = (work.w as i32, work.h as i32);
+    for y in 0..h {
+        for x in 0..w {
+            let (rgb, a) = overlay_color_at(&overlay, x, y, w, h, dpi);
+            let i = ((y as u32 * work.w + x as u32) * 4) as usize;
+            work.px[i] = rgb[0];
+            work.px[i + 1] = rgb[1];
+            work.px[i + 2] = rgb[2];
+            work.px[i + 3] = a;
+        }
     }
     Ok(())
 }
@@ -12821,6 +12976,19 @@ fn alpha_mod_map(
             }
             Ok(map)
         }
+        "cont" => alpha_mod_container(pkg, part, image, effect, dpi),
+        "alphaMod" => {
+            let cont = effect.child_by_local("cont").ok_or_else(unsupported)?;
+            alpha_mod_container(pkg, part, image, cont, dpi)
+        }
+        "alphaInv" | "alphaCeiling" | "alphaFloor" | "alphaBiLevel" | "alphaOutset"
+        | "blur" | "softEdge" | "glow" | "fillOverlay" => {
+            let mut work = image.clone();
+            apply_alpha_mod_step(pkg, part, &mut work, effect, dpi)?;
+            Ok(work.px.chunks_exact(4).map(|px| px[3]).collect())
+        }
+        "grayscl" | "lum" | "tint" | "hsl" | "lumMod" | "lumOff" | "biLevel" | "clrRepl"
+        | "clrChange" | "duotone" => Ok(vec![255; n]),
         _ => Err(unsupported()),
     }
 }
@@ -12977,6 +13145,44 @@ fn apply_alpha_repl(image: &mut Rgba, node: &Element) -> Result<(), Error> {
     Ok(())
 }
 
+fn apply_alpha_outset(image: &mut Rgba, node: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let rad_emu = parse_i64_attr(node, "rad")?.unwrap_or(0);
+    apply_alpha_ceiling(image);
+    let rad_px = dpi
+        .emu_to_px_f(rad_emu.unsigned_abs() as f64)
+        .round() as i32;
+    let rad_px = rad_px.clamp(0, 128);
+    if rad_px > 0 {
+        box_blur_rgba(image, rad_px);
+    }
+    if rad_emu >= 0 {
+        apply_alpha_ceiling(image);
+    } else {
+        apply_alpha_floor(image);
+    }
+    Ok(())
+}
+
+fn apply_alpha_soft_edge(image: &mut Rgba, node: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let rad_emu = parse_i64_attr(node, "rad")?.unwrap_or(0);
+    let rad_px = dpi.emu_to_px_f(rad_emu.max(0) as f64).round() as i32;
+    let rad_px = rad_px.clamp(0, 128);
+    if rad_px > 0 {
+        box_blur_rgba(image, rad_px);
+    }
+    Ok(())
+}
+
+fn apply_glow_alpha(image: &mut Rgba, node: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let rad_emu = parse_i64_attr(node, "rad")?.unwrap_or(0);
+    apply_alpha_ceiling(image);
+    let rad_px = dpi.emu_to_px_f(rad_emu.max(0) as f64).round() as i32;
+    let rad_px = rad_px.clamp(0, 128);
+    if rad_px > 0 {
+        box_blur_rgba(image, rad_px);
+    }
+    Ok(())
+}
 
 fn grayscale_image(image: &mut Rgba) {
     for px in image.px.chunks_exact_mut(4) {
@@ -13012,6 +13218,7 @@ fn pic_box(pic: &Element, chain: &[super::layout_check::GroupXfrm]) -> (i64, i64
         .unwrap_or((0, 0, 0, 0))
 }
 
+#[derive(Clone)]
 struct Rgba {
     w: u32,
     h: u32,

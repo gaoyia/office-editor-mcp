@@ -2908,6 +2908,109 @@ fn blip_alpha_bilevel_and_alpha_mod_are_painted() {
     );
 }
 
+fn center_blob_png(w: u32, h: u32, rgb: [u8; 3], blob: u32) -> Vec<u8> {
+    let x0 = (w - blob) / 2;
+    let y0 = (h - blob) / 2;
+    let mut px = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let a = if x >= x0 && x < x0 + blob && y >= y0 && y < y0 + blob {
+                255
+            } else {
+                0
+            };
+            px.push([rgb[0], rgb[1], rgb[2], a]);
+        }
+    }
+    rgba_png(w, h, &px)
+}
+
+#[test]
+fn blip_overlay_tile_grpfill_and_alpha_outset_are_painted() {
+    let split = half_split_png(96, 96, [255, 0, 0], [0, 0, 255]);
+    let tiled = paint_blip_mid(
+        "blip-overlay-tile",
+        &split,
+        concat!(
+            r#"<a:fillOverlay blend="over"><a:blipFill>"#,
+            r#"<a:blip r:embed="rId2"/>"#,
+            r#"<a:tile sx="25000" sy="25000" algn="tl"/>"#,
+            r#"</a:blipFill></a:fillOverlay>"#,
+        ),
+    );
+    assert_eq!(
+        tiled,
+        [0, 0, 255],
+        "25% tiles of a left-red/right-blue source should put blue at (40,40) {tiled:?}"
+    );
+
+    let gray = solid_png(96, 96, [0xC0, 0xC0, 0xC0]);
+    let plain = paint_blip_mid("blip-overlay-grpfill-src", &gray, "");
+    let grp = paint_blip_mid(
+        "blip-overlay-grpfill",
+        &gray,
+        r#"<a:fillOverlay blend="mult"><a:grpFill/></a:fillOverlay>"#,
+    );
+    assert_eq!(
+        grp, plain,
+        "ungrouped grpFill overlay should be a no-op {plain:?} vs {grp:?}"
+    );
+
+    let blob = center_blob_png(96, 96, [200, 40, 40], 16);
+    let (w, rgb) = paint_blip_deck(
+        "blip-alpha-outset",
+        &blob,
+        r#"<a:alphaOutset rad="76200"/>"#,
+    );
+    let fringe = pixel(&rgb, w, 192 + 32, 96 + 48);
+    assert_ne!(
+        fringe,
+        [0xAA, 0xBB, 0xCC],
+        "positive outset should fill pixels just outside the 16px blob {fringe:?}"
+    );
+    assert!(
+        fringe[0] > fringe[1] && fringe[0] > fringe[2],
+        "outset fringe should keep a reddish tone {fringe:?}"
+    );
+}
+
+#[test]
+fn blip_alpha_mod_multi_child_and_effect_container_are_painted() {
+    let semi = solid_rgba_png(32, 32, [200, 40, 40, 200]);
+    let single = paint_blip_mid(
+        "blip-alpha-mod-one",
+        &semi,
+        r#"<a:alphaMod><a:cont type="sib"><a:alphaModFix amt="50000"/></a:cont></a:alphaMod>"#,
+    );
+    let multi = paint_blip_mid(
+        "blip-alpha-mod-multi",
+        &semi,
+        concat!(
+            r#"<a:alphaMod><a:cont type="sib">"#,
+            r#"<a:alphaModFix amt="50000"/>"#,
+            r#"<a:alphaModFix amt="50000"/>"#,
+            r#"</a:cont></a:alphaMod>"#,
+        ),
+    );
+    assert_ne!(multi, [200, 40, 40]);
+    assert_ne!(multi, [0xAA, 0xBB, 0xCC]);
+    assert!(
+        multi[0] < single[0],
+        "two sib alphaModFix 50% maps should mix more page than one {single:?} -> {multi:?}"
+    );
+
+    let glow = paint_blip_mid(
+        "blip-alpha-mod-glow",
+        &semi,
+        concat!(
+            r#"<a:alphaMod><a:cont>"#,
+            r#"<a:glow rad="38100"><a:srgbClr val="00FF00"/></a:glow>"#,
+            r#"</a:cont></a:alphaMod>"#,
+        ),
+    );
+    assert_ne!(glow, [0xAA, 0xBB, 0xCC], "glow in alphaMod should still paint {glow:?}");
+}
+
 #[test]
 fn unrotated_rect_gradient_keeps_a_simple_stroke() {
     let src = tmp("grad-stroke-src");
