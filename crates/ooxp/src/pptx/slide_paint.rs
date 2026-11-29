@@ -778,7 +778,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 两停点直角线性渐变和简单拉伸的 blipFill 会画（含旋转或翻转，按局部框取样，残差不自动标通过）。平铺或会移动的 fillRect 图片填充、路径或非直角渐变、三维，以及未列出的预设或自定义路径，整页失败。仅含可解析 `a:outerShdw` 的外阴影会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。缩放或倾斜阴影、内阴影、预设阴影、发光、映像和柔化边缘仍整页失败。
+/// 两停点直角线性渐变和简单拉伸的 blipFill 会画（含旋转或翻转，按局部框取样，残差不自动标通过）。平铺或会移动的 fillRect 图片填充、路径或非直角渐变、三维，以及不能求值的自定义路径或仍未列出的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。缩放或倾斜阴影、内阴影、预设阴影和柔化边缘仍整页失败。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -796,9 +796,6 @@ fn paint_preset_geom(
         return Err(unsupported());
     }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    if prst.is_empty() {
-        return Err(unsupported());
-    }
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Ok(());
     };
@@ -808,7 +805,17 @@ fn paint_preset_geom(
         return Ok(());
     }
     let geom = sp_pr.child_by_local("prstGeom");
-    let Some(shape) = preset_shape(prst, wf, hf, geom) else {
+    let layers = if prst.is_empty() {
+        super::geom_path::cust_geom_layers(sp_pr, wf, hf)?.ok_or_else(unsupported)?
+    } else if let Some(shape) = preset_shape(prst, wf, hf, geom) {
+        vec![super::geom_path::GeomLayer {
+            rings: shape.rings,
+            strokes: shape.strokes,
+            fill: super::geom_path::FillShade::Norm,
+        }]
+    } else if let Some(result) = super::geom_path::official_preset_layers(prst, wf, hf, geom) {
+        result?
+    } else {
         return Err(unsupported());
     };
     let flip_h = crate::xml::attr_is_true(xfrm, "flipH");
@@ -831,42 +838,18 @@ fn paint_preset_geom(
         }
         pts
     };
-    let rings: Vec<_> = shape.rings.into_iter().map(&map_pts).collect();
-    let strokes: Vec<_> = shape.strokes.into_iter().map(&map_pts).collect();
-    paint_rings_effects(
-        pkg, part, sp_pr, rgb, width, height, dpi, &effects, ang, &rings, xf, yf, wf, hf, flip_h,
-        flip_v,
-    );
-    if let Some(fill) = sp_pr.child_by_local("pattFill") {
-        let patt = parse_patt_fill(pkg, part, fill)?;
-        fill_rings_pattern(rgb, width, height, &rings, patt, dpi, xf, yf);
-    } else if sp_pr.child_by_local("gradFill").is_some() {
-        let grad = linear_gradient(sp_pr).ok_or_else(unsupported)?;
-        fill_rings_gradient(
-            rgb, width, height, &rings, &grad, xf, yf, wf, hf, ang, flip_h, flip_v,
-        );
-    } else if let Some(fill) = sp_pr.child_by_local("blipFill") {
-        paint_rings_blip(
-            pkg, part, fill, rgb, width, height, dpi, &rings, xf, yf, wf, hf, ang, flip_h, flip_v,
-        )?;
-    } else if let Some(color) = preset_fill_color(pkg, part, sp_pr)? {
-        fill_rings(rgb, width, height, &rings, color);
-    }
-    if !strokes.is_empty() {
-        if let Some((color, stroke_f)) = simple_preset_stroke(pkg, part, sp, sp_pr, dpi) {
-            for line in &strokes {
-                stroke_open_polyline(
-                    rgb,
-                    width,
-                    height,
-                    line,
-                    stroke_f,
-                    LineCapKind::Round,
-                    color,
-                );
-            }
-        }
-    }
+    let layers: Vec<super::geom_path::GeomLayer> = layers
+        .into_iter()
+        .map(|layer| super::geom_path::GeomLayer {
+            rings: layer.rings.into_iter().map(&map_pts).collect(),
+            strokes: layer.strokes.into_iter().map(&map_pts).collect(),
+            fill: layer.fill,
+        })
+        .collect();
+    paint_geom_layers(
+        pkg, part, sp, sp_pr, rgb, width, height, dpi, &effects, &layers, ang, xf, yf, wf, hf,
+        flip_h, flip_v,
+    )?;
     let (tx, ty, tw, th) = (
         emu_px(x, dpi),
         emu_px(y, dpi),
@@ -7340,6 +7323,176 @@ fn paint_rings_effects(
         |px, py| poly_cover_rings(px as f64 + 0.5, py as f64 + 0.5, &parts),
         |px, py| sampler.color_at(px, py),
     );
+}
+
+fn paint_geom_layers(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+    layers: &[super::geom_path::GeomLayer],
+    shape_rot: f64,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    flip_h: bool,
+    flip_v: bool,
+) -> Result<(), Error> {
+    let fill_parts: Vec<Vec<&[(f64, f64)]>> = layers
+        .iter()
+        .filter(|layer| layer.fill != super::geom_path::FillShade::None)
+        .map(|layer| {
+            layer
+                .rings
+                .iter()
+                .map(|ring| ring.as_slice())
+                .filter(|ring| ring.len() >= 3)
+                .collect()
+        })
+        .filter(|parts: &Vec<&[(f64, f64)]>| !parts.is_empty())
+        .collect();
+    if !effects.is_empty() && !fill_parts.is_empty() {
+        let mut bounds: Option<(i32, i32, i32, i32)> = None;
+        for parts in &fill_parts {
+            if let Some(b) = rings_pixel_bounds(parts) {
+                bounds = Some(match bounds {
+                    None => b,
+                    Some((x0, y0, x1, y1)) => (x0.min(b.0), y0.min(b.1), x1.max(b.2), y1.max(b.3)),
+                });
+            }
+        }
+        if let Some((x0, y0, x1, y1)) = bounds {
+            let sampler = shape_fill_sampler(
+                pkg, part, sp_pr, box_x, box_y, box_w, box_h, shape_rot, flip_h, flip_v, dpi,
+            );
+            paint_shape_effects(
+                rgb,
+                width,
+                height,
+                dpi,
+                effects,
+                shape_rot,
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+                flip_h,
+                flip_v,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| layers_cover(px, py, &fill_parts),
+                |px, py| sampler.color_at(px, py),
+            );
+        }
+    }
+    if let Some(fill) = sp_pr.child_by_local("pattFill") {
+        let patt = parse_patt_fill(pkg, part, fill)?;
+        for layer in layers {
+            if layer.fill == super::geom_path::FillShade::None {
+                continue;
+            }
+            fill_rings_pattern(rgb, width, height, &layer.rings, patt, dpi, box_x, box_y);
+        }
+    } else if sp_pr.child_by_local("gradFill").is_some() {
+        let grad = linear_gradient(sp_pr).ok_or_else(unsupported)?;
+        for layer in layers {
+            if layer.fill == super::geom_path::FillShade::None {
+                continue;
+            }
+            fill_rings_gradient(
+                rgb,
+                width,
+                height,
+                &layer.rings,
+                &grad,
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+                shape_rot,
+                flip_h,
+                flip_v,
+            );
+        }
+    } else if let Some(fill) = sp_pr.child_by_local("blipFill") {
+        for layer in layers {
+            if layer.fill == super::geom_path::FillShade::None {
+                continue;
+            }
+            paint_rings_blip(
+                pkg,
+                part,
+                fill,
+                rgb,
+                width,
+                height,
+                dpi,
+                &layer.rings,
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+                shape_rot,
+                flip_h,
+                flip_v,
+            )?;
+        }
+    } else if let Some(color) = preset_fill_color(pkg, part, sp_pr)? {
+        for layer in layers {
+            if layer.fill == super::geom_path::FillShade::None {
+                continue;
+            }
+            fill_rings(
+                rgb,
+                width,
+                height,
+                &layer.rings,
+                super::geom_path::shade_rgb(color, layer.fill),
+            );
+        }
+    }
+    let stroke_lines: Vec<&[(f64, f64)]> = layers
+        .iter()
+        .flat_map(|layer| layer.strokes.iter().map(|line| line.as_slice()))
+        .filter(|line| line.len() >= 2)
+        .collect();
+    if !stroke_lines.is_empty() {
+        if let Some((color, stroke_f)) = simple_preset_stroke(pkg, part, sp, sp_pr, dpi) {
+            for line in stroke_lines {
+                stroke_open_polyline(
+                    rgb,
+                    width,
+                    height,
+                    line,
+                    stroke_f,
+                    LineCapKind::Round,
+                    color,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn layers_cover(px: i32, py: i32, fill_parts: &[Vec<&[(f64, f64)]>]) -> u8 {
+    let mut cov = 0u8;
+    let x = f64::from(px) + 0.5;
+    let y = f64::from(py) + 0.5;
+    for parts in fill_parts {
+        cov = cov.max(poly_cover_rings(x, y, parts));
+        if cov == 255 {
+            break;
+        }
+    }
+    cov
 }
 
 fn paint_rect_effects(

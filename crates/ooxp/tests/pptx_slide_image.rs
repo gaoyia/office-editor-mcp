@@ -7454,9 +7454,12 @@ fn preset_shape_text_does_not_fail_the_slide() {
 }
 
 #[test]
-fn curved_or_unknown_preset_still_fails_the_slide() {
+fn unlisted_circular_arrow_still_fails_the_slide() {
     assert_eq!(
-        export_preset_err(&preset_deck("prst-smile", "smileyFace"), "prst-smile"),
+        export_preset_err(
+            &preset_deck_as("prst-circ-arrow", "rect", "leftCircularArrow"),
+            "prst-circ-arrow",
+        ),
         ErrorCode::NotImplemented
     );
 }
@@ -7475,7 +7478,7 @@ fn replace_prst_geom(xml: String, replacement: &str) -> String {
 }
 
 #[test]
-fn custom_geometry_still_fails_the_slide() {
+fn simple_cust_geom_rectangle_is_drawn() {
     let dst = tmp("prst-cust");
     rewrite_slide(&preset_deck("prst-cust-src", "rect"), &dst, |xml| {
         replace_prst_geom(
@@ -7492,10 +7495,121 @@ fn custom_geometry_still_fails_the_slide() {
             ),
         )
     });
+    let (w, h, rgb) = export_preset(&dst, "prst-cust");
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 200, 110), fill);
+    assert_eq!(pixel(&rgb, w, 191, 96), bg);
+}
+
+#[test]
+fn cust_geom_with_cubic_and_guides_is_drawn() {
+    let dst = tmp("prst-cust-cubic");
+    rewrite_slide(&preset_deck("prst-cust-cubic-src", "rect"), &dst, |xml| {
+        replace_prst_geom(
+            xml,
+            concat!(
+                r#"<a:custGeom><a:avLst/><a:gdLst/>"#,
+                r#"<a:pathLst><a:path>"#,
+                r#"<a:moveTo><a:pt x="l" y="b"/></a:moveTo>"#,
+                r#"<a:cubicBezTo>"#,
+                r#"<a:pt x="l" y="t"/><a:pt x="r" y="t"/><a:pt x="r" y="b"/>"#,
+                r#"</a:cubicBezTo>"#,
+                r#"<a:close/></a:path></a:pathLst></a:custGeom>"#
+            ),
+        )
+    });
+    let (w, h, rgb) = export_preset(&dst, "prst-cust-cubic");
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 160), fill);
+    assert_eq!(pixel(&rgb, w, 191, 96), bg);
+}
+
+#[test]
+fn unsupported_cust_geom_guide_still_fails_the_slide() {
+    let dst = tmp("prst-cust-bad");
+    rewrite_slide(&preset_deck("prst-cust-bad-src", "rect"), &dst, |xml| {
+        replace_prst_geom(
+            xml,
+            concat!(
+                r#"<a:custGeom><a:avLst/><a:gdLst/><a:pathLst><a:path>"#,
+                r#"<a:moveTo><a:pt x="noSuchGuide" y="0"/></a:moveTo>"#,
+                r#"<a:lnTo><a:pt x="w" y="h"/></a:lnTo>"#,
+                r#"<a:close/></a:path></a:pathLst></a:custGeom>"#
+            ),
+        )
+    });
     assert_eq!(
-        export_preset_err(&dst, "prst-cust"),
+        export_preset_err(&dst, "prst-cust-bad"),
         ErrorCode::NotImplemented
     );
+}
+
+#[test]
+fn decorative_presets_and_cloud_callout_export() {
+    let bg = rgb_at(0xAABBCC);
+    for prst in [
+        "heart",
+        "can",
+        "cube",
+        "smileyFace",
+        "cloud",
+        "wave",
+        "foldedCorner",
+        "stripedRightArrow",
+        "bentUpArrow",
+        "plaque",
+        "teardrop",
+        "noSmoking",
+        "sun",
+        "moon",
+        "bevel",
+        "frame",
+        "ribbon",
+    ] {
+        let (w, h, rgb) = export_preset(
+            &preset_deck(&format!("prst-{prst}"), prst),
+            &format!("prst-{prst}"),
+        );
+        assert_eq!((w, h), (1280, 720), "{prst} size");
+        assert_eq!(pixel(&rgb, w, 191, 96), bg, "{prst} outside");
+        assert!(
+            painted_inside(&rgb, w, 192, 96, 96, 96, bg),
+            "{prst} should paint inside its box"
+        );
+    }
+    for (tag, prst) in [
+        ("prst-cloudCallout", "cloudCallout"),
+        ("prst-doubleWave", "doubleWave"),
+    ] {
+        let (w, h, rgb) = export_preset(&preset_deck_as(tag, "rect", prst), tag);
+        assert_eq!((w, h), (1280, 720), "{prst} size");
+        assert_eq!(pixel(&rgb, w, 191, 96), bg, "{prst} outside");
+        assert!(
+            painted_inside(&rgb, w, 192, 96, 96, 96, bg),
+            "{prst} should paint inside its box"
+        );
+    }
+    // 心形下部中心应是填充，左上角在心形外。
+    let fill = [0x00, 0xAA, 0x00];
+    let (w, _, rgb) = export_preset(&preset_deck("prst-heart-pt", "heart"), "prst-heart-pt");
+    assert_eq!(pixel(&rgb, w, 240, 160), fill);
+    assert_eq!(pixel(&rgb, w, 192, 96), bg);
+}
+
+fn painted_inside(rgb: &[u8], w: u32, x: u32, y: u32, cw: u32, ch: u32, bg: [u8; 3]) -> bool {
+    for py in y..y + ch {
+        for px in x..x + cw {
+            if pixel(rgb, w, px, py) != bg {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn preset_deck_as(tag: &str, from: &str, to: &str) -> std::path::PathBuf {

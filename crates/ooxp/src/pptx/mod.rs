@@ -10,6 +10,7 @@ mod create_xml;
 mod custom_show;
 mod field;
 pub(crate) mod geom;
+mod geom_path;
 mod group;
 mod handout;
 mod hyperlink;
