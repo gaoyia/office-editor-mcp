@@ -10183,6 +10183,105 @@ fn smartart_cycle_nodes_leave_the_center_open() {
     assert!(any_text, "cycle nodes should show light text or outline");
 }
 
+fn smartart_org_asst_deck(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let shape_id = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": shape_id },
+            {
+                "op": "insertSmartArt",
+                "id": "slide:1",
+                "layout": "org",
+                "points": [
+                    { "text": "甲" },
+                    { "text": "助", "parent": 0, "role": "asst" },
+                    { "text": "乙", "parent": 0 },
+                    { "text": "丙", "parent": 0 }
+                ],
+                "x": 1828800,
+                "y": 914400,
+                "cx": 3810000,
+                "cy": 2857500
+            }
+        ]
+    }));
+    deck
+}
+
+#[test]
+fn smartart_cycle_arrows_run_between_nodes() {
+    let deck = smartart_cycle_deck("sa-cycle-arrows");
+    let (w, rgb) = export_slide_png(&deck, "sa-cycle-arrows-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 392, 246), page, "cycle center stays open");
+    // Mid-gap on the node ring, clockwise from the top ellipse.
+    for (x, y) in [(475u32, 198), (392, 342), (309, 198)] {
+        let px = pixel(&rgb, w, x, y);
+        assert!(
+            i16::from(px[2]) > i16::from(px[0]) + 20 && px[1] > px[0],
+            "expected a cycle arrow at ({x},{y}), got {px:?}"
+        );
+    }
+}
+
+#[test]
+fn smartart_org_assistant_sits_beside_the_spine() {
+    let deck = smartart_org_asst_deck("sa-org-asst");
+    let (w, rgb) = export_slide_png(&deck, "sa-org-asst-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 0, 0), page);
+    let root = pixel(&rgb, w, 350, 150);
+    assert!(
+        i16::from(root[2]) > i16::from(root[0]) + 20 && root[1] > root[0],
+        "expected root fill, got {root:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 210, 150), page, "left of the root stays the page");
+    let asst = pixel(&rgb, w, 250, 240);
+    assert!(
+        i16::from(asst[2]) > i16::from(asst[0]) + 20 && asst[1] > asst[0],
+        "expected assistant fill left of the spine, got {asst:?}"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 450, 240),
+        page,
+        "assistant band stays empty to the right of the spine"
+    );
+    let left = pixel(&rgb, w, 220, 330);
+    let right = pixel(&rgb, w, 450, 330);
+    assert!(
+        i16::from(left[2]) > i16::from(left[0]) + 20 && left[1] > left[0],
+        "expected left child below the assistant band, got {left:?}"
+    );
+    assert!(
+        i16::from(right[2]) > i16::from(right[0]) + 20 && right[1] > right[0],
+        "expected right child below the assistant band, got {right:?}"
+    );
+}
+
 #[test]
 fn smartart_drawing_cache_is_painted() {
     let mid = smartart_list_deck("sa-cache-mid");

@@ -5883,6 +5883,9 @@ fn paint_smartart(
     if matches!(layout, crate::smartart::LayoutKind::Org) {
         paint_smartart_org_links(rgb, width, height, &nodes, &boxes, fill);
     }
+    if matches!(layout, crate::smartart::LayoutKind::Cycle) {
+        paint_smartart_cycle_arrows(rgb, width, height, &boxes, fill);
+    }
     let ellipse = matches!(layout, crate::smartart::LayoutKind::Cycle);
     for (node, (bx, by, bw, bh)) in nodes.iter().zip(boxes) {
         paint_smartart_node(
@@ -6382,6 +6385,7 @@ struct SmartArtNode {
     model_id: String,
     parent: Option<String>,
     text: String,
+    asst: bool,
 }
 
 fn smartart_nodes(root: &Element) -> Vec<SmartArtNode> {
@@ -6407,6 +6411,7 @@ fn smartart_nodes(root: &Element) -> Vec<SmartArtNode> {
             model_id: model_id.to_string(),
             parent: None,
             text,
+            asst: typ == "asst",
         });
     }
     let mut parent_of = std::collections::HashMap::<String, String>::new();
@@ -6465,6 +6470,16 @@ fn smartart_snake_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i
     out
 }
 
+fn smartart_has_child(nodes: &[SmartArtNode], i: usize) -> bool {
+    nodes
+        .iter()
+        .any(|c| c.parent.as_deref() == Some(nodes[i].model_id.as_str()))
+}
+
+fn smartart_asst_leaf(nodes: &[SmartArtNode], i: usize) -> bool {
+    nodes[i].asst && !smartart_has_child(nodes, i)
+}
+
 fn smartart_org_boxes(
     nodes: &[SmartArtNode],
     x: i32,
@@ -6476,19 +6491,24 @@ fn smartart_org_boxes(
     if n == 0 || w <= 0 || h <= 0 {
         return Vec::new();
     }
-    let mut depth = vec![0usize; n];
     let id_at: std::collections::HashMap<&str, usize> = nodes
         .iter()
         .enumerate()
         .map(|(i, n)| (n.model_id.as_str(), i))
         .collect();
+    let mut depth = vec![0usize; n];
     for i in 0..n {
+        if smartart_asst_leaf(nodes, i) {
+            continue;
+        }
         let mut d = 0;
         let mut cur = nodes[i].parent.as_deref();
         let mut guard = 0;
         while let Some(p) = cur {
             if let Some(&pi) = id_at.get(p) {
-                d += 1;
+                if !smartart_asst_leaf(nodes, pi) {
+                    d += 1;
+                }
                 cur = nodes[pi].parent.as_deref();
             } else {
                 break;
@@ -6500,10 +6520,36 @@ fn smartart_org_boxes(
         }
         depth[i] = d;
     }
-    let rows = depth.iter().copied().max().unwrap_or(0) + 1;
+    let regular: Vec<usize> = (0..n).filter(|&i| !smartart_asst_leaf(nodes, i)).collect();
+    let max_depth = regular.iter().map(|&i| depth[i]).max().unwrap_or(0);
+    let mut band_after = vec![false; max_depth + 1];
+    for i in 0..n {
+        if !smartart_asst_leaf(nodes, i) {
+            continue;
+        }
+        let pd = nodes[i]
+            .parent
+            .as_deref()
+            .and_then(|p| id_at.get(p).copied())
+            .map(|pi| depth[pi])
+            .unwrap_or(0);
+        if pd < band_after.len() {
+            band_after[pd] = true;
+        }
+    }
+    let mut row_of_depth = vec![0usize; max_depth + 1];
+    let mut row = 0usize;
+    for d in 0..=max_depth {
+        row_of_depth[d] = row;
+        row += 1;
+        if band_after[d] {
+            row += 1;
+        }
+    }
+    let rows = row.max(1);
     let mut row_counts = vec![0i32; rows];
-    for d in &depth {
-        row_counts[*d] += 1;
+    for &i in &regular {
+        row_counts[row_of_depth[depth[i]]] += 1;
     }
     let max_cols = row_counts.iter().copied().max().unwrap_or(1).max(1);
     let pad_y = ((h as f64) * 25.0 / 300.0).round() as i32;
@@ -6515,8 +6561,8 @@ fn smartart_org_boxes(
     let box_w = box_w.max(1);
     let mut row_index = vec![0i32; rows];
     let mut out = vec![(0, 0, 0, 0); n];
-    for i in 0..n {
-        let r = depth[i];
+    for &i in &regular {
+        let r = row_of_depth[depth[i]];
         let c = row_index[r];
         row_index[r] += 1;
         let row_count = row_counts[r];
@@ -6525,6 +6571,49 @@ fn smartart_org_boxes(
         out[i] = (
             ox + c * (box_w + gap),
             y + pad_y + r as i32 * (box_h + gap),
+            box_w,
+            box_h,
+        );
+    }
+    let mut asst_counts: std::collections::HashMap<usize, i32> = std::collections::HashMap::new();
+    let mut asst_index: std::collections::HashMap<usize, i32> = std::collections::HashMap::new();
+    for i in 0..n {
+        if !smartart_asst_leaf(nodes, i) {
+            continue;
+        }
+        let pi = nodes[i]
+            .parent
+            .as_deref()
+            .and_then(|p| id_at.get(p).copied())
+            .unwrap_or(0);
+        *asst_counts.entry(pi).or_insert(0) += 1;
+    }
+    for i in 0..n {
+        if !smartart_asst_leaf(nodes, i) {
+            continue;
+        }
+        let pi = nodes[i]
+            .parent
+            .as_deref()
+            .and_then(|p| id_at.get(p).copied())
+            .unwrap_or(0);
+        let k = *asst_counts.get(&pi).unwrap_or(&1);
+        let j = asst_index.entry(pi).or_insert(0);
+        let idx = *j;
+        *j += 1;
+        let (px, _py, pw, _ph) = out[pi];
+        let parent_cx = px + pw / 2;
+        let pd = depth.get(pi).copied().unwrap_or(0);
+        let band_row = row_of_depth.get(pd).copied().unwrap_or(0) + 1;
+        let band_y = y + pad_y + band_row as i32 * (box_h + gap);
+        let total_w = k * box_w + (k - 1) * gap;
+        let mut start_x = parent_cx - gap - total_w;
+        if start_x < x {
+            start_x = x;
+        }
+        out[i] = (
+            start_x + idx * (box_w + gap),
+            band_y,
             box_w,
             box_h,
         );
@@ -6550,6 +6639,81 @@ fn smartart_cycle_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i
         out.push((bx, by, size, size));
     }
     out
+}
+
+fn paint_smartart_cycle_arrows(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    boxes: &[(i32, i32, i32, i32)],
+    color: [u8; 3],
+) {
+    let n = boxes.len();
+    if n < 2 {
+        return;
+    }
+    let mut cx = 0.0;
+    let mut cy = 0.0;
+    for &(x, y, w, h) in boxes {
+        cx += f64::from(x) + f64::from(w) * 0.5;
+        cy += f64::from(y) + f64::from(h) * 0.5;
+    }
+    cx /= n as f64;
+    cy /= n as f64;
+    for i in 0..n {
+        let (x0, y0, w0, h0) = boxes[i];
+        let (x1, y1, w1, h1) = boxes[(i + 1) % n];
+        let ax = f64::from(x0) + f64::from(w0) * 0.5;
+        let ay = f64::from(y0) + f64::from(h0) * 0.5;
+        let bx = f64::from(x1) + f64::from(w1) * 0.5;
+        let by = f64::from(y1) + f64::from(h1) * 0.5;
+        let r0 = f64::from(w0.min(h0)) * 0.5;
+        let r1 = f64::from(w1.min(h1)) * 0.5;
+        let a0 = (ay - cy).atan2(ax - cx);
+        let a1 = (by - cy).atan2(bx - cx);
+        let radius = (((ax - cx).hypot(ay - cy) + (bx - cx).hypot(by - cy)) * 0.5).max(1.0);
+        let half0 = (r0 / radius).clamp(0.0, 0.95).asin();
+        let half1 = (r1 / radius).clamp(0.0, 0.95).asin();
+        let pad = 0.12;
+        let start = a0 + half0 + pad;
+        let mut end = a1 - half1 - pad;
+        while end <= start {
+            end += std::f64::consts::TAU;
+        }
+        if end - start < 0.15 {
+            continue;
+        }
+        let shaft = (radius * 0.16).clamp(5.0, 16.0);
+        let outer = radius + shaft * 0.5;
+        let inner = (radius - shaft * 0.5).max(1.0);
+        let head_len = (end - start) * 0.35;
+        let head_len = head_len.clamp(0.18, 0.45);
+        let head_ang = end - head_len;
+        if head_ang <= start {
+            continue;
+        }
+        let flare = shaft * 1.25;
+        let steps = (((head_ang - start) * 10.0).ceil() as i32).clamp(6, 24);
+        let mut pts = Vec::with_capacity((steps as usize + 1) * 2 + 4);
+        for s in 0..=steps {
+            let t = start + (head_ang - start) * (f64::from(s) / f64::from(steps));
+            pts.push((cx + outer * t.cos(), cy + outer * t.sin()));
+        }
+        pts.push((
+            cx + (radius + flare) * head_ang.cos(),
+            cy + (radius + flare) * head_ang.sin(),
+        ));
+        pts.push((cx + radius * end.cos(), cy + radius * end.sin()));
+        pts.push((
+            cx + (radius - flare) * head_ang.cos(),
+            cy + (radius - flare) * head_ang.sin(),
+        ));
+        for s in 0..=steps {
+            let t = head_ang - (head_ang - start) * (f64::from(s) / f64::from(steps));
+            pts.push((cx + inner * t.cos(), cy + inner * t.sin()));
+        }
+        fill_poly(rgb, width, height, &pts, color);
+    }
 }
 
 fn paint_smartart_org_links(
