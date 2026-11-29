@@ -12455,7 +12455,12 @@ fn apply_blip_effects(pkg: &Package, part: &str, image: &mut Rgba, blip: &Elemen
             "clrRepl" => apply_clr_repl(pkg, part, image, child)?,
             "blur" => apply_blip_blur(image, child, dpi)?,
             "clrChange" => apply_clr_change(pkg, part, image, child)?,
-            "fillOverlay" => apply_fill_overlay(pkg, part, image, child)?,
+            "fillOverlay" => apply_fill_overlay(pkg, part, image, child, dpi)?,
+            "alphaBiLevel" => {
+                let thresh = parse_i64_attr(child, "thresh")?.unwrap_or(50_000);
+                apply_alpha_bilevel(image, thresh);
+            }
+            "alphaMod" => apply_alpha_modulate(pkg, part, image, child, dpi)?,
             "lum" => apply_blip_lum(image, child),
             "tint" => apply_blip_tint(image, child)?,
             "hsl" => apply_blip_hsl(image, child)?,
@@ -12650,30 +12655,176 @@ fn apply_clr_change(pkg: &Package, part: &str, image: &mut Rgba, node: &Element)
     Ok(())
 }
 
-fn apply_fill_overlay(pkg: &Package, part: &str, image: &mut Rgba, node: &Element) -> Result<(), Error> {
+fn apply_fill_overlay(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
     if node.child_by_local("noFill").is_some() {
         return Ok(());
     }
-    let fill = node.child_by_local("solidFill").ok_or_else(unsupported)?;
-    let clr = only_child(fill).ok_or_else(unsupported)?;
-    let (src, src_a) = color_rgba(pkg, part, clr).ok_or_else(unsupported)?;
+    if node.child_by_local("grpFill").is_some() {
+        return Err(unsupported());
+    }
     let blend = node.attr("blend").unwrap_or("over");
-    for px in image.px.chunks_exact_mut(4) {
-        let d = [px[0], px[1], px[2]];
-        let mixed = match blend {
-            "over" => blend_over(d, src, src_a),
-            "mult" => blend_mult(d, src, src_a),
-            "screen" => blend_screen(d, src, src_a),
-            "darken" => blend_darken(d, src, src_a),
-            "lighten" => blend_lighten(d, src, src_a),
-            _ => return Err(unsupported()),
-        };
-        px[0] = mixed[0];
-        px[1] = mixed[1];
-        px[2] = mixed[2];
+    if !matches!(blend, "over" | "mult" | "screen" | "darken" | "lighten") {
+        return Err(unsupported());
+    }
+    let overlay = overlay_fill(pkg, part, node, dpi)?;
+    let (w, h) = (image.w as i32, image.h as i32);
+    for y in 0..h {
+        for x in 0..w {
+            let (src, src_a) = overlay_color_at(&overlay, x, y, w, h, dpi);
+            let i = ((y as u32 * image.w + x as u32) * 4) as usize;
+            let d = [image.px[i], image.px[i + 1], image.px[i + 2]];
+            let mixed = match blend {
+                "over" => blend_over(d, src, src_a),
+                "mult" => blend_mult(d, src, src_a),
+                "screen" => blend_screen(d, src, src_a),
+                "darken" => blend_darken(d, src, src_a),
+                "lighten" => blend_lighten(d, src, src_a),
+                _ => unreachable!(),
+            };
+            image.px[i] = mixed[0];
+            image.px[i + 1] = mixed[1];
+            image.px[i + 2] = mixed[2];
+        }
     }
     Ok(())
 }
+
+enum OverlayFill {
+    Solid(([u8; 3], u8)),
+    Grad(LinearGrad),
+    Patt(super::pattern_fill::PatternFill),
+    Blip { image: Rgba, crop: Option<(u32, u32, u32, u32)> },
+}
+
+fn overlay_fill(
+    pkg: &Package,
+    part: &str,
+    node: &Element,
+    dpi: RenderDpi,
+) -> Result<OverlayFill, Error> {
+    if let Some(fill) = node.child_by_local("solidFill") {
+        let clr = only_child(fill).ok_or_else(unsupported)?;
+        let rgba = color_rgba(pkg, part, clr).ok_or_else(unsupported)?;
+        return Ok(OverlayFill::Solid(rgba));
+    }
+    if let Some(grad) = node.child_by_local("gradFill") {
+        let grad = linear_gradient_el(pkg, part, grad).ok_or_else(unsupported)?;
+        return Ok(OverlayFill::Grad(grad));
+    }
+    if let Some(patt) = node.child_by_local("pattFill") {
+        return Ok(OverlayFill::Patt(parse_patt_fill(pkg, part, patt)?));
+    }
+    if let Some(fill) = node.child_by_local("blipFill") {
+        let image = load_blip_png(pkg, part, fill, dpi)?;
+        let crop = source_window(fill, image.w, image.h)?;
+        if parse_tile(fill, dpi)?.is_some() {
+            // 平铺叠加以后再做；先把拉伸图画出来。
+            return Err(unsupported());
+        }
+        return Ok(OverlayFill::Blip { image, crop });
+    }
+    Err(unsupported())
+}
+
+fn overlay_color_at(overlay: &OverlayFill, x: i32, y: i32, w: i32, h: i32, dpi: RenderDpi) -> ([u8; 3], u8) {
+    match overlay {
+        OverlayFill::Solid(rgba) => *rgba,
+        OverlayFill::Grad(grad) => grad_at(grad, x, y, w, h),
+        OverlayFill::Patt(patt) => (patt.color_at(x, y, dpi.get()), 255),
+        OverlayFill::Blip { image, crop } => sample_stretched_blip(image, *crop, x, y, w, h),
+    }
+}
+
+fn sample_stretched_blip(
+    image: &Rgba,
+    crop: Option<(u32, u32, u32, u32)>,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> ([u8; 3], u8) {
+    if w <= 0 || h <= 0 {
+        return ([0, 0, 0], 0);
+    }
+    let u = (f64::from(x) + 0.5) / f64::from(w);
+    let v = (f64::from(y) + 0.5) / f64::from(h);
+    sample_rgba(image, u, v, crop).unwrap_or(([0, 0, 0], 0))
+}
+
+fn apply_alpha_bilevel(image: &mut Rgba, thresh: i64) {
+    let cut = ((thresh.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u8;
+    for px in image.px.chunks_exact_mut(4) {
+        px[3] = if px[3] >= cut { 255 } else { 0 };
+    }
+}
+
+fn apply_alpha_modulate(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let cont = node.child_by_local("cont").ok_or_else(unsupported)?;
+    let kids: Vec<&Element> = cont.element_children().collect();
+    if kids.len() != 1 {
+        return Err(unsupported());
+    }
+    let map = alpha_mod_map(pkg, part, image, kids[0], dpi)?;
+    if map.len() != (image.w as usize) * (image.h as usize) {
+        return Err(unsupported());
+    }
+    for (px, a) in image.px.chunks_exact_mut(4).zip(map) {
+        px[3] = ((u32::from(px[3]) * u32::from(a) + 127) / 255) as u8;
+    }
+    Ok(())
+}
+
+fn alpha_mod_map(
+    pkg: &Package,
+    part: &str,
+    image: &Rgba,
+    effect: &Element,
+    dpi: RenderDpi,
+) -> Result<Vec<u8>, Error> {
+    let n = (image.w as usize) * (image.h as usize);
+    match effect.local_name() {
+        "alphaModFix" => {
+            let amt = parse_i64_attr(effect, "amt")?.unwrap_or(100_000);
+            let a = ((amt.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u8;
+            Ok(vec![a; n])
+        }
+        "alphaRepl" => {
+            let val: i64 = effect
+                .attr("a")
+                .ok_or_else(unsupported)?
+                .parse()
+                .map_err(|_| unsupported())?;
+            let a = ((val.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u8;
+            Ok(vec![a; n])
+        }
+        "fill" => {
+            let overlay = overlay_fill(pkg, part, effect, dpi)?;
+            let (w, h) = (image.w as i32, image.h as i32);
+            let mut map = Vec::with_capacity(n);
+            for y in 0..h {
+                for x in 0..w {
+                    let (_, a) = overlay_color_at(&overlay, x, y, w, h, dpi);
+                    map.push(a);
+                }
+            }
+            Ok(map)
+        }
+        _ => Err(unsupported()),
+    }
+}
+
 
 fn mix_u8(dst: u8, src: u8, src_a: u8) -> u8 {
     let a = u32::from(src_a);

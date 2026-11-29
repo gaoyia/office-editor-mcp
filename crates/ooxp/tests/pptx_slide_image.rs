@@ -2809,6 +2809,105 @@ fn blip_alpha_ceiling_floor_inv_and_repl_are_painted() {
     assert_eq!(repl1, [200, 40, 40]);
 }
 
+fn split_alpha_png(w: u32, h: u32, rgb: [u8; 3], left_a: u8, right_a: u8) -> Vec<u8> {
+    let mut px = Vec::with_capacity((w * h) as usize);
+    for _y in 0..h {
+        for x in 0..w {
+            let a = if x < w / 2 { left_a } else { right_a };
+            px.push([rgb[0], rgb[1], rgb[2], a]);
+        }
+    }
+    rgba_png(w, h, &px)
+}
+
+fn paint_blip_deck(tag: &str, png: &[u8], effects: &str) -> (u32, Vec<u8>) {
+    let deck = blip_shape_deck(tag, png, 914400, 914400);
+    let out = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&deck, &out, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            &format!("<a:blip r:embed=\"rId2\">{effects}</a:blip>"),
+        )
+    });
+    export_slide_png(&out, &format!("{tag}-out"))
+}
+
+#[test]
+fn blip_fill_overlay_grad_patt_and_image_are_painted() {
+    let gray = solid_png(32, 32, [0xC0, 0xC0, 0xC0]);
+    let (w, rgb) = paint_blip_deck(
+        "blip-overlay-grad",
+        &gray,
+        r#"<a:fillOverlay blend="over"><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="0" scaled="0"/></a:gradFill></a:fillOverlay>"#,
+    );
+    let left = pixel(&rgb, w, 192 + 16, 96 + 48);
+    let right = pixel(&rgb, w, 192 + 80, 96 + 48);
+    assert!(
+        left[0] > left[2] + 40,
+        "grad overlay left should be red-heavy {left:?}"
+    );
+    assert!(
+        right[2] > right[0] + 40,
+        "grad overlay right should be blue-heavy {right:?}"
+    );
+
+    let (w, rgb) = paint_blip_deck(
+        "blip-overlay-patt",
+        &gray,
+        r#"<a:fillOverlay blend="over"><a:pattFill prst="ltHorz"><a:fgClr><a:srgbClr val="0000FF"/></a:fgClr><a:bgClr><a:srgbClr val="C0C0C0"/></a:bgClr></a:pattFill></a:fillOverlay>"#,
+    );
+    let mut saw_blue = false;
+    let mut saw_gray = false;
+    for y in 96..96 + 96 {
+        let p = pixel(&rgb, w, 192 + 48, y);
+        if p[2] > p[0] + 40 && p[2] > p[1] + 40 {
+            saw_blue = true;
+        }
+        if p[0].abs_diff(0xC0) < 10 && p[1].abs_diff(0xC0) < 10 && p[2].abs_diff(0xC0) < 10 {
+            saw_gray = true;
+        }
+    }
+    assert!(saw_blue && saw_gray, "ltHorz overlay should show both blue and gray rows");
+
+    let mid = paint_blip_mid(
+        "blip-overlay-blip",
+        &gray,
+        r#"<a:fillOverlay blend="mult"><a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill></a:fillOverlay>"#,
+    );
+    assert!(
+        mid[0] < 0xC0 && mid[1] < 0xC0 && mid[2] < 0xC0,
+        "multiplying the gray source by itself should darken the fill {mid:?}"
+    );
+}
+
+#[test]
+fn blip_alpha_bilevel_and_alpha_mod_are_painted() {
+    let split = split_alpha_png(32, 32, [200, 40, 40], 64, 200);
+    let (w, rgb) = paint_blip_deck(
+        "blip-alpha-bilevel",
+        &split,
+        r#"<a:alphaBiLevel thresh="50000"/>"#,
+    );
+    let left = pixel(&rgb, w, 192 + 16, 96 + 48);
+    let right = pixel(&rgb, w, 192 + 80, 96 + 48);
+    assert_eq!(left, [0xAA, 0xBB, 0xCC], "low alpha should floor to the page {left:?}");
+    assert_eq!(right, [200, 40, 40], "high alpha should become opaque red {right:?}");
+
+    let semi = solid_rgba_png(32, 32, [200, 40, 40, 200]);
+    let plain = paint_blip_mid("blip-alpha-mod-src", &semi, "");
+    let modulated = paint_blip_mid(
+        "blip-alpha-mod",
+        &semi,
+        r#"<a:alphaMod><a:cont><a:alphaModFix amt="50000"/></a:cont></a:alphaMod>"#,
+    );
+    assert_ne!(modulated, [200, 40, 40]);
+    assert_ne!(modulated, [0xAA, 0xBB, 0xCC]);
+    assert!(
+        modulated[0] < plain[0],
+        "halving alpha should mix more page into the red {plain:?} -> {modulated:?}"
+    );
+}
+
 #[test]
 fn unrotated_rect_gradient_keeps_a_simple_stroke() {
     let src = tmp("grad-stroke-src");
