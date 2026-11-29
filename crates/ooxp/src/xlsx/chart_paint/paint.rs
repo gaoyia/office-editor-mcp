@@ -851,6 +851,23 @@ pub(super) fn paint_bar(
             );
         }
         draw_clustered_bars(canvas, chart, &plot, axis_min, axis_max, scale.reversed, None);
+        // Shared-primary bar+line: paint the line in bar coordinates after
+        // the bars. Close-enough; not a general F26 combo lock.
+        if chart
+            .series
+            .iter()
+            .any(|ser| ser.plot_kind == PlotKind::StandardLine)
+        {
+            draw_lines_horizontal(
+                canvas,
+                chart,
+                &plot,
+                axis_min,
+                axis_max,
+                scale.reversed,
+                None,
+            )?;
+        }
     }
     draw_horizontal_value_labels(
         canvas,
@@ -3407,6 +3424,84 @@ pub(super) fn stacked_edge_y(
     } else {
         y_map(clipped, axis_min, axis_max, plot, log_base, reversed).round() as i32
     }
+}
+
+/// Close-enough line in bar coordinates (value along X, category along Y).
+fn draw_lines_horizontal(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    plot: &Rect,
+    axis_min: f64,
+    axis_max: f64,
+    reversed: bool,
+    group_secondary: Option<bool>,
+) -> Result<(), Error> {
+    let cats = chart.categories.len().max(1);
+    for ser in &chart.series {
+        if ser.plot_kind != PlotKind::StandardLine {
+            continue;
+        }
+        if !group_secondary
+            .map(|flag| ser.on_secondary == flag)
+            .unwrap_or(true)
+        {
+            continue;
+        }
+        let color = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
+        let point_at = |ci: usize, v: f64| -> (f64, f64) {
+            let y = category_mid_y(plot, ci, cats, chart.cats_from_bottom);
+            let x = x_of_dir(v.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
+            (x, y)
+        };
+        if ser.line_visible && ser.line_width > 0.0 {
+            let mut run = Vec::new();
+            for (ci, value) in ser.values.iter().enumerate() {
+                if let Some(v) = value.filter(|n| n.is_finite()) {
+                    run.push(point_at(ci, v));
+                } else {
+                    let pts = stroke_points_for_smooth_run(&run, ser.smooth);
+                    stroke_run_pattern_join(
+                        canvas,
+                        &pts,
+                        stroke::Style {
+                            width: ser.line_width,
+                            cap: ser.line_cap,
+                        },
+                        ser.line_dash.as_deref(),
+                        ser.line_join,
+                        color,
+                    )?;
+                    run.clear();
+                }
+            }
+            let pts = stroke_points_for_smooth_run(&run, ser.smooth);
+            stroke_run_pattern_join(
+                canvas,
+                &pts,
+                stroke::Style {
+                    width: ser.line_width,
+                    cap: ser.line_cap,
+                },
+                ser.line_dash.as_deref(),
+                ser.line_join,
+                color,
+            )?;
+        }
+        if series_has_any_marker(ser) {
+            for (ci, value) in ser.values.iter().enumerate() {
+                let Some(v) = value.filter(|n| n.is_finite()) else {
+                    continue;
+                };
+                let (marker, marker_color) = series_point_marker(ser, ci);
+                if matches!(marker, MarkerKind::None) {
+                    continue;
+                }
+                let (x, y) = point_at(ci, v);
+                paint_marker(canvas, marker, x, y, marker_color.unwrap_or(color));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Close-enough area in bar coordinates (value along X, category along Y).

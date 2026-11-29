@@ -789,14 +789,22 @@ pub(super) fn scatter_axes(plot: &Element) -> Result<(Spec, Spec), Error> {
 /// 类目 scaling 为 minMax 或省略时，第一类在下；maxMin 时第一类在上（Excel 默认条形图常见）。
 /// 返回 (数值轴, 第一类是否在下)。
 pub(super) fn bar_axes(plot: &Element) -> Result<(Spec, bool), Error> {
-    bar_axes_kind(plot, false)
+    bar_axes_kind(plot, false, false)
 }
 
 pub(super) fn bar_axes_percent_stacked(plot: &Element) -> Result<(Spec, bool), Error> {
-    bar_axes_kind(plot, true)
+    bar_axes_kind(plot, true, false)
 }
 
-fn bar_axes_kind(plot: &Element, percent_stacked: bool) -> Result<(Spec, bool), Error> {
+/// Official PowerPoint 16 paints a clustered bar (including an insertChart
+/// bar+area / bar+line combo) even when the package writes column-style
+/// axes (catAx axPos=b, valAx axPos=l). The in-memory layout follows the
+/// bar convention. Excel keeps the strict F19 axPos gate.
+pub(super) fn bar_axes_slide(plot: &Element) -> Result<(Spec, bool), Error> {
+    bar_axes_kind(plot, false, true)
+}
+
+fn bar_axes_kind(plot: &Element, percent_stacked: bool, slide: bool) -> Result<(Spec, bool), Error> {
     if plot
         .element_children()
         .any(|e| matches!(e.local_name(), "dateAx" | "serAx"))
@@ -832,8 +840,14 @@ fn bar_axes_kind(plot: &Element, percent_stacked: bool) -> Result<(Spec, bool), 
     // Official F19-7 writes catAx axPos=r when the value axis is maxMin, but
     // the category labels still follow the autoZero crossing (mid-plot), not
     // the right edge. axPos is not a reliable layout signal here; accept r
-    // only in that locked combination. Other positions stay NI.
-    if val_pos != "b" || (cat_pos != "l" && !(cat_pos == "r" && val_orient == "maxMin")) {
+    // only in that locked combination. Other positions stay NI on Excel.
+    // insertChart combo writes column-style axPos (cat b, val l) with
+    // barDir=bar; official Export remaps that to the bar layout. A slide
+    // may paint that encoding close enough.
+    let official_bar = val_pos == "b"
+        && (cat_pos == "l" || (cat_pos == "r" && val_orient == "maxMin"));
+    let insert_combo_column_axes = slide && cat_pos == "b" && val_pos == "l";
+    if !official_bar && !insert_combo_column_axes {
         return Err(unsupported());
     }
     if cat

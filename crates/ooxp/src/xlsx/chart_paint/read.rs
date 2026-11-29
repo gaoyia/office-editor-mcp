@@ -1907,6 +1907,8 @@ pub(super) fn read_chart_hosted(
             (sec.primary, sec.cats_from_bottom)
         } else if stacking == Stacking::PercentStacked {
             axis::bar_axes_percent_stacked(plot)?
+        } else if slide {
+            axis::bar_axes_slide(plot)?
         } else {
             axis::bar_axes(plot)?
         };

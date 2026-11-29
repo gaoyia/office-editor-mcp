@@ -12638,6 +12638,27 @@ fn volume_stock_and_leftover_style_combos_export() {
         ]),
         Some(bar_area_axes_xml),
     );
+    // insertChart combo writes column-style axes (catAx b, valAx l) with
+    // barDir=bar. Official Export remaps that to the bar layout; a slide
+    // must paint the default encoding, not only a rewritten axPos fixture.
+    export_chart_ok(
+        "cht-combo-bar-area-default",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "bar"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "area"}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-combo-bar-line-default",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "bar"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "line"}
+        ]),
+        None,
+    );
 }
 
 fn bar_area_axes_xml(xml: String) -> String {
