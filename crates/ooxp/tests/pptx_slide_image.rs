@@ -3145,6 +3145,88 @@ fn blip_alpha_mod_shadow_reflection_and_spatial_are_painted() {
 }
 
 #[test]
+fn blip_effect_references_are_painted() {
+    let split = half_split_png(96, 96, [255, 0, 0], [0, 0, 255]);
+    let (w, rgb) = paint_blip_deck(
+        "blip-eref-fill",
+        &split,
+        concat!(
+            r#"<a:alphaMod><a:cont type="tree">"#,
+            r#"<a:alphaModFix amt="0"/>"#,
+            r#"<a:effect ref="fill"/>"#,
+            r#"</a:cont></a:alphaMod>"#,
+        ),
+    );
+    let left = pixel(&rgb, w, 192 + 16, 96 + 48);
+    assert_eq!(
+        left,
+        [255, 0, 0],
+        "tree that zeros alpha then refs fill should restore the original picture {left:?}"
+    );
+
+    let restored = paint_blip_mid(
+        "blip-eref-direct",
+        &solid_png(32, 32, [0x22, 0x66, 0xCC]),
+        r#"<a:effect ref="fill"/>"#,
+    );
+    assert_eq!(
+        restored,
+        [0x22, 0x66, 0xCC],
+        "a direct blip effect ref=fill should keep the picture {restored:?}"
+    );
+
+    let (w, rgb) = paint_blip_deck(
+        "blip-eref-named",
+        &solid_png(96, 96, [200, 0, 0]),
+        concat!(
+            r#"<a:alphaMod><a:cont type="tree">"#,
+            r#"<a:cont name="half"><a:alphaModFix amt="50000"/></a:cont>"#,
+            r#"<a:effect ref="half"/>"#,
+            r#"</a:cont></a:alphaMod>"#,
+        ),
+    );
+    let mid = pixel(&rgb, w, 192 + 48, 96 + 48);
+    assert_ne!(mid, [200, 0, 0], "named half alpha should not stay fully opaque red {mid:?}");
+    assert_ne!(mid, [0xAA, 0xBB, 0xCC], "named half alpha should still show the red fill {mid:?}");
+    assert!(
+        mid[0] > mid[1] + 20 && mid[0] > mid[2] + 20,
+        "half-alpha red over the page should stay reddish {mid:?}"
+    );
+
+    let (w, rgb) = paint_blip_deck(
+        "blip-eref-line",
+        &split,
+        concat!(
+            r#"<a:alphaMod><a:cont type="tree">"#,
+            r#"<a:effect ref="line"/>"#,
+            r#"</a:cont></a:alphaMod>"#,
+        ),
+    );
+    let gone = pixel(&rgb, w, 192 + 16, 96 + 48);
+    assert_eq!(
+        gone,
+        [0xAA, 0xBB, 0xCC],
+        "effect ref=line without a stroke raster should leave the page {gone:?}"
+    );
+
+    let fill_line = paint_blip_mid(
+        "blip-eref-fillline",
+        &solid_png(32, 32, [0x11, 0x22, 0x33]),
+        concat!(
+            r#"<a:alphaMod><a:cont type="tree">"#,
+            r#"<a:alphaModFix amt="0"/>"#,
+            r#"<a:effect ref="fillLine"/>"#,
+            r#"</a:cont></a:alphaMod>"#,
+        ),
+    );
+    assert_eq!(
+        fill_line,
+        [0x11, 0x22, 0x33],
+        "fillLine without a stroke should match fill {fill_line:?}"
+    );
+}
+
+#[test]
 fn unrotated_rect_gradient_keeps_a_simple_stroke() {
     let src = tmp("grad-stroke-src");
     run_ok(json!({

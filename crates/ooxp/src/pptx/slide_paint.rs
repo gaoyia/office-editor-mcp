@@ -6,6 +6,8 @@
 //! 组合可按任意角度绕中心旋转：90 度倍数仍走整数换算；其它角度把组内已覆盖对象绕中心旋转后贴回。
 //! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。已覆盖的外阴影、发光、映像、柔化边缘、内阴影和预设阴影也会画在连接符上，残差不自动标通过。连接符上的形状填充会忽略，不再整页失败。连接符线条上的两停点线性渐变会画。形状上的 `scene3d` / `sp3d` 不再整页失败：正交正面相机下的顶棱台会画，常见挤出会画侧壁近似，残差不自动标通过。
 
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
 use crate::error::{Error, ErrorKind, IdReason};
@@ -12432,7 +12434,12 @@ fn blit_tile_clipped(
 }
 
 fn apply_blip_effects(pkg: &Package, part: &str, image: &mut Rgba, blip: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let fill = image.clone();
+    let ctx = EffectRefCtx::from_root(blip, &fill);
     for child in blip.element_children() {
+        if is_named_definition(child, &ctx) {
+            continue;
+        }
         match child.local_name() {
             "extLst" => {}
             "grayscl" => grayscale_image(image),
@@ -12461,7 +12468,7 @@ fn apply_blip_effects(pkg: &Package, part: &str, image: &mut Rgba, blip: &Elemen
                 let thresh = parse_i64_attr(child, "thresh")?.unwrap_or(50_000);
                 apply_alpha_bilevel(image, thresh);
             }
-            "alphaMod" => apply_alpha_modulate(pkg, part, image, child, dpi)?,
+            "alphaMod" => apply_alpha_modulate(pkg, part, image, child, dpi, &ctx)?,
             "alphaOutset" => apply_alpha_outset(image, child, dpi)?,
             "lum" => apply_blip_lum(image, child),
             "tint" => apply_blip_tint(image, child)?,
@@ -12470,6 +12477,10 @@ fn apply_blip_effects(pkg: &Package, part: &str, image: &mut Rgba, blip: &Elemen
             "alphaFloor" => apply_alpha_floor(image),
             "alphaInv" => apply_alpha_inv(image),
             "alphaRepl" => apply_alpha_repl(image, child)?,
+            "effect" | "cont" | "effectDag" | "softEdge" | "glow" | "outerShdw"
+            | "innerShdw" | "prstShdw" | "reflection" | "relOff" | "xfrm" | "blend" => {
+                apply_alpha_mod_step(pkg, part, image, child, dpi, &ctx)?;
+            }
             _ => return Err(unsupported()),
         }
     }
@@ -12796,15 +12807,159 @@ fn apply_alpha_bilevel(image: &mut Rgba, thresh: i64) {
     }
 }
 
+// helpers inserted before apply_alpha_modulate
+
+struct EffectRefCtx<'a> {
+    fill: &'a Rgba,
+    names: HashMap<String, &'a Element>,
+    referenced: HashSet<String>,
+    resolving: RefCell<Vec<String>>,
+}
+
+impl<'a> EffectRefCtx<'a> {
+    fn from_root(root: &'a Element, fill: &'a Rgba) -> Self {
+        let mut names = HashMap::new();
+        let mut referenced = HashSet::new();
+        collect_effect_refs(root, &mut names, &mut referenced);
+        Self {
+            fill,
+            names,
+            referenced,
+            resolving: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+fn collect_effect_refs<'a>(
+    node: &'a Element,
+    names: &mut HashMap<String, &'a Element>,
+    referenced: &mut HashSet<String>,
+) {
+    let local = node.local_name();
+    if local == "cont" || local == "effectDag" {
+        if let Some(name) = node.attr("name").map(str::trim).filter(|s| !s.is_empty()) {
+            names.entry(name.to_string()).or_insert(node);
+        }
+    }
+    if local == "effect" {
+        if let Some(r) = node.attr("ref").map(str::trim).filter(|s| !s.is_empty()) {
+            if !matches!(r, "fill" | "line" | "fillLine" | "children") {
+                referenced.insert(r.to_string());
+            }
+        }
+    }
+    for child in node.element_children() {
+        collect_effect_refs(child, names, referenced);
+    }
+}
+
+fn is_named_definition(node: &Element, ctx: &EffectRefCtx<'_>) -> bool {
+    if !matches!(node.local_name(), "cont" | "effectDag") {
+        return false;
+    }
+    match node.attr("name").map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => ctx.referenced.contains(name),
+        None => false,
+    }
+}
+
+fn empty_rgba_like(image: &Rgba) -> Rgba {
+    Rgba {
+        w: image.w,
+        h: image.h,
+        px: vec![0u8; (image.w as usize) * (image.h as usize) * 4],
+    }
+}
+
+fn clone_fill_to(fill: &Rgba, w: u32, h: u32) -> Rgba {
+    if fill.w == w && fill.h == h {
+        return fill.clone();
+    }
+    let mut out = Rgba {
+        w,
+        h,
+        px: vec![0u8; (w as usize) * (h as usize) * 4],
+    };
+    let cw = fill.w.min(w) as usize;
+    let ch = fill.h.min(h) as usize;
+    for y in 0..ch {
+        let src = y * (fill.w as usize) * 4;
+        let dst = y * (w as usize) * 4;
+        let n = cw * 4;
+        out.px[dst..dst + n].copy_from_slice(&fill.px[src..src + n]);
+    }
+    out
+}
+
+fn apply_effect_reference(
+    pkg: &Package,
+    part: &str,
+    work: &mut Rgba,
+    effect: &Element,
+    dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
+) -> Result<(), Error> {
+    let ref_name = effect
+        .attr("ref")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(unsupported)?;
+    match ref_name {
+        "fill" => {
+            *work = clone_fill_to(ctx.fill, work.w, work.h);
+            Ok(())
+        }
+        "line" | "children" => {
+            // 本批 blip 路径没有描边或子形状栅格，按空图层处理，避免整页失败。
+            *work = empty_rgba_like(work);
+            Ok(())
+        }
+        "fillLine" => {
+            // 没有线条时 fillLine 与 fill 相同。
+            *work = clone_fill_to(ctx.fill, work.w, work.h);
+            Ok(())
+        }
+        name => apply_named_effect_container(pkg, part, work, name, dpi, ctx),
+    }
+}
+
+fn apply_named_effect_container(
+    pkg: &Package,
+    part: &str,
+    work: &mut Rgba,
+    name: &str,
+    dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
+) -> Result<(), Error> {
+    let Some(cont) = ctx.names.get(name).copied() else {
+        // 找不到的名字不整页失败，保持当前图。
+        return Ok(());
+    };
+    {
+        let mut stack = ctx.resolving.borrow_mut();
+        if stack.iter().any(|s| s == name) {
+            return Ok(());
+        }
+        stack.push(name.to_string());
+    }
+    let mut layer = clone_fill_to(ctx.fill, work.w, work.h);
+    let result = apply_effect_container(pkg, part, &mut layer, cont, dpi, ctx);
+    ctx.resolving.borrow_mut().pop();
+    result?;
+    *work = layer;
+    Ok(())
+}
+
 fn apply_alpha_modulate(
     pkg: &Package,
     part: &str,
     image: &mut Rgba,
     node: &Element,
     dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
 ) -> Result<(), Error> {
     let cont = node.child_by_local("cont").ok_or_else(unsupported)?;
-    apply_effect_container(pkg, part, image, cont, dpi)
+    apply_effect_container(pkg, part, image, cont, dpi, ctx)
 }
 
 fn alpha_mod_container(
@@ -12813,9 +12968,13 @@ fn alpha_mod_container(
     image: &Rgba,
     cont: &Element,
     dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
 ) -> Result<Vec<u8>, Error> {
     let kind = cont.attr("type").map(str::trim).unwrap_or("sib");
-    let kids: Vec<&Element> = cont.element_children().collect();
+    let kids: Vec<&Element> = cont
+        .element_children()
+        .filter(|kid| !is_named_definition(kid, ctx))
+        .collect();
     let n = (image.w as usize) * (image.h as usize);
     if kids.is_empty() {
         return Ok(vec![255; n]);
@@ -12823,7 +12982,7 @@ fn alpha_mod_container(
     if kind == "tree" {
         let mut work = image.clone();
         for kid in kids {
-            apply_alpha_mod_step(pkg, part, &mut work, kid, dpi)?;
+            apply_alpha_mod_step(pkg, part, &mut work, kid, dpi, ctx)?;
         }
         return Ok(work.px.chunks_exact(4).map(|px| px[3]).collect());
     }
@@ -12832,7 +12991,7 @@ fn alpha_mod_container(
     }
     let mut acc = vec![255u8; n];
     for kid in kids {
-        let map = alpha_mod_map(pkg, part, image, kid, dpi)?;
+        let map = alpha_mod_map(pkg, part, image, kid, dpi, ctx)?;
         if map.len() != n {
             return Err(unsupported());
         }
@@ -12849,16 +13008,18 @@ fn apply_alpha_mod_step(
     work: &mut Rgba,
     effect: &Element,
     dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
 ) -> Result<(), Error> {
     match effect.local_name() {
-        "cont" | "alphaMod" => {
+        "cont" | "effectDag" | "alphaMod" => {
             let cont = if effect.local_name() == "alphaMod" {
                 effect.child_by_local("cont").ok_or_else(unsupported)?
             } else {
                 effect
             };
-            apply_effect_container(pkg, part, work, cont, dpi)
+            apply_effect_container(pkg, part, work, cont, dpi, ctx)
         }
+        "effect" => apply_effect_reference(pkg, part, work, effect, dpi, ctx),
         "alphaModFix" => {
             let amt = parse_i64_attr(effect, "amt")?.unwrap_or(100_000);
             apply_alpha_mod(work, amt);
@@ -12894,7 +13055,7 @@ fn apply_alpha_mod_step(
         "reflection" => apply_reflection_effect(work, effect, dpi),
         "relOff" => apply_rel_off(work, effect),
         "xfrm" => apply_xfrm_effect(work, effect, dpi),
-        "blend" => apply_blend_effect(pkg, part, work, effect, dpi),
+        "blend" => apply_blend_effect(pkg, part, work, effect, dpi, ctx),
         "grayscl" => {
             grayscale_image(work);
             Ok(())
@@ -12943,6 +13104,7 @@ fn alpha_mod_map(
     image: &Rgba,
     effect: &Element,
     dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
 ) -> Result<Vec<u8>, Error> {
     let n = (image.w as usize) * (image.h as usize);
     match effect.local_name() {
@@ -12972,16 +13134,16 @@ fn alpha_mod_map(
             }
             Ok(map)
         }
-        "cont" => alpha_mod_container(pkg, part, image, effect, dpi),
+        "cont" | "effectDag" => alpha_mod_container(pkg, part, image, effect, dpi, ctx),
         "alphaMod" => {
             let cont = effect.child_by_local("cont").ok_or_else(unsupported)?;
-            alpha_mod_container(pkg, part, image, cont, dpi)
+            alpha_mod_container(pkg, part, image, cont, dpi, ctx)
         }
-        "alphaInv" | "alphaCeiling" | "alphaFloor" | "alphaBiLevel" | "alphaOutset"
+        "effect" | "alphaInv" | "alphaCeiling" | "alphaFloor" | "alphaBiLevel" | "alphaOutset"
         | "blur" | "softEdge" | "glow" | "fillOverlay"
         | "outerShdw" | "innerShdw" | "prstShdw" | "reflection" | "relOff" | "xfrm" | "blend" => {
             let mut work = image.clone();
-            apply_alpha_mod_step(pkg, part, &mut work, effect, dpi)?;
+            apply_alpha_mod_step(pkg, part, &mut work, effect, dpi, ctx)?;
             Ok(work.px.chunks_exact(4).map(|px| px[3]).collect())
         }
         "grayscl" | "lum" | "tint" | "hsl" | "lumMod" | "lumOff" | "biLevel" | "clrRepl"
@@ -13185,6 +13347,7 @@ fn is_spatial_alpha_effect(name: &str) -> bool {
     matches!(
         name,
         "outerShdw" | "innerShdw" | "prstShdw" | "reflection" | "relOff" | "xfrm" | "blend"
+            | "effect"
     )
 }
 
@@ -13531,6 +13694,7 @@ fn apply_blend_effect(
     image: &mut Rgba,
     node: &Element,
     dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
 ) -> Result<(), Error> {
     let blend = node.attr("blend").ok_or_else(unsupported)?;
     if !matches!(blend, "over" | "mult" | "screen" | "darken" | "lighten") {
@@ -13540,7 +13704,7 @@ fn apply_blend_effect(
     let mut layer = image.clone();
     // blend 的子容器要产出图层（含 fill 的颜色），不能只取 alpha 图。
     for kid in cont.element_children() {
-        apply_alpha_mod_step(pkg, part, &mut layer, kid, dpi)?;
+        apply_alpha_mod_step(pkg, part, &mut layer, kid, dpi, ctx)?;
     }
     let n = image.px.len().min(layer.px.len());
     let mut i = 0;
@@ -13570,15 +13734,19 @@ fn apply_effect_container(
     image: &mut Rgba,
     cont: &Element,
     dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
 ) -> Result<(), Error> {
     let kind = cont.attr("type").map(str::trim).unwrap_or("sib");
-    let kids: Vec<&Element> = cont.element_children().collect();
+    let kids: Vec<&Element> = cont
+        .element_children()
+        .filter(|kid| !is_named_definition(kid, ctx))
+        .collect();
     if kids.is_empty() {
         return Ok(());
     }
     if kind == "tree" {
         for kid in kids {
-            apply_alpha_mod_step(pkg, part, image, kid, dpi)?;
+            apply_alpha_mod_step(pkg, part, image, kid, dpi, ctx)?;
         }
         return Ok(());
     }
@@ -13591,9 +13759,9 @@ fn apply_effect_container(
     let mut had_map = false;
     for kid in kids {
         if is_spatial_alpha_effect(kid.local_name()) {
-            apply_alpha_mod_step(pkg, part, image, kid, dpi)?;
+            apply_alpha_mod_step(pkg, part, image, kid, dpi, ctx)?;
         } else {
-            let map = alpha_mod_map(pkg, part, &src, kid, dpi)?;
+            let map = alpha_mod_map(pkg, part, &src, kid, dpi, ctx)?;
             if map.len() != n {
                 return Err(unsupported());
             }
