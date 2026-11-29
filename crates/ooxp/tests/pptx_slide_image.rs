@@ -6098,17 +6098,101 @@ fn triangle_and_ellipse_outer_shadows_are_drawn() {
     let _ = shadow;
 }
 
-#[test]
-fn inner_shadow_and_scaled_outer_shadow_still_fail_the_slide() {
-    let mid = solid_shape_deck("shdw-inner-mid", "rect", 1_828_800, 914_400, 16, 16);
-    let inner = tmp("shdw-inner-deck");
-    rewrite_slide(&mid, &inner, |xml| {
+fn inner_shdw_xml(attrs: &str, color_xml: &str) -> String {
+    format!(r#"<a:effectLst><a:innerShdw {attrs}>{color_xml}</a:innerShdw></a:effectLst>"#)
+}
+
+fn export_inner_shadow(tag: &str, prst: &str, cx_px: i64, cy_px: i64) -> (u32, Vec<u8>) {
+    let mid = solid_shape_deck(tag, prst, 1_828_800, 914_400, cx_px, cy_px);
+    let deck = tmp(&format!("{tag}-deck"));
+    rewrite_slide(&mid, &deck, |xml| {
         inject_every_sp_pr_effect(
             xml,
-            r#"<a:effectLst><a:innerShdw blurRad="50800"><a:srgbClr val="000000"/></a:innerShdw></a:effectLst>"#,
+            &inner_shdw_xml(r#"blurRad="50800""#, r#"<a:srgbClr val="000000"/>"#),
         )
     });
-    export_must_fail(&inner, "shdw-inner-out");
+    export_slide_png(&deck, &format!("{tag}-out"))
+}
+
+fn inner_shadow_stays_inside(
+    rgb: &[u8],
+    w: u32,
+    mid_x: u32,
+    mid_y: u32,
+    edge_x: u32,
+    edge_y: u32,
+    out_x: u32,
+    out_y: u32,
+) {
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(
+        pixel(rgb, w, mid_x, mid_y),
+        fill,
+        "center should stay solid"
+    );
+    assert_eq!(
+        pixel(rgb, w, out_x, out_y),
+        page,
+        "inner shadow must not spill outside"
+    );
+    let shade = pixel(rgb, w, edge_x, edge_y);
+    assert_ne!(shade, page, "inside edge should remain in the shape");
+    assert_ne!(
+        shade, fill,
+        "inside edge should be darkened by the inner shadow"
+    );
+}
+
+#[test]
+fn common_inner_shadow_darkens_inside_rect_ellipse_round_rect_and_preset() {
+    // 80x40 box at (192,96). blurRad=50800 EMU is about 5px at 96 dpi.
+    let (w, rgb) = export_inner_shadow("ishdw-rect", "rect", 80, 40);
+    assert_eq!(w, 1280);
+    inner_shadow_stays_inside(&rgb, w, 232, 116, 194, 116, 191, 116);
+
+    let (w, rgb) = export_inner_shadow("ishdw-ell", "ellipse", 80, 40);
+    inner_shadow_stays_inside(&rgb, w, 232, 116, 200, 116, 191, 116);
+
+    let (w, rgb) = export_inner_shadow("ishdw-rr", "roundRect", 80, 40);
+    inner_shadow_stays_inside(&rgb, w, 232, 116, 194, 116, 191, 116);
+
+    let (w, rgb) = export_inner_shadow("ishdw-tri", "triangle", 80, 80);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 150), fill, "triangle body");
+    let shade = pixel(&rgb, w, 232, 100);
+    assert_ne!(shade, page);
+    assert_ne!(shade, fill, "near the triangle peak");
+    assert_eq!(pixel(&rgb, w, 232, 94), page, "outside the peak");
+}
+
+#[test]
+fn common_inner_shadow_darkens_inside_a_picture() {
+    let png = solid_png(40, 20, [0x11, 0x22, 0x33]);
+    let mid = picture_deck(
+        &png,
+        1_828_800,
+        914_400,
+        80 * 9525,
+        40 * 9525,
+        "AABBCC",
+        "ishdw-pic",
+    );
+    let deck = tmp("ishdw-pic-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &inner_shdw_xml(r#"blurRad="50800""#, r#"<a:srgbClr val="000000"/>"#),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "ishdw-pic-out");
+    inner_shadow_stays_inside(&rgb, w, 232, 116, 194, 116, 191, 116);
+}
+
+#[test]
+fn scaled_outer_shadow_still_fails_the_slide() {
+    let mid = solid_shape_deck("shdw-scaled-mid", "rect", 1_828_800, 914_400, 16, 16);
     let scaled = tmp("shdw-scaled-deck");
     rewrite_slide(&mid, &scaled, |xml| {
         inject_every_sp_pr_effect(

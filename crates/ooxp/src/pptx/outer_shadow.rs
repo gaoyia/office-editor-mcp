@@ -46,6 +46,17 @@ pub(crate) struct SoftEdge {
     pub rad_emu: f64,
 }
 
+/// 常见内阴影。按模糊、偏移和颜色叠在形状内部，不要缩放或倾斜。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct InnerShadow {
+    pub color: [u8; 3],
+    pub alpha: u8,
+    pub blur_emu: f64,
+    pub dist_emu: f64,
+    pub dir: i64,
+    pub rot_with_shape: bool,
+}
+
 /// 一条 `effectLst` 里已覆盖的效果。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ShapeEffects {
@@ -53,6 +64,7 @@ pub(crate) struct ShapeEffects {
     pub glow: Option<Glow>,
     pub reflection: Option<Reflection>,
     pub soft_edge: Option<SoftEdge>,
+    pub inner_shadow: Option<InnerShadow>,
 }
 
 impl ShapeEffects {
@@ -61,6 +73,7 @@ impl ShapeEffects {
             && self.glow.is_none()
             && self.reflection.is_none()
             && self.soft_edge.is_none()
+            && self.inner_shadow.is_none()
     }
 }
 
@@ -68,7 +81,7 @@ fn unsupported() -> Error {
     Error::with_path(ErrorKind::SlideImageUnsupported, "id")
 }
 
-/// `spPr` 上没有效果、空的 `effectLst`，或只含已覆盖的外阴影 / 发光 / 常见映像 / 常见柔化边缘时返回 true。
+/// `spPr` 上没有效果、空的 `effectLst`，或只含已覆盖的外阴影 / 发光 / 常见映像 / 常见柔化边缘 / 常见内阴影时返回 true。
 /// 颜色要在出图时再解析；解不出则整页失败。连接符不要用这个放行。
 pub(crate) fn effect_lst_is_supported_or_empty(sp_pr: &Element) -> bool {
     effect_lst_structure_ok(sp_pr.child_by_local("effectLst"))
@@ -79,7 +92,7 @@ fn effect_lst_structure_ok(list: Option<&Element>) -> bool {
 }
 
 /// 解析 `spPr` / `pic` 上的 `a:effectLst`。没有或空列表返回空的 `ShapeEffects`。
-/// 可同时包含一条可画的 `outerShdw`、`glow`、常见 `reflection` 和常见 `softEdge`。其它效果或未覆盖的属性返回错误。
+/// 可同时包含一条可画的 `outerShdw`、`glow`、常见 `reflection`、常见 `softEdge` 和常见 `innerShdw`。其它效果或未覆盖的属性返回错误。
 pub(crate) fn parse_shape_effects(
     props: &Element,
     resolve_shadow: impl Fn(&Element) -> Option<([u8; 3], u8)>,
@@ -99,6 +112,9 @@ pub(crate) fn parse_shape_effects(
     if let Some(node) = nodes.soft_edge {
         effects.soft_edge = Some(read_soft_edge(node)?);
     }
+    if let Some(node) = nodes.inner_shadow {
+        effects.inner_shadow = Some(read_inner_shadow(node, &resolve_shadow)?);
+    }
     Ok(effects)
 }
 
@@ -115,6 +131,7 @@ struct EffectNodes<'a> {
     glow: Option<&'a Element>,
     reflection: Option<&'a Element>,
     soft_edge: Option<&'a Element>,
+    inner_shadow: Option<&'a Element>,
 }
 
 fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Error> {
@@ -124,6 +141,7 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
             glow: None,
             reflection: None,
             soft_edge: None,
+            inner_shadow: None,
         });
     };
     let mut nodes = EffectNodes {
@@ -131,6 +149,7 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
         glow: None,
         reflection: None,
         soft_edge: None,
+        inner_shadow: None,
     };
     for child in list.element_children() {
         match child.local_name() {
@@ -157,6 +176,12 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
                     return Err(unsupported());
                 }
                 nodes.soft_edge = Some(child);
+            }
+            "innerShdw" => {
+                if nodes.inner_shadow.is_some() || !scale_is_identity(child) || has_skew(child) {
+                    return Err(unsupported());
+                }
+                nodes.inner_shadow = Some(child);
             }
             _ => return Err(unsupported()),
         }
@@ -237,6 +262,33 @@ fn read_outer_shadow(
         dist_emu: emu_attr(shadow, "dist"),
         dir,
         rot_with_shape: on_off(shadow.attr("rotWithShape"), true),
+    })
+}
+
+fn read_inner_shadow(
+    shadow: &Element,
+    resolve_color: impl Fn(&Element) -> Option<([u8; 3], u8)>,
+) -> Result<InnerShadow, Error> {
+    let mut color = [0_u8, 0, 0];
+    let mut alpha = 255_u8;
+    for child in shadow.element_children() {
+        let Some((rgb, a)) = resolve_color(child) else {
+            return Err(unsupported());
+        };
+        color = rgb;
+        alpha = a;
+    }
+    let dir = shadow
+        .attr("dir")
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(0);
+    Ok(InnerShadow {
+        color,
+        alpha,
+        blur_emu: emu_attr(shadow, "blurRad"),
+        dist_emu: emu_attr(shadow, "dist"),
+        dir,
+        rot_with_shape: on_off(shadow.attr("rotWithShape"), false),
     })
 }
 
@@ -397,6 +449,99 @@ pub(crate) fn paint_outer_shadow(
                 continue;
             }
             blend_over(rgb, width, height, bx0 + x, by0 + y, color, cover_a);
+        }
+    }
+}
+
+/// 把常见内阴影叠在已画的填充上：只画在形状内部，残差不自动标通过。
+pub(crate) fn paint_inner_shadow(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    shadow: &InnerShadow,
+    shape_rot: f64,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+) {
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let blur_px = dpi.emu_to_px_f(shadow.blur_emu).max(0.0).min(64.0);
+    let dist_px = dpi.emu_to_px_f(shadow.dist_emu).max(0.0);
+    if blur_px <= 0.5 && dist_px <= 0.0 {
+        return;
+    }
+    let mut theta = (shadow.dir as f64) / 60_000.0 * std::f64::consts::PI / 180.0;
+    if shadow.rot_with_shape {
+        theta += shape_rot;
+    }
+    let ox = (dist_px * theta.cos()).round() as i32;
+    let oy = (dist_px * theta.sin()).round() as i32;
+    let radius = if blur_px > 0.5 {
+        blur_px.round().max(1.0) as i32
+    } else {
+        0
+    };
+    let bx0 = x0 + ox.min(0) - radius;
+    let by0 = y0 + oy.min(0) - radius;
+    let bx1 = x1 + ox.max(0) + radius;
+    let by1 = y1 + oy.max(0) + radius;
+    let bw = bx1 - bx0;
+    let bh = by1 - by0;
+    if bw <= 0 || bh <= 0 {
+        return;
+    }
+    let max_px = 4_096i32 * 4_096;
+    if i64::from(bw) * i64::from(bh) > i64::from(max_px) {
+        return;
+    }
+    let mut offset_a = vec![0.0_f32; (bw as usize) * (bh as usize)];
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cov = cover(x, y);
+            if cov == 0 {
+                continue;
+            }
+            let dx_ = x + ox - bx0;
+            let dy_ = y + oy - by0;
+            if dx_ >= 0 && dy_ >= 0 && dx_ < bw && dy_ < bh {
+                let i = (dy_ * bw + dx_) as usize;
+                let a = f32::from(cov) / 255.0;
+                offset_a[i] = (offset_a[i] + a).min(1.0);
+            }
+        }
+    }
+    if radius > 0 {
+        offset_a = box_blur_approx(bw as u32, bh as u32, &offset_a, radius);
+    }
+    let color = [
+        f64::from(shadow.color[0]),
+        f64::from(shadow.color[1]),
+        f64::from(shadow.color[2]),
+    ];
+    let scale = f64::from(shadow.alpha) / 255.0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cov = cover(x, y);
+            // 只叠在完全落在形状内的像素上，避免椭圆 / 多边形抗锯齿边缘把内阴影漏到页底。
+            if cov < 255 {
+                continue;
+            }
+            let dx_ = x - bx0;
+            let dy_ = y - by0;
+            if dx_ < 0 || dy_ < 0 || dx_ >= bw || dy_ >= bh {
+                continue;
+            }
+            let remain = 1.0 - offset_a[(dy_ * bw + dx_) as usize] as f64;
+            let alpha = remain * scale;
+            if alpha <= 1.0 / 255.0 {
+                continue;
+            }
+            blend_over(rgb, width, height, x, y, color, alpha);
         }
     }
 }
@@ -941,14 +1086,27 @@ mod tests {
     }
 
     #[test]
-    fn inner_shadow_and_scaled_shadow_still_fail() {
-        let inner = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:innerShdw blurRad="50800"><a:srgbClr val="000000"/></a:innerShdw></a:effectLst></p:spPr>"#;
-        let scaled = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:outerShdw sx="102000" sy="102000" dist="9525"><a:srgbClr val="000000"/></a:outerShdw></a:effectLst></p:spPr>"#;
+    fn parses_common_inner_shadow() {
+        let inner = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:innerShdw blurRad="50800" dist="95250" dir="2700000"><a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr></a:innerShdw></a:effectLst></p:spPr>"#;
         let inner_doc = parse_xml(inner);
+        let fx = parse_shape_effects(&inner_doc.root, resolve_srgb, resolve_srgb).unwrap();
+        let shadow = fx.inner_shadow.unwrap();
+        assert_eq!(shadow.color, [0, 0, 0]);
+        assert_eq!(shadow.alpha, 102);
+        assert_eq!(shadow.blur_emu, 50_800.0);
+        assert_eq!(shadow.dist_emu, 95_250.0);
+        assert_eq!(shadow.dir, 2_700_000);
+        assert!(effect_lst_is_supported_or_empty(&inner_doc.root));
+        assert!(parse_outer_shadow(&inner_doc.root, resolve_srgb)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn scaled_outer_shadow_still_fails() {
+        let scaled = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:outerShdw sx="102000" sy="102000" dist="9525"><a:srgbClr val="000000"/></a:outerShdw></a:effectLst></p:spPr>"#;
         let scaled_doc = parse_xml(scaled);
-        assert!(parse_outer_shadow(&inner_doc.root, resolve_srgb).is_err());
         assert!(parse_outer_shadow(&scaled_doc.root, resolve_srgb).is_err());
-        assert!(!effect_lst_is_supported_or_empty(&inner_doc.root));
         assert!(!effect_lst_is_supported_or_empty(&scaled_doc.root));
     }
 

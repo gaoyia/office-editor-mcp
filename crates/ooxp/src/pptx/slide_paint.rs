@@ -778,7 +778,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 两停点直角线性渐变和简单拉伸的 blipFill 会画（含旋转或翻转，按局部框取样，残差不自动标通过）。平铺或会移动的 fillRect 图片填充、路径或非直角渐变、三维，以及不能求值的自定义路径或仍未列出的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。缩放或倾斜阴影、内阴影、预设阴影和带缩放或倾斜的映像仍整页失败。
+/// 两停点直角线性渐变和简单拉伸的 blipFill 会画（含旋转或翻转，按局部框取样，残差不自动标通过）。平铺或会移动的 fillRect 图片填充、路径或非直角渐变、三维，以及不能求值的自定义路径或仍未列出的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。缩放或倾斜阴影、预设阴影和带缩放或倾斜的映像仍整页失败。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -3524,9 +3524,9 @@ fn paint_rect(
                     emu_px(cx, dpi),
                     emu_px(cy, dpi),
                 );
-                if w > 0 && h > 0 {
-                    paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
-                }
+                paint_rect_inner_and_tx(
+                    sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+                );
             }
             return Ok(());
         }
@@ -3546,32 +3546,42 @@ fn paint_rect(
         ) {
             return Err(unsupported());
         }
-        paint_tx(
-            sp, stroked.x, stroked.y, stroked.w, stroked.h, rgb, width, height, dpi,
+        paint_rect_inner_and_tx(
+            sp, sp_pr, chain, dpi, rgb, width, height, &effects, stroked.x, stroked.y, stroked.w,
+            stroked.h,
         );
         return Ok(());
     }
     if let Some((color, x, y, w, h)) = plain_rect(sp, chain, dpi) {
         fill_rect(rgb, width, height, x, y, w, h, color);
-        paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+        paint_rect_inner_and_tx(
+            sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+        );
         return Ok(());
     }
     if let Some((color, alpha, x, y, w, h)) = translucent_rect(sp, chain, dpi) {
         blend_rect(rgb, width, height, x, y, w, h, color, alpha);
-        paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+        paint_rect_inner_and_tx(
+            sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+        );
         return Ok(());
     }
     if let Some((x, y, w, h)) = plain_box(sp, chain, dpi) {
         if let Some(color) = scheme_rect_color(pkg, part, sp_pr)? {
             fill_rect(rgb, width, height, x, y, w, h, color);
-            paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+            paint_rect_inner_and_tx(
+                sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+            );
             return Ok(());
         }
     }
     if paint_rotated_opaque_rect(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi)? {
+        paint_rect_inner_shadow(sp_pr, chain, dpi, rgb, width, height, &effects);
         return Ok(());
     }
-    if paint_turned_rect_grad_or_blip(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi)? {
+    if paint_turned_rect_grad_or_blip(
+        pkg, part, sp, sp_pr, chain, rgb, width, height, dpi, &effects,
+    )? {
         return Ok(());
     }
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
@@ -3604,9 +3614,9 @@ fn paint_rect(
                 emu_px(cx, dpi),
                 emu_px(cy, dpi),
             );
-            if tw > 0 && th > 0 {
-                paint_tx(sp, tx, ty, tw, th, rgb, width, height, dpi);
-            }
+            paint_rect_inner_and_tx(
+                sp, sp_pr, chain, dpi, rgb, width, height, &effects, tx, ty, tw, th,
+            );
         }
         return Ok(());
     }
@@ -3621,7 +3631,9 @@ fn paint_rect(
         return Ok(());
     }
     if sp_pr.child_by_local("noFill").is_some() && line_is_clear(sp_pr) {
-        paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+        paint_rect_inner_and_tx(
+            sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+        );
         return Ok(());
     }
     if sp_pr.child_by_local("gradFill").is_some() {
@@ -3630,7 +3642,9 @@ fn paint_rect(
             return Err(unsupported());
         }
         fill_gradient(rgb, width, height, x, y, w, h, grad);
-        paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+        paint_rect_inner_and_tx(
+            sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+        );
         return Ok(());
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
@@ -3651,7 +3665,9 @@ fn paint_rect(
             dpi,
             |_, _| 255,
         )?;
-        paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+        paint_rect_inner_and_tx(
+            sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+        );
         return Ok(());
     }
     if let Some(fill) = sp_pr.child_by_local("pattFill") {
@@ -3666,7 +3682,9 @@ fn paint_rect(
                 }
             }
         }
-        paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+        paint_rect_inner_and_tx(
+            sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+        );
         return Ok(());
     }
     Ok(())
@@ -3737,6 +3755,19 @@ fn paint_ellipse(
             |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
             |px, py| sampler.color_at(px, py),
         ) {
+            paint_inner_shadow_if_any(
+                rgb,
+                width,
+                height,
+                dpi,
+                &effects,
+                0.0,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
+            );
             paint_tx(
                 sp,
                 oval.x.round() as i32,
@@ -3798,6 +3829,27 @@ fn paint_ellipse(
         }
     }
     fill_ellipse(rgb, width, height, &oval);
+    let cx = oval.x + oval.w / 2.0;
+    let cy = oval.y + oval.h / 2.0;
+    let rx = oval.w / 2.0;
+    let ry = oval.h / 2.0;
+    let x0 = oval.x.floor() as i32 - 1;
+    let y0 = oval.y.floor() as i32 - 1;
+    let x1 = (oval.x + oval.w).ceil() as i32 + 1;
+    let y1 = (oval.y + oval.h).ceil() as i32 + 1;
+    paint_inner_shadow_if_any(
+        rgb,
+        width,
+        height,
+        dpi,
+        &effects,
+        0.0,
+        x0,
+        y0,
+        x1,
+        y1,
+        |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
+    );
     paint_tx(
         sp,
         oval.x.round() as i32,
@@ -3891,6 +3943,25 @@ fn paint_round(
             },
             |px, py| sampler.color_at(px, py),
         ) {
+            paint_inner_shadow_if_any(
+                rgb,
+                width,
+                height,
+                dpi,
+                &effects,
+                0.0,
+                round.x,
+                round.y,
+                round.x + round.w,
+                round.y + round.h,
+                |px, py| {
+                    if inside_round(px, py, round.x, round.y, round.w, round.h, round.radius) {
+                        255
+                    } else {
+                        0
+                    }
+                },
+            );
             paint_tx(
                 sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
             );
@@ -4017,6 +4088,25 @@ fn paint_round(
             color,
         );
     }
+    paint_inner_shadow_if_any(
+        rgb,
+        width,
+        height,
+        dpi,
+        &effects,
+        0.0,
+        round.x,
+        round.y,
+        round.x + round.w,
+        round.y + round.h,
+        |px, py| {
+            if inside_round(px, py, round.x, round.y, round.w, round.h, round.radius) {
+                255
+            } else {
+                0
+            }
+        },
+    );
     paint_tx(
         sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
     );
@@ -4100,6 +4190,9 @@ fn paint_ellipse_turned(
             &cover,
             |px, py| sampler.color_at(px, py),
         ) {
+            paint_inner_shadow_if_any(
+                rgb, width, height, dpi, effects, oval.ang, x0, y0, x1, y1, &cover,
+            );
             paint_tx(
                 sp,
                 oval.x.round() as i32,
@@ -4160,6 +4253,9 @@ fn paint_ellipse_turned(
         );
     }
     fill_ellipse_turned(rgb, width, height, oval);
+    paint_inner_shadow_if_any(
+        rgb, width, height, dpi, effects, oval.ang, x0, y0, x1, y1, &cover,
+    );
     paint_tx(
         sp,
         oval.x.round() as i32,
@@ -4261,6 +4357,9 @@ fn paint_round_turned(
             &cover,
             |px, py| sampler.color_at(px, py),
         ) {
+            paint_inner_shadow_if_any(
+                rgb, width, height, dpi, effects, round.ang, x0, y0, x1, y1, &cover,
+            );
             paint_tx(
                 sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
             );
@@ -4341,6 +4440,9 @@ fn paint_round_turned(
         );
     }
     fill_round_turned(rgb, width, height, round);
+    paint_inner_shadow_if_any(
+        rgb, width, height, dpi, effects, round.ang, x0, y0, x1, y1, &cover,
+    );
     paint_tx(
         sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
     );
@@ -7365,6 +7467,126 @@ fn paint_soft_fill_if_any(
     true
 }
 
+fn paint_inner_shadow_if_any(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+    shape_rot: f64,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+) {
+    let Some(inner) = effects.inner_shadow.as_ref() else {
+        return;
+    };
+    super::outer_shadow::paint_inner_shadow(
+        rgb, width, height, dpi, inner, shape_rot, x0, y0, x1, y1, cover,
+    );
+}
+
+fn paint_rect_inner_shadow(
+    sp_pr: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    dpi: RenderDpi,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    effects: &super::outer_shadow::ShapeEffects,
+) {
+    if effects.inner_shadow.is_none() {
+        return;
+    }
+    let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
+        return;
+    };
+    let (x, y, cx, cy) = map_box(xfrm, chain);
+    let (xf, yf, wf, hf) = (emu_f(x, dpi), emu_f(y, dpi), emu_f(cx, dpi), emu_f(cy, dpi));
+    if wf <= 0.0 || hf <= 0.0 {
+        return;
+    }
+    let Ok(ang) = rot_radians(xfrm.attr("rot")) else {
+        return;
+    };
+    let flip_h = crate::xml::attr_is_true(xfrm, "flipH");
+    let flip_v = crate::xml::attr_is_true(xfrm, "flipV");
+    if ang == 0.0 && !flip_h && !flip_v {
+        let (x, y, w, h) = (
+            emu_px(x, dpi),
+            emu_px(y, dpi),
+            emu_px(cx, dpi),
+            emu_px(cy, dpi),
+        );
+        paint_inner_shadow_if_any(
+            rgb,
+            width,
+            height,
+            dpi,
+            effects,
+            ang,
+            x,
+            y,
+            x + w,
+            y + h,
+            |px, py| {
+                if px >= x && px < x + w && py >= y && py < y + h {
+                    255
+                } else {
+                    0
+                }
+            },
+        );
+        return;
+    }
+    let cxp = xf + wf / 2.0;
+    let cyp = yf + hf / 2.0;
+    let ring = [
+        rotate_about(xf, yf, cxp, cyp, ang),
+        rotate_about(xf + wf, yf, cxp, cyp, ang),
+        rotate_about(xf + wf, yf + hf, cxp, cyp, ang),
+        rotate_about(xf, yf + hf, cxp, cyp, ang),
+    ];
+    let Some((x0, y0, x1, y1)) = rings_pixel_bounds(&[ring.as_slice()]) else {
+        return;
+    };
+    paint_inner_shadow_if_any(
+        rgb,
+        width,
+        height,
+        dpi,
+        effects,
+        ang,
+        x0,
+        y0,
+        x1,
+        y1,
+        |px, py| poly_cover_rings(f64::from(px) + 0.5, f64::from(py) + 0.5, &[&ring]),
+    );
+}
+
+fn paint_rect_inner_and_tx(
+    sp: &Element,
+    sp_pr: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    dpi: RenderDpi,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    effects: &super::outer_shadow::ShapeEffects,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) {
+    paint_rect_inner_shadow(sp_pr, chain, dpi, rgb, width, height, effects);
+    if w > 0 && h > 0 {
+        paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+    }
+}
+
 fn paint_shape_effects(
     rgb: &mut [u8],
     width: u32,
@@ -7537,6 +7759,19 @@ fn paint_geom_layers(
                 |px, py| layers_cover(px, py, &fill_parts),
                 |px, py| sampler.color_at(px, py),
             ) {
+                paint_inner_shadow_if_any(
+                    rgb,
+                    width,
+                    height,
+                    dpi,
+                    effects,
+                    shape_rot,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    |px, py| layers_cover(px, py, &fill_parts),
+                );
                 return Ok(());
             }
         }
@@ -7625,6 +7860,32 @@ fn paint_geom_layers(
                     color,
                 );
             }
+        }
+    }
+    if !fill_parts.is_empty() {
+        let mut bounds: Option<(i32, i32, i32, i32)> = None;
+        for parts in &fill_parts {
+            if let Some(b) = rings_pixel_bounds(parts) {
+                bounds = Some(match bounds {
+                    None => b,
+                    Some((x0, y0, x1, y1)) => (x0.min(b.0), y0.min(b.1), x1.max(b.2), y1.max(b.3)),
+                });
+            }
+        }
+        if let Some((x0, y0, x1, y1)) = bounds {
+            paint_inner_shadow_if_any(
+                rgb,
+                width,
+                height,
+                dpi,
+                effects,
+                shape_rot,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| layers_cover(px, py, &fill_parts),
+            );
         }
     }
     Ok(())
@@ -7768,6 +8029,68 @@ fn paint_rect_effects(
         false
     };
     Ok(painted)
+}
+
+fn paint_pic_inner_shadow(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+    flip_h: bool,
+    flip_v: bool,
+    rot: f64,
+) {
+    if effects.inner_shadow.is_none() {
+        return;
+    }
+    let xf = f64::from(dest_x);
+    let yf = f64::from(dest_y);
+    let wf = f64::from(dest_w);
+    let hf = f64::from(dest_h);
+    let cxp = xf + wf / 2.0;
+    let cyp = yf + hf / 2.0;
+    let cover = |px: i32, py: i32| -> u8 {
+        if !rot_is_on(rot) && !flip_h && !flip_v {
+            if px >= dest_x
+                && px < dest_x + dest_w as i32
+                && py >= dest_y
+                && py < dest_y + dest_h as i32
+            {
+                return 255;
+            }
+            return 0;
+        }
+        let (lx, ly) = world_to_local(
+            f64::from(px) + 0.5,
+            f64::from(py) + 0.5,
+            cxp,
+            cyp,
+            rot,
+            flip_h,
+            flip_v,
+        );
+        if lx >= xf && lx < xf + wf && ly >= yf && ly < yf + hf {
+            255
+        } else {
+            0
+        }
+    };
+    let (x0, y0, x1, y1) = if rot_is_on(rot) {
+        turned_aabb(xf, yf, wf, hf, rot, 1.0)
+    } else {
+        (
+            dest_x,
+            dest_y,
+            dest_x + dest_w as i32,
+            dest_y + dest_h as i32,
+        )
+    };
+    paint_inner_shadow_if_any(rgb, width, height, dpi, effects, rot, x0, y0, x1, y1, cover);
 }
 
 fn paint_pic_effects(
@@ -8137,6 +8460,7 @@ fn paint_turned_rect_grad_or_blip(
     width: u32,
     height: u32,
     dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
 ) -> Result<bool, Error> {
     if !rotated(sp_pr) {
         return Ok(false);
@@ -8193,9 +8517,9 @@ fn paint_turned_rect_grad_or_blip(
         emu_px(cx, dpi),
         emu_px(cy, dpi),
     );
-    if tw > 0 && th > 0 {
-        paint_tx(sp, tx, ty, tw, th, rgb, width, height, dpi);
-    }
+    paint_rect_inner_and_tx(
+        sp, sp_pr, chain, dpi, rgb, width, height, effects, tx, ty, tw, th,
+    );
     Ok(true)
 }
 
@@ -8390,6 +8714,10 @@ fn blit_pic(
                 rgb, width, height, dpi, &effects, &image, crop, dest_x, dest_y, dest_w, dest_h,
                 flip_h, flip_v, rot,
             ) {
+                paint_pic_inner_shadow(
+                    rgb, width, height, dpi, &effects, dest_x, dest_y, dest_w, dest_h, flip_h,
+                    flip_v, rot,
+                );
                 return Ok(());
             }
         }
@@ -8408,12 +8736,28 @@ fn blit_pic(
             tile,
             |_, _| 255,
         )?;
+        if let Some(sp_pr) = pic.child_by_local("spPr") {
+            if let Ok(effects) = parse_shape_effects(pkg, slide_part, sp_pr) {
+                paint_pic_inner_shadow(
+                    rgb, width, height, dpi, &effects, dest_x, dest_y, dest_w, dest_h, flip_h,
+                    flip_v, rot,
+                );
+            }
+        }
         return Ok(());
     }
     if !flip_h && !flip_v && !rot_is_on(rot) {
         paint_image(
             rgb, width, height, dest_x, dest_y, dest_w, dest_h, &image, crop,
         )?;
+        if let Some(sp_pr) = pic.child_by_local("spPr") {
+            if let Ok(effects) = parse_shape_effects(pkg, slide_part, sp_pr) {
+                paint_pic_inner_shadow(
+                    rgb, width, height, dpi, &effects, dest_x, dest_y, dest_w, dest_h, flip_h,
+                    flip_v, rot,
+                );
+            }
+        }
         return Ok(());
     }
     let mut frame = raster_image(&image, crop, dest_x, dest_y, dest_w, dest_h)?;
@@ -8444,6 +8788,14 @@ fn blit_pic(
         0,
         |_, _| 255,
     );
+    if let Some(sp_pr) = pic.child_by_local("spPr") {
+        if let Ok(effects) = parse_shape_effects(pkg, slide_part, sp_pr) {
+            paint_pic_inner_shadow(
+                rgb, width, height, dpi, &effects, dest_x, dest_y, dest_w, dest_h, flip_h, flip_v,
+                rot,
+            );
+        }
+    }
     Ok(())
 }
 
