@@ -8,7 +8,6 @@ mod cf;
 mod chart;
 mod chart_drawing;
 mod chart_gdi;
-mod soft_fill;
 mod chart_paint;
 mod chartsheet;
 mod chartsheet_page;
@@ -43,6 +42,7 @@ mod outline;
 mod picture;
 mod pivot;
 mod print;
+mod soft_fill;
 pub(crate) use crate::render_dpi::RenderDpi;
 mod protect;
 mod request;
@@ -80,9 +80,10 @@ pub use sparkline::export_sparkline_image;
 pub(crate) use sparkline::export_sparkline_image_at;
 
 pub(crate) use chart_gdi::{
-    fill_device_beziers, fill_device_ellipse, fill_device_line, fill_device_opaque_round_rect,
-    fill_device_polyline, fill_device_rotated_rect, fill_device_round_rect,
-    fill_device_stroked_rect, scale_device_rgba, scale_device_rgba_window, Face,
+    decode_device_raster, fill_device_beziers, fill_device_ellipse, fill_device_line,
+    fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
+    fill_device_round_rect, fill_device_stroked_rect, scale_device_rgba, scale_device_rgba_window,
+    Face,
 };
 
 #[allow(dead_code)]

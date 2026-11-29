@@ -1,4 +1,4 @@
-//! exportSlideImage：页底、PNG、实心矩形、形状图片填充、渐变、多行文本，以及水平或垂直的直线。没有本页页底时铺白。
+//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画），以及 Windows 上的 JPEG、GIF、BMP、TIFF、WebP，以及 EMF 和 WMF、不透明的两种纯色预设图案填充、实心矩形、形状图片填充、渐变、多行文本、水平或垂直的直线，以及已覆盖的幻灯片图表子集。没有本页页底时铺白。
 
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -1994,7 +1994,7 @@ fn theme_page_background_follows_the_measured_color() {
 }
 
 #[test]
-fn shape_blip_fill_is_painted_and_a_tile_fails() {
+fn shape_blip_fill_is_painted() {
     let src = tmp("blip-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -2049,17 +2049,313 @@ fn shape_blip_fill_is_painted_and_a_tile_fails() {
     assert_eq!(pixel(&rgb, w, 239, 143), [0x22, 0x88, 0x44]);
     assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
     assert_eq!(pixel(&rgb, w, 288, 96), [0xAA, 0xBB, 0xCC]);
+}
 
-    let tiled = tmp("blip-tile");
+fn pattern_2x2_png() -> Vec<u8> {
+    rgba_png(
+        2,
+        2,
+        &[
+            [0xFF, 0x00, 0x00, 255],
+            [0x00, 0xFF, 0x00, 255],
+            [0x00, 0x00, 0xFF, 255],
+            [0xFF, 0xFF, 0x00, 255],
+        ],
+    )
+}
+
+fn blip_shape_deck(tag: &str, png: &[u8], cx: i64, cy: i64) -> std::path::PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let png_path = src.with_extension("png");
+    std::fs::write(&png_path, png).unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "fill": { "type": "blip", "file": png_path.to_string_lossy() },
+                "x": 1828800,
+                "y": 914400,
+                "cx": cx,
+                "cy": cy
+            }
+        ]
+    }));
+    deck
+}
+
+fn picture_at_origin(tag: &str, png: &[u8], cx: i64, cy: i64) -> std::path::PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let png_path = src.with_extension("png");
+    std::fs::write(&png_path, png).unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertPicture",
+                "id": "slide:1",
+                "file": png_path.to_string_lossy(),
+                "x": 1828800,
+                "y": 914400,
+                "cx": cx,
+                "cy": cy
+            }
+        ]
+    }));
+    deck
+}
+
+fn export_slide_png(deck: &std::path::Path, tag: &str) -> (u32, Vec<u8>) {
+    let out = tmp(tag).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    (w, rgb)
+}
+
+#[test]
+fn shape_blip_tile_repeats_the_pattern() {
+    let deck = blip_shape_deck("blip-tile", &pattern_2x2_png(), 914400, 914400);
+    let tiled = tmp("blip-tile-painted");
     rewrite_slide(&deck, &tiled, |xml| {
         swap(xml, "<a:stretch><a:fillRect/></a:stretch>", "<a:tile/>")
+    });
+    let (w, rgb) = export_slide_png(&tiled, "blip-tile-out");
+    // 2x2 图案按 1:1 平铺进 96x96 框，原点在 (192,96)。
+    assert_eq!(pixel(&rgb, w, 192, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 193, 96), [0x00, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192, 97), [0x00, 0x00, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 193, 97), [0xFF, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 194, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192 + 95, 96 + 95), [0xFF, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 288, 96), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn shape_blip_tile_offset_shifts_the_pattern() {
+    let deck = blip_shape_deck("blip-tile-tx", &pattern_2x2_png(), 914400, 914400);
+    let painted = tmp("blip-tile-tx-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        swap(
+            xml,
+            "<a:stretch><a:fillRect/></a:stretch>",
+            "<a:tile tx=\"9525\"/>",
+        )
+    });
+    let (w, rgb) = export_slide_png(&painted, "blip-tile-tx-out");
+    // tx=9525 EMU = 1 像素，图案右移，左缘接到上一块的最右列。
+    assert_eq!(pixel(&rgb, w, 192, 96), [0x00, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 193, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn shape_blip_fill_rect_insets_the_image() {
+    let deck = blip_shape_deck(
+        "blip-fillrect",
+        &solid_png(8, 8, [0x22, 0x88, 0x44]),
+        914400,
+        914400,
+    );
+    let painted = tmp("blip-fillrect-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        swap(
+            xml,
+            "<a:stretch><a:fillRect/></a:stretch>",
+            "<a:stretch><a:fillRect l=\"25000\" t=\"25000\" r=\"25000\" b=\"25000\"/></a:stretch>",
+        )
+    });
+    let (w, rgb) = export_slide_png(&painted, "blip-fillrect-out");
+    // 96 像素框内缩 25% → 内框 (216,120) 48x48。
+    assert_eq!(pixel(&rgb, w, 216, 120), [0x22, 0x88, 0x44]);
+    assert_eq!(pixel(&rgb, w, 263, 167), [0x22, 0x88, 0x44]);
+    assert_eq!(pixel(&rgb, w, 215, 120), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 192, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 264, 120), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn shrinking_a_picture_is_drawn() {
+    let deck = picture_at_origin(
+        "scale-shrink",
+        &rgba_png(4, 4, &[[0x22, 0x88, 0x44, 255]; 16]),
+        19050,
+        19050,
+    );
+    let (w, rgb) = export_slide_png(&deck, "scale-shrink-out");
+    assert_eq!(pixel(&rgb, w, 192, 96), [0x22, 0x88, 0x44]);
+    assert_eq!(pixel(&rgb, w, 193, 97), [0x22, 0x88, 0x44]);
+    assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 194, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 192, 98), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn mixed_axis_picture_scale_is_drawn() {
+    let deck = picture_at_origin(
+        "scale-mix",
+        &rgba_png(4, 4, &[[0x22, 0x88, 0x44, 255]; 16]),
+        38100,
+        19050,
+    );
+    let (w, rgb) = export_slide_png(&deck, "scale-mix-out");
+    // 4x4 缩到 4x2：只缩高度。
+    assert_eq!(pixel(&rgb, w, 192, 96), [0x22, 0x88, 0x44]);
+    assert_eq!(pixel(&rgb, w, 195, 97), [0x22, 0x88, 0x44]);
+    assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 196, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 192, 98), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn blip_grayscale_and_lum_mod_are_drawn() {
+    let deck = blip_shape_deck(
+        "blip-gray",
+        &solid_png(8, 8, [0xFF, 0x00, 0x00]),
+        914400,
+        914400,
+    );
+    let gray = tmp("blip-gray-painted");
+    rewrite_slide(&deck, &gray, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            "<a:blip r:embed=\"rId2\"><a:grayscl/></a:blip>",
+        )
+    });
+    let (w, rgb) = export_slide_png(&gray, "blip-gray-out");
+    let p = pixel(&rgb, w, 192 + 40, 96 + 40);
+    assert_eq!(p[0], p[1], "gray r=g {p:?}");
+    assert_eq!(p[1], p[2], "gray g=b {p:?}");
+    assert_ne!(p, [0xFF, 0x00, 0x00]);
+    assert_ne!(p, [0xAA, 0xBB, 0xCC]);
+
+    let lum = tmp("blip-lum-painted");
+    rewrite_slide(&deck, &lum, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            "<a:blip r:embed=\"rId2\"><a:lumMod val=\"50000\"/></a:blip>",
+        )
+    });
+    let (_, rgb) = export_slide_png(&lum, "blip-lum-out");
+    let q = pixel(&rgb, w, 192 + 40, 96 + 40);
+    assert!(q[0] < 0xF0 && q[0] > 0x40, "dimmed red {q:?}");
+    assert!(q[1] < 0x40 && q[2] < 0x40, "not green/blue {q:?}");
+}
+
+#[test]
+fn negative_fill_rect_and_tile_flip_and_duotone_stay_unimplemented() {
+    let deck = blip_shape_deck(
+        "blip-ni",
+        &solid_png(8, 8, [0x22, 0x88, 0x44]),
+        914400,
+        914400,
+    );
+    let neg = tmp("blip-neg-fillrect");
+    rewrite_slide(&deck, &neg, |xml| {
+        swap(
+            xml,
+            "<a:stretch><a:fillRect/></a:stretch>",
+            "<a:stretch><a:fillRect l=\"-10000\"/></a:stretch>",
+        )
     });
     let err = run(&json!({
         "schemaVersion": 1,
         "action": "exportSlideImage",
-        "path": tiled.to_string_lossy(),
+        "path": neg.to_string_lossy(),
         "id": "slide:1",
-        "output": tmp("blip-tile-png").with_extension("png").to_string_lossy()
+        "output": tmp("blip-neg-out").with_extension("png").to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+
+    let flip = tmp("blip-tile-flip");
+    rewrite_slide(&deck, &flip, |xml| {
+        swap(
+            xml,
+            "<a:stretch><a:fillRect/></a:stretch>",
+            "<a:tile flip=\"xy\"/>",
+        )
+    });
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": flip.to_string_lossy(),
+        "id": "slide:1",
+        "output": tmp("blip-flip-out").with_extension("png").to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+
+    let duo = tmp("blip-duotone");
+    rewrite_slide(&deck, &duo, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            "<a:blip r:embed=\"rId2\"><a:duotone><a:srgbClr val=\"FF0000\"/><a:srgbClr val=\"0000FF\"/></a:duotone></a:blip>",
+        )
+    });
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": duo.to_string_lossy(),
+        "id": "slide:1",
+        "output": tmp("blip-duo-out").with_extension("png").to_string_lossy()
     })
     .to_string())
     .unwrap_err();
@@ -3288,62 +3584,6 @@ fn transparent_scale_up_keeps_geometry_on_windows() {
     );
 }
 
-#[test]
-fn shrinking_a_picture_is_not_implemented() {
-    let png = rgba_png(4, 4, &[[0x22, 0x88, 0x44, 255]; 16]);
-    let src = tmp("scale-shrink-src");
-    run_ok(json!({
-        "schemaVersion": 1,
-        "action": "create",
-        "path": src.to_string_lossy(),
-        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
-    }));
-    let tree = {
-        let RunOutput::Inspect(tree) = run_ok(json!({
-            "schemaVersion": 1,
-            "action": "inspect",
-            "path": src.to_string_lossy(),
-            "scope": { "slide": 1 }
-        })) else {
-            panic!("inspect");
-        };
-        tree
-    };
-    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
-    let png_path = src.with_extension("png");
-    std::fs::write(&png_path, png).unwrap();
-    let deck = tmp("scale-shrink-deck");
-    run_ok(json!({
-        "schemaVersion": 1,
-        "action": "apply",
-        "path": src.to_string_lossy(),
-        "output": deck.to_string_lossy(),
-        "ops": [
-            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
-            { "op": "deleteShape", "id": title },
-            {
-                "op": "insertPicture",
-                "id": "slide:1",
-                "file": png_path.to_string_lossy(),
-                "x": 1828800,
-                "y": 914400,
-                "cx": 19050,
-                "cy": 19050
-            }
-        ]
-    }));
-    let err = run(&json!({
-        "schemaVersion": 1,
-        "action": "exportSlideImage",
-        "path": deck.to_string_lossy(),
-        "id": "slide:1",
-        "output": tmp("scale-shrink-out").with_extension("png").to_string_lossy()
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
-}
-
 fn unique_4x4_png() -> Vec<u8> {
     let mut px = Vec::with_capacity(16);
     for (r, g, b) in [
@@ -3455,6 +3695,7 @@ fn export_cropped_picture_slide(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 fn export_cropped_should_fail(
     png: &[u8],
     cx: i64,
@@ -3877,13 +4118,55 @@ fn transparent_crop_then_scale_up_keeps_geometry_on_windows() {
 }
 
 #[test]
-fn shrinking_or_mixed_crop_scale_is_not_implemented() {
+fn cropped_shrink_and_mixed_scale_are_drawn() {
     let png = unique_4x4_png();
-    // 中心 2x2 缩到 1x1
-    export_cropped_should_fail(&png, 9525, 9525, 25000, 25000, 25000, 25000, "cs-shrink");
-    // 一边放大一边缩小
-    export_cropped_should_fail(&png, 38100, 9525, 25000, 25000, 25000, 25000, "cs-mix-wh");
-    export_cropped_should_fail(&png, 9525, 38100, 25000, 25000, 25000, 25000, "cs-mix-hw");
+    // 中心 2x2 缩到 1x1：目标格有图，不是页底。
+    let (w, _, rgb) = export_cropped_picture_slide(
+        &png,
+        1828800,
+        914400,
+        9525,
+        9525,
+        25000,
+        25000,
+        25000,
+        25000,
+        "AABBCC",
+        "cs-shrink",
+    );
+    let p = pixel(&rgb, w, 192, 96);
+    assert_ne!(p, [0xAA, 0xBB, 0xCC], "shrunk crop {p:?}");
+    assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
+    let (w, _, rgb) = export_cropped_picture_slide(
+        &png,
+        1828800,
+        914400,
+        38100,
+        9525,
+        25000,
+        25000,
+        25000,
+        25000,
+        "AABBCC",
+        "cs-mix-wh",
+    );
+    assert_ne!(pixel(&rgb, w, 192, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 192, 97), [0xAA, 0xBB, 0xCC]);
+    let (w, _, rgb) = export_cropped_picture_slide(
+        &png,
+        1828800,
+        914400,
+        9525,
+        38100,
+        25000,
+        25000,
+        25000,
+        25000,
+        "AABBCC",
+        "cs-mix-hw",
+    );
+    assert_ne!(pixel(&rgb, w, 192, 96), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 193, 96), [0xAA, 0xBB, 0xCC]);
 }
 
 #[test]
@@ -4082,7 +4365,7 @@ fn medium_style2_header_and_bands_follow_theme_accent1() {
 }
 
 #[test]
-fn horizontal_merge_with_default_grid_is_not_implemented() {
+fn horizontal_merge_with_default_grid_suppresses_inner_vertical() {
     let deck = tmp("hmerge-grid");
     run_ok(json!({
         "schemaVersion": 1,
@@ -4113,16 +4396,162 @@ fn horizontal_merge_with_default_grid_is_not_implemented() {
         out
     });
     let out = tmp("hmerge-grid.png").with_extension("png");
-    let err = run(&json!({
+    run_ok(json!({
         "schemaVersion": 1,
         "action": "exportSlideImage",
         "path": painted.to_string_lossy(),
         "id": "slide:1",
         "output": out.to_string_lossy()
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let mid_left = pixel(&rgb, w, 192 + 40, 96 + 40);
+    let mid_right = pixel(&rgb, w, 192 + 140, 96 + 40);
+    assert_eq!(mid_left, [0x00, 0xAA, 0x00], "left of merge {mid_left:?}");
+    assert_eq!(
+        mid_right,
+        [0x00, 0xAA, 0x00],
+        "right of merge should keep anchor fill {mid_right:?}"
+    );
+    // 默认 2 像素灰边在合并内部的竖线被抑制，中缝仍是填色。
+    assert_eq!(
+        pixel(&rgb, w, 287, 96 + 40),
+        [0x00, 0xAA, 0x00],
+        "inner vertical left"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 288, 96 + 40),
+        [0x00, 0xAA, 0x00],
+        "inner vertical"
+    );
+    // 外框灰边仍在。
+    assert_ne!(
+        pixel(&rgb, w, 192, 96 + 40),
+        [0x00, 0xAA, 0x00],
+        "left outer grid"
+    );
+    assert_ne!(
+        pixel(&rgb, w, 192 + 191, 96 + 40),
+        [0x00, 0xAA, 0x00],
+        "right outer grid"
+    );
+}
+
+#[test]
+fn horizontal_merge_text_uses_the_combined_box() {
+    let deck = tmp("hmerge-text");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 1,
+                    "cols": 2,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 914400,
+                    "tableStyleId": null,
+                    "cells": [[{ "text": "MMMMMMMMMMMM", "fill": "00AA00" }, { "text": "", "fill": "00AA00" }]]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("hmerge-text-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        let mut out = xml;
+        let first = out.find("<a:tc>").expect("first tc");
+        out.insert_str(first + 5, " gridSpan=\"2\"");
+        let second = out[first + 10..].find("<a:tc>").expect("second tc") + first + 10;
+        out.insert_str(second + 5, " hMerge=\"1\"");
+        out
+    });
+    let out = tmp("hmerge-text.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let mut ink = 0u32;
+    // 单列宽 96 像素，默认左右边距约 10 像素；越过中缝才说明文字按合并框排。
+    for y in 96u32..96 + 96 {
+        for x in 300u32..192 + 180 {
+            let p = pixel(&rgb, w, x, y);
+            if p != [0x00, 0xAA, 0x00] && p != [255, 255, 255] && p != [0, 0, 0] {
+                // 可能是灰边或抗锯齿，不算正文墨。
+            }
+            if p[0] < 40 && p[1] < 80 && p[2] < 40 {
+                ink += 1;
+            } else if p != [0x00, 0xAA, 0x00] && p[0] < 80 && p[1] < 140 {
+                ink += 1;
+            }
+        }
+    }
+    // 黑字叠在绿色上，跨过中缝应有偏暗像素。
+    assert!(
+        ink >= 8,
+        "merged text should spill past mid column, ink={ink}"
+    );
+}
+
+#[test]
+fn horizontal_merge_default_grid_keeps_unmerged_inner_vertical() {
+    let deck = tmp("hmerge-grid-2row");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 2,
+                    "cols": 2,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 1828800,
+                    "tableStyleId": null,
+                    "cells": [
+                        [{ "text": "", "fill": "00AA00" }, { "text": "", "fill": "00AA00" }],
+                        [{ "text": "", "fill": "00AA00" }, { "text": "", "fill": "00AA00" }]
+                    ]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("hmerge-grid-2row-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        let mut out = xml;
+        let first = out.find("<a:tc>").expect("first tc");
+        out.insert_str(first + 5, " gridSpan=\"2\"");
+        let second = out[first + 10..].find("<a:tc>").expect("second tc") + first + 10;
+        out.insert_str(second + 5, " hMerge=\"1\"");
+        out
+    });
+    let out = tmp("hmerge-grid-2row.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    assert_eq!(
+        pixel(&rgb, w, 288, 96 + 40),
+        [0x00, 0xAA, 0x00],
+        "merged row has no inner vertical"
+    );
+    let lower = pixel(&rgb, w, 288, 192 + 48);
+    assert_ne!(
+        lower,
+        [0x00, 0xAA, 0x00],
+        "unmerged row keeps inner vertical {lower:?}"
+    );
 }
 
 #[test]
@@ -4192,9 +4621,260 @@ fn horizontal_merge_fill_spans_columns_with_nofill_borders() {
     );
 }
 
+fn mark_tc_attrs(xml: String, attrs: &[&str]) -> String {
+    let mut out = xml;
+    let mut from = 0usize;
+    for attr in attrs {
+        let rel = out[from..].find("<a:tc>").expect("tc");
+        let pos = from + rel;
+        if !attr.is_empty() {
+            out.insert_str(pos + 5, &format!(" {attr}"));
+            from = pos + 6 + attr.len();
+        } else {
+            from = pos + 5;
+        }
+    }
+    out
+}
+
 #[test]
-fn vertical_merge_is_not_implemented() {
-    let deck = tmp("vmerge");
+fn vertical_merge_fill_spans_rows_with_table_style() {
+    let deck = tmp("vmerge-style");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 2,
+                    "cols": 1,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 914400,
+                    "cy": 1828800,
+                    "cells": [[{ "text": "", "fill": "00AA00" }], [{ "text": "", "fill": "EE4455" }]]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("vmerge-style-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        mark_tc_attrs(xml, &["rowSpan=\"2\"", "vMerge=\"1\""])
+    });
+    let out = tmp("vmerge-style.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let top = pixel(&rgb, w, 192 + 40, 96 + 40);
+    let bottom = pixel(&rgb, w, 192 + 40, 192 + 40);
+    assert_eq!(top, [0x00, 0xAA, 0x00], "top of merge {top:?}");
+    assert_eq!(
+        bottom,
+        [0x00, 0xAA, 0x00],
+        "bottom of merge should keep anchor fill {bottom:?}"
+    );
+    // 纵向合并穿过首行底边时，4px 白条在合并框内被抑制。
+    for y in 190u32..=193 {
+        assert_eq!(
+            pixel(&rgb, w, 192 + 40, y),
+            [0x00, 0xAA, 0x00],
+            "header bar suppressed inside vMerge y={y}"
+        );
+    }
+}
+
+#[test]
+fn vertical_merge_with_default_grid_suppresses_inner_horizontal() {
+    let deck = tmp("vmerge-grid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 2,
+                    "cols": 2,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 1828800,
+                    "tableStyleId": null,
+                    "cells": [
+                        [{ "text": "", "fill": "00AA00" }, { "text": "", "fill": "00AA00" }],
+                        [{ "text": "", "fill": "00AA00" }, { "text": "", "fill": "00AA00" }]
+                    ]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("vmerge-grid-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        mark_tc_attrs(xml, &["rowSpan=\"2\"", "", "vMerge=\"1\"", ""])
+    });
+    let out = tmp("vmerge-grid.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    assert_eq!(
+        pixel(&rgb, w, 192 + 40, 192),
+        [0x00, 0xAA, 0x00],
+        "merged column has no inner horizontal"
+    );
+    let unmerged = pixel(&rgb, w, 288 + 48, 192);
+    assert_ne!(
+        unmerged,
+        [0x00, 0xAA, 0x00],
+        "unmerged column keeps inner horizontal {unmerged:?}"
+    );
+    assert_ne!(
+        pixel(&rgb, w, 192 + 40, 96),
+        [0x00, 0xAA, 0x00],
+        "top outer grid"
+    );
+    assert_ne!(
+        pixel(&rgb, w, 192 + 40, 288),
+        [0x00, 0xAA, 0x00],
+        "bottom outer grid"
+    );
+}
+
+#[test]
+fn vertical_merge_text_uses_the_combined_box() {
+    let deck = tmp("vmerge-text");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 2,
+                    "cols": 1,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 1828800,
+                    "tableStyleId": null,
+                    "cells": [[{ "text": "Ay", "fill": "00AA00" }], [{ "text": "", "fill": "00AA00" }]]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("vmerge-text-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        let mut out = mark_tc_attrs(xml, &["rowSpan=\"2\"", "vMerge=\"1\""]);
+        out = out.replacen("<a:tcPr>", "<a:tcPr anchor=\"b\">", 1);
+        out
+    });
+    let out = tmp("vmerge-text.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let mut ink = 0u32;
+    // 单行高 96 像素；底对齐若只按首行框，墨在 y=192 附近。合并框底对齐应落到第二行底部附近。
+    for y in 240u32..288 {
+        for x in 192u32 + 8..192 + 180 {
+            let p = pixel(&rgb, w, x, y);
+            if p != [0x00, 0xAA, 0x00] && p != [0xAA, 0xBB, 0xCC] {
+                if p[0] < 120 && p[1] < 160 {
+                    ink += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        ink >= 8,
+        "bottom-aligned text should sit in the lower row of the merge, ink={ink}"
+    );
+}
+
+#[test]
+fn vertical_and_horizontal_merge_fill_spans_the_block() {
+    let deck = tmp("hvmerge");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 2,
+                    "cols": 2,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 1828800,
+                    "tableStyleId": null,
+                    "cells": [
+                        [{ "text": "", "fill": "00AA00" }, { "text": "", "fill": "EE4455" }],
+                        [{ "text": "", "fill": "3366CC" }, { "text": "", "fill": "FFCC00" }]
+                    ]
+                }]
+            }]
+        }
+    }));
+    let painted = tmp("hvmerge-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        mark_tc_attrs(
+            xml,
+            &[
+                "gridSpan=\"2\" rowSpan=\"2\"",
+                "hMerge=\"1\"",
+                "vMerge=\"1\"",
+                "vMerge=\"1\" hMerge=\"1\"",
+            ],
+        )
+    });
+    let out = tmp("hvmerge.png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    for (x, y, name) in [
+        (192 + 40, 96 + 40, "top-left"),
+        (192 + 140, 96 + 40, "top-right"),
+        (192 + 40, 192 + 40, "bottom-left"),
+        (192 + 140, 192 + 40, "bottom-right"),
+    ] {
+        let p = pixel(&rgb, w, x, y);
+        assert_eq!(p, [0x00, 0xAA, 0x00], "{name} {p:?}");
+    }
+    assert_eq!(
+        pixel(&rgb, w, 288, 96 + 40),
+        [0x00, 0xAA, 0x00],
+        "inner vertical suppressed"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 40, 192),
+        [0x00, 0xAA, 0x00],
+        "inner horizontal suppressed"
+    );
+}
+
+#[test]
+fn malformed_vertical_merge_still_fails_the_slide() {
+    let deck = tmp("vmerge-bad");
     run_ok(json!({
         "schemaVersion": 1,
         "action": "create",
@@ -4213,16 +4893,12 @@ fn vertical_merge_is_not_implemented() {
             }]
         }
     }));
-    let painted = tmp("vmerge-painted");
+    let painted = tmp("vmerge-bad-painted");
+    // 只有 vMerge、没有锚格 rowSpan，夹具不完整，保持 NI。
     rewrite_slide(&deck, &painted, |xml| {
-        let mut out = xml;
-        let first = out.find("<a:tc>").expect("first tc");
-        out.insert_str(first + 5, " rowSpan=\"2\"");
-        let second = out[first + 10..].find("<a:tc>").expect("second tc") + first + 10;
-        out.insert_str(second + 5, " vMerge=\"1\"");
-        out
+        mark_tc_attrs(xml, &["", "vMerge=\"1\""])
     });
-    let out = tmp("vmerge.png").with_extension("png");
+    let out = tmp("vmerge-bad.png").with_extension("png");
     let err = run(&json!({
         "schemaVersion": 1,
         "action": "exportSlideImage",
@@ -4233,4 +4909,4431 @@ fn vertical_merge_is_not_implemented() {
     .to_string())
     .unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+fn quadrant_png(w: u32, h: u32) -> Vec<u8> {
+    let mut px = Vec::with_capacity((w * h) as usize);
+    let mid_x = w / 2;
+    let mid_y = h / 2;
+    for y in 0..h {
+        for x in 0..w {
+            let color = match (x < mid_x, y < mid_y) {
+                (true, true) => [255, 0, 0, 255],
+                (false, true) => [0, 255, 0, 255],
+                (true, false) => [0, 0, 255, 255],
+                (false, false) => [255, 255, 0, 255],
+            };
+            px.push(color);
+        }
+    }
+    rgba_png(w, h, &px)
+}
+
+fn picture_deck(png: &[u8], x: i64, y: i64, cx: i64, cy: i64, bg: &str, tag: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let png_path = src.with_extension("png");
+    std::fs::write(&png_path, png).unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": bg },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertPicture",
+                "id": "slide:1",
+                "file": png_path.to_string_lossy(),
+                "x": x,
+                "y": y,
+                "cx": cx,
+                "cy": cy
+            }
+        ]
+    }));
+    deck
+}
+
+fn replace_part(src: &Path, dst: &Path, part: &str, bytes: &[u8]) {
+    let src_bytes = std::fs::read(src).unwrap();
+    let mut zip_in = zip::ZipArchive::new(Cursor::new(src_bytes)).unwrap();
+    let mut out = Cursor::new(Vec::new());
+    {
+        let mut zip_out = zip::ZipWriter::new(&mut out);
+        let opt = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for i in 0..zip_in.len() {
+            let mut file = zip_in.by_index(i).unwrap();
+            let name = file.name().to_string();
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).unwrap();
+            if name == part {
+                data = bytes.to_vec();
+            }
+            zip_out.start_file(&name, opt).unwrap();
+            zip_out.write_all(&data).unwrap();
+        }
+        zip_out.finish().unwrap();
+    }
+    std::fs::write(dst, out.into_inner()).unwrap();
+}
+
+fn with_pic_xfrm_attrs(xml: String, extra: &str) -> String {
+    let Some(pic) = xml.find("<p:pic") else {
+        panic!("缺少 p:pic");
+    };
+    let Some(rel) = xml[pic..].find("<a:xfrm") else {
+        panic!("缺少 pic xfrm");
+    };
+    let abs = pic + rel;
+    let Some(gt) = xml[abs..].find('>') else {
+        panic!("xfrm 标签未闭合");
+    };
+    let mut out = String::with_capacity(xml.len() + extra.len() + 1);
+    out.push_str(&xml[..abs + gt]);
+    out.push(' ');
+    out.push_str(extra);
+    out.push_str(&xml[abs + gt..]);
+    out
+}
+
+fn export_picture_xfrm(
+    png: &[u8],
+    x: i64,
+    y: i64,
+    cx: i64,
+    cy: i64,
+    bg: &str,
+    extra: &str,
+    tag: &str,
+) -> (u32, u32, Vec<u8>) {
+    let src = picture_deck(png, x, y, cx, cy, bg, tag);
+    let deck = tmp(&format!("{tag}-xfrm"));
+    rewrite_slide(&src, &deck, |xml| with_pic_xfrm_attrs(xml, extra));
+    let out = tmp(&format!("{tag}-out")).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+/// 1:1 四色块图绕中心顺时针转 90 度后，外接矩形对调，象限颜色跟着转。
+#[test]
+fn rotated_picture_quarter_turn_keeps_center_and_swaps_quadrants() {
+    let w = 40u32;
+    let h = 20u32;
+    let x0 = 100u32;
+    let y0 = 80u32;
+    let png = quadrant_png(w, h);
+    let (pw, ph, rgb) = export_picture_xfrm(
+        &png,
+        i64::from(x0) * 9525,
+        i64::from(y0) * 9525,
+        i64::from(w) * 9525,
+        i64::from(h) * 9525,
+        "AABBCC",
+        "rot=\"5400000\"",
+        "pic-rot90",
+    );
+    assert!(pw >= x0 + w + 20 && ph >= y0 + h + 20);
+    let bg = rgb_at(0xAABBCC);
+    let cx = x0 + w / 2;
+    let cy = y0 + h / 2;
+    // 40x20 转 90 度后外接 20x40，中心不变，左上是 (110, 70)。
+    let nx = cx - h / 2;
+    let ny = cy - w / 2;
+    assert_eq!(
+        pixel(&rgb, pw, nx + 5, ny + 10),
+        rgb_at(0x0000FF),
+        "新左上应是旧左下蓝"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, nx + 15, ny + 10),
+        rgb_at(0xFF0000),
+        "新右上应是旧左上红"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, nx + 5, ny + 30),
+        rgb_at(0xFFFF00),
+        "新左下应是旧右下黄"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, nx + 15, ny + 30),
+        rgb_at(0x00FF00),
+        "新右下应是旧右上绿"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, cx, cy),
+        rgb_at(0x00FF00),
+        "中心附近落到新右上绿之前的边界，改采新框中心"
+    );
+    // 未旋转外框左侧中点应露出页底。
+    assert_eq!(pixel(&rgb, pw, x0 + 2, y0 + h / 2), bg);
+    // 旋转后外框之外仍是页底。
+    assert_eq!(pixel(&rgb, pw, nx.saturating_sub(3), ny + 20), bg);
+}
+
+/// 水平翻转后左右象限对调，位置仍在原框内。
+#[test]
+fn flipped_picture_mirrors_horizontally() {
+    let w = 40u32;
+    let h = 20u32;
+    let x0 = 100u32;
+    let y0 = 80u32;
+    let png = quadrant_png(w, h);
+    let (pw, _, rgb) = export_picture_xfrm(
+        &png,
+        i64::from(x0) * 9525,
+        i64::from(y0) * 9525,
+        i64::from(w) * 9525,
+        i64::from(h) * 9525,
+        "AABBCC",
+        "flipH=\"1\"",
+        "pic-fliph",
+    );
+    assert_eq!(
+        pixel(&rgb, pw, x0 + 5, y0 + 5),
+        rgb_at(0x00FF00),
+        "左上应变绿"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, x0 + 30, y0 + 5),
+        rgb_at(0xFF0000),
+        "右上应变红"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, x0 + 5, y0 + 15),
+        rgb_at(0xFFFF00),
+        "左下应变黄"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, x0 + 30, y0 + 15),
+        rgb_at(0x0000FF),
+        "右下应变蓝"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, x0.saturating_sub(2), y0 + 5),
+        rgb_at(0xAABBCC)
+    );
+}
+
+/// 45 度旋转后墨水会落到未旋转框外，中心仍是原色。
+#[test]
+fn angled_picture_spills_outside_the_unrotated_box() {
+    let w = 40u32;
+    let h = 20u32;
+    let x0 = 120u32;
+    let y0 = 100u32;
+    let png = rgba_png(w, h, &[[200, 30, 40, 255]; 800]);
+    let (pw, _, rgb) = export_picture_xfrm(
+        &png,
+        i64::from(x0) * 9525,
+        i64::from(y0) * 9525,
+        i64::from(w) * 9525,
+        i64::from(h) * 9525,
+        "112233",
+        "rot=\"2700000\"",
+        "pic-rot45",
+    );
+    let ink = [200, 30, 40];
+    let bg = rgb_at(0x112233);
+    let cx = x0 + w / 2;
+    let cy = y0 + h / 2;
+    assert_eq!(pixel(&rgb, pw, cx, cy), ink);
+    // 中心正上方、刚出未旋转上沿约 3 像素，45 度后仍应落在旋转矩形内。
+    let above = pixel(&rgb, pw, cx, y0 - 3);
+    assert_eq!(above, ink, "45 度应画出未旋转框上方的墨, got {above:?}");
+    // 远离外接盒的位置仍是页底。
+    assert_eq!(pixel(&rgb, pw, cx, y0.saturating_sub(25)), bg);
+}
+
+/// 视频对象的海报 PNG 按同样规则旋转后画出，不解码视频流。
+#[test]
+fn rotated_video_poster_is_drawn() {
+    let src = tmp("media-rot-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let mp4 = src.with_extension("mp4");
+    // 最小 ftyp，库按文件头认，不解码。
+    std::fs::write(
+        &mp4,
+        [
+            0x00u8, 0x00, 0x00, 0x18, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm', 0x00, 0x00,
+            0x00, 0x00, b'i', b's', b'o', b'm', b'm', b'p', b'4', b'1',
+        ],
+    )
+    .unwrap();
+    let inserted = tmp("media-rot-ins");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": inserted.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertVideo",
+                "id": "slide:1",
+                "file": mp4.to_string_lossy(),
+                "x": 952500,
+                "y": 762000,
+                "cx": 762000,
+                "cy": 381000
+            }
+        ]
+    }));
+    // 默认海报是 1x1，放大路径未覆盖这种源；换成与目标同尺寸的不透明红图，只验收媒体海报会按 xfrm 旋转。
+    let poster = rgba_png(80, 40, &[[255, 0, 0, 255]; 80 * 40]);
+    let with_poster = tmp("media-rot-poster");
+    replace_part(&inserted, &with_poster, "ppt/media/image1.png", &poster);
+    let deck = tmp("media-rot-deck");
+    rewrite_slide(&with_poster, &deck, |xml| {
+        with_pic_xfrm_attrs(xml, "rot=\"5400000\"")
+    });
+    let out = tmp("media-rot-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (pw, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let bg = rgb_at(0xAABBCC);
+    // 默认海报是 1x1 红，放大到 80x40 后再转 90 度，外接 40x80，中心 (140, 100)。
+    let red = rgb_at(0xFF0000);
+    assert_eq!(pixel(&rgb, pw, 140, 100), red);
+    assert_eq!(pixel(&rgb, pw, 140, 70), red);
+    assert_eq!(pixel(&rgb, pw, 140, 129), red);
+    // 未旋转框的左缘中点应露出页底。
+    assert_eq!(pixel(&rgb, pw, 102, 100), bg);
+}
+
+/// 同时翻转并旋转时整页仍能出图，中心附近有海报墨。
+#[test]
+fn flipped_and_rotated_picture_is_drawn() {
+    let w = 40u32;
+    let h = 20u32;
+    let x0 = 100u32;
+    let y0 = 80u32;
+    let png = quadrant_png(w, h);
+    let (pw, _, rgb) = export_picture_xfrm(
+        &png,
+        i64::from(x0) * 9525,
+        i64::from(y0) * 9525,
+        i64::from(w) * 9525,
+        i64::from(h) * 9525,
+        "AABBCC",
+        "rot=\"5400000\" flipH=\"1\"",
+        "pic-flip-rot",
+    );
+    let cx = x0 + w / 2;
+    let cy = y0 + h / 2;
+    let ink = pixel(&rgb, pw, cx, cy);
+    assert_ne!(ink, rgb_at(0xAABBCC), "翻转加旋转后中心应有图");
+}
+
+fn raster_fixture(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pptx-raster")
+        .join(name);
+    std::fs::read(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
+}
+
+fn picture_from_bytes(tag: &str, bytes: &[u8], ext: &str, cx: i64, cy: i64) -> std::path::PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let media = src.with_extension(ext);
+    std::fs::write(&media, bytes).unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertPicture",
+                "id": "slide:1",
+                "file": media.to_string_lossy(),
+                "x": 1828800,
+                "y": 914400,
+                "cx": cx,
+                "cy": cy
+            }
+        ]
+    }));
+    deck
+}
+
+fn export_picture_bytes(
+    tag: &str,
+    bytes: &[u8],
+    ext: &str,
+    cx: i64,
+    cy: i64,
+) -> (u32, u32, Vec<u8>) {
+    let deck = picture_from_bytes(tag, bytes, ext, cx, cy);
+    let out = tmp(tag).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_rgb(&std::fs::read(&out).unwrap())
+}
+
+#[cfg(not(windows))]
+fn export_picture_bytes_err(tag: &str, bytes: &[u8], ext: &str) -> ErrorCode {
+    let deck = picture_from_bytes(tag, bytes, ext, 914400, 914400);
+    let out = tmp(tag).with_extension("png");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err()
+    .code()
+}
+
+fn unique_4x4_colors() -> [[u8; 3]; 16] {
+    [
+        [0xFF, 0x00, 0x00],
+        [0x00, 0xFF, 0x00],
+        [0x00, 0x00, 0xFF],
+        [0xFF, 0xFF, 0x00],
+        [0xFF, 0x00, 0xFF],
+        [0x00, 0xFF, 0xFF],
+        [0x11, 0x22, 0x33],
+        [0x44, 0x55, 0x66],
+        [0x77, 0x88, 0x99],
+        [0xAA, 0xBB, 0xCC],
+        [0xDD, 0xEE, 0xFF],
+        [0x01, 0x02, 0x03],
+        [0x04, 0x05, 0x06],
+        [0x07, 0x08, 0x09],
+        [0x0A, 0x0B, 0x0C],
+        [0x0D, 0x0E, 0x0F],
+    ]
+}
+
+fn assert_unique_4x4_at(rgb: &[u8], w: u32, x0: u32, y0: u32, flip_h: bool) {
+    let colors = unique_4x4_colors();
+    for y in 0..4u32 {
+        for x in 0..4u32 {
+            let src_x = if flip_h { 3 - x } else { x };
+            let expected = colors[(y * 4 + src_x) as usize];
+            assert_eq!(
+                pixel(rgb, w, x0 + x, y0 + y),
+                expected,
+                "pixel ({}, {})",
+                x0 + x,
+                y0 + y
+            );
+        }
+    }
+}
+
+#[test]
+fn jpeg_gif_bmp_and_tiff_pictures_are_drawn() {
+    let bg = rgb_at(0xAABBCC);
+    #[cfg(windows)]
+    {
+        let (w, h, rgb) = export_picture_bytes(
+            "pic-bmp",
+            &raster_fixture("unique-4x4.bmp"),
+            "bmp",
+            4 * 9525,
+            4 * 9525,
+        );
+        assert_eq!((w, h), (1280, 720));
+        assert_unique_4x4_at(&rgb, w, 192, 96, false);
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+        let (w, _, rgb) = export_picture_bytes(
+            "pic-gif",
+            &raster_fixture("unique-4x4.gif"),
+            "gif",
+            4 * 9525,
+            4 * 9525,
+        );
+        assert_unique_4x4_at(&rgb, w, 192, 96, false);
+        let (w, _, rgb) = export_picture_bytes(
+            "pic-tif",
+            &raster_fixture("unique-4x4.tif"),
+            "tif",
+            4 * 9525,
+            4 * 9525,
+        );
+        assert_unique_4x4_at(&rgb, w, 192, 96, false);
+        let (w, _, rgb) = export_picture_bytes(
+            "pic-jpg",
+            &raster_fixture("left-red-right-blue-32x16.jpg"),
+            "jpg",
+            32 * 9525,
+            16 * 9525,
+        );
+        let left = pixel(&rgb, w, 192 + 8, 96 + 8);
+        let right = pixel(&rgb, w, 192 + 24, 96 + 8);
+        assert!(
+            left[0] > 200 && left[1] < 40 && left[2] < 40,
+            "jpeg left {left:?}"
+        );
+        assert!(
+            right[2] > 200 && right[0] < 40 && right[1] < 40,
+            "jpeg right {right:?}"
+        );
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+    }
+    #[cfg(not(windows))]
+    {
+        assert_eq!(
+            export_picture_bytes_err(
+                "pic-jpg-ni",
+                &raster_fixture("left-red-right-blue-32x16.jpg"),
+                "jpg"
+            ),
+            ErrorCode::NotImplemented
+        );
+        assert_eq!(
+            export_picture_bytes_err("pic-bmp-ni", &raster_fixture("unique-4x4.bmp"), "bmp"),
+            ErrorCode::NotImplemented
+        );
+    }
+}
+
+#[test]
+fn bmp_picture_flip_and_shape_fill_reuse_the_png_path() {
+    let bg = rgb_at(0xAABBCC);
+    #[cfg(windows)]
+    {
+        let src = picture_from_bytes(
+            "pic-bmp-flip-src",
+            &raster_fixture("unique-4x4.bmp"),
+            "bmp",
+            4 * 9525,
+            4 * 9525,
+        );
+        let flipped = tmp("pic-bmp-flip");
+        rewrite_slide(&src, &flipped, |xml| {
+            with_pic_xfrm_attrs(xml, r#"flipH="1""#)
+        });
+        let (w, _, rgb) = {
+            let out = tmp("pic-bmp-flip-out").with_extension("png");
+            run_ok(json!({
+                "schemaVersion": 1,
+                "action": "exportSlideImage",
+                "path": flipped.to_string_lossy(),
+                "id": "slide:1",
+                "output": out.to_string_lossy()
+            }));
+            decode_rgb(&std::fs::read(&out).unwrap())
+        };
+        assert_unique_4x4_at(&rgb, w, 192, 96, true);
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+
+        let fill = blip_shape_deck("blip-bmp-src", &unique_4x4_png(), 8 * 9525, 8 * 9525);
+        let with_bmp = tmp("blip-bmp");
+        replace_part(
+            &fill,
+            &with_bmp,
+            "ppt/media/image1.png",
+            &raster_fixture("unique-4x4.bmp"),
+        );
+        let (w, rgb) = export_slide_png(&with_bmp, "blip-bmp-out");
+        // 形状在 (192,96)，8×8 像素，四色块被放大，中心附近不应是页底。
+        assert_ne!(pixel(&rgb, w, 196, 100), bg);
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = bg;
+    }
+}
+
+fn assert_green_at(rgb: &[u8], w: u32, x: u32, y: u32, tag: &str) {
+    let px = pixel(rgb, w, x, y);
+    assert!(
+        px[1] > 140 && px[0] < 40 && px[2] < 40,
+        "{tag} should be green at ({x},{y}): {px:?}"
+    );
+}
+
+fn webp_picture_deck(tag: &str, cx: i64, cy: i64) -> std::path::PathBuf {
+    // insertPicture 会拒绝 WebP；先插入 PNG，再换成 WebP 字节。
+    let src = picture_from_bytes(tag, &unique_4x4_png(), "png", cx, cy);
+    let deck = tmp(&format!("{tag}-deck"));
+    replace_part(
+        &src,
+        &deck,
+        "ppt/media/image1.png",
+        &raster_fixture("solid-green-8x8.webp"),
+    );
+    deck
+}
+
+#[test]
+fn webp_emf_and_wmf_pictures_are_drawn() {
+    let bg = rgb_at(0xAABBCC);
+    #[cfg(windows)]
+    {
+        let webp = webp_picture_deck("pic-webp", 8 * 9525, 8 * 9525);
+        let (w, _, rgb) = {
+            let out = tmp("pic-webp-out").with_extension("png");
+            run_ok(json!({
+                "schemaVersion": 1,
+                "action": "exportSlideImage",
+                "path": webp.to_string_lossy(),
+                "id": "slide:1",
+                "output": out.to_string_lossy()
+            }));
+            decode_rgb(&std::fs::read(&out).unwrap())
+        };
+        assert_eq!((w, 720), (1280, 720));
+        assert_green_at(&rgb, w, 192 + 4, 96 + 4, "webp");
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+
+        let (w, _, rgb) = export_picture_bytes(
+            "pic-emf",
+            &raster_fixture("solid-green-32x32.emf"),
+            "emf",
+            32 * 9525,
+            32 * 9525,
+        );
+        assert_green_at(&rgb, w, 192 + 16, 96 + 16, "emf");
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+
+        let (w, _, rgb) = export_picture_bytes(
+            "pic-wmf",
+            &raster_fixture("solid-green-32x32.wmf"),
+            "wmf",
+            32 * 9525,
+            32 * 9525,
+        );
+        assert_green_at(&rgb, w, 192 + 16, 96 + 16, "wmf");
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+    }
+    #[cfg(not(windows))]
+    {
+        let webp = webp_picture_deck("pic-webp-ni", 8 * 9525, 8 * 9525);
+        let out = tmp("pic-webp-ni-out").with_extension("png");
+        let err = run(&json!({
+            "schemaVersion": 1,
+            "action": "exportSlideImage",
+            "path": webp.to_string_lossy(),
+            "id": "slide:1",
+            "output": out.to_string_lossy()
+        })
+        .to_string())
+        .unwrap_err()
+        .code();
+        assert_eq!(err, ErrorCode::NotImplemented);
+        assert_eq!(
+            export_picture_bytes_err(
+                "pic-emf-ni",
+                &raster_fixture("solid-green-32x32.emf"),
+                "emf"
+            ),
+            ErrorCode::NotImplemented
+        );
+        assert_eq!(
+            export_picture_bytes_err(
+                "pic-wmf-ni",
+                &raster_fixture("solid-green-32x32.wmf"),
+                "wmf"
+            ),
+            ErrorCode::NotImplemented
+        );
+        let _ = bg;
+    }
+}
+
+#[test]
+fn unsupported_raster_bytes_still_fail_the_slide() {
+    let src = picture_from_bytes("pic-bad-src", &unique_4x4_png(), "png", 4 * 9525, 4 * 9525);
+    let bad = tmp("pic-bad");
+    replace_part(
+        &src,
+        &bad,
+        "ppt/media/image1.png",
+        b"not-a-supported-raster-image",
+    );
+    let out = tmp("pic-bad-out").with_extension("png");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": bad.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err()
+    .code();
+    assert_eq!(err, ErrorCode::NotImplemented);
+}
+
+fn patt_fill_xml(prst: &str, fg: &str, bg: &str) -> String {
+    format!(
+        r#"<a:pattFill prst="{prst}"><a:fgClr><a:srgbClr val="{fg}"/></a:fgClr><a:bgClr><a:srgbClr val="{bg}"/></a:bgClr></a:pattFill>"#
+    )
+}
+
+fn swap_solid_to_patt(xml: String, prst: &str, fg: &str, bg: &str) -> String {
+    swap_solid_val_to_patt(xml, "112233", prst, fg, bg)
+}
+
+fn swap_solid_val_to_patt(xml: String, val: &str, prst: &str, fg: &str, bg: &str) -> String {
+    let needle = format!(r#"val="{val}""#);
+    let mut start = 0usize;
+    while let Some(rel) = xml[start..].find("<a:solidFill>") {
+        let s = start + rel;
+        let Some(rel_e) = xml[s..].find("</a:solidFill>") else {
+            break;
+        };
+        let e = s + rel_e + "</a:solidFill>".len();
+        if xml[s..e].contains(&needle) {
+            let mut out = String::new();
+            out.push_str(&xml[..s]);
+            out.push_str(&patt_fill_xml(prst, fg, bg));
+            out.push_str(&xml[e..]);
+            return out;
+        }
+        start = e;
+    }
+    panic!("no solidFill val={val}");
+}
+
+fn pattern_rect_deck(tag: &str, prst: &str, fg: &str, bg: &str, cx_px: i64, cy_px: i64) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let mid = tmp(&format!("{tag}-mid"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "fill": "112233",
+                "line": { "color": null },
+                "x": 1828800,
+                "y": 914400,
+                "cx": cx_px * 9525,
+                "cy": cy_px * 9525
+            }
+        ]
+    }));
+    let deck = tmp(&format!("{tag}-deck"));
+    rewrite_slide(&mid, &deck, |xml| swap_solid_to_patt(xml, prst, fg, bg));
+    deck
+}
+
+#[test]
+fn lt_horz_pattern_fill_paints_foreground_rows_on_a_rect() {
+    let deck = pattern_rect_deck("patt-lthorz", "ltHorz", "FF0000", "FFFFFF", 32, 24);
+    let (w, rgb) = export_slide_png(&deck, "patt-lthorz-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 192, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192, 97), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 192, 99), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 192, 100), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 223, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 223, 119), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+    assert_eq!(pixel(&rgb, w, 224, 96), page);
+}
+
+#[test]
+fn sm_check_and_lt_vert_pattern_fills_are_drawn() {
+    let deck = pattern_rect_deck("patt-check", "smCheck", "0000FF", "FFFF00", 16, 16);
+    let (w, rgb) = export_slide_png(&deck, "patt-check-out");
+    assert_eq!(pixel(&rgb, w, 192, 96), [0x00, 0x00, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 193, 97), [0x00, 0x00, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 194, 96), [0xFF, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192, 98), [0xFF, 0xFF, 0x00]);
+    let vert = pattern_rect_deck("patt-ltvert", "ltVert", "00AA00", "FFFFFF", 16, 16);
+    let (w, rgb) = export_slide_png(&vert, "patt-ltvert-out");
+    assert_eq!(pixel(&rgb, w, 192, 96), [0x00, 0xAA, 0x00]);
+    assert_eq!(pixel(&rgb, w, 193, 96), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 196, 96), [0x00, 0xAA, 0x00]);
+}
+
+#[test]
+fn unknown_pattern_preset_still_fails_the_slide() {
+    let mid = pattern_rect_deck("patt-bad-mid", "ltHorz", "FF0000", "FFFFFF", 16, 16);
+    let deck = tmp("patt-bad");
+    rewrite_slide(&mid, &deck, |xml| {
+        xml.replace(r#"prst="ltHorz""#, r#"prst="notAPattern""#)
+    });
+    let out = tmp("patt-bad-out").with_extension("png");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err()
+    .code();
+    assert_eq!(err, ErrorCode::NotImplemented);
+}
+
+#[test]
+fn triangle_and_ellipse_pattern_fills_are_drawn() {
+    let src = tmp("patt-geom-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("patt-geom-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "triangle",
+                "text": "",
+                "fill": "112233",
+                "line": { "color": null },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 48 * 9525,
+                "cy": 48 * 9525
+            },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "ellipse",
+                "text": "",
+                "fill": "112233",
+                "line": { "color": null },
+                "x": 2743200,
+                "y": 914400,
+                "cx": 48 * 9525,
+                "cy": 48 * 9525
+            }
+        ]
+    }));
+    let deck = tmp("patt-geom-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        let mut out = xml;
+        out = swap_solid_to_patt(out, "ltHorz", "FF0000", "FFFFFF");
+        out = swap_solid_to_patt(out, "ltHorz", "FF0000", "FFFFFF");
+        out
+    });
+    let (w, rgb) = export_slide_png(&deck, "patt-geom-out");
+    let page = rgb_at(0xAABBCC);
+    let tri = pixel(&rgb, w, 192 + 24, 96 + 36);
+    let oval = pixel(&rgb, w, 288 + 24, 96 + 24);
+    assert_ne!(tri, page, "triangle {tri:?}");
+    assert!(
+        tri == [0xFF, 0x00, 0x00] || tri == [0xFF, 0xFF, 0xFF],
+        "triangle {tri:?}"
+    );
+    assert_ne!(oval, page, "ellipse {oval:?}");
+    assert!(
+        oval == [0xFF, 0x00, 0x00] || oval == [0xFF, 0xFF, 0xFF],
+        "ellipse {oval:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn pattern_page_background_and_table_cell_are_drawn() {
+    let src = tmp("patt-bg-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("patt-bg-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title }
+        ]
+    }));
+    let bg = tmp("patt-bg-deck");
+    rewrite_slide(&mid, &bg, |xml| {
+        swap_solid_val_to_patt(xml, "AABBCC", "ltHorz", "112233", "FFFFFF")
+    });
+    let (w, rgb) = export_slide_png(&bg, "patt-bg-out");
+    assert_eq!(pixel(&rgb, w, 0, 0), [0x11, 0x22, 0x33]);
+    assert_eq!(pixel(&rgb, w, 0, 1), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 10, 4), [0x11, 0x22, 0x33]);
+
+    let table_src = tmp("patt-cell-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": table_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 1,
+                    "cols": 1,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 32 * 9525,
+                    "cy": 24 * 9525,
+                    "cells": [[{ "text": "" }]]
+                }]
+            }]
+        }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": table_src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let table_id = tree["slides"][0]["tables"][0]["id"]
+        .as_str()
+        .unwrap_or("slide:1/table:3");
+    let cell_id = format!("{table_id}/r:1/c:1");
+    let painted = tmp("patt-cell-deck");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": table_src.to_string_lossy(),
+        "output": painted.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            {
+                "op": "setTableCellFill",
+                "id": cell_id,
+                "fill": { "type": "patt", "prst": "ltHorz", "fg": "FF0000", "bg": "FFFFFF" }
+            }
+        ]
+    }));
+    let (w, rgb) = export_slide_png(&painted, "patt-cell-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 192, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192, 97), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 192, 100), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+fn outer_shdw_xml(attrs: &str, color_xml: &str) -> String {
+    format!(r#"<a:effectLst><a:outerShdw {attrs}>{color_xml}</a:outerShdw></a:effectLst>"#)
+}
+
+fn inject_every_sp_pr_effect(xml: String, snippet: &str) -> String {
+    xml.replace("</p:spPr>", &format!("{snippet}</p:spPr>"))
+}
+
+fn solid_shape_deck(tag: &str, prst: &str, x: i64, y: i64, cx_px: i64, cy_px: i64) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp(&format!("{tag}-mid"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": prst,
+                "text": "",
+                "fill": "112233",
+                "line": { "color": null },
+                "x": x,
+                "y": y,
+                "cx": cx_px * 9525,
+                "cy": cy_px * 9525
+            }
+        ]
+    }));
+    mid
+}
+
+fn over_black(dst: [u8; 3], alpha: u8) -> [u8; 3] {
+    over(dst, [0, 0, 0], alpha)
+}
+
+fn over(dst: [u8; 3], src: [u8; 3], alpha: u8) -> [u8; 3] {
+    let a = f64::from(alpha) / 255.0;
+    [
+        (f64::from(src[0]) * a + f64::from(dst[0]) * (1.0 - a)).round() as u8,
+        (f64::from(src[1]) * a + f64::from(dst[1]) * (1.0 - a)).round() as u8,
+        (f64::from(src[2]) * a + f64::from(dst[2]) * (1.0 - a)).round() as u8,
+    ]
+}
+
+fn export_must_fail(deck: &std::path::Path, tag: &str) {
+    let out = tmp(tag).with_extension("png");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err()
+    .code();
+    assert_eq!(err, ErrorCode::NotImplemented);
+}
+
+#[test]
+fn outer_shadow_offset_color_and_opacity_are_drawn_on_a_rect() {
+    let mid = solid_shape_deck("shdw-rect", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("shdw-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &outer_shdw_xml(
+                r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "shdw-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(&rgb, w, 192, 96), fill);
+    assert_eq!(pixel(&rgb, w, 271, 135), fill);
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+    assert_eq!(pixel(&rgb, w, 192, 95), page);
+    assert_eq!(
+        pixel(&rgb, w, 278, 142),
+        shadow,
+        "offset shadow {:?}",
+        pixel(&rgb, w, 278, 142)
+    );
+    assert_eq!(pixel(&rgb, w, 272, 136), shadow);
+}
+
+#[test]
+fn outer_shadow_blur_softens_the_offset_edge() {
+    let mid = solid_shape_deck("shdw-blur", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("shdw-blur-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &outer_shdw_xml(
+                r#"blurRad="38100" dist="95250" dir="2700000" rotWithShape="0""#,
+                r#"<a:prstClr val="black"><a:alpha val="40000"/></a:prstClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "shdw-blur-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 192, 96), fill);
+    let leaked = pixel(&rgb, w, 282, 146);
+    assert_ne!(leaked, page, "blur should leak past the hard offset");
+    assert_ne!(leaked, fill);
+}
+
+#[test]
+fn bare_outer_shadow_still_paints_the_shape() {
+    let mid = solid_shape_deck("shdw-bare", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("shdw-bare-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, "<a:effectLst><a:outerShdw/></a:effectLst>")
+    });
+    let (w, rgb) = export_slide_png(&deck, "shdw-bare-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 192, 96), rgb_at(0x112233));
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn triangle_and_ellipse_outer_shadows_are_drawn() {
+    let src = tmp("shdw-geom-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("shdw-geom-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "triangle",
+                "text": "",
+                "fill": "112233",
+                "line": { "color": null },
+                "x": 1_828_800,
+                "y": 914_400,
+                "cx": 48 * 9525,
+                "cy": 48 * 9525
+            },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "ellipse",
+                "text": "",
+                "fill": "112233",
+                "line": { "color": null },
+                "x": 2_743_200,
+                "y": 914_400,
+                "cx": 48 * 9525,
+                "cy": 48 * 9525
+            }
+        ]
+    }));
+    let snippet = outer_shdw_xml(
+        r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
+        r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+    );
+    let deck = tmp("shdw-geom-deck");
+    rewrite_slide(&mid, &deck, |xml| inject_every_sp_pr_effect(xml, &snippet));
+    let (w, rgb) = export_slide_png(&deck, "shdw-geom-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    let tri = pixel(&rgb, w, 192 + 24, 96 + 36);
+    let oval = pixel(&rgb, w, 288 + 24, 96 + 24);
+    assert_eq!(tri, fill, "triangle fill {tri:?}");
+    assert_eq!(oval, fill, "ellipse fill {oval:?}");
+    let tri_sh = pixel(&rgb, w, 192 + 24 + 7, 96 + 47 + 7);
+    assert_ne!(tri_sh, page, "triangle shadow {tri_sh:?}");
+    assert_ne!(tri_sh, fill);
+    let oval_sh = pixel(&rgb, w, 288 + 47, 96 + 47);
+    assert_ne!(oval_sh, page, "ellipse shadow {oval_sh:?}");
+    assert_ne!(oval_sh, fill);
+    let _ = shadow;
+}
+
+fn inner_shdw_xml(attrs: &str, color_xml: &str) -> String {
+    format!(r#"<a:effectLst><a:innerShdw {attrs}>{color_xml}</a:innerShdw></a:effectLst>"#)
+}
+
+fn export_inner_shadow(tag: &str, prst: &str, cx_px: i64, cy_px: i64) -> (u32, Vec<u8>) {
+    let mid = solid_shape_deck(tag, prst, 1_828_800, 914_400, cx_px, cy_px);
+    let deck = tmp(&format!("{tag}-deck"));
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &inner_shdw_xml(r#"blurRad="50800""#, r#"<a:srgbClr val="000000"/>"#),
+        )
+    });
+    export_slide_png(&deck, &format!("{tag}-out"))
+}
+
+fn inner_shadow_stays_inside(
+    rgb: &[u8],
+    w: u32,
+    mid_x: u32,
+    mid_y: u32,
+    edge_x: u32,
+    edge_y: u32,
+    out_x: u32,
+    out_y: u32,
+) {
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(
+        pixel(rgb, w, mid_x, mid_y),
+        fill,
+        "center should stay solid"
+    );
+    assert_eq!(
+        pixel(rgb, w, out_x, out_y),
+        page,
+        "inner shadow must not spill outside"
+    );
+    let shade = pixel(rgb, w, edge_x, edge_y);
+    assert_ne!(shade, page, "inside edge should remain in the shape");
+    assert_ne!(
+        shade, fill,
+        "inside edge should be darkened by the inner shadow"
+    );
+}
+
+#[test]
+fn common_inner_shadow_darkens_inside_rect_ellipse_round_rect_and_preset() {
+    // 80x40 box at (192,96). blurRad=50800 EMU is about 5px at 96 dpi.
+    let (w, rgb) = export_inner_shadow("ishdw-rect", "rect", 80, 40);
+    assert_eq!(w, 1280);
+    inner_shadow_stays_inside(&rgb, w, 232, 116, 194, 116, 191, 116);
+
+    let (w, rgb) = export_inner_shadow("ishdw-ell", "ellipse", 80, 40);
+    inner_shadow_stays_inside(&rgb, w, 232, 116, 200, 116, 191, 116);
+
+    let (w, rgb) = export_inner_shadow("ishdw-rr", "roundRect", 80, 40);
+    inner_shadow_stays_inside(&rgb, w, 232, 116, 194, 116, 191, 116);
+
+    let (w, rgb) = export_inner_shadow("ishdw-tri", "triangle", 80, 80);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 150), fill, "triangle body");
+    let shade = pixel(&rgb, w, 232, 100);
+    assert_ne!(shade, page);
+    assert_ne!(shade, fill, "near the triangle peak");
+    assert_eq!(pixel(&rgb, w, 232, 94), page, "outside the peak");
+}
+
+#[test]
+fn common_inner_shadow_darkens_inside_a_picture() {
+    let png = solid_png(40, 20, [0x11, 0x22, 0x33]);
+    let mid = picture_deck(
+        &png,
+        1_828_800,
+        914_400,
+        80 * 9525,
+        40 * 9525,
+        "AABBCC",
+        "ishdw-pic",
+    );
+    let deck = tmp("ishdw-pic-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &inner_shdw_xml(r#"blurRad="50800""#, r#"<a:srgbClr val="000000"/>"#),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "ishdw-pic-out");
+    inner_shadow_stays_inside(&rgb, w, 232, 116, 194, 116, 191, 116);
+}
+
+#[test]
+fn scaled_outer_shadow_grows_from_the_alignment() {
+    // 80x40 box at (192,96). 150% around default algn=b grows 20px above the top
+    // and 20px past each side, with no offset.
+    let mid = solid_shape_deck("shdw-scaled-mid", "rect", 1_828_800, 914_400, 80, 40);
+    let scaled = tmp("shdw-scaled-deck");
+    rewrite_slide(&mid, &scaled, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &outer_shdw_xml(
+                r#"sx="150000" sy="150000" blurRad="0" dist="0""#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&scaled, "shdw-scaled-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(w, 1280);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "body stays solid");
+    assert_eq!(
+        pixel(&rgb, w, 232, 90),
+        shadow,
+        "scaled shadow above the top {:?}",
+        pixel(&rgb, w, 232, 90)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 180, 116),
+        shadow,
+        "scaled shadow past the left side {:?}",
+        pixel(&rgb, w, 180, 116)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 232, 70),
+        page,
+        "past the scaled top stays page"
+    );
+}
+
+#[test]
+fn skewed_outer_shadow_shears_from_the_alignment() {
+    // Horizontal skew ~40.89° around algn=b shifts the top of an 80x40 box
+    // about 35px to the left, with the bottom edge staying put.
+    let mid = solid_shape_deck("shdw-skew-mid", "rect", 1_828_800, 914_400, 80, 40);
+    let skewed = tmp("shdw-skew-deck");
+    rewrite_slide(&mid, &skewed, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &outer_shdw_xml(
+                r#"kx="2453400" blurRad="0" dist="0""#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&skewed, "shdw-skew-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "body stays solid");
+    assert_eq!(
+        pixel(&rgb, w, 172, 96),
+        shadow,
+        "skewed shadow left of the top {:?}",
+        pixel(&rgb, w, 172, 96)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 191, 135),
+        page,
+        "bottom-left outside should stay the page {:?}",
+        pixel(&rgb, w, 191, 135)
+    );
+}
+
+fn connector_deck(tag: &str, prst: &str, x: i64, y: i64, cx: i64, cy: i64) -> std::path::PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "connectors": [{ "prst": prst, "x": x, "y": y, "cx": cx, "cy": cy }]
+            }]
+        }
+    }));
+    let mid = tmp(&format!("{tag}-mid"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [{ "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" }]
+    }));
+    mid
+}
+
+fn map_cxn_sp(xml: String, f: impl FnOnce(&str) -> String) -> String {
+    let start = xml
+        .find("<p:cxnSp")
+        .unwrap_or_else(|| panic!("slide is missing p:cxnSp"));
+    let rel_end = xml[start..]
+        .find("</p:cxnSp>")
+        .unwrap_or_else(|| panic!("slide is missing p:cxnSp end"));
+    let end = start + rel_end + "</p:cxnSp>".len();
+    format!("{}{}{}", &xml[..start], f(&xml[start..end]), &xml[end..])
+}
+
+fn inject_connector_effect(mid: &std::path::Path, tag: &str, snippet: &str) -> std::path::PathBuf {
+    let deck = tmp(&format!("{tag}-deck"));
+    rewrite_slide(mid, &deck, |xml| {
+        map_cxn_sp(xml, |block| {
+            block.replace("</p:spPr>", &format!("{snippet}</p:spPr>"))
+        })
+    });
+    deck
+}
+
+fn flatten_connector(mid: &std::path::Path, tag: &str) -> std::path::PathBuf {
+    let out = tmp(tag);
+    rewrite_slide(mid, &out, |xml| {
+        map_cxn_sp(xml, |block| {
+            block
+                .replace(r#"cy="762000""#, r#"cy="0""#)
+                .replace(r#"w="12700""#, r#"w="19050""#)
+        })
+    });
+    out
+}
+
+#[test]
+fn connector_outer_shadow_is_drawn_on_a_straight_line() {
+    // 80px 2-pixel horizontal connector at (192,96). Shadow is 10px at 45°.
+    // create rejects cy=0, so start from a dummy height and flatten in XML.
+    let mid = connector_deck(
+        "shdw-cxn",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "shdw-cxn-2px");
+    let deck = inject_connector_effect(
+        &two,
+        "shdw-cxn-fx",
+        &outer_shdw_xml(
+            r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
+            r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+        ),
+    );
+    let (w, rgb) = export_slide_png(&deck, "shdw-cxn-out");
+    let page = rgb_at(0xAABBCC);
+    let shadow = over_black(page, 102);
+    assert_eq!(w, 1280);
+    // 2px horizontal line occupies y=95 and y=96, x=192..272, no fill.
+    assert_eq!(pixel(&rgb, w, 200, 96), [0, 0, 0], "connector body");
+    assert_eq!(
+        pixel(&rgb, w, 207, 102),
+        shadow,
+        "offset connector shadow {:?}",
+        pixel(&rgb, w, 207, 102)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 200, 90),
+        page,
+        "above the line stays the page"
+    );
+}
+
+#[test]
+fn connector_outer_shadow_is_drawn_on_bent_and_curved_connectors() {
+    let snippet = outer_shdw_xml(
+        r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
+        r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+    );
+    let mid = connector_deck(
+        "shdw-cxn-bent",
+        "bentConnector2",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        80 * 9525,
+    );
+    let deck = inject_connector_effect(&mid, "shdw-cxn-bent-fx", &snippet);
+    let (w, rgb) = export_slide_png(&deck, "shdw-cxn-bent-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(w, 1280);
+    // L-shape: top run to (272,96), then down to (272,176). 10px at 45° is ~7px.
+    let shade = pixel(&rgb, w, 279, 183);
+    assert_ne!(shade, page, "bent connector shadow {shade:?}");
+    assert_ne!(
+        shade,
+        [0, 0, 0],
+        "shadow should not be the stroke {shade:?}"
+    );
+
+    let mid = connector_deck(
+        "shdw-cxn-curve",
+        "curvedConnector3",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        80 * 9525,
+    );
+    let deck = inject_connector_effect(&mid, "shdw-cxn-curve-fx", &snippet);
+    let (w, rgb) = export_slide_png(&deck, "shdw-cxn-curve-out");
+    let start = pixel(&rgb, w, 192, 96);
+    assert_ne!(start, page, "curved connector start {start:?}");
+    let shade = pixel(&rgb, w, 199, 103);
+    assert_ne!(shade, page, "curved connector shadow {shade:?}");
+}
+
+#[test]
+fn connector_glow_and_reflection_still_export() {
+    let mid = connector_deck(
+        "fx-cxn-glow",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "fx-cxn-glow-2px");
+    let snippet = format!(
+        "<a:effectLst>{}{}</a:effectLst>",
+        glow_xml(
+            "127000",
+            r#"<a:srgbClr val="FF0000"><a:alpha val="40000"/></a:srgbClr>"#,
+        ),
+        r#"<a:reflection sy="-100000" stA="50000" endA="50000" endPos="100000"/>"#,
+    );
+    let deck = inject_connector_effect(&two, "fx-cxn-glow-fx", &snippet);
+    let (w, rgb) = export_slide_png(&deck, "fx-cxn-glow-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 200, 96), [0, 0, 0], "connector body");
+    let halo = pixel(&rgb, w, 200, 88);
+    assert_ne!(halo, page, "connector glow {halo:?}");
+    assert_ne!(halo, [0, 0, 0]);
+    let refl = pixel(&rgb, w, 200, 100);
+    assert_ne!(refl, page, "connector reflection {refl:?}");
+    assert_ne!(refl, [0, 0, 0]);
+}
+
+fn glow_xml(rad: &str, color_xml: &str) -> String {
+    format!(r#"<a:glow rad="{rad}">{color_xml}</a:glow>"#)
+}
+
+fn tight_reflection_xml() -> &'static str {
+    r#"<a:reflection blurRad="6350" stA="50000" endA="300" endPos="35000" dist="0" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/>"#
+}
+
+#[test]
+fn glow_halo_is_drawn_outside_a_rect() {
+    let mid = solid_shape_deck("glow-rect", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("glow-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &format!(
+                "<a:effectLst>{}</a:effectLst>",
+                glow_xml(
+                    "127000",
+                    r#"<a:srgbClr val="FF0000"><a:alpha val="40000"/><a:lumMod val="80000"/></a:srgbClr>"#,
+                )
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "glow-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "fill center");
+    let halo = pixel(&rgb, w, 188, 116);
+    assert_ne!(halo, page, "glow just outside the box {halo:?}");
+    assert_ne!(halo, fill);
+    assert_eq!(pixel(&rgb, w, 50, 50), page, "far pixel stays the page");
+}
+
+#[test]
+fn common_reflection_is_drawn_below_a_rect() {
+    let mid = solid_shape_deck("refl-rect", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("refl-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &format!("<a:effectLst>{}</a:effectLst>", tight_reflection_xml()),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "refl-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "fill center");
+    let near = pixel(&rgb, w, 232, 140);
+    assert_ne!(near, page, "reflection just below the box {near:?}");
+    assert_ne!(near, fill);
+    let far = pixel(&rgb, w, 232, 180);
+    assert_eq!(far, page, "past endPos stays the page {far:?}");
+}
+
+#[test]
+fn glow_and_outer_shadow_together_still_export() {
+    let mid = solid_shape_deck("glow-shdw", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("glow-shdw-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &format!(
+                "<a:effectLst>{}{}</a:effectLst>",
+                outer_shdw_xml(
+                    r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
+                    r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+                )
+                .replace("<a:effectLst>", "")
+                .replace("</a:effectLst>", ""),
+                glow_xml(
+                    "127000",
+                    r#"<a:srgbClr val="FF0000"><a:alpha val="40000"/></a:srgbClr>"#,
+                )
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "glow-shdw-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill);
+    let halo = pixel(&rgb, w, 188, 116);
+    assert_ne!(halo, page, "glow {halo:?}");
+    assert_ne!(halo, fill);
+    let shadow = pixel(&rgb, w, 232 + 7, 136 + 7);
+    assert_ne!(shadow, page, "shadow {shadow:?}");
+    assert_ne!(shadow, fill);
+}
+
+#[test]
+fn glow_and_common_reflection_together_still_export() {
+    let mid = solid_shape_deck("glow-refl", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("glow-refl-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &format!(
+                "<a:effectLst>{}{}</a:effectLst>",
+                glow_xml(
+                    "127000",
+                    r#"<a:srgbClr val="FF0000"><a:alpha val="40000"/></a:srgbClr>"#,
+                ),
+                tight_reflection_xml()
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "glow-refl-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill);
+    let halo = pixel(&rgb, w, 188, 116);
+    assert_ne!(halo, page, "glow {halo:?}");
+    let near = pixel(&rgb, w, 232, 140);
+    assert_ne!(near, page, "reflection {near:?}");
+    assert_ne!(near, fill);
+}
+
+#[test]
+fn glow_is_drawn_on_a_triangle() {
+    let mid = solid_shape_deck("glow-tri", "triangle", 1_828_800, 914_400, 96, 96);
+    let deck = tmp("glow-tri-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &format!(
+                "<a:effectLst>{}</a:effectLst>",
+                glow_xml(
+                    "127000",
+                    r#"<a:srgbClr val="FF0000"><a:alpha val="40000"/></a:srgbClr>"#,
+                )
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "glow-tri-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    // 默认三角形顶点在顶边中点，底边在 y=192。底边中点外侧应有发光。
+    let inside = pixel(&rgb, w, 192 + 48, 96 + 72);
+    assert_eq!(inside, fill, "triangle fill {inside:?}");
+    let halo = pixel(&rgb, w, 192 + 48, 192 + 4);
+    assert_ne!(halo, page, "triangle glow {halo:?}");
+    assert_ne!(halo, fill);
+}
+
+fn soft_edge_xml(rad: &str) -> String {
+    format!(r#"<a:effectLst><a:softEdge rad="{rad}"/></a:effectLst>"#)
+}
+
+fn export_soft_edge(tag: &str, prst: &str, cx_px: i64, cy_px: i64) -> (u32, Vec<u8>) {
+    let mid = solid_shape_deck(tag, prst, 1_828_800, 914_400, cx_px, cy_px);
+    let deck = tmp(&format!("{tag}-deck"));
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, &soft_edge_xml("50800"))
+    });
+    export_slide_png(&deck, &format!("{tag}-out"))
+}
+
+fn soft_edge_feathers(rgb: &[u8], w: u32, inside_x: u32, inside_y: u32, out_x: u32, out_y: u32) {
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(
+        pixel(rgb, w, inside_x, inside_y),
+        fill,
+        "center should stay solid"
+    );
+    assert_eq!(pixel(rgb, w, 8, 8), page, "far corner stays page");
+    let fringe = pixel(rgb, w, out_x, out_y);
+    assert_ne!(fringe, page, "soft edge should spill a fringe");
+    assert_ne!(fringe, fill, "fringe should not be the solid fill");
+}
+
+#[test]
+fn common_soft_edge_feathers_rect_ellipse_round_rect_and_preset() {
+    // 80x40 box at (192,96). rad=50800 EMU is about 5px at 96 dpi.
+    let (w, rgb) = export_soft_edge("fx-soft-rect", "rect", 80, 40);
+    assert_eq!(w, 1280);
+    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+
+    let (w, rgb) = export_soft_edge("fx-soft-ell", "ellipse", 80, 40);
+    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+
+    let (w, rgb) = export_soft_edge("fx-soft-rr", "roundRect", 80, 40);
+    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+
+    let (w, rgb) = export_soft_edge("fx-soft-tri", "triangle", 80, 80);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    // triangle peak is near the top-center of the 80x80 box; the body is lower.
+    assert_eq!(pixel(&rgb, w, 232, 150), fill, "triangle body");
+    let fringe = pixel(&rgb, w, 232, 94);
+    assert_ne!(fringe, page, "triangle soft fringe above the peak");
+    assert_ne!(fringe, fill);
+    assert_eq!(pixel(&rgb, w, 8, 8), page);
+}
+
+#[test]
+fn common_soft_edge_feathers_a_picture() {
+    let png = solid_png(40, 20, [0x11, 0x22, 0x33]);
+    let mid = picture_deck(
+        &png,
+        1_828_800,
+        914_400,
+        80 * 9525,
+        40 * 9525,
+        "AABBCC",
+        "fx-soft-pic",
+    );
+    let deck = tmp("fx-soft-pic-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, &soft_edge_xml("50800"))
+    });
+    let (w, rgb) = export_slide_png(&deck, "fx-soft-pic-out");
+    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+}
+
+fn prst_shdw_xml(prst: &str, attrs: &str, color_xml: &str) -> String {
+    format!(
+        r#"<a:effectLst><a:prstShdw prst="{prst}" {attrs}>{color_xml}</a:prstShdw></a:effectLst>"#
+    )
+}
+
+fn export_preset_shadow(
+    tag: &str,
+    shape_prst: &str,
+    shadow_prst: &str,
+    cx_px: i64,
+    cy_px: i64,
+) -> (u32, Vec<u8>) {
+    let mid = solid_shape_deck(tag, shape_prst, 1_828_800, 914_400, cx_px, cy_px);
+    let deck = tmp(&format!("{tag}-deck"));
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &prst_shdw_xml(
+                shadow_prst,
+                r#"dist="95250" dir="2700000""#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    export_slide_png(&deck, &format!("{tag}-out"))
+}
+
+fn preset_drop_shadow_pixels(rgb: &[u8], w: u32) {
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(rgb, w, 192, 96), fill);
+    assert_eq!(pixel(rgb, w, 271, 135), fill);
+    assert_eq!(pixel(rgb, w, 191, 96), page);
+    assert_eq!(pixel(rgb, w, 192, 95), page);
+    assert_eq!(
+        pixel(rgb, w, 278, 142),
+        shadow,
+        "offset preset shadow {:?}",
+        pixel(rgb, w, 278, 142)
+    );
+    assert_eq!(pixel(rgb, w, 272, 136), shadow);
+}
+
+#[test]
+fn common_preset_shadow_is_drawn_on_rect_ellipse_round_rect_and_preset() {
+    // 80x40 box at (192,96). shdw6 with dist=95250, dir=2700000 matches the
+    // already-landed hard outer shadow (about 7px down-right at 96 dpi).
+    let (w, rgb) = export_preset_shadow("prst-rect", "rect", "shdw6", 80, 40);
+    assert_eq!(w, 1280);
+    preset_drop_shadow_pixels(&rgb, w);
+
+    let (w, rgb) = export_preset_shadow("prst-ell", "ellipse", "shdw6", 80, 40);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "ellipse body");
+    let shade = pixel(&rgb, w, 239, 142);
+    assert_ne!(shade, page, "ellipse drop shadow below the bottom");
+    assert_ne!(shade, fill);
+
+    let (w, rgb) = export_preset_shadow("prst-rr", "roundRect", "shdw6", 80, 40);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "roundRect body");
+    assert_eq!(pixel(&rgb, w, 232, 142), shadow, "roundRect drop below");
+
+    let (w, rgb) = export_preset_shadow("prst-tri", "triangle", "shdw6", 80, 80);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 150), fill, "triangle body");
+    let shade = pixel(&rgb, w, 232, 182);
+    assert_ne!(shade, page, "triangle drop shadow below the base");
+    assert_ne!(shade, fill);
+}
+
+#[test]
+fn common_preset_shadow_is_drawn_on_a_picture() {
+    let png = solid_png(40, 20, [0x11, 0x22, 0x33]);
+    let mid = picture_deck(
+        &png,
+        1_828_800,
+        914_400,
+        80 * 9525,
+        40 * 9525,
+        "AABBCC",
+        "prst-pic",
+    );
+    let deck = tmp("prst-pic-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &prst_shdw_xml(
+                "shdw6",
+                r#"dist="95250" dir="2700000""#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "prst-pic-out");
+    preset_drop_shadow_pixels(&rgb, w);
+}
+
+#[test]
+fn double_preset_shadow_paints_a_farther_copy() {
+    let (w, rgb) = export_preset_shadow("prst-dbl", "rect", "shdw13", 80, 40);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    // (278,142) sits in both copies, so the near black overlays the farther lightened layer.
+    let stacked = over(over(page, [102, 102, 102], 102), [0, 0, 0], 102);
+    let far = over(page, [102, 102, 102], 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill);
+    assert_eq!(
+        pixel(&rgb, w, 278, 142),
+        stacked,
+        "stacked drop {:?}",
+        pixel(&rgb, w, 278, 142)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 284, 148),
+        far,
+        "far drop {:?}",
+        pixel(&rgb, w, 284, 148)
+    );
+}
+
+#[test]
+fn box_preset_shadow_paints_an_opposite_copy() {
+    let (w, rgb) = export_preset_shadow("prst-box", "rect", "shdw17", 80, 40);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let near = over_black(page, 102);
+    let opposite = over(page, [102, 102, 102], 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill);
+    assert_eq!(pixel(&rgb, w, 278, 142), near);
+    assert_eq!(
+        pixel(&rgb, w, 185, 89),
+        opposite,
+        "opposite drop {:?}",
+        pixel(&rgb, w, 185, 89)
+    );
+}
+
+#[test]
+fn bare_preset_shadow_still_paints_the_shape() {
+    let mid = solid_shape_deck("prst-bare", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("prst-bare-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            r#"<a:effectLst><a:prstShdw prst="shdw1"><a:srgbClr val="000000"/></a:prstShdw></a:effectLst>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "prst-bare-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 192, 96), fill);
+    assert_eq!(pixel(&rgb, w, 271, 135), fill);
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn scaled_preset_shadow_grows_from_the_alignment() {
+    // shdw10 is 125% around algn=br, so an 80x40 box grows 20px left and 10px up.
+    let mid = solid_shape_deck("fx-prst-scale-mid", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("fx-prst-scale-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &prst_shdw_xml(
+                "shdw10",
+                "",
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "fx-prst-scale-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "body stays solid");
+    assert_eq!(
+        pixel(&rgb, w, 180, 90),
+        shadow,
+        "shdw10 above-left of the box {:?}",
+        pixel(&rgb, w, 180, 90)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 180, 80),
+        page,
+        "past the scaled top-left stays page"
+    );
+}
+
+#[test]
+fn perspective_preset_shadow_is_drawn_in_front_of_the_box() {
+    // shdw20 is a front flip (sy=-100%, algn=b). With no dist it sits just below the box.
+    let mid = solid_shape_deck("fx-prst-front-mid", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("fx-prst-front-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &prst_shdw_xml(
+                "shdw20",
+                "",
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "fx-prst-front-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "body stays solid");
+    assert_eq!(
+        pixel(&rgb, w, 232, 150),
+        shadow,
+        "front shadow below the box {:?}",
+        pixel(&rgb, w, 232, 150)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 232, 180),
+        page,
+        "past the flipped height stays page"
+    );
+}
+
+#[test]
+fn perspective_preset_shadow_shears_in_front_of_the_box() {
+    // shdw7 is sy=-50%, kx=+40.89°, algn=b. The half-height flip sits below the
+    // box and shears so the far edge (the mapped top) shifts left.
+    let mid = solid_shape_deck("fx-prst-persp-mid", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("fx-prst-persp-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &prst_shdw_xml(
+                "shdw7",
+                "",
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "fx-prst-persp-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "body stays solid");
+    // Just below the bottom edge, the near side of the flip has little shear.
+    assert_eq!(
+        pixel(&rgb, w, 232, 140),
+        shadow,
+        "front-left perspective just below {:?}",
+        pixel(&rgb, w, 232, 140)
+    );
+    // Far edge is 20px below the bottom and shifted ~31px left
+    // (source Δy = -36 after sy=-50%, times tan 40.89°, because skew
+    // is applied in unscaled space). At y=154 the shadow spans about
+    // x=161..241, so a pixel left of the box is shaded and a pixel
+    // right of the box stays the page.
+    assert_eq!(
+        pixel(&rgb, w, 180, 154),
+        shadow,
+        "sheared far edge left of the box {:?}",
+        pixel(&rgb, w, 180, 154)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 280, 154),
+        page,
+        "right of the sheared far edge should stay the page {:?}",
+        pixel(&rgb, w, 280, 154)
+    );
+}
+
+#[test]
+fn scaled_reflection_is_shorter_than_a_full_flip() {
+    // sy=-50% around default algn=b occupies half the box height below the
+    // bottom. Uniform opacity so the height, not the fade, is what we check.
+    let mid = solid_shape_deck("fx-refl-scale-mid", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("fx-refl-scale-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            r#"<a:effectLst><a:reflection sy="-50000" stA="50000" endA="50000" endPos="100000"/></a:effectLst>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "fx-refl-scale-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "body stays solid");
+    let near = pixel(&rgb, w, 232, 146);
+    assert_ne!(near, page, "half-height reflection just below {near:?}");
+    assert_ne!(near, fill);
+    assert_eq!(
+        pixel(&rgb, w, 232, 166),
+        page,
+        "past the half-height reflection stays the page {:?}",
+        pixel(&rgb, w, 232, 166)
+    );
+}
+
+fn with_xfrm_rot(xml: String, rot: &str, flip_h: bool, flip_v: bool) -> String {
+    let mut attrs = format!(r#"rot="{rot}""#);
+    if flip_h {
+        attrs.push_str(r#" flipH="1""#);
+    }
+    if flip_v {
+        attrs.push_str(r#" flipV="1""#);
+    }
+    let needle = "<p:spPr><a:xfrm>";
+    let Some(at) = xml.find(needle) else {
+        panic!("no shape xfrm: {xml}");
+    };
+    let mut out = String::new();
+    out.push_str(&xml[..at]);
+    out.push_str("<p:spPr><a:xfrm ");
+    out.push_str(&attrs);
+    out.push('>');
+    out.push_str(&xml[at + needle.len()..]);
+    out
+}
+
+#[test]
+fn quarter_turn_ellipse_swaps_the_axes_about_the_center() {
+    let mid = solid_shape_deck("rotov-ell-90", "ellipse", 1_828_800, 914_400, 160, 40);
+    let deck = tmp("rotov-ell-90-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "5400000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-ell-90-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 272, 116), fill, "center");
+    assert_eq!(
+        pixel(&rgb, w, 272, 50),
+        fill,
+        "along the rotated major axis"
+    );
+    assert_eq!(pixel(&rgb, w, 200, 116), page, "old left side should clear");
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn quarter_turn_round_rect_swaps_the_axes_about_the_center() {
+    let mid = solid_shape_deck("rotov-rr-90", "roundRect", 1_828_800, 914_400, 160, 40);
+    let deck = tmp("rotov-rr-90-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "5400000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-rr-90-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 272, 116), fill, "center");
+    assert_eq!(pixel(&rgb, w, 272, 50), fill, "along the rotated long side");
+    assert_eq!(pixel(&rgb, w, 200, 116), page, "old left side should clear");
+}
+
+#[test]
+fn angled_ellipse_and_round_rect_spill_outside_the_unrotated_box() {
+    let mid = solid_shape_deck("rotov-ell-45", "ellipse", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("rotov-ell-45-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-ell-45-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "ellipse center");
+    let spilled = pixel(&rgb, w, 252, 140);
+    assert_eq!(
+        spilled, fill,
+        "45° ellipse should spill below the box {spilled:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 191, 95), page);
+
+    let mid = solid_shape_deck("rotov-rr-45", "roundRect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("rotov-rr-45-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-rr-45-out");
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "roundRect center");
+    let spilled = pixel(&rgb, w, 252, 140);
+    assert_eq!(
+        spilled, fill,
+        "45° roundRect should spill below the box {spilled:?}"
+    );
+}
+
+#[test]
+fn flipped_and_rotated_ellipse_and_round_rect_are_drawn() {
+    let mid = solid_shape_deck("rotov-ell-flip", "ellipse", 1_828_800, 914_400, 160, 40);
+    let deck = tmp("rotov-ell-flip-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", true, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-ell-flip-out");
+    let fill = rgb_at(0x112233);
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 272, 116), fill, "flipped 45° ellipse center");
+    assert_eq!(pixel(&rgb, w, 191, 95), page);
+
+    let mid = solid_shape_deck("rotov-rr-flip", "roundRect", 1_828_800, 914_400, 160, 40);
+    let deck = tmp("rotov-rr-flip-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "5400000", false, true)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-rr-flip-out");
+    assert_eq!(
+        pixel(&rgb, w, 272, 116),
+        fill,
+        "flipped 90° roundRect center"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 272, 50),
+        fill,
+        "flipped 90° roundRect vertical arm"
+    );
+}
+
+#[test]
+fn rotated_ellipse_keeps_a_parsable_outer_shadow() {
+    let mid = solid_shape_deck("rotov-ell-shdw", "ellipse", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("rotov-ell-shdw-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        let xml = with_xfrm_rot(xml, "2700000", false, false);
+        inject_every_sp_pr_effect(
+            xml,
+            &outer_shdw_xml(
+                r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "rotov-ell-shdw-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "shape under the shadow");
+    let shadow = pixel(&rgb, w, 260, 148);
+    assert_ne!(
+        shadow, page,
+        "shadow should land outside the fill {shadow:?}"
+    );
+    assert_ne!(shadow, fill);
+}
+
+fn two_rect_group_deck(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "fill": "EE4455",
+                "x": 1828800,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 457200
+            },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "fill": "112233",
+                "x": 2743200,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 457200
+            }
+        ]
+    }));
+    let placed = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": deck.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let ids: Vec<&str> = placed["slides"][0]["shapes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|shape| shape["id"].as_str().unwrap())
+        .collect();
+    let grouped = tmp(&format!("{tag}-grouped"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": deck.to_string_lossy(),
+        "output": grouped.to_string_lossy(),
+        "ops": [{
+            "op": "groupShapes",
+            "id": "slide:1",
+            "ids": ids
+        }]
+    }));
+    grouped
+}
+
+fn export_group_with_rot(src: &Path, rot: &str, tag: &str) -> (u32, u32, Vec<u8>) {
+    let turned = tmp(tag);
+    rewrite_slide(src, &turned, |xml| {
+        xml.replace(
+            "<a:xfrm><a:off x=\"1828800\" y=\"914400\"/><a:ext cx=\"1828800\"",
+            &format!("<a:xfrm {rot}><a:off x=\"1828800\" y=\"914400\"/><a:ext cx=\"1828800\""),
+        )
+    });
+    let out = tmp(&format!("{tag}-out")).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": turned.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+/// 左右两块纯色矩形组成的组合绕中心顺时针转 45 度后，子块跟着转，墨水落到未旋转框外。
+#[test]
+fn angled_group_rotates_children_about_the_group_center() {
+    let grouped = two_rect_group_deck("grp45");
+    let (w, _, rgb) = export_group_with_rot(&grouped, "rot=\"2700000\"", "grp45-rot");
+    let bg = rgb_at(0xAABBCC);
+    let left = [0xEE, 0x44, 0x55];
+    let right = [0x11, 0x22, 0x33];
+    // 未旋转组合在 (192,96) 尺寸 192x48，中心 (288,120)。
+    // 左块中心 (240,120) 转 45 度后约 (254,86)；右块中心 (336,120) 约 (322,154)。
+    assert_eq!(pixel(&rgb, w, 254, 86), left, "left child after 45 deg");
+    assert_eq!(pixel(&rgb, w, 322, 154), right, "right child after 45 deg");
+    // 中心正上方、刚出未旋转上沿，仍应落在旋转后的左半。
+    assert_eq!(pixel(&rgb, w, 288, 91), left, "spill above unrotated box");
+    // 未旋转左缘中点在旋转后应露出页底。
+    assert_eq!(
+        pixel(&rgb, w, 197, 120),
+        bg,
+        "old left mid becomes background"
+    );
+    assert_eq!(pixel(&rgb, w, 288, 46), bg, "far above stays background");
+}
+
+/// 先水平翻转再转 45 度：左右颜色对调后再绕中心旋转。
+#[test]
+fn angled_group_flip_then_rotates() {
+    let grouped = two_rect_group_deck("grp45f");
+    let (w, _, rgb) = export_group_with_rot(&grouped, "rot=\"2700000\" flipH=\"1\"", "grp45-flip");
+    let left = [0xEE, 0x44, 0x55];
+    let right = [0x11, 0x22, 0x33];
+    // flipH 后原左块到右侧，再转 45 度：原右中心轨迹上应是 EE4455。
+    assert_eq!(
+        pixel(&rgb, w, 322, 154),
+        left,
+        "flipped left child follows right track"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 254, 86),
+        right,
+        "flipped right child follows left track"
+    );
+}
+
+/// 非 90 度组合里的图片随组旋转，中心附近仍有图。
+#[test]
+fn angled_group_rotates_a_picture() {
+    let w = 40u32;
+    let h = 20u32;
+    let x0 = 192u32;
+    let y0 = 96u32;
+    let png = quadrant_png(w, h);
+    let src = picture_deck(
+        &png,
+        i64::from(x0) * 9525,
+        i64::from(y0) * 9525,
+        i64::from(w) * 9525,
+        i64::from(h) * 9525,
+        "AABBCC",
+        "grp-pic-src",
+    );
+    let x = i64::from(x0) * 9525;
+    let y = i64::from(y0) * 9525;
+    let cx = i64::from(w) * 9525;
+    let cy = i64::from(h) * 9525;
+    let turned = tmp("grp-pic-rot");
+    rewrite_slide(&src, &turned, |xml| {
+        let open = "<p:pic";
+        let close = "</p:pic>";
+        let Some(a) = xml.find(open) else {
+            panic!("缺少 p:pic");
+        };
+        let Some(rel) = xml[a..].find(close) else {
+            panic!("缺少 p:pic 结束标签");
+        };
+        let b = a + rel + close.len();
+        let wrap_open = format!(
+            "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"20\" name=\"组合 1\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm rot=\"2700000\"><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/><a:chOff x=\"{x}\" y=\"{y}\"/><a:chExt cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm></p:grpSpPr>"
+        );
+        let mut out = String::new();
+        out.push_str(&xml[..a]);
+        out.push_str(&wrap_open);
+        out.push_str(&xml[a..b]);
+        out.push_str("</p:grpSp>");
+        out.push_str(&xml[b..]);
+        out
+    });
+    let out = tmp("grp-pic-out").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": turned.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (pw, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    let cxp = x0 + w / 2;
+    let cyp = y0 + h / 2;
+    assert_ne!(
+        pixel(&rgb, pw, cxp, cyp),
+        rgb_at(0xAABBCC),
+        "group-rotated picture should keep ink at the center"
+    );
+}
+
+fn connector_h_deck(tag: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "connectors": [{
+                    "prst": "straightConnector1",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 1828800,
+                    "cy": 762000
+                }]
+            }]
+        }
+    }));
+    src
+}
+
+fn export_h_line_ln(
+    src: &Path,
+    ln_attrs: &str,
+    ln_children: &str,
+    w: &str,
+    tag: &str,
+) -> (u32, u32, Vec<u8>) {
+    let dst = tmp(tag);
+    rewrite_slide(src, &dst, |xml| {
+        let xml = swap(xml, "cy=\"762000\"", "cy=\"0\"");
+        let xml = swap(xml, "w=\"12700\"", &format!("w=\"{w}\"{ln_attrs}"));
+        if ln_children.is_empty() {
+            xml
+        } else {
+            swap(
+                xml,
+                &format!("<a:ln w=\"{w}\"{ln_attrs}><a:solidFill>"),
+                &format!("<a:ln w=\"{w}\"{ln_attrs}>{ln_children}<a:solidFill>"),
+            )
+        }
+    });
+    let out = tmp(&format!("{tag}-png")).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": dst.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+#[test]
+fn compound_sng_keeps_the_two_pixel_horizontal_line() {
+    let src = connector_h_deck("line-sng-src");
+    let (w, h, rgb) = export_h_line_ln(&src, " cmpd=\"sng\"", "", "19050", "line-sng");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 96, 95), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 96, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 287, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 288, 96), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 96, 97), [255, 255, 255]);
+}
+
+#[test]
+fn dashed_horizontal_line_has_gaps_on_the_stroke() {
+    let src = connector_h_deck("line-dash-src");
+    let (w, h, rgb) = export_h_line_ln(&src, "", "<a:prstDash val=\"dash\"/>", "9525", "line-dash");
+    assert_eq!((w, h), (1280, 720));
+    let mut ink = 0u32;
+    let mut gap = 0u32;
+    for x in 96..=288 {
+        if pixel(&rgb, w, x, 96) != [255, 255, 255] {
+            ink += 1;
+        } else {
+            gap += 1;
+        }
+    }
+    assert!(ink >= 20, "ink={ink}");
+    assert!(gap >= 10, "gap={gap}");
+    assert_eq!(pixel(&rgb, w, 192, 80), [255, 255, 255]);
+}
+
+#[test]
+fn arrow_tail_marks_the_end_of_a_horizontal_line() {
+    let src = connector_h_deck("line-arrow-src");
+    let (w, h, rgb) = export_h_line_ln(
+        &src,
+        "",
+        "<a:tailEnd type=\"triangle\" w=\"lg\" len=\"lg\"/>",
+        "9525",
+        "line-arrow",
+    );
+    assert_eq!((w, h), (1280, 720));
+    assert_ne!(pixel(&rgb, w, 120, 96), [255, 255, 255]);
+    let mut wide = 0u32;
+    for y in 90..=102 {
+        if pixel(&rgb, w, 284, y) != [255, 255, 255] {
+            wide += 1;
+        }
+    }
+    assert!(wide >= 3, "arrow height pixels={wide}");
+}
+
+#[test]
+fn round_cap_and_other_width_are_drawn() {
+    let src = connector_h_deck("line-cap-src");
+    let (w, h, rgb) = export_h_line_ln(&src, " cap=\"rnd\"", "", "38100", "line-cap");
+    assert_eq!((w, h), (1280, 720));
+    // 38100 EMU at 96 dpi is 4 px; a round cap extends past the geometric end.
+    assert_ne!(pixel(&rgb, w, 192, 96), [255, 255, 255]);
+    assert_ne!(pixel(&rgb, w, 192, 95), [255, 255, 255]);
+    assert_ne!(pixel(&rgb, w, 96, 96), [255, 255, 255]);
+}
+
+#[test]
+fn double_compound_line_paints_two_tracks() {
+    let src = connector_h_deck("line-dbl-src");
+    let (w, h, rgb) = export_h_line_ln(&src, " cmpd=\"dbl\"", "", "38100", "line-dbl");
+    assert_eq!((w, h), (1280, 720));
+    let mut ink_rows = 0u32;
+    for y in 90..=102 {
+        if pixel(&rgb, w, 192, y) != [255, 255, 255] {
+            ink_rows += 1;
+        }
+    }
+    assert!(ink_rows >= 2, "compound rows={ink_rows}");
+    assert_ne!(pixel(&rgb, w, 192, 96), [255, 255, 255]);
+}
+
+#[test]
+fn angled_line_rotates_about_the_box_center() {
+    let src = connector_h_deck("line-rot-src");
+    let dst = tmp("line-rot-45");
+    rewrite_slide(&src, &dst, |xml| {
+        let xml = swap(xml, "cy=\"762000\"", "cy=\"0\"");
+        let xml = swap(xml, "w=\"12700\"", "w=\"9525\"");
+        swap(
+            xml,
+            "<a:xfrm><a:off x=\"914400\" y=\"914400\"/>",
+            "<a:xfrm rot=\"2700000\"><a:off x=\"914400\" y=\"914400\"/>",
+        )
+    });
+    let out = tmp("line-rot-45-png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": dst.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    assert_eq!((w, h), (1280, 720));
+    // unrotated from (96,96) to (288,96); 45° about (192,96) keeps the center.
+    assert_ne!(pixel(&rgb, w, 192, 96), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 96, 96), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 288, 96), [255, 255, 255]);
+    assert_ne!(pixel(&rgb, w, 124, 28), [255, 255, 255]);
+    assert_ne!(pixel(&rgb, w, 259, 163), [255, 255, 255]);
+}
+
+#[test]
+fn unknown_preset_dash_still_fails_the_slide() {
+    let src = connector_h_deck("line-bad-dash-src");
+    let dst = tmp("line-bad-dash");
+    rewrite_slide(&src, &dst, |xml| {
+        let xml = swap(xml, "cy=\"762000\"", "cy=\"0\"");
+        swap(
+            xml,
+            "<a:ln w=\"12700\"><a:solidFill>",
+            "<a:ln w=\"12700\"><a:prstDash val=\"unknown\"/><a:solidFill>",
+        )
+    });
+    let out = tmp("line-bad-dash-png").with_extension("png");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": dst.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+fn preset_deck(tag: &str, prst: &str) -> std::path::PathBuf {
+    preset_deck_fill(tag, prst, "00AA00", "")
+}
+
+fn preset_deck_fill(tag: &str, prst: &str, fill: &str, text: &str) -> std::path::PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": prst,
+                "text": text,
+                "fill": fill,
+                "line": { "color": null },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 914400
+            }
+        ]
+    }));
+    deck
+}
+
+fn export_preset(deck: &std::path::Path, tag: &str) -> (u32, u32, Vec<u8>) {
+    let out = tmp(tag).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_rgb(&std::fs::read(&out).unwrap())
+}
+
+fn export_preset_err(deck: &std::path::Path, tag: &str) -> ErrorCode {
+    let out = tmp(tag).with_extension("png");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err()
+    .code()
+}
+
+#[test]
+fn triangle_and_diamond_fill_the_expected_region() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    let (w, h, rgb) = export_preset(&preset_deck("prst-tri", "triangle"), "prst-tri");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 160), fill);
+    assert_eq!(pixel(&rgb, w, 192, 110), bg);
+    assert_eq!(pixel(&rgb, w, 191, 96), bg);
+    let (w, h, rgb) = export_preset(&preset_deck("prst-dia", "diamond"), "prst-dia");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 192, 96), bg);
+    assert_eq!(pixel(&rgb, w, 287, 96), bg);
+}
+
+#[test]
+fn common_polygons_and_flowchart_aliases_export() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    for prst in [
+        "parallelogram",
+        "trapezoid",
+        "hexagon",
+        "plus",
+        "rightArrow",
+        "star5",
+        "chevron",
+        "homePlate",
+        "notchedRightArrow",
+        "octagon",
+        "pentagon",
+    ] {
+        let (w, h, rgb) = export_preset(
+            &preset_deck(&format!("prst-{prst}"), prst),
+            &format!("prst-{prst}"),
+        );
+        assert_eq!((w, h), (1280, 720), "{prst} size");
+        assert_eq!(pixel(&rgb, w, 240, 144), fill, "{prst} center");
+        // 框外一点，避免雪佛龙/家形把左上顶点画进抗锯齿。
+        assert_eq!(pixel(&rgb, w, 191, 96), bg, "{prst} outside");
+    }
+    let (w, h, rgb) = export_preset(&preset_deck("prst-bolt", "lightningBolt"), "prst-bolt");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 191, 96), bg);
+    let ink = (96..192).any(|y| (192..288).any(|x| pixel(&rgb, w, x, y) == fill));
+    assert!(ink, "lightningBolt should fill some pixels in the box");
+    let process = tmp("prst-fc-proc");
+    rewrite_slide(&preset_deck("prst-fc-proc-src", "rect"), &process, |xml| {
+        swap(xml, r#"prst="rect""#, r#"prst="flowChartProcess""#)
+    });
+    let (w, _, rgb) = export_preset(&process, "prst-fc-proc");
+    eprintln!(
+        "px 192,96 {:?} 200,100 {:?} 240,144 {:?}",
+        pixel(&rgb, w, 192, 96),
+        pixel(&rgb, w, 200, 100),
+        pixel(&rgb, w, 240, 144)
+    );
+    assert_eq!(pixel(&rgb, w, 192, 96), fill);
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    let decision = tmp("prst-fc-dec");
+    rewrite_slide(
+        &preset_deck("prst-fc-dec-src", "diamond"),
+        &decision,
+        |xml| swap(xml, r#"prst="diamond""#, r#"prst="flowChartDecision""#),
+    );
+    let (w, _, rgb) = export_preset(&decision, "prst-fc-dec");
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 192, 96), bg);
+    let io = tmp("prst-fc-io");
+    rewrite_slide(
+        &preset_deck("prst-fc-io-src", "parallelogram"),
+        &io,
+        |xml| {
+            swap(
+                xml,
+                r#"prst="parallelogram""#,
+                r#"prst="flowChartInputOutput""#,
+            )
+        },
+    );
+    let (w, _, rgb) = export_preset(&io, "prst-fc-io");
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 192, 96), bg);
+}
+
+#[test]
+fn rt_triangle_flip_and_rotation_are_applied() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    let (w, _, rgb) = export_preset(&preset_deck("prst-rt", "rtTriangle"), "prst-rt");
+    assert_eq!(pixel(&rgb, w, 200, 170), fill);
+    assert_eq!(pixel(&rgb, w, 270, 110), bg);
+    let flipped = tmp("prst-rt-flip");
+    rewrite_slide(
+        &preset_deck("prst-rt-flip-src", "rtTriangle"),
+        &flipped,
+        |xml| {
+            swap(
+                xml,
+                r#"<a:xfrm><a:off x="1828800" y="914400"/>"#,
+                r#"<a:xfrm flipH="1"><a:off x="1828800" y="914400"/>"#,
+            )
+        },
+    );
+    let (w, _, rgb) = export_preset(&flipped, "prst-rt-flip");
+    assert_eq!(pixel(&rgb, w, 270, 170), fill);
+    assert_eq!(pixel(&rgb, w, 200, 110), bg);
+    let turned = tmp("prst-tri-rot");
+    rewrite_slide(
+        &preset_deck("prst-tri-rot-src", "triangle"),
+        &turned,
+        |xml| {
+            swap(
+                xml,
+                r#"<a:xfrm><a:off x="1828800" y="914400"/>"#,
+                r#"<a:xfrm rot="10800000"><a:off x="1828800" y="914400"/>"#,
+            )
+        },
+    );
+    let (w, _, rgb) = export_preset(&turned, "prst-tri-rot");
+    // 180° 后变成倒三角：原底边左侧应空出，中线靠下仍在新顶点附近。
+    assert_eq!(pixel(&rgb, w, 240, 180), fill);
+    assert_eq!(pixel(&rgb, w, 200, 180), bg);
+    assert_eq!(pixel(&rgb, w, 210, 110), fill);
+}
+
+fn preset_grad_deck(tag: &str, prst: &str, ang: i64) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": prst,
+                "text": "",
+                "line": { "color": null },
+                "fill": {
+                    "type": "grad",
+                    "ang": ang,
+                    "stops": [
+                        { "pos": 0, "color": "FF0000" },
+                        { "pos": 100000, "color": "0000FF" }
+                    ]
+                },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 914400
+            }
+        ]
+    }));
+    deck
+}
+
+fn preset_blip_deck(tag: &str, prst: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let png_path = src.with_extension("png");
+    std::fs::write(&png_path, solid_png(8, 8, [0x22, 0x88, 0x44])).unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": prst,
+                "text": "",
+                "line": { "color": null },
+                "fill": { "type": "blip", "file": png_path.to_string_lossy() },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 914400
+            }
+        ]
+    }));
+    deck
+}
+
+#[test]
+fn triangle_and_arrow_two_stop_gradients_are_painted() {
+    let page = rgb_at(0xAABBCC);
+    let (w, rgb) = export_slide_png(
+        &preset_grad_deck("prst-tri-grad", "triangle", 0),
+        "prst-tri-grad-out",
+    );
+    let left = pixel(&rgb, w, 210, 180);
+    let right = pixel(&rgb, w, 270, 180);
+    assert_ne!(left, page, "triangle left base should be filled {left:?}");
+    assert_ne!(
+        right, page,
+        "triangle right base should be filled {right:?}"
+    );
+    assert_ne!(
+        left, right,
+        "left-to-right gradient should differ across the base {left:?} {right:?}"
+    );
+    assert!(left[0] > left[2], "left should be redder {left:?}");
+    assert!(right[2] > right[0], "right should be bluer {right:?}");
+    assert_eq!(pixel(&rgb, w, 192, 110), page);
+
+    let (w, rgb) = export_slide_png(
+        &preset_grad_deck("prst-arr-grad", "rightArrow", 0),
+        "prst-arr-grad-out",
+    );
+    let mid = pixel(&rgb, w, 240, 144);
+    assert_ne!(mid, page, "arrow center should be filled {mid:?}");
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn star_and_rotated_triangle_gradients_are_painted() {
+    let page = rgb_at(0xAABBCC);
+    let (w, rgb) = export_slide_png(
+        &preset_grad_deck("prst-star-grad", "star5", 0),
+        "prst-star-grad-out",
+    );
+    let mid = pixel(&rgb, w, 240, 144);
+    assert_ne!(mid, page, "star center should be filled {mid:?}");
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+
+    let mid_deck = preset_grad_deck("prst-tri-rot-grad", "triangle", 0);
+    let deck = tmp("prst-tri-rot-grad-deck");
+    rewrite_slide(&mid_deck, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "prst-tri-rot-grad-out");
+    let mid = pixel(&rgb, w, 240, 144);
+    assert_ne!(
+        mid, page,
+        "rotated triangle center should be filled {mid:?}"
+    );
+    let spilled = pixel(&rgb, w, 176, 144);
+    assert_ne!(
+        spilled, page,
+        "45° triangle should spill left of the box {spilled:?}"
+    );
+}
+
+#[test]
+fn triangle_stretch_blip_fill_is_clipped_to_the_shape() {
+    let page = rgb_at(0xAABBCC);
+    let ink = [0x22, 0x88, 0x44];
+    let (w, rgb) = export_slide_png(
+        &preset_blip_deck("prst-tri-blip", "triangle"),
+        "prst-tri-blip-out",
+    );
+    assert_eq!(pixel(&rgb, w, 240, 160), ink);
+    assert_eq!(pixel(&rgb, w, 192, 110), page);
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+fn preset_pattern_blip_deck(tag: &str, prst: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let png_path = src.with_extension("png");
+    std::fs::write(&png_path, pattern_2x2_png()).unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": prst,
+                "text": "",
+                "line": { "color": null },
+                "fill": { "type": "blip", "file": png_path.to_string_lossy() },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 914400
+            }
+        ]
+    }));
+    deck
+}
+
+fn export_preset_tiled_blip(tag: &str, prst: &str) -> (u32, Vec<u8>) {
+    let mid = preset_pattern_blip_deck(tag, prst);
+    let deck = tmp(&format!("{tag}-tiled"));
+    rewrite_slide(&mid, &deck, |xml| {
+        swap(xml, "<a:stretch><a:fillRect/></a:stretch>", "<a:tile/>")
+    });
+    export_slide_png(&deck, &format!("{tag}-out"))
+}
+
+#[test]
+fn triangle_tiled_blip_fill_is_clipped_to_the_shape() {
+    // 96x96 box at (192,96). 2x2 pattern tiles 1:1 from the local top-left.
+    let (w, rgb) = export_preset_tiled_blip("prst-tri-tile", "triangle");
+    let page = rgb_at(0xAABBCC);
+    // (240,160) is inside the triangle: +48,+64 from origin → even,even → red.
+    assert_eq!(
+        pixel(&rgb, w, 240, 160),
+        [0xFF, 0x00, 0x00],
+        "triangle body tile"
+    );
+    assert_eq!(pixel(&rgb, w, 241, 160), [0x00, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 240, 161), [0x00, 0x00, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 192, 110), page, "outside the left edge");
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn tiled_blip_fill_is_clipped_on_ellipse_round_rect_and_heart() {
+    let page = rgb_at(0xAABBCC);
+    let (w, rgb) = export_preset_tiled_blip("prst-ell-tile", "ellipse");
+    assert_eq!(
+        pixel(&rgb, w, 240, 144),
+        [0xFF, 0x00, 0x00],
+        "ellipse center"
+    );
+    assert_eq!(pixel(&rgb, w, 241, 144), [0x00, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192, 96), page, "ellipse corner stays page");
+
+    let (w, rgb) = export_preset_tiled_blip("prst-rr-tile", "roundRect");
+    assert_eq!(pixel(&rgb, w, 240, 144), [0xFF, 0x00, 0x00]);
+    assert_eq!(
+        pixel(&rgb, w, 216, 96),
+        [0xFF, 0x00, 0x00],
+        "roundRect top edge"
+    );
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+
+    let (w, rgb) = export_preset_tiled_blip("prst-heart-tile", "heart");
+    assert_eq!(pixel(&rgb, w, 240, 144), [0xFF, 0x00, 0x00], "heart body");
+    assert_eq!(pixel(&rgb, w, 192, 96), page, "heart box corner stays page");
+}
+
+#[test]
+fn triangle_fill_rect_blip_insets_inside_the_shape() {
+    let mid = preset_blip_deck("prst-tri-inset", "triangle");
+    let deck = tmp("prst-tri-inset-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        swap(
+            xml,
+            "<a:stretch><a:fillRect/></a:stretch>",
+            "<a:stretch><a:fillRect l=\"25000\" t=\"25000\" r=\"25000\" b=\"25000\"/></a:stretch>",
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "prst-tri-inset-out");
+    let page = rgb_at(0xAABBCC);
+    let ink = [0x22, 0x88, 0x44];
+    // 25% inset on a 96px box is (216,120) 48x48. (240,144) is inside both.
+    assert_eq!(pixel(&rgb, w, 240, 144), ink, "inside the inset");
+    // (210,170) is still inside the triangle but left of the inset.
+    assert_eq!(
+        pixel(&rgb, w, 210, 170),
+        page,
+        "outside the inset, inside the shape"
+    );
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn rotated_rect_tiled_blip_fill_is_drawn() {
+    let mid = preset_pattern_blip_deck("prst-rot-tile", "rect");
+    let deck = tmp("prst-rot-tile-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        let xml = swap(xml, "<a:stretch><a:fillRect/></a:stretch>", "<a:tile/>");
+        with_xfrm_rot(xml, "5400000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "prst-rot-tile-out");
+    let page = rgb_at(0xAABBCC);
+    let center = pixel(&rgb, w, 240, 144);
+    assert_ne!(center, page, "rotated rect center is tiled {center:?}");
+    assert!(
+        center == [0xFF, 0x00, 0x00]
+            || center == [0x00, 0xFF, 0x00]
+            || center == [0x00, 0x00, 0xFF]
+            || center == [0xFF, 0xFF, 0x00],
+        "center should be a 2x2 tile color {center:?}"
+    );
+    let neighbor = pixel(&rgb, w, 241, 144);
+    assert_ne!(neighbor, page);
+    assert_ne!(neighbor, center, "adjacent tile pixels differ");
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+fn with_path_gradient(xml: String) -> String {
+    with_named_path_gradient(xml, "circle")
+}
+
+fn with_rect_path_gradient(xml: String) -> String {
+    with_named_path_gradient(xml, "rect")
+}
+
+fn with_shape_path_gradient(xml: String) -> String {
+    with_named_path_gradient(xml, "shape")
+}
+
+fn with_named_path_gradient(xml: String, path: &str) -> String {
+    let Some(start) = xml.find("<a:lin") else {
+        panic!("no linear gradient: {xml}");
+    };
+    let rest = &xml[start..];
+    let end = if let Some(rel) = rest.find("/>") {
+        start + rel + 2
+    } else if let Some(rel) = rest.find("</a:lin>") {
+        start + rel + "</a:lin>".len()
+    } else {
+        panic!("no lin end: {xml}");
+    };
+    let mut out = String::new();
+    out.push_str(&xml[..start]);
+    out.push_str(&format!(
+        r#"<a:path path="{path}"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path>"#
+    ));
+    out.push_str(&xml[end..]);
+    out
+}
+
+#[test]
+fn non_right_angle_gradient_on_a_preset_is_clipped_to_the_shape() {
+    let page = rgb_at(0xAABBCC);
+    let (w, rgb) = export_slide_png(
+        &preset_grad_deck("prst-tri-ang-grad", "triangle", 2_700_000),
+        "prst-tri-ang-grad-out",
+    );
+    let upper = pixel(&rgb, w, 240, 130);
+    let left = pixel(&rgb, w, 210, 180);
+    let right = pixel(&rgb, w, 270, 180);
+    assert_ne!(upper, page, "triangle interior should be filled {upper:?}");
+    assert_ne!(left, page, "triangle left base should be filled {left:?}");
+    assert_ne!(
+        right, page,
+        "triangle right base should be filled {right:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 192, 110), page);
+    assert_ne!(
+        left, right,
+        "45° gradient should differ across the base {left:?} {right:?}"
+    );
+    assert!(
+        upper[0] > upper[2],
+        "upper-left side of a 45° fill should be redder {upper:?}"
+    );
+    assert!(
+        right[2] > right[0],
+        "lower-right side of a 45° fill should be bluer {right:?}"
+    );
+}
+
+#[test]
+fn non_right_angle_gradient_is_painted_on_ellipse_round_rect_and_rotated_rect() {
+    let page = rgb_at(0xAABBCC);
+    let (w, rgb) = export_slide_png(
+        &preset_grad_deck("ell-ang-grad", "ellipse", 2_700_000),
+        "ell-ang-grad-out",
+    );
+    let mid = pixel(&rgb, w, 240, 144);
+    let up_left = pixel(&rgb, w, 220, 120);
+    let down_right = pixel(&rgb, w, 260, 168);
+    assert_ne!(mid, page, "ellipse center should be filled {mid:?}");
+    assert_ne!(
+        up_left, down_right,
+        "45° ellipse should vary {up_left:?} {down_right:?}"
+    );
+    assert!(
+        up_left[0] > down_right[0],
+        "upper-left should be redder than lower-right {up_left:?} {down_right:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+
+    let (w, rgb) = export_slide_png(
+        &preset_grad_deck("rr-ang-grad", "roundRect", 2_700_000),
+        "rr-ang-grad-out",
+    );
+    let mid = pixel(&rgb, w, 240, 144);
+    let up_left = pixel(&rgb, w, 210, 110);
+    let down_right = pixel(&rgb, w, 270, 178);
+    assert_ne!(mid, page, "round rect center should be filled {mid:?}");
+    assert_ne!(
+        up_left, down_right,
+        "45° round rect should vary {up_left:?} {down_right:?}"
+    );
+    assert!(
+        up_left[0] > down_right[0],
+        "upper-left should be redder than lower-right {up_left:?} {down_right:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 191, 95), page);
+
+    let mid_deck = preset_grad_deck("rect-rot-ang-grad", "rect", 2_700_000);
+    let deck = tmp("rect-rot-ang-grad-deck");
+    rewrite_slide(&mid_deck, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rect-rot-ang-grad-out");
+    let mid = pixel(&rgb, w, 240, 144);
+    assert_ne!(mid, page, "rotated rect center should be filled {mid:?}");
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn path_circle_gradient_on_a_preset_is_clipped_to_the_shape() {
+    let page = rgb_at(0xAABBCC);
+    let mid = preset_grad_deck("prst-tri-path-grad", "triangle", 0);
+    let deck = tmp("prst-tri-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_path_gradient);
+    let (w, rgb) = export_slide_png(&deck, "prst-tri-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let down = pixel(&rgb, w, 240, 180);
+    assert_ne!(center, page, "triangle center should be filled {center:?}");
+    assert_ne!(down, page, "triangle interior should be filled {down:?}");
+    assert!(
+        center[0] > down[0],
+        "circle path center should be redder than a lower point {center:?} {down:?}"
+    );
+    assert!(
+        center[2] < down[2],
+        "lower point should be bluer than the center {center:?} {down:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 192, 110), page);
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn path_circle_gradient_is_painted_on_ellipse_round_rect_and_rotated_rect() {
+    let page = rgb_at(0xAABBCC);
+    let mid = preset_grad_deck("ell-path-grad", "ellipse", 0);
+    let deck = tmp("ell-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_path_gradient);
+    let (w, rgb) = export_slide_png(&deck, "ell-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let edge = pixel(&rgb, w, 240, 110);
+    assert_ne!(center, page, "ellipse center should be filled {center:?}");
+    assert_ne!(edge, page, "ellipse interior should be filled {edge:?}");
+    assert!(
+        center[0] > edge[0],
+        "ellipse center should be redder {center:?} {edge:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+
+    let mid = preset_grad_deck("rr-path-grad", "roundRect", 0);
+    let deck = tmp("rr-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_path_gradient);
+    let (w, rgb) = export_slide_png(&deck, "rr-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let edge = pixel(&rgb, w, 240, 100);
+    assert_ne!(center, page, "roundRect center should be filled {center:?}");
+    assert!(
+        center[0] > edge[0],
+        "roundRect center should be redder {center:?} {edge:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+
+    let mid = preset_grad_deck("rect-rot-path-grad", "rect", 0);
+    let mid_deck = tmp("rect-rot-path-grad-mid");
+    rewrite_slide(&mid, &mid_deck, with_path_gradient);
+    let deck = tmp("rect-rot-path-grad-deck");
+    rewrite_slide(&mid_deck, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rect-rot-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    assert_ne!(
+        center, page,
+        "rotated rect center should be filled {center:?}"
+    );
+    assert!(
+        center[0] > center[2],
+        "rotated rect center should stay redder {center:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn path_rect_gradient_on_a_rect_is_painted() {
+    let page = rgb_at(0xAABBCC);
+    let mid = preset_grad_deck("rect-path-grad", "rect", 0);
+    let deck = tmp("rect-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_rect_path_gradient);
+    let (w, rgb) = export_slide_png(&deck, "rect-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let mid_top = pixel(&rgb, w, 240, 100);
+    assert_ne!(center, page, "rect path center should be filled {center:?}");
+    assert_ne!(
+        mid_top, page,
+        "rect path interior should be filled {mid_top:?}"
+    );
+    assert!(
+        center[0] > mid_top[0],
+        "rect path center should be redder than a point toward the side {center:?} {mid_top:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn path_shape_gradient_is_painted_on_triangle() {
+    let page = rgb_at(0xAABBCC);
+    let mid = preset_grad_deck("prst-tri-shape-path-grad", "triangle", 0);
+    let deck = tmp("prst-tri-shape-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_shape_path_gradient);
+    let (w, rgb) = export_slide_png(&deck, "prst-tri-shape-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let toward_apex = pixel(&rgb, w, 240, 110);
+    assert_ne!(center, page, "triangle center should be filled {center:?}");
+    assert_ne!(
+        toward_apex, page,
+        "triangle interior should be filled {toward_apex:?}"
+    );
+    assert!(
+        center[0] > toward_apex[0],
+        "triangle center should be redder than a point toward the apex {center:?} {toward_apex:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn path_shape_gradient_is_painted_on_ellipse_and_rect() {
+    let page = rgb_at(0xAABBCC);
+    let mid = preset_grad_deck("ell-shape-path-grad", "ellipse", 0);
+    let deck = tmp("ell-shape-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_shape_path_gradient);
+    let (w, rgb) = export_slide_png(&deck, "ell-shape-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let edge = pixel(&rgb, w, 240, 110);
+    assert_ne!(center, page, "ellipse center should be filled {center:?}");
+    assert_ne!(edge, page, "ellipse interior should be filled {edge:?}");
+    assert!(
+        center[0] > edge[0],
+        "ellipse shape-path center should be redder {center:?} {edge:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+
+    let mid = preset_grad_deck("rect-shape-path-grad", "rect", 0);
+    let deck = tmp("rect-shape-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_shape_path_gradient);
+    let (w, rgb) = export_slide_png(&deck, "rect-shape-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let mid_top = pixel(&rgb, w, 240, 100);
+    assert_ne!(
+        center, page,
+        "rect shape-path center should be filled {center:?}"
+    );
+    assert_ne!(
+        mid_top, page,
+        "rect shape-path interior should be filled {mid_top:?}"
+    );
+    assert!(
+        center[0] > mid_top[0],
+        "rect shape-path center should be redder than a point toward the side {center:?} {mid_top:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn path_shape_gradient_is_painted_on_rotated_triangle() {
+    let page = rgb_at(0xAABBCC);
+    let mid = preset_grad_deck("tri-rot-shape-path-grad", "triangle", 0);
+    let mid_deck = tmp("tri-rot-shape-path-grad-mid");
+    rewrite_slide(&mid, &mid_deck, with_shape_path_gradient);
+    let deck = tmp("tri-rot-shape-path-grad-deck");
+    rewrite_slide(&mid_deck, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "tri-rot-shape-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    assert_ne!(
+        center, page,
+        "rotated triangle center should be filled {center:?}"
+    );
+    assert!(
+        center[0] > center[2],
+        "rotated triangle center should stay redder {center:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn quarter_turn_rect_gradient_follows_the_local_axis() {
+    let src = tmp("rect-rot-grad-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("rect-rot-grad-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "line": { "color": null },
+                "fill": {
+                    "type": "grad",
+                    "ang": 0,
+                    "stops": [
+                        { "pos": 0, "color": "FF0000" },
+                        { "pos": 100000, "color": "0000FF" }
+                    ]
+                },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 160 * 9525,
+                "cy": 40 * 9525
+            }
+        ]
+    }));
+    let deck = tmp("rect-rot-grad-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "5400000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rect-rot-grad-out");
+    let page = rgb_at(0xAABBCC);
+    let top = pixel(&rgb, w, 272, 50);
+    let bot = pixel(&rgb, w, 272, 180);
+    assert_ne!(top, page, "rotated rect top {top:?}");
+    assert_ne!(bot, page, "rotated rect bottom {bot:?}");
+    assert!(
+        top[0] > top[2],
+        "local left (world top) should be redder {top:?}"
+    );
+    assert!(
+        bot[2] > bot[0],
+        "local right (world bottom) should be bluer {bot:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 200, 116), page);
+}
+
+#[test]
+fn angled_rect_stretch_blip_fill_is_drawn() {
+    let src = tmp("rect-rot-blip-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let png_path = src.with_extension("png");
+    std::fs::write(&png_path, solid_png(8, 8, [0x22, 0x88, 0x44])).unwrap();
+    let mid = tmp("rect-rot-blip-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "line": { "color": null },
+                "fill": { "type": "blip", "file": png_path.to_string_lossy() },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 160 * 9525,
+                "cy": 40 * 9525
+            }
+        ]
+    }));
+    let deck = tmp("rect-rot-blip-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rect-rot-blip-out");
+    let page = rgb_at(0xAABBCC);
+    let ink = [0x22, 0x88, 0x44];
+    assert_eq!(pixel(&rgb, w, 272, 116), ink, "rotated rect center");
+    let spilled = pixel(&rgb, w, 240, 70);
+    assert_eq!(
+        spilled, ink,
+        "45° rect blip should spill above the box {spilled:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 191, 95), page);
+}
+
+#[test]
+fn parallelogram_adj_val_is_honored() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    let (w, _, rgb) = export_preset(&preset_deck("prst-para", "parallelogram"), "prst-para");
+    assert_eq!(pixel(&rgb, w, 192, 96), bg);
+    let flat = tmp("prst-para-adj0");
+    rewrite_slide(
+        &preset_deck("prst-para-adj0-src", "parallelogram"),
+        &flat,
+        |xml| {
+            let xml = if xml.contains("<a:avLst/>") {
+                swap(
+                    xml,
+                    "<a:avLst/>",
+                    r#"<a:avLst><a:gd name="adj" fmla="val 0"/></a:avLst>"#,
+                )
+            } else if xml.contains("<a:avLst>") {
+                swap(
+                    xml,
+                    "<a:avLst>",
+                    r#"<a:avLst><a:gd name="adj" fmla="val 0"/>"#,
+                )
+            } else {
+                swap(
+                    xml,
+                    r#"prst="parallelogram">"#,
+                    r#"prst="parallelogram"><a:avLst><a:gd name="adj" fmla="val 0"/></a:avLst>"#,
+                )
+            };
+            xml
+        },
+    );
+    let (w, _, rgb) = export_preset(&flat, "prst-para-adj0");
+    assert_eq!(pixel(&rgb, w, 192, 96), fill);
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+}
+
+#[test]
+fn preset_shape_text_does_not_fail_the_slide() {
+    let (w, h, rgb) = export_preset(
+        &preset_deck_fill("prst-text", "diamond", "00AA00", "Hi"),
+        "prst-text",
+    );
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
+}
+
+fn official_preset_fill_count(prst: &str, tag: &str) -> (u32, Vec<u8>, usize) {
+    let (w, _h, rgb) = export_preset(&preset_deck_as(tag, "rect", prst), tag);
+    let fill = [0x00, 0xAA, 0x00];
+    let mut n = 0usize;
+    for y in 96..192u32 {
+        for x in 192..288u32 {
+            if pixel(&rgb, w, x, y) == fill {
+                n += 1;
+            }
+        }
+    }
+    (w, rgb, n)
+}
+
+#[test]
+fn circular_arrows_are_painted_from_official_path_defs() {
+    let page = rgb_at(0xAABBCC);
+    for (prst, tag) in [
+        ("leftCircularArrow", "prst-left-circ-arrow"),
+        ("circularArrow", "prst-circ-arrow"),
+        ("leftRightCircularArrow", "prst-lr-circ-arrow"),
+    ] {
+        let (w, rgb, n) = official_preset_fill_count(prst, tag);
+        assert!(n > 200, "{prst} should fill the ring, got {n} fill pixels");
+        assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} outside the box");
+        assert_eq!(pixel(&rgb, w, 50, 50), page, "{prst} page stays clear");
+    }
+}
+
+#[test]
+fn common_official_presets_are_painted() {
+    let page = rgb_at(0xAABBCC);
+    for (prst, tag) in [
+        ("bentArrow", "prst-bent-arrow"),
+        ("uturnArrow", "prst-uturn-arrow"),
+        ("swooshArrow", "prst-swoosh-arrow"),
+        ("curvedRightArrow", "prst-curved-right-arrow"),
+        ("bracePair", "prst-brace-pair"),
+        ("bracketPair", "prst-bracket-pair"),
+        ("mathPlus", "prst-math-plus"),
+        ("star7", "prst-star7"),
+        ("chord", "prst-chord"),
+        ("flowChartTerminator", "prst-fc-term"),
+        ("leftBrace", "prst-left-brace"),
+        ("verticalScroll", "prst-vscroll"),
+    ] {
+        let (w, rgb, n) = official_preset_fill_count(prst, tag);
+        assert!(n > 80, "{prst} should be filled, got {n} fill pixels");
+        assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} outside the box");
+    }
+}
+
+#[test]
+fn action_buttons_are_painted_from_official_path_defs() {
+    let page = rgb_at(0xAABBCC);
+    for (prst, tag) in [
+        ("actionButtonHome", "prst-action-home"),
+        ("actionButtonHelp", "prst-action-help"),
+        ("actionButtonBlank", "prst-action-blank"),
+        ("actionButtonForwardNext", "prst-action-next"),
+        ("actionButtonBackPrevious", "prst-action-back"),
+        ("actionButtonBeginning", "prst-action-begin"),
+        ("actionButtonEnd", "prst-action-end"),
+        ("actionButtonReturn", "prst-action-return"),
+        ("actionButtonDocument", "prst-action-doc"),
+        ("actionButtonSound", "prst-action-sound"),
+        ("actionButtonMovie", "prst-action-movie"),
+        ("actionButtonInformation", "prst-action-info"),
+    ] {
+        let (w, rgb, n) = official_preset_fill_count(prst, tag);
+        assert!(
+            n > 200,
+            "{prst} should fill the button face, got {n} fill pixels"
+        );
+        assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} outside the box");
+        assert_eq!(pixel(&rgb, w, 50, 50), page, "{prst} page stays clear");
+    }
+}
+
+#[test]
+fn gears_seals_and_tab_shapes_are_painted_from_official_path_defs() {
+    let page = rgb_at(0xAABBCC);
+    for (prst, tag, min_fill) in [
+        ("gear6", "prst-gear6", 200usize),
+        ("gear9", "prst-gear9", 200usize),
+        ("irregularSeal1", "prst-seal1", 200usize),
+        ("irregularSeal2", "prst-seal2", 200usize),
+        ("cornerTabs", "prst-corner-tabs", 20usize),
+        ("plaqueTabs", "prst-plaque-tabs", 20usize),
+        ("squareTabs", "prst-square-tabs", 20usize),
+    ] {
+        let (w, rgb, n) = official_preset_fill_count(prst, tag);
+        assert!(
+            n > min_fill,
+            "{prst} should be filled, got {n} fill pixels (min {min_fill})"
+        );
+        assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} outside the box");
+        assert_eq!(pixel(&rgb, w, 50, 50), page, "{prst} page stays clear");
+    }
+}
+
+fn replace_prst_geom(xml: String, replacement: &str) -> String {
+    let start = xml.find("<a:prstGeom").expect("prstGeom");
+    let rest = &xml[start..];
+    let end = if let Some(i) = rest.find("</a:prstGeom>") {
+        start + i + "</a:prstGeom>".len()
+    } else if let Some(i) = rest.find("/>") {
+        start + i + 2
+    } else {
+        panic!("prstGeom 没有结尾");
+    };
+    format!("{}{}{}", &xml[..start], replacement, &xml[end..])
+}
+
+#[test]
+fn simple_cust_geom_rectangle_is_drawn() {
+    let dst = tmp("prst-cust");
+    rewrite_slide(&preset_deck("prst-cust-src", "rect"), &dst, |xml| {
+        replace_prst_geom(
+            xml,
+            concat!(
+                r#"<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/>"#,
+                r#"<a:rect l="l" t="t" r="r" b="b"/>"#,
+                r#"<a:pathLst><a:path w="21600" h="21600">"#,
+                r#"<a:moveTo><a:pt x="0" y="0"/></a:moveTo>"#,
+                r#"<a:lnTo><a:pt x="21600" y="0"/></a:lnTo>"#,
+                r#"<a:lnTo><a:pt x="21600" y="21600"/></a:lnTo>"#,
+                r#"<a:lnTo><a:pt x="0" y="21600"/></a:lnTo>"#,
+                r#"<a:close/></a:path></a:pathLst></a:custGeom>"#
+            ),
+        )
+    });
+    let (w, h, rgb) = export_preset(&dst, "prst-cust");
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 200, 110), fill);
+    assert_eq!(pixel(&rgb, w, 191, 96), bg);
+}
+
+#[test]
+fn cust_geom_with_cubic_and_guides_is_drawn() {
+    let dst = tmp("prst-cust-cubic");
+    rewrite_slide(&preset_deck("prst-cust-cubic-src", "rect"), &dst, |xml| {
+        replace_prst_geom(
+            xml,
+            concat!(
+                r#"<a:custGeom><a:avLst/><a:gdLst/>"#,
+                r#"<a:pathLst><a:path>"#,
+                r#"<a:moveTo><a:pt x="l" y="b"/></a:moveTo>"#,
+                r#"<a:cubicBezTo>"#,
+                r#"<a:pt x="l" y="t"/><a:pt x="r" y="t"/><a:pt x="r" y="b"/>"#,
+                r#"</a:cubicBezTo>"#,
+                r#"<a:close/></a:path></a:pathLst></a:custGeom>"#
+            ),
+        )
+    });
+    let (w, h, rgb) = export_preset(&dst, "prst-cust-cubic");
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 160), fill);
+    assert_eq!(pixel(&rgb, w, 191, 96), bg);
+}
+
+#[test]
+fn unsupported_cust_geom_guide_still_fails_the_slide() {
+    let dst = tmp("prst-cust-bad");
+    rewrite_slide(&preset_deck("prst-cust-bad-src", "rect"), &dst, |xml| {
+        replace_prst_geom(
+            xml,
+            concat!(
+                r#"<a:custGeom><a:avLst/><a:gdLst/><a:pathLst><a:path>"#,
+                r#"<a:moveTo><a:pt x="noSuchGuide" y="0"/></a:moveTo>"#,
+                r#"<a:lnTo><a:pt x="w" y="h"/></a:lnTo>"#,
+                r#"<a:close/></a:path></a:pathLst></a:custGeom>"#
+            ),
+        )
+    });
+    assert_eq!(
+        export_preset_err(&dst, "prst-cust-bad"),
+        ErrorCode::NotImplemented
+    );
+}
+
+#[test]
+fn decorative_presets_and_cloud_callout_export() {
+    let bg = rgb_at(0xAABBCC);
+    for prst in [
+        "heart",
+        "can",
+        "cube",
+        "smileyFace",
+        "cloud",
+        "wave",
+        "foldedCorner",
+        "stripedRightArrow",
+        "bentUpArrow",
+        "plaque",
+        "teardrop",
+        "noSmoking",
+        "sun",
+        "moon",
+        "bevel",
+        "frame",
+        "ribbon",
+    ] {
+        let (w, h, rgb) = export_preset(
+            &preset_deck(&format!("prst-{prst}"), prst),
+            &format!("prst-{prst}"),
+        );
+        assert_eq!((w, h), (1280, 720), "{prst} size");
+        assert_eq!(pixel(&rgb, w, 191, 96), bg, "{prst} outside");
+        assert!(
+            painted_inside(&rgb, w, 192, 96, 96, 96, bg),
+            "{prst} should paint inside its box"
+        );
+    }
+    for (tag, prst) in [
+        ("prst-cloudCallout", "cloudCallout"),
+        ("prst-doubleWave", "doubleWave"),
+    ] {
+        let (w, h, rgb) = export_preset(&preset_deck_as(tag, "rect", prst), tag);
+        assert_eq!((w, h), (1280, 720), "{prst} size");
+        assert_eq!(pixel(&rgb, w, 191, 96), bg, "{prst} outside");
+        assert!(
+            painted_inside(&rgb, w, 192, 96, 96, 96, bg),
+            "{prst} should paint inside its box"
+        );
+    }
+    // 心形下部中心应是填充，左上角在心形外。
+    let fill = [0x00, 0xAA, 0x00];
+    let (w, _, rgb) = export_preset(&preset_deck("prst-heart-pt", "heart"), "prst-heart-pt");
+    assert_eq!(pixel(&rgb, w, 240, 160), fill);
+    assert_eq!(pixel(&rgb, w, 192, 96), bg);
+}
+
+fn painted_inside(rgb: &[u8], w: u32, x: u32, y: u32, cw: u32, ch: u32, bg: [u8; 3]) -> bool {
+    for py in y..y + ch {
+        for px in x..x + cw {
+            if pixel(rgb, w, px, py) != bg {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn preset_deck_as(tag: &str, from: &str, to: &str) -> std::path::PathBuf {
+    let dst = tmp(tag);
+    rewrite_slide(&preset_deck(&format!("{tag}-src"), from), &dst, |xml| {
+        swap(
+            xml,
+            &format!(r#"prst="{from}""#),
+            &format!(r#"prst="{to}""#),
+        )
+    });
+    dst
+}
+
+#[test]
+fn rounded_rect_variants_fill_the_expected_corners() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    let (w, h, rgb) = export_preset(&preset_deck("prst-r1", "round1Rect"), "prst-r1");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 200, 110), fill);
+    assert_eq!(pixel(&rgb, w, 286, 97), bg);
+    let (w, h, rgb) = export_preset(&preset_deck("prst-r2s", "round2SameRect"), "prst-r2s");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 194, 188), fill);
+    assert_eq!(pixel(&rgb, w, 193, 97), bg);
+    assert_eq!(pixel(&rgb, w, 286, 97), bg);
+    let (w, h, rgb) = export_preset(&preset_deck("prst-r2d", "round2DiagRect"), "prst-r2d");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 286, 110), fill);
+    assert_eq!(pixel(&rgb, w, 200, 180), fill);
+    assert_eq!(pixel(&rgb, w, 193, 97), bg);
+    assert_eq!(pixel(&rgb, w, 286, 190), bg);
+    let (w, h, rgb) = export_preset(&preset_deck("prst-sr", "snipRoundRect"), "prst-sr");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 200, 180), fill);
+    assert_eq!(pixel(&rgb, w, 193, 97), bg);
+    assert_eq!(pixel(&rgb, w, 286, 97), bg);
+}
+
+#[test]
+fn pie_donut_arc_and_block_arc_export() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    let (w, h, rgb) = export_preset(&preset_deck("prst-pie", "pie"), "prst-pie");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 270, 144), fill);
+    assert_eq!(pixel(&rgb, w, 240, 170), fill);
+    assert_eq!(pixel(&rgb, w, 210, 144), fill);
+    assert_eq!(pixel(&rgb, w, 264, 120), bg);
+    assert_eq!(pixel(&rgb, w, 216, 120), fill);
+    let (w, h, rgb) = export_preset(&preset_deck("prst-donut", "donut"), "prst-donut");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), bg);
+    assert_eq!(pixel(&rgb, w, 276, 144), fill);
+    assert_eq!(pixel(&rgb, w, 192, 96), bg);
+    let (w, h, rgb) = export_preset(&preset_deck_as("prst-arc", "rect", "arc"), "prst-arc");
+    assert_eq!((w, h), (1280, 720));
+    // 缺省弧是 270° 到 0° 的四分之一扇形，中心正好在尖角上，采样点取扇形内部。
+    assert_eq!(pixel(&rgb, w, 264, 120), fill);
+    assert_eq!(pixel(&rgb, w, 252, 132), fill);
+    assert_eq!(pixel(&rgb, w, 216, 120), bg);
+    assert_eq!(pixel(&rgb, w, 240, 170), bg);
+    let (w, h, rgb) = export_preset(&preset_deck("prst-barc", "blockArc"), "prst-barc");
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), bg);
+    assert_eq!(pixel(&rgb, w, 240, 108), fill);
+    assert_eq!(pixel(&rgb, w, 240, 180), bg);
+}
+
+#[test]
+fn common_callouts_export() {
+    let bg = rgb_at(0xAABBCC);
+    let fill = [0x00, 0xAA, 0x00];
+    for prst in [
+        "wedgeRectCallout",
+        "wedgeRoundRectCallout",
+        "wedgeEllipseCallout",
+    ] {
+        let (w, h, rgb) = export_preset(
+            &preset_deck_as(&format!("prst-{prst}"), "rect", prst),
+            &format!("prst-{prst}"),
+        );
+        assert_eq!((w, h), (1280, 720), "{prst} size");
+        assert_eq!(pixel(&rgb, w, 240, 144), fill, "{prst} center");
+        assert_eq!(pixel(&rgb, w, 220, 200), fill, "{prst} pointer");
+        assert_eq!(pixel(&rgb, w, 200, 210), bg, "{prst} beside pointer");
+        assert_eq!(pixel(&rgb, w, 191, 96), bg, "{prst} outside");
+    }
+    let (w, h, rgb) = export_preset(
+        &preset_deck_as("prst-bco1", "rect", "borderCallout1"),
+        "prst-bco1",
+    );
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    assert_eq!(pixel(&rgb, w, 200, 110), fill);
+    assert_eq!(pixel(&rgb, w, 191, 96), bg);
+    let (w, h, rgb) = export_preset(
+        &preset_deck_as("prst-bco2", "rect", "borderCallout2"),
+        "prst-bco2",
+    );
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+    let (w, h, rgb) = export_preset(
+        &preset_deck_as("prst-bco3", "rect", "borderCallout3"),
+        "prst-bco3",
+    );
+    assert_eq!((w, h), (1280, 720));
+    assert_eq!(pixel(&rgb, w, 240, 144), fill);
+}
+
+fn series_two() -> serde_json::Value {
+    json!([
+        {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3]},
+        {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5]}
+    ])
+}
+
+fn series_one() -> serde_json::Value {
+    json!([{"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3]}])
+}
+
+fn chart_deck(tag: &str, typ: &str, series: serde_json::Value) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertChart",
+                "id": "slide:1",
+                "type": typ,
+                "x": 914400,
+                "y": 914400,
+                "cx": 7315200,
+                "cy": 4572000,
+                "series": series
+            }
+        ]
+    }));
+    deck
+}
+
+fn rewrite_chart(src: &Path, dst: &Path, edit: impl FnOnce(String) -> String) {
+    let mut edit = Some(edit);
+    let mut seen = false;
+    rewrite_named(src, dst, |name, xml| {
+        if name.starts_with("ppt/charts/chart") && name.ends_with(".xml") {
+            seen = true;
+            edit.take().expect("one chart part")(xml)
+        } else {
+            xml
+        }
+    });
+    assert!(seen, "missing chart part");
+}
+
+fn stacked_bar_xml(xml: String) -> String {
+    let xml = xml.replace(r#"grouping val="clustered""#, r#"grouping val="stacked""#);
+    assert!(
+        xml.contains(r#"grouping val="stacked""#),
+        "missing stacked grouping"
+    );
+    let xml = if xml.contains("<c:overlap") {
+        xml.replace(r#"<c:overlap val="0"/>"#, r#"<c:overlap val="100"/>"#)
+            .replace(r#"<c:overlap val="100"/>"#, r#"<c:overlap val="100"/>"#)
+    } else {
+        xml.replace("</c:barChart>", r#"<c:overlap val="100"/></c:barChart>"#)
+    };
+    assert!(
+        xml.contains(r#"<c:overlap val="100"/>"#),
+        "missing overlap 100"
+    );
+    xml.replace("</c:ser>", r#"<c:invertIfNegative val="0"/></c:ser>"#)
+}
+
+fn percent_axis(xml: String) -> String {
+    let xml = xml.replace(
+        r#"<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+        r#"<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/><c:min val="0"/><c:max val="1"/></c:scaling>"#,
+    );
+    let xml = xml.replace(
+        r#"<c:numFmt formatCode="General" sourceLinked="1"/>"#,
+        r#"<c:numFmt formatCode="0%" sourceLinked="1"/>"#,
+    );
+    assert!(xml.contains(r#"<c:min val="0"/>"#), "missing percent min");
+    assert!(xml.contains(r#"formatCode="0%""#), "missing percent format");
+    xml
+}
+
+fn export_chart(deck: &Path, tag: &str) -> (u32, u32, Vec<u8>) {
+    let out = tmp(tag).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_rgb(&std::fs::read(&out).unwrap())
+}
+
+fn export_chart_err(deck: &Path, tag: &str) -> ErrorCode {
+    let out = tmp(tag).with_extension("png");
+    run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err()
+    .code()
+}
+
+fn assert_chart_ink(tag: &str, w: u32, h: u32, rgb: &[u8]) {
+    assert_eq!((w, h), (1280, 720), "{tag} size");
+    assert_eq!(pixel(rgb, w, 0, 0), [0xAA, 0xBB, 0xCC], "{tag} page corner");
+    let mut ink = 0usize;
+    for y in 0..h {
+        for x in 0..w {
+            let p = pixel(rgb, w, x, y);
+            if p[0].abs_diff(0xAA) > 8 || p[1].abs_diff(0xBB) > 8 || p[2].abs_diff(0xCC) > 8 {
+                ink += 1;
+            }
+        }
+    }
+    assert!(ink > 800, "{tag} expected painted ink, got {ink}");
+}
+
+fn export_chart_ok(
+    tag: &str,
+    typ: &str,
+    series: serde_json::Value,
+    edit: Option<fn(String) -> String>,
+) {
+    let src = chart_deck(tag, typ, series);
+    let deck = if let Some(edit) = edit {
+        let dst = tmp(&format!("{tag}-edit"));
+        rewrite_chart(&src, &dst, edit);
+        dst
+    } else {
+        src
+    };
+    let (w, h, rgb) = export_chart(&deck, tag);
+    assert_chart_ink(tag, w, h, &rgb);
+}
+
+#[test]
+fn doughnut_marker_radar_and_basic_charts_export() {
+    export_chart_ok("cht-col", "col", series_two(), None);
+    export_chart_ok("cht-bar", "bar", series_two(), None);
+    export_chart_ok("cht-line", "line", series_two(), None);
+    export_chart_ok("cht-area", "area", series_two(), None);
+    export_chart_ok("cht-pie", "pie", series_one(), None);
+    export_chart_ok("cht-doughnut", "doughnut", series_one(), None);
+    export_chart_ok("cht-radar", "radar", series_two(), None);
+    export_chart_ok(
+        "cht-scatter",
+        "scatter",
+        json!([
+            {"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3]},
+            {"name": "S2", "categories": [1, 2, 3], "values": [1, 2, 5]}
+        ]),
+        None,
+    );
+}
+
+fn stacked_area_xml(xml: String) -> String {
+    let xml = xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#);
+    let xml = xml.replace(
+        r#"crossBetween val="between""#,
+        r#"crossBetween val="midCat""#,
+    );
+    assert!(
+        xml.contains(r#"grouping val="stacked""#),
+        "missing stacked area"
+    );
+    assert!(
+        xml.contains(r#"crossBetween val="midCat""#),
+        "missing midCat"
+    );
+    xml
+}
+
+fn stacked_line_xml(xml: String) -> String {
+    let xml = xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#);
+    assert!(
+        xml.contains(r#"grouping val="stacked""#),
+        "missing stacked line"
+    );
+    if xml.contains("<c:marker>") {
+        let mut out = String::new();
+        let mut rest = xml.as_str();
+        while let Some(start) = rest.find("<c:marker>") {
+            out.push_str(&rest[..start]);
+            out.push_str(r#"<c:marker><c:symbol val="none"/></c:marker>"#);
+            let after = &rest[start + "<c:marker>".len()..];
+            let end = after.find("</c:marker>").expect("marker close");
+            rest = &after[end + "</c:marker>".len()..];
+        }
+        out.push_str(rest);
+        out
+    } else {
+        xml.replace(
+            "</c:ser>",
+            r#"<c:marker><c:symbol val="none"/></c:marker></c:ser>"#,
+        )
+    }
+}
+
+fn percent_col_xml(xml: String) -> String {
+    let xml = stacked_bar_xml(xml).replace(
+        r#"grouping val="stacked""#,
+        r#"grouping val="percentStacked""#,
+    );
+    percent_axis(xml)
+}
+
+fn percent_area_xml(xml: String) -> String {
+    let xml = stacked_area_xml(xml).replace(
+        r#"grouping val="stacked""#,
+        r#"grouping val="percentStacked""#,
+    );
+    percent_axis(xml)
+}
+
+fn percent_line_xml(xml: String) -> String {
+    let xml = stacked_line_xml(xml).replace(
+        r#"grouping val="stacked""#,
+        r#"grouping val="percentStacked""#,
+    );
+    percent_axis(xml)
+}
+
+#[test]
+fn stacked_and_percent_stacked_charts_export() {
+    export_chart_ok(
+        "cht-stacked-col",
+        "col",
+        series_two(),
+        Some(stacked_bar_xml),
+    );
+    export_chart_ok(
+        "cht-stacked-bar",
+        "bar",
+        series_two(),
+        Some(stacked_bar_xml),
+    );
+    export_chart_ok(
+        "cht-stacked-area",
+        "area",
+        series_two(),
+        Some(stacked_area_xml),
+    );
+    export_chart_ok(
+        "cht-stacked-line",
+        "line",
+        series_two(),
+        Some(stacked_line_xml),
+    );
+    export_chart_ok(
+        "cht-percent-col",
+        "col",
+        series_two(),
+        Some(percent_col_xml),
+    );
+    export_chart_ok(
+        "cht-percent-bar",
+        "bar",
+        series_two(),
+        Some(percent_col_xml),
+    );
+    export_chart_ok(
+        "cht-percent-area",
+        "area",
+        series_two(),
+        Some(percent_area_xml),
+    );
+    export_chart_ok(
+        "cht-percent-line",
+        "line",
+        series_two(),
+        Some(percent_line_xml),
+    );
+}
+
+#[test]
+fn bubble_stock_surface_and_of_pie_charts_export() {
+    export_chart_ok(
+        "cht-bubble",
+        "bubble",
+        json!([{"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3], "sizes": [10, 20, 15]}]),
+        None,
+    );
+    export_chart_ok(
+        "cht-stock",
+        "stock",
+        json!([
+            {"name": "High", "categories": ["A", "B", "C"], "values": [10, 12, 11]},
+            {"name": "Low", "categories": ["A", "B", "C"], "values": [4, 5, 6]},
+            {"name": "Close", "categories": ["A", "B", "C"], "values": [7, 9, 8]}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-surface",
+        "surface",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3]},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5]},
+            {"name": "S3", "categories": ["A", "B", "C"], "values": [3, 1, 2]}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-ofpie",
+        "ofPie",
+        json!([{"name": "S1", "categories": ["A", "B", "C", "D", "E"], "values": [5, 4, 3, 2, 1]}]),
+        None,
+    );
+}
+
+#[test]
+fn incomplete_or_unlisted_chart_variants_still_fail() {
+    let cases: &[(&str, &str, serde_json::Value, Option<fn(String) -> String>)] = &[
+        (
+            "ni-stack-col-grouping-only",
+            "col",
+            series_two(),
+            Some(|xml| xml.replace(r#"grouping val="clustered""#, r#"grouping val="stacked""#)),
+        ),
+        (
+            "ni-stack-area-between",
+            "area",
+            series_two(),
+            Some(|xml| xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#)),
+        ),
+        (
+            "ni-stack-line-auto-marker",
+            "line",
+            series_two(),
+            Some(|xml| xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#)),
+        ),
+        (
+            "ni-doughnut-hole-5",
+            "doughnut",
+            series_one(),
+            Some(|xml| xml.replace(r#"holeSize val="50""#, r#"holeSize val="5""#)),
+        ),
+        (
+            "ni-radar-standard",
+            "radar",
+            series_two(),
+            Some(|xml| xml.replace(r#"radarStyle val="marker""#, r#"radarStyle val="standard""#)),
+        ),
+        (
+            "ni-radar-filled",
+            "radar",
+            series_two(),
+            Some(|xml| xml.replace(r#"radarStyle val="marker""#, r#"radarStyle val="filled""#)),
+        ),
+        (
+            "ni-bar-of-pie",
+            "ofPie",
+            json!([{"name": "S1", "categories": ["A", "B", "C", "D", "E"], "values": [5, 4, 3, 2, 1]}]),
+            Some(|xml| xml.replace(r#"ofPieType val="pie""#, r#"ofPieType val="bar""#)),
+        ),
+    ];
+    for (tag, typ, series, edit) in cases {
+        let src = chart_deck(tag, typ, series.clone());
+        let deck = if let Some(edit) = edit {
+            let dst = tmp(&format!("{tag}-edit"));
+            rewrite_chart(&src, &dst, edit);
+            dst
+        } else {
+            src
+        };
+        assert_eq!(
+            export_chart_err(&deck, tag),
+            ErrorCode::NotImplemented,
+            "{tag}"
+        );
+    }
 }

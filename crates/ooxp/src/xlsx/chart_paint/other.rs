@@ -56,8 +56,7 @@ pub(super) fn paint_of_pie(
         title_face.as_ref(),
         gdi.as_ref(),
         title_px,
-        canvas.w,
-        canvas.dpi,
+        canvas,
     );
     let title_top = canvas.dpi.scale_f(4.0);
     let title_band = pie_title_band(
@@ -735,8 +734,7 @@ fn cartesian_frame<'a>(
         title_face.as_ref(),
         gdi.as_ref(),
         title_px,
-        canvas.w,
-        canvas.dpi,
+        canvas,
     );
     let title_top = canvas.dpi.scale_f(4.0);
     let mut plot_y = if chart.title.is_some() {
@@ -750,18 +748,18 @@ fn cartesian_frame<'a>(
             title_lines.len(),
         )
     } else {
-        scale_plot_leading(canvas.dpi, INSET_TOP)
+        canvas.plot_leading(INSET_TOP)
     };
     let inset_right = legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi)
         .max(canvas.dpi.scale_px(48));
     let mut plot_x = canvas.dpi.scale_px(36);
     let mut plot_r = canvas.w as i32 - inset_right;
-    let mut plot_b = canvas.h as i32 - scale_plot_trailing(canvas.dpi, INSET_BOTTOM + 8);
+    let mut plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_BOTTOM + 8);
     if !chart.legend_spec.legacy {
         let reserve = legend_layout.reserve();
         plot_x += reserve[0];
         plot_y += reserve[1];
-        plot_r = canvas.w as i32 - 1 - scale_plot_leading(canvas.dpi, INSET_TOP) - reserve[2];
+        plot_r = canvas.w as i32 - 1 - canvas.plot_leading(INSET_TOP) - reserve[2];
         plot_b -= reserve[3];
     }
     if plot_r - plot_x < 16 || plot_b - plot_y < 16 {

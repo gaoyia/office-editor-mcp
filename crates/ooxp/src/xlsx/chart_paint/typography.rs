@@ -314,9 +314,9 @@ fn walk_title_text(el: &Element, text: &mut String) {
     }
 }
 
-pub(super) fn title_max_width(canvas_w: u32, dpi: RenderDpi) -> f64 {
-    let inset = 2 * scale_plot_leading(dpi, INSET_TOP);
-    f64::from((canvas_w as i32 - inset).max(1))
+pub(super) fn title_max_width(canvas: &Canvas) -> f64 {
+    let inset = 2 * canvas.plot_leading(INSET_TOP);
+    f64::from((canvas.w as i32 - inset).max(1))
 }
 
 pub(super) fn wrap_title_lines(
@@ -391,8 +391,7 @@ pub(super) fn title_lines_for(
     face: Option<&super::super::chart_gdi::Face>,
     gdi: Option<&super::super::chart_gdi::Face>,
     title_px: f32,
-    canvas_w: u32,
-    dpi: RenderDpi,
+    canvas: &Canvas,
 ) -> Vec<String> {
     let Some(text) = title else {
         return Vec::new();
@@ -402,7 +401,7 @@ pub(super) fn title_lines_for(
         font,
         face.or(gdi),
         title_px,
-        title_max_width(canvas_w, dpi),
+        title_max_width(canvas),
     )
 }
 
@@ -438,7 +437,7 @@ pub(super) fn titled_plot_y(
     let n = n_lines.max(1) as i32;
     let mut y = title_top as i32 + 2 * (band + half) + (n - 1) * advance;
     if matches!(host, ChartHost::Slide) {
-        y += dpi.scale_px(TITLE_DROP as i32);
+        y += dpi.px96_to_px_native(TITLE_DROP as i32);
     }
     y
 }

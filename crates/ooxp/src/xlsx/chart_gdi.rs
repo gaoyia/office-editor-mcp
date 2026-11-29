@@ -1125,6 +1125,26 @@ mod win {
             callback: *mut c_void,
             callback_data: *mut c_void,
         ) -> i32;
+        fn GdipLoadImageFromStream(stream: *mut c_void, image: *mut *mut c_void) -> i32;
+        fn GdipGetImageWidth(image: *mut c_void, width: *mut u32) -> i32;
+        fn GdipGetImageHeight(image: *mut c_void, height: *mut u32) -> i32;
+    }
+
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CreateStreamOnHGlobal(
+            hglobal: *mut c_void,
+            delete_on_release: i32,
+            stream: *mut *mut c_void,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalLock(mem: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(mem: *mut c_void) -> i32;
+        fn GlobalFree(mem: *mut c_void) -> *mut c_void;
     }
 
     const SMOOTHING_ANTIALIAS: i32 = 4;
@@ -1133,6 +1153,7 @@ mod win {
     const LINE_JOIN_ROUND: i32 = 2;
     const LINE_CAP_FLAT: i32 = 0;
 
+    const INTERPOLATION_NEAREST_NEIGHBOR: i32 = 5;
     const INTERPOLATION_HIGH_QUALITY_BICUBIC: i32 = 7;
     const COMPOSITING_MODE_SOURCE_COPY: i32 = 1;
     const COMPOSITING_QUALITY_HIGH_QUALITY: i32 = 2;
@@ -2246,6 +2267,124 @@ mod win {
         rgb[i..i + 3].copy_from_slice(&color);
     }
 
+    /// 用 GDI+ 把 JPEG / GIF / BMP / TIFF 等栅格图解码成 RGBA。失败或尚未启动时返回 None。
+    pub fn decode_device_raster(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+        if bytes.is_empty() {
+            return None;
+        }
+        gdiplus_token()?;
+        let mut dest_pixels = Vec::new();
+        let mut width = 0u32;
+        let mut height = 0u32;
+        let ok = unsafe {
+            const GMEM_MOVEABLE: u32 = 0x0002;
+            let handle = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1));
+            if handle.is_null() {
+                return None;
+            }
+            let locked = GlobalLock(handle);
+            if locked.is_null() {
+                GlobalFree(handle);
+                return None;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), locked.cast(), bytes.len());
+            GlobalUnlock(handle);
+            let mut stream = std::ptr::null_mut();
+            if CreateStreamOnHGlobal(handle, 1, &mut stream) != 0 || stream.is_null() {
+                GlobalFree(handle);
+                return None;
+            }
+            let mut image = std::ptr::null_mut();
+            let loaded = GdipLoadImageFromStream(stream, &mut image);
+            release_com(stream);
+            if loaded != 0 || image.is_null() {
+                return None;
+            }
+            if GdipGetImageWidth(image, &mut width) != 0
+                || GdipGetImageHeight(image, &mut height) != 0
+                || width == 0
+                || height == 0
+                || width > 4096
+                || height > 4096
+            {
+                GdipDisposeImage(image);
+                return None;
+            }
+            dest_pixels.resize((width as usize) * (height as usize), 0);
+            let mut dest_bmp = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                width as i32,
+                height as i32,
+                (width as i32) * 4,
+                PIXEL_FORMAT_32BPP_ARGB,
+                dest_pixels.as_mut_ptr().cast(),
+                &mut dest_bmp,
+            ) != 0
+                || dest_bmp.is_null()
+            {
+                GdipDisposeImage(image);
+                return None;
+            }
+            let mut graphics = std::ptr::null_mut();
+            if GdipGetImageGraphicsContext(dest_bmp, &mut graphics) != 0 || graphics.is_null() {
+                GdipDisposeImage(dest_bmp);
+                GdipDisposeImage(image);
+                return None;
+            }
+            GdipSetPageUnit(graphics, UNIT_PIXEL);
+            GdipSetSmoothingMode(graphics, SMOOTHING_NONE);
+            GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_NONE);
+            GdipSetInterpolationMode(graphics, INTERPOLATION_NEAREST_NEIGHBOR);
+            GdipSetCompositingMode(graphics, COMPOSITING_MODE_SOURCE_COPY);
+            let status = GdipDrawImageRectRect(
+                graphics,
+                image,
+                0.0,
+                0.0,
+                width as f32,
+                height as f32,
+                0.0,
+                0.0,
+                width as f32,
+                height as f32,
+                UNIT_PIXEL,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(dest_bmp);
+            GdipDisposeImage(image);
+            status == 0
+        };
+        if !ok {
+            return None;
+        }
+        let mut out = Vec::with_capacity(dest_pixels.len() * 4);
+        for px in dest_pixels {
+            out.push(((px >> 16) & 0xff) as u8);
+            out.push(((px >> 8) & 0xff) as u8);
+            out.push((px & 0xff) as u8);
+            out.push(((px >> 24) & 0xff) as u8);
+        }
+        Some((width, height, out))
+    }
+
+    #[repr(C)]
+    struct IUnknownVtbl {
+        query_interface: usize,
+        add_ref: usize,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+    }
+
+    unsafe fn release_com(ptr: *mut c_void) {
+        if ptr.is_null() {
+            return;
+        }
+        let vtbl = *ptr.cast::<*const IUnknownVtbl>();
+        ((*vtbl).release)(ptr);
+    }
+
     fn gdiplus_token() -> Option<usize> {
         static TOKEN: OnceLock<Option<usize>> = OnceLock::new();
         *TOKEN.get_or_init(|| unsafe {
@@ -2533,9 +2672,9 @@ mod win {
 
 #[cfg(windows)]
 pub use win::{
-    fill_device_beziers, fill_device_ellipse, fill_device_line, fill_device_opaque_round_rect,
-    fill_device_polyline, fill_device_rotated_rect, fill_device_round_rect,
-    fill_device_stroked_rect, scale_device_rgba, scale_device_rgba_window,
+    decode_device_raster, fill_device_beziers, fill_device_ellipse, fill_device_line,
+    fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
+    fill_device_round_rect, fill_device_stroked_rect, scale_device_rgba, scale_device_rgba_window,
 };
 
 #[cfg(all(windows, not(test)))]
@@ -2815,12 +2954,20 @@ pub fn fill_device_line(
 }
 
 #[cfg(not(windows))]
-pub fn fill_device_polyline(points: &[(f32, f32)], width_px: i32, blend: impl FnMut(i32, i32, u8)) -> bool {
+pub fn fill_device_polyline(
+    points: &[(f32, f32)],
+    width_px: i32,
+    blend: impl FnMut(i32, i32, u8),
+) -> bool {
     super::soft_fill::fill_device_polyline(points, width_px, blend)
 }
 
 #[cfg(not(windows))]
-pub fn fill_device_beziers(points: &[(f32, f32)], width_px: i32, blend: impl FnMut(i32, i32, u8)) -> bool {
+pub fn fill_device_beziers(
+    points: &[(f32, f32)],
+    width_px: i32,
+    blend: impl FnMut(i32, i32, u8),
+) -> bool {
     super::soft_fill::fill_device_beziers(points, width_px, blend)
 }
 
@@ -2837,7 +2984,9 @@ pub fn fill_device_stroked_rect(
     page_w: u32,
     page_h: u32,
 ) -> bool {
-    super::soft_fill::fill_device_stroked_rect(x, y, w, h, fill, stroke, width_px, rgb, page_w, page_h)
+    super::soft_fill::fill_device_stroked_rect(
+        x, y, w, h, fill, stroke, width_px, rgb, page_w, page_h,
+    )
 }
 
 #[cfg(not(windows))]
@@ -2853,6 +3002,11 @@ pub fn fill_device_rotated_rect(
     color: [u8; 3],
 ) -> bool {
     super::soft_fill::fill_device_rotated_rect(rgb, page_w, page_h, x, y, w, h, deg, color)
+}
+
+#[cfg(not(windows))]
+pub fn decode_device_raster(_: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    None
 }
 
 #[cfg(not(windows))]

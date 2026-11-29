@@ -1,4 +1,4 @@
-//! exportPageImage：没有字的页画成白 PNG。单节多段（可空段、段前段后、左缩进、拉丁空格换行）不透明 Calibri 可画；显式 line/lineRule 仍 NI。无文字表（填色/single·nil 边）可画；合并/表内文字仍 NI。
+//! exportPageImage：没有字的页画成白 PNG。单节多段（可空段、段前段后、左缩进、拉丁空格换行）不透明 Calibri 可画；显式 line/lineRule 仍 NI。表（填色/single·nil 边、默认单元格边距、表内拉丁 Calibri）可画；合并/表样式仍 NI。
 
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -422,19 +422,64 @@ fn second_paragraph_left_indent_shifts_x() {
 
 #[cfg(windows)]
 #[test]
-fn explicit_line_spacing_is_not_implemented() {
-    let src = create_text("line-ni-src", "A");
+fn auto_double_line_spacing_grows_second_paragraph() {
+    let src = tmp("line-auto-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "A" }, { "text": "B" }] }
+    }));
+    let (_, _, brgb) = decode_png(&export(&src, "page:1").unwrap());
+    let (bx, by, bw, bh0) = ink_box(&brgb, 794, 1123);
+    // 双倍行距时首行「A」墨迹仍靠近单倍位置，增高来自第二段下移。
+    assert_eq!((bx, by, bw), (96, 101, 9));
+
     let pid = first_para_id(&src);
     let spaced = apply_ops(
         &src,
         json!([{ "op": "setParaFormat", "id": pid, "line": 480, "lineRule": "auto" }]),
     );
-    let err = export(&spaced, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, srgb) = decode_png(&export(&spaced, "page:1").unwrap());
+    let (sx, sy, sw, bh1) = ink_box(&srgb, 794, 1123);
+    assert_eq!((sx, sy, sw), (96, 101, 9));
+    // auto 480 = 双倍，单倍行盒 268 twip ≈ 18px @96dpi。
+    assert!(
+        bh1 >= bh0 + 16,
+        "auto 480 should enlarge stack by ~18px, base={bh0} spaced={bh1}"
+    );
+}
+
+#[cfg(windows)]
+fn find_nth_paragraph_open(xml: &str, index: usize) -> usize {
+    let mut search = 0;
+    let mut found = 0;
+    loop {
+        let rel = xml[search..].find("<w:p").expect("p");
+        let pos = search + rel;
+        let after = xml.as_bytes().get(pos + 4).copied();
+        if after == Some(b' ') || after == Some(b'>') {
+            if found == index {
+                return pos;
+            }
+            found += 1;
+        }
+        search = pos + 4;
+    }
 }
 
 #[cfg(windows)]
 fn inject_ppr_child(src: &std::path::Path, tag: &str, child_xml: &str) -> PathBuf {
+    inject_ppr_child_at(src, 0, tag, child_xml)
+}
+
+#[cfg(windows)]
+fn inject_ppr_child_at(
+    src: &std::path::Path,
+    para_index: usize,
+    tag: &str,
+    child_xml: &str,
+) -> PathBuf {
     use std::io::{Read, Write};
     let out = src.with_file_name(format!(
         "{}-{tag}.docx",
@@ -455,13 +500,32 @@ fn inject_ppr_child(src: &std::path::Path, tag: &str, child_xml: &str) -> PathBu
         file.read_to_end(&mut data).unwrap();
         if name == "word/document.xml" {
             let xml = String::from_utf8(data).unwrap();
-            let pos = xml.find("<w:p ").expect("p");
+            let pos = find_nth_paragraph_open(&xml, para_index);
             let gt = xml[pos..].find('>').expect(">") + pos;
-            let injected = format!(
-                "{}<w:pPr>{child_xml}</w:pPr>{}",
-                &xml[..=gt],
-                &xml[gt + 1..]
-            );
+            let after = &xml[gt + 1..];
+            let injected = if let Some(rest) = after.strip_prefix("<w:pPr>") {
+                format!("{}<w:pPr>{child_xml}{}", &xml[..=gt], rest)
+            } else if after.starts_with("<w:pPr ") {
+                let ppr_gt = after.find('>').expect("pPr>");
+                if after.as_bytes()[ppr_gt - 1] == b'/' {
+                    format!(
+                        "{}{}>{}{}",
+                        &xml[..=gt],
+                        &after[..ppr_gt - 1],
+                        child_xml,
+                        &after[ppr_gt + 1..]
+                    )
+                } else {
+                    format!(
+                        "{}{}>{child_xml}{}",
+                        &xml[..=gt],
+                        &after[..ppr_gt],
+                        &after[ppr_gt + 1..]
+                    )
+                }
+            } else {
+                format!("{}<w:pPr>{child_xml}</w:pPr>{}", &xml[..=gt], after)
+            };
             zout.start_file(name, opts).unwrap();
             zout.write_all(injected.as_bytes()).unwrap();
         } else {
@@ -475,22 +539,130 @@ fn inject_ppr_child(src: &std::path::Path, tag: &str, child_xml: &str) -> PathBu
 
 #[cfg(windows)]
 #[test]
-fn pagination_ppr_controls_are_not_implemented() {
-    let src = create_text("ppr-ni-src", "A");
-    for (tag, xml) in [
-        ("keepNext", "<w:keepNext/>"),
-        ("keepLines", "<w:keepLines/>"),
-        ("pageBreakBefore", "<w:pageBreakBefore/>"),
-        ("widowControl", r#"<w:widowControl w:val="0"/>"#),
-    ] {
-        let doc = inject_ppr_child(&src, tag, xml);
-        let err = export(&doc, "page:1").unwrap_err();
-        assert_eq!(
-            err.code(),
-            ErrorCode::NotImplemented,
-            "{tag} should stay NI, not silent skip"
-        );
-    }
+fn widow_control_off_still_exports_single_line() {
+    let src = create_text("widow-off-src", "A");
+    let doc = inject_ppr_child(&src, "widow-off", r#"<w:widowControl w:val="0"/>"#);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn page_break_before_sends_second_paragraph_to_page_two() {
+    let src = tmp("pbb-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "A" }, { "text": "B" }] }
+    }));
+    let doc = inject_ppr_child_at(&src, 1, "pbb", "<w:pageBreakBefore/>");
+    let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_eq!(ink_box(&p1, 794, 1123), (96, 101, 9, 9));
+    let (bx, by, bw, bh) = ink_box(&p2, 794, 1123);
+    assert_eq!((by, bh), (101, 9));
+    assert!(
+        bx <= 97 && bw <= 9,
+        "B ink should stay near the left margin, got ({bx},{by},{bw},{bh})"
+    );
+    let missing = export(&doc, "page:3").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn keep_next_moves_pair_to_page_two_when_only_one_line_remains() {
+    // 52 个空段会溢出到第 2 页，故 51 行才排满第一页。
+    // 50 空 + A 占满第一页（A 在页底），B 落到第 2 页。
+    // A 带 keepNext 时，A+B 第一行应一起到第 2 页。
+    let src = tmp("keep-next-src");
+    let mut paras = paragraphs(50);
+    paras.push(json!({ "text": "A" }));
+    paras.push(json!({ "text": "B" }));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": paras }
+    }));
+    let baseline = tmp("keep-next-base");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": baseline.to_string_lossy(),
+        "document": { "paragraphs": paras }
+    }));
+    let (_, _, b1) = decode_png(&export(&baseline, "page:1").unwrap());
+    let (_, _, b2) = decode_png(&export(&baseline, "page:2").unwrap());
+    let (ax, ay, aw, ah) = ink_box(&b1, 794, 1123);
+    assert_eq!((ax, aw, ah), (96, 9, 9));
+    assert!(ay >= 980, "A should sit at the bottom of page 1, ay={ay}");
+    let (bx, by, bw, bh) = ink_box(&b2, 794, 1123);
+    assert_eq!((by, bh), (101, 9));
+    assert!(bx <= 97 && bw <= 9, "B ink ({bx},{by},{bw},{bh})");
+
+    let doc = inject_ppr_child_at(&src, 50, "keep-next", "<w:keepNext/>");
+    let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(
+        p1.iter().all(|b| *b == 255),
+        "page 1 should be empty when A is kept with B"
+    );
+    let (x, y, w, h) = ink_box(&p2, 794, 1123);
+    assert_eq!((x, y, w), (96, 101, 9));
+    assert!(h >= 20, "page 2 should contain both A and B, h={h}");
+    let missing = export(&doc, "page:3").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn keep_lines_keeps_wrapped_paragraph_together_when_widow_is_off() {
+    // wrap11 文本在 A4 上折成两行。50 个空段只剩一行空位。
+    // 关闭 widowControl 时第一行会留在页 1；keepLines 则两行一起到页 2。
+    let wrap = "This line is intentionally long enough that it should not fit on one A4 content width at Calibri eleven point without wrapping in Word.";
+    let mut paras = paragraphs(50);
+    paras.push(json!({ "text": wrap }));
+    let src = tmp("keep-lines-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": paras }
+    }));
+    let split = inject_ppr_child_at(&src, 50, "widow-off", r#"<w:widowControl w:val="0"/>"#);
+    let (_, _, s1) = decode_png(&export(&split, "page:1").unwrap());
+    let (_, _, s2) = decode_png(&export(&split, "page:2").unwrap());
+    let (_, _, _, h1) = ink_box(&s1, 794, 1123);
+    let (_, _, _, h2) = ink_box(&s2, 794, 1123);
+    assert!(
+        h1 <= 16,
+        "widow off should leave a short first-line band, h1={h1}"
+    );
+    assert!(
+        h2 <= 16,
+        "widow off should send the second line to page 2, h2={h2}"
+    );
+
+    let kept = inject_ppr_child_at(
+        &src,
+        50,
+        "keep-lines",
+        r#"<w:widowControl w:val="0"/><w:keepLines/>"#,
+    );
+    let (_, _, k1) = decode_png(&export(&kept, "page:1").unwrap());
+    let (_, _, k2) = decode_png(&export(&kept, "page:2").unwrap());
+    assert!(
+        k1.iter().all(|b| *b == 255),
+        "keepLines should move the whole wrapped paragraph to page 2"
+    );
+    let (_, ky, _, kh) = ink_box(&k2, 794, 1123);
+    assert!(
+        ky >= 96 && ky <= 105,
+        "kept wrapped para should start near the page-2 body top, ky={ky}"
+    );
+    assert!(kh >= 20, "page 2 should show both wrapped lines, kh={kh}");
 }
 
 #[cfg(windows)]
@@ -597,11 +769,592 @@ fn opaque_inline_png_respects_left_indent() {
 
 #[cfg(windows)]
 #[test]
-fn scaled_inline_png_extent_is_not_implemented() {
-    // 源 64x32，extent 报 96x48 → 缩放 NI（本切片只 1:1）。
-    let doc = create_inline_png("pic-scale", "opaque-64x32-red.png", 914_400, 457_200, None);
-    let err = export(&doc, "page:1").unwrap_err();
+fn scaled_inline_png_upscale_matches_extent_ink_box() {
+    // 源 64×32，extent 1 英寸 × 0.5 英寸 → 96×48 @96dpi（914400/457200 EMU 整除，截断与四舍五入相同）。
+    let doc = create_inline_png(
+        "pic-scale-up",
+        "opaque-64x32-red.png",
+        914_400,
+        457_200,
+        None,
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 96, 48));
+}
+
+#[cfg(windows)]
+#[test]
+fn scaled_inline_png_downscale_matches_extent_ink_box() {
+    // 源 64×32，extent 0.5 英寸 × 0.25 英寸 → 32×16 @96dpi。
+    let doc = create_inline_png(
+        "pic-scale-down",
+        "opaque-64x32-red.png",
+        304_800,
+        152_400,
+        None,
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 32, 16));
+}
+
+#[cfg(windows)]
+#[test]
+fn scaled_inline_png_nonuniform_matches_extent_ink_box() {
+    // 源 64×32，横向 2 倍、纵向 0.5 倍 → 128×16 @96dpi。
+    let doc = create_inline_png(
+        "pic-scale-stretch",
+        "opaque-64x32-red.png",
+        1_219_200,
+        152_400,
+        None,
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 128, 16));
+}
+
+#[cfg(windows)]
+#[test]
+fn scaled_inline_png_extent_still_truncates_not_rounds() {
+    // 96 dpi 下每像素 9525 EMU。923924 EMU / 9525 = 96.999…，截断为 96，四舍五入会变成 97。
+    let doc = create_inline_png(
+        "pic-scale-trunc",
+        "opaque-64x32-red.png",
+        923_924,
+        457_200,
+        None,
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 96, 48));
+}
+
+#[cfg(windows)]
+fn create_text_then_picture(tag: &str, text: &str, png_name: &str, cx: i64, cy: i64) -> PathBuf {
+    let src = create_text(tag, text);
+    let pid = first_para_id(&src);
+    apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": pid,
+            "file": fixture_png(png_name).to_string_lossy(),
+            "cx": cx,
+            "cy": cy
+        }]),
+    )
+}
+
+#[cfg(windows)]
+fn append_text_run(src: &std::path::Path, tag: &str, text: &str) -> PathBuf {
+    use std::io::{Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-{tag}.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut zout = ZipWriter::new(std::fs::File::create(&out).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for i in 0..zin.len() {
+        let mut file = zin.by_index(i).unwrap();
+        let name = file.name().to_string();
+        let mut data = Vec::new();
+        file.read_to_end(&mut data).unwrap();
+        if name == "word/document.xml" {
+            let xml = String::from_utf8(data).unwrap();
+            let pos = xml.find("</w:p>").expect("p end");
+            let injected = format!(
+                "{}<w:r><w:t>{}</w:t></w:r>{}",
+                &xml[..pos],
+                text,
+                &xml[pos..]
+            );
+            zout.start_file(name, opts).unwrap();
+            zout.write_all(injected.as_bytes()).unwrap();
+        } else {
+            zout.start_file(name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+    }
+    zout.finish().unwrap();
+    out
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_letter_then_inline_png_shares_the_line() {
+    // 「A」后接 64×32 红图。图高决定行高，图顶应在正文原点 96；墨迹宽应覆盖字母和图。
+    let doc = create_text_then_picture("mix-a-pic", "A", "opaque-64x32-red.png", 609_600, 304_800);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(y, 96);
+    assert_eq!(h, 32);
+    assert!(x <= 97, "x={x}");
+    assert!(w >= 70 && w <= 90, "expected A plus 64px image, got {w}");
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_inline_png_then_letter_shares_the_line() {
+    let pic = create_inline_png(
+        "mix-pic-src",
+        "opaque-64x32-red.png",
+        609_600,
+        304_800,
+        None,
+    );
+    let doc = append_text_run(&pic, "a", "A");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, y, h), (96, 96, 32));
+    assert!(w >= 70 && w <= 90, "expected 64px image plus A, got {w}");
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_inline_png_wraps_following_text_to_the_next_line() {
+    // 64px 图占去行首后，wrap11 长句放不下剩余宽度，应折到图下方。
+    let wrap = "This line is intentionally long enough that it should not fit on one A4 content width at Calibri eleven point without wrapping in Word.";
+    let pic = create_inline_png(
+        "mix-wrap-src",
+        "opaque-64x32-red.png",
+        609_600,
+        304_800,
+        None,
+    );
+    let doc = append_text_run(&pic, "wrap", wrap);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(x, 96);
+    assert_eq!(y, 96);
+    assert!(w >= 200, "wrapped text should still be wide, w={w}");
+    // 图高 32 + 至少一行文字（约 18px 行盒，墨迹再矮一点）
+
+    assert!(h >= 40, "text should wrap below the picture, h={h}");
+}
+
+#[cfg(windows)]
+fn after_blip(xml: &str, insert: &str) -> String {
+    if let Some(pos) = xml.find("</a:blip>") {
+        let end = pos + "</a:blip>".len();
+        format!("{}{}{}", &xml[..end], insert, &xml[end..])
+    } else if let Some(pos) = xml.find("<a:blip ") {
+        let rel = xml[pos..].find("/>").expect("self-closing blip");
+        let end = pos + rel + 2;
+        format!("{}{}{}", &xml[..end], insert, &xml[end..])
+    } else {
+        panic!("no a:blip in document.xml");
+    }
+}
+
+#[cfg(windows)]
+fn insert_src_rect(src: &std::path::Path, tag: &str, l: i64, t: i64, r: i64, b: i64) -> PathBuf {
+    let rect = format!(r#"<a:srcRect l="{l}" t="{t}" r="{r}" b="{b}"/>"#);
+    rewrite_document_xml(src, tag, |xml| after_blip(xml, &rect))
+}
+
+#[cfg(windows)]
+fn insert_alpha_mod_fix(src: &std::path::Path, tag: &str, amt: Option<&str>) -> PathBuf {
+    let tag_xml = match amt {
+        None => "<a:alphaModFix/>".to_string(),
+        Some(amt) => format!(r#"<a:alphaModFix amt="{amt}"/>"#),
+    };
+    rewrite_document_xml(src, tag, |xml| {
+        // Turn a self-closing blip into an element so the fix lives inside it.
+        if let Some(pos) = xml.find("<a:blip ") {
+            if let Some(rel) = xml[pos..].find("/>") {
+                let end = pos + rel;
+                // `<a:blip .../>` → `<a:blip ...>FIX</a:blip>`
+                return format!("{}>{}</a:blip>{}", &xml[..end], tag_xml, &xml[end + 2..]);
+            }
+        }
+        if let Some(pos) = xml.find("<a:blip ") {
+            if let Some(gt) = xml[pos..].find('>') {
+                let end = pos + gt + 1;
+                return format!("{}{}{}", &xml[..end], tag_xml, &xml[end..]);
+            }
+        }
+        panic!("no a:blip in document.xml");
+    })
+}
+
+#[cfg(windows)]
+fn pixel(rgb: &[u8], page_w: u32, x: u32, y: u32) -> [u8; 3] {
+    let i = (y as usize * page_w as usize + x as usize) * 3;
+    [rgb[i], rgb[i + 1], rgb[i + 2]]
+}
+
+#[cfg(windows)]
+#[test]
+fn cropped_inline_png_keeps_source_pixels_when_extent_matches_window() {
+    // 64×32 四色图，四边各裁 25%（整像素 16/8），窗口 32×16，extent 亦为 32×16。
+    let src = create_inline_png("crop-11-src", "quad-64x32.png", 304_800, 152_400, None);
+    let doc = insert_src_rect(&src, "rect", 25_000, 25_000, 25_000, 25_000);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 32, 16));
+    assert_eq!(pixel(&rgb, 794, 96, 96), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 111, 96), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 112, 96), [0, 255, 0]);
+    assert_eq!(pixel(&rgb, 794, 127, 96), [0, 255, 0]);
+    assert_eq!(pixel(&rgb, 794, 96, 103), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 96, 104), [0, 0, 255]);
+    assert_eq!(pixel(&rgb, 794, 112, 104), [255, 255, 0]);
+    assert_eq!(pixel(&rgb, 794, 127, 111), [255, 255, 0]);
+}
+
+#[cfg(windows)]
+#[test]
+fn cropped_inline_png_scales_to_extent() {
+    // 同样裁出 32×16，再按 extent 拉到 64×32。四色块内部应保持原色。
+    let src = create_inline_png("crop-scale-src", "quad-64x32.png", 609_600, 304_800, None);
+    let doc = insert_src_rect(&src, "rect", 25_000, 25_000, 25_000, 25_000);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 64, 32));
+    assert_eq!(pixel(&rgb, 794, 104, 104), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 136, 104), [0, 255, 0]);
+    assert_eq!(pixel(&rgb, 794, 104, 120), [0, 0, 255]);
+    assert_eq!(pixel(&rgb, 794, 136, 120), [255, 255, 0]);
+}
+
+#[cfg(windows)]
+#[test]
+fn cropped_inline_png_rejects_half_pixel_src_rect() {
+    // 1% of 64px is not a whole pixel (same percent_px rule as PPT).
+    let src = create_inline_png("crop-half-src", "quad-64x32.png", 609_600, 304_800, None);
+    let doc = insert_src_rect(&src, "rect", 1_000, 0, 0, 0);
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportPageImage",
+        "path": doc.to_string_lossy(),
+        "id": "page:1",
+        "output": png_path(&doc, "page:1").to_string_lossy(),
+    })
+    .to_string())
+    .unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn transparent_inline_png_right_half_is_clear() {
+    let doc = create_inline_png(
+        "alpha-left",
+        "alpha-64x32-left-red.png",
+        609_600,
+        304_800,
+        None,
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 32, 32));
+    assert_eq!(pixel(&rgb, 794, 96, 96), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 127, 127), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 128, 96), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, 794, 159, 127), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn transparent_inline_png_half_alpha_composites_over_white() {
+    // 128/255 红叠白：与 PPT blend_src_over 同一套整数公式，结果是 (255,127,127)。
+    let doc = create_inline_png(
+        "alpha-128",
+        "alpha-64x32-red-128.png",
+        609_600,
+        304_800,
+        None,
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 64, 32));
+    assert_eq!(pixel(&rgb, 794, 96, 96), [255, 127, 127]);
+    assert_eq!(pixel(&rgb, 794, 127, 111), [255, 127, 127]);
+}
+
+#[cfg(windows)]
+#[test]
+fn noop_alpha_mod_fix_still_exports_opaque_png() {
+    let src = create_inline_png(
+        "alpha-fix-src",
+        "opaque-64x32-red.png",
+        609_600,
+        304_800,
+        None,
+    );
+    let empty = insert_alpha_mod_fix(&src, "empty", None);
+    let (_, _, rgb) = decode_png(&export(&empty, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 64, 32));
+    let full = insert_alpha_mod_fix(&src, "amt", Some("100000"));
+    let (_, _, rgb) = decode_png(&export(&full, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 64, 32));
+}
+
+#[cfg(windows)]
+#[test]
+fn nonzero_alpha_mod_fix_is_not_implemented() {
+    let src = create_inline_png(
+        "alpha-amt-src",
+        "opaque-64x32-red.png",
+        609_600,
+        304_800,
+        None,
+    );
+    let doc = insert_alpha_mod_fix(&src, "amt50", Some("50000"));
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportPageImage",
+        "path": doc.to_string_lossy(),
+        "id": "page:1",
+        "output": png_path(&doc, "page:1").to_string_lossy(),
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+fn first_pic_id(src: &std::path::Path) -> String {
+    let RunOutput::Inspect(tree) = run_ok(json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": src.to_string_lossy(),
+        "scope": { "from": 1, "maxParas": 8 }
+    })) else {
+        panic!("inspect");
+    };
+    if let Some(id) = tree["paragraphs"][0]["pictures"][0]["id"].as_str() {
+        return id.to_string();
+    }
+    format!("{}/pic:1", first_para_id(src))
+}
+
+#[cfg(windows)]
+fn apply_float_wrap(src: &std::path::Path, wrap: &str, extra: serde_json::Value) -> PathBuf {
+    let mut op = json!({
+        "op": "setPictureWrap",
+        "id": first_pic_id(src),
+        "kind": "anchor",
+        "wrap": wrap
+    });
+    if let Some(map) = extra.as_object() {
+        for (k, v) in map {
+            op[k] = v.clone();
+        }
+    }
+    apply_ops(src, json!([op]))
+}
+
+#[cfg(windows)]
+fn set_behind_doc(src: &std::path::Path, tag: &str, behind: bool) -> PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let key = "behindDoc=\"";
+        let Some(pos) = xml.find(key) else {
+            panic!("no behindDoc");
+        };
+        let start = pos + key.len();
+        let end = xml[start..].find('"').expect("quote") + start;
+        format!(
+            "{}{}{}",
+            &xml[..start],
+            if behind { "1" } else { "0" },
+            &xml[end..]
+        )
+    })
+}
+
+/// Fixture ink of opaque-64x32-red.png, not pure [255,0,0].
+const FIXTURE_RED: [u8; 3] = [220, 20, 60];
+
+const WRAP11: &str = "This line is intentionally long enough that it should not fit on one A4 content width at Calibri eleven point without wrapping in Word.";
+
+#[cfg(windows)]
+#[test]
+fn float_square_right_leaves_text_on_the_left() {
+    // 图靠正文右缘、square 绕排（左右默认 dist 180 twip = 12px）。文字应留在图左侧。
+    let src = create_text("float-sq-src", WRAP11);
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let doc = apply_float_wrap(
+        &pic,
+        "square",
+        json!({ "alignH": "right", "alignV": "top" }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    // 右对齐：x = 794 - 96 - 64 = 634。
+    assert_eq!(pixel(&rgb, 794, 634, 96), FIXTURE_RED);
+    assert_eq!(pixel(&rgb, 794, 697, 127), FIXTURE_RED);
+    // 文字不应侵入图左 12px 间距之内。
+    for x in 622..698 {
+        for y in 96..128 {
+            if pixel(&rgb, 794, x, y) != FIXTURE_RED && pixel(&rgb, 794, x, y) != [255, 255, 255] {
+                panic!("text ink at ({x},{y}) overlaps square wrap box");
+            }
+        }
+    }
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(y, 96);
+    assert!(
+        x <= 97,
+        "text should still start near the left margin, x={x}"
+    );
+    assert!(w >= 200, "wrapped text plus picture should be wide, w={w}");
+    assert!(h >= 32, "h={h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn float_top_and_bottom_moves_text_below_the_picture() {
+    let src = create_text("float-tb-src", "A");
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let doc = apply_float_wrap(&pic, "topAndBottom", json!({ "offsetX": 0, "offsetY": 0 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(pixel(&rgb, 794, 96, 96), FIXTURE_RED);
+    assert_eq!(
+        ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED),
+        (96, 96, 64, 32)
+    );
+    // 「A」应到图下方，不再与 32px 图并排。
+    let (ax, ay, aw, ah) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert!(ay >= 128, "text should start below the picture, ay={ay}");
+    assert!(ax <= 97, "ax={ax}");
+    assert_eq!((aw, ah), (9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn float_none_behind_lets_text_paint_over_the_picture() {
+    let src = create_text("float-behind-src", "A");
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    // setPictureWrap wrap=none 默认 behindDoc=1。
+    let doc = apply_float_wrap(&pic, "none", json!({ "offsetX": 0, "offsetY": 0 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(pixel(&rgb, 794, 96, 96), FIXTURE_RED);
+    // 「A」墨迹盖在红图上。框左上角 (96,101) 可能仍是底图像素，取字干核对。
+    assert_eq!(
+        ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED),
+        (96, 101, 9, 9)
+    );
+    assert_eq!(pixel(&rgb, 794, 100, 107), [0, 0, 0]);
+}
+
+#[cfg(windows)]
+#[test]
+fn float_none_in_front_covers_text() {
+    let src = create_text("float-front-src", "A");
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let behind = apply_float_wrap(&pic, "none", json!({ "offsetX": 0, "offsetY": 0 }));
+    let doc = set_behind_doc(&behind, "front", false);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    // 图在文字之上，字母被红像素盖住。
+    assert_eq!(pixel(&rgb, 794, 96, 101), FIXTURE_RED);
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 64, 32));
+}
+
+#[cfg(windows)]
+#[test]
+fn float_tight_without_polygon_wraps_like_square() {
+    let src = create_text("float-tight-src", WRAP11);
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let doc = apply_float_wrap(&pic, "tight", json!({ "alignH": "right", "alignV": "top" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(pixel(&rgb, 794, 634, 96), FIXTURE_RED);
+    for x in 622..698 {
+        for y in 96..128 {
+            if pixel(&rgb, 794, x, y) != FIXTURE_RED && pixel(&rgb, 794, x, y) != [255, 255, 255] {
+                panic!("text ink at ({x},{y}) overlaps tight-as-square wrap box");
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn ink_box_of_color(rgb: &[u8], w: u32, h: u32, color: [u8; 3]) -> (u32, u32, u32, u32) {
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    let mut seen = false;
+    for y in 0..h {
+        for x in 0..w {
+            if pixel(rgb, w, x, y) == color {
+                seen = true;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    assert!(seen, "color not found");
+    (min_x, min_y, max_x - min_x + 1, max_y - min_y + 1)
+}
+
+#[cfg(windows)]
+fn ink_box_excluding(rgb: &[u8], w: u32, h: u32, skip: [u8; 3]) -> (u32, u32, u32, u32) {
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    let mut seen = false;
+    for y in 0..h {
+        for x in 0..w {
+            let p = pixel(rgb, w, x, y);
+            if p != [255, 255, 255] && p != skip {
+                seen = true;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    assert!(seen, "no non-skip ink");
+    (min_x, min_y, max_x - min_x + 1, max_y - min_y + 1)
 }
 
 #[cfg(windows)]
@@ -701,20 +1454,84 @@ fn table_fill_without_borders_exact_rgb() {
 }
 
 #[cfg(windows)]
-#[test]
-fn table_cell_with_text_is_not_implemented() {
-    let src = tmp("tbl-text");
+fn create_table(tag: &str, cells: Vec<Vec<&'static str>>) -> PathBuf {
+    let src = tmp(tag);
     run_ok(json!({
         "schemaVersion": 1,
         "action": "create",
         "path": src.to_string_lossy(),
         "document": {
             "paragraphs": [{ "text": "" }],
-            "tables": [{ "cells": [["A", ""], ["", ""]] }]
+            "tables": [{ "cells": cells }]
         }
     }));
-    let err = export(&src, "page:1").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    src
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_latin_text_stays_inside_default_grid() {
+    // 空段后 2×2 默认表：边框墨迹仍是 (96,114) 193×38。
+    // 「A」画在首格默认左距 108 twip 内，不把盒子撑出网格。
+    let doc = create_table("tbl-text", vec![vec!["A", ""], vec!["", ""]]);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 114, 193, 38));
+    // 内容区应有字形墨迹（不只是边框）。
+    let mut marked = 0u32;
+    for y in 118..132 {
+        for x in 102..130 {
+            let i = ((y * 794 + x) * 3) as usize;
+            if rgb[i..i + 3] != [255, 255, 255] {
+                marked += 1;
+            }
+        }
+    }
+    assert!(
+        marked > 10,
+        "expected Calibri A ink inside first cell, marked={marked}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn default_tbl_cell_mar_keeps_empty_table_ink_box() {
+    let src = create_empty_table("tbl-mar0", 2, 2);
+    let doc = rewrite_document_xml(&src, "cellmar", |xml| {
+        let needle = "</w:tblPr>";
+        assert!(xml.contains(needle), "tblPr");
+        let mar = concat!(
+            r#"<w:tblCellMar>"#,
+            r#"<w:top w:w="0" w:type="dxa"/>"#,
+            r#"<w:left w:w="108" w:type="dxa"/>"#,
+            r#"<w:bottom w:w="0" w:type="dxa"/>"#,
+            r#"<w:right w:w="108" w:type="dxa"/>"#,
+            r#"</w:tblCellMar>"#,
+            r#"<w:tblLayout w:type="autofit"/>"#,
+        );
+        xml.replacen(needle, &format!("{mar}{needle}"), 1)
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 114, 193, 38));
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_latin_wrap_grows_the_row() {
+    let doc = create_table(
+        "tbl-wrap",
+        vec![vec![
+            "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen",
+            "",
+        ], vec!["", ""]],
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, y), (96, 114));
+    assert_eq!(w, 193);
+    assert!(
+        h > 50,
+        "wrapped cell text should grow the auto row taller than two empty rows, got h={h}"
+    );
 }
 
 #[cfg(windows)]
@@ -855,10 +1672,421 @@ fn header_and_body_stack_without_body_shift() {
     assert!(w >= 8);
 }
 
+fn create_with_footer(tag: &str, body: &str, footer: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": body }],
+            "footers": [{ "type": "default", "paragraphs": [{ "text": footer }] }]
+        }
+    }));
+    src
+}
+
+fn create_with_header_and_footer(tag: &str, body: &str, header: &str, footer: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": body }],
+            "headers": [{ "type": "default", "paragraphs": [{ "text": header }] }],
+            "footers": [{ "type": "default", "paragraphs": [{ "text": footer }] }]
+        }
+    }));
+    src
+}
+
 #[cfg(windows)]
 #[test]
-fn header_with_table_is_not_implemented() {
-    let src = tmp("hdr-tbl");
+fn default_footer_letter_matches_ink_bottom() {
+    // oracle：footer=708，A4 高 16838，Calibri 11 行进 268 → 内容顶 15862 twip ≈ 1057 px；
+    // 「F」墨迹顶约 1062（与页眉/正文同源 +5）。
+    let doc = create_with_footer("ftr-only", "", "F");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(y, 1062, "x={x} y={y} w={w} h={h}");
+    assert!(x == 96 || x == 97, "x={x}");
+    assert!(h >= 8 && w >= 6, "w={w} h={h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn blank_footer_does_not_shift_body_ink() {
+    let doc = create_with_footer("ftr-blank", "A", "");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn footer_and_body_stack_without_body_shift() {
+    let doc = create_with_footer("ftr-both", "A", "F");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(x, 96);
+    assert_eq!(y, 101); // body top unchanged
+                        // 页脚「F」墨迹约在 1062..；合成盒底应覆盖到页脚。
+    assert!(y + h > 1068, "h={h} bottom={}", y + h - 1);
+    assert!(w >= 8);
+}
+
+#[cfg(windows)]
+#[test]
+fn header_footer_and_body_stack_without_body_shift() {
+    let doc = create_with_header_and_footer("hf-both", "A", "H", "F");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(x, 96);
+    assert_eq!(y, 52); // header top
+    assert!(y + h > 1068, "h={h} bottom={}", y + h - 1);
+    assert!(w >= 8);
+}
+
+fn create_hf(
+    tag: &str,
+    para_count: usize,
+    body_first: &str,
+    headers: &[(&str, &str)],
+    footers: &[(&str, &str)],
+) -> PathBuf {
+    let src = tmp(tag);
+    let mut paras: Vec<serde_json::Value> = Vec::new();
+    if para_count == 0 {
+        paras.push(json!({ "text": body_first }));
+    } else if body_first.is_empty() {
+        paras = paragraphs(para_count);
+    } else {
+        paras.push(json!({ "text": body_first }));
+        if para_count > 1 {
+            paras.extend(paragraphs(para_count - 1));
+        }
+    }
+    let headers_json: Vec<serde_json::Value> = headers
+        .iter()
+        .map(|(ty, text)| json!({ "type": ty, "paragraphs": [{ "text": text }] }))
+        .collect();
+    let footers_json: Vec<serde_json::Value> = footers
+        .iter()
+        .map(|(ty, text)| json!({ "type": ty, "paragraphs": [{ "text": text }] }))
+        .collect();
+    let mut document = json!({ "paragraphs": paras });
+    if !headers_json.is_empty() {
+        document["headers"] = json!(headers_json);
+    }
+    if !footers_json.is_empty() {
+        document["footers"] = json!(footers_json);
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": document
+    }));
+    src
+}
+
+fn export_rgb(doc: &std::path::Path, id: &str) -> (u32, u32, Vec<u8>) {
+    decode_png(&export(doc, id).unwrap())
+}
+
+#[cfg(windows)]
+#[test]
+fn title_page_uses_first_header_not_default() {
+    let first = create_hf("hf-first-only", 52, "", &[("first", "F")], &[]);
+    let both = create_hf(
+        "hf-first-default",
+        52,
+        "",
+        &[("first", "F"), ("default", "D")],
+        &[],
+    );
+    let def = create_hf("hf-default-only", 52, "", &[("default", "D")], &[]);
+    let (_, _, p1) = export_rgb(&both, "page:1");
+    let (_, _, f1) = export_rgb(&first, "page:1");
+    let (_, _, d1) = export_rgb(&def, "page:1");
+    assert_eq!(p1, f1, "page 1 should use the first header");
+    assert_ne!(p1, d1, "page 1 must not leak the default header");
+    let (x, y, w, h) = ink_box(&p1, 794, 1123);
+    assert_eq!(y, 52, "x={x} y={y} w={w} h={h}");
+    assert!(x == 96 || x == 97, "x={x}");
+    let (_, _, p2) = export_rgb(&both, "page:2");
+    let (_, _, d2) = export_rgb(&def, "page:2");
+    assert_eq!(p2, d2, "later odd page should use the default header");
+    let (_, y2, _, _) = ink_box(&p2, 794, 1123);
+    assert_eq!(y2, 52);
+}
+
+#[cfg(windows)]
+#[test]
+fn even_and_odd_uses_even_header_on_page_two() {
+    let even = create_hf("hf-even-only", 52, "", &[("even", "E")], &[]);
+    let both = create_hf(
+        "hf-even-default",
+        52,
+        "",
+        &[("even", "E"), ("default", "D")],
+        &[],
+    );
+    let def = create_hf("hf-odd-default", 52, "", &[("default", "D")], &[]);
+    let (_, _, p1) = export_rgb(&both, "page:1");
+    let (_, _, d1) = export_rgb(&def, "page:1");
+    assert_eq!(p1, d1, "odd page should use the default header");
+    let (_, _, p2) = export_rgb(&both, "page:2");
+    let (_, _, e2) = export_rgb(&even, "page:2");
+    let (_, _, d2) = export_rgb(&def, "page:2");
+    assert_eq!(p2, e2, "even page should use the even header");
+    assert_ne!(p2, d2, "even page must not leak the default header");
+    let (x, y, w, h) = ink_box(&p2, 794, 1123);
+    assert_eq!(y, 52, "x={x} y={y} w={w} h={h}");
+    assert!(x == 96 || x == 97, "x={x}");
+}
+
+#[cfg(windows)]
+#[test]
+fn title_and_even_odd_select_first_even_then_default() {
+    let both = create_hf(
+        "hf-all-types",
+        103,
+        "",
+        &[("first", "F"), ("even", "E"), ("default", "D")],
+        &[],
+    );
+    let first = create_hf("hf-all-first", 103, "", &[("first", "F")], &[]);
+    let even = create_hf("hf-all-even", 103, "", &[("even", "E")], &[]);
+    let def = create_hf("hf-all-def", 103, "", &[("default", "D")], &[]);
+    assert_eq!(
+        export_rgb(&both, "page:1").2,
+        export_rgb(&first, "page:1").2,
+        "section first page uses first"
+    );
+    assert_eq!(
+        export_rgb(&both, "page:2").2,
+        export_rgb(&even, "page:2").2,
+        "page 2 uses even"
+    );
+    assert_eq!(
+        export_rgb(&both, "page:3").2,
+        export_rgb(&def, "page:3").2,
+        "later odd page uses default"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn title_page_without_first_header_is_blank_and_keeps_body_origin() {
+    let src = create_hf("hf-title-missing-first", 1, "A", &[("default", "D")], &[]);
+    let out = apply_ops(
+        &src,
+        json!([{ "op": "setTitlePage", "id": "section:1", "titlePage": true }]),
+    );
+    let (_, _, rgb) = export_rgb(&out, "page:1");
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn even_and_odd_without_even_header_is_blank_on_page_two() {
+    let src = create_hf("hf-even-missing", 52, "", &[("default", "D")], &[]);
+    let out = apply_ops(
+        &src,
+        json!([{
+            "op": "setEvenAndOddHeaders",
+            "id": "docx:document",
+            "evenAndOdd": true
+        }]),
+    );
+    let (_, _, p1) = export_rgb(&out, "page:1");
+    let (x, y, w, h) = ink_box(&p1, 794, 1123);
+    assert_eq!(y, 52, "x={x} y={y} w={w} h={h}");
+    let (_, _, p2) = export_rgb(&out, "page:2");
+    assert!(
+        p2.iter().all(|&b| b == 255),
+        "missing even header must be blank, not the default"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn title_page_uses_first_footer_not_default() {
+    let first = create_hf("ft-first-only", 52, "", &[], &[("first", "F")]);
+    let both = create_hf(
+        "ft-first-default",
+        52,
+        "",
+        &[],
+        &[("first", "F"), ("default", "D")],
+    );
+    let def = create_hf("ft-default-only", 52, "", &[], &[("default", "D")]);
+    let (_, _, p1) = export_rgb(&both, "page:1");
+    let (_, _, f1) = export_rgb(&first, "page:1");
+    let (_, _, d1) = export_rgb(&def, "page:1");
+    assert_eq!(p1, f1, "page 1 should use the first footer");
+    assert_ne!(p1, d1, "page 1 must not leak the default footer");
+    let (x, y, w, h) = ink_box(&p1, 794, 1123);
+    assert_eq!(y, 1062, "x={x} y={y} w={w} h={h}");
+    let (_, _, p2) = export_rgb(&both, "page:2");
+    let (_, _, d2) = export_rgb(&def, "page:2");
+    assert_eq!(p2, d2, "later odd page should use the default footer");
+}
+
+#[cfg(windows)]
+#[test]
+fn even_and_odd_uses_even_footer_on_page_two() {
+    let even = create_hf("ft-even-only", 52, "", &[], &[("even", "E")]);
+    let both = create_hf(
+        "ft-even-default",
+        52,
+        "",
+        &[],
+        &[("even", "E"), ("default", "D")],
+    );
+    let def = create_hf("ft-odd-default", 52, "", &[], &[("default", "D")]);
+    let (_, _, p1) = export_rgb(&both, "page:1");
+    let (_, _, d1) = export_rgb(&def, "page:1");
+    assert_eq!(p1, d1, "odd page should use the default footer");
+    let (_, _, p2) = export_rgb(&both, "page:2");
+    let (_, _, e2) = export_rgb(&even, "page:2");
+    let (_, _, d2) = export_rgb(&def, "page:2");
+    assert_eq!(p2, e2, "even page should use the even footer");
+    assert_ne!(p2, d2, "even page must not leak the default footer");
+    let (x, y, w, h) = ink_box(&p2, 794, 1123);
+    assert_eq!(y, 1062, "x={x} y={y} w={w} h={h}");
+}
+
+fn inspect_tree(src: &std::path::Path) -> serde_json::Value {
+    let RunOutput::Inspect(tree) = run_ok(json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": src.to_string_lossy(),
+        "scope": { "from": 1, "maxParas": 20, "headerFooter": true }
+    })) else {
+        panic!("inspect");
+    };
+    tree
+}
+
+fn first_hf_para_id(src: &std::path::Path, kind: &str, typ: &str) -> String {
+    let tree = inspect_tree(src);
+    let arr = if kind == "header" {
+        tree.get("headers")
+            .or_else(|| tree.pointer("/document/headers"))
+    } else {
+        tree.get("footers")
+            .or_else(|| tree.pointer("/document/footers"))
+    };
+    let arr = arr.and_then(|v| v.as_array()).unwrap_or_else(|| {
+        panic!("no {kind}s in inspect: {tree}");
+    });
+    for item in arr {
+        if item
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("default")
+            == typ
+        {
+            if let Some(id) = item.pointer("/paragraphs/0/id").and_then(|v| v.as_str()) {
+                return id.to_string();
+            }
+        }
+    }
+    // 创建后的页眉段落 id 常见为 header:{type}:1/para:…
+    if let Some(id) = arr
+        .first()
+        .and_then(|item| item.pointer("/paragraphs/0/id"))
+        .and_then(|v| v.as_str())
+    {
+        return id.to_string();
+    }
+    panic!("no {kind}:{typ} para id in {tree}");
+}
+
+fn insert_hf_picture(src: &std::path::Path, typ: &str, kind: &str) -> PathBuf {
+    let pid = first_hf_para_id(src, kind, typ);
+    apply_ops(
+        src,
+        json!([{
+            "op": "insertPicture",
+            "id": pid,
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    )
+}
+
+fn insert_hf_field(
+    src: &std::path::Path,
+    typ: &str,
+    kind: &str,
+    instr: &str,
+    result: Option<&str>,
+) -> PathBuf {
+    let pid = first_hf_para_id(src, kind, typ);
+    let mut op = json!({
+        "op": "insertField",
+        "id": pid,
+        "instr": instr
+    });
+    if let Some(result) = result {
+        op["result"] = json!(result);
+    }
+    apply_ops(src, json!([op]))
+}
+
+fn pixel_ink_at(rgb: &[u8], w: u32, x: u32, y: u32) -> bool {
+    let i = ((y * w + x) as usize) * 3;
+    rgb[i] != 255 || rgb[i + 1] != 255 || rgb[i + 2] != 255
+}
+
+fn ink_box_in(
+    rgb: &[u8],
+    w: u32,
+    h: u32,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    let mut minx = w;
+    let mut miny = h;
+    let mut maxx = 0u32;
+    let mut maxy = 0u32;
+    let mut found = false;
+    for y in y0..y1.min(h) {
+        for x in x0..x1.min(w) {
+            if pixel_ink_at(rgb, w, x, y) {
+                found = true;
+                if x < minx {
+                    minx = x;
+                }
+                if y < miny {
+                    miny = y;
+                }
+                if x > maxx {
+                    maxx = x;
+                }
+                if y > maxy {
+                    maxy = y;
+                }
+            }
+        }
+    }
+    if found {
+        Some((minx, miny, maxx - minx + 1, maxy - miny + 1))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn header_table_is_drawn_in_header_band() {
+    let src = tmp("hdr-tbl-drawn");
     run_ok(json!({
         "schemaVersion": 1,
         "action": "create",
@@ -872,6 +2100,2165 @@ fn header_with_table_is_not_implemented() {
             }]
         }
     }));
-    let err = export(&src, "page:1").unwrap_err();
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(y < 96, "header table should sit above the body top, y={y}");
+    assert!(w >= 180 && h >= 30, "x={x} y={y} w={w} h={h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn footer_table_is_drawn_near_bottom() {
+    let src = tmp("ftr-tbl-drawn");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "footers": [{
+                "type": "default",
+                "paragraphs": [{ "text": "" }],
+                "tables": [{ "cells": [["", ""], ["", ""]] }]
+            }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        y + h > 1000,
+        "footer table should sit near the bottom, y={y} h={h}"
+    );
+    assert!(w >= 180 && h >= 30, "x={x} y={y} w={w} h={h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn first_header_table_is_drawn_only_on_first_page() {
+    let src = tmp("hdr-first-tbl-drawn");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": paragraphs(52),
+            "headers": [{
+                "type": "first",
+                "paragraphs": [{ "text": "" }],
+                "tables": [{ "cells": [["", ""], ["", ""]] }]
+            }]
+        }
+    }));
+    let (_, _, p1) = decode_png(&export(&src, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&p1, 794, 1123);
+    assert!(y < 96 && w >= 180 && h >= 30, "x={x} y={y} w={w} h={h}");
+    let (_, _, p2) = decode_png(&export(&src, "page:2").unwrap());
+    assert!(
+        p2.iter().all(|&b| b == 255),
+        "page 2 has no default header and must stay blank"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn header_inline_png_is_drawn_in_header_band() {
+    let src = create_hf("hdr-pic-src", 1, "", &[("default", "")], &[]);
+    let doc = insert_hf_picture(&src, "default", "header");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!((w, h), (64, 32), "x={x} y={y} w={w} h={h}");
+    assert!(x == 96 || x == 97, "x={x}");
+    assert!(y < 96, "header image should sit above body top, y={y}");
+}
+
+#[cfg(windows)]
+#[test]
+fn footer_inline_png_is_drawn_near_bottom() {
+    let src = create_hf("ftr-pic-src", 1, "", &[], &[("default", "")]);
+    let doc = insert_hf_picture(&src, "default", "footer");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!((w, h), (64, 32), "x={x} y={y} w={w} h={h}");
+    assert!(y > 1000, "footer image should sit near the bottom, y={y}");
+}
+
+#[cfg(windows)]
+#[test]
+fn header_image_does_not_shift_body_origin() {
+    let src = create_hf("hdr-pic-body-src", 1, "A", &[("default", "")], &[]);
+    let doc = insert_hf_picture(&src, "default", "header");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    // 正文 A 仍在 (96,101,9,9)；页眉图在其上方，不能把正文顶下去。
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    let body = ink_box_in(&rgb, 794, 1123, 90, 96, 200, 200);
+    assert!(
+        y < 96,
+        "header image should remain in the header band, ink={x},{y},{w},{h}"
+    );
+    assert!(
+        body.is_some(),
+        "body A should still be visible below the header image, union={x},{y},{w},{h}"
+    );
+    let (bx, by, bw, bh) = body.unwrap();
+    assert_eq!(
+        (bx, by, bw, bh),
+        (96, 101, 9, 9),
+        "body A origin moved: {bx},{by},{bw},{bh}; union={x},{y},{w},{h}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn header_page_field_uses_printed_page_number() {
+    let src = create_hf("hdr-page-src", 52, "", &[("default", "")], &[]);
+    let doc = insert_hf_field(&src, "default", "header", " PAGE ", Some("9"));
+    let (_, _, p1) = export_rgb(&doc, "page:1");
+    let (_, _, p2) = export_rgb(&doc, "page:2");
+    let b1 = ink_box(&p1, 794, 1123);
+    let b2 = ink_box(&p2, 794, 1123);
+    assert_eq!(b1.1, 52, "page 1 header field y={:?}", b1);
+    assert_eq!(b2.1, 52, "page 2 header field y={:?}", b2);
+    assert_ne!(p1, p2, "PAGE must change between page 1 and page 2");
+}
+
+#[cfg(windows)]
+#[test]
+fn header_numpages_field_is_drawn() {
+    let src = create_hf("hdr-numpages-src", 52, "", &[("default", "")], &[]);
+    let doc = insert_hf_field(&src, "default", "header", " NUMPAGES ", Some("0"));
+    let (_, _, p1) = export_rgb(&doc, "page:1");
+    let (_, _, p2) = export_rgb(&doc, "page:2");
+    let (_, y1, w1, h1) = ink_box(&p1, 794, 1123);
+    assert_eq!(y1, 52);
+    assert!(w1 >= 5 && h1 >= 7, "NUMPAGES ink w={w1} h={h1}");
+    assert_eq!(p1, p2, "NUMPAGES should be the same on every page");
+}
+
+#[cfg(windows)]
+#[test]
+fn header_date_field_uses_cached_result() {
+    let src = create_hf("hdr-date-src", 1, "", &[("default", "")], &[]);
+    let doc = insert_hf_field(&src, "default", "header", " DATE ", Some("XYZ"));
+    let (_, _, rgb) = export_rgb(&doc, "page:1");
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(y, 52, "x={x} y={y} w={w} h={h}");
+    assert!(
+        w >= 20,
+        "cached DATE result XYZ should be wider than one letter, w={w}"
+    );
+}
+
+#[test]
+fn header_unsupported_field_is_not_implemented() {
+    let src = create_hf("hdr-toc-src", 1, "", &[("default", "")], &[]);
+    let doc = insert_hf_field(&src, "default", "header", " TOC ", Some("x"));
+    let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[test]
+fn east_asia_ideograph_export_succeeds() {
+    // create 默认 eastAsia=宋体；非 Windows 走系统字体或江城黑体回退，不应再因非 ASCII 报 NI。
+    let src = create_text("cjk-export", "中");
+    export(&src, "page:1").unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn east_asia_ideograph_is_drawn() {
+    let src = create_text("cjk-yi", "中");
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    // 正文原点附近；宋体字形大小不必与 Calibri「A」的 9×9 一致。
+    assert!(x >= 90 && x <= 120, "x={x} y={y} w={w} h={h}");
+    assert!(y >= 90 && y <= 130, "x={x} y={y} w={w} h={h}");
+    assert!(w >= 8 && h >= 8, "w={w} h={h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_latin_and_cjk_is_drawn() {
+    let src = create_text("mix-cjk", "Hello 中文");
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(ink_box(&rgb, 794, 1123).1, y);
+    assert!(x >= 90 && x <= 110, "x={x}");
+    assert!(y >= 90 && y <= 130, "y={y}");
+    assert!(w >= 24, "w={w} h={h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn named_latin_font_is_drawn() {
+    let src = tmp("arial-a");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "runs": [{ "text": "A", "font": "Arial" }] }] }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(x >= 90 && x <= 120, "x={x} y={y} w={w} h={h}");
+    assert!(y >= 90 && y <= 130, "x={x} y={y} w={w} h={h}");
+    assert!(w >= 6 && h >= 6, "w={w} h={h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn footer_cjk_is_drawn_near_bottom() {
+    let doc = create_with_footer("ftr-cjk", "", "页");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(x >= 90 && x <= 120, "x={x} y={y} w={w} h={h}");
+    // 默认页脚内容底在 16130 twip 一带，墨迹应靠近页底而非正文 101。
+    assert!(y >= 1000, "y={y}");
+    assert!(w >= 8 && h >= 8, "w={w} h={h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_cjk_wrap_grows_the_row() {
+    let src = tmp("cell-cjk-wrap");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{
+                "cells": [["一二三四五六七八九十十一十二十三十四十五十六", ""], ["", ""]]
+            }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let (_x, y, w, h) = ink_box(&rgb, 794, 1123);
+    // 空 2×2 网格高 38；按字换行后行高应明显增加。
+    assert_eq!(y, 114, "y={y}");
+    assert!(h > 38, "w={w} h={h}");
+}
+
+fn rewrite_pkg_xml(
+    src: &std::path::Path,
+    tag: &str,
+    part: &str,
+    edit: impl FnOnce(&str) -> String,
+) -> PathBuf {
+    use std::io::{Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-{tag}.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut zout = ZipWriter::new(std::fs::File::create(&out).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut edit = Some(edit);
+    let mut found = false;
+    for i in 0..zin.len() {
+        let mut file = zin.by_index(i).unwrap();
+        let name = file.name().to_string();
+        let mut data = Vec::new();
+        file.read_to_end(&mut data).unwrap();
+        if name == part {
+            found = true;
+            let xml = edit.take().expect(part)(&String::from_utf8(data).unwrap());
+            zout.start_file(name, opts).unwrap();
+            zout.write_all(xml.as_bytes()).unwrap();
+        } else {
+            zout.start_file(name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+    }
+    assert!(found, "missing part {part}");
+    zout.finish().unwrap();
+    out
+}
+
+fn add_table_style(src: &std::path::Path, tag: &str, style_xml: &str) -> PathBuf {
+    rewrite_pkg_xml(src, tag, "word/styles.xml", |xml| {
+        assert!(xml.contains("</w:styles>"), "styles.xml");
+        xml.replacen("</w:styles>", &format!("{style_xml}</w:styles>"), 1)
+    })
+}
+
+fn table_line_ys(rgb: &[u8], page_w: u32, x: u32, y0: u32, y1: u32) -> Vec<u32> {
+    (y0..y1)
+        .filter(|&y| pixel(rgb, page_w, x, y) == [0, 0, 0])
+        .collect()
+}
+
+#[cfg(windows)]
+#[test]
+fn merge_horizontal_hides_the_mid_v_in_that_row() {
+    let src = create_empty_table("merge-h", 2, 2);
+    let doc = apply_ops(
+        &src,
+        json!([{
+            "op": "mergeCells",
+            "id": "table:1",
+            "startRow": 1,
+            "startCol": 1,
+            "endRow": 1,
+            "endCol": 2
+        }]),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let (x, y, bw, bh) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, y, bw), (96, 114, 193), "box=({x},{y},{bw},{bh})");
+    // 合并可能保留被并格的空段，第一行会变高；用网格横线定位中缝。
+    let ys = table_line_ys(&rgb, 794, 144, 100, 220);
+    assert!(ys.len() >= 3, "grid ys={ys:?} h={bh}");
+    let mid0 = (ys[0] + ys[1]) / 2;
+    let mid1 = (ys[1] + ys[2]) / 2;
+    assert_eq!(
+        pixel(&rgb, 794, 192, mid0),
+        [255, 255, 255],
+        "row0 mid v y={mid0} ys={ys:?}"
+    );
+    assert_eq!(
+        pixel(&rgb, 794, 192, mid1),
+        [0, 0, 0],
+        "row1 mid v y={mid1} ys={ys:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn merge_vertical_hides_the_mid_h_in_that_col() {
+    let src = create_table("merge-v", vec![vec!["A", ""], vec!["", ""]]);
+    let doc = apply_ops(
+        &src,
+        json!([{
+            "op": "mergeCells",
+            "id": "table:1",
+            "startRow": 1,
+            "startCol": 1,
+            "endRow": 2,
+            "endCol": 1
+        }]),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let (x, y, bw, bh) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, y), (96, 114), "origin x={x} y={y}");
+    assert_eq!(bw, 193, "w={bw}");
+    // 左列中缝横线应消失，右列中缝仍在；字母 A 仍落在表内。
+    assert_eq!(pixel(&rgb, 794, 144, 132), [255, 255, 255], "col0 mid h");
+    assert_eq!(pixel(&rgb, 794, 240, 132), [0, 0, 0], "col1 mid h");
+    assert!(
+        (96..192).any(|px| (114..151).any(
+            |py| pixel(&rgb, 794, px, py) == [0, 0, 0] && !(px == 96 || py == 114 || py == 151)
+        )),
+        "expected letter ink inside the merged left cell, box=({x},{y},{bw},{bh})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn table_style_first_row_fill_is_applied() {
+    let src = create_empty_table("style-first", 2, 2);
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="FillFirst">"#,
+            r#"<w:name w:val="FillFirst"/>"#,
+            r#"<w:tblStylePr w:type="firstRow">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="00AA66"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:FillFirst",
+            "look": {
+                "firstRow": true,
+                "lastRow": false,
+                "firstColumn": false,
+                "lastColumn": false,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let fill = [0u8, 170, 102];
+    assert_eq!(pixel(&rgb, 794, 144, 123), fill, "first row fill");
+    assert_eq!(pixel(&rgb, 794, 240, 123), fill, "first row second cell");
+    assert_eq!(pixel(&rgb, 794, 144, 141), [255, 255, 255], "second row");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_style_band1_horz_fill_is_applied() {
+    let src = create_empty_table("style-band", 3, 2);
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="BandH">"#,
+            r#"<w:name w:val="BandH"/>"#,
+            r#"<w:tblStylePr w:type="band1Horz">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="00AAFF"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:BandH",
+            "look": {
+                "firstRow": false,
+                "lastRow": false,
+                "firstColumn": false,
+                "lastColumn": false,
+                "bandedRows": true,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let ys = table_line_ys(&rgb, 794, 144, 100, 220);
+    assert!(ys.len() >= 4, "expected 4 grid lines, got {ys:?}");
+    let mid = |i: usize| (ys[i] + ys[i + 1]) / 2;
+    let fill = [0u8, 170, 255];
+    assert_eq!(
+        pixel(&rgb, 794, 144, mid(0)),
+        fill,
+        "row0 band1 y={}",
+        mid(0)
+    );
+    assert_eq!(
+        pixel(&rgb, 794, 144, mid(1)),
+        [255, 255, 255],
+        "row1 band2 y={}",
+        mid(1)
+    );
+    assert_eq!(
+        pixel(&rgb, 794, 144, mid(2)),
+        fill,
+        "row2 band1 y={}",
+        mid(2)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn table_style_theme_color_is_not_implemented() {
+    let src = create_empty_table("style-theme", 2, 2);
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="ThemeFill">"#,
+            r#"<w:name w:val="ThemeFill"/>"#,
+            r#"<w:tblStylePr w:type="wholeTable">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent1"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:ThemeFill"
+        }]),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+fn first_table_cell_para_id(src: &std::path::Path, header_footer: bool) -> String {
+    let mut scope = json!({ "from": 1, "maxParas": 20, "tables": true });
+    if header_footer {
+        scope["headerFooter"] = json!(true);
+    }
+    let RunOutput::Inspect(tree) = run_ok(json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": src.to_string_lossy(),
+        "scope": scope
+    })) else {
+        panic!("inspect");
+    };
+    fn from_tables(node: &serde_json::Value) -> Option<String> {
+        node.pointer("/tables/0/rows/0/cells/0/paragraphs/0/id")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+    }
+    if let Some(id) = from_tables(&tree) {
+        return id;
+    }
+    for key in ["headers", "footers"] {
+        if let Some(arr) = tree.get(key).and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(id) = from_tables(item) {
+                    return id;
+                }
+            }
+        }
+    }
+    panic!("no table cell para id in {tree}");
+}
+
+#[cfg(windows)]
+fn insert_cell_picture(src: &std::path::Path, header_footer: bool) -> PathBuf {
+    let pid = first_table_cell_para_id(src, header_footer);
+    apply_ops(
+        src,
+        json!([{
+            "op": "insertPicture",
+            "id": pid,
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    )
+}
+
+#[cfg(windows)]
+fn first_table_cell_pic_id(src: &std::path::Path, header_footer: bool) -> String {
+    format!("{}/pic:1", first_table_cell_para_id(src, header_footer))
+}
+
+#[cfg(windows)]
+fn fixture_red_box(rgb: &[u8], w: u32, h: u32) -> Option<(u32, u32, u32, u32)> {
+    let mut minx = w;
+    let mut miny = h;
+    let mut maxx = 0u32;
+    let mut maxy = 0u32;
+    let mut found = false;
+    for y in 0..h {
+        for x in 0..w {
+            if pixel(rgb, w, x, y) == FIXTURE_RED {
+                found = true;
+                minx = minx.min(x);
+                miny = miny.min(y);
+                maxx = maxx.max(x);
+                maxy = maxy.max(y);
+            }
+        }
+    }
+    if found {
+        Some((minx, miny, maxx - minx + 1, maxy - miny + 1))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_inline_png_is_drawn_and_grows_the_row() {
+    // 空 2×2 表墨盒约 193×38；格子里放入 64×32 红图后，行高应被图撑开。
+    let empty = create_empty_table("tbl-cell-pic0", 2, 2);
+    let (_, _, empty_rgb) = decode_png(&export(&empty, "page:1").unwrap());
+    let (_ex, ey, ew, eh) = ink_box(&empty_rgb, 794, 1123);
+    let doc = insert_cell_picture(&empty, false);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    let (rx, ry, rw, rh) = fixture_red_box(&rgb, 794, 1123).expect("red picture ink");
+    assert!(
+        rx >= 96 && rx <= 120,
+        "image should sit in the first cell, red={:?}",
+        (rx, ry, rw, rh)
+    );
+    assert!(
+        y >= ey.saturating_sub(2) && ry <= ey + 8,
+        "y={y} ry={ry} empty_y={ey}"
+    );
+    assert_eq!((rw, rh), (64, 32), "red box {:?}", (rx, ry, rw, rh));
+    assert!(w >= 64, "expected table plus 64px image, w={w}");
+    assert!(h >= 32, "expected 32px image height plus row/grid, h={h}");
+    assert!(
+        h > eh,
+        "row should grow with the picture, h={h} empty_h={eh} empty_w={ew} x={x}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_mixed_text_and_inline_png_share_the_line() {
+    let src = create_table("tbl-mix0", vec![vec!["A", ""], vec!["", ""]]);
+    let doc = insert_cell_picture(&src, false);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        x <= 97,
+        "table should still start at the left margin, x={x}"
+    );
+    assert!(h >= 32, "image height should set the line, h={h}");
+    assert!(w >= 70, "expected letter plus 64px image (and grid), w={w}");
+    // 红图应在「A」右侧、同一行里。
+    let mut red = None;
+    'outer: for yy in y..y + h {
+        for xx in x..x + w {
+            if pixel(&rgb, 794, xx, yy) == FIXTURE_RED {
+                red = Some((xx, yy));
+                break 'outer;
+            }
+        }
+    }
+    let (rx, ry) = red.expect("red picture ink");
+    assert!(
+        rx >= x + 6,
+        "picture should be to the right of A, rx={rx} x={x}"
+    );
+    assert!(ry >= y && ry + 32 <= y + h + 2, "ry={ry} box=({y},{h})");
+}
+
+#[cfg(windows)]
+#[test]
+fn header_table_cell_inline_png_is_drawn_in_header_band() {
+    let src = tmp("hdr-tbl-pic0");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "headers": [{
+                "type": "default",
+                "paragraphs": [{ "text": "" }],
+                "tables": [{ "cells": [["", ""], ["", ""]] }]
+            }]
+        }
+    }));
+    let doc = insert_cell_picture(&src, true);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (rx, ry, rw, rh) =
+        fixture_red_box(&rgb, 794, 1123).expect("red picture ink in header table");
+    assert!(
+        ry < 96,
+        "header table image should start in the header band, red={:?}",
+        (rx, ry, rw, rh)
+    );
+    assert_eq!((rw, rh), (64, 32), "red box {:?}", (rx, ry, rw, rh));
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_float_picture_is_not_implemented() {
+    let src = create_empty_table("tbl-cell-float0", 2, 2);
+    let pic = insert_cell_picture(&src, false);
+    let doc = apply_ops(
+        &pic,
+        json!([{
+            "op": "setPictureWrap",
+            "id": first_table_cell_pic_id(&pic, false),
+            "kind": "anchor",
+            "wrap": "square",
+            "alignH": "left",
+            "alignV": "top"
+        }]),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+fn inject_nested_table(src: &std::path::Path, tag: &str, inner_cell: &str, depth: u32) -> PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let needle = "</w:tc>";
+        let pos = xml.find(needle).expect("first cell end");
+        let pr = concat!(
+            "<w:tblPr><w:tblCellMar>",
+            r#"<w:top w:w="0" w:type="dxa"/>"#,
+            r#"<w:left w:w="0" w:type="dxa"/>"#,
+            r#"<w:bottom w:w="0" w:type="dxa"/>"#,
+            r#"<w:right w:w="0" w:type="dxa"/>"#,
+            "</w:tblCellMar></w:tblPr>",
+        );
+        let mut nested = format!(
+            "<w:tbl>{pr}<w:tblGrid><w:gridCol w:w=\"720\"/></w:tblGrid><w:tr><w:tc>{inner_cell}</w:tc></w:tr></w:tbl>"
+        );
+        for _ in 1..depth {
+            nested = format!(
+                "<w:tbl>{pr}<w:tblGrid><w:gridCol w:w=\"720\"/></w:tblGrid><w:tr><w:tc>{nested}<w:p/></w:tc></w:tr></w:tbl>"
+            );
+        }
+        format!("{}{}{}", &xml[..pos], nested, &xml[pos..])
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn nested_table_in_cell_is_drawn_and_grows_the_row() {
+    let src = create_empty_table("tbl-nested0", 2, 2);
+    let empty = decode_png(&export(&src, "page:1").unwrap());
+    let empty_box = ink_box(&empty.2, 794, 1123);
+    assert_eq!(empty_box, (96, 114, 193, 38));
+    let doc = inject_nested_table(&src, "nested", "<w:p/>", 1);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, y), (96, 114), "box=({x},{y},{w},{h})");
+    assert!(
+        w >= 193 && h > 38,
+        "nested table should keep the outer grid and grow the row, got ({x},{y},{w},{h})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn nested_table_cell_text_is_drawn() {
+    let src = create_empty_table("tbl-nested-a0", 2, 2);
+    let doc = inject_nested_table(
+        &src,
+        "nested-a",
+        "<w:p><w:r><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\"/></w:rPr><w:t>A</w:t></w:r></w:p>",
+        1,
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, y), (96, 114), "box=({x},{y},{w},{h})");
+    assert!(h > 38, "nested text row should grow, got h={h}");
+    let mut marked = 0u32;
+    for yy in y.saturating_add(2)..y.saturating_add(h).saturating_sub(2) {
+        for xx in x.saturating_add(8)..x.saturating_add(60) {
+            let i = ((yy * 794 + xx) * 3) as usize;
+            if rgb[i..i + 3] != [255, 255, 255] && rgb[i..i + 3] != [0, 0, 0] {
+                marked += 1;
+            }
+            if rgb[i..i + 3] != [255, 255, 255] {
+                marked += 1;
+            }
+        }
+    }
+    assert!(
+        marked > 10,
+        "expected inner-cell ink (A or inner grid) in the first cell, marked={marked} box=({x},{y},{w},{h})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn nested_table_eight_levels_is_drawn() {
+    let src = create_empty_table("tbl-nest8-0", 2, 2);
+    let doc = inject_nested_table(&src, "nest8", "<w:p/>", 8);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, y), (96, 114), "box=({x},{y},{w},{h})");
+    assert!(h > 38, "eight nested tables should grow the row, got h={h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn nested_table_nine_levels_is_not_implemented() {
+    let src = create_empty_table("tbl-nest9-0", 2, 2);
+    let doc = inject_nested_table(&src, "nest9", "<w:p/>", 9);
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+fn insert_body_field(
+    src: &std::path::Path,
+    para_id: &str,
+    instr: &str,
+    result: Option<&str>,
+) -> PathBuf {
+    let mut op = json!({
+        "op": "insertField",
+        "id": para_id,
+        "instr": instr
+    });
+    if let Some(result) = result {
+        op["result"] = json!(result);
+    }
+    apply_ops(src, json!([op]))
+}
+
+#[cfg(windows)]
+fn last_para_id(src: &std::path::Path, max_paras: u32) -> String {
+    let RunOutput::Inspect(tree) = run_ok(json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": src.to_string_lossy(),
+        "scope": { "from": 1, "maxParas": max_paras }
+    })) else {
+        panic!("inspect");
+    };
+    let paras = tree["paragraphs"].as_array().expect("paragraphs");
+    paras
+        .last()
+        .and_then(|p| p["id"].as_str())
+        .expect("last para id")
+        .to_string()
+}
+
+#[cfg(windows)]
+#[test]
+fn body_page_field_uses_printed_page_number() {
+    let src = tmp("body-page");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": paragraphs(52) }
+    }));
+    let first = first_para_id(&src);
+    let last = last_para_id(&src, 52);
+    let mid = insert_body_field(&src, &first, " PAGE ", Some("9"));
+    let doc = insert_body_field(&mid, &last, " PAGE ", Some("9"));
+    let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
+    let a = ink_box(&p1, 794, 1123);
+    let b = ink_box(&p2, 794, 1123);
+    assert!(a.1 >= 96 && a.1 <= 110, "page 1 body field y={:?}", a);
+    assert!(b.1 >= 96 && b.1 <= 110, "page 2 body field y={:?}", b);
+    assert_ne!(
+        a, b,
+        "printed page numbers 1 and 2 should differ, got {a:?} {b:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn body_numpages_field_is_drawn() {
+    let src = tmp("body-numpages");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": paragraphs(52) }
+    }));
+    let first = first_para_id(&src);
+    let last = last_para_id(&src, 52);
+    let mid = insert_body_field(&src, &first, " NUMPAGES ", Some("0"));
+    let doc = insert_body_field(&mid, &last, " NUMPAGES ", Some("0"));
+    let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
+    let a = ink_box(&p1, 794, 1123);
+    let b = ink_box(&p2, 794, 1123);
+    assert_eq!(a.2, b.2);
+    assert_eq!(a.3, b.3);
+    assert!(a.2 >= 6 && a.3 >= 8, "NUMPAGES ink {a:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn body_date_field_uses_cached_result() {
+    let src = create_text("body-date", "");
+    let doc = insert_body_field(&src, &first_para_id(&src), " DATE ", Some("XYZ"));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let box_ = ink_box(&rgb, 794, 1123);
+    assert_eq!(
+        box_.1, 101,
+        "body DATE should use the body origin y, got {box_:?}"
+    );
+    assert!(box_.2 >= 18 && box_.2 <= 28, "XYZ width {box_:?}");
+    assert_eq!(box_.3, 9);
+}
+
+#[cfg(windows)]
+#[test]
+fn body_unsupported_field_is_not_implemented() {
+    let src = create_text("body-toc", "");
+    let doc = insert_body_field(&src, &first_para_id(&src), " TOC ", Some("x"));
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_page_field_is_drawn() {
+    let src = create_empty_table("tbl-page-field0", 2, 2);
+    let pid = first_table_cell_para_id(&src, false);
+    let doc = insert_body_field(&src, &pid, " PAGE ", Some("9"));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let box_ = ink_box(&rgb, 794, 1123);
+    // 空表 193×38，加上页码字形后盒子应仍覆盖网格并有内容墨迹。
+    assert!(box_.0 <= 97, "table left {box_:?}");
+    assert!(box_.1 >= 110 && box_.1 <= 120, "table top {box_:?}");
+    assert!(box_.2 >= 193, "table width {box_:?}");
+    assert!(box_.3 >= 38, "table height {box_:?}");
+}
+
+#[cfg(windows)]
+fn rewrite_header_xml(
+    src: &std::path::Path,
+    tag: &str,
+    edit: impl FnOnce(&str) -> String,
+) -> PathBuf {
+    use std::io::{Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-{tag}.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut zout = ZipWriter::new(std::fs::File::create(&out).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut edit = Some(edit);
+    let mut saw = false;
+    for i in 0..zin.len() {
+        let mut file = zin.by_index(i).unwrap();
+        let name = file.name().to_string();
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf).unwrap();
+        if name.starts_with("word/header") && name.ends_with(".xml") {
+            let xml = String::from_utf8(buf).unwrap();
+            let next = (edit.take().expect("one header"))(&xml);
+            buf = next.into_bytes();
+            saw = true;
+        }
+        zout.start_file(name, opts).unwrap();
+        zout.write_all(&buf).unwrap();
+    }
+    zout.finish().unwrap();
+    assert!(saw, "no word/header*.xml in {src:?}");
+    out
+}
+
+#[cfg(windows)]
+fn insert_document_watermark(src: &std::path::Path, tag: &str, op: serde_json::Value) -> PathBuf {
+    let out = src.with_file_name(format!("{tag}.docx"));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [op]
+    }));
+    out
+}
+
+#[cfg(windows)]
+fn grayish_ink_count(rgb: &[u8], w: u32, h: u32) -> u32 {
+    let mut n = 0u32;
+    for y in 0..h {
+        for x in 0..w {
+            let p = pixel(rgb, w, x, y);
+            if p == [255, 255, 255] || p == [0, 0, 0] {
+                continue;
+            }
+            let maxc = p[0].max(p[1]).max(p[2]);
+            let minc = p[0].min(p[1]).min(p[2]);
+            if maxc >= 80 && minc <= 230 && maxc - minc <= 40 {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+fn a_has_black(rgb: &[u8], w: u32, box_: (u32, u32, u32, u32)) -> bool {
+    let (x0, y0, bw, bh) = box_;
+    for y in y0..y0.saturating_add(bh) {
+        for x in x0..x0.saturating_add(bw) {
+            let p = pixel(rgb, w, x, y);
+            if p == [0, 0, 0] {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn grayish_ink_box_excluding(
+    rgb: &[u8],
+    w: u32,
+    h: u32,
+    skip_x0: u32,
+    skip_y0: u32,
+    skip_x1: u32,
+    skip_y1: u32,
+) -> Option<(u32, u32, u32, u32)> {
+    let mut minx = w;
+    let mut miny = h;
+    let mut maxx = 0u32;
+    let mut maxy = 0u32;
+    let mut found = false;
+    for y in 0..h {
+        for x in 0..w {
+            if x >= skip_x0 && x < skip_x1 && y >= skip_y0 && y < skip_y1 {
+                continue;
+            }
+            let p = pixel(rgb, w, x, y);
+            let maxc = p[0].max(p[1]).max(p[2]);
+            let minc = p[0].min(p[1]).min(p[2]);
+            if maxc >= 80 && minc <= 230 && maxc - minc <= 40 {
+                found = true;
+                minx = minx.min(x);
+                miny = miny.min(y);
+                maxx = maxx.max(x);
+                maxy = maxy.max(y);
+            }
+        }
+    }
+    if found {
+        Some((minx, miny, maxx - minx + 1, maxy - miny + 1))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn text_watermark_is_drawn_centered_and_behind_body_text() {
+    let src = tmp("wm-text0");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_document_watermark(
+        &src,
+        "wm-text",
+        json!({
+            "op": "insertWatermark",
+            "id": "docx:document",
+            "text": "DRAFT"
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 120, 120).expect("body A");
+    assert_eq!(a, (96, 101, 9, 9), "body A box={a:?}");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black on top of the watermark, box={a:?}"
+    );
+    let (x, y, bw, bh) =
+        grayish_ink_box_excluding(&rgb, 794, 1123, 80, 90, 130, 130).expect("gray watermark");
+    let cx = x + bw / 2;
+    let cy = y + bh / 2;
+    assert!(
+        (300..500).contains(&cx) && (400..750).contains(&cy) && bh > 80 && bw > 80,
+        "watermark ink should sit near the page center, got box=({x},{y},{bw},{bh}) center=({cx},{cy})"
+    );
+    let gray = grayish_ink_count(&rgb, 794, 1123);
+    assert!(gray > 40, "expected gray watermark ink, gray={gray}");
+}
+
+#[cfg(windows)]
+#[test]
+fn picture_watermark_is_drawn_centered() {
+    let src = tmp("wm-pic0");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": ""}] }
+    }));
+    let png = fixture_png("opaque-64x32-red.png");
+    let doc = insert_document_watermark(
+        &src,
+        "wm-pic",
+        json!({
+            "op": "insertWatermark",
+            "id": "docx:document",
+            "file": png.to_string_lossy()
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let red = fixture_red_box(&rgb, 794, 1123).expect("picture watermark red");
+    assert_eq!((red.2, red.3), (64, 32), "red={red:?}");
+    let cx = red.0 + red.2 / 2;
+    let cy = red.1 + red.3 / 2;
+    assert!(
+        (397i32 - cx as i32).unsigned_abs() <= 8 && (561i32 - cy as i32).unsigned_abs() <= 8,
+        "picture watermark should be page-centered, red={red:?} center=({cx},{cy})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn vml_pict_watermark_is_not_implemented() {
+    let src = tmp("wm-vml0");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{"text": "A"}],
+            "headers": [{ "type": "default", "paragraphs": [{"text": ""}] }]
+        }
+    }));
+    let doc = rewrite_header_xml(&src, "wm-vml", |xml| {
+        let needle = "</w:p>";
+        let pos = xml.find(needle).expect("header para");
+        let pict = concat!(
+            "<w:r><w:pict>",
+            r##"<v:shape id="PowerPlusWaterMarkObject" style="position:absolute;width:100pt;height:50pt" type="#_x0000_t136">"##,
+            r#"<v:textpath style="font-family:Calibri;font-size:48pt" string="DRAFT"/>"#,
+            "</v:shape></w:pict></w:r>",
+        );
+        format!("{}{}{}", &xml[..pos], pict, &xml[pos..])
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+fn insert_note_on_first_para(src: &std::path::Path, tag: &str, op: &str, text: &str) -> PathBuf {
+    let id = first_para_id(src);
+    let out = src.with_file_name(format!("{tag}.docx"));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [{ "op": op, "id": id, "text": text }]
+    }));
+    out
+}
+
+#[cfg(windows)]
+#[test]
+fn footnote_mark_and_body_are_drawn() {
+    let src = tmp("fn-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_note_on_first_para(&src, "fn-one", "insertFootnote", "Note");
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 90, 180, 140).expect("body A + mark");
+    assert_eq!(a.0, 96, "body left box={a:?}");
+    assert!(
+        (96..=103).contains(&a.1),
+        "body top should stay near the origin, box={a:?}"
+    );
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Footnote area sits above the bottom margin (~96 px).
+    let bottom = ink_box_in(&rgb, 794, 1123, 90, 900, 500, 1040).expect("footnote area");
+    assert!(
+        bottom.1 >= 900 && bottom.1 + bottom.3 <= 1040 && bottom.2 > 20,
+        "footnote ink should sit near the page bottom, got {bottom:?}"
+    );
+    let mut has_note = false;
+    for y in bottom.1..bottom.1 + bottom.3 {
+        for x in bottom.0..bottom.0 + bottom.2 {
+            if pixel(&rgb, 794, x, y) == [0, 0, 0] {
+                has_note = true;
+            }
+        }
+    }
+    assert!(
+        has_note,
+        "footnote body should have black ink, box={bottom:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn two_footnotes_are_numbered_sequentially() {
+    let src = tmp("fn2-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "AB"}] }
+    }));
+    let first = insert_note_on_first_para(&src, "fn2-one", "insertFootnote", "One");
+    let id = first_para_id(&first);
+    let doc = first.with_file_name("fn2-two.docx");
+    if doc.exists() {
+        std::fs::remove_file(&doc).unwrap();
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": first.to_string_lossy(),
+        "output": doc.to_string_lossy(),
+        "ops": [{ "op": "insertFootnote", "id": id, "text": "Two" }]
+    }));
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let bottom = ink_box_in(&rgb, 794, 1123, 90, 850, 500, 1040).expect("two footnotes");
+    assert!(
+        bottom.3 > 24,
+        "two footnote bodies should stack, box={bottom:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn endnote_is_drawn_after_body() {
+    let src = tmp("en-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_note_on_first_para(&src, "en-one", "insertEndnote", "End");
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 90, 180, 130).expect("body A + mark");
+    assert_eq!(a.0, 96, "body left box={a:?}");
+    assert!(
+        (96..=103).contains(&a.1),
+        "body top should stay near the origin, box={a:?}"
+    );
+    let rest =
+        ink_box_in(&rgb, 794, 1123, 90, a.1 + a.3 + 2, 500, 800).expect("endnote after body");
+    assert!(
+        rest.1 > 110 && rest.1 < 250,
+        "endnote should start after the body paragraph, got {rest:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn footnote_in_table_cell_is_drawn() {
+    let src = tmp("fn-tbl-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{"text": ""}],
+            "tables": [{ "cells": [["A", ""], ["", ""]] }]
+        }
+    }));
+    let RunOutput::Inspect(tree) = run_ok(json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": src.to_string_lossy(),
+        "scope": { "from": 1, "maxParas": 20, "tables": true }
+    })) else {
+        panic!("inspect");
+    };
+    let cell_id = tree["tables"][0]["rows"][0]["cells"][0]["paragraphs"][0]["id"]
+        .as_str()
+        .expect("cell para")
+        .to_string();
+    let doc = src.with_file_name("fn-tbl.docx");
+    if doc.exists() {
+        std::fs::remove_file(&doc).unwrap();
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": doc.to_string_lossy(),
+        "ops": [{ "op": "insertFootnote", "id": cell_id, "text": "Cell" }]
+    }));
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let bottom = ink_box_in(&rgb, 794, 1123, 90, 850, 500, 1040).expect("cell footnote");
+    assert!(
+        bottom.2 > 10 && bottom.3 > 8,
+        "table-cell footnote box={bottom:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn footnote_roman_num_fmt_is_not_implemented() {
+    let src = tmp("fn-roman-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_note_on_first_para(&src, "fn-roman", "insertFootnote", "Note");
+    let roman = rewrite_sect_footnote_fmt(&doc, "lowerRoman");
+    let err = export(&roman, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+fn rewrite_sect_footnote_fmt(src: &std::path::Path, fmt: &str) -> PathBuf {
+    use std::io::{Cursor, Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-{}.docx",
+        src.file_stem().unwrap().to_string_lossy(),
+        fmt
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zout = zip::ZipWriter::new(&mut buf);
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            if name == "word/document.xml" {
+                let mut xml = String::from_utf8(data).unwrap();
+                let pr =
+                    format!("<w:footnotePr><w:numFmt w:val=\"{fmt}\"/></w:footnotePr></w:sectPr>");
+                if xml.contains("</w:sectPr>") {
+                    xml = xml.replacen("</w:sectPr>", &pr, 1);
+                } else {
+                    panic!("no sectPr");
+                }
+                data = xml.into_bytes();
+            }
+            let opts = zip::write::SimpleFileOptions::default();
+            zout.start_file(&name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+        zout.finish().unwrap();
+    }
+    std::fs::write(&out, buf.into_inner()).unwrap();
+    out
+}
+
+fn insert_math_on_first_para(src: &std::path::Path, tag: &str, op: serde_json::Value) -> PathBuf {
+    let id = first_para_id(src);
+    let out = src.with_file_name(format!("{tag}.docx"));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let mut obj = op;
+    obj["id"] = json!(id);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [obj]
+    }));
+    out
+}
+
+fn frac_expr() -> serde_json::Value {
+    json!([{
+        "type": "frac",
+        "num": [{ "type": "text", "text": "a" }],
+        "den": [{ "type": "text", "text": "b" }]
+    }])
+}
+
+#[cfg(windows)]
+#[test]
+fn display_fraction_is_drawn_below_body() {
+    let src = tmp("math-frac-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-frac",
+        json!({ "op": "insertMath", "kind": "display", "expr": frac_expr() }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert_eq!((a.0, a.1), (96, 101), "body origin box={a:?}");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    let math = ink_box_in(&rgb, 794, 1123, 200, 110, 600, 400).expect("display fraction");
+    assert!(
+        math.2 > 8 && math.3 > 12,
+        "fraction should have width and height, box={math:?}"
+    );
+    assert!(
+        math.1 > a.1 + a.3,
+        "display math should sit below body A, body={a:?} math={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn inline_superscript_is_drawn_with_body() {
+    let src = tmp("math-sup-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-sup",
+        json!({
+            "op": "insertMath",
+            "kind": "inline",
+            "expr": [{
+                "type": "sSup",
+                "e": [{ "type": "text", "text": "x" }],
+                "sup": [{ "type": "text", "text": "2" }]
+            }]
+        }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let box_ = ink_box_in(&rgb, 794, 1123, 90, 90, 250, 180).expect("A and x^2");
+    assert_eq!(box_.0, 96, "body left box={box_:?}");
+    assert!(
+        (96..=110).contains(&box_.1),
+        "inline math should stay near the body origin, box={box_:?}"
+    );
+    assert!(
+        box_.2 > 12,
+        "A plus superscript should be wider than A alone, box={box_:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn radical_and_nary_are_drawn() {
+    let src = tmp("math-rad-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let rad = insert_math_on_first_para(
+        &src,
+        "math-rad",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "rad",
+                "degHide": true,
+                "e": [{ "type": "text", "text": "x" }]
+            }]
+        }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&rad, "page:1").unwrap());
+    let math = ink_box_in(&rgb, 794, 1123, 200, 110, 600, 400).expect("radical");
+    assert!(math.2 > 8 && math.3 > 8, "radical box={math:?}");
+
+    let nary = insert_math_on_first_para(
+        &src,
+        "math-nary",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "nary",
+                "chr": "∑",
+                "sub": [{ "type": "text", "text": "i=1" }],
+                "sup": [{ "type": "text", "text": "n" }],
+                "e": [{ "type": "text", "text": "i" }]
+            }]
+        }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&nary, "page:1").unwrap());
+    let math = ink_box_in(&rgb, 794, 1123, 200, 110, 650, 450).expect("nary");
+    assert!(math.2 > 12 && math.3 > 16, "sum box={math:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn math_matrix_is_not_implemented() {
+    let src = tmp("math-mat-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-mat",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "mat",
+                "rows": [
+                    { "cells": [[{ "type": "text", "text": "1" }]] },
+                    { "cells": [[{ "type": "text", "text": "2" }]] }
+                ]
+            }]
+        }),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+fn insert_ruby_on_para(
+    src: &std::path::Path,
+    tag: &str,
+    id: &str,
+    op: serde_json::Value,
+) -> PathBuf {
+    let out = src.with_file_name(format!("{tag}.docx"));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let mut obj = op;
+    obj["id"] = json!(id);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [obj]
+    }));
+    out
+}
+
+#[cfg(windows)]
+#[test]
+fn body_ruby_is_drawn_with_base() {
+    let src = tmp("ruby-body-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_ruby_on_para(
+        &src,
+        "ruby-body",
+        &id,
+        json!({
+            "op": "insertRuby",
+            "base": "汉",
+            "rt": "hàn"
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let box_ = ink_box_in(&rgb, 794, 1123, 90, 80, 250, 200).expect("A plus ruby");
+    assert_eq!(box_.0, 96, "body left box={box_:?}");
+    assert!(
+        (80..=110).contains(&box_.1),
+        "ruby line should stay near the body origin, box={box_:?}"
+    );
+    assert!(
+        box_.2 > 16 && box_.3 > 12,
+        "A plus han should be wider and taller than A alone, box={box_:?}"
+    );
+    assert!(
+        a_has_black(&rgb, 794, box_),
+        "body + ruby should stay black, box={box_:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_ruby_is_drawn() {
+    let src = tmp("ruby-tbl-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{"text": ""}],
+            "tables": [{ "cells": [["A", ""], ["", ""]] }]
+        }
+    }));
+    let id = first_table_cell_para_id(&src, false);
+    let doc = insert_ruby_on_para(
+        &src,
+        "ruby-tbl",
+        &id,
+        json!({
+            "op": "insertRuby",
+            "base": "汉",
+            "rt": "hàn"
+        }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let box_ = ink_box_in(&rgb, 794, 1123, 90, 90, 400, 280).expect("cell ruby");
+    assert!(
+        box_.2 > 12 && box_.3 > 10,
+        "table-cell ruby should paint base and phonetic, box={box_:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn ruby_larger_hps_raises_the_phonetic() {
+    let src = tmp("ruby-hps-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let small = insert_ruby_on_para(
+        &src,
+        "ruby-hps-small",
+        &id,
+        json!({
+            "op": "insertRuby",
+            "base": "汉",
+            "rt": "hàn",
+            "hps": 10,
+            "hpsRaise": 10,
+            "hpsBaseText": 24
+        }),
+    );
+    let large = insert_ruby_on_para(
+        &src,
+        "ruby-hps-large",
+        &id,
+        json!({
+            "op": "insertRuby",
+            "base": "汉",
+            "rt": "hàn",
+            "hps": 20,
+            "hpsRaise": 20,
+            "hpsBaseText": 24
+        }),
+    );
+    let (_w, _h, rgb_s) = decode_png(&export(&small, "page:1").unwrap());
+    let (_w, _h, rgb_l) = decode_png(&export(&large, "page:1").unwrap());
+    let s = ink_box_in(&rgb_s, 794, 1123, 90, 70, 280, 220).expect("small ruby");
+    let l = ink_box_in(&rgb_l, 794, 1123, 90, 70, 280, 220).expect("large ruby");
+    assert!(
+        l.3 > s.3,
+        "larger hps/hpsRaise should produce a taller ink box, small={s:?} large={l:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn ruby_right_vertical_is_not_implemented() {
+    let src = tmp("ruby-rv-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_ruby_on_para(
+        &src,
+        "ruby-rightVertical",
+        &id,
+        json!({
+            "op": "insertRuby",
+            "base": "汉",
+            "rt": "hàn",
+            "align": "rightVertical"
+        }),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+fn insert_comment_on(
+    src: &std::path::Path,
+    tag: &str,
+    start: &str,
+    end: &str,
+    text: &str,
+    author: &str,
+) -> PathBuf {
+    let out = src.with_file_name(format!("{tag}.docx"));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [{
+            "op": "insertComment",
+            "start": start,
+            "end": end,
+            "text": text,
+            "author": author
+        }]
+    }));
+    out
+}
+
+#[cfg(windows)]
+#[test]
+fn body_comment_is_drawn() {
+    let src = tmp("cmt-body-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_comment_on(&src, "cmt-body", &id, &id, "批注甲", "Alice");
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 130, 130).expect("body A");
+    assert_eq!(a.0, 96, "body left box={a:?}");
+    assert!(
+        (96..=110).contains(&a.1),
+        "body A should stay near the origin, box={a:?}"
+    );
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    let balloon = ink_box_in(&rgb, 794, 1123, 680, 80, 794, 400).expect("margin balloon");
+    assert!(
+        balloon.2 > 20 && balloon.3 > 16,
+        "comment balloon should appear in the right margin, box={balloon:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_comment_is_drawn() {
+    let src = tmp("cmt-tbl-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{"text": ""}],
+            "tables": [{ "cells": [["A", ""], ["", ""]] }]
+        }
+    }));
+    let id = first_table_cell_para_id(&src, false);
+    let doc = insert_comment_on(&src, "cmt-tbl", &id, &id, "单元格批注", "Alice");
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let balloon = ink_box_in(&rgb, 794, 1123, 680, 80, 794, 450).expect("cell comment balloon");
+    assert!(
+        balloon.2 > 16 && balloon.3 > 12,
+        "table-cell comment balloon box={balloon:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn ink_comment_is_not_implemented() {
+    let src = tmp("cmt-ink-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_comment_on(&src, "cmt-ink-base", &id, &id, "文本", "Ink");
+    let ink = rewrite_comment_body_ink(&doc);
+    let err = export(&ink, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+fn rewrite_comment_body_ink(src: &std::path::Path) -> PathBuf {
+    use std::io::{Cursor, Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-ink.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zout = zip::ZipWriter::new(&mut buf);
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            if name == "word/comments.xml" {
+                let mut xml = String::from_utf8(data).unwrap();
+                if let Some(at) = xml.find("</w:p>") {
+                    xml.insert_str(
+                        at,
+                        "<inkml:ink xmlns:inkml=\"http://www.w3.org/2003/InkML\"/>",
+                    );
+                } else {
+                    panic!("no comment para");
+                }
+                if !xml.contains("xmlns:inkml") {
+                    xml = xml.replacen(
+                        "<w:comments ",
+                        "<w:comments xmlns:inkml=\"http://www.w3.org/2003/InkML\" ",
+                        1,
+                    );
+                }
+                data = xml.into_bytes();
+            }
+            let opts = zip::write::SimpleFileOptions::default();
+            zout.start_file(&name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+        zout.finish().unwrap();
+    }
+    std::fs::write(&out, buf.into_inner()).unwrap();
+    out
+}
+
+fn insert_content_control(
+    src: &std::path::Path,
+    stem: &str,
+    id: &str,
+    extra: serde_json::Value,
+) -> PathBuf {
+    let out = tmp(stem);
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let mut op = json!({
+        "op": "insertContentControl",
+        "id": id,
+    });
+    if let Some(map) = extra.as_object() {
+        for (k, v) in map {
+            op[k] = v.clone();
+        }
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [op]
+    }));
+    out
+}
+
+#[cfg(windows)]
+#[test]
+fn body_plain_text_control_is_drawn() {
+    let src = tmp("sdt-body-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_content_control(
+        &src,
+        "sdt-body",
+        &id,
+        json!({ "kind": "plainText", "text": "已填" }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let a = ink_box_in(&rgb, 794, 1123, 90, 90, 130, 130).expect("body A");
+    assert_eq!(a.0, 96, "body A left");
+    assert!(
+        (80..=110).contains(&a.1),
+        "body A top should stay near 101, got {}",
+        a.1
+    );
+    let ctrl = ink_box_in(&rgb, 794, 1123, 110, 80, 400, 200).expect("plain text control");
+    assert!(
+        ctrl.2 > 20 && ctrl.3 > 10,
+        "plain-text control box={ctrl:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn body_checkbox_control_is_drawn() {
+    let src = tmp("sdt-check-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_content_control(
+        &src,
+        "sdt-check",
+        &id,
+        json!({ "kind": "checkbox", "checked": true }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let a = ink_box_in(&rgb, 794, 1123, 90, 90, 130, 130).expect("body A");
+    assert_eq!(a.0, 96, "body A left");
+    let ctrl = ink_box_in(&rgb, 794, 1123, 110, 80, 280, 200).expect("checkbox control");
+    assert!(ctrl.2 >= 8 && ctrl.3 >= 8, "checkbox box={ctrl:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn dropdown_control_shows_display_value() {
+    let src = tmp("sdt-drop-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_content_control(
+        &src,
+        "sdt-drop",
+        &id,
+        json!({
+            "kind": "dropDown",
+            "text": "选项一",
+            "items": ["选项一", "选项二"]
+        }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let ctrl = ink_box_in(&rgb, 794, 1123, 110, 80, 450, 220).expect("dropdown control");
+    assert!(ctrl.2 > 24 && ctrl.3 > 10, "dropdown display box={ctrl:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_control_is_drawn() {
+    let src = tmp("sdt-tbl-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{"text": ""}],
+            "tables": [{ "cells": [["A", ""], ["", ""]] }]
+        }
+    }));
+    let id = first_table_cell_para_id(&src, false);
+    let doc = insert_content_control(
+        &src,
+        "sdt-tbl",
+        &id,
+        json!({ "kind": "plainText", "text": "单元格" }),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let ink = ink_box_in(&rgb, 794, 1123, 90, 90, 400, 400).expect("table cell control");
+    assert!(ink.2 > 16 && ink.3 > 10, "table-cell control box={ink:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn picture_content_control_is_not_implemented() {
+    let src = tmp("sdt-pic-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = insert_content_control(
+        &src,
+        "sdt-pic",
+        &id,
+        json!({
+            "kind": "picture",
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy()
+        }),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+fn two_section_doc(tag: &str, first: &str, second: &str) -> PathBuf {
+    let src_tag = format!("{tag}-src");
+    let src = tmp(&src_tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": first}, {"text": second}] }
+    }));
+    let id = first_para_id(&src);
+    apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": id, "type": "nextPage" }]),
+    )
+}
+
+fn rewrite_last_sect_page_start(src: &std::path::Path, start: i64) -> PathBuf {
+    use std::io::{Cursor, Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-pgstart.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zout = zip::ZipWriter::new(&mut buf);
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            if name == "word/document.xml" {
+                let mut xml = String::from_utf8(data).unwrap();
+                let needle = "</w:sectPr>";
+                if let Some(at) = xml.rfind(needle) {
+                    let insert = format!("<w:pgNumType w:start=\"{start}\"/>");
+                    xml.insert_str(at, &insert);
+                } else {
+                    panic!("no body sectPr");
+                }
+                data = xml.into_bytes();
+            }
+            let opts = zip::write::SimpleFileOptions::default();
+            zout.start_file(&name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+        zout.finish().unwrap();
+    }
+    std::fs::write(&out, buf.into_inner()).unwrap();
+    out
+}
+
+#[cfg(windows)]
+#[test]
+fn two_next_page_sections_export_each_page() {
+    let doc = two_section_doc("sect-two", "A", "B");
+    let (w1, h1, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_eq!((w1, h1), (794, 1123));
+    assert_eq!((w2, h2), (794, 1123));
+    let a = ink_box(&rgb1, w1, h1);
+    assert_eq!(a.0, 96, "page 1 A left");
+    assert!((80..=110).contains(&a.1), "page 1 A top {}", a.1);
+    let b = ink_box(&rgb2, w2, h2);
+    assert!(
+        (96..=97).contains(&b.0),
+        "page 2 B left should stay near 96, got {}",
+        b.0
+    );
+    assert!((80..=110).contains(&b.1), "page 2 B top {}", b.1);
+    assert_ne!(rgb1, rgb2, "the two section pages should differ");
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn second_section_has_own_page_size_and_margin() {
+    let base = two_section_doc("sect-size", "A", "B");
+    let doc = apply_ops(
+        &base,
+        json!([
+            {
+                "op": "setPageSize",
+                "id": "section:2",
+                "pageWidth": 16838,
+                "pageHeight": 11906,
+                "orient": "landscape"
+            },
+            { "op": "setPageMargin", "id": "section:2", "left": 2880 }
+        ]),
+    );
+    let (w1, h1, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_eq!((w1, h1), (794, 1123));
+    assert_eq!((w2, h2), (1123, 794));
+    let a = ink_box(&rgb1, w1, h1);
+    assert_eq!(a.0, 96, "section 1 keeps default left margin");
+    let b = ink_box(&rgb2, w2, h2);
+    assert!(
+        (190..=194).contains(&b.0),
+        "section 2 left 2880 twip should be near 192 px, got {}",
+        b.0
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn second_section_does_not_reuse_previous_header() {
+    let src = tmp("sect-hf-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{"text": "A"}, {"text": "B"}],
+            "headers": [{ "type": "default", "paragraphs": [{ "text": "H1" }] }]
+        }
+    }));
+    let id = first_para_id(&src);
+    let doc = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": id, "type": "nextPage" }]),
+    );
+    let (w1, h1, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_eq!((w1, h1), (794, 1123));
+    assert_eq!((w2, h2), (794, 1123));
+    let p1 = ink_box(&rgb1, w1, h1);
+    assert_eq!(p1.1, 52, "section 1 keeps its default header, box={p1:?}");
+    let b = ink_box_in(&rgb2, w2, h2, 80, 80, 160, 160).expect("section 2 body");
+    assert!(
+        (80..=110).contains(&b.1),
+        "section 2 body top {}, not a copied header at 52",
+        b.1
+    );
+    assert!(
+        ink_box_in(&rgb2, w2, h2, 80, 40, 200, 70).is_none(),
+        "section 2 must not reuse section 1 header (no fallback when refs are stripped)"
+    );
+    assert_ne!(rgb1, rgb2);
+}
+
+#[cfg(windows)]
+#[test]
+fn second_section_page_start_restarts() {
+    let src = tmp("sect-start-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": ""}, {"text": ""}] }
+    }));
+    let first = first_para_id(&src);
+    let last = last_para_id(&src, 4);
+    let split = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": first, "type": "nextPage" }]),
+    );
+    let with_field = insert_body_field(&split, &last, " PAGE ", Some("0"));
+    let doc = rewrite_last_sect_page_start(&with_field, 5);
+    let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    let ink = ink_box(&rgb2, w2, h2);
+    assert!(ink.2 >= 5 && ink.3 >= 7, "PAGE start=5 ink={ink:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn continuous_section_is_not_implemented() {
+    let src = tmp("sect-cont-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "B"}] }
+    }));
+    let id = first_para_id(&src);
+    let doc = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": id, "type": "continuous" }]),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }

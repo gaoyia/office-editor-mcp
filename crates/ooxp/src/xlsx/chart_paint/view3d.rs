@@ -48,8 +48,7 @@ pub(super) fn paint_3d(
         title_face.as_ref(),
         gdi.as_ref(),
         title_px,
-        canvas.w,
-        canvas.dpi,
+        canvas,
     );
     let em = text_height(font, label_px).max(gdi.as_ref().map_or(0.0, |f| f.em_box()));
     let budget = axis::interval_budget_dpi(canvas.h, em, canvas.dpi);
@@ -67,7 +66,7 @@ pub(super) fn paint_3d(
             title_lines.len(),
         )
     } else {
-        scale_plot_leading(canvas.dpi, INSET_TOP)
+        canvas.plot_leading(INSET_TOP)
     };
     let inset_right = if matches!(kind, Chart3DKind::Pie) {
         pie_legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi)
@@ -81,12 +80,12 @@ pub(super) fn paint_3d(
     };
     let mut plot_x = canvas.dpi.scale_px(12);
     let mut plot_r = canvas.w as i32 - inset_right;
-    let mut plot_b = canvas.h as i32 - scale_plot_trailing(canvas.dpi, INSET_BOTTOM);
+    let mut plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_BOTTOM);
     if !chart.legend_spec.legacy {
         let reserve = legend_layout.reserve();
         plot_x += reserve[0];
         plot_y += reserve[1];
-        plot_r = canvas.w as i32 - 1 - scale_plot_leading(canvas.dpi, INSET_TOP) - reserve[2];
+        plot_r = canvas.w as i32 - 1 - canvas.plot_leading(INSET_TOP) - reserve[2];
         plot_b -= reserve[3];
     }
     if plot_r - plot_x < 16 || plot_b - plot_y < 16 {

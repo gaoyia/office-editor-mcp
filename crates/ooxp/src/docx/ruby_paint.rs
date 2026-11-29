@@ -1,0 +1,283 @@
+//! 把 `w:ruby` 排成可画的盒子。只覆盖稳定子集；其余报 NI。
+//! 接受段子 `w:p/w:ruby` 与库插入的 `w:r/w:ruby` 两种写法。
+
+use crate::error::{Error, ErrorKind};
+use crate::xml::{Element, Node};
+
+const DEFAULT_HPS: u32 = 12;
+const DEFAULT_HPS_BASE: u32 = 24;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RubyAlign {
+    Center,
+    Left,
+    Right,
+    DistributeLetter,
+    DistributeSpace,
+}
+
+#[derive(Clone)]
+pub(crate) struct RubySpec {
+    pub base: String,
+    pub rt: String,
+    pub align: RubyAlign,
+    pub hps: u32,
+    pub hps_raise: u32,
+    pub hps_base: u32,
+}
+
+#[derive(Clone)]
+pub(crate) struct RubyGlyph {
+    pub text: String,
+    pub sz: u32,
+    pub left_twip: i64,
+    pub top_twip: i64,
+    pub body_w_twip: i64,
+}
+
+#[derive(Clone)]
+pub(crate) struct RubyLayout {
+    pub width_twip: i64,
+    pub height_twip: i64,
+    /// 盒子顶到基础字基线。
+    pub ascent_twip: i64,
+    pub glyphs: Vec<RubyGlyph>,
+}
+
+fn unsupported() -> Error {
+    Error::with_path(ErrorKind::PageImageUnsupported, "id")
+}
+
+pub(crate) fn parse_ruby(el: &Element) -> Result<RubySpec, Error> {
+    let mut base = None;
+    let mut rt = None;
+    let mut align = RubyAlign::DistributeSpace;
+    let mut hps = DEFAULT_HPS;
+    let mut hps_raise = None;
+    let mut hps_base = DEFAULT_HPS_BASE;
+    let mut saw_pr = false;
+    for child in el.element_children() {
+        match child.local_name() {
+            "rubyPr" => {
+                if saw_pr {
+                    return Err(unsupported());
+                }
+                saw_pr = true;
+                let (a, h, r, b) = parse_ruby_pr(child)?;
+                align = a;
+                hps = h;
+                hps_raise = r;
+                hps_base = b;
+            }
+            "rt" => {
+                if rt.is_some() {
+                    return Err(unsupported());
+                }
+                rt = Some(ruby_side_text(child)?);
+            }
+            "rubyBase" => {
+                if base.is_some() {
+                    return Err(unsupported());
+                }
+                base = Some(ruby_side_text(child)?);
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    let base = base.filter(|s| !s.is_empty()).ok_or_else(unsupported)?;
+    let rt = rt.filter(|s| !s.is_empty()).ok_or_else(unsupported)?;
+    Ok(RubySpec {
+        base,
+        rt,
+        align,
+        hps,
+        hps_raise: hps_raise.unwrap_or(hps),
+        hps_base,
+    })
+}
+
+fn parse_ruby_pr(pr: &Element) -> Result<(RubyAlign, u32, Option<u32>, u32), Error> {
+    let mut align = RubyAlign::DistributeSpace;
+    let mut hps = DEFAULT_HPS;
+    let mut raise = None;
+    let mut base = DEFAULT_HPS_BASE;
+    for child in pr.element_children() {
+        match child.local_name() {
+            "rubyAlign" => align = parse_align(child)?,
+            "hps" => hps = parse_hps(child)?,
+            "hpsRaise" => raise = Some(parse_hps(child)?),
+            "hpsBaseText" => base = parse_hps(child)?,
+            "lid" | "hpsCs" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok((align, hps, raise, base))
+}
+
+fn parse_align(el: &Element) -> Result<RubyAlign, Error> {
+    let raw = el.attr_local("val").ok_or_else(unsupported)?;
+    match raw {
+        "center" => Ok(RubyAlign::Center),
+        "left" => Ok(RubyAlign::Left),
+        "right" => Ok(RubyAlign::Right),
+        "distributeLetter" => Ok(RubyAlign::DistributeLetter),
+        "distributeSpace" => Ok(RubyAlign::DistributeSpace),
+        "rightVertical" => Err(unsupported()),
+        _ => Err(unsupported()),
+    }
+}
+
+fn parse_hps(el: &Element) -> Result<u32, Error> {
+    let raw = el.attr_local("val").ok_or_else(unsupported)?;
+    let n: u32 = raw.parse().map_err(|_| unsupported())?;
+    if n == 0 || n > 200 {
+        return Err(unsupported());
+    }
+    Ok(n)
+}
+
+fn ruby_side_text(side: &Element) -> Result<String, Error> {
+    let mut out = String::new();
+    for child in side.element_children() {
+        match child.local_name() {
+            "r" => {
+                for g in child.element_children() {
+                    match g.local_name() {
+                        "rPr" => {}
+                        "t" => out.push_str(&element_text(g)),
+                        _ => return Err(unsupported()),
+                    }
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if out.is_empty() {
+        return Err(unsupported());
+    }
+    Ok(out)
+}
+
+fn element_text(el: &Element) -> String {
+    let mut s = String::new();
+    for node in &el.children {
+        match node {
+            Node::Text(text) => s.push_str(text),
+            Node::Element(child) => s.push_str(&element_text(child)),
+            Node::Raw(_) => {}
+        }
+    }
+    s
+}
+
+/// `measure(text, sz) -> (width_twip, line_advance_twip)`
+pub(crate) fn layout_ruby(
+    spec: &RubySpec,
+    measure: impl Fn(&str, u32) -> Result<(i64, i64), Error>,
+) -> Result<RubyLayout, Error> {
+    let (base_w, base_adv) = measure(&spec.base, spec.hps_base)?;
+    let (rt_w, rt_adv) = measure(&spec.rt, spec.hps)?;
+    if base_w <= 0 || rt_w <= 0 || base_adv <= 0 || rt_adv <= 0 {
+        return Err(unsupported());
+    }
+    let raise = i64::from(spec.hps_raise) * 10;
+    let base_ascent = (base_adv * 4) / 5;
+    let rt_ascent = (rt_adv * 4) / 5;
+    let ascent = base_ascent.max(raise.saturating_add(rt_ascent));
+    let base_top = ascent.saturating_sub(base_ascent);
+    let rt_top = ascent.saturating_sub(raise).saturating_sub(rt_ascent);
+    if base_top < 0 || rt_top < 0 {
+        return Err(unsupported());
+    }
+    let height = (base_top.saturating_add(base_adv)).max(rt_top.saturating_add(rt_adv));
+
+    let chars: Vec<char> = spec.rt.chars().collect();
+    let mut glyphs = Vec::new();
+    let width;
+    if chars.len() > 1
+        && rt_w < base_w
+        && matches!(
+            spec.align,
+            RubyAlign::DistributeLetter | RubyAlign::DistributeSpace
+        )
+    {
+        width = base_w;
+        let extra = base_w - rt_w;
+        let (pad, gap) = if spec.align == RubyAlign::DistributeSpace {
+            let slots = chars.len() as i64 + 1;
+            let g = extra / slots;
+            (g, g)
+        } else {
+            let slots = chars.len() as i64 - 1;
+            if slots <= 0 {
+                (0, 0)
+            } else {
+                (0, extra / slots)
+            }
+        };
+        let mut x = pad;
+        for (i, ch) in chars.iter().enumerate() {
+            let s = ch.to_string();
+            let (cw, _) = measure(&s, spec.hps)?;
+            glyphs.push(RubyGlyph {
+                text: s,
+                sz: spec.hps,
+                left_twip: x,
+                top_twip: rt_top,
+                body_w_twip: cw.max(1),
+            });
+            x = x.saturating_add(cw);
+            if i + 1 < chars.len() {
+                x = x.saturating_add(gap);
+            }
+        }
+        let base_left = align_offset(spec.align, width, base_w, true);
+        glyphs.push(RubyGlyph {
+            text: spec.base.clone(),
+            sz: spec.hps_base,
+            left_twip: base_left,
+            top_twip: base_top,
+            body_w_twip: base_w,
+        });
+    } else {
+        width = base_w.max(rt_w);
+        let rt_left = align_offset(spec.align, width, rt_w, false);
+        let base_left = align_offset(spec.align, width, base_w, true);
+        glyphs.push(RubyGlyph {
+            text: spec.rt.clone(),
+            sz: spec.hps,
+            left_twip: rt_left,
+            top_twip: rt_top,
+            body_w_twip: rt_w,
+        });
+        glyphs.push(RubyGlyph {
+            text: spec.base.clone(),
+            sz: spec.hps_base,
+            left_twip: base_left,
+            top_twip: base_top,
+            body_w_twip: base_w,
+        });
+    }
+    Ok(RubyLayout {
+        width_twip: width,
+        height_twip: height.max(1),
+        ascent_twip: ascent.max(1),
+        glyphs,
+    })
+}
+
+fn align_offset(align: RubyAlign, box_w: i64, item_w: i64, is_base: bool) -> i64 {
+    let extra = box_w.saturating_sub(item_w).max(0);
+    match align {
+        RubyAlign::Left => 0,
+        RubyAlign::Right => extra,
+        RubyAlign::Center => extra / 2,
+        RubyAlign::DistributeLetter | RubyAlign::DistributeSpace => {
+            if is_base {
+                extra / 2
+            } else {
+                extra / 2
+            }
+        }
+    }
+}
