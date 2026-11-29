@@ -2445,10 +2445,85 @@ fn paint_connector_stroke(
     flip_h: bool,
     flip_v: bool,
     stroke: ConnectorStroke,
+    sp_pr: &Element,
     mut paint_stroke: impl FnMut(&mut [u8], [u8; 3]) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let Some(grad) = stroke.grad else {
-        return paint_stroke_with_effects(
+    let three = super::shape3d::Shape3D::parse(sp_pr, dpi);
+    let need_3d = three.as_ref().is_some_and(|t| {
+        t.has_visible_extrusion() || t.has_bevel() || t.has_bevel_b()
+    });
+    let mut three_mask = None;
+    if need_3d {
+        let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
+        paint_stroke(&mut mask, [255, 255, 255])?;
+        if let (Some(three), Some((x0, y0, x1, y1))) =
+            (three.as_ref(), rgb_mask_bounds(&mask, width, height))
+        {
+            if three.has_visible_extrusion() {
+                super::shape3d::paint_extrusion(
+                    rgb,
+                    width,
+                    height,
+                    three,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    |px, py| rgb_mask_cover(&mask, width, height, px, py),
+                    Some(stroke.color),
+                );
+            }
+        }
+        three_mask = Some(mask);
+    }
+    if let Some(grad) = stroke.grad {
+        let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
+        paint_stroke(&mut mask, [255, 255, 255])?;
+        let bounds = rgb_mask_bounds(&mask, width, height);
+        if !effects.is_empty() {
+            if let Some((x0, y0, x1, y1)) = bounds {
+                paint_shape_effects(
+                    rgb,
+                    width,
+                    height,
+                    dpi,
+                    effects,
+                    shape_rot,
+                    box_x,
+                    box_y,
+                    box_w,
+                    box_h,
+                    flip_h,
+                    flip_v,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    |px, py| rgb_mask_cover(&mask, width, height, px, py),
+                    |px, py| (stroke.color, rgb_mask_cover(&mask, width, height, px, py)),
+                );
+            }
+        }
+        apply_gradient_stroke_mask(
+            rgb, width, height, &mask, &grad, box_x, box_y, box_w, box_h,
+        );
+        if let (Some((x0, y0, x1, y1)), Some(inner)) = (bounds, effects.inner_shadow.as_ref()) {
+            super::outer_shadow::paint_inner_shadow(
+                rgb,
+                width,
+                height,
+                dpi,
+                inner,
+                shape_rot,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| rgb_mask_cover(&mask, width, height, px, py),
+            );
+        }
+    } else {
+        paint_stroke_with_effects(
             rgb,
             width,
             height,
@@ -2463,52 +2538,25 @@ fn paint_connector_stroke(
             flip_v,
             stroke.color,
             paint_stroke,
-        );
-    };
-    let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
-    paint_stroke(&mut mask, [255, 255, 255])?;
-    let bounds = rgb_mask_bounds(&mask, width, height);
-    if !effects.is_empty() {
-        if let Some((x0, y0, x1, y1)) = bounds {
-            paint_shape_effects(
-                rgb,
-                width,
-                height,
-                dpi,
-                effects,
-                shape_rot,
-                box_x,
-                box_y,
-                box_w,
-                box_h,
-                flip_h,
-                flip_v,
-                x0,
-                y0,
-                x1,
-                y1,
-                |px, py| rgb_mask_cover(&mask, width, height, px, py),
-                |px, py| (stroke.color, rgb_mask_cover(&mask, width, height, px, py)),
-            );
-        }
+        )?;
     }
-    apply_gradient_stroke_mask(
-        rgb, width, height, &mask, &grad, box_x, box_y, box_w, box_h,
-    );
-    if let (Some((x0, y0, x1, y1)), Some(inner)) = (bounds, effects.inner_shadow.as_ref()) {
-        super::outer_shadow::paint_inner_shadow(
-            rgb,
-            width,
-            height,
-            dpi,
-            inner,
-            shape_rot,
-            x0,
-            y0,
-            x1,
-            y1,
-            |px, py| rgb_mask_cover(&mask, width, height, px, py),
-        );
+    if let (Some(three), Some(mask)) = (three.as_ref(), three_mask.as_ref()) {
+        if let Some((x0, y0, x1, y1)) = rgb_mask_bounds(mask, width, height) {
+            let cover = |px, py| rgb_mask_cover(mask, width, height, px, py);
+            super::shape3d::paint_material_face(
+                rgb, width, height, three, x0, y0, x1, y1, cover,
+            );
+            if three.has_bevel() {
+                super::shape3d::paint_bevel(
+                    rgb, width, height, three, x0, y0, x1, y1, cover,
+                );
+            }
+            if three.has_bevel_b() && three.has_visible_extrusion() {
+                super::shape3d::paint_bevel_back(
+                    rgb, width, height, three, x0, y0, x1, y1, cover,
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -2667,6 +2715,7 @@ fn paint_line(
         flip_h,
         flip_v,
         stroke,
+        sp_pr,
         |rgb, color| {
             if style.exact_solid() && (sw == 1 || sw == 2) && mapped.is_some() {
                 if cx == 0 || cy == 0 {
@@ -3738,6 +3787,7 @@ fn paint_elbow(
         flip_h,
         flip_v,
         stroke,
+        sp_pr,
         |rgb, color| {
             if style.exact_solid() && (sw == 1 || sw == 2) {
                 if !paint_elbow_line(rgb, width, height, &pts, sw, color) {
@@ -3905,6 +3955,7 @@ fn paint_curve(
         flip_h,
         flip_v,
         stroke,
+        sp_pr,
         |rgb, color| {
             if style.exact_solid() && (sw == 1 || sw == 2) {
                 if !paint_curve_line(rgb, width, height, &pts, sw, color) {
@@ -8725,8 +8776,16 @@ fn paint_rect_inner_and_tx(
     if w > 0 && h > 0 {
         if let Some(three) = super::shape3d::Shape3D::parse(sp_pr, dpi) {
             let cover = |px, py| super::shape3d::rect_cover(px, py, x, y, w, h);
+            super::shape3d::paint_material_face(
+                rgb, width, height, &three, x, y, x + w, y + h, cover,
+            );
             if three.has_bevel() {
                 super::shape3d::paint_bevel(
+                    rgb, width, height, &three, x, y, x + w, y + h, cover,
+                );
+            }
+            if three.has_bevel_b() && three.has_visible_extrusion() {
+                super::shape3d::paint_bevel_back(
                     rgb, width, height, &three, x, y, x + w, y + h, cover,
                 );
             }
@@ -9047,8 +9106,32 @@ fn paint_geom_layers(
         }
     }
     if let (Some(three), Some((x0, y0, x1, y1))) = (three.as_ref(), fill_bounds) {
+        super::shape3d::paint_material_face(
+            rgb,
+            width,
+            height,
+            three,
+            x0,
+            y0,
+            x1,
+            y1,
+            |px, py| layers_cover(px, py, &fill_parts),
+        );
         if three.has_bevel() {
             super::shape3d::paint_bevel(
+                rgb,
+                width,
+                height,
+                three,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| layers_cover(px, py, &fill_parts),
+            );
+        }
+        if three.has_bevel_b() && three.has_visible_extrusion() {
+            super::shape3d::paint_bevel_back(
                 rgb,
                 width,
                 height,

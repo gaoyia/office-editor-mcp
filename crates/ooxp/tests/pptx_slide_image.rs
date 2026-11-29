@@ -6613,6 +6613,160 @@ fn connector_with_scene3d_still_exports() {
     );
 }
 
+fn shape3d_front_bevel_b_xml() -> &'static str {
+    concat!(
+        r#"<a:scene3d><a:camera prst="orthographicFront"/>"#,
+        r#"<a:lightRig rig="threePt" dir="t"/></a:scene3d>"#,
+        r#"<a:sp3d prstMaterial="warmMatte">"#,
+        r#"<a:bevelB w="76200" h="76200" prst="circle"/></a:sp3d>"#,
+    )
+}
+
+fn shape3d_metal_bevel_xml() -> &'static str {
+    concat!(
+        r#"<a:scene3d><a:camera prst="orthographicFront"/>"#,
+        r#"<a:lightRig rig="threePt" dir="t"/></a:scene3d>"#,
+        r#"<a:sp3d prstMaterial="metal">"#,
+        r#"<a:bevelT w="76200" h="76200" prst="circle"/></a:sp3d>"#,
+    )
+}
+
+fn shape3d_perspective_right_xml() -> &'static str {
+    concat!(
+        r#"<a:scene3d><a:camera prst="perspectiveRight"/>"#,
+        r#"<a:lightRig rig="threePt" dir="t"/></a:scene3d>"#,
+        r#"<a:sp3d extrusionH="457200" prstMaterial="warmMatte">"#,
+        r#"<a:extrusionClr><a:srgbClr val="000000"/></a:extrusionClr></a:sp3d>"#,
+    )
+}
+
+fn shape3d_iso_bevel_b_xml() -> &'static str {
+    concat!(
+        r#"<a:scene3d><a:camera prst="isometricOffAxis1Right"/>"#,
+        r#"<a:lightRig rig="threePt" dir="t"/></a:scene3d>"#,
+        r#"<a:sp3d extrusionH="457200" prstMaterial="warmMatte">"#,
+        r#"<a:bevelB w="76200" h="76200" prst="circle"/>"#,
+        r#"<a:extrusionClr><a:srgbClr val="000000"/></a:extrusionClr></a:sp3d>"#,
+    )
+}
+
+#[test]
+fn rect_bottom_bevel_front_tints_face_without_an_edge() {
+    let mid = solid_shape_deck("bevelb-rect", "rect", 1_828_800, 914_400, 80, 80);
+    let deck = tmp("bevelb-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, shape3d_front_bevel_b_xml())
+    });
+    let (w, rgb) = export_slide_png(&deck, "bevelb-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(w, 1280);
+    let center = pixel(&rgb, w, 232, 136);
+    assert_ne!(center, page, "face should still be visible {center:?}");
+    assert_ne!(
+        center, fill,
+        "front-camera material should tint the face {center:?}"
+    );
+    // Front camera hides bevelB, so the box should not grow.
+    assert_eq!(pixel(&rgb, w, 191, 136), page, "left of the box stays page");
+    assert_eq!(pixel(&rgb, w, 272, 136), page, "right of the box stays page");
+}
+
+#[test]
+fn rect_metal_bevel_has_a_strong_highlight() {
+    let mid = solid_shape_deck("metal-rect", "rect", 1_828_800, 914_400, 80, 80);
+    let deck = tmp("metal-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, shape3d_metal_bevel_xml())
+    });
+    let (w, rgb) = export_slide_png(&deck, "metal-rect-out");
+    assert_eq!(w, 1280);
+    let mut max_luma = 0u16;
+    for y in 96..104 {
+        for x in 192..272 {
+            let p = pixel(&rgb, w, x, y);
+            max_luma = max_luma.max(u16::from(p[0]) + u16::from(p[1]) + u16::from(p[2]));
+        }
+    }
+    assert!(
+        max_luma >= 400,
+        "metal bevel should show a bright highlight, max luma {max_luma}"
+    );
+}
+
+#[test]
+fn rect_perspective_right_extrusion_is_drawn() {
+    let mid = solid_shape_deck("persp-rect", "rect", 1_828_800, 914_400, 80, 80);
+    let deck = tmp("persp-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, shape3d_perspective_right_xml())
+    });
+    let (w, rgb) = export_slide_png(&deck, "persp-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(w, 1280);
+    assert_eq!(pixel(&rgb, w, 232, 136), fill, "front face stays the fill");
+    let side = pixel(&rgb, w, 192 - 8, 136);
+    assert_ne!(side, page, "perspectiveRight side should go left {side:?}");
+    assert_ne!(side, fill, "side should not be the face {side:?}");
+    assert_eq!(
+        pixel(&rgb, w, 272 + 8, 136),
+        page,
+        "perspectiveRight should not extrude to the right"
+    );
+}
+
+#[test]
+fn rect_isometric_bottom_bevel_is_drawn() {
+    let mid = solid_shape_deck("bevelb-extru", "rect", 1_828_800, 914_400, 80, 80);
+    let deck = tmp("bevelb-extru-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, shape3d_iso_bevel_b_xml())
+    });
+    let (w, rgb) = export_slide_png(&deck, "bevelb-extru-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(w, 1280);
+    assert_eq!(pixel(&rgb, w, 232, 136), fill, "front face stays the fill");
+    // Back face is offset by about +(31,17); the far corner of an 8px bevel
+    // should be shaded rather than a flat extrusion or the page.
+    let back = pixel(&rgb, w, 192 + 31 + 2, 96 + 17 + 2);
+    assert_ne!(back, page, "back bevel should be visible {back:?}");
+    assert_ne!(back, fill, "back bevel should not be the raw fill {back:?}");
+}
+
+#[test]
+fn connector_isometric_extrusion_is_drawn() {
+    let mid = connector_deck(
+        "cxn-extru",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        80 * 9525,
+    );
+    let thick = tmp("cxn-extru-8px");
+    rewrite_slide(&mid, &thick, |xml| {
+        map_cxn_sp(xml, |block| block.replace(r#"w="12700""#, r#"w="76200""#))
+    });
+    let deck = inject_connector_effect(&thick, "cxn-extru-fx", shape3d_iso_extrusion_xml());
+    let (w, rgb) = export_slide_png(&deck, "cxn-extru-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(w, 1280);
+    let body = pixel(&rgb, w, 232, 136);
+    assert_ne!(body, page, "connector body still paints {body:?}");
+    // The diagonal stroke itself runs along (1,1), close to the isometric
+    // offset, so sample past the far end of the 8px line where only the
+    // extruded back copy should land.
+    let side = pixel(&rgb, w, 272 + 20, 176 + 10);
+    assert_ne!(side, page, "connector extrusion should be visible {side:?}");
+    assert_eq!(
+        pixel(&rgb, w, 192 - 8, 96 - 8),
+        page,
+        "no extrusion opposite the offset"
+    );
+}
+
 
 fn replace_cxn_no_fill(block: &str, fill_xml: &str) -> String {
     if !block.contains("<a:noFill/>") {

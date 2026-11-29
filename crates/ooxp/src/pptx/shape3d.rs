@@ -2,7 +2,9 @@
 //!
 //! 正交正面相机下的顶棱台（`bevelT`）按覆盖距离场和灯光方向着色。
 //! 非正面相机或带 `rot` 的挤出，先画错位的侧壁再画正面。
-//! 残差不自动标通过。出现这些元素不再让整页失败；未覆盖的材质、底棱台和完整透视网格先近似或省略。
+//! 残差不自动标通过。出现这些元素不再让整页失败。
+//! 底棱台（`bevelB`）在挤出后可见的背面着色；透视相机用略微缩小的背面做锥体挤出。
+//! 常见材质（matte / plastic / metal / flat）改变棱台高光。未覆盖的复杂网和其余预设仍近似。
 
 use crate::render_dpi::RenderDpi;
 use crate::xml::Element;
@@ -17,6 +19,10 @@ pub(crate) struct Shape3D {
     pub contour_px: f64,
     pub contour_color: Option<[u8; 3]>,
     pub bevel_t: Option<Bevel>,
+    pub bevel_b: Option<Bevel>,
+    pub material: Material,
+    pub front_camera: bool,
+    pub perspective_scale: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -24,6 +30,43 @@ pub(crate) struct Bevel {
     pub w_px: f64,
     pub h_px: f64,
     pub circle: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Material {
+    Matte,
+    Plastic,
+    Metal,
+    Flat,
+}
+
+impl Material {
+    fn parse(raw: Option<&str>) -> Self {
+        match raw.unwrap_or("").trim() {
+            "metal" | "legacyMetal" | "softmetal" | "dkEdge" => Self::Metal,
+            "plastic" | "legacyPlastic" | "clear" => Self::Plastic,
+            "flat" => Self::Flat,
+            _ => Self::Matte,
+        }
+    }
+
+    fn face_shade(self) -> f64 {
+        match self {
+            Self::Metal => 1.28,
+            Self::Plastic => 1.10,
+            Self::Flat => 0.97,
+            Self::Matte => 1.24,
+        }
+    }
+
+    fn specular(self) -> f64 {
+        match self {
+            Self::Metal => 0.85,
+            Self::Plastic => 0.50,
+            Self::Flat => 0.12,
+            Self::Matte => 0.28,
+        }
+    }
 }
 
 impl Shape3D {
@@ -66,28 +109,23 @@ impl Shape3D {
         let mut extrusion_color = None;
         let mut contour_color = None;
         let mut bevel_t = None;
+        let mut bevel_b = None;
+        let mut material = Material::Matte;
         if let Some(sp3d) = sp3d {
             extrusion_px = emu_px_f(sp3d.attr("extrusionH"), dpi);
             contour_px = emu_px_f(sp3d.attr("contourW"), dpi);
+            material = Material::parse(sp3d.attr("prstMaterial"));
             if let Some(clr) = sp3d.child_by_local("extrusionClr") {
                 extrusion_color = resolve_color(clr);
             }
             if let Some(clr) = sp3d.child_by_local("contourClr") {
                 contour_color = resolve_color(clr);
             }
-            if let Some(b) = sp3d.child_by_local("bevelT") {
-                let w = emu_px_f(b.attr("w"), dpi).max(0.0);
-                let h = emu_px_f(b.attr("h"), dpi).max(0.0);
-                if w > 0.0 || h > 0.0 {
-                    let prst = b.attr("prst").unwrap_or("circle");
-                    bevel_t = Some(Bevel {
-                        w_px: if w > 0.0 { w } else { h },
-                        h_px: if h > 0.0 { h } else { w },
-                        circle: prst != "angle",
-                    });
-                }
-            }
+            bevel_t = parse_bevel(sp3d.child_by_local("bevelT"), dpi);
+            bevel_b = parse_bevel(sp3d.child_by_local("bevelB"), dpi);
         }
+        let front_camera = is_front_camera(cam_prst, cam_rot);
+        let perspective = cam_prst.starts_with("perspective") && !front_camera;
         let extrusion_offset = extrusion_offset(cam_prst, cam_rot, extrusion_px);
         Some(Self {
             light,
@@ -97,6 +135,10 @@ impl Shape3D {
             contour_px,
             contour_color,
             bevel_t,
+            bevel_b,
+            material,
+            front_camera,
+            perspective_scale: if perspective { 0.92 } else { 1.0 },
         })
     }
 
@@ -108,9 +150,28 @@ impl Shape3D {
         self.bevel_t.is_some()
     }
 
+    pub(crate) fn has_bevel_b(&self) -> bool {
+        self.bevel_b.is_some()
+    }
+
     pub(crate) fn has_contour(&self) -> bool {
         self.contour_px > 0.5
     }
+}
+
+fn parse_bevel(el: Option<&Element>, dpi: RenderDpi) -> Option<Bevel> {
+    let b = el?;
+    let w = emu_px_f(b.attr("w"), dpi).max(0.0);
+    let h = emu_px_f(b.attr("h"), dpi).max(0.0);
+    if w <= 0.0 && h <= 0.0 {
+        return None;
+    }
+    let prst = b.attr("prst").unwrap_or("circle");
+    Some(Bevel {
+        w_px: if w > 0.0 { w } else { h },
+        h_px: if h > 0.0 { h } else { w },
+        circle: prst != "angle",
+    })
 }
 
 fn emu_px_f(raw: Option<&str>, dpi: RenderDpi) -> f64 {
@@ -186,6 +247,16 @@ fn extrusion_offset(prst: &str, rot: Option<(f64, f64, f64)>, depth: f64) -> Opt
         "obliqueTopLeft" => Some((-depth * 0.4, -depth * 0.4)),
         "obliqueBottomRight" => Some((depth * 0.4, depth * 0.4)),
         "obliqueBottomLeft" => Some((-depth * 0.4, depth * 0.4)),
+        "perspectiveRight" => Some((-depth * 0.30, 0.0)),
+        "perspectiveLeft" => Some((depth * 0.30, 0.0)),
+        "perspectiveAbove" | "perspectiveRelaxed" | "perspectiveRelaxedModerately" => {
+            Some((0.0, depth * 0.35))
+        }
+        "perspectiveBelow" => Some((0.0, -depth * 0.35)),
+        "perspectiveAboveLeftFacing" => Some((-depth * 0.25, depth * 0.25)),
+        "perspectiveAboveRightFacing" => Some((depth * 0.25, depth * 0.25)),
+        "perspectiveBelowLeftFacing" => Some((-depth * 0.25, -depth * 0.25)),
+        "perspectiveBelowRightFacing" => Some((depth * 0.25, -depth * 0.25)),
         _ if prst.starts_with("isometric")
             || prst.starts_with("oblique")
             || prst.starts_with("perspective") =>
@@ -233,6 +304,42 @@ fn resolve_color(parent: &Element) -> Option<[u8; 3]> {
     None
 }
 
+/// 正面相机下按材质给已填充的面做整体着色。
+pub(crate) fn paint_material_face(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    three: &Shape3D,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+) {
+    if !three.front_camera {
+        return;
+    }
+    let shade = three.material.face_shade();
+    if (shade - 1.0).abs() < 0.01 {
+        return;
+    }
+    let x0 = x0.max(0);
+    let y0 = y0.max(0);
+    let x1 = x1.min(width as i32);
+    let y1 = y1.min(height as i32);
+    for py in y0..y1 {
+        for px in x0..x1 {
+            if cover(px, py) == 0 {
+                continue;
+            }
+            let idx = (py as usize * width as usize + px as usize) * 3;
+            for c in 0..3 {
+                rgb[idx + c] = (f64::from(rgb[idx + c]) * shade).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
 /// 在已画好的正面填充上叠顶棱台光照。
 pub(crate) fn paint_bevel(
     rgb: &mut [u8],
@@ -248,6 +355,51 @@ pub(crate) fn paint_bevel(
     let Some(bevel) = three.bevel_t else {
         return;
     };
+    paint_bevel_at(rgb, width, height, three, bevel, 0.0, 0.0, x0, y0, x1, y1, cover);
+}
+
+/// 在挤出后的背面叠底棱台。
+pub(crate) fn paint_bevel_back(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    three: &Shape3D,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+) {
+    let Some(bevel) = three.bevel_b else {
+        return;
+    };
+    let Some((ox, oy)) = three.extrusion_offset else {
+        return;
+    };
+    paint_bevel_at(rgb, width, height, three, bevel, ox, oy, x0, y0, x1, y1, cover);
+}
+
+fn paint_bevel_at(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    three: &Shape3D,
+    bevel: Bevel,
+    ox: f64,
+    oy: f64,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+) {
+    let oxi = ox.round() as i32;
+    let oyi = oy.round() as i32;
+    let cover = |px: i32, py: i32| cover(px - oxi, py - oyi);
+    let x0 = x0 + oxi;
+    let y0 = y0 + oyi;
+    let x1 = x1 + oxi;
+    let y1 = y1 + oyi;
     let radius = ((bevel.w_px + bevel.h_px) * 0.5).max(1.0);
     let x0 = x0.max(0);
     let y0 = y0.max(0);
@@ -336,7 +488,8 @@ pub(crate) fn paint_bevel(
                 (1.0 - t, t)
             };
             let ndot = (n_in * (nx * lx + ny * ly) + n_z * lz).clamp(-1.0, 1.0);
-            let shade = (0.52 + 0.48 * ndot).clamp(0.35, 1.35);
+            let spec = three.material.specular();
+            let shade = (0.52 + 0.48 * ndot).clamp(0.35, 1.15 + 0.4 * spec);
             let px = x0 + x as i32;
             let py = y0 + y as i32;
             let idx = (py as usize * width as usize + px as usize) * 3;
@@ -347,7 +500,7 @@ pub(crate) fn paint_bevel(
                 (f64::from(base[2]) * shade).round().clamp(0.0, 255.0) as u8,
             ];
             if ndot > 0.92 {
-                let hi = ((ndot - 0.92) / 0.08).clamp(0.0, 1.0) * 0.25;
+                let hi = ((ndot - 0.92) / 0.08).clamp(0.0, 1.0) * (0.25 + 0.65 * spec);
                 for c in 0..3 {
                     out[c] = (f64::from(out[c]) * (1.0 - hi) + 255.0 * hi).round() as u8;
                 }
@@ -393,17 +546,28 @@ pub(crate) fn paint_extrusion(
         ]
     });
     let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as i32;
-    let x0e = (x0 + dx.min(0.0).floor() as i32 - 1).max(0);
-    let y0e = (y0 + dy.min(0.0).floor() as i32 - 1).max(0);
-    let x1e = (x1 + dx.max(0.0).ceil() as i32 + 1).min(width as i32);
-    let y1e = (y1 + dy.max(0.0).ceil() as i32 + 1).min(height as i32);
+    let scale_back = three.perspective_scale.clamp(0.5, 1.0);
+    let cx = (x0 + x1) as f64 * 0.5;
+    let cy = (y0 + y1) as f64 * 0.5;
+    let taper = (1.0 - scale_back).abs() > 1e-6;
+    let x0e = (x0 + dx.min(0.0).floor() as i32 - 2).max(0);
+    let y0e = (y0 + dy.min(0.0).floor() as i32 - 2).max(0);
+    let x1e = (x1 + dx.max(0.0).ceil() as i32 + 2).min(width as i32);
+    let y1e = (y1 + dy.max(0.0).ceil() as i32 + 2).min(height as i32);
     for s in 1..=steps {
         let t = f64::from(s) / f64::from(steps);
         let ox = (dx * t).round() as i32;
         let oy = (dy * t).round() as i32;
+        let scale = 1.0 - (1.0 - scale_back) * t;
         for py in y0e..y1e {
             for px in x0e..x1e {
-                let cov = cover(px - ox, py - oy);
+                let cov = if !taper {
+                    cover(px - ox, py - oy)
+                } else {
+                    let lx = (px as f64 - f64::from(ox) - cx) / scale + cx;
+                    let ly = (py as f64 - f64::from(oy) - cy) / scale + cy;
+                    cover(lx.round() as i32, ly.round() as i32)
+                };
                 if cov == 0 {
                     continue;
                 }
@@ -504,6 +668,21 @@ mod tests {
         assert!(extrusion_offset("orthographicFront", None, 20.0).is_none());
         assert!(extrusion_offset("orthographicFront", Some((0.0, 0.0, 0.0)), 20.0).is_none());
         assert!(extrusion_offset("isometricOffAxis1Right", None, 20.0).is_some());
+    }
+
+    #[test]
+    fn perspective_right_offsets_left() {
+        let (dx, dy) = extrusion_offset("perspectiveRight", None, 20.0).unwrap();
+        assert!(dx < -4.0, "{dx}");
+        assert!(dy.abs() < 1e-9, "{dy}");
+    }
+
+    #[test]
+    fn material_parse_and_highlights() {
+        assert_eq!(Material::parse(Some("metal")), Material::Metal);
+        assert_eq!(Material::parse(Some("warmMatte")), Material::Matte);
+        assert!(Material::Metal.specular() > Material::Matte.specular());
+        assert!(Material::Flat.specular() < Material::Plastic.specular());
     }
 
     #[test]
