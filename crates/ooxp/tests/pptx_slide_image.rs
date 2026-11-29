@@ -7481,6 +7481,119 @@ fn count_stroke_ink(
     (ink, red, white)
 }
 
+
+/// 非直角旋转矩形带不透明描边不再整页失败；中心仍是填充，描边可见。
+#[test]
+fn rotated_rect_with_a_solid_stroke_still_exports() {
+    let mid = lined_shape_deck("rot-ln-solid-mid", "rect", 1_828_800, 914_400, 80, 40, 38100);
+    let deck = tmp("rot-ln-solid");
+    rewrite_slide(&mid, &deck, |xml| set_first_xfrm_rot(&xml, 2_700_000));
+    let (w, rgb) = export_slide_png(&deck, "rot-ln-solid-out");
+    assert_eq!(w, 1280);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "rotated fill center");
+    assert_eq!(pixel(&rgb, w, 50, 50), page, "far pixel stays the page");
+    let mut ink = 0u32;
+    let mut dark = 0u32;
+    for y in 70..170 {
+        for x in 170..300 {
+            let p = pixel(&rgb, w, x, y);
+            if p == page || p == fill {
+                continue;
+            }
+            ink += 1;
+            if p[0] < 40 && p[1] < 40 && p[2] < 40 {
+                dark += 1;
+            }
+        }
+    }
+    assert!(ink >= 20, "rotated solid stroke should leave ink ink={ink}");
+    assert!(dark >= 10, "rotated solid stroke should show black dark={dark} ink={ink}");
+}
+
+/// 非直角旋转矩形上的图案描边会画，不再整页失败。
+#[test]
+fn rotated_rect_pattern_stroke_is_drawn() {
+    let mid = lined_shape_deck("rot-ln-patt-mid", "rect", 1_828_800, 914_400, 80, 40, 38100);
+    let patt = rewrite_ln_fill(&mid, "rot-ln-patt-line", LN_PATT_LT_HORZ);
+    let deck = tmp("rot-ln-patt");
+    rewrite_slide(&patt, &deck, |xml| set_first_xfrm_rot(&xml, 2_700_000));
+    let (w, rgb) = export_slide_png(&deck, "rot-ln-patt-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "rotated fill center");
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+    let (ink, red, white) = count_stroke_ink(&rgb, w, 170, 70, 300, 170, fill, page);
+    assert!(ink >= 20, "rotated pattern stroke should leave ink ink={ink}");
+    assert!(red >= 3, "rotated pattern stroke should show red red={red}");
+    assert!(
+        white >= 2 || red >= 10,
+        "rotated pattern stroke should not stay a solid black line red={red} white={white}"
+    );
+}
+
+/// 形状描边上的图片填充会画，不再跳过。
+#[test]
+fn shape_blip_stroke_is_drawn_on_a_rect() {
+    let mid = lined_shape_deck("ln-blip-rect-mid", "rect", 1_828_800, 914_400, 80, 40, 38100);
+    let with_png = add_slide_png(
+        &mid,
+        &tmp("ln-blip-rect-media"),
+        "image1.png",
+        "rId20",
+        &solid_png(8, 8, [0x00, 0x80, 0xFF]),
+    );
+    let deck = rewrite_ln_fill(
+        &with_png,
+        "ln-blip-rect",
+        r#"<a:blipFill><a:blip r:embed="rId20"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#,
+    );
+    let (w, rgb) = export_slide_png(&deck, "ln-blip-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "fill center stays the solid fill");
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+    let mut blue = 0u32;
+    for y in 90..140 {
+        for x in 186..276 {
+            let p = pixel(&rgb, w, x, y);
+            if p[2] >= 180 && p[0] < 80 {
+                blue += 1;
+            }
+        }
+    }
+    assert!(blue >= 10, "shape blip stroke should show the blue poster blue={blue}");
+}
+
+fn set_first_xfrm_rot(xml: &str, rot: i64) -> String {
+    let marker = "<p:spPr>";
+    let Some(sp) = xml.find(marker) else {
+        panic!("shape is missing p:spPr");
+    };
+    let needle = "<a:xfrm";
+    let Some(rel_xfrm) = xml[sp..].find(needle) else {
+        panic!("shape is missing a:xfrm");
+    };
+    let start = sp + rel_xfrm;
+    let Some(rel) = xml[start..].find('>') else {
+        panic!("shape a:xfrm is not closed");
+    };
+    let end = start + rel + 1;
+    let tag = &xml[start..end];
+    let rot_key: &str = "rot=\u{22}";
+    let new_tag = if let Some(at) = tag.find(rot_key) {
+        let val_at = at + rot_key.len();
+        let Some(qend) = tag[val_at..].find('\u{22}') else {
+            panic!("rot attribute is not quoted");
+        };
+        format!("{}{}{}", &tag[..val_at], rot, &tag[val_at + qend..])
+    } else {
+        tag.replacen(needle, &format!("<a:xfrm rot=\u{22}{rot}\u{22}"), 1)
+    };
+    format!("{}{}{}", &xml[..start], new_tag, &xml[end..])
+}
+
 fn outer_shdw_xml(attrs: &str, color_xml: &str) -> String {
     format!(r#"<a:effectLst><a:outerShdw {attrs}>{color_xml}</a:outerShdw></a:effectLst>"#)
 }

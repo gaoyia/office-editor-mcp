@@ -1661,6 +1661,17 @@ fn border_callout_shape(prst: &str, w: f64, h: f64, geom: Option<&Element>) -> P
 }
 
 fn fill_rings(rgb: &mut [u8], width: u32, height: u32, rings: &[Vec<(f64, f64)>], color: [u8; 3]) {
+    fill_rings_rgba(rgb, width, height, rings, color, 255);
+}
+
+fn fill_rings_rgba(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    rings: &[Vec<(f64, f64)>],
+    color: [u8; 3],
+    alpha: u8,
+) {
     let parts: Vec<&[(f64, f64)]> = rings
         .iter()
         .map(|ring| ring.as_slice())
@@ -1669,7 +1680,23 @@ fn fill_rings(rgb: &mut [u8], width: u32, height: u32, rings: &[Vec<(f64, f64)>]
     if parts.is_empty() {
         return;
     }
-    fill_poly_parts(rgb, width, height, &parts, color);
+    if alpha == 255 {
+        fill_poly_parts(rgb, width, height, &parts, color);
+        return;
+    }
+    let Some((min_x, min_y, max_x, max_y)) = rings_pixel_bounds(&parts) else {
+        return;
+    };
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            let cov = poly_cover_rings(f64::from(px) + 0.5, f64::from(py) + 0.5, &parts);
+            if cov == 0 {
+                continue;
+            }
+            let cov = ((u16::from(cov) * u16::from(alpha) + 127) / 255) as u8;
+            blend_src_over(rgb, width, height, px, py, color, cov);
+        }
+    }
 }
 
 fn fill_rings_pattern(
@@ -4524,7 +4551,11 @@ fn paint_rect(
         return Ok(());
     };
     if non_right_angle(sp_pr) {
-        return Err(unsupported());
+        // 先画出填充和能稳定的描边，不再因非直角旋转加任何描边就整页失败。
+        paint_turned_rect_remainder(
+            pkg, part, sp, sp_pr, chain, rgb, width, height, dpi, &effects,
+        )?;
+        return Ok(());
     }
     if rotated(sp_pr) {
         if let Some(fill) = sp_pr.child_by_local("pattFill") {
@@ -4544,6 +4575,9 @@ fn paint_rect(
                 rotate_about(xf, yf + hf, cxp, cyp, ang),
             ];
             fill_rings_pattern(rgb, width, height, &[ring.to_vec()], patt, dpi, xf, yf);
+            overlay_turned_rect_line(
+                pkg, part, sp_pr, rgb, width, height, dpi, &ring, xf, yf, wf, hf,
+            )?;
             let (tx, ty, tw, th) = (
                 emu_px(x, dpi),
                 emu_px(y, dpi),
@@ -4634,6 +4668,7 @@ enum ShapeLineFill {
     Patt(super::pattern_fill::PatternFill),
     Grad(LinearGrad),
     Solid { color: [u8; 3], alpha: u8 },
+    Blip,
 }
 
 fn parse_shape_line_fill(
@@ -4656,7 +4691,10 @@ fn parse_shape_line_fill(
     if let Some(el) = ln.child_by_local("gradFill") {
         return Ok(linear_gradient_el(pkg, part, el).map(ShapeLineFill::Grad));
     }
-    if ln.child_by_local("blipFill").is_some() || ln.child_by_local("grpFill").is_some() {
+    if ln.child_by_local("blipFill").is_some() {
+        return Ok(Some(ShapeLineFill::Blip));
+    }
+    if ln.child_by_local("grpFill").is_some() {
         return Ok(None);
     }
     if let Some(fill) = ln.child_by_local("solidFill") {
@@ -4676,6 +4714,9 @@ fn parse_shape_line_fill(
 }
 
 fn apply_shape_line_fill(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
     rgb: &mut [u8],
     width: u32,
     height: u32,
@@ -4686,7 +4727,7 @@ fn apply_shape_line_fill(
     box_y: f64,
     box_w: f64,
     box_h: f64,
-) {
+) -> Result<(), Error> {
     match fill {
         ShapeLineFill::Patt(patt) => {
             apply_patt_stroke_mask(rgb, width, height, mask, *patt, dpi, box_x, box_y);
@@ -4699,7 +4740,33 @@ fn apply_shape_line_fill(
         ShapeLineFill::Solid { color, alpha } => {
             apply_solid_stroke_mask(rgb, width, height, mask, *color, *alpha);
         }
+        ShapeLineFill::Blip => {
+            if let Some(el) = sp_pr
+                .child_by_local("ln")
+                .and_then(|ln| ln.child_by_local("blipFill"))
+            {
+                let dx = box_x.round() as i32;
+                let dy = box_y.round() as i32;
+                let dw = box_w.round().max(1.0) as u32;
+                let dh = box_h.round().max(1.0) as u32;
+                paint_blip_fill(
+                    pkg,
+                    part,
+                    el,
+                    dx,
+                    dy,
+                    dw,
+                    dh,
+                    rgb,
+                    width,
+                    height,
+                    dpi,
+                    |px, py| rgb_mask_cover(mask, width, height, px, py),
+                )?;
+            }
+        }
     }
+    Ok(())
 }
 
 fn apply_solid_stroke_mask(
@@ -4815,6 +4882,9 @@ fn overlay_rect_line(
             let mut mask = blank_rgb_mask(width, height);
             paint_rect_outline_mask(&mut mask, width, height, x, y, w, h, stroke_f);
             apply_shape_line_fill(
+                pkg,
+                part,
+                sp_pr,
                 rgb,
                 width,
                 height,
@@ -4825,7 +4895,7 @@ fn overlay_rect_line(
                 f64::from(y),
                 f64::from(w),
                 f64::from(h),
-            );
+            )?;
         }
         return Ok(());
     }
@@ -4862,8 +4932,8 @@ fn overlay_ellipse_line(
         paint_ellipse_outline_mask(&mut mask, width, height, oval);
     }
     apply_shape_line_fill(
-        rgb, width, height, &mask, &fill, dpi, oval.x, oval.y, oval.w, oval.h,
-    );
+        pkg, part, sp_pr, rgb, width, height, &mask, &fill, dpi, oval.x, oval.y, oval.w, oval.h,
+    )?;
     Ok(())
 }
 
@@ -4950,8 +5020,8 @@ fn overlay_round_line(
     let mut mask = blank_rgb_mask(width, height);
     paint_round_outline_mask(&mut mask, width, height, round, turned);
     apply_shape_line_fill(
-        rgb, width, height, &mask, &fill, dpi, round.xf, round.yf, round.wf, round.hf,
-    );
+        pkg, part, sp_pr, rgb, width, height, &mask, &fill, dpi, round.xf, round.yf, round.wf, round.hf,
+    )?;
     Ok(())
 }
 
@@ -5044,11 +5114,146 @@ fn overlay_geom_lines(
             [255, 255, 255],
         );
     }
-    apply_shape_line_fill(rgb, width, height, &mask, &fill, dpi, box_x, box_y, box_w, box_h);
+    apply_shape_line_fill(pkg, part, sp_pr, rgb, width, height, &mask, &fill, dpi, box_x, box_y, box_w, box_h)?;
     Ok(())
 }
 
 
+
+
+fn turned_rect_ring(
+    xf: f64,
+    yf: f64,
+    wf: f64,
+    hf: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
+) -> Vec<(f64, f64)> {
+    let cxp = xf + wf / 2.0;
+    let cyp = yf + hf / 2.0;
+    let map = |px: f64, py: f64| {
+        let mut qx = px;
+        let mut qy = py;
+        if flip_h {
+            qx = 2.0 * cxp - qx;
+        }
+        if flip_v {
+            qy = 2.0 * cyp - qy;
+        }
+        rotate_about(qx, qy, cxp, cyp, ang)
+    };
+    vec![
+        map(xf, yf),
+        map(xf + wf, yf),
+        map(xf + wf, yf + hf),
+        map(xf, yf + hf),
+    ]
+}
+
+fn overlay_turned_rect_line(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    ring: &[(f64, f64)],
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+) -> Result<(), Error> {
+    if line_is_clear(sp_pr) || ring.len() < 4 {
+        return Ok(());
+    }
+    if reject_fancy_line(sp_pr).is_err() {
+        return Ok(());
+    }
+    let stroke_f = stroke_width_f(sp_pr, dpi);
+    if stroke_f <= 0.0 {
+        return Ok(());
+    }
+    let mut pts = ring.to_vec();
+    pts.push(ring[0]);
+    let mut mask = blank_rgb_mask(width, height);
+    stroke_open_polyline(
+        &mut mask,
+        width,
+        height,
+        &pts,
+        stroke_f,
+        LineCapKind::Flat,
+        [255, 255, 255],
+    );
+    if let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? {
+        apply_shape_line_fill(
+            pkg, part, sp_pr, rgb, width, height, &mask, &fill, dpi, box_x, box_y, box_w, box_h,
+        )?;
+        return Ok(());
+    }
+    if let Ok(Some(color)) = stroke_color(sp_pr) {
+        apply_solid_stroke_mask(rgb, width, height, &mask, color, 255);
+    }
+    Ok(())
+}
+
+fn paint_turned_rect_remainder(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+) -> Result<(), Error> {
+    let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
+        return Ok(());
+    };
+    let (x, y, cx, cy) = map_box(xfrm, chain);
+    let (xf, yf, wf, hf) = (emu_f(x, dpi), emu_f(y, dpi), emu_f(cx, dpi), emu_f(cy, dpi));
+    if wf <= 0.0 || hf <= 0.0 {
+        return Ok(());
+    }
+    let ang = rot_radians(xfrm.attr("rot"))?;
+    let flip_h = crate::xml::attr_is_true(xfrm, "flipH");
+    let flip_v = crate::xml::attr_is_true(xfrm, "flipV");
+    let ring = turned_rect_ring(xf, yf, wf, hf, ang, flip_h, flip_v);
+    let rings = [ring.clone()];
+    if let Some((color, alpha)) = leftover_axis_rect_fill(pkg, part, sp_pr)? {
+        fill_rings_rgba(rgb, width, height, &rings, color, alpha);
+    } else if let Some(fill) = sp_pr.child_by_local("pattFill") {
+        let patt = parse_patt_fill(pkg, part, fill)?;
+        fill_rings_pattern(rgb, width, height, &rings, patt, dpi, xf, yf);
+    } else if sp_pr.child_by_local("gradFill").is_some() {
+        if let Some(grad) = linear_gradient(pkg, part, sp_pr) {
+            fill_rings_gradient(
+                rgb, width, height, &rings, &grad, xf, yf, wf, hf, ang, flip_h, flip_v,
+            );
+        }
+    } else if let Some(fill) = sp_pr.child_by_local("blipFill") {
+        let _ = paint_rings_blip(
+            pkg, part, fill, rgb, width, height, dpi, &rings, xf, yf, wf, hf, ang, flip_h, flip_v,
+        );
+    }
+    overlay_turned_rect_line(
+        pkg, part, sp_pr, rgb, width, height, dpi, &ring, xf, yf, wf, hf,
+    )?;
+    let (tx, ty, tw, th) = (
+        emu_px(x, dpi),
+        emu_px(y, dpi),
+        emu_px(cx, dpi),
+        emu_px(cy, dpi),
+    );
+    paint_rect_inner_and_tx(
+        sp, sp_pr, chain, dpi, rgb, width, height, effects, tx, ty, tw, th,
+    );
+    Ok(())
+}
 
 fn paint_ellipse(
     pkg: &Package,
@@ -11889,7 +12094,7 @@ fn paint_turned_rect_grad_or_blip(
         map(xf + wf, yf + hf),
         map(xf, yf + hf),
     ];
-    let rings = [ring];
+    let rings = [ring.clone()];
     if has_grad {
         let grad = linear_gradient(pkg, part, sp_pr).ok_or_else(unsupported)?;
         fill_rings_gradient(
@@ -11906,6 +12111,9 @@ fn paint_turned_rect_grad_or_blip(
         emu_px(cx, dpi),
         emu_px(cy, dpi),
     );
+    overlay_turned_rect_line(
+        pkg, part, sp_pr, rgb, width, height, dpi, &ring, xf, yf, wf, hf,
+    )?;
     paint_rect_inner_and_tx(
         sp, sp_pr, chain, dpi, rgb, width, height, effects, tx, ty, tw, th,
     );
