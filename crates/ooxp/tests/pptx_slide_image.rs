@@ -12528,6 +12528,137 @@ fn combo_updown_stock_and_wireframe_surface_charts_export() {
     );
 }
 
+fn stacked_col_combo_xml(xml: String) -> String {
+    let xml = xml.replace(r#"grouping val="clustered""#, r#"grouping val="stacked""#);
+    assert!(
+        xml.contains(r#"grouping val="stacked""#),
+        "missing stacked grouping on col+line combo"
+    );
+    xml
+}
+
+fn smooth_line_combo_xml(xml: String) -> String {
+    let xml = xml.replace(r#"<c:smooth val="0"/>"#, r#"<c:smooth val="1"/>"#);
+    let xml = if xml.contains(r#"<c:lineChart><c:grouping val="standard"/>"#)
+        && !xml.contains(r#"<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/><c:smooth val="1"/>"#)
+    {
+        xml.replace(
+            r#"<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>"#,
+            r#"<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/><c:smooth val="1"/>"#,
+        )
+    } else {
+        xml
+    };
+    assert!(xml.contains(r#"smooth val="1""#), "missing smooth=1 on combo line");
+    xml
+}
+
+#[test]
+fn volume_stock_and_leftover_style_combos_export() {
+    export_chart_ok_ex(
+        "cht-stock-vhlc",
+        "stock",
+        json!([
+            {"name": "Volume", "categories": ["A", "B", "C"], "values": [8, 6, 9]},
+            {"name": "High", "categories": ["A", "B", "C"], "values": [10, 12, 11]},
+            {"name": "Low", "categories": ["A", "B", "C"], "values": [4, 5, 6]},
+            {"name": "Close", "categories": ["A", "B", "C"], "values": [7, 9, 8]}
+        ]),
+        Some(json!({ "stockKind": "vhlc" })),
+        None,
+    );
+    export_chart_ok_ex(
+        "cht-stock-vohlc",
+        "stock",
+        json!([
+            {"name": "Volume", "categories": ["A", "B", "C"], "values": [8, 6, 9]},
+            {"name": "Open", "categories": ["A", "B", "C"], "values": [6, 8, 7]},
+            {"name": "High", "categories": ["A", "B", "C"], "values": [10, 12, 11]},
+            {"name": "Low", "categories": ["A", "B", "C"], "values": [4, 5, 6]},
+            {"name": "Close", "categories": ["A", "B", "C"], "values": [7, 9, 8]}
+        ]),
+        Some(json!({ "stockKind": "vohlc" })),
+        None,
+    );
+    export_chart_ok(
+        "cht-combo-line-area",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "line"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "area"}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-combo-stack-col-line",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 1], "type": "col"},
+            {"name": "S3", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "line"}
+        ]),
+        Some(stacked_col_combo_xml),
+    );
+    export_chart_ok(
+        "cht-combo-smooth-col-line",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "line"}
+        ]),
+        Some(smooth_line_combo_xml),
+    );
+    export_chart_ok(
+        "cht-combo-three-col-line",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 1], "type": "col"},
+            {"name": "S3", "categories": ["A", "B", "C"], "values": [3, 1, 2], "type": "col"},
+            {"name": "S4", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "line"}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-combo-three-wrappers",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "line"},
+            {"name": "S3", "categories": ["A", "B", "C"], "values": [3, 1, 2], "type": "area"}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-combo-bar-area",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "bar"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "area"}
+        ]),
+        Some(bar_area_axes_xml),
+    );
+}
+
+fn bar_area_axes_xml(xml: String) -> String {
+    // insertChart combo writes column-style axes (catAx b, valAx l). Official
+    // leftover-style bar+area uses bar axes (catAx l, valAx b).
+    let xml = xml.replace(
+        r#"<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>"#,
+        r#"<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/>"#,
+    );
+    let xml = xml.replace(
+        r#"<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/>"#,
+        r#"<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>"#,
+    );
+    assert!(
+        xml.contains(r#"<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/>"#)
+            && xml.contains(r#"<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>"#),
+        "missing bar-style axes on bar+area combo"
+    );
+    xml
+}
+
 fn create_embed_xlsx(tag: &str) -> PathBuf {
     let path = tmp(tag).with_extension("xlsx");
     run_ok(json!({

@@ -832,6 +832,24 @@ pub(super) fn paint_bar(
             );
         }
     } else {
+        // Shared-primary bar+area: paint the area in bar coordinates first,
+        // then the clustered bars. Close-enough; not a general F26 lock.
+        if chart
+            .series
+            .iter()
+            .any(|ser| ser.plot_kind == PlotKind::StandardArea)
+        {
+            draw_areas_horizontal(
+                canvas,
+                chart,
+                &plot,
+                axis_min,
+                axis_max,
+                scale.crossing(),
+                scale.reversed,
+                None,
+            );
+        }
         draw_clustered_bars(canvas, chart, &plot, axis_min, axis_max, scale.reversed, None);
     }
     draw_horizontal_value_labels(
@@ -1887,6 +1905,25 @@ pub(super) fn paint(
                     sec.log_base,
                     sec.reversed,
                     Some(true),
+                )?;
+            } else if chart
+                .series
+                .iter()
+                .any(|ser| ser.plot_kind != PlotKind::StandardLine)
+            {
+                // Shared-primary line+area (and similar) reuse the existing
+                // combo layer order. Pure line charts keep the F31 path.
+                paint_combo_layers(
+                    canvas,
+                    chart,
+                    &plot,
+                    axis_min,
+                    axis_max,
+                    step,
+                    log_base,
+                    scale.crossing(),
+                    scale.reversed,
+                    None,
                 )?;
             } else {
                 draw_official_like_drop_hi_low_up_down(
@@ -3369,6 +3406,102 @@ pub(super) fn stacked_edge_y(
         )
     } else {
         y_map(clipped, axis_min, axis_max, plot, log_base, reversed).round() as i32
+    }
+}
+
+/// Close-enough area in bar coordinates (value along X, category along Y).
+/// Reuses the existing band fill; residuals stay under review.
+fn draw_areas_horizontal(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    plot: &Rect,
+    axis_min: f64,
+    axis_max: f64,
+    origin: f64,
+    reversed: bool,
+    group_secondary: Option<bool>,
+) {
+    let cats = chart.categories.len().max(1);
+    let x_zero = x_of_dir(
+        origin.clamp(axis_min, axis_max),
+        axis_min,
+        axis_max,
+        plot,
+        reversed,
+    );
+    for ser in &chart.series {
+        if ser.plot_kind != PlotKind::StandardArea {
+            continue;
+        }
+        if !group_secondary
+            .map(|flag| ser.on_secondary == flag)
+            .unwrap_or(true)
+        {
+            continue;
+        }
+        let fill = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
+        let stroke = ser.line_color.unwrap_or(fill);
+        let paint = area_band_paint(ser, fill);
+        let mut run = Vec::new();
+        for (ci, value) in ser.values.iter().enumerate() {
+            match value {
+                Some(v) if v.is_finite() => {
+                    let y = category_mid_y(plot, ci, cats, chart.cats_from_bottom);
+                    let x = x_of_dir(v.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
+                    run.push((x, y));
+                }
+                None if chart.area_missing_as_zero => {
+                    let y = category_mid_y(plot, ci, cats, chart.cats_from_bottom);
+                    run.push((x_zero, y));
+                }
+                _ => {
+                    fill_horizontal_area_run(canvas, &run, x_zero, paint);
+                    if ser.line_visible && ser.line_width > 0.0 {
+                        stroke_run(canvas, &run, ser.line_width, stroke);
+                    }
+                    run.clear();
+                }
+            }
+        }
+        fill_horizontal_area_run(canvas, &run, x_zero, paint);
+        if ser.line_visible && ser.line_width > 0.0 {
+            stroke_run(canvas, &run, ser.line_width, stroke);
+        }
+    }
+}
+
+fn fill_horizontal_area_run(
+    canvas: &mut Canvas,
+    run: &[(f64, f64)],
+    x_zero: f64,
+    paint: AreaBandPaint<'_>,
+) {
+    // fill_area_band_paint assumes a vertical value axis (same X, varying Y).
+    // Bar+area is the opposite: value along X, category along Y.
+    for pair in run.windows(2) {
+        let (x0, y0) = pair[0];
+        let (x1, y1) = pair[1];
+        if ![x0, y0, x1, y1, x_zero].iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        if (x0 - x_zero).abs() < 1e-12 && (x1 - x_zero).abs() < 1e-12 {
+            continue;
+        }
+        let s0 = x0 - x_zero;
+        let s1 = x1 - x_zero;
+        if s0 * s1 < 0.0 {
+            let t = s0 / (s0 - s1);
+            let xc = x0 + t * (x1 - x0);
+            let yc = y0 + t * (y1 - y0);
+            fill_area_polygon(canvas, &[(x_zero, y0), (x0, y0), (xc, yc)], paint);
+            fill_area_polygon(canvas, &[(xc, yc), (x1, y1), (x_zero, y1)], paint);
+        } else {
+            fill_area_polygon(
+                canvas,
+                &[(x_zero, y0), (x0, y0), (x1, y1), (x_zero, y1)],
+                paint,
+            );
+        }
     }
 }
 

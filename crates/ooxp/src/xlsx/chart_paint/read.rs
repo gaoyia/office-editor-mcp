@@ -535,7 +535,7 @@ pub(super) fn read_chart_hosted(
         .element_children()
         .filter(|child| is_chart_wrapper(child.local_name()))
         .collect();
-    if wrappers.is_empty() || wrappers.len() > 2 {
+    if wrappers.is_empty() || wrappers.len() > 3 {
         return Err(unsupported());
     }
     let wrapper = wrappers[0];
@@ -547,8 +547,8 @@ pub(super) fn read_chart_hosted(
         .element_children()
         .filter(|e| e.local_name() == "catAx")
         .count();
-    let locked_secondary = if wrappers.len() == 2 {
-        if n_val == 2 && n_cat == 2 {
+    let locked_secondary = if wrappers.len() >= 2 {
+        if wrappers.len() == 2 && n_val == 2 && n_cat == 2 {
             // Official F26-5 bar+line auto-secondary uses a mixed layout
             // (bar valAx at the bottom, line valAx on the right). Other
             // two-wrapper secondary encodings keep the F21 pairing.
@@ -1061,6 +1061,19 @@ pub(super) fn read_chart_hosted(
     if wrappers.len() > 1 && (drop_lines || hi_low_lines || up_down_bars) {
         return Err(unsupported());
     }
+    // A slide volume stock is barChart + stockChart sharing the primary
+    // axis pair. Read hiLow / upDown from the stock wrapper after the
+    // F31 combo-decor gate so Excel leftovers stay NI.
+    if slide && official_like_volume_stock_combo(&wrappers) {
+        let stock = wrappers[1];
+        hi_low_lines = stock.child_by_local("hiLowLines").is_some();
+        if let Some(ud) = stock.child_by_local("upDownBars") {
+            if let Some(gap) = official_like_up_down_bars(ud) {
+                up_down_bars = true;
+                up_down_gap = Some(gap);
+            }
+        }
+    }
     let chart3d = match wrapper.local_name() {
         "bar3DChart" => Some(Chart3DKind::ColumnClustered),
         "line3DChart" => Some(Chart3DKind::Line),
@@ -1230,7 +1243,7 @@ pub(super) fn read_chart_hosted(
         }
     }
     let mut series = Vec::new();
-    let ser_wrappers: Vec<&Element> = if locked_secondary.is_some() || wrappers.len() == 2 {
+    let ser_wrappers: Vec<&Element> = if locked_secondary.is_some() || wrappers.len() >= 2 {
         wrappers.clone()
     } else {
         vec![wrapper]
@@ -1248,7 +1261,7 @@ pub(super) fn read_chart_hosted(
                 _ => return Err(unsupported()),
             }
         }
-        "lineChart" => PlotKind::StandardLine,
+        "lineChart" | "stockChart" => PlotKind::StandardLine,
         "areaChart" => PlotKind::StandardArea,
         _ => kind,
     };
@@ -1389,10 +1402,17 @@ pub(super) fn read_chart_hosted(
                 smooth: false,
             },
             PlotKind::StandardLine => {
-                let style = read_line_series(ser, accents, dpi, order, true)?;
+                let mut style = read_line_series(ser, accents, dpi, order, true)?;
                 // Official F28 gold is a single standard lineChart
                 // (wrapper smooth=0) with per-series c:smooth. Combo,
-                // radar, stacked, 3D, and dashed pens stay NI.
+                // radar, stacked, 3D, and dashed pens stay NI on Excel.
+                // A slide may also paint an official-like smooth line in
+                // a shared-primary combo, inheriting wrapper c:smooth
+                // when the series flag is omitted.
+                if slide {
+                    style.smooth = flag(ser, "smooth")
+                        .unwrap_or(flag(wrap, "smooth").unwrap_or(style.smooth));
+                }
                 if style.smooth
                     && (stacking != Stacking::Clustered
                         || wrappers.len() > 1
@@ -1403,7 +1423,18 @@ pub(super) fn read_chart_hosted(
                         )
                         || style.dash.is_some())
                 {
-                    return Err(unsupported());
+                    let slide_combo_smooth = slide
+                        && wrappers.len() > 1
+                        && stacking == Stacking::Clustered
+                        && chart3d.is_none()
+                        && !matches!(
+                            other.as_ref().map(|o| o.kind),
+                            Some(OtherKind::Radar)
+                        )
+                        && style.dash.is_none();
+                    if !slide_combo_smooth {
+                        return Err(unsupported());
+                    }
                 }
                 style
             }
@@ -2597,7 +2628,7 @@ fn standard_line_combo_wrapper(wrap: &Element) -> bool {
     line_combo_wrapper(wrap, false)
 }
 
-fn line_combo_wrapper(wrap: &Element, allow_markers: bool) -> bool {
+fn line_combo_wrapper(wrap: &Element, slide: bool) -> bool {
     if wrap.local_name() != "lineChart" {
         return false;
     }
@@ -2605,9 +2636,11 @@ fn line_combo_wrapper(wrap: &Element, allow_markers: bool) -> bool {
         .child_by_local("grouping")
         .and_then(|el| el.attr_local("val"))
         .unwrap_or("standard");
+    // Excel keeps official F26 wrapper smooth=0. A slide may also paint
+    // an official-like smooth line with the existing line path.
     if grouping != "standard"
         || flag(wrap, "varyColors").unwrap_or(false)
-        || flag(wrap, "smooth").unwrap_or(false)
+        || (flag(wrap, "smooth").unwrap_or(false) && !slide)
     {
         return false;
     }
@@ -2622,7 +2655,7 @@ fn line_combo_wrapper(wrap: &Element, allow_markers: bool) -> bool {
     wrap.element_children()
         .filter(|el| el.local_name() == "ser")
         .all(|ser| {
-            allow_markers
+            slide
                 || ser
                     .child_by_local("marker")
                     .and_then(|m| m.child_by_local("symbol"))
@@ -2654,38 +2687,114 @@ fn official_like_bar_line_wrappers(wrappers: &[&Element]) -> bool {
         && wrapper_ser_count(wrappers[1]) == 1
 }
 
+fn col_combo_wrapper(wrap: &Element, slide: bool) -> bool {
+    if wrap.local_name() != "barChart" {
+        return false;
+    }
+    let dir = wrap
+        .child_by_local("barDir")
+        .and_then(|el| el.attr_local("val"))
+        .unwrap_or("bar");
+    let grouping = wrap
+        .child_by_local("grouping")
+        .and_then(|el| el.attr_local("val"))
+        .unwrap_or("clustered");
+    // Excel keeps official F26 col grouping=clustered. A slide may also
+    // compose an already-locked stacked column path with a line.
+    let grouping_ok = grouping == "clustered" || (slide && grouping == "stacked");
+    dir == "col"
+        && grouping_ok
+        && !flag(wrap, "varyColors").unwrap_or(false)
+        && (number_val(wrap, "gapWidth").unwrap_or(150.0) - 150.0).abs() <= 1e-9
+        && number_val(wrap, "overlap").unwrap_or(0.0).abs() <= 1e-9
+}
+
+fn official_like_volume_stock_wrapper(wrap: &Element) -> bool {
+    if wrap.local_name() != "stockChart" || wrap.child_by_local("hiLowLines").is_none() {
+        return false;
+    }
+    let n = wrapper_ser_count(wrap);
+    let up = wrap.child_by_local("upDownBars");
+    match (n, up) {
+        (3, None) => true,
+        (4, Some(el)) => official_like_up_down_bars(el).is_some(),
+        _ => false,
+    }
+}
+
+fn official_like_volume_stock_combo(wrappers: &[&Element]) -> bool {
+    wrappers.len() == 2
+        && clustered_col_wrapper(wrappers[0])
+        && wrapper_ser_count(wrappers[0]) == 1
+        && official_like_volume_stock_wrapper(wrappers[1])
+}
+
+fn official_like_three_wrapper_combo(wrappers: &[&Element], slide: bool) -> bool {
+    if !slide || wrappers.len() != 3 {
+        return false;
+    }
+    let mut saw_col = false;
+    let mut saw_line = false;
+    let mut saw_area = false;
+    for wrap in wrappers {
+        if wrapper_ser_count(wrap) != 1 {
+            return false;
+        }
+        if clustered_col_wrapper(wrap) && !saw_col {
+            saw_col = true;
+        } else if line_combo_wrapper(wrap, true) && !saw_line {
+            saw_line = true;
+        } else if standard_area_combo_wrapper(wrap) && !saw_area {
+            saw_area = true;
+        } else {
+            return false;
+        }
+    }
+    saw_col && saw_line && saw_area
+}
+
 /// Official F26 shared-primary combos: clustered col + standard line
 /// (1 or 2 column series), or standard area + clustered col (1+1), sharing
 /// one catAx/valAx pair with crossBetween=between. Close-enough composition
 /// of already-locked paint paths; not a general F26 combo lock.
+/// A slide may also paint 3 column series, a stacked col+line, line+area,
+/// bar+area, a three-wrapper col+line+area, or a volume (vhlc/vohlc) stock.
 fn official_like_shared_primary_combo(
     wrappers: &[&Element],
     slide: bool,
 ) -> Result<(), Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
-    if wrappers.len() != 2 {
+    if wrappers.len() != 2 && wrappers.len() != 3 {
         return Err(unsupported());
     }
-    let ids0 = wrapper_ax_ids(wrappers[0]);
-    let ids1 = wrapper_ax_ids(wrappers[1]);
-    if ids0.len() != 2 || ids1.len() != 2 {
+    let ids: Vec<Vec<_>> = wrappers.iter().map(|wrap| wrapper_ax_ids(wrap)).collect();
+    if ids.iter().any(|pair| pair.len() != 2) {
         return Err(unsupported());
     }
-    let same_axes = ids0.iter().all(|id| ids1.contains(id)) && ids1.iter().all(|id| ids0.contains(id));
+    let same_axes = ids.iter().all(|pair| {
+        pair.iter().all(|id| ids[0].contains(id)) && ids[0].iter().all(|id| pair.contains(id))
+    });
     if !same_axes {
         return Err(unsupported());
     }
     for wrap in wrappers {
         data_labels_hidden(wrap.child_by_local("dLbls"))?;
     }
+    if wrappers.len() == 3 {
+        if official_like_three_wrapper_combo(wrappers, slide) {
+            return Ok(());
+        }
+        return Err(unsupported());
+    }
     let n0 = wrapper_ser_count(wrappers[0]);
     let n1 = wrapper_ser_count(wrappers[1]);
     // Excel keeps official F26 marker=none on the line wrapper. A slide may
     // also paint auto or shaped markers with the existing line path.
     let line_ok = line_combo_wrapper(wrappers[1], slide);
-    let col_line = clustered_col_wrapper(wrappers[0])
+    let n0_col_ok = n0 == 1 || n0 == 2 || (slide && n0 == 3);
+    let col_line = col_combo_wrapper(wrappers[0], slide)
         && line_ok
-        && (n0 == 1 || n0 == 2)
+        && n0_col_ok
         && n1 == 1;
     let area_col = standard_area_combo_wrapper(wrappers[0])
         && clustered_col_wrapper(wrappers[1])
@@ -2702,7 +2811,18 @@ fn official_like_shared_primary_combo(
         && line_ok
         && n0 == 1
         && n1 == 1;
-    if col_line || area_col || col_area || bar_line {
+    let line_area = slide
+        && line_combo_wrapper(wrappers[0], slide)
+        && standard_area_combo_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
+    let bar_area = slide
+        && clustered_bar_wrapper(wrappers[0])
+        && standard_area_combo_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
+    let volume_stock = slide && official_like_volume_stock_combo(wrappers);
+    if col_line || area_col || col_area || bar_line || line_area || bar_area || volume_stock {
         Ok(())
     } else {
         Err(unsupported())
