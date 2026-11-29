@@ -892,7 +892,7 @@ fn rect_stroke_corners_cover_one_and_two_pixel_widths() {
 }
 
 #[test]
-fn scheme_rect_uses_the_theme_slot_and_a_transform_fails() {
+fn scheme_rect_uses_the_theme_slot_and_applies_lum_mod() {
     let src = tmp("scheme-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -1020,16 +1020,22 @@ fn scheme_rect_uses_the_theme_slot_and_a_transform_fails() {
             "<a:schemeClr val=\"accent1\"><a:lumMod val=\"50000\"/></a:schemeClr>",
         )
     });
-    let err = run(&json!({
+    let lum_png = tmp("scheme-lum-png").with_extension("png");
+    run_ok(json!({
         "schemaVersion": 1,
         "action": "exportSlideImage",
         "path": shifted.to_string_lossy(),
         "id": "slide:1",
-        "output": tmp("scheme-lum-png").with_extension("png").to_string_lossy()
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+        "output": lum_png.to_string_lossy()
+    }));
+    let (w, _h, rgb) = decode_png(&std::fs::read(&lum_png).unwrap());
+    let p = pixel(&rgb, w, 200, 100);
+    let base = [0xEEu8, 0x44, 0x55];
+    assert!(p[0] < base[0] && p[0] > 40, "lumMod should darken accent1 red {p:?}");
+    assert!(p[1] <= base[1] && p[2] <= base[2], "lumMod should not lighten green/blue {p:?}");
+    assert_ne!(p, base);
+    assert_ne!(p, [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 400, 120), [0, 0, 0], "plain dk1 stays black");
 }
 
 #[test]
@@ -1959,7 +1965,22 @@ fn theme_page_background_follows_the_measured_color() {
         _ => xml,
     }
     });
-    assert_page(&tinted, [255, 255, 255]);
+    let tinted_png = tmp("theme-tint-png").with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": tinted.to_string_lossy(),
+        "id": "slide:1",
+        "output": tinted_png.to_string_lossy()
+    }));
+    let (w, h, rgb) = decode_png(&std::fs::read(&tinted_png).unwrap());
+    assert_eq!((w, h), (1280, 720));
+    let p = pixel(&rgb, w, 640, 360);
+    let accent = [0x4Fu8, 0x81, 0xBD];
+    assert!(p[0] < accent[0] && p[2] < accent[2] && p[2] > 40, "page bg lumMod should darken accent1 {p:?}");
+    assert_ne!(p, [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 0, 0), p);
+    assert_eq!(pixel(&rgb, w, w - 1, h - 1), p);
 
     let opaque = tmp("theme-alpha");
     rewrite_named(&base, &opaque, |name, xml| {
@@ -2598,6 +2619,58 @@ fn blip_duotone_scheme_colors_are_painted() {
     assert!(luma > 150 && luma < 550, "red luma should map between dark and light {p:?}");
     assert_ne!(p, [200, 40, 40]);
     assert_ne!(p, [0xAA, 0xBB, 0xCC]);
+}
+
+
+#[test]
+fn blip_bilevel_and_clr_repl_are_painted() {
+    let deck = blip_shape_deck(
+        "blip-bilevel",
+        &solid_png(8, 8, [200, 40, 40]),
+        914400,
+        914400,
+    );
+    let bilevel = tmp("blip-bilevel-painted");
+    rewrite_slide(&deck, &bilevel, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            "<a:blip r:embed=\"rId2\"><a:biLevel thresh=\"50000\"/></a:blip>",
+        )
+    });
+    let (w, rgb) = export_slide_png(&bilevel, "blip-bilevel-out");
+    let p = pixel(&rgb, w, 192 + 40, 96 + 40);
+    // 暗红 luma 低于中点，应变黑。
+    assert_eq!(p, [0, 0, 0], "biLevel mid-low luma should go black {p:?}");
+    assert_ne!(p, [0xAA, 0xBB, 0xCC]);
+
+    let light = blip_shape_deck(
+        "blip-bilevel-hi",
+        &solid_png(8, 8, [220, 220, 40]),
+        914400,
+        914400,
+    );
+    let bilevel_hi = tmp("blip-bilevel-hi-painted");
+    rewrite_slide(&light, &bilevel_hi, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            "<a:blip r:embed=\"rId2\"><a:biLevel thresh=\"50000\"/></a:blip>",
+        )
+    });
+    let (w, rgb) = export_slide_png(&bilevel_hi, "blip-bilevel-hi-out");
+    let p = pixel(&rgb, w, 192 + 40, 96 + 40);
+    assert_eq!(p, [255, 255, 255], "biLevel high luma should go white {p:?}");
+
+    let repl = tmp("blip-clrrepl-painted");
+    rewrite_slide(&deck, &repl, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            "<a:blip r:embed=\"rId2\"><a:clrRepl><a:srgbClr val=\"00AA44\"/></a:clrRepl></a:blip>",
+        )
+    });
+    let (w, rgb) = export_slide_png(&repl, "blip-clrrepl-out");
+    let p = pixel(&rgb, w, 192 + 40, 96 + 40);
+    assert_eq!(p, [0x00, 0xAA, 0x44], "clrRepl should replace the source red {p:?}");
+    assert_eq!(pixel(&rgb, w, 50, 50), [0xAA, 0xBB, 0xCC]);
 }
 
 #[test]
@@ -9317,6 +9390,63 @@ fn path_shape_gradient_is_painted_on_rotated_triangle() {
         center[0] > center[2],
         "rotated triangle center should stay redder {center:?}"
     );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+
+#[test]
+fn path_gradients_keep_mid_stops_and_many_stops() {
+    let page = rgb_at(0xAABBCC);
+    let two = "<a:gs pos=\"0\"><a:srgbClr val=\"FF0000\"/></a:gs><a:gs pos=\"100000\"><a:srgbClr val=\"0000FF\"/></a:gs>";
+    let mid_stops = "<a:gs pos=\"0\"><a:srgbClr val=\"FF0000\"/></a:gs><a:gs pos=\"50000\"><a:srgbClr val=\"00FF00\"/></a:gs><a:gs pos=\"100000\"><a:srgbClr val=\"0000FF\"/></a:gs>";
+    let mid = preset_grad_deck("path-mid-stops", "rect", 0);
+    let with_mid = tmp("path-mid-stops-mid");
+    rewrite_slide(&mid, &with_mid, |xml| xml.replace(two, mid_stops));
+    let circle = tmp("path-mid-stops-circle");
+    rewrite_slide(&with_mid, &circle, with_path_gradient);
+    let (w, rgb) = export_slide_png(&circle, "path-mid-stops-circle-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let mid_ring = pixel(&rgb, w, 240, 120);
+    let near_edge = pixel(&rgb, w, 240, 100);
+    assert_ne!(center, page, "circle path mid-stop center {center:?}");
+    assert!(center[0] > 200 && center[1] < 80, "center should stay red {center:?}");
+    assert!(
+        mid_ring[1] > 80 && mid_ring[1] > mid_ring[0] && mid_ring[1] > mid_ring[2],
+        "mid ring should show the green stop, not a red-blue mix {mid_ring:?}"
+    );
+    assert!(near_edge[2] > near_edge[0], "toward the edge should go blue {near_edge:?}");
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+
+    let shape = tmp("path-mid-stops-shape");
+    rewrite_slide(&with_mid, &shape, with_shape_path_gradient);
+    let (w, rgb) = export_slide_png(&shape, "path-mid-stops-shape-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let mid_pt = pixel(&rgb, w, 240, 120);
+    assert!(center[0] > 200 && center[1] < 80, "shape-path center should stay red {center:?}");
+    assert!(
+        mid_pt[1] > 60,
+        "shape-path mid should pick up the green stop {mid_pt:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+
+    let mut many = String::new();
+    for i in 0..20 {
+        let pos = i * 100_000 / 19;
+        let r = 255 - (i * 255 / 19);
+        let b = i * 255 / 19;
+        many.push_str(&format!(
+            "<a:gs pos=\"{pos}\"><a:srgbClr val=\"{r:02X}00{b:02X}\"/></a:gs>"
+        ));
+    }
+    let with_many = tmp("path-many-stops-mid");
+    rewrite_slide(&mid, &with_many, |xml| xml.replace(two, &many));
+    let many_deck = tmp("path-many-stops");
+    rewrite_slide(&with_many, &many_deck, with_rect_path_gradient);
+    let (w, rgb) = export_slide_png(&many_deck, "path-many-stops-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let edge = pixel(&rgb, w, 240, 100);
+    assert!(center[0] > 200 && center[2] < 80, "20-stop path center stays red {center:?}");
+    assert!(edge[2] > edge[0], "20-stop path toward the side goes blue {edge:?}");
     assert_eq!(pixel(&rgb, w, 50, 50), page);
 }
 

@@ -411,14 +411,18 @@ fn is_plain_ph(fill: &Element) -> bool {
 }
 
 fn plain_color(clr: &Element, map: Option<&Element>, theme: Option<&Element>) -> Option<[u8; 3]> {
-    if !color_is_plain(clr) {
-        return None;
-    }
-    match clr.local_name() {
-        "srgbClr" => parse_rgb(clr.attr("val")?),
-        "schemeClr" => theme_color(theme?, &mapped_name(map, clr.attr("val")?)),
-        _ => None,
-    }
+    let mut rgb = match clr.local_name() {
+        "srgbClr" => parse_rgb(clr.attr("val")?)?,
+        "schemeClr" => theme_color(theme?, &mapped_name(map, clr.attr("val")?))?,
+        "prstClr" => super::outer_shadow::preset_rgb(clr.attr("val")?)?,
+        "sysClr" => parse_rgb(clr.attr("lastClr")?)?,
+        "scrgbClr" => scrgb_rgb(clr)?,
+        "hslClr" => hsl_clr_rgb(clr)?,
+        _ => return None,
+    };
+    let mut alpha = 255u8;
+    apply_color_transforms(&mut rgb, &mut alpha, clr)?;
+    (alpha == 255).then_some(rgb)
 }
 
 fn color_is_plain(clr: &Element) -> bool {
@@ -1157,8 +1161,12 @@ fn preset_fill_color(pkg: &Package, part: &str, sp_pr: &Element) -> Result<Optio
         if let Some(color) = opaque_rgb(fill) {
             return Ok(Some(color));
         }
-        if let Some(color) = scheme_rect_color(pkg, part, sp_pr)? {
-            return Ok(Some(color));
+        if let Some(clr) = only_child(fill) {
+            if let Some((color, alpha)) = color_rgba(pkg, part, clr) {
+                if alpha == 255 {
+                    return Ok(Some(color));
+                }
+            }
         }
         return Err(unsupported());
     }
@@ -5641,7 +5649,8 @@ fn shape_paint(pkg: &Package, part: &str, sp_pr: &Element) -> Result<(RgbaFill, 
         return Ok((empty_fill(), None));
     }
     if let Some(fill) = sp_pr.child_by_local("solidFill") {
-        let (color, alpha) = rgba_of(fill).ok_or_else(unsupported)?;
+        let clr = only_child(fill).ok_or_else(unsupported)?;
+        let (color, alpha) = color_rgba(pkg, part, clr).ok_or_else(unsupported)?;
         return Ok((
             RgbaFill {
                 color,
@@ -9905,7 +9914,7 @@ fn plain_box(
     Some((emu_px(x, dpi), emu_px(y, dpi), w, h))
 }
 
-/// 实心矩形上没有颜色变换的 `schemeClr`。不是这种填充时返回 `None`，解析不了则整页失败。
+/// 实心矩形上的 `schemeClr`（可带 lumMod / tint / shade 等常见变换）。不是这种填充时返回 `None`，解析不了则整页失败。
 fn scheme_rect_color(pkg: &Package, part: &str, sp_pr: &Element) -> Result<Option<[u8; 3]>, Error> {
     let Some(fill) = sp_pr.child_by_local("solidFill") else {
         return Ok(None);
@@ -9921,10 +9930,8 @@ fn scheme_rect_color(pkg: &Package, part: &str, sp_pr: &Element) -> Result<Optio
 
 /// 按这块所在部件的配色表和母版主题取色。规则与页底的 `plain_color` 相同。
 fn scheme_rgb(pkg: &Package, part: &str, clr: &Element) -> Option<[u8; 3]> {
-    if !color_is_plain(clr) {
-        return None;
-    }
-    scheme_rgb_val(pkg, part, clr.attr("val")?)
+    let (rgb, alpha) = color_rgba(pkg, part, clr)?;
+    (alpha == 255).then_some(rgb)
 }
 
 fn scheme_rgb_val(pkg: &Package, part: &str, name: &str) -> Option<[u8; 3]> {
@@ -11142,11 +11149,10 @@ fn shape_fill_sampler(
     dpi: RenderDpi,
 ) -> FillSampler {
     if let Some(fill) = sp_pr.child_by_local("solidFill") {
-        if let Some((color, alpha)) = rgba_of(fill) {
-            return FillSampler::Solid { color, alpha };
-        }
-        if let Ok(Some(color)) = scheme_rect_color(pkg, part, sp_pr) {
-            return FillSampler::Solid { color, alpha: 255 };
+        if let Some(clr) = only_child(fill) {
+            if let Some((color, alpha)) = color_rgba(pkg, part, clr) {
+                return FillSampler::Solid { color, alpha };
+            }
         }
         return FillSampler::None;
     }
@@ -12442,6 +12448,11 @@ fn apply_blip_effects(pkg: &Package, part: &str, image: &mut Rgba, blip: &Elemen
                 apply_alpha_mod(image, amt);
             }
             "duotone" => apply_duotone(pkg, part, image, child)?,
+            "biLevel" => {
+                let thresh = parse_i64_attr(child, "thresh")?.unwrap_or(50_000);
+                apply_bilevel(image, thresh);
+            }
+            "clrRepl" => apply_clr_repl(pkg, part, image, child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -12473,6 +12484,34 @@ fn duotone_color(pkg: &Package, part: &str, clr: &Element) -> Result<[u8; 3], Er
     color_rgba(pkg, part, clr)
         .map(|(rgb, _)| rgb)
         .ok_or_else(unsupported)
+}
+
+fn apply_bilevel(image: &mut Rgba, thresh: i64) {
+    let cut = ((thresh.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u32;
+    for px in image.px.chunks_exact_mut(4) {
+        let y = (u32::from(px[0]) * 77 + u32::from(px[1]) * 150 + u32::from(px[2]) * 29 + 128) / 256;
+        let v = if y >= cut { 255 } else { 0 };
+        px[0] = v;
+        px[1] = v;
+        px[2] = v;
+    }
+}
+
+fn apply_clr_repl(pkg: &Package, part: &str, image: &mut Rgba, repl: &Element) -> Result<(), Error> {
+    let mut color = None;
+    for child in repl.element_children() {
+        if let Some((rgb, _)) = color_rgba(pkg, part, child) {
+            color = Some(rgb);
+            break;
+        }
+    }
+    let color = color.ok_or_else(unsupported)?;
+    for px in image.px.chunks_exact_mut(4) {
+        px[0] = color[0];
+        px[1] = color[1];
+        px[2] = color[2];
+    }
+    Ok(())
 }
 
 fn grayscale_image(image: &mut Rgba) {
