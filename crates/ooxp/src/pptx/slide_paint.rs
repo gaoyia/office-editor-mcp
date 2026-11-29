@@ -2505,6 +2505,21 @@ fn paint_connector_stroke(
         if let (Some(three), Some((x0, y0, x1, y1))) =
             (three.as_ref(), rgb_mask_bounds(&mask, width, height))
         {
+            if three.projects_mesh() {
+                super::shape3d::paint_projected_mesh(
+                    rgb,
+                    width,
+                    height,
+                    three,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    |px, py| rgb_mask_cover(&mask, width, height, px, py),
+                    Some(stroke.color),
+                );
+                return Ok(());
+            }
             if three.has_visible_extrusion() {
                 super::shape3d::paint_extrusion(
                     rgb,
@@ -4217,7 +4232,7 @@ fn paint_rect(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     if let Some(three) = super::shape3d::Shape3D::parse(sp_pr, dpi) {
-        if three.has_visible_extrusion() {
+        if three.projects_mesh() || three.has_visible_extrusion() {
             if let Some(xfrm) = sp_pr.child_by_local("xfrm") {
                 let (x, y, cx, cy) = map_box(xfrm, chain);
                 let (x, y, w, h) = (
@@ -4230,6 +4245,25 @@ fn paint_rect(
                     let face = sp_pr
                         .child_by_local("solidFill")
                         .and_then(opaque_rgb);
+                    if three.projects_mesh() {
+                        super::shape3d::paint_projected_mesh(
+                            rgb,
+                            width,
+                            height,
+                            &three,
+                            x,
+                            y,
+                            x + w,
+                            y + h,
+                            |px, py| super::shape3d::rect_cover(px, py, x, y, w, h),
+                            face,
+                        );
+                        let effects = parse_shape_effects(pkg, part, sp_pr)?;
+                        paint_rect_inner_and_tx(
+                            sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+                        );
+                        return Ok(());
+                    }
                     super::shape3d::paint_extrusion(
                         rgb,
                         width,
@@ -9512,6 +9546,13 @@ fn paint_rect_inner_and_tx(
 ) {
     if w > 0 && h > 0 {
         if let Some(three) = super::shape3d::Shape3D::parse(sp_pr, dpi) {
+            if three.projects_mesh() {
+                paint_rect_inner_shadow(sp_pr, chain, dpi, rgb, width, height, effects);
+                if w > 0 && h > 0 {
+                    paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+                }
+                return;
+            }
             let cover = |px, py| super::shape3d::rect_cover(px, py, x, y, w, h);
             super::shape3d::paint_material_face(
                 rgb, width, height, &three, x, y, x + w, y + h, cover,
@@ -9681,8 +9722,24 @@ fn paint_geom_layers(
         }
     }
     let three = super::shape3d::Shape3D::parse(sp_pr, dpi);
+    let mut projected_mesh = false;
     if let (Some(three), Some((x0, y0, x1, y1))) = (three.as_ref(), fill_bounds) {
-        if three.has_visible_extrusion() {
+        if three.projects_mesh() {
+            let face = preset_fill_color(pkg, part, sp_pr).ok().flatten();
+            super::shape3d::paint_projected_mesh(
+                rgb,
+                width,
+                height,
+                three,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| layers_cover(px, py, &fill_parts),
+                face,
+            );
+            projected_mesh = true;
+        } else if three.has_visible_extrusion() {
             let face = preset_fill_color(pkg, part, sp_pr).ok().flatten();
             super::shape3d::paint_extrusion(
                 rgb,
@@ -9698,6 +9755,7 @@ fn paint_geom_layers(
             );
         }
     }
+    if !projected_mesh {
     if !effects.is_empty() && !fill_parts.is_empty() {
         let mut bounds: Option<(i32, i32, i32, i32)> = None;
         for parts in &fill_parts {
@@ -9895,6 +9953,7 @@ fn paint_geom_layers(
                 face,
             );
         }
+    }
     }
     let stroke_lines: Vec<&[(f64, f64)]> = layers
         .iter()

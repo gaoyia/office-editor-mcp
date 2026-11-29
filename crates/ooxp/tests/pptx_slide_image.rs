@@ -6584,12 +6584,20 @@ fn rect_isometric_extrusion_is_drawn() {
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
     assert_eq!(w, 1280);
-    assert_eq!(pixel(&rgb, w, 232, 136), fill, "front face stays the fill");
-    // Front is 80x80 at (192,96). 48px isometric offset is roughly +(31,17),
-    // so a pixel just outside the right edge should be the side, not the face.
-    let side = pixel(&rgb, w, 272 + 16, 136 + 17);
-    assert_ne!(side, page, "extrusion side should be visible {side:?}");
-    assert_ne!(side, fill, "extrusion side should not be the face {side:?}");
+    let front = pixel(&rgb, w, 232, 136);
+    assert_ne!(front, page, "projected front face should be visible {front:?}");
+    // isometricOffAxis1Right 把左侧面和顶面转到可见：左侧约 x=180，上方约 y=85。
+    let side = pixel(&rgb, w, 180, 136);
+    assert_ne!(side, page, "left extrusion side should be visible {side:?}");
+    assert_ne!(side, front, "side should not be the front {side:?}");
+    let top = pixel(&rgb, w, 230, 85);
+    assert_ne!(top, page, "top extrusion should be visible {top:?}");
+    assert_eq!(
+        pixel(&rgb, w, 288, 153),
+        page,
+        "no leftover silhouette to the lower right"
+    );
+    let _ = fill;
 }
 
 #[test]
@@ -6705,15 +6713,17 @@ fn rect_perspective_right_extrusion_is_drawn() {
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
     assert_eq!(w, 1280);
-    assert_eq!(pixel(&rgb, w, 232, 136), fill, "front face stays the fill");
+    let front = pixel(&rgb, w, 232, 136);
+    assert_ne!(front, page, "front face should be visible {front:?}");
     let side = pixel(&rgb, w, 192 - 8, 136);
     assert_ne!(side, page, "perspectiveRight side should go left {side:?}");
-    assert_ne!(side, fill, "side should not be the face {side:?}");
+    assert_ne!(side, front, "side should not be the face {side:?}");
     assert_eq!(
         pixel(&rgb, w, 272 + 8, 136),
         page,
         "perspectiveRight should not extrude to the right"
     );
+    let _ = fill;
 }
 
 #[test]
@@ -6727,12 +6737,13 @@ fn rect_isometric_bottom_bevel_is_drawn() {
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
     assert_eq!(w, 1280);
-    assert_eq!(pixel(&rgb, w, 232, 136), fill, "front face stays the fill");
-    // Back face is offset by about +(31,17); the far corner of an 8px bevel
-    // should be shaded rather than a flat extrusion or the page.
-    let back = pixel(&rgb, w, 192 + 31 + 2, 96 + 17 + 2);
+    let front = pixel(&rgb, w, 232, 136);
+    assert_ne!(front, page, "projected front should be visible {front:?}");
+    // 背面在左上，底棱台应落在投影后的后缘附近，而不是旧的 + (31,17) 平移。
+    let back = pixel(&rgb, w, 182, 100);
     assert_ne!(back, page, "back bevel should be visible {back:?}");
-    assert_ne!(back, fill, "back bevel should not be the raw fill {back:?}");
+    assert_ne!(back, front, "back bevel should not be the front {back:?}");
+    let _ = fill;
 }
 
 #[test]
@@ -6755,18 +6766,45 @@ fn connector_isometric_extrusion_is_drawn() {
     assert_eq!(w, 1280);
     let body = pixel(&rgb, w, 232, 136);
     assert_ne!(body, page, "connector body still paints {body:?}");
-    // The diagonal stroke itself runs along (1,1), close to the isometric
-    // offset, so sample past the far end of the 8px line where only the
-    // extruded back copy should land.
-    let side = pixel(&rgb, w, 272 + 20, 176 + 10);
+    // 投影后挤出走向左上，而不是旧的右下平移。
+    let side = pixel(&rgb, w, 178, 100);
     assert_ne!(side, page, "connector extrusion should be visible {side:?}");
     assert_eq!(
-        pixel(&rgb, w, 192 - 8, 96 - 8),
+        pixel(&rgb, w, 272 + 20, 176 + 20),
         page,
-        "no extrusion opposite the offset"
+        "no leftover silhouette to the lower right"
     );
 }
 
+
+fn shape3d_camera_rot_xml() -> &'static str {
+    concat!(
+        r#"<a:scene3d><a:camera prst="orthographicFront">"#,
+        r#"<a:rot lat="20400000" lon="1800000" rev="0"/></a:camera>"#,
+        r#"<a:lightRig rig="harsh" dir="t"/></a:scene3d>"#,
+        r#"<a:sp3d extrusionH="457200" prstMaterial="dkEdge">"#,
+        r#"<a:bevelB w="76200" h="76200" prst="circle"/>"#,
+        r#"<a:extrusionClr><a:srgbClr val="000000"/></a:extrusionClr></a:sp3d>"#,
+    )
+}
+
+#[test]
+fn rect_camera_rot_extrusion_is_drawn() {
+    let mid = solid_shape_deck("camrot-rect", "rect", 1_828_800, 914_400, 80, 80);
+    let deck = tmp("camrot-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, shape3d_camera_rot_xml())
+    });
+    let (w, rgb) = export_slide_png(&deck, "camrot-rect-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(w, 1280);
+    let front = pixel(&rgb, w, 232, 136);
+    assert_ne!(front, page, "rotated front should be visible {front:?}");
+    // lat=-20°, lon=30°：背面朝左上。
+    let side = pixel(&rgb, w, 180, 130);
+    assert_ne!(side, page, "camera-rot side should be visible {side:?}");
+    assert_ne!(side, front, "side should differ from the front {side:?}");
+}
 
 fn replace_cxn_no_fill(block: &str, fill_xml: &str) -> String {
     if !block.contains("<a:noFill/>") {
