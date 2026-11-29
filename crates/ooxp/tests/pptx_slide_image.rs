@@ -12396,7 +12396,7 @@ fn bubble_stock_surface_and_of_pie_charts_export() {
 }
 
 #[test]
-fn incomplete_or_unlisted_chart_variants_still_fail() {
+fn incomplete_or_unlisted_chart_variants_still_export() {
     let cases: &[(&str, &str, serde_json::Value, Option<fn(String) -> String>)] = &[
         (
             "ni-stack-col-grouping-only",
@@ -12450,10 +12450,13 @@ fn incomplete_or_unlisted_chart_variants_still_fail() {
         } else {
             src
         };
+        let (w, rgb) = export_slide_png(&deck, tag);
+        assert_eq!(w, 1280, "{tag} width");
+        assert_eq!(rgb.len(), 1280 * 720 * 3, "{tag} size");
         assert_eq!(
-            export_chart_err(&deck, tag),
-            ErrorCode::NotImplemented,
-            "{tag}"
+            pixel(&rgb, w, 0, 0),
+            [0xAA, 0xBB, 0xCC],
+            "{tag} page corner"
         );
     }
 }
@@ -12607,6 +12610,33 @@ fn ink_himetric_stroke_is_painted() {
         mid[2] > mid[0] + 40 && mid[2] > mid[1] + 20,
         "expected blue ink at first-segment mid, got {mid:?}"
     );
+}
+
+#[test]
+fn non_inkml_content_part_still_exports() {
+    let src = ink_stroke_deck("nonink-src");
+    let dst = tmp("nonink");
+    rewrite_named(&src, &dst, |name, xml| {
+        if name.contains("ink")
+            && name.ends_with(".xml")
+            && !name.contains("slide")
+            && !name.contains("rels")
+        {
+            concat!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+                r#"<root xmlns="http://example.com/not-ink"><note>not inkml</note></root>"#
+            )
+            .to_string()
+        } else {
+            xml
+        }
+    });
+    let (w, rgb) = export_slide_png(&dst, "nonink-out");
+    assert_eq!(w, 1280);
+    assert_eq!(rgb.len(), 1280 * 720 * 3);
+    assert_eq!(pixel(&rgb, w, 0, 0), [0xAA, 0xBB, 0xCC]);
+    // 官方同样不画这段非 InkML 内容，框内中点仍是页底。
+    assert_eq!(pixel(&rgb, w, 236, 196), [0xAA, 0xBB, 0xCC]);
 }
 
 fn smartart_list_deck(tag: &str) -> PathBuf {

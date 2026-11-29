@@ -593,7 +593,8 @@ fn paint_content_part(
     let bytes = pkg.get(&ink_part)?;
     let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
     if !crate::ink::is_inkml_root(&doc.root) {
-        return Err(unsupported());
+        // 非 InkML 的 contentPart：跳过该对象，继续画其余页面。
+        return Ok(());
     }
     let Some(xfrm) = part.child_by_local("xfrm") else {
         return Ok(());
@@ -7953,8 +7954,12 @@ fn paint_chart(
     let bytes = pkg.get(&part).map_err(|_| unsupported())?;
     let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
     let theme = pkg.get("/ppt/theme/theme1.xml").ok();
-    let png = crate::xlsx::render_clustered_chart_at(&doc.root, w as u32, h as u32, theme, dpi)
-        .map_err(|_| unsupported())?;
+    // 还不能画的不完整或未列出图表变体：跳过该图表，继续画其余页面。不改 Excel 合同。
+    let png = match crate::xlsx::render_clustered_chart_at(&doc.root, w as u32, h as u32, theme, dpi)
+    {
+        Ok(png) => png,
+        Err(_) => return Ok(()),
+    };
     let image = decode_png(&png)?;
     paint_image(rgb, width, height, x, y, w as u32, h as u32, &image, None)?;
     Ok(())
