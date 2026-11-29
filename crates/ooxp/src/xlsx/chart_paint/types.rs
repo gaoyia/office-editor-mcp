@@ -371,6 +371,9 @@ pub(super) struct ColumnChart {
     pub(super) hi_low_lines: bool,
     /// Official-like empty c:upDownBars on a standard line chart.
     pub(super) up_down_bars: bool,
+    /// Slide-only close-enough wireframe for surfaceChart / surface3DChart.
+    /// Excel leftover F24/F25 gold still keeps wireframe NI.
+    pub(super) wireframe: bool,
 }
 
 /// Close-enough official-like F25 encodings. Not unique official-matrix locks.

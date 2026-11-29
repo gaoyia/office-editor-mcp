@@ -558,7 +558,7 @@ pub(super) fn read_chart_hosted(
                 Some(axis::read_locked_secondary_axes(plot)?)
             }
         } else if n_val == 1 && n_cat == 1 {
-            official_like_shared_primary_combo(&wrappers)?;
+            official_like_shared_primary_combo(&wrappers, slide)?;
             None
         } else {
             return Err(unsupported());
@@ -575,6 +575,7 @@ pub(super) fn read_chart_hosted(
     let mut hi_low_lines = false;
     let mut up_down_bars = false;
     let mut up_down_gap: Option<f64> = None;
+    let mut wireframe = false;
     let kind = match wrapper.local_name() {
         "barChart" => {
             let dir = wrapper
@@ -935,11 +936,17 @@ pub(super) fn read_chart_hosted(
                 .filter(|el| el.local_name() == "ser")
                 .count();
             // Official F25 gold is HLC (exactly 3 series) with hiLowLines and
-            // no upDownBars. OHLC / volume / upDownBars stay NI.
-            if nser != 3 || wrapper.child_by_local("hiLowLines").is_none() {
+            // no upDownBars. OHLC / volume / upDownBars stay NI on Excel.
+            // A slide may also paint official-like upDownBars on HLC or OHLC.
+            if wrapper.child_by_local("hiLowLines").is_none() {
                 return Err(unsupported());
             }
-            if wrapper.child_by_local("upDownBars").is_some() {
+            let up_down = wrapper.child_by_local("upDownBars");
+            let slide_up_down = slide && up_down.and_then(official_like_up_down_bars).is_some();
+            if up_down.is_some() && !slide_up_down {
+                return Err(unsupported());
+            }
+            if nser != 3 && !(slide_up_down && nser == 4) {
                 return Err(unsupported());
             }
             data_labels_hidden(wrapper.child_by_local("dLbls"))?;
@@ -950,9 +957,13 @@ pub(super) fn read_chart_hosted(
             PlotKind::StandardLine
         }
         "surfaceChart" => {
-            if flag(wrapper, "wireframe").unwrap_or(false) {
+            let wf = flag(wrapper, "wireframe").unwrap_or(false);
+            // Official F25 surfaceChart gold is wireframe=0. A slide may also
+            // paint the same top-down contour as a close-enough wireframe mesh.
+            if wf && !slide {
                 return Err(unsupported());
             }
+            wireframe = wf;
             data_labels_hidden(wrapper.child_by_local("dLbls"))?;
             other = Some(OtherSpec {
                 kind: OtherKind::SurfaceTop,
@@ -1033,9 +1044,13 @@ pub(super) fn read_chart_hosted(
             PlotKind::Pie
         }
         "surface3DChart" => {
-            if flag(wrapper, "wireframe").unwrap_or(false) {
+            let wf = flag(wrapper, "wireframe").unwrap_or(false);
+            // Official F24 gold is surface3DChart with wireframe=0. A slide
+            // may also paint the same projection as a close-enough wire mesh.
+            if wf && !slide {
                 return Err(unsupported());
             }
+            wireframe = wf;
             data_labels_hidden(wrapper.child_by_local("dLbls"))?;
             PlotKind::StandardArea
         }
@@ -2032,6 +2047,7 @@ pub(super) fn read_chart_hosted(
         drop_lines,
         hi_low_lines,
         up_down_bars,
+        wireframe,
     })
 }
 
@@ -2578,6 +2594,10 @@ fn read_official_like_err_bars(el: &Element) -> Result<SeriesErrBars, Error> {
 }
 
 fn standard_line_combo_wrapper(wrap: &Element) -> bool {
+    line_combo_wrapper(wrap, false)
+}
+
+fn line_combo_wrapper(wrap: &Element, allow_markers: bool) -> bool {
     if wrap.local_name() != "lineChart" {
         return false;
     }
@@ -2602,10 +2622,12 @@ fn standard_line_combo_wrapper(wrap: &Element) -> bool {
     wrap.element_children()
         .filter(|el| el.local_name() == "ser")
         .all(|ser| {
-            ser.child_by_local("marker")
-                .and_then(|m| m.child_by_local("symbol"))
-                .and_then(|s| s.attr_local("val"))
-                == Some("none")
+            allow_markers
+                || ser
+                    .child_by_local("marker")
+                    .and_then(|m| m.child_by_local("symbol"))
+                    .and_then(|s| s.attr_local("val"))
+                    == Some("none")
         })
 }
 
@@ -2636,7 +2658,10 @@ fn official_like_bar_line_wrappers(wrappers: &[&Element]) -> bool {
 /// (1 or 2 column series), or standard area + clustered col (1+1), sharing
 /// one catAx/valAx pair with crossBetween=between. Close-enough composition
 /// of already-locked paint paths; not a general F26 combo lock.
-fn official_like_shared_primary_combo(wrappers: &[&Element]) -> Result<(), Error> {
+fn official_like_shared_primary_combo(
+    wrappers: &[&Element],
+    slide: bool,
+) -> Result<(), Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     if wrappers.len() != 2 {
         return Err(unsupported());
@@ -2655,8 +2680,11 @@ fn official_like_shared_primary_combo(wrappers: &[&Element]) -> Result<(), Error
     }
     let n0 = wrapper_ser_count(wrappers[0]);
     let n1 = wrapper_ser_count(wrappers[1]);
+    // Excel keeps official F26 marker=none on the line wrapper. A slide may
+    // also paint auto or shaped markers with the existing line path.
+    let line_ok = line_combo_wrapper(wrappers[1], slide);
     let col_line = clustered_col_wrapper(wrappers[0])
-        && standard_line_combo_wrapper(wrappers[1])
+        && line_ok
         && (n0 == 1 || n0 == 2)
         && n1 == 1;
     let area_col = standard_area_combo_wrapper(wrappers[0])
@@ -2667,7 +2695,14 @@ fn official_like_shared_primary_combo(wrappers: &[&Element]) -> Result<(), Error
         && standard_area_combo_wrapper(wrappers[1])
         && n0 == 1
         && n1 == 1;
-    if col_line || area_col || col_area {
+    // Close-enough composition of already-locked bar and line paths on a
+    // shared primary axis pair; not a general F26 combo lock.
+    let bar_line = slide
+        && clustered_bar_wrapper(wrappers[0])
+        && line_ok
+        && n0 == 1
+        && n1 == 1;
+    if col_line || area_col || col_area || bar_line {
         Ok(())
     } else {
         Err(unsupported())

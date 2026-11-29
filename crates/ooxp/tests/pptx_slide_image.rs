@@ -12071,6 +12071,15 @@ fn series_one() -> serde_json::Value {
 }
 
 fn chart_deck(tag: &str, typ: &str, series: serde_json::Value) -> PathBuf {
+    chart_deck_ex(tag, typ, series, None)
+}
+
+fn chart_deck_ex(
+    tag: &str,
+    typ: &str,
+    series: serde_json::Value,
+    extra: Option<serde_json::Value>,
+) -> PathBuf {
     let src = tmp(&format!("{tag}-src"));
     run_ok(json!({
         "schemaVersion": 1,
@@ -12091,6 +12100,21 @@ fn chart_deck(tag: &str, typ: &str, series: serde_json::Value) -> PathBuf {
     };
     let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
     let deck = tmp(&format!("{tag}-deck"));
+    let mut insert = json!({
+        "op": "insertChart",
+        "id": "slide:1",
+        "type": typ,
+        "x": 914400,
+        "y": 914400,
+        "cx": 7315200,
+        "cy": 4572000,
+        "series": series
+    });
+    if let Some(serde_json::Value::Object(map)) = extra {
+        for (key, value) in map {
+            insert[key] = value;
+        }
+    }
     run_ok(json!({
         "schemaVersion": 1,
         "action": "apply",
@@ -12099,16 +12123,7 @@ fn chart_deck(tag: &str, typ: &str, series: serde_json::Value) -> PathBuf {
         "ops": [
             { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
             { "op": "deleteShape", "id": title },
-            {
-                "op": "insertChart",
-                "id": "slide:1",
-                "type": typ,
-                "x": 914400,
-                "y": 914400,
-                "cx": 7315200,
-                "cy": 4572000,
-                "series": series
-            }
+            insert
         ]
     }));
     deck
@@ -12208,7 +12223,17 @@ fn export_chart_ok(
     series: serde_json::Value,
     edit: Option<fn(String) -> String>,
 ) {
-    let src = chart_deck(tag, typ, series);
+    export_chart_ok_ex(tag, typ, series, None, edit);
+}
+
+fn export_chart_ok_ex(
+    tag: &str,
+    typ: &str,
+    series: serde_json::Value,
+    extra: Option<serde_json::Value>,
+    edit: Option<fn(String) -> String>,
+) {
+    let src = chart_deck_ex(tag, typ, series, extra);
     let deck = if let Some(edit) = edit {
         let dst = tmp(&format!("{tag}-edit"));
         rewrite_chart(&src, &dst, edit);
@@ -12444,6 +12469,63 @@ fn incomplete_or_unlisted_chart_variants_still_export() {
     for (tag, typ, series, edit) in cases {
         export_chart_ok(tag, typ, series.clone(), *edit);
     }
+}
+
+#[test]
+fn combo_updown_stock_and_wireframe_surface_charts_export() {
+    export_chart_ok(
+        "cht-combo-col-line",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "line"}
+        ]),
+        None,
+    );
+    export_chart_ok_ex(
+        "cht-stock-ohlc",
+        "stock",
+        json!([
+            {"name": "Open", "categories": ["A", "B", "C"], "values": [6, 8, 7]},
+            {"name": "High", "categories": ["A", "B", "C"], "values": [10, 12, 11]},
+            {"name": "Low", "categories": ["A", "B", "C"], "values": [4, 5, 6]},
+            {"name": "Close", "categories": ["A", "B", "C"], "values": [7, 9, 8]}
+        ]),
+        Some(json!({ "stockKind": "ohlc" })),
+        None,
+    );
+    export_chart_ok_ex(
+        "cht-surface-wireframe",
+        "surface",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3]},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5]},
+            {"name": "S3", "categories": ["A", "B", "C"], "values": [3, 1, 2]}
+        ]),
+        Some(json!({ "surfaceKind": "wireframe" })),
+        None,
+    );
+    export_chart_ok_ex(
+        "cht-surface-contour-wire",
+        "surface",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3]},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5]},
+            {"name": "S3", "categories": ["A", "B", "C"], "values": [3, 1, 2]}
+        ]),
+        Some(json!({ "surfaceKind": "contourWire" })),
+        None,
+    );
+    // Default chart/plot area is transparent: a margin pixel inside the
+    // graphic frame shows the slide background, not an opaque white fill.
+    let src = chart_deck("cht-col-clear-bg", "col", series_two());
+    let (w, h, rgb) = export_chart(&src, "cht-col-clear-bg");
+    assert_chart_ink("cht-col-clear-bg", w, h, &rgb);
+    assert_eq!(
+        pixel(&rgb, w, 104, 104),
+        [0xAA, 0xBB, 0xCC],
+        "default slide chart area should be transparent"
+    );
 }
 
 fn create_embed_xlsx(tag: &str) -> PathBuf {

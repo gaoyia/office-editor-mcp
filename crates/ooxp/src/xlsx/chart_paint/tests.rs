@@ -3781,7 +3781,7 @@
         );
         let doc = crate::xml::parse(LONG_LEGEND.as_bytes()).unwrap();
         for (host, expected) in [
-            (ChartHost::Slide, png::ColorType::Rgb),
+            (ChartHost::Slide, png::ColorType::Rgba),
             (ChartHost::Excel, png::ColorType::Rgba),
         ] {
             let data =

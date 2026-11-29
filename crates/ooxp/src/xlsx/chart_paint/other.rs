@@ -469,7 +469,7 @@ pub(super) fn paint_stock(
     font: Option<&Font>,
     host: ChartHost,
 ) -> Result<(), Error> {
-    if chart.series.len() != 3 {
+    if chart.series.len() != 3 && chart.series.len() != 4 {
         return Err(unsupported());
     }
     let (plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
@@ -485,10 +485,22 @@ pub(super) fn paint_stock(
         .max(chart.categories.len())
         .max(1);
     draw_val_grid_y_only(canvas, chart, &plot, &scale, font, gdi.as_ref(), label_px, n);
-    let high = &chart.series[0];
-    let low = &chart.series[1];
-    let close = &chart.series[2];
+    let ohlc = chart.series.len() == 4;
+    let (open, high, low, close) = if ohlc {
+        (
+            Some(&chart.series[0]),
+            &chart.series[1],
+            &chart.series[2],
+            &chart.series[3],
+        )
+    } else {
+        (None, &chart.series[0], &chart.series[1], &chart.series[2])
+    };
     let stem = [60, 60, 60];
+    const UP_BAR_FILL: [u8; 3] = [255, 255, 255];
+    const DOWN_BAR_FILL: [u8; 3] = [0, 0, 0];
+    let slot = plot.w / n.max(1) as f64;
+    let bar_w = slot / (1.0 + chart.gap_width / 100.0);
     for i in 0..n {
         let x = cat_center(i, n, &plot);
         let Some(h) = high.values.get(i).copied().flatten() else {
@@ -503,6 +515,36 @@ pub(super) fn paint_stock(
         let y_h = y_map(h, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
         let y_l = y_map(l, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
         canvas.stroke_segment(x, y_h, x, y_l, 1.25, stem);
+        if ohlc {
+            if let (Some(open), Some(o), Some(c)) = (
+                open,
+                open.and_then(|s| s.values.get(i).copied().flatten()),
+                close.values.get(i).copied().flatten(),
+            ) {
+                let _ = open;
+                if o.is_finite() && c.is_finite() && (c - o).abs() > 1e-12 {
+                    let y_o = y_map(o, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
+                    let y_c = y_map(c, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
+                    let top = y_o.min(y_c);
+                    let bot = y_o.max(y_c);
+                    let left = x - bar_w / 2.0;
+                    let right = left + bar_w;
+                    let fill = if c >= o { UP_BAR_FILL } else { DOWN_BAR_FILL };
+                    canvas.fill_rect(
+                        left.round() as i32,
+                        top.round() as i32,
+                        right.round() as i32,
+                        bot.round() as i32,
+                        fill,
+                    );
+                    canvas.stroke_segment(left, top, right, top, 1.0, stem);
+                    canvas.stroke_segment(right, top, right, bot, 1.0, stem);
+                    canvas.stroke_segment(right, bot, left, bot, 1.0, stem);
+                    canvas.stroke_segment(left, bot, left, top, 1.0, stem);
+                }
+            }
+            continue;
+        }
         if let Some(c) = close.values.get(i).copied().flatten() {
             if c.is_finite() {
                 let y_c = y_map(c, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
@@ -602,10 +644,18 @@ pub(super) fn paint_surface_top(
                 let b = (vx[i + 1], vy[j], val(j, i + 1));
                 let c = (vx[i + 1], vy[j + 1], val(j + 1, i + 1));
                 let d = (vx[i], vy[j + 1], val(j + 1, i));
-                // Close-enough: two triangles, each a solid major-unit band
-                // of the average of its vertices.
-                fill_band_tri(canvas, a, b, c, &scale);
-                fill_band_tri(canvas, a, c, d, &scale);
+                if chart.wireframe {
+                    let ink = [80, 80, 80];
+                    canvas.stroke_segment(a.0, a.1, b.0, b.1, 1.0, ink);
+                    canvas.stroke_segment(b.0, b.1, c.0, c.1, 1.0, ink);
+                    canvas.stroke_segment(c.0, c.1, d.0, d.1, 1.0, ink);
+                    canvas.stroke_segment(d.0, d.1, a.0, a.1, 1.0, ink);
+                } else {
+                    // Close-enough: two triangles, each a solid major-unit band
+                    // of the average of its vertices.
+                    fill_band_tri(canvas, a, b, c, &scale);
+                    fill_band_tri(canvas, a, c, d, &scale);
+                }
             }
         }
     }

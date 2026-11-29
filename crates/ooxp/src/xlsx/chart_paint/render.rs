@@ -128,6 +128,11 @@ pub(crate) fn render_chart_with_media(
     let font = font_bytes.and_then(|bytes| Font::from_bytes(bytes, FontSettings::default()).ok());
     let mut canvas = Canvas::with_dpi(width, height, dpi);
     canvas.excel_layout = matches!(host, ChartHost::Excel);
+    if matches!(host, ChartHost::Slide) {
+        // Default Office chart/plot area on a slide is transparent, so the
+        // slide background shows through. Do not fill an opaque white frame.
+        canvas.clear_to_transparent();
+    }
     if let Some(map) = blips {
         canvas.blips = map.clone();
     }

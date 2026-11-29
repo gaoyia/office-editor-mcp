@@ -648,7 +648,9 @@ fn draw_surface_mesh(
     quads.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     for (_, world, mean) in quads {
         let poly: Vec<(f64, f64)> = world.iter().map(|&(x, y, z)| proj.project(x, y, z)).collect();
-        canvas.fill_polygon(&poly, band_color(chart, scale, mean));
+        if !chart.wireframe {
+            canvas.fill_polygon(&poly, band_color(chart, scale, mean));
+        }
         stroke_loop(canvas, &poly);
     }
 }
