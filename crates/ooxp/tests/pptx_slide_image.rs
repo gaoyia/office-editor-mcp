@@ -6534,10 +6534,18 @@ fn common_soft_edge_feathers_a_picture() {
 }
 
 fn prst_shdw_xml(prst: &str, attrs: &str, color_xml: &str) -> String {
-    format!(r#"<a:effectLst><a:prstShdw prst="{prst}" {attrs}>{color_xml}</a:prstShdw></a:effectLst>"#)
+    format!(
+        r#"<a:effectLst><a:prstShdw prst="{prst}" {attrs}>{color_xml}</a:prstShdw></a:effectLst>"#
+    )
 }
 
-fn export_preset_shadow(tag: &str, shape_prst: &str, shadow_prst: &str, cx_px: i64, cy_px: i64) -> (u32, Vec<u8>) {
+fn export_preset_shadow(
+    tag: &str,
+    shape_prst: &str,
+    shadow_prst: &str,
+    cx_px: i64,
+    cy_px: i64,
+) -> (u32, Vec<u8>) {
     let mid = solid_shape_deck(tag, shape_prst, 1_828_800, 914_400, cx_px, cy_px);
     let deck = tmp(&format!("{tag}-deck"));
     rewrite_slide(&mid, &deck, |xml| {
@@ -6644,7 +6652,12 @@ fn double_preset_shadow_paints_a_farther_copy() {
         "stacked drop {:?}",
         pixel(&rgb, w, 278, 142)
     );
-    assert_eq!(pixel(&rgb, w, 284, 148), far, "far drop {:?}", pixel(&rgb, w, 284, 148));
+    assert_eq!(
+        pixel(&rgb, w, 284, 148),
+        far,
+        "far drop {:?}",
+        pixel(&rgb, w, 284, 148)
+    );
 }
 
 #[test]
@@ -7690,7 +7703,11 @@ fn triangle_tiled_blip_fill_is_clipped_to_the_shape() {
     let (w, rgb) = export_preset_tiled_blip("prst-tri-tile", "triangle");
     let page = rgb_at(0xAABBCC);
     // (240,160) is inside the triangle: +48,+64 from origin → even,even → red.
-    assert_eq!(pixel(&rgb, w, 240, 160), [0xFF, 0x00, 0x00], "triangle body tile");
+    assert_eq!(
+        pixel(&rgb, w, 240, 160),
+        [0xFF, 0x00, 0x00],
+        "triangle body tile"
+    );
     assert_eq!(pixel(&rgb, w, 241, 160), [0x00, 0xFF, 0x00]);
     assert_eq!(pixel(&rgb, w, 240, 161), [0x00, 0x00, 0xFF]);
     assert_eq!(pixel(&rgb, w, 192, 110), page, "outside the left edge");
@@ -7701,13 +7718,21 @@ fn triangle_tiled_blip_fill_is_clipped_to_the_shape() {
 fn tiled_blip_fill_is_clipped_on_ellipse_round_rect_and_heart() {
     let page = rgb_at(0xAABBCC);
     let (w, rgb) = export_preset_tiled_blip("prst-ell-tile", "ellipse");
-    assert_eq!(pixel(&rgb, w, 240, 144), [0xFF, 0x00, 0x00], "ellipse center");
+    assert_eq!(
+        pixel(&rgb, w, 240, 144),
+        [0xFF, 0x00, 0x00],
+        "ellipse center"
+    );
     assert_eq!(pixel(&rgb, w, 241, 144), [0x00, 0xFF, 0x00]);
     assert_eq!(pixel(&rgb, w, 192, 96), page, "ellipse corner stays page");
 
     let (w, rgb) = export_preset_tiled_blip("prst-rr-tile", "roundRect");
     assert_eq!(pixel(&rgb, w, 240, 144), [0xFF, 0x00, 0x00]);
-    assert_eq!(pixel(&rgb, w, 216, 96), [0xFF, 0x00, 0x00], "roundRect top edge");
+    assert_eq!(
+        pixel(&rgb, w, 216, 96),
+        [0xFF, 0x00, 0x00],
+        "roundRect top edge"
+    );
     assert_eq!(pixel(&rgb, w, 191, 96), page);
 
     let (w, rgb) = export_preset_tiled_blip("prst-heart-tile", "heart");
@@ -7732,7 +7757,11 @@ fn triangle_fill_rect_blip_insets_inside_the_shape() {
     // 25% inset on a 96px box is (216,120) 48x48. (240,144) is inside both.
     assert_eq!(pixel(&rgb, w, 240, 144), ink, "inside the inset");
     // (210,170) is still inside the triangle but left of the inset.
-    assert_eq!(pixel(&rgb, w, 210, 170), page, "outside the inset, inside the shape");
+    assert_eq!(
+        pixel(&rgb, w, 210, 170),
+        page,
+        "outside the inset, inside the shape"
+    );
     assert_eq!(pixel(&rgb, w, 191, 96), page);
 }
 
@@ -7806,7 +7835,10 @@ fn non_right_angle_gradient_on_a_preset_is_clipped_to_the_shape() {
     let right = pixel(&rgb, w, 270, 180);
     assert_ne!(upper, page, "triangle interior should be filled {upper:?}");
     assert_ne!(left, page, "triangle left base should be filled {left:?}");
-    assert_ne!(right, page, "triangle right base should be filled {right:?}");
+    assert_ne!(
+        right, page,
+        "triangle right base should be filled {right:?}"
+    );
     assert_eq!(pixel(&rgb, w, 192, 110), page);
     assert_ne!(
         left, right,
@@ -7833,7 +7865,10 @@ fn non_right_angle_gradient_is_painted_on_ellipse_round_rect_and_rotated_rect() 
     let up_left = pixel(&rgb, w, 220, 120);
     let down_right = pixel(&rgb, w, 260, 168);
     assert_ne!(mid, page, "ellipse center should be filled {mid:?}");
-    assert_ne!(up_left, down_right, "45° ellipse should vary {up_left:?} {down_right:?}");
+    assert_ne!(
+        up_left, down_right,
+        "45° ellipse should vary {up_left:?} {down_right:?}"
+    );
     assert!(
         up_left[0] > down_right[0],
         "upper-left should be redder than lower-right {up_left:?} {down_right:?}"
@@ -7865,10 +7900,7 @@ fn non_right_angle_gradient_is_painted_on_ellipse_round_rect_and_rotated_rect() 
     });
     let (w, rgb) = export_slide_png(&deck, "rect-rot-ang-grad-out");
     let mid = pixel(&rgb, w, 240, 144);
-    assert_ne!(
-        mid, page,
-        "rotated rect center should be filled {mid:?}"
-    );
+    assert_ne!(mid, page, "rotated rect center should be filled {mid:?}");
     assert_eq!(pixel(&rgb, w, 50, 50), page);
 }
 
@@ -7955,7 +7987,10 @@ fn path_rect_gradient_on_a_rect_is_painted() {
     let center = pixel(&rgb, w, 240, 144);
     let mid_top = pixel(&rgb, w, 240, 100);
     assert_ne!(center, page, "rect path center should be filled {center:?}");
-    assert_ne!(mid_top, page, "rect path interior should be filled {mid_top:?}");
+    assert_ne!(
+        mid_top, page,
+        "rect path interior should be filled {mid_top:?}"
+    );
     assert!(
         center[0] > mid_top[0],
         "rect path center should be redder than a point toward the side {center:?} {mid_top:?}"
@@ -7964,11 +7999,85 @@ fn path_rect_gradient_on_a_rect_is_painted() {
 }
 
 #[test]
-fn shape_path_gradient_still_fails_the_slide() {
+fn path_shape_gradient_is_painted_on_triangle() {
+    let page = rgb_at(0xAABBCC);
     let mid = preset_grad_deck("prst-tri-shape-path-grad", "triangle", 0);
     let deck = tmp("prst-tri-shape-path-grad-deck");
     rewrite_slide(&mid, &deck, with_shape_path_gradient);
-    export_must_fail(&deck, "prst-tri-shape-path-grad-out");
+    let (w, rgb) = export_slide_png(&deck, "prst-tri-shape-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let toward_apex = pixel(&rgb, w, 240, 110);
+    assert_ne!(center, page, "triangle center should be filled {center:?}");
+    assert_ne!(
+        toward_apex, page,
+        "triangle interior should be filled {toward_apex:?}"
+    );
+    assert!(
+        center[0] > toward_apex[0],
+        "triangle center should be redder than a point toward the apex {center:?} {toward_apex:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn path_shape_gradient_is_painted_on_ellipse_and_rect() {
+    let page = rgb_at(0xAABBCC);
+    let mid = preset_grad_deck("ell-shape-path-grad", "ellipse", 0);
+    let deck = tmp("ell-shape-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_shape_path_gradient);
+    let (w, rgb) = export_slide_png(&deck, "ell-shape-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let edge = pixel(&rgb, w, 240, 110);
+    assert_ne!(center, page, "ellipse center should be filled {center:?}");
+    assert_ne!(edge, page, "ellipse interior should be filled {edge:?}");
+    assert!(
+        center[0] > edge[0],
+        "ellipse shape-path center should be redder {center:?} {edge:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+
+    let mid = preset_grad_deck("rect-shape-path-grad", "rect", 0);
+    let deck = tmp("rect-shape-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_shape_path_gradient);
+    let (w, rgb) = export_slide_png(&deck, "rect-shape-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let mid_top = pixel(&rgb, w, 240, 100);
+    assert_ne!(
+        center, page,
+        "rect shape-path center should be filled {center:?}"
+    );
+    assert_ne!(
+        mid_top, page,
+        "rect shape-path interior should be filled {mid_top:?}"
+    );
+    assert!(
+        center[0] > mid_top[0],
+        "rect shape-path center should be redder than a point toward the side {center:?} {mid_top:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn path_shape_gradient_is_painted_on_rotated_triangle() {
+    let page = rgb_at(0xAABBCC);
+    let mid = preset_grad_deck("tri-rot-shape-path-grad", "triangle", 0);
+    let mid_deck = tmp("tri-rot-shape-path-grad-mid");
+    rewrite_slide(&mid, &mid_deck, with_shape_path_gradient);
+    let deck = tmp("tri-rot-shape-path-grad-deck");
+    rewrite_slide(&mid_deck, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "tri-rot-shape-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    assert_ne!(
+        center, page,
+        "rotated triangle center should be filled {center:?}"
+    );
+    assert!(
+        center[0] > center[2],
+        "rotated triangle center should stay redder {center:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
 }
 
 #[test]
@@ -8180,10 +8289,7 @@ fn circular_arrows_are_painted_from_official_path_defs() {
         ("leftRightCircularArrow", "prst-lr-circ-arrow"),
     ] {
         let (w, rgb, n) = official_preset_fill_count(prst, tag);
-        assert!(
-            n > 200,
-            "{prst} should fill the ring, got {n} fill pixels"
-        );
+        assert!(n > 200, "{prst} should fill the ring, got {n} fill pixels");
         assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} outside the box");
         assert_eq!(pixel(&rgb, w, 50, 50), page, "{prst} page stays clear");
     }

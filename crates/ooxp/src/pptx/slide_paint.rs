@@ -1,5 +1,5 @@
 //! 幻灯片只读栅格化。先铺页底，再按文档顺序画形状、图、表和文字。
-//! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满或基本平铺的不透明嵌入 PNG，或 Windows 上的 JPEG / GIF / BMP / TIFF / WebP，以及 EMF / WMF，或两停点、不透明的线性 `a:gradFill`（含非直角），或不透明的两停点 `circle`/`rect` 路径渐变。
+//! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满或基本平铺的不透明嵌入 PNG，或 Windows 上的 JPEG / GIF / BMP / TIFF / WebP，以及 EMF / WMF，或两停点、不透明的线性 `a:gradFill`（含非直角），或不透明的两停点 `circle`/`rect`/`shape` 路径渐变。
 //! 没有或画不了时铺白，不再往下继承。画不了的对象让整页失败，不交出缺一块的图。
 //! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
 //! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；Windows 上 JPEG、GIF、BMP、TIFF、WebP，以及 EMF 和 WMF 同样走这条路径。视频或音频的海报若是这些格式同样画，不解码媒体流。
@@ -778,7 +778,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 两停点线性渐变（含非直角）和两停点 `circle`/`rect` 路径渐变（`a:path`）以及 blipFill（简单拉伸、平铺或非负 fillRect 内缩）会画（含旋转或翻转，按局部框取样，残差不自动标通过）。`path=shape` 的路径渐变、三维，以及不能求值的自定义路径或仍未列出的预设（如动作按钮、齿轮、印章和选项卡形），整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。常见预设阴影会把不带缩放或倾斜的 shdw1、shdw2、shdw5、shdw6、shdw13、shdw14、shdw17、shdw18 映射为已落地的外阴影并画在填充下面。缩放或倾斜阴影、带缩放或倾斜的预设阴影和带缩放或倾斜的映像仍整页失败。
+/// 两停点线性渐变（含非直角）和两停点 `circle`/`rect`/`shape` 路径渐变（`a:path`）以及 blipFill（简单拉伸、平铺或非负 fillRect 内缩）会画（含旋转或翻转，按局部框取样，残差不自动标通过）。三维，以及不能求值的自定义路径或仍未列出的预设（如动作按钮、齿轮、印章和选项卡形），整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。常见预设阴影会把不带缩放或倾斜的 shdw1、shdw2、shdw5、shdw6、shdw13、shdw14、shdw17、shdw18 映射为已落地的外阴影并画在填充下面。缩放或倾斜阴影、带缩放或倾斜的预设阴影和带缩放或倾斜的映像仍整页失败。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -1459,6 +1459,8 @@ fn fill_rings_gradient(
     let gh = box_h.round().clamp(1.0, 100_000.0) as i32;
     let cx = box_x + box_w / 2.0;
     let cy = box_y + box_h / 2.0;
+    let outline =
+        shape_path_local_rings(grad, rings, box_x, box_y, box_w, box_h, ang, flip_h, flip_v);
     let translucent = grad_is_translucent(grad);
     for py in min_y..=max_y {
         for px in min_x..=max_x {
@@ -1478,11 +1480,11 @@ fn fill_rings_gradient(
             let col = (lx - box_x).floor() as i32;
             let row = (ly - box_y).floor() as i32;
             if translucent {
-                let (color, alpha) = grad_at_f(grad, col, row, gw, gh);
+                let (color, alpha) = grad_at_f_ex(grad, col, row, gw, gh, outline.as_deref());
                 let a = alpha * (f64::from(cov) / 255.0);
                 blend_f(rgb, width, height, px, py, color, a);
             } else {
-                let (color, alpha) = grad_at(grad, col, row, gw, gh);
+                let (color, alpha) = grad_at_ex(grad, col, row, gw, gh, outline.as_deref());
                 blend(
                     rgb,
                     width,
@@ -3715,7 +3717,8 @@ fn paint_ellipse(
         let y1 = (oval.y + oval.h).ceil() as i32 + 1;
         let sampler = shape_fill_sampler(
             pkg, part, sp_pr, oval.x, oval.y, oval.w, oval.h, 0.0, false, false, dpi,
-        );
+        )
+        .with_ellipse_outline(oval.w, oval.h);
         paint_shape_effects(
             rgb,
             width,
@@ -3891,7 +3894,8 @@ fn paint_round(
             false,
             false,
             dpi,
-        );
+        )
+        .with_round_outline(f64::from(round.w), f64::from(round.h), round.radius_f);
         paint_shape_effects(
             rgb,
             width,
@@ -4150,7 +4154,8 @@ fn paint_ellipse_turned(
             oval.flip_h,
             oval.flip_v,
             dpi,
-        );
+        )
+        .with_ellipse_outline(oval.w, oval.h);
         paint_shape_effects(
             rgb,
             width,
@@ -4317,7 +4322,8 @@ fn paint_round_turned(
             round.flip_h,
             round.flip_v,
             dpi,
-        );
+        )
+        .with_round_outline(round.wf, round.hf, round.radius_f);
         paint_shape_effects(
             rgb,
             width,
@@ -4686,7 +4692,7 @@ fn empty_fill() -> RgbaFill {
     }
 }
 
-/// 纯色、两色直线渐变，或两停点 `circle`/`rect` 路径渐变。图片填充由调用方另画。解析不了的渐变让整页失败。
+/// 纯色、两色直线渐变，或两停点 `circle`/`rect`/`shape` 路径渐变。图片填充由调用方另画。解析不了的渐变让整页失败。
 fn shape_paint(sp_pr: &Element) -> Result<(RgbaFill, Option<LinearGrad>), Error> {
     if sp_pr.child_by_local("noFill").is_some() {
         return Ok((empty_fill(), None));
@@ -4843,6 +4849,7 @@ struct GradStop {
 enum PathKind {
     Circle,
     Rect,
+    Shape,
 }
 
 #[derive(Clone, Copy)]
@@ -4902,6 +4909,7 @@ fn linear_gradient(sp_pr: &Element) -> Option<LinearGrad> {
     let kind = match path.attr("path")? {
         "circle" => PathKind::Circle,
         "rect" => PathKind::Rect,
+        "shape" => PathKind::Shape,
         _ => return None,
     };
     let fill_to = path.child_by_local("fillToRect")?;
@@ -6140,12 +6148,19 @@ fn fill_gradient(
     }
 }
 
-fn grad_along(grad: &LinearGrad, col: i32, row: i32, w: i32, h: i32) -> f64 {
+fn grad_along_ex(
+    grad: &LinearGrad,
+    col: i32,
+    row: i32,
+    w: i32,
+    h: i32,
+    outline: Option<&[Vec<(f64, f64)>]>,
+) -> f64 {
     if w <= 0 || h <= 0 {
         return 0.0;
     }
     if let Some(path) = grad.path {
-        return path_grad_along(path, col, row, w, h);
+        return path_grad_along_ex(path, col, row, w, h, outline);
     }
     let turn = grad.ang.rem_euclid(FULL_TURN);
     if turn % RIGHT_ANGLE == 0 {
@@ -6174,8 +6189,14 @@ fn grad_along(grad: &LinearGrad, col: i32, row: i32, w: i32, h: i32) -> f64 {
     }
 }
 
-
-fn path_grad_along(path: PathGrad, col: i32, row: i32, w: i32, h: i32) -> f64 {
+fn path_grad_along_ex(
+    path: PathGrad,
+    col: i32,
+    row: i32,
+    w: i32,
+    h: i32,
+    outline: Option<&[Vec<(f64, f64)>]>,
+) -> f64 {
     let x = f64::from(col) + 0.5;
     let y = f64::from(row) + 0.5;
     let wf = f64::from(w);
@@ -6189,6 +6210,14 @@ fn path_grad_along(path: PathGrad, col: i32, row: i32, w: i32, h: i32) -> f64 {
     match path.kind {
         PathKind::Circle => circle_path_t(x, y, wf, hf, fl, ft, fr, fb),
         PathKind::Rect => rect_path_t(x, y, wf, hf, fl, ft, fr, fb),
+        PathKind::Shape => {
+            if let Some(rings) = outline {
+                if !rings.is_empty() {
+                    return shape_path_t(x, y, fl, ft, fr, fb, rings);
+                }
+            }
+            rect_path_t(x, y, wf, hf, fl, ft, fr, fb)
+        }
     }
 }
 
@@ -6256,15 +6285,204 @@ fn edge_path_t(point: f64, focus: f64, outer: f64) -> f64 {
     }
 }
 
+fn path_is_shape(grad: Option<LinearGrad>) -> bool {
+    matches!(
+        grad.and_then(|grad| grad.path).map(|path| path.kind),
+        Some(PathKind::Shape)
+    )
+}
+
+fn shape_path_local_rings(
+    grad: &LinearGrad,
+    rings: &[Vec<(f64, f64)>],
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
+) -> Option<Vec<Vec<(f64, f64)>>> {
+    if !matches!(grad.path.map(|path| path.kind), Some(PathKind::Shape)) {
+        return None;
+    }
+    Some(world_rings_to_local(
+        rings, box_x, box_y, box_w, box_h, ang, flip_h, flip_v,
+    ))
+}
+
+fn world_rings_to_local(
+    rings: &[Vec<(f64, f64)>],
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
+) -> Vec<Vec<(f64, f64)>> {
+    let cx = box_x + box_w / 2.0;
+    let cy = box_y + box_h / 2.0;
+    rings
+        .iter()
+        .map(|ring| {
+            ring.iter()
+                .map(|&(wx, wy)| {
+                    let (lx, ly) = world_to_local(wx, wy, cx, cy, ang, flip_h, flip_v);
+                    (lx - box_x, ly - box_y)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn rect_local_ring(w: f64, h: f64) -> Vec<(f64, f64)> {
+    vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]
+}
+
+fn ellipse_local_ring(w: f64, h: f64) -> Vec<(f64, f64)> {
+    const N: usize = 96;
+    let rx = w / 2.0;
+    let ry = h / 2.0;
+    (0..N)
+        .map(|i| {
+            let ang = std::f64::consts::TAU * i as f64 / N as f64;
+            (rx + rx * ang.cos(), ry + ry * ang.sin())
+        })
+        .collect()
+}
+
+fn round_local_ring(w: f64, h: f64, radius: f64) -> Vec<(f64, f64)> {
+    let r = radius.clamp(0.0, w.min(h) / 2.0);
+    if r <= 0.0 {
+        return rect_local_ring(w, h);
+    }
+    const Q: usize = 8;
+    let mut pts = Vec::with_capacity(Q * 4);
+    let corners = [
+        (w - r, r, -std::f64::consts::FRAC_PI_2, 0.0),
+        (w - r, h - r, 0.0, std::f64::consts::FRAC_PI_2),
+        (r, h - r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI),
+        (r, r, std::f64::consts::PI, 1.5 * std::f64::consts::PI),
+    ];
+    for (cx, cy, start, end) in corners {
+        for i in 0..=Q {
+            let t = start + (end - start) * i as f64 / Q as f64;
+            pts.push((cx + r * t.cos(), cy + r * t.sin()));
+        }
+    }
+    pts
+}
+
+fn shape_ellipse_outline(grad: &LinearGrad, w: i32, h: i32) -> Option<Vec<Vec<(f64, f64)>>> {
+    if !matches!(grad.path.map(|path| path.kind), Some(PathKind::Shape)) {
+        return None;
+    }
+    Some(vec![ellipse_local_ring(f64::from(w), f64::from(h))])
+}
+
+fn shape_round_outline(
+    grad: &LinearGrad,
+    w: i32,
+    h: i32,
+    radius: f64,
+) -> Option<Vec<Vec<(f64, f64)>>> {
+    if !matches!(grad.path.map(|path| path.kind), Some(PathKind::Shape)) {
+        return None;
+    }
+    Some(vec![round_local_ring(f64::from(w), f64::from(h), radius)])
+}
+
+/// `path=shape`：从焦点（`fillToRect` 上最近的点）沿射线量到形状轮廓。
+/// 焦点矩形内部为 0；沿该射线取不小于样本点的最近交点做归一化。
+fn shape_path_t(
+    x: f64,
+    y: f64,
+    fl: f64,
+    ft: f64,
+    fr: f64,
+    fb: f64,
+    rings: &[Vec<(f64, f64)>],
+) -> f64 {
+    if x >= fl && x <= fr && y >= ft && y <= fb {
+        return 0.0;
+    }
+    let fx = x.clamp(fl, fr);
+    let fy = y.clamp(ft, fb);
+    let dx = x - fx;
+    let dy = y - fy;
+    if dx.hypot(dy) < 1e-12 {
+        return 0.0;
+    }
+    let mut hit: Option<f64> = None;
+    for ring in rings {
+        let n = ring.len();
+        if n < 2 {
+            continue;
+        }
+        for i in 0..n {
+            let (ax, ay) = ring[i];
+            let (bx, by) = ring[(i + 1) % n];
+            if let Some(s) = ray_segment_s(fx, fy, dx, dy, ax, ay, bx, by) {
+                if s >= 1.0 - 1e-6 {
+                    hit = Some(hit.map_or(s, |cur| cur.min(s)));
+                }
+            }
+        }
+    }
+    match hit {
+        Some(s) if s > 1e-12 => (1.0 / s).clamp(0.0, 1.0),
+        _ => 1.0,
+    }
+}
+
+fn ray_segment_s(
+    fx: f64,
+    fy: f64,
+    dx: f64,
+    dy: f64,
+    ax: f64,
+    ay: f64,
+    bx: f64,
+    by: f64,
+) -> Option<f64> {
+    let ex = bx - ax;
+    let ey = by - ay;
+    let det = dx * ey - dy * ex;
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let sx = ax - fx;
+    let sy = ay - fy;
+    let s = (sx * ey - sy * ex) / det;
+    let u = (sx * dy - sy * dx) / det;
+    if s > 1e-12 && (0.0..=1.0).contains(&u) {
+        Some(s)
+    } else {
+        None
+    }
+}
+
 fn grad_is_translucent(grad: &LinearGrad) -> bool {
     grad.start.alpha < 255 || grad.end.alpha < 255
 }
 
 fn grad_at(grad: &LinearGrad, col: i32, row: i32, w: i32, h: i32) -> ([u8; 3], u8) {
+    grad_at_ex(grad, col, row, w, h, None)
+}
+
+fn grad_at_ex(
+    grad: &LinearGrad,
+    col: i32,
+    row: i32,
+    w: i32,
+    h: i32,
+    outline: Option<&[Vec<(f64, f64)>]>,
+) -> ([u8; 3], u8) {
     if w <= 0 || h <= 0 {
         return (grad.start.color, grad.start.alpha);
     }
-    let along = grad_along(grad, col, row, w, h);
+    let along = grad_along_ex(grad, col, row, w, h, outline);
     if grad_is_translucent(grad) {
         let color = [
             srgb_mix(grad.start.color[0], grad.end.color[0], along),
@@ -6286,6 +6504,17 @@ fn grad_at(grad: &LinearGrad, col: i32, row: i32, w: i32, h: i32) -> ([u8; 3], u
 
 /// 半透明两色渐变在 sRGB 里按像素中心线性插值，alpha 也按同一 t，不走不透明的伽马权重。
 fn grad_at_f(grad: &LinearGrad, col: i32, row: i32, w: i32, h: i32) -> ([f64; 3], f64) {
+    grad_at_f_ex(grad, col, row, w, h, None)
+}
+
+fn grad_at_f_ex(
+    grad: &LinearGrad,
+    col: i32,
+    row: i32,
+    w: i32,
+    h: i32,
+    outline: Option<&[Vec<(f64, f64)>]>,
+) -> ([f64; 3], f64) {
     if w <= 0 || h <= 0 {
         return (
             [
@@ -6296,7 +6525,7 @@ fn grad_at_f(grad: &LinearGrad, col: i32, row: i32, w: i32, h: i32) -> ([f64; 3]
             f64::from(grad.start.alpha) / 255.0,
         );
     }
-    let along = grad_along(grad, col, row, w, h);
+    let along = grad_along_ex(grad, col, row, w, h, outline);
     let color = [
         srgb_mix_f(grad.start.color[0], grad.end.color[0], along),
         srgb_mix_f(grad.start.color[1], grad.end.color[1], along),
@@ -6317,7 +6546,20 @@ fn grad_at_px(
     w: i32,
     h: i32,
 ) -> ([u8; 3], u8) {
-    grad_at(grad, px - x, py - y, w, h)
+    grad_at_px_ex(grad, px, py, x, y, w, h, None)
+}
+
+fn grad_at_px_ex(
+    grad: &LinearGrad,
+    px: i32,
+    py: i32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    outline: Option<&[Vec<(f64, f64)>]>,
+) -> ([u8; 3], u8) {
+    grad_at_ex(grad, px - x, py - y, w, h, outline)
 }
 
 fn mix_alpha(start: u8, end: u8, share: f64) -> u8 {
@@ -6369,6 +6611,7 @@ fn fill_ellipse(rgb: &mut [u8], width: u32, height: u32, oval: &Oval) {
         return;
     }
     if oval.grad.is_some()
+        && !path_is_shape(oval.grad)
         && oval.stroke.is_none()
         && fill_ellipse_device_grad(rgb, width, height, oval)
     {
@@ -6388,12 +6631,14 @@ fn oval_paint_color(oval: &Oval, lx: f64, ly: f64) -> ([u8; 3], u8) {
     if let Some(grad) = oval.grad {
         let w = oval.w.round().clamp(1.0, 100_000.0) as i32;
         let h = oval.h.round().clamp(1.0, 100_000.0) as i32;
-        grad_at(
+        let outline = shape_ellipse_outline(&grad, w, h);
+        grad_at_ex(
             &grad,
             (lx - oval.x).floor() as i32,
             (ly - oval.y).floor() as i32,
             w,
             h,
+            outline.as_deref(),
         )
     } else {
         (oval.fill.color, oval.fill.alpha)
@@ -6493,12 +6738,14 @@ fn round_paint_color(round: &Round, lx: f64, ly: f64) -> ([u8; 3], u8) {
     if let Some(grad) = round.grad {
         let w = round.wf.round().clamp(1.0, 100_000.0) as i32;
         let h = round.hf.round().clamp(1.0, 100_000.0) as i32;
-        grad_at(
+        let outline = shape_round_outline(&grad, w, h, round.radius_f);
+        grad_at_ex(
             &grad,
             (lx - round.xf).floor() as i32,
             (ly - round.yf).floor() as i32,
             w,
             h,
+            outline.as_deref(),
         )
     } else {
         (round.fill.color, round.fill.alpha)
@@ -6945,6 +7192,9 @@ fn fill_round_device(
     if !fill.on {
         return true;
     }
+    if path_is_shape(grad) {
+        return false;
+    }
     if grad.is_none() && fill.alpha == 255 {
         return fill_device_opaque_round_rect(rgb, width, height, x, y, w, h, radius_f, fill.color);
     }
@@ -6980,7 +7230,10 @@ fn fill_round(
             }
             if inside_round(px, py, x, y, w, h, radius) {
                 let (color, alpha) = match grad {
-                    Some(grad) => grad_at_px(&grad, px, py, x, y, w, h),
+                    Some(grad) => {
+                        let outline = shape_round_outline(&grad, w, h, f64::from(radius));
+                        grad_at_px_ex(&grad, px, py, x, y, w, h, outline.as_deref())
+                    }
                     None => (fill.color, fill.alpha),
                 };
                 blend(rgb, width, height, px, py, color, alpha);
@@ -7054,7 +7307,10 @@ fn paint_round_corners(
                     continue;
                 }
                 let (color, alpha) = match grad {
-                    Some(grad) if fill.on => grad_at_px(&grad, px, py, x, y, w, h),
+                    Some(grad) if fill.on => {
+                        let outline = shape_round_outline(&grad, w, h, radius_f);
+                        grad_at_px_ex(&grad, px, py, x, y, w, h, outline.as_deref())
+                    }
                     _ => (fill.color, fill.alpha),
                 };
                 let fill_cov = if fill.on {
@@ -7791,7 +8047,8 @@ fn paint_rings_effects(
     };
     let sampler = shape_fill_sampler(
         pkg, part, sp_pr, box_x, box_y, box_w, box_h, shape_rot, flip_h, flip_v, dpi,
-    );
+    )
+    .with_world_outline(rings, box_x, box_y, box_w, box_h, shape_rot, flip_h, flip_v);
     paint_shape_effects(
         rgb,
         width,
@@ -7857,8 +8114,22 @@ fn paint_geom_layers(
             }
         }
         if let Some((x0, y0, x1, y1)) = bounds {
+            let owned_rings: Vec<Vec<(f64, f64)>> = fill_parts
+                .iter()
+                .flat_map(|parts| parts.iter().map(|ring| ring.to_vec()))
+                .collect();
             let sampler = shape_fill_sampler(
                 pkg, part, sp_pr, box_x, box_y, box_w, box_h, shape_rot, flip_h, flip_v, dpi,
+            )
+            .with_world_outline(
+                &owned_rings,
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+                shape_rot,
+                flip_h,
+                flip_v,
             );
             paint_shape_effects(
                 rgb,
@@ -8068,7 +8339,8 @@ fn paint_rect_effects(
             emu_px(cy, dpi),
         );
         let sampler =
-            shape_fill_sampler(pkg, part, sp_pr, xf, yf, wf, hf, ang, flip_h, flip_v, dpi);
+            shape_fill_sampler(pkg, part, sp_pr, xf, yf, wf, hf, ang, flip_h, flip_v, dpi)
+                .with_local_outline(vec![rect_local_ring(wf, hf)]);
         paint_shape_effects(
             rgb,
             width,
@@ -8145,7 +8417,8 @@ fn paint_rect_effects(
     let bounds = rings_pixel_bounds(&[ring.as_slice()]);
     let painted = if let Some((x0, y0, x1, y1)) = bounds {
         let sampler =
-            shape_fill_sampler(pkg, part, sp_pr, xf, yf, wf, hf, ang, flip_h, flip_v, dpi);
+            shape_fill_sampler(pkg, part, sp_pr, xf, yf, wf, hf, ang, flip_h, flip_v, dpi)
+                .with_local_outline(vec![rect_local_ring(wf, hf)]);
         paint_soft_fill_if_any(
             rgb,
             width,
@@ -8323,6 +8596,7 @@ enum FillSampler {
         ang: f64,
         flip_h: bool,
         flip_v: bool,
+        outline: Vec<Vec<(f64, f64)>>,
     },
     Patt {
         patt: super::pattern_fill::PatternFill,
@@ -8368,6 +8642,7 @@ impl FillSampler {
                 ang,
                 flip_h,
                 flip_v,
+                outline,
             } => {
                 let cx = box_x + box_w / 2.0;
                 let cy = box_y + box_h / 2.0;
@@ -8384,7 +8659,12 @@ impl FillSampler {
                 let row = (ly - box_y).floor() as i32;
                 let gw = box_w.round().clamp(1.0, 100_000.0) as i32;
                 let gh = box_h.round().clamp(1.0, 100_000.0) as i32;
-                grad_at(grad, col, row, gw, gh)
+                let rings = if outline.is_empty() {
+                    None
+                } else {
+                    Some(outline.as_slice())
+                };
+                grad_at_ex(grad, col, row, gw, gh, rings)
             }
             FillSampler::Patt {
                 patt,
@@ -8471,6 +8751,41 @@ impl FillSampler {
     }
 }
 
+impl FillSampler {
+    fn with_local_outline(mut self, rings: Vec<Vec<(f64, f64)>>) -> Self {
+        if let FillSampler::Grad { outline, grad, .. } = &mut self {
+            if matches!(grad.path.map(|path| path.kind), Some(PathKind::Shape)) {
+                *outline = rings;
+            }
+        }
+        self
+    }
+
+    fn with_world_outline(
+        self,
+        rings: &[Vec<(f64, f64)>],
+        box_x: f64,
+        box_y: f64,
+        box_w: f64,
+        box_h: f64,
+        ang: f64,
+        flip_h: bool,
+        flip_v: bool,
+    ) -> Self {
+        self.with_local_outline(world_rings_to_local(
+            rings, box_x, box_y, box_w, box_h, ang, flip_h, flip_v,
+        ))
+    }
+
+    fn with_ellipse_outline(self, w: f64, h: f64) -> Self {
+        self.with_local_outline(vec![ellipse_local_ring(w, h)])
+    }
+
+    fn with_round_outline(self, w: f64, h: f64, radius: f64) -> Self {
+        self.with_local_outline(vec![round_local_ring(w, h, radius)])
+    }
+}
+
 fn shape_fill_sampler(
     pkg: &Package,
     part: &str,
@@ -8503,6 +8818,7 @@ fn shape_fill_sampler(
             ang,
             flip_h,
             flip_v,
+            outline: Vec::new(),
         };
     }
     if let Some(fill) = sp_pr.child_by_local("pattFill") {
@@ -9573,7 +9889,11 @@ fn sample_prepared_blip(prepared: &PreparedBlip, lx: f64, ly: f64) -> Option<([u
     )
 }
 
-fn sample_prepared_blip_ref(prepared: &PreparedBlipRef<'_>, lx: f64, ly: f64) -> Option<([u8; 3], u8)> {
+fn sample_prepared_blip_ref(
+    prepared: &PreparedBlipRef<'_>,
+    lx: f64,
+    ly: f64,
+) -> Option<([u8; 3], u8)> {
     if let Some(tile) = prepared.tile {
         if prepared.dest_w == 0 || prepared.dest_h == 0 || tile.tw <= 0 || tile.th <= 0 {
             return None;
@@ -9617,7 +9937,10 @@ fn rgba_pixel(image: &Rgba, x: u32, y: u32) -> Option<([u8; 3], u8)> {
     if i + 3 >= image.px.len() {
         return None;
     }
-    Some(([image.px[i], image.px[i + 1], image.px[i + 2]], image.px[i + 3]))
+    Some((
+        [image.px[i], image.px[i + 1], image.px[i + 2]],
+        image.px[i + 3],
+    ))
 }
 
 fn paint_tiled_image(
