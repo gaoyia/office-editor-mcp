@@ -2673,6 +2673,142 @@ fn blip_bilevel_and_clr_repl_are_painted() {
     assert_eq!(pixel(&rgb, w, 50, 50), [0xAA, 0xBB, 0xCC]);
 }
 
+fn half_split_png(w: u32, h: u32, left: [u8; 3], right: [u8; 3]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity((w * h * 3) as usize);
+    for _y in 0..h {
+        for x in 0..w {
+            raw.extend_from_slice(if x < w / 2 { &left } else { &right });
+        }
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, w, h);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&raw)
+        .unwrap();
+    out
+}
+
+fn solid_rgba_png(w: u32, h: u32, px: [u8; 4]) -> Vec<u8> {
+    rgba_png(w, h, &vec![px; (w * h) as usize])
+}
+
+fn paint_blip_mid(tag: &str, png: &[u8], effects: &str) -> [u8; 3] {
+    let deck = blip_shape_deck(tag, png, 914400, 914400);
+    let out = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&deck, &out, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            &format!("<a:blip r:embed=\"rId2\">{effects}</a:blip>"),
+        )
+    });
+    let (w, rgb) = export_slide_png(&out, &format!("{tag}-out"));
+    pixel(&rgb, w, 192 + 40, 96 + 40)
+}
+
+#[test]
+fn blip_blur_clrchange_overlay_and_color_adjust_are_painted() {
+    let split = half_split_png(96, 96, [255, 0, 0], [0, 0, 255]);
+    let deck = blip_shape_deck("blip-blur", &split, 914400, 914400);
+    let painted = tmp("blip-blur-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            "<a:blip r:embed=\"rId2\"><a:blur rad=\"38100\" grow=\"0\"/></a:blip>",
+        )
+    });
+    let (w, rgb) = export_slide_png(&painted, "blip-blur-out");
+    let seam = pixel(&rgb, w, 192 + 48, 96 + 48);
+    assert_ne!(seam, [255, 0, 0]);
+    assert_ne!(seam, [0, 0, 255]);
+    assert!(
+        seam[0] > 20 && seam[2] > 20,
+        "blur should mix the red/blue seam, got {seam:?}"
+    );
+
+    let changed = paint_blip_mid(
+        "blip-clrchange",
+        &solid_png(32, 32, [0xCC, 0x22, 0x22]),
+        r#"<a:clrChange useA="1"><a:clrFrom><a:srgbClr val="CC2222"/></a:clrFrom><a:clrTo><a:srgbClr val="2266CC"/></a:clrTo></a:clrChange>"#,
+    );
+    assert_eq!(changed, [0x22, 0x66, 0xCC]);
+
+    let over = paint_blip_mid(
+        "blip-overlay-mult",
+        &solid_png(32, 32, [0xC0, 0xC0, 0xC0]),
+        r#"<a:fillOverlay blend="mult"><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:fillOverlay>"#,
+    );
+    assert!(over[0] < 40, "mult blue should kill red, got {over:?}");
+    assert!(over[1] < 40, "mult blue should kill green, got {over:?}");
+    assert!(over[2] > 160, "mult blue should keep some blue, got {over:?}");
+
+    let source = paint_blip_mid("blip-lum-src", &solid_png(32, 32, [0x80, 0x80, 0x80]), "");
+    let bright = paint_blip_mid(
+        "blip-lum-bright",
+        &solid_png(32, 32, [0x80, 0x80, 0x80]),
+        r#"<a:lum bright="40000"/>"#,
+    );
+    assert!(
+        bright[0] > source[0] && bright[1] > source[1] && bright[2] > source[2],
+        "positive brightness should lighten mid-gray {source:?} -> {bright:?}"
+    );
+
+    let tinted = paint_blip_mid(
+        "blip-tint",
+        &solid_png(32, 32, [0x90, 0x90, 0x90]),
+        r#"<a:tint hue="0" amt="100000"/>"#,
+    );
+    assert!(
+        tinted[0] > tinted[1] + 20 && tinted[0] > tinted[2] + 20,
+        "full red tint should colorize gray, got {tinted:?}"
+    );
+
+    let hsl = paint_blip_mid(
+        "blip-hsl",
+        &solid_png(32, 32, [0xC0, 0x40, 0x40]),
+        r#"<a:hsl hue="7200000" sat="0" lum="0"/>"#,
+    );
+    assert!(
+        hsl[1] > hsl[0] + 20 && hsl[1] > hsl[2] + 20,
+        "hue +120 deg should turn red toward green, got {hsl:?}"
+    );
+}
+
+#[test]
+fn blip_alpha_ceiling_floor_inv_and_repl_are_painted() {
+    let semi = solid_rgba_png(32, 32, [200, 40, 40, 128]);
+    let bg = [0xAA, 0xBB, 0xCC];
+    let floor = paint_blip_mid("blip-alpha-floor", &semi, r#"<a:alphaFloor/>"#);
+    assert_eq!(floor, bg);
+
+    let ceil = paint_blip_mid("blip-alpha-ceil", &semi, r#"<a:alphaCeiling/>"#);
+    assert_eq!(ceil, [200, 40, 40]);
+
+    let inv = paint_blip_mid("blip-alpha-inv", &semi, r#"<a:alphaInv/>"#);
+    assert_ne!(inv, bg);
+    assert!(
+        inv[0] > inv[2],
+        "inverted mid-alpha red should still show red, got {inv:?}"
+    );
+
+    let repl0 = paint_blip_mid(
+        "blip-alpha-repl0",
+        &semi,
+        r#"<a:alphaRepl a="0"/>"#,
+    );
+    assert_eq!(repl0, bg);
+
+    let repl1 = paint_blip_mid(
+        "blip-alpha-repl1",
+        &semi,
+        r#"<a:alphaRepl a="100000"/>"#,
+    );
+    assert_eq!(repl1, [200, 40, 40]);
+}
+
 #[test]
 fn unrotated_rect_gradient_keeps_a_simple_stroke() {
     let src = tmp("grad-stroke-src");

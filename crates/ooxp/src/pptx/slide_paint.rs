@@ -261,7 +261,7 @@ fn paint_opaque_page_blip(
         }
     }
     if let Ok(Some(tile)) = parse_tile(fill, dpi) {
-        let Ok(image) = load_blip_png(pkg, part, fill) else {
+        let Ok(image) = load_blip_png(pkg, part, fill, dpi) else {
             return false;
         };
         if !image_is_opaque(&image) {
@@ -285,7 +285,7 @@ fn paint_opaque_page_blip(
     if fill.child_by_local("tile").is_some() {
         return false;
     }
-    let Ok(image) = load_blip_png(pkg, part, fill) else {
+    let Ok(image) = load_blip_png(pkg, part, fill, dpi) else {
         return false;
     };
     if !image_is_opaque(&image) {
@@ -11466,7 +11466,7 @@ fn paint_blip_fill(
     if dest_w == 0 || dest_h == 0 {
         return Ok(());
     }
-    let image = load_blip_png(pkg, slide_part, fill)?;
+    let image = load_blip_png(pkg, slide_part, fill, dpi)?;
     let crop = source_window(fill, image.w, image.h)?;
     let clip_x = dest_x;
     let clip_y = dest_y;
@@ -11495,7 +11495,7 @@ fn paint_blip_fill(
     Ok(())
 }
 
-fn load_blip_png(pkg: &Package, slide_part: &str, fill: &Element) -> Result<Rgba, Error> {
+fn load_blip_png(pkg: &Package, slide_part: &str, fill: &Element, dpi: RenderDpi) -> Result<Rgba, Error> {
     let Some(blip) = fill.child_by_local("blip") else {
         return Err(unsupported());
     };
@@ -11505,7 +11505,7 @@ fn load_blip_png(pkg: &Package, slide_part: &str, fill: &Element) -> Result<Rgba
     let part = opc::resolve_id(pkg, slide_part, rid)?;
     let bytes = pkg.get(&part)?;
     let mut image = decode_raster(bytes)?;
-    apply_blip_effects(pkg, slide_part, &mut image, blip)?;
+    apply_blip_effects(pkg, slide_part, &mut image, blip, dpi)?;
     Ok(image)
 }
 
@@ -11522,7 +11522,7 @@ fn blit_pic(
     let Some(fill) = pic.child_by_local("blipFill") else {
         return Err(unsupported());
     };
-    let image = load_blip_png(pkg, slide_part, fill)?;
+    let image = load_blip_png(pkg, slide_part, fill, dpi)?;
     let (x, y, cx, cy) = pic_box(pic, chain);
     let dest_w = emu_px(cx, dpi);
     let dest_h = emu_px(cy, dpi);
@@ -12177,7 +12177,7 @@ fn prepare_blip_fill(
     box_h: f64,
     dpi: RenderDpi,
 ) -> Result<PreparedBlip, Error> {
-    let image = load_blip_png(pkg, part, fill)?;
+    let image = load_blip_png(pkg, part, fill, dpi)?;
     let crop = source_window(fill, image.w, image.h)?;
     let (dest_x, dest_y, dest_w, dest_h) = box_dest(box_x, box_y, box_w, box_h);
     let (dest_x, dest_y, dest_w, dest_h) = fill_rect_dest(fill, dest_x, dest_y, dest_w, dest_h)?;
@@ -12430,7 +12430,7 @@ fn blit_tile_clipped(
     );
 }
 
-fn apply_blip_effects(pkg: &Package, part: &str, image: &mut Rgba, blip: &Element) -> Result<(), Error> {
+fn apply_blip_effects(pkg: &Package, part: &str, image: &mut Rgba, blip: &Element, dpi: RenderDpi) -> Result<(), Error> {
     for child in blip.element_children() {
         match child.local_name() {
             "extLst" => {}
@@ -12453,6 +12453,16 @@ fn apply_blip_effects(pkg: &Package, part: &str, image: &mut Rgba, blip: &Elemen
                 apply_bilevel(image, thresh);
             }
             "clrRepl" => apply_clr_repl(pkg, part, image, child)?,
+            "blur" => apply_blip_blur(image, child, dpi)?,
+            "clrChange" => apply_clr_change(pkg, part, image, child)?,
+            "fillOverlay" => apply_fill_overlay(pkg, part, image, child)?,
+            "lum" => apply_blip_lum(image, child),
+            "tint" => apply_blip_tint(image, child)?,
+            "hsl" => apply_blip_hsl(image, child)?,
+            "alphaCeiling" => apply_alpha_ceiling(image),
+            "alphaFloor" => apply_alpha_floor(image),
+            "alphaInv" => apply_alpha_inv(image),
+            "alphaRepl" => apply_alpha_repl(image, child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -12513,6 +12523,309 @@ fn apply_clr_repl(pkg: &Package, part: &str, image: &mut Rgba, repl: &Element) -
     }
     Ok(())
 }
+
+fn first_rgba(pkg: &Package, part: &str, el: &Element) -> Option<([u8; 3], u8)> {
+    if let Some(rgba) = color_rgba(pkg, part, el) {
+        return Some(rgba);
+    }
+    for child in el.element_children() {
+        if let Some(rgba) = color_rgba(pkg, part, child) {
+            return Some(rgba);
+        }
+    }
+    None
+}
+
+fn attr_on(el: &Element, name: &str, default: bool) -> bool {
+    match el.attr(name) {
+        None => default,
+        Some(val) => crate::xml::attr_is_true(el, name) || val == "1",
+    }
+}
+
+fn apply_blip_blur(image: &mut Rgba, node: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let rad_emu = parse_i64_attr(node, "rad")?.unwrap_or(0).max(0);
+    let grow = attr_on(node, "grow", false);
+    let rad = dpi.emu_to_px_f(rad_emu as f64).round() as i32;
+    let rad = rad.clamp(0, 128);
+    if grow && rad > 0 {
+        pad_rgba(image, rad as u32);
+    }
+    if rad > 0 {
+        box_blur_rgba(image, rad);
+    }
+    Ok(())
+}
+
+fn pad_rgba(image: &mut Rgba, pad: u32) {
+    let (w, h) = (image.w, image.h);
+    let nw = w + pad * 2;
+    let nh = h + pad * 2;
+    let mut out = vec![0u8; (nw as usize) * (nh as usize) * 4];
+    for y in 0..h {
+        let src = (y as usize) * (w as usize) * 4;
+        let dst = ((y + pad) as usize * nw as usize + pad as usize) * 4;
+        out[dst..dst + (w as usize) * 4].copy_from_slice(&image.px[src..src + (w as usize) * 4]);
+    }
+    image.w = nw;
+    image.h = nh;
+    image.px = out;
+}
+
+fn box_blur_rgba(image: &mut Rgba, radius: i32) {
+    let w = image.w;
+    let h = image.h;
+    if w == 0 || h == 0 || radius <= 0 {
+        return;
+    }
+    let src = image.px.clone();
+    let pass = box_blur_rgba_pass(w, h, &src, radius);
+    image.px = box_blur_rgba_pass(w, h, &pass, radius);
+}
+
+fn box_blur_rgba_pass(w: u32, h: u32, src: &[u8], radius: i32) -> Vec<u8> {
+    let (wi, hi) = (w as i32, h as i32);
+    let denom = (2 * radius + 1) as i32;
+    let sample = |buf: &[u8], x: i32, y: i32, c: usize| -> i32 {
+        if x < 0 || y < 0 || x >= wi || y >= hi {
+            return 0;
+        }
+        buf[((y as u32 * w + x as u32) as usize) * 4 + c] as i32
+    };
+    let mut tmp = vec![0u8; src.len()];
+    for y in 0..hi {
+        for x in 0..wi {
+            let mut acc = [0i32; 4];
+            for k in -radius..=radius {
+                for c in 0..4 {
+                    acc[c] += sample(src, x + k, y, c);
+                }
+            }
+            let o = ((y as u32 * w + x as u32) as usize) * 4;
+            for c in 0..4 {
+                tmp[o + c] = (acc[c] / denom).clamp(0, 255) as u8;
+            }
+        }
+    }
+    let mut out = vec![0u8; src.len()];
+    for y in 0..hi {
+        for x in 0..wi {
+            let mut acc = [0i32; 4];
+            for k in -radius..=radius {
+                for c in 0..4 {
+                    acc[c] += sample(&tmp, x, y + k, c);
+                }
+            }
+            let o = ((y as u32 * w + x as u32) as usize) * 4;
+            for c in 0..4 {
+                out[o + c] = (acc[c] / denom).clamp(0, 255) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn apply_clr_change(pkg: &Package, part: &str, image: &mut Rgba, node: &Element) -> Result<(), Error> {
+    let use_a = attr_on(node, "useA", true);
+    let from_el = node.child_by_local("clrFrom").ok_or_else(unsupported)?;
+    let to_el = node.child_by_local("clrTo").ok_or_else(unsupported)?;
+    let (from_rgb, from_a) = first_rgba(pkg, part, from_el).ok_or_else(unsupported)?;
+    let (to_rgb, to_a) = first_rgba(pkg, part, to_el).ok_or_else(unsupported)?;
+    for px in image.px.chunks_exact_mut(4) {
+        let rgb_hit = px[0] == from_rgb[0] && px[1] == from_rgb[1] && px[2] == from_rgb[2];
+        let hit = if use_a {
+            rgb_hit && px[3] == from_a
+        } else {
+            rgb_hit
+        };
+        if hit {
+            px[0] = to_rgb[0];
+            px[1] = to_rgb[1];
+            px[2] = to_rgb[2];
+            if use_a {
+                px[3] = to_a;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn apply_fill_overlay(pkg: &Package, part: &str, image: &mut Rgba, node: &Element) -> Result<(), Error> {
+    if node.child_by_local("noFill").is_some() {
+        return Ok(());
+    }
+    let fill = node.child_by_local("solidFill").ok_or_else(unsupported)?;
+    let clr = only_child(fill).ok_or_else(unsupported)?;
+    let (src, src_a) = color_rgba(pkg, part, clr).ok_or_else(unsupported)?;
+    let blend = node.attr("blend").unwrap_or("over");
+    for px in image.px.chunks_exact_mut(4) {
+        let d = [px[0], px[1], px[2]];
+        let mixed = match blend {
+            "over" => blend_over(d, src, src_a),
+            "mult" => blend_mult(d, src, src_a),
+            "screen" => blend_screen(d, src, src_a),
+            "darken" => blend_darken(d, src, src_a),
+            "lighten" => blend_lighten(d, src, src_a),
+            _ => return Err(unsupported()),
+        };
+        px[0] = mixed[0];
+        px[1] = mixed[1];
+        px[2] = mixed[2];
+    }
+    Ok(())
+}
+
+fn mix_u8(dst: u8, src: u8, src_a: u8) -> u8 {
+    let a = u32::from(src_a);
+    ((u32::from(src) * a + u32::from(dst) * (255 - a) + 127) / 255) as u8
+}
+
+fn blend_over(dst: [u8; 3], src: [u8; 3], src_a: u8) -> [u8; 3] {
+    [
+        mix_u8(dst[0], src[0], src_a),
+        mix_u8(dst[1], src[1], src_a),
+        mix_u8(dst[2], src[2], src_a),
+    ]
+}
+
+fn ch_mult(d: u8, s: u8) -> u8 {
+    ((u32::from(d) * u32::from(s) + 127) / 255) as u8
+}
+
+fn ch_screen(d: u8, s: u8) -> u8 {
+    (255 - ((255 - u32::from(d)) * (255 - u32::from(s)) + 127) / 255) as u8
+}
+
+fn blend_mult(dst: [u8; 3], src: [u8; 3], src_a: u8) -> [u8; 3] {
+    blend_over(
+        dst,
+        [ch_mult(dst[0], src[0]), ch_mult(dst[1], src[1]), ch_mult(dst[2], src[2])],
+        src_a,
+    )
+}
+
+fn blend_screen(dst: [u8; 3], src: [u8; 3], src_a: u8) -> [u8; 3] {
+    blend_over(
+        dst,
+        [ch_screen(dst[0], src[0]), ch_screen(dst[1], src[1]), ch_screen(dst[2], src[2])],
+        src_a,
+    )
+}
+
+fn blend_darken(dst: [u8; 3], src: [u8; 3], src_a: u8) -> [u8; 3] {
+    blend_over(
+        dst,
+        [dst[0].min(src[0]), dst[1].min(src[1]), dst[2].min(src[2])],
+        src_a,
+    )
+}
+
+fn blend_lighten(dst: [u8; 3], src: [u8; 3], src_a: u8) -> [u8; 3] {
+    blend_over(
+        dst,
+        [dst[0].max(src[0]), dst[1].max(src[1]), dst[2].max(src[2])],
+        src_a,
+    )
+}
+
+fn apply_blip_lum(image: &mut Rgba, node: &Element) {
+    let bright = node
+        .attr("bright")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    let contrast = node
+        .attr("contrast")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    let b = (bright as f64 / 100_000.0).clamp(-1.0, 1.0);
+    let c = (contrast as f64 / 100_000.0).clamp(-0.9999, 1.0);
+    let cf = if c >= 0.0 {
+        1.0 + c
+    } else {
+        1.0 / (1.0 - c)
+    };
+    for px in image.px.chunks_exact_mut(4) {
+        for ch in &mut px[..3] {
+            let mut v = f64::from(*ch) / 255.0;
+            if b < 0.0 {
+                v *= 1.0 + b;
+            } else {
+                v = v * (1.0 - b) + b;
+            }
+            v = (v - 0.5) * cf + 0.5;
+            *ch = (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+fn apply_blip_tint(image: &mut Rgba, node: &Element) -> Result<(), Error> {
+    let hue: i64 = node.attr("hue").unwrap_or("0").parse().map_err(|_| unsupported())?;
+    let amt: i64 = node.attr("amt").unwrap_or("0").parse().map_err(|_| unsupported())?;
+    let h = (hue as f64 / 21_600_000.0).rem_euclid(1.0);
+    let t = (amt as f64 / 100_000.0).clamp(0.0, 1.0);
+    for px in image.px.chunks_exact_mut(4) {
+        let rgb = [px[0], px[1], px[2]];
+        let (_, _, l) = dml_rgb_hsl(rgb);
+        let tinted = dml_hsl_rgb(h, 1.0, l);
+        px[0] = mix_u8(rgb[0], tinted[0], (t * 255.0).round() as u8);
+        px[1] = mix_u8(rgb[1], tinted[1], (t * 255.0).round() as u8);
+        px[2] = mix_u8(rgb[2], tinted[2], (t * 255.0).round() as u8);
+    }
+    Ok(())
+}
+
+fn apply_blip_hsl(image: &mut Rgba, node: &Element) -> Result<(), Error> {
+    let hue: i64 = node.attr("hue").unwrap_or("0").parse().map_err(|_| unsupported())?;
+    let sat: i64 = node.attr("sat").unwrap_or("0").parse().map_err(|_| unsupported())?;
+    let lum: i64 = node.attr("lum").unwrap_or("0").parse().map_err(|_| unsupported())?;
+    let dh = (hue as f64 / 21_600_000.0).rem_euclid(1.0);
+    let ds = sat as f64 / 100_000.0;
+    let dl = lum as f64 / 100_000.0;
+    for px in image.px.chunks_exact_mut(4) {
+        let (h, s, l) = dml_rgb_hsl([px[0], px[1], px[2]]);
+        let out = dml_hsl_rgb((h + dh).rem_euclid(1.0), (s + ds).clamp(0.0, 1.0), (l + dl).clamp(0.0, 1.0));
+        px[0] = out[0];
+        px[1] = out[1];
+        px[2] = out[2];
+    }
+    Ok(())
+}
+
+fn apply_alpha_ceiling(image: &mut Rgba) {
+    for px in image.px.chunks_exact_mut(4) {
+        if px[3] > 0 {
+            px[3] = 255;
+        }
+    }
+}
+
+fn apply_alpha_floor(image: &mut Rgba) {
+    for px in image.px.chunks_exact_mut(4) {
+        if px[3] < 255 {
+            px[3] = 0;
+        }
+    }
+}
+
+fn apply_alpha_inv(image: &mut Rgba) {
+    for px in image.px.chunks_exact_mut(4) {
+        px[3] = 255 - px[3];
+    }
+}
+
+fn apply_alpha_repl(image: &mut Rgba, node: &Element) -> Result<(), Error> {
+    let val: i64 = node
+        .attr("a")
+        .ok_or_else(unsupported)?
+        .parse()
+        .map_err(|_| unsupported())?;
+    let a = ((val.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u8;
+    for px in image.px.chunks_exact_mut(4) {
+        px[3] = a;
+    }
+    Ok(())
+}
+
 
 fn grayscale_image(image: &mut Rgba) {
     for px in image.px.chunks_exact_mut(4) {
