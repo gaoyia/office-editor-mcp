@@ -778,7 +778,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 两停点直角线性渐变和简单拉伸的 blipFill 会画（含旋转或翻转，按局部框取样，残差不自动标通过）。平铺或会移动的 fillRect 图片填充、路径或非直角渐变、三维，以及不能求值的自定义路径或仍未列出的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。缩放或倾斜阴影、预设阴影和带缩放或倾斜的映像仍整页失败。
+/// 两停点直角线性渐变和简单拉伸的 blipFill 会画（含旋转或翻转，按局部框取样，残差不自动标通过）。平铺或会移动的 fillRect 图片填充、路径或非直角渐变、三维，以及不能求值的自定义路径或仍未列出的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。常见预设阴影会把不带缩放或倾斜的 shdw1、shdw2、shdw5、shdw6、shdw13、shdw14、shdw17、shdw18 映射为已落地的外阴影并画在填充下面。缩放或倾斜阴影、带缩放或倾斜的预设阴影和带缩放或倾斜的映像仍整页失败。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -7614,6 +7614,11 @@ fn paint_shape_effects(
         super::outer_shadow::paint_reflection(
             rgb, width, height, dpi, reflection, shape_rot, box_x, box_y, box_w, box_h, flip_h,
             flip_v, x0, y0, x1, y1, &cover, &color_at,
+        );
+    }
+    if let Some(shadow) = effects.shadow2.as_ref() {
+        paint_parsed_outer_shadow(
+            rgb, width, height, dpi, shadow, shape_rot, x0, y0, x1, y1, &cover,
         );
     }
     if let Some(shadow) = effects.shadow.as_ref() {

@@ -1,8 +1,12 @@
 //! 幻灯片形状和图片上可稳定落地的 `a:effectLst` 子集。
 //!
 //! 外阴影画偏移、模糊、颜色和不透明度。发光画轮廓外的色晕。常见映像按局部框底边
-//! 做垂直翻转并沿竖直方向淡出。可同时存在的简单组合（外阴影、发光、常见映像）会一起画。
-//! 缩放或倾斜的外阴影、内阴影、预设阴影、柔化边缘，以及带缩放或倾斜的映像仍让整页失败。
+//! 做垂直翻转并沿竖直方向淡出。常见柔化边缘按半径模糊形状边缘。常见内阴影叠在填充上。
+//! 常见预设阴影把不带缩放或倾斜的 `shdw1`、`shdw2`、`shdw5`、`shdw6`、`shdw13`、
+//! `shdw14`、`shdw17`、`shdw18` 映射到已落地的外阴影（`dist` / `dir` 取自元素，缺省为 0，
+//! `rotWithShape` 恒为 false；`shdw13` 另画一层更远的浅色外阴影，`shdw17` / `shdw18` 另画
+//! 一层方向相反的浅色外阴影）。可同时存在的简单组合会一起画。
+//! 缩放或倾斜的外阴影、带缩放或倾斜的预设阴影，以及带缩放或倾斜的映像仍让整页失败。
 //! 接近 Office，不是官方核或像素的唯一锁定；残差留待审页，不自动标通过。
 
 use crate::error::{Error, ErrorKind};
@@ -61,6 +65,8 @@ pub(crate) struct InnerShadow {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ShapeEffects {
     pub shadow: Option<OuterShadow>,
+    /// 预设阴影展开出的第二层外阴影（`shdw13` / `shdw17` / `shdw18`）。
+    pub shadow2: Option<OuterShadow>,
     pub glow: Option<Glow>,
     pub reflection: Option<Reflection>,
     pub soft_edge: Option<SoftEdge>,
@@ -70,6 +76,7 @@ pub(crate) struct ShapeEffects {
 impl ShapeEffects {
     pub(crate) fn is_empty(&self) -> bool {
         self.shadow.is_none()
+            && self.shadow2.is_none()
             && self.glow.is_none()
             && self.reflection.is_none()
             && self.soft_edge.is_none()
@@ -81,7 +88,7 @@ fn unsupported() -> Error {
     Error::with_path(ErrorKind::SlideImageUnsupported, "id")
 }
 
-/// `spPr` 上没有效果、空的 `effectLst`，或只含已覆盖的外阴影 / 发光 / 常见映像 / 常见柔化边缘 / 常见内阴影时返回 true。
+/// `spPr` 上没有效果、空的 `effectLst`，或只含已覆盖的外阴影 / 发光 / 常见映像 / 常见柔化边缘 / 常见内阴影 / 常见预设阴影时返回 true。
 /// 颜色要在出图时再解析；解不出则整页失败。连接符不要用这个放行。
 pub(crate) fn effect_lst_is_supported_or_empty(sp_pr: &Element) -> bool {
     effect_lst_structure_ok(sp_pr.child_by_local("effectLst"))
@@ -92,7 +99,7 @@ fn effect_lst_structure_ok(list: Option<&Element>) -> bool {
 }
 
 /// 解析 `spPr` / `pic` 上的 `a:effectLst`。没有或空列表返回空的 `ShapeEffects`。
-/// 可同时包含一条可画的 `outerShdw`、`glow`、常见 `reflection`、常见 `softEdge` 和常见 `innerShdw`。其它效果或未覆盖的属性返回错误。
+/// 可同时包含一条可画的 `outerShdw`、`glow`、常见 `reflection`、常见 `softEdge`、常见 `innerShdw` 和常见 `prstShdw`。其它效果或未覆盖的属性返回错误。
 pub(crate) fn parse_shape_effects(
     props: &Element,
     resolve_shadow: impl Fn(&Element) -> Option<([u8; 3], u8)>,
@@ -102,6 +109,11 @@ pub(crate) fn parse_shape_effects(
     let mut effects = ShapeEffects::default();
     if let Some(node) = nodes.shadow {
         effects.shadow = Some(read_outer_shadow(node, &resolve_shadow)?);
+    }
+    if let Some(node) = nodes.preset_shadow {
+        let (first, second) = read_preset_shadow(node, &resolve_shadow)?;
+        effects.shadow = Some(first);
+        effects.shadow2 = second;
     }
     if let Some(node) = nodes.glow {
         effects.glow = Some(read_glow(node, &resolve_effect)?);
@@ -128,6 +140,7 @@ pub(crate) fn parse_outer_shadow(
 
 struct EffectNodes<'a> {
     shadow: Option<&'a Element>,
+    preset_shadow: Option<&'a Element>,
     glow: Option<&'a Element>,
     reflection: Option<&'a Element>,
     soft_edge: Option<&'a Element>,
@@ -138,6 +151,7 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
     let Some(list) = list else {
         return Ok(EffectNodes {
             shadow: None,
+            preset_shadow: None,
             glow: None,
             reflection: None,
             soft_edge: None,
@@ -146,6 +160,7 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
     };
     let mut nodes = EffectNodes {
         shadow: None,
+        preset_shadow: None,
         glow: None,
         reflection: None,
         soft_edge: None,
@@ -154,7 +169,11 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
     for child in list.element_children() {
         match child.local_name() {
             "outerShdw" => {
-                if nodes.shadow.is_some() || !scale_is_identity(child) || has_skew(child) {
+                if nodes.shadow.is_some()
+                    || nodes.preset_shadow.is_some()
+                    || !scale_is_identity(child)
+                    || has_skew(child)
+                {
                     return Err(unsupported());
                 }
                 nodes.shadow = Some(child);
@@ -182,6 +201,15 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
                     return Err(unsupported());
                 }
                 nodes.inner_shadow = Some(child);
+            }
+            "prstShdw" => {
+                if nodes.shadow.is_some()
+                    || nodes.preset_shadow.is_some()
+                    || !preset_shadow_is_supported(child)
+                {
+                    return Err(unsupported());
+                }
+                nodes.preset_shadow = Some(child);
             }
             _ => return Err(unsupported()),
         }
@@ -290,6 +318,74 @@ fn read_inner_shadow(
         dir,
         rot_with_shape: on_off(shadow.attr("rotWithShape"), false),
     })
+}
+
+fn preset_shadow_is_supported(node: &Element) -> bool {
+    matches!(
+        node.attr("prst"),
+        Some("shdw1" | "shdw2" | "shdw5" | "shdw6" | "shdw13" | "shdw14" | "shdw17" | "shdw18")
+    )
+}
+
+fn read_preset_shadow(
+    shadow: &Element,
+    resolve_color: impl Fn(&Element) -> Option<([u8; 3], u8)>,
+) -> Result<(OuterShadow, Option<OuterShadow>), Error> {
+    let Some(prst) = shadow.attr("prst") else {
+        return Err(unsupported());
+    };
+    let mut color = None;
+    for child in shadow.element_children() {
+        let Some(pair) = resolve_color(child) else {
+            return Err(unsupported());
+        };
+        color = Some(pair);
+    }
+    let Some((color, alpha)) = color else {
+        return Err(unsupported());
+    };
+    let dir = shadow
+        .attr("dir")
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(0);
+    let first = OuterShadow {
+        color,
+        alpha,
+        blur_emu: 0.0,
+        dist_emu: emu_attr(shadow, "dist"),
+        dir,
+        rot_with_shape: false,
+    };
+    let second = match prst {
+        "shdw1" | "shdw2" | "shdw5" | "shdw6" | "shdw14" => None,
+        "shdw13" => Some(OuterShadow {
+            color: lighten_preset_shadow(color),
+            alpha,
+            blur_emu: 0.0,
+            dist_emu: first.dist_emu * 2.0,
+            dir,
+            rot_with_shape: false,
+        }),
+        "shdw17" | "shdw18" => Some(OuterShadow {
+            color: lighten_preset_shadow(color),
+            alpha,
+            blur_emu: 0.0,
+            dist_emu: first.dist_emu,
+            dir: (dir + 10_800_000).rem_euclid(21_600_000),
+            rot_with_shape: false,
+        }),
+        _ => return Err(unsupported()),
+    };
+    Ok((first, second))
+}
+
+fn lighten_preset_shadow(color: [u8; 3]) -> [u8; 3] {
+    // ECMA-376：第二层颜色为 min(1, c + 102/255)。
+    [
+        color[0].saturating_add(102),
+        color[1].saturating_add(102),
+        color[2].saturating_add(102),
+    ]
 }
 
 fn emu_attr(node: &Element, name: &str) -> f64 {
@@ -1136,10 +1232,52 @@ mod tests {
     }
 
     #[test]
-    fn preset_shadow_still_fails() {
-        let prst = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:prstShdw prst="shdw1"><a:srgbClr val="000000"/></a:prstShdw></a:effectLst></p:spPr>"#;
+    fn parses_common_preset_shadow() {
+        let prst = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:prstShdw prst="shdw6" dist="95250" dir="2700000"><a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr></a:prstShdw></a:effectLst></p:spPr>"#;
         let prst_doc = parse_xml(prst);
-        assert!(parse_shape_effects(&prst_doc.root, resolve_srgb, resolve_srgb).is_err());
-        assert!(!effect_lst_is_supported_or_empty(&prst_doc.root));
+        let fx = parse_shape_effects(&prst_doc.root, resolve_srgb, resolve_srgb).unwrap();
+        let shadow = fx.shadow.unwrap();
+        assert_eq!(shadow.color, [0, 0, 0]);
+        assert_eq!(shadow.alpha, 102);
+        assert_eq!(shadow.blur_emu, 0.0);
+        assert_eq!(shadow.dist_emu, 95_250.0);
+        assert_eq!(shadow.dir, 2_700_000);
+        assert!(!shadow.rot_with_shape);
+        assert!(fx.shadow2.is_none());
+        assert!(effect_lst_is_supported_or_empty(&prst_doc.root));
+    }
+
+    #[test]
+    fn parses_double_and_box_preset_shadows() {
+        let double = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:prstShdw prst="shdw13" dist="95250" dir="13500000"><a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr></a:prstShdw></a:effectLst></p:spPr>"#;
+        let double_doc = parse_xml(double);
+        let fx = parse_shape_effects(&double_doc.root, resolve_srgb, resolve_srgb).unwrap();
+        let first = fx.shadow.unwrap();
+        let second = fx.shadow2.unwrap();
+        assert_eq!(first.dist_emu, 95_250.0);
+        assert_eq!(first.dir, 13_500_000);
+        assert_eq!(second.color, [102, 102, 102]);
+        assert_eq!(second.alpha, 102);
+        assert_eq!(second.dist_emu, 190_500.0);
+        assert_eq!(second.dir, 13_500_000);
+
+        let boxed = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:prstShdw prst="shdw17" dist="95250" dir="2700000"><a:srgbClr val="000000"/></a:prstShdw></a:effectLst></p:spPr>"#;
+        let boxed_doc = parse_xml(boxed);
+        let fx = parse_shape_effects(&boxed_doc.root, resolve_srgb, resolve_srgb).unwrap();
+        let first = fx.shadow.unwrap();
+        let second = fx.shadow2.unwrap();
+        assert_eq!(first.dir, 2_700_000);
+        assert_eq!(second.color, [102, 102, 102]);
+        assert_eq!(second.dist_emu, 95_250.0);
+        assert_eq!(second.dir, 13_500_000);
+        assert!(effect_lst_is_supported_or_empty(&boxed_doc.root));
+    }
+
+    #[test]
+    fn scaled_preset_shadow_still_fails() {
+        let scaled = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:prstShdw prst="shdw10"><a:srgbClr val="000000"/></a:prstShdw></a:effectLst></p:spPr>"#;
+        let scaled_doc = parse_xml(scaled);
+        assert!(parse_shape_effects(&scaled_doc.root, resolve_srgb, resolve_srgb).is_err());
+        assert!(!effect_lst_is_supported_or_empty(&scaled_doc.root));
     }
 }

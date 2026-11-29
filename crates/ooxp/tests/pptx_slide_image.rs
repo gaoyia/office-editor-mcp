@@ -5929,11 +5929,15 @@ fn solid_shape_deck(tag: &str, prst: &str, x: i64, y: i64, cx_px: i64, cy_px: i6
 }
 
 fn over_black(dst: [u8; 3], alpha: u8) -> [u8; 3] {
+    over(dst, [0, 0, 0], alpha)
+}
+
+fn over(dst: [u8; 3], src: [u8; 3], alpha: u8) -> [u8; 3] {
     let a = f64::from(alpha) / 255.0;
     [
-        (f64::from(dst[0]) * (1.0 - a)).round() as u8,
-        (f64::from(dst[1]) * (1.0 - a)).round() as u8,
-        (f64::from(dst[2]) * (1.0 - a)).round() as u8,
+        (f64::from(src[0]) * a + f64::from(dst[0]) * (1.0 - a)).round() as u8,
+        (f64::from(src[1]) * a + f64::from(dst[1]) * (1.0 - a)).round() as u8,
+        (f64::from(src[2]) * a + f64::from(dst[2]) * (1.0 - a)).round() as u8,
     ]
 }
 
@@ -6453,17 +6457,166 @@ fn common_soft_edge_feathers_a_picture() {
     soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
 }
 
+fn prst_shdw_xml(prst: &str, attrs: &str, color_xml: &str) -> String {
+    format!(r#"<a:effectLst><a:prstShdw prst="{prst}" {attrs}>{color_xml}</a:prstShdw></a:effectLst>"#)
+}
+
+fn export_preset_shadow(tag: &str, shape_prst: &str, shadow_prst: &str, cx_px: i64, cy_px: i64) -> (u32, Vec<u8>) {
+    let mid = solid_shape_deck(tag, shape_prst, 1_828_800, 914_400, cx_px, cy_px);
+    let deck = tmp(&format!("{tag}-deck"));
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &prst_shdw_xml(
+                shadow_prst,
+                r#"dist="95250" dir="2700000""#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    export_slide_png(&deck, &format!("{tag}-out"))
+}
+
+fn preset_drop_shadow_pixels(rgb: &[u8], w: u32) {
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(rgb, w, 192, 96), fill);
+    assert_eq!(pixel(rgb, w, 271, 135), fill);
+    assert_eq!(pixel(rgb, w, 191, 96), page);
+    assert_eq!(pixel(rgb, w, 192, 95), page);
+    assert_eq!(
+        pixel(rgb, w, 278, 142),
+        shadow,
+        "offset preset shadow {:?}",
+        pixel(rgb, w, 278, 142)
+    );
+    assert_eq!(pixel(rgb, w, 272, 136), shadow);
+}
+
 #[test]
-fn preset_shadow_still_fails_the_slide() {
-    let mid = solid_shape_deck("fx-prst-mid", "rect", 1_828_800, 914_400, 16, 16);
-    let prst = tmp("fx-prst-deck");
-    rewrite_slide(&mid, &prst, |xml| {
+fn common_preset_shadow_is_drawn_on_rect_ellipse_round_rect_and_preset() {
+    // 80x40 box at (192,96). shdw6 with dist=95250, dir=2700000 matches the
+    // already-landed hard outer shadow (about 7px down-right at 96 dpi).
+    let (w, rgb) = export_preset_shadow("prst-rect", "rect", "shdw6", 80, 40);
+    assert_eq!(w, 1280);
+    preset_drop_shadow_pixels(&rgb, w);
+
+    let (w, rgb) = export_preset_shadow("prst-ell", "ellipse", "shdw6", 80, 40);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "ellipse body");
+    let shade = pixel(&rgb, w, 239, 142);
+    assert_ne!(shade, page, "ellipse drop shadow below the bottom");
+    assert_ne!(shade, fill);
+
+    let (w, rgb) = export_preset_shadow("prst-rr", "roundRect", "shdw6", 80, 40);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "roundRect body");
+    assert_eq!(pixel(&rgb, w, 232, 142), shadow, "roundRect drop below");
+
+    let (w, rgb) = export_preset_shadow("prst-tri", "triangle", "shdw6", 80, 80);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 150), fill, "triangle body");
+    let shade = pixel(&rgb, w, 232, 182);
+    assert_ne!(shade, page, "triangle drop shadow below the base");
+    assert_ne!(shade, fill);
+}
+
+#[test]
+fn common_preset_shadow_is_drawn_on_a_picture() {
+    let png = solid_png(40, 20, [0x11, 0x22, 0x33]);
+    let mid = picture_deck(
+        &png,
+        1_828_800,
+        914_400,
+        80 * 9525,
+        40 * 9525,
+        "AABBCC",
+        "prst-pic",
+    );
+    let deck = tmp("prst-pic-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &prst_shdw_xml(
+                "shdw6",
+                r#"dist="95250" dir="2700000""#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "prst-pic-out");
+    preset_drop_shadow_pixels(&rgb, w);
+}
+
+#[test]
+fn double_preset_shadow_paints_a_farther_copy() {
+    let (w, rgb) = export_preset_shadow("prst-dbl", "rect", "shdw13", 80, 40);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    // (278,142) sits in both copies, so the near black overlays the farther lightened layer.
+    let stacked = over(over(page, [102, 102, 102], 102), [0, 0, 0], 102);
+    let far = over(page, [102, 102, 102], 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill);
+    assert_eq!(
+        pixel(&rgb, w, 278, 142),
+        stacked,
+        "stacked drop {:?}",
+        pixel(&rgb, w, 278, 142)
+    );
+    assert_eq!(pixel(&rgb, w, 284, 148), far, "far drop {:?}", pixel(&rgb, w, 284, 148));
+}
+
+#[test]
+fn box_preset_shadow_paints_an_opposite_copy() {
+    let (w, rgb) = export_preset_shadow("prst-box", "rect", "shdw17", 80, 40);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let near = over_black(page, 102);
+    let opposite = over(page, [102, 102, 102], 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill);
+    assert_eq!(pixel(&rgb, w, 278, 142), near);
+    assert_eq!(
+        pixel(&rgb, w, 185, 89),
+        opposite,
+        "opposite drop {:?}",
+        pixel(&rgb, w, 185, 89)
+    );
+}
+
+#[test]
+fn bare_preset_shadow_still_paints_the_shape() {
+    let mid = solid_shape_deck("prst-bare", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("prst-bare-deck");
+    rewrite_slide(&mid, &deck, |xml| {
         inject_every_sp_pr_effect(
             xml,
             r#"<a:effectLst><a:prstShdw prst="shdw1"><a:srgbClr val="000000"/></a:prstShdw></a:effectLst>"#,
         )
     });
-    export_must_fail(&prst, "fx-prst-out");
+    let (w, rgb) = export_slide_png(&deck, "prst-bare-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 192, 96), fill);
+    assert_eq!(pixel(&rgb, w, 271, 135), fill);
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn scaled_preset_shadow_still_fails_the_slide() {
+    let mid = solid_shape_deck("fx-prst-scale-mid", "rect", 1_828_800, 914_400, 16, 16);
+    let deck = tmp("fx-prst-scale-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            r#"<a:effectLst><a:prstShdw prst="shdw10"><a:srgbClr val="000000"/></a:prstShdw></a:effectLst>"#,
+        )
+    });
+    export_must_fail(&deck, "fx-prst-scale-out");
 }
 
 #[test]
