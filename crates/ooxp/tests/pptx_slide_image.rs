@@ -7410,6 +7410,149 @@ fn unknown_sptree_child_is_skipped_and_the_slide_still_exports() {
     assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC], "blue rect still paints");
 }
 
+fn outer_shdw_color_xml(color_inner: &str) -> String {
+    format!(
+        r#"<a:outerShdw blurRad="0" dist="95250" dir="2700000" rotWithShape="0">{color_inner}</a:outerShdw>"#
+    )
+}
+
+fn export_two_rects_with_effect(tag: &str, right_fill: &str, effect: &str) -> (u32, Vec<u8>) {
+    let mid = two_solid_rects_deck(tag, right_fill);
+    let deck = tmp(&format!("{tag}-deck"));
+    rewrite_slide(&mid, &deck, |xml| inject_effect_in_last_sp(xml, effect));
+    export_slide_png(&deck, &format!("{tag}-out"))
+}
+
+#[test]
+fn outer_shadow_scheme_lummod_is_drawn_and_does_not_fail_the_slide() {
+    let (w, rgb) = export_two_rects_with_effect(
+        "shdw-scheme-lum",
+        "2244CC",
+        &outer_shdw_color_xml(
+            r#"<a:schemeClr val="accent1"><a:lumMod val="50000"/><a:alpha val="40000"/></a:schemeClr>"#,
+        ),
+    );
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
+    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC]);
+    let sh = pixel(&rgb, w, 384, 192);
+    assert_ne!(sh, page, "scheme lumMod shadow is visible: {sh:?}");
+    assert_ne!(sh, [0x22, 0x44, 0xCC]);
+}
+
+#[test]
+fn outer_shadow_sysclr_and_hslclr_match_opaque_black_alpha() {
+    for (tag, color) in [
+        (
+            "shdw-sysclr",
+            r#"<a:sysClr val="windowText" lastClr="000000"><a:alpha val="40000"/></a:sysClr>"#,
+        ),
+        (
+            "shdw-hslclr",
+            r#"<a:hslClr hue="0" sat="0" lum="0"><a:alpha val="40000"/></a:hslClr>"#,
+        ),
+    ] {
+        let (w, rgb) = export_two_rects_with_effect(tag, "2244CC", &outer_shdw_color_xml(color));
+        assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00], "{tag} green");
+        assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC], "{tag} blue");
+        assert_eq!(
+            pixel(&rgb, w, 384, 192),
+            over_black(rgb_at(0xAABBCC), 102),
+            "{tag} shadow"
+        );
+    }
+}
+
+#[test]
+fn outer_shadow_srgb_lummod_tints_the_shadow_and_keeps_the_fill() {
+    let (w, rgb) = export_two_rects_with_effect(
+        "shdw-srgb-lum",
+        "2244CC",
+        &outer_shdw_color_xml(
+            r#"<a:srgbClr val="2244CC"><a:lumMod val="50000"/><a:alpha val="40000"/></a:srgbClr>"#,
+        ),
+    );
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
+    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC]);
+    let sh = pixel(&rgb, w, 384, 192);
+    let unmod = over([0xAA, 0xBB, 0xCC], [0x22, 0x44, 0xCC], 102);
+    assert_ne!(sh, rgb_at(0xAABBCC), "shadow is visible: {sh:?}");
+    assert_ne!(sh, unmod, "lumMod changes the shadow away from the unmodulated color: {sh:?}");
+}
+
+#[test]
+fn inner_shadow_lummod_is_drawn_and_does_not_fail_the_slide() {
+    let (w, rgb) = export_two_rects_with_effect(
+        "ishdw-lum",
+        "2244CC",
+        concat!(
+            r#"<a:innerShdw blurRad="0" dist="38100" dir="2700000">"#,
+            r#"<a:srgbClr val="000000"><a:lumMod val="50000"/><a:alpha val="40000"/></a:srgbClr></a:innerShdw>"#,
+        ),
+    );
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
+    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC], "fill away from the inset stays");
+    let corners = [
+        pixel(&rgb, w, 288, 96),
+        pixel(&rgb, w, 383, 96),
+        pixel(&rgb, w, 288, 191),
+        pixel(&rgb, w, 383, 191),
+    ];
+    assert!(
+        corners.iter().any(|c| *c != [0x22, 0x44, 0xCC]),
+        "inner shadow tints at least one corner: {corners:?}"
+    );
+}
+
+#[test]
+fn soft_edge_with_extlst_child_is_still_drawn() {
+    let (w, rgb) = export_two_rects_with_effect(
+        "softedge-child",
+        "2244CC",
+        r#"<a:softEdge rad="50800"><a:extLst/></a:softEdge>"#,
+    );
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
+    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC], "center fill stays");
+    let edge = pixel(&rgb, w, 288, 144);
+    assert_ne!(edge, [0x22, 0x44, 0xCC], "soft edge feathers the box edge: {edge:?}");
+    assert_ne!(edge, rgb_at(0xAABBCC), "soft edge is not a hard crop: {edge:?}");
+}
+
+#[test]
+fn preset_shadow_lummod_is_drawn_and_does_not_fail_the_slide() {
+    let (w, rgb) = export_two_rects_with_effect(
+        "prstshdw-lum",
+        "2244CC",
+        concat!(
+            r#"<a:prstShdw prst="shdw6" dist="95250" dir="2700000">"#,
+            r#"<a:srgbClr val="000000"><a:lumMod val="50000"/><a:alpha val="40000"/></a:srgbClr></a:prstShdw>"#,
+        ),
+    );
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
+    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC]);
+    assert_eq!(
+        pixel(&rgb, w, 384, 192),
+        over_black(rgb_at(0xAABBCC), 102),
+        "lumMod on black keeps the usual 40% black preset shadow"
+    );
+}
+
+#[test]
+fn glow_lummod_is_drawn_and_does_not_fail_the_slide() {
+    let (w, rgb) = export_two_rects_with_effect(
+        "glow-lum",
+        "2244CC",
+        concat!(
+            r#"<a:glow rad="101600">"#,
+            r#"<a:srgbClr val="FF0000"><a:lumMod val="50000"/><a:alpha val="40000"/></a:srgbClr></a:glow>"#,
+        ),
+    );
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
+    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC]);
+    let fringe = pixel(&rgb, w, 384, 144);
+    assert_ne!(fringe, rgb_at(0xAABBCC), "glow tints the fringe: {fringe:?}");
+}
+
 fn patt_fill_xml(prst: &str, fg: &str, bg: &str) -> String {
     format!(
         r#"<a:pattFill prst="{prst}"><a:fgClr><a:srgbClr val="{fg}"/></a:fgClr><a:bgClr><a:srgbClr val="{bg}"/></a:bgClr></a:pattFill>"#

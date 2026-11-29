@@ -10767,39 +10767,11 @@ fn parse_shape_effects(
 }
 
 fn resolve_effect_color(pkg: &Package, part: &str, clr: &Element) -> Option<([u8; 3], u8)> {
-    let mut alpha = 255u8;
-    for child in clr.element_children() {
-        if child.local_name() != "alpha" {
-            continue;
-        }
-        let val: u32 = child.attr("val")?.parse().ok()?;
-        alpha = ((u64::from(val.min(100_000)) * 255 + 50_000) / 100_000) as u8;
-    }
-    let rgb = match clr.local_name() {
-        "srgbClr" => parse_rgb(clr.attr("val")?)?,
-        "schemeClr" => scheme_rgb_val(pkg, part, clr.attr("val")?)?,
-        "prstClr" => super::outer_shadow::preset_rgb(clr.attr("val")?)?,
-        _ => return None,
-    };
-    Some((rgb, alpha))
+    color_rgba(pkg, part, clr)
 }
 
 fn resolve_shadow_color(pkg: &Package, part: &str, clr: &Element) -> Option<([u8; 3], u8)> {
-    let mut alpha = 255u8;
-    for child in clr.element_children() {
-        if child.local_name() != "alpha" {
-            return None;
-        }
-        let val: u32 = child.attr("val")?.parse().ok()?;
-        alpha = ((u64::from(val.min(100_000)) * 255 + 50_000) / 100_000) as u8;
-    }
-    let rgb = match clr.local_name() {
-        "srgbClr" => parse_rgb(clr.attr("val")?)?,
-        "schemeClr" => scheme_rgb_val(pkg, part, clr.attr("val")?)?,
-        "prstClr" => super::outer_shadow::preset_rgb(clr.attr("val")?)?,
-        _ => return None,
-    };
-    Some((rgb, alpha))
+    color_rgba(pkg, part, clr)
 }
 
 fn paint_parsed_outer_shadow(

@@ -472,11 +472,13 @@ fn read_outer_shadow(
     let mut color = [0_u8, 0, 0];
     let mut alpha = 255_u8;
     for child in shadow.element_children() {
-        let Some((rgb, a)) = resolve_color(child) else {
-            return Err(unsupported());
-        };
-        color = rgb;
-        alpha = a;
+        if child.local_name() == "extLst" {
+            continue;
+        }
+        if let Some((rgb, a)) = resolve_color(child) {
+            color = rgb;
+            alpha = a;
+        }
     }
     let dir = shadow
         .attr("dir")
@@ -504,11 +506,13 @@ fn read_inner_shadow(
     let mut color = [0_u8, 0, 0];
     let mut alpha = 255_u8;
     for child in shadow.element_children() {
-        let Some((rgb, a)) = resolve_color(child) else {
-            return Err(unsupported());
-        };
-        color = rgb;
-        alpha = a;
+        if child.local_name() == "extLst" {
+            continue;
+        }
+        if let Some((rgb, a)) = resolve_color(child) {
+            color = rgb;
+            alpha = a;
+        }
     }
     let dir = shadow
         .attr("dir")
@@ -559,10 +563,12 @@ fn read_preset_shadow(
     };
     let mut color = None;
     for child in shadow.element_children() {
-        let Some(pair) = resolve_color(child) else {
-            return Err(unsupported());
-        };
-        color = Some(pair);
+        if child.local_name() == "extLst" {
+            continue;
+        }
+        if let Some(pair) = resolve_color(child) {
+            color = Some(pair);
+        }
     }
     let Some((color, alpha)) = color else {
         return Err(unsupported());
@@ -648,10 +654,12 @@ fn read_glow(
 ) -> Result<Glow, Error> {
     let mut color = None;
     for child in glow.element_children() {
-        let Some(pair) = resolve_color(child) else {
-            return Err(unsupported());
-        };
-        color = Some(pair);
+        if child.local_name() == "extLst" {
+            continue;
+        }
+        if let Some(pair) = resolve_color(child) {
+            color = Some(pair);
+        }
     }
     let Some((color, alpha)) = color else {
         return Err(unsupported());
@@ -963,9 +971,7 @@ fn blend_over(
 }
 
 fn read_soft_edge(node: &Element) -> Result<SoftEdge, Error> {
-    if node.element_children().next().is_some() {
-        return Err(unsupported());
-    }
+    // 子节点（如 extLst）忽略；缺 rad 或无法解析仍失败（官方对此类夹具会打不开）。
     let raw = node.attr("rad").ok_or_else(unsupported)?;
     let rad_emu: f64 = raw.parse().map_err(|_| unsupported())?;
     if !rad_emu.is_finite() || rad_emu < 0.0 {
