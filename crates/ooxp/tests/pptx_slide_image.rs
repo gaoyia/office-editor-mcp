@@ -7096,6 +7096,64 @@ fn triangle_and_ellipse_pattern_fills_are_drawn() {
     assert_eq!(pixel(&rgb, w, 191, 96), page);
 }
 
+/// 图案前景半透明时不再整页失败，按 SourceOver 叠在页底上；不透明背景格仍是背景色。
+#[test]
+fn translucent_pattern_foreground_is_drawn() {
+    let mid = pattern_rect_deck("patt-alpha-mid", "ltHorz", "FF0000", "FFFFFF", 32, 24);
+    let deck = tmp("patt-alpha");
+    rewrite_slide(&mid, &deck, |xml| {
+        xml.replace(
+            r#"<a:srgbClr val="FF0000"/>"#,
+            r#"<a:srgbClr val="FF0000"><a:alpha val="50000"/></a:srgbClr>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "patt-alpha-out");
+    let page = rgb_at(0xAABBCC);
+    // alpha 50000 -> 128，blend_src_over 叠在 AABBCC 上。
+    assert_eq!(pixel(&rgb, w, 192, 96), [213, 93, 102], "半透明前景行");
+    assert_eq!(pixel(&rgb, w, 192, 100), [213, 93, 102]);
+    assert_eq!(pixel(&rgb, w, 192, 97), [0xFF, 0xFF, 0xFF], "不透明背景行");
+    assert_ne!(pixel(&rgb, w, 192, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+/// 图案色上的常见亮度变换不再整页失败。
+#[test]
+fn pattern_foreground_lum_mod_is_drawn() {
+    let mid = pattern_rect_deck("patt-lum-mid", "ltHorz", "FF0000", "FFFFFF", 32, 24);
+    let deck = tmp("patt-lum");
+    rewrite_slide(&mid, &deck, |xml| {
+        xml.replace(
+            r#"<a:srgbClr val="FF0000"/>"#,
+            r#"<a:srgbClr val="FF0000"><a:lumMod val="50000"/></a:srgbClr>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "patt-lum-out");
+    let ink = pixel(&rgb, w, 192, 96);
+    assert_ne!(ink, [0xFF, 0x00, 0x00], "lumMod 后不应仍是原红 {ink:?}");
+    assert_ne!(ink, [0xFF, 0xFF, 0xFF]);
+    assert_ne!(ink, rgb_at(0xAABBCC));
+    assert!(ink[0] > ink[1] && ink[0] > ink[2], "应变暗但仍偏红 {ink:?}");
+    assert_eq!(pixel(&rgb, w, 192, 97), [0xFF, 0xFF, 0xFF]);
+}
+
+/// 图案色可用预设色，不再因非 srgbClr 整页失败。
+#[test]
+fn pattern_foreground_prst_clr_is_drawn() {
+    let mid = pattern_rect_deck("patt-prst-mid", "ltHorz", "FF0000", "FFFFFF", 32, 24);
+    let deck = tmp("patt-prst");
+    rewrite_slide(&mid, &deck, |xml| {
+        xml.replace(
+            r#"<a:srgbClr val="FF0000"/>"#,
+            r#"<a:prstClr val="red"/>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "patt-prst-out");
+    assert_eq!(pixel(&rgb, w, 192, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192, 97), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 191, 96), rgb_at(0xAABBCC));
+}
+
 #[test]
 fn pattern_page_background_and_table_cell_are_drawn() {
     let src = tmp("patt-bg-src");

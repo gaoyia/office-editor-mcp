@@ -1716,15 +1716,8 @@ fn fill_rings_pattern(
             if cov > 0 {
                 let lx = ((px as f64 + 0.5) - origin_x).floor() as i32;
                 let ly = ((py as f64 + 0.5) - origin_y).floor() as i32;
-                blend(
-                    rgb,
-                    width,
-                    height,
-                    px,
-                    py,
-                    patt.color_at(lx, ly, dpi_f),
-                    cov,
-                );
+                let (color, alpha) = patt.color_alpha_at(lx, ly, dpi_f);
+                blend_pattern(rgb, width, height, px, py, color, alpha, cov);
             }
         }
     }
@@ -1896,32 +1889,47 @@ fn parse_patt_fill(
 ) -> Result<super::pattern_fill::PatternFill, Error> {
     let prst = fill.attr("prst").ok_or_else(unsupported)?;
     let prst = super::pattern_fill::PatternPreset::parse(prst).ok_or_else(unsupported)?;
-    let fg = patt_slot_color(pkg, part, fill.child_by_local("fgClr"))?.unwrap_or([0, 0, 0]);
-    let bg = patt_slot_color(pkg, part, fill.child_by_local("bgClr"))?.unwrap_or([255, 255, 255]);
-    Ok(super::pattern_fill::PatternFill { prst, fg, bg })
+    let (fg, fg_a) = patt_slot_color(pkg, part, fill.child_by_local("fgClr"))?.unwrap_or(([0, 0, 0], 255));
+    let (bg, bg_a) =
+        patt_slot_color(pkg, part, fill.child_by_local("bgClr"))?.unwrap_or(([255, 255, 255], 255));
+    Ok(super::pattern_fill::PatternFill {
+        prst,
+        fg,
+        bg,
+        fg_a,
+        bg_a,
+    })
 }
 
 fn patt_slot_color(
     pkg: &Package,
     part: &str,
     slot: Option<&Element>,
-) -> Result<Option<[u8; 3]>, Error> {
+) -> Result<Option<([u8; 3], u8)>, Error> {
     let Some(slot) = slot else {
         return Ok(None);
     };
     let Some(clr) = only_child(slot) else {
         return Err(unsupported());
     };
-    match clr.local_name() {
-        "srgbClr" => {
-            let (color, alpha) = rgba_of_color(clr).ok_or_else(unsupported)?;
-            if alpha != 255 {
-                return Err(unsupported());
-            }
-            Ok(Some(color))
-        }
-        "schemeClr" => scheme_rgb(pkg, part, clr).ok_or_else(unsupported).map(Some),
-        _ => Err(unsupported()),
+    color_rgba(pkg, part, clr).ok_or_else(unsupported).map(Some)
+}
+
+fn blend_pattern(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    color: [u8; 3],
+    alpha: u8,
+    cov: u8,
+) {
+    let cov = ((u16::from(cov) * u16::from(alpha) + 127) / 255) as u8;
+    if alpha == 255 {
+        blend(rgb, width, height, x, y, color, cov);
+    } else {
+        blend_src_over(rgb, width, height, x, y, color, cov);
     }
 }
 
@@ -1961,15 +1969,8 @@ fn paint_patt_covered(
         for px in x..x1 {
             let cov = cover(px, py);
             if cov > 0 {
-                blend(
-                    rgb,
-                    width,
-                    height,
-                    px,
-                    py,
-                    patt.color_at(px - x, py - y, dpi_f),
-                    cov,
-                );
+                let (color, alpha) = patt.color_alpha_at(px - x, py - y, dpi_f);
+                blend_pattern(rgb, width, height, px, py, color, alpha, cov);
             }
         }
     }
@@ -2812,8 +2813,8 @@ fn apply_patt_stroke_mask(
             if cov == 0 {
                 continue;
             }
-            let color = patt.color_at(x - bx, y - by, dpi_f);
-            blend(rgb, width, height, x, y, color, cov);
+            let (color, alpha) = patt.color_alpha_at(x - bx, y - by, dpi_f);
+            blend_pattern(rgb, width, height, x, y, color, alpha, cov);
         }
     }
 }
@@ -5456,15 +5457,8 @@ fn paint_turned_patt(
             }
             let dx = (lx - origin_x).floor() as i32;
             let dy = (ly - origin_y).floor() as i32;
-            blend(
-                rgb,
-                width,
-                height,
-                px,
-                py,
-                patt.color_at(dx, dy, dpi_f),
-                cov,
-            );
+            let (color, alpha) = patt.color_alpha_at(dx, dy, dpi_f);
+            blend_pattern(rgb, width, height, px, py, color, alpha, cov);
         }
     }
 }
@@ -11162,13 +11156,10 @@ impl FillSampler {
                     *flip_h,
                     *flip_v,
                 );
-                (
-                    patt.color_at(
-                        (lx - box_x).floor() as i32,
-                        (ly - box_y).floor() as i32,
-                        *dpi,
-                    ),
-                    255,
+                patt.color_alpha_at(
+                    (lx - box_x).floor() as i32,
+                    (ly - box_y).floor() as i32,
+                    *dpi,
                 )
             }
             FillSampler::Blip {
@@ -12977,7 +12968,7 @@ fn overlay_color_at(overlay: &OverlayFill, x: i32, y: i32, w: i32, h: i32, dpi: 
     match overlay {
         OverlayFill::Solid(rgba) => *rgba,
         OverlayFill::Grad(grad) => grad_at(grad, x, y, w, h),
-        OverlayFill::Patt(patt) => (patt.color_at(x, y, dpi.get()), 255),
+        OverlayFill::Patt(patt) => patt.color_alpha_at(x, y, dpi.get()),
         OverlayFill::Blip { image, crop } => sample_stretched_blip(image, *crop, x, y, w, h),
         OverlayFill::TiledBlip(tile) => sample_tiled_blip(tile, x, y),
     }
