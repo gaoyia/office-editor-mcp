@@ -1,6 +1,6 @@
 //! 把 DrawingML 的 `pathLst` 和公式求成可填充的折线层。
 //!
-//! 用于未列出的常见预设（官方路径定义）和幻灯片里较简单的 `custGeom`。
+//! 用于常见预设的官方路径定义（含圆环箭头及同批接入的常见形状）和幻灯片里较简单的 `custGeom`。
 //! 不能求值或不能识别的命令仍让整页失败。接近 Office，残差不自动标通过。
 
 use std::collections::HashMap;
@@ -530,6 +530,85 @@ pub(crate) fn official_preset_names() -> &'static [&'static str] {
         "frame",
         "ribbon",
         "doubleWave",
+        "accentBorderCallout1",
+        "accentBorderCallout2",
+        "accentBorderCallout3",
+        "accentCallout1",
+        "accentCallout2",
+        "accentCallout3",
+        "bentArrow",
+        "bracePair",
+        "bracketPair",
+        "callout1",
+        "callout2",
+        "callout3",
+        "chord",
+        "circularArrow",
+        "corner",
+        "curvedDownArrow",
+        "curvedLeftArrow",
+        "curvedRightArrow",
+        "curvedUpArrow",
+        "diagStripe",
+        "downArrowCallout",
+        "ellipseRibbon",
+        "ellipseRibbon2",
+        "flowChartAlternateProcess",
+        "flowChartCollate",
+        "flowChartConnector",
+        "flowChartDelay",
+        "flowChartDisplay",
+        "flowChartDocument",
+        "flowChartInternalStorage",
+        "flowChartMagneticDisk",
+        "flowChartMagneticDrum",
+        "flowChartMagneticTape",
+        "flowChartManualInput",
+        "flowChartManualOperation",
+        "flowChartMultidocument",
+        "flowChartOfflineStorage",
+        "flowChartOffpageConnector",
+        "flowChartOnlineStorage",
+        "flowChartOr",
+        "flowChartPredefinedProcess",
+        "flowChartPreparation",
+        "flowChartPunchedCard",
+        "flowChartPunchedTape",
+        "flowChartSort",
+        "flowChartSummingJunction",
+        "flowChartTerminator",
+        "halfFrame",
+        "horizontalScroll",
+        "leftArrowCallout",
+        "leftBrace",
+        "leftBracket",
+        "leftCircularArrow",
+        "leftRightArrowCallout",
+        "leftRightCircularArrow",
+        "leftRightRibbon",
+        "leftRightUpArrow",
+        "leftUpArrow",
+        "mathDivide",
+        "mathEqual",
+        "mathMinus",
+        "mathMultiply",
+        "mathNotEqual",
+        "mathPlus",
+        "nonIsoscelesTrapezoid",
+        "pieWedge",
+        "quadArrowCallout",
+        "ribbon2",
+        "rightArrowCallout",
+        "rightBrace",
+        "rightBracket",
+        "star10",
+        "star12",
+        "star7",
+        "swooshArrow",
+        "upArrowCallout",
+        "upDownArrowCallout",
+        "uturnArrow",
+        "verticalScroll",
     ]
 }
 
@@ -562,6 +641,24 @@ mod tests {
     fn unknown_preset_is_none() {
         assert!(official_preset_layers("notAShape", 10.0, 10.0, None).is_none());
         assert!(official_preset_names().contains(&"heart"));
-        assert!(!official_preset_names().contains(&"leftCircularArrow"));
+        assert!(official_preset_names().contains(&"leftCircularArrow"));
+        assert!(!official_preset_names().contains(&"actionButtonHome"));
+    }
+
+    #[test]
+    fn official_presets_evaluate_fillable_rings() {
+        for name in official_preset_names() {
+            let layers = official_preset_layers(name, 96.0, 96.0, None)
+                .unwrap_or_else(|| panic!("{name} missing from packed defs"))
+                .unwrap_or_else(|err| panic!("{name} failed: {err}"));
+            let has_ring = layers.iter().any(|layer| {
+                layer.rings.iter().any(|ring| ring.len() >= 3)
+            });
+            assert!(
+                has_ring,
+                "{name} produced no fillable ring: {} layers",
+                layers.len()
+            );
+        }
     }
 }

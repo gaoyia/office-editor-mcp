@@ -7978,12 +7978,67 @@ fn preset_shape_text_does_not_fail_the_slide() {
     assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
 }
 
+fn official_preset_fill_count(prst: &str, tag: &str) -> (u32, Vec<u8>, usize) {
+    let (w, _h, rgb) = export_preset(&preset_deck_as(tag, "rect", prst), tag);
+    let fill = [0x00, 0xAA, 0x00];
+    let mut n = 0usize;
+    for y in 96..192u32 {
+        for x in 192..288u32 {
+            if pixel(&rgb, w, x, y) == fill {
+                n += 1;
+            }
+        }
+    }
+    (w, rgb, n)
+}
+
 #[test]
-fn unlisted_circular_arrow_still_fails_the_slide() {
+fn circular_arrows_are_painted_from_official_path_defs() {
+    let page = rgb_at(0xAABBCC);
+    for (prst, tag) in [
+        ("leftCircularArrow", "prst-left-circ-arrow"),
+        ("circularArrow", "prst-circ-arrow"),
+        ("leftRightCircularArrow", "prst-lr-circ-arrow"),
+    ] {
+        let (w, rgb, n) = official_preset_fill_count(prst, tag);
+        assert!(
+            n > 200,
+            "{prst} should fill the ring, got {n} fill pixels"
+        );
+        assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} outside the box");
+        assert_eq!(pixel(&rgb, w, 50, 50), page, "{prst} page stays clear");
+    }
+}
+
+#[test]
+fn common_official_presets_are_painted() {
+    let page = rgb_at(0xAABBCC);
+    for (prst, tag) in [
+        ("bentArrow", "prst-bent-arrow"),
+        ("uturnArrow", "prst-uturn-arrow"),
+        ("swooshArrow", "prst-swoosh-arrow"),
+        ("curvedRightArrow", "prst-curved-right-arrow"),
+        ("bracePair", "prst-brace-pair"),
+        ("bracketPair", "prst-bracket-pair"),
+        ("mathPlus", "prst-math-plus"),
+        ("star7", "prst-star7"),
+        ("chord", "prst-chord"),
+        ("flowChartTerminator", "prst-fc-term"),
+        ("leftBrace", "prst-left-brace"),
+        ("verticalScroll", "prst-vscroll"),
+    ] {
+        let (w, rgb, n) = official_preset_fill_count(prst, tag);
+        assert!(n > 80, "{prst} should be filled, got {n} fill pixels");
+        assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} outside the box");
+    }
+}
+
+#[test]
+fn unlisted_action_button_still_fails_the_slide() {
     assert_eq!(
         export_preset_err(
-            &preset_deck_as("prst-circ-arrow", "rect", "leftCircularArrow"),
-            "prst-circ-arrow",
+            &preset_deck_as("prst-action-home", "rect", "actionButtonHome"),
+            "prst-action-home",
         ),
         ErrorCode::NotImplemented
     );
