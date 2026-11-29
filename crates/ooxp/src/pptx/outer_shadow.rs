@@ -164,7 +164,7 @@ pub(crate) fn shape_effect_child<'a>(props: &'a Element, local: &str) -> Option<
 }
 
 /// 解析 `spPr` / `pic` 上的 `a:effectLst`，或只含已覆盖效果的 `a:effectDag`（含已命名容器）。没有或空列表返回空的 `ShapeEffects`。
-/// 可同时包含一条可画的 `outerShdw`（含缩放或倾斜）、`glow`、`reflection`（含缩放或倾斜）、常见 `softEdge`、常见 `innerShdw`、`prstShdw`（`shdw1`–`shdw20`）、`blur` 和 `fillOverlay`。其它效果或未覆盖的属性返回错误。
+/// 可同时包含一条可画的 `outerShdw`（含缩放或倾斜）、`glow`、`reflection`（含缩放或倾斜）、常见 `softEdge`、常见 `innerShdw`、`prstShdw`（`shdw1`–`shdw20`）、`blur` 和 `fillOverlay`。其它未知或不覆盖的子项会跳过，已覆盖的效果仍解析；无法落地的内阴影缩放或倾斜同样跳过。
 pub(crate) fn parse_shape_effects(
     props: &Element,
     resolve_shadow: impl Fn(&Element) -> Option<([u8; 3], u8)>,
@@ -388,57 +388,50 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
     for child in list.element_children() {
         match child.local_name() {
             "outerShdw" => {
-                if nodes.shadow.is_some() || nodes.preset_shadow.is_some() {
-                    return Err(unsupported());
+                if nodes.shadow.is_none() && nodes.preset_shadow.is_none() {
+                    nodes.shadow = Some(child);
                 }
-                nodes.shadow = Some(child);
             }
             "glow" => {
-                if nodes.glow.is_some() {
-                    return Err(unsupported());
+                if nodes.glow.is_none() {
+                    nodes.glow = Some(child);
                 }
-                nodes.glow = Some(child);
             }
             "reflection" => {
-                if nodes.reflection.is_some() {
-                    return Err(unsupported());
+                if nodes.reflection.is_none() {
+                    nodes.reflection = Some(child);
                 }
-                nodes.reflection = Some(child);
             }
             "softEdge" => {
-                if nodes.soft_edge.is_some() {
-                    return Err(unsupported());
+                if nodes.soft_edge.is_none() {
+                    nodes.soft_edge = Some(child);
                 }
-                nodes.soft_edge = Some(child);
             }
             "innerShdw" => {
-                if nodes.inner_shadow.is_some() || !scale_is_identity(child) || has_skew(child) {
-                    return Err(unsupported());
+                if nodes.inner_shadow.is_none() && scale_is_identity(child) && !has_skew(child) {
+                    nodes.inner_shadow = Some(child);
                 }
-                nodes.inner_shadow = Some(child);
             }
             "prstShdw" => {
-                if nodes.shadow.is_some()
-                    || nodes.preset_shadow.is_some()
-                    || !preset_shadow_is_supported(child)
+                if nodes.shadow.is_none()
+                    && nodes.preset_shadow.is_none()
+                    && preset_shadow_is_supported(child)
                 {
-                    return Err(unsupported());
+                    nodes.preset_shadow = Some(child);
                 }
-                nodes.preset_shadow = Some(child);
             }
             "blur" => {
-                if nodes.blur.is_some() {
-                    return Err(unsupported());
+                if nodes.blur.is_none() {
+                    nodes.blur = Some(child);
                 }
-                nodes.blur = Some(child);
             }
             "fillOverlay" => {
-                if nodes.fill_overlay.is_some() {
-                    return Err(unsupported());
+                if nodes.fill_overlay.is_none() {
+                    nodes.fill_overlay = Some(child);
                 }
-                nodes.fill_overlay = Some(child);
             }
-            _ => return Err(unsupported()),
+            // 未知子项、extLst，或暂不能画的变体：跳过该效果，继续解析已覆盖的项。
+            _ => {}
         }
     }
     Ok(nodes)

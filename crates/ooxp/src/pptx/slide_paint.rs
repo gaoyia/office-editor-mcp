@@ -569,7 +569,8 @@ fn visit(
                     visit(pkg, slide_part, choice, chain, rgb, width, height, dpi)?;
                 }
             }
-            _ => return Err(unsupported()),
+            // 未知 spTree 子节点：跳过该对象，继续画其余页面。
+            _ => {}
         }
     }
     Ok(())
@@ -13618,7 +13619,8 @@ fn apply_blip_effects(pkg: &Package, part: &str, image: &mut Rgba, blip: &Elemen
             | "innerShdw" | "prstShdw" | "reflection" | "relOff" | "xfrm" | "blend" => {
                 apply_alpha_mod_step(pkg, part, image, child, dpi, &ctx)?;
             }
-            _ => return Err(unsupported()),
+            // 未知 blip 色变换或效果：跳过该子项，继续画这张图和其余页面。
+            _ => {}
         }
     }
     Ok(())
@@ -14207,7 +14209,8 @@ fn apply_alpha_mod_step(
         }
         "tint" => apply_blip_tint(work, effect),
         "hsl" => apply_blip_hsl(work, effect),
-        _ => Err(unsupported()),
+        // 未知效果：跳过该步，保留已应用的变换。
+        _ => Ok(()),
     }
 }
 
@@ -14289,7 +14292,8 @@ fn alpha_mod_map(
         }
         "grayscl" | "lum" | "tint" | "hsl" | "lumMod" | "lumOff" | "biLevel" | "clrRepl"
         | "clrChange" | "duotone" => Ok(vec![255; n]),
-        _ => Err(unsupported()),
+        // 未知子项不改变 alpha。
+        _ => Ok(vec![255; n]),
     }
 }
 

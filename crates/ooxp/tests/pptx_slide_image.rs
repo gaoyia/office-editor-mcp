@@ -7160,6 +7160,256 @@ fn line_inv_is_drawn_bottom_left_to_top_right() {
     assert!(mid[0] < 40 && mid[1] < 40 && mid[2] < 40, "center is the line: {mid:?}");
 }
 
+fn two_solid_rects_deck(tag: &str, right_fill: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp(&format!("{tag}-mid"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "fill": "00AA00",
+                "line": { "color": null },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 96 * 9525,
+                "cy": 96 * 9525
+            },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "fill": right_fill,
+                "line": { "color": null },
+                "x": 2743200,
+                "y": 914400,
+                "cx": 96 * 9525,
+                "cy": 96 * 9525
+            }
+        ]
+    }));
+    mid
+}
+
+fn inject_effect_in_last_sp(xml: String, inner: &str) -> String {
+    let start = xml.rfind("<p:sp").expect("p:sp");
+    let rel = xml[start..].find("</p:sp>").expect("</p:sp>");
+    let end = start + rel + "</p:sp>".len();
+    let mut block = xml[start..end].to_string();
+    if let Some(p) = block.find("<a:effectLst/>") {
+        block.replace_range(p..p + "<a:effectLst/>".len(), &format!("<a:effectLst>{inner}</a:effectLst>"));
+    } else if let Some(p) = block.find("<a:effectLst>") {
+        let at = p + "<a:effectLst>".len();
+        block.insert_str(at, inner);
+    } else if let Some(p) = block.find("</p:spPr>") {
+        block.insert_str(p, &format!("<a:effectLst>{inner}</a:effectLst>"));
+    } else {
+        panic!("no spPr in last sp");
+    }
+    let mut out = String::new();
+    out.push_str(&xml[..start]);
+    out.push_str(&block);
+    out.push_str(&xml[end..]);
+    out
+}
+
+fn inject_blip_child(xml: String, child: &str) -> String {
+    if let Some(p) = xml.find("<a:blip") {
+        if let Some(gt) = xml[p..].find('>') {
+            let abs = p + gt;
+            if xml.as_bytes()[abs - 1] == b'/' {
+                let open = format!("{}>{}</a:blip>", xml[p..abs - 1].trim_end(), child);
+                let mut out = String::new();
+                out.push_str(&xml[..p]);
+                out.push_str(&open);
+                out.push_str(&xml[abs + 1..]);
+                return out;
+            }
+            let mut out = String::new();
+            out.push_str(&xml[..abs + 1]);
+            out.push_str(child);
+            out.push_str(&xml[abs + 1..]);
+            return out;
+        }
+    }
+    panic!("no a:blip");
+}
+
+#[test]
+fn unknown_effectlst_child_is_skipped_and_the_slide_still_exports() {
+    let mid = two_solid_rects_deck("unk-fx", "2244CC");
+    let deck = tmp("unk-fx-deck");
+    rewrite_slide(&mid, &deck, |xml| inject_effect_in_last_sp(xml, "<a:notARealFx/>"));
+    let (w, rgb) = export_slide_png(&deck, "unk-fx-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00], "green rect still paints");
+    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC], "blue rect still paints");
+}
+
+#[test]
+fn known_outer_shadow_is_kept_when_an_unknown_effectlst_child_is_skipped() {
+    let mid = two_solid_rects_deck("shdw-unk-fx", "2244CC");
+    let deck = tmp("shdw-unk-fx-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_effect_in_last_sp(
+            xml,
+            concat!(
+                r#"<a:outerShdw blurRad="0" dist="95250" dir="2700000" rotWithShape="0">"#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr></a:outerShdw>"#,
+                "<a:notARealFx/>",
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "shdw-unk-fx-out");
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00], "green rect still paints");
+    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC], "blue fill still paints");
+    assert_eq!(
+        pixel(&rgb, w, 384, 192),
+        over_black(rgb_at(0xAABBCC), 102),
+        "known outer shadow is still drawn"
+    );
+}
+
+#[test]
+fn effectlst_grayscale_is_ignored_and_the_fill_stays_as_is() {
+    let mid = two_solid_rects_deck("fx-grayscl", "CC2244");
+    let deck = tmp("fx-grayscl-deck");
+    rewrite_slide(&mid, &deck, |xml| inject_effect_in_last_sp(xml, "<a:grayscl/>"));
+    let (w, rgb) = export_slide_png(&deck, "fx-grayscl-out");
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
+    assert_eq!(
+        pixel(&rgb, w, 336, 144),
+        [0xCC, 0x22, 0x44],
+        "official ignores grayscl in effectLst; do not gray the fill"
+    );
+}
+
+#[test]
+fn scaled_inner_shadow_is_skipped_and_the_shape_still_exports() {
+    let mid = two_solid_rects_deck("ishdw-sx", "2244CC");
+    let deck = tmp("ishdw-sx-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_effect_in_last_sp(
+            xml,
+            concat!(
+                r#"<a:innerShdw blurRad="0" dist="0" dir="0" sx="200000" sy="100000">"#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr></a:innerShdw>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "ishdw-sx-out");
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
+    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC]);
+}
+
+#[test]
+fn unknown_blip_color_transform_is_skipped_and_the_slide_still_exports() {
+    let src = tmp("unk-blip-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let png_path = tmp("unk-blip-tiny").with_extension("png");
+    std::fs::write(&png_path, solid_png(32, 32, [0xCC, 0x22, 0x44])).unwrap();
+    let mid = tmp("unk-blip-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "fill": "00AA00",
+                "line": { "color": null },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 96 * 9525,
+                "cy": 96 * 9525
+            },
+            {
+                "op": "insertPicture",
+                "id": "slide:1",
+                "file": png_path.to_string_lossy(),
+                "x": 2743200,
+                "y": 914400,
+                "cx": 96 * 9525,
+                "cy": 96 * 9525
+            }
+        ]
+    }));
+    let deck = tmp("unk-blip-deck");
+    rewrite_slide(&mid, &deck, |xml| inject_blip_child(xml, "<a:notABlipFx/>"));
+    let (w, rgb) = export_slide_png(&deck, "unk-blip-out");
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00], "green rect still paints");
+    assert_eq!(pixel(&rgb, w, 336, 144), [0xCC, 0x22, 0x44], "picture still paints");
+}
+
+#[test]
+fn unknown_sptree_child_is_skipped_and_the_slide_still_exports() {
+    let mid = two_solid_rects_deck("unk-sptree", "2244CC");
+    let deck = tmp("unk-sptree-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        xml.replacen("</p:spTree>", "<p:notAShape/></p:spTree>", 1)
+    });
+    let (w, rgb) = export_slide_png(&deck, "unk-sptree-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00], "green rect still paints");
+    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC], "blue rect still paints");
+}
+
 fn patt_fill_xml(prst: &str, fg: &str, bg: &str) -> String {
     format!(
         r#"<a:pattFill prst="{prst}"><a:fgClr><a:srgbClr val="{fg}"/></a:fgClr><a:bgClr><a:srgbClr val="{bg}"/></a:bgClr></a:pattFill>"#
