@@ -12804,14 +12804,7 @@ fn apply_alpha_modulate(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let cont = node.child_by_local("cont").ok_or_else(unsupported)?;
-    let map = alpha_mod_container(pkg, part, image, cont, dpi)?;
-    if map.len() != (image.w as usize) * (image.h as usize) {
-        return Err(unsupported());
-    }
-    for (px, a) in image.px.chunks_exact_mut(4).zip(map) {
-        px[3] = ((u32::from(px[3]) * u32::from(a) + 127) / 255) as u8;
-    }
-    Ok(())
+    apply_effect_container(pkg, part, image, cont, dpi)
 }
 
 fn alpha_mod_container(
@@ -12864,11 +12857,7 @@ fn apply_alpha_mod_step(
             } else {
                 effect
             };
-            let map = alpha_mod_container(pkg, part, work, cont, dpi)?;
-            for (px, a) in work.px.chunks_exact_mut(4).zip(map) {
-                px[3] = ((u32::from(px[3]) * u32::from(a) + 127) / 255) as u8;
-            }
-            Ok(())
+            apply_effect_container(pkg, part, work, cont, dpi)
         }
         "alphaModFix" => {
             let amt = parse_i64_attr(effect, "amt")?.unwrap_or(100_000);
@@ -12899,6 +12888,13 @@ fn apply_alpha_mod_step(
         "fill" => apply_fill_as_alpha_source(pkg, part, work, effect, dpi),
         "fillOverlay" => apply_fill_overlay(pkg, part, work, effect, dpi),
         "glow" => apply_glow_alpha(work, effect, dpi),
+        "outerShdw" => apply_outer_shdw_effect(pkg, part, work, effect, dpi),
+        "innerShdw" => apply_inner_shdw_effect(pkg, part, work, effect, dpi),
+        "prstShdw" => apply_prst_shdw_effect(pkg, part, work, effect, dpi),
+        "reflection" => apply_reflection_effect(work, effect, dpi),
+        "relOff" => apply_rel_off(work, effect),
+        "xfrm" => apply_xfrm_effect(work, effect, dpi),
+        "blend" => apply_blend_effect(pkg, part, work, effect, dpi),
         "grayscl" => {
             grayscale_image(work);
             Ok(())
@@ -12982,7 +12978,8 @@ fn alpha_mod_map(
             alpha_mod_container(pkg, part, image, cont, dpi)
         }
         "alphaInv" | "alphaCeiling" | "alphaFloor" | "alphaBiLevel" | "alphaOutset"
-        | "blur" | "softEdge" | "glow" | "fillOverlay" => {
+        | "blur" | "softEdge" | "glow" | "fillOverlay"
+        | "outerShdw" | "innerShdw" | "prstShdw" | "reflection" | "relOff" | "xfrm" | "blend" => {
             let mut work = image.clone();
             apply_alpha_mod_step(pkg, part, &mut work, effect, dpi)?;
             Ok(work.px.chunks_exact(4).map(|px| px[3]).collect())
@@ -13180,6 +13177,436 @@ fn apply_glow_alpha(image: &mut Rgba, node: &Element, dpi: RenderDpi) -> Result<
     let rad_px = rad_px.clamp(0, 128);
     if rad_px > 0 {
         box_blur_rgba(image, rad_px);
+    }
+    Ok(())
+}
+
+fn is_spatial_alpha_effect(name: &str) -> bool {
+    matches!(
+        name,
+        "outerShdw" | "innerShdw" | "prstShdw" | "reflection" | "relOff" | "xfrm" | "blend"
+    )
+}
+
+fn parse_pct_100000(node: &Element, name: &str, default: i64) -> Result<i64, Error> {
+    let Some(raw) = node.attr(name) else {
+        return Ok(default);
+    };
+    if let Some(trimmed) = raw.strip_suffix('%') {
+        let v: f64 = trimmed.parse().map_err(|_| unsupported())?;
+        return Ok((v * 1_000.0).round() as i64);
+    }
+    raw.parse().map_err(|_| unsupported())
+}
+
+fn parse_angle_rad(node: &Element, name: &str, default: f64) -> Result<f64, Error> {
+    let Some(raw) = node.attr(name) else {
+        return Ok(default);
+    };
+    if raw == "0" || raw == "0%" {
+        return Ok(0.0);
+    }
+    let n: f64 = raw.parse().map_err(|_| unsupported())?;
+    if !n.is_finite() {
+        return Err(unsupported());
+    }
+    Ok(n / 60_000.0 * std::f64::consts::PI / 180.0)
+}
+
+fn effect_dir_delta(dir: i64, dist_px: f64) -> (i32, i32) {
+    let theta = dir as f64 / 60_000.0 * std::f64::consts::PI / 180.0;
+    (
+        (dist_px * theta.cos()).round() as i32,
+        (dist_px * theta.sin()).round() as i32,
+    )
+}
+
+fn effect_color(pkg: &Package, part: &str, node: &Element) -> ([u8; 3], u8) {
+    for child in node.element_children() {
+        if let Some(rgba) = color_rgba(pkg, part, child) {
+            return rgba;
+        }
+    }
+    ([0, 0, 0], 255)
+}
+
+fn rgba_at(image: &Rgba, x: i32, y: i32) -> [u8; 4] {
+    if x < 0 || y < 0 || (x as u32) >= image.w || (y as u32) >= image.h {
+        return [0, 0, 0, 0];
+    }
+    let i = ((y as u32 * image.w + x as u32) * 4) as usize;
+    [image.px[i], image.px[i + 1], image.px[i + 2], image.px[i + 3]]
+}
+
+fn shift_rgba(image: &Rgba, dx: i32, dy: i32) -> Rgba {
+    let mut out = Rgba {
+        w: image.w,
+        h: image.h,
+        px: vec![0; image.px.len()],
+    };
+    if dx == 0 && dy == 0 {
+        out.px.copy_from_slice(&image.px);
+        return out;
+    }
+    for y in 0..image.h as i32 {
+        for x in 0..image.w as i32 {
+            let src = rgba_at(image, x - dx, y - dy);
+            let i = ((y as u32 * image.w + x as u32) * 4) as usize;
+            out.px[i..i + 4].copy_from_slice(&src);
+        }
+    }
+    out
+}
+
+fn affine_sample(image: &Rgba, sx: f64, sy: f64, kx: f64, ky: f64, tx: f64, ty: f64, around_center: bool) -> Result<Rgba, Error> {
+    let tan_kx = kx.tan();
+    let tan_ky = ky.tan();
+    let det = sx * sy - tan_kx * tan_ky;
+    if !det.is_finite() || det.abs() < 1e-8 {
+        return Err(unsupported());
+    }
+    let cx = if around_center { f64::from(image.w) * 0.5 } else { 0.0 };
+    let cy = if around_center { f64::from(image.h) * 0.5 } else { 0.0 };
+    let mut out = Rgba {
+        w: image.w,
+        h: image.h,
+        px: vec![0; image.px.len()],
+    };
+    for y in 0..image.h as i32 {
+        for x in 0..image.w as i32 {
+            let vx = f64::from(x) + 0.5 - tx - cx;
+            let vy = f64::from(y) + 0.5 - ty - cy;
+            let sx0 = (sy * vx - tan_kx * vy) / det + cx;
+            let sy0 = (-tan_ky * vx + sx * vy) / det + cy;
+            let px = rgba_at(image, sx0.floor() as i32, sy0.floor() as i32);
+            let i = ((y as u32 * image.w + x as u32) * 4) as usize;
+            out.px[i..i + 4].copy_from_slice(&px);
+        }
+    }
+    Ok(out)
+}
+
+fn composite_under(image: &mut Rgba, under: &Rgba) {
+    let n = image.px.len().min(under.px.len());
+    let mut i = 0;
+    while i + 3 < n {
+        let src = [image.px[i], image.px[i + 1], image.px[i + 2]];
+        let src_a = image.px[i + 3];
+        let dst = [under.px[i], under.px[i + 1], under.px[i + 2]];
+        let mixed = blend_over(dst, src, src_a);
+        let dst_a = under.px[i + 3];
+        let out_a = (u32::from(src_a) + (u32::from(dst_a) * (255 - u32::from(src_a)) + 127) / 255)
+            .min(255) as u8;
+        image.px[i] = mixed[0];
+        image.px[i + 1] = mixed[1];
+        image.px[i + 2] = mixed[2];
+        image.px[i + 3] = out_a;
+        i += 4;
+    }
+}
+
+fn recolor_keep_alpha(image: &mut Rgba, color: [u8; 3], alpha: u8) {
+    for px in image.px.chunks_exact_mut(4) {
+        px[0] = color[0];
+        px[1] = color[1];
+        px[2] = color[2];
+        px[3] = ((u32::from(px[3]) * u32::from(alpha) + 127) / 255) as u8;
+    }
+}
+
+fn apply_rel_off(image: &mut Rgba, node: &Element) -> Result<(), Error> {
+    let tx = parse_pct_100000(node, "tx", 0)?;
+    let ty = parse_pct_100000(node, "ty", 0)?;
+    let dx = (i64::from(image.w) * tx / 100_000) as i32;
+    let dy = (i64::from(image.h) * ty / 100_000) as i32;
+    // 官方对本批 relOff 只移动不透明度、不移动 RGB：左半露出页底，右半仍是原来的蓝色。
+    let shifted = shift_rgba(image, dx, dy);
+    for (dst, src) in image.px.chunks_exact_mut(4).zip(shifted.px.chunks_exact(4)) {
+        dst[3] = src[3];
+    }
+    Ok(())
+}
+
+fn apply_xfrm_effect(image: &mut Rgba, node: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let sx = parse_pct_100000(node, "sx", 100_000)? as f64 / 100_000.0;
+    let sy = parse_pct_100000(node, "sy", 100_000)? as f64 / 100_000.0;
+    let kx = parse_angle_rad(node, "kx", 0.0)?;
+    let ky = parse_angle_rad(node, "ky", 0.0)?;
+    let tx = dpi.emu_to_px_f(parse_i64_attr(node, "tx")?.unwrap_or(0) as f64);
+    let ty = dpi.emu_to_px_f(parse_i64_attr(node, "ty")?.unwrap_or(0) as f64);
+    if (sx - 1.0).abs() < 1e-9
+        && (sy - 1.0).abs() < 1e-9
+        && kx.abs() < 1e-12
+        && ky.abs() < 1e-12
+    {
+        *image = shift_rgba(image, tx.round() as i32, ty.round() as i32);
+        return Ok(());
+    }
+    *image = affine_sample(image, sx, sy, kx, ky, tx, ty, false)?;
+    Ok(())
+}
+
+fn apply_outer_shadow_to_image(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+    sx: f64,
+    sy: f64,
+    kx: f64,
+    ky: f64,
+) -> Result<(), Error> {
+    let (color, alpha) = effect_color(pkg, part, node);
+    let blur_emu = parse_i64_attr(node, "blurRad")?.unwrap_or(0).max(0);
+    let dist_emu = parse_i64_attr(node, "dist")?.unwrap_or(0).max(0);
+    let dir = parse_i64_attr(node, "dir")?.unwrap_or(0);
+    let mut shadow = image.clone();
+    if (sx - 1.0).abs() > 1e-9 || (sy - 1.0).abs() > 1e-9 || kx.abs() > 1e-9 || ky.abs() > 1e-9 {
+        shadow = affine_sample(&shadow, sx, sy, kx, ky, 0.0, 0.0, true)?;
+    }
+    let dist_px = dpi.emu_to_px_f(dist_emu as f64);
+    let (dx, dy) = effect_dir_delta(dir, dist_px);
+    shadow = shift_rgba(&shadow, dx, dy);
+    let blur_px = dpi.emu_to_px_f(blur_emu as f64).round() as i32;
+    let blur_px = blur_px.clamp(0, 128);
+    if blur_px > 0 {
+        box_blur_rgba(&mut shadow, blur_px);
+    }
+    recolor_keep_alpha(&mut shadow, color, alpha);
+    composite_under(image, &shadow);
+    Ok(())
+}
+
+fn apply_outer_shdw_effect(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let sx = parse_pct_100000(node, "sx", 100_000)? as f64 / 100_000.0;
+    let sy = parse_pct_100000(node, "sy", 100_000)? as f64 / 100_000.0;
+    let kx = parse_angle_rad(node, "kx", 0.0)?;
+    let ky = parse_angle_rad(node, "ky", 0.0)?;
+    apply_outer_shadow_to_image(pkg, part, image, node, dpi, sx, sy, kx, ky)
+}
+
+fn preset_shadow_scale(prst: &str) -> Option<(f64, f64, f64, f64)> {
+    const SKEW: f64 = 40.89 * std::f64::consts::PI / 180.0;
+    Some(match prst {
+        "shdw1" | "shdw2" | "shdw5" | "shdw6" | "shdw13" | "shdw14" | "shdw17" | "shdw18" => {
+            (1.0, 1.0, 0.0, 0.0)
+        }
+        "shdw3" | "shdw11" => (1.0, 0.5, SKEW, 0.0),
+        "shdw4" | "shdw12" => (1.0, 0.5, -SKEW, 0.0),
+        "shdw7" | "shdw15" => (1.0, -0.5, SKEW, 0.0),
+        "shdw8" | "shdw16" => (1.0, -0.5, -SKEW, 0.0),
+        "shdw9" => (0.75, 0.75, 0.0, 0.0),
+        "shdw10" => (1.25, 1.25, 0.0, 0.0),
+        "shdw19" => (1.0, 0.5, 0.0, 0.0),
+        "shdw20" => (1.0, -1.0, 0.0, 0.0),
+        _ => return None,
+    })
+}
+
+fn apply_prst_shdw_effect(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let prst = node.attr("prst").ok_or_else(unsupported)?;
+    let (sx, sy, kx, ky) = preset_shadow_scale(prst).ok_or_else(unsupported)?;
+    apply_outer_shadow_to_image(pkg, part, image, node, dpi, sx, sy, kx, ky)
+}
+
+fn apply_inner_shdw_effect(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let (color, alpha) = effect_color(pkg, part, node);
+    let blur_emu = parse_i64_attr(node, "blurRad")?.unwrap_or(0).max(0);
+    let dist_emu = parse_i64_attr(node, "dist")?.unwrap_or(0).max(0);
+    let dir = parse_i64_attr(node, "dir")?.unwrap_or(0);
+    let mut shadow = image.clone();
+    apply_alpha_ceiling(&mut shadow);
+    apply_alpha_inv(&mut shadow);
+    let dist_px = dpi.emu_to_px_f(dist_emu as f64);
+    let (dx, dy) = effect_dir_delta(dir, dist_px);
+    shadow = shift_rgba(&shadow, dx, dy);
+    let blur_px = dpi.emu_to_px_f(blur_emu as f64).round() as i32;
+    let blur_px = blur_px.clamp(0, 128);
+    if blur_px > 0 {
+        box_blur_rgba(&mut shadow, blur_px);
+    }
+    recolor_keep_alpha(&mut shadow, color, alpha);
+    // 只叠在原图不透明区域内。
+    for (dst, sh) in image.px.chunks_exact_mut(4).zip(shadow.px.chunks_exact(4)) {
+        let cover = dst[3];
+        let sh_a = ((u32::from(sh[3]) * u32::from(cover) + 127) / 255) as u8;
+        let mixed = blend_over([dst[0], dst[1], dst[2]], [sh[0], sh[1], sh[2]], sh_a);
+        dst[0] = mixed[0];
+        dst[1] = mixed[1];
+        dst[2] = mixed[2];
+    }
+    Ok(())
+}
+
+fn apply_reflection_effect(image: &mut Rgba, node: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let blur_emu = parse_i64_attr(node, "blurRad")?.unwrap_or(0).max(0);
+    let dist_emu = parse_i64_attr(node, "dist")?.unwrap_or(0).max(0);
+    let fade_dir = parse_i64_attr(node, "fadeDir")?.unwrap_or(5_400_000);
+    let sx = parse_pct_100000(node, "sx", 100_000)? as f64 / 100_000.0;
+    let sy = parse_pct_100000(node, "sy", 100_000)? as f64 / 100_000.0;
+    let kx = parse_angle_rad(node, "kx", 0.0)?;
+    let ky = parse_angle_rad(node, "ky", 0.0)?;
+    let st_a = parse_pct_100000(node, "stA", 100_000)?.clamp(0, 100_000) as f64 / 100_000.0;
+    let st_pos = parse_pct_100000(node, "stPos", 0)?.clamp(0, 100_000) as f64 / 100_000.0;
+    let end_a = parse_pct_100000(node, "endA", 0)?.clamp(0, 100_000) as f64 / 100_000.0;
+    let end_pos = parse_pct_100000(node, "endPos", 100_000)?.clamp(0, 100_000) as f64 / 100_000.0;
+    let mut y_max = -1i32;
+    'rows: for y in (0..image.h as i32).rev() {
+        for x in 0..image.w as i32 {
+            if rgba_at(image, x, y)[3] > 0 {
+                y_max = y;
+                break 'rows;
+            }
+        }
+    }
+    let mut refl = Rgba {
+        w: image.w,
+        h: image.h,
+        px: vec![0; image.px.len()],
+    };
+    if y_max >= 0 {
+        for y in 0..image.h as i32 {
+            for x in 0..image.w as i32 {
+                let src = rgba_at(image, x, 2 * y_max - y);
+                let i = ((y as u32 * image.w + x as u32) * 4) as usize;
+                refl.px[i..i + 4].copy_from_slice(&src);
+            }
+        }
+        let use_sy = sy.abs();
+        if (sx - 1.0).abs() > 1e-9 || (use_sy - 1.0).abs() > 1e-9 || kx.abs() > 1e-9 || ky.abs() > 1e-9 {
+            refl = affine_sample(&refl, sx, use_sy, kx, ky, 0.0, 0.0, true)?;
+        }
+        let dist_px = dpi.emu_to_px_f(dist_emu as f64);
+        let (dx, dy) = effect_dir_delta(fade_dir, dist_px);
+        refl = shift_rgba(&refl, dx, dy);
+        let span = f64::from((image.h as i32 - y_max).max(1));
+        for y in 0..refl.h as i32 {
+            let t = ((f64::from(y - y_max) + 0.5) / span).clamp(0.0, 1.0);
+            let fade = if t <= st_pos {
+                st_a
+            } else if t >= end_pos || end_pos <= st_pos {
+                end_a
+            } else {
+                let u = (t - st_pos) / (end_pos - st_pos);
+                st_a * (1.0 - u) + end_a * u
+            };
+            let fade_u = (fade.clamp(0.0, 1.0) * 255.0).round() as u32;
+            for x in 0..refl.w as u32 {
+                let i = ((y as u32 * refl.w + x) * 4) as usize;
+                refl.px[i + 3] = ((u32::from(refl.px[i + 3]) * fade_u + 127) / 255) as u8;
+            }
+        }
+        let blur_px = dpi.emu_to_px_f(blur_emu as f64).round() as i32;
+        let blur_px = blur_px.clamp(0, 128);
+        if blur_px > 0 {
+            box_blur_rgba(&mut refl, blur_px);
+        }
+        composite_under(image, &refl);
+    }
+    Ok(())
+}
+
+fn apply_blend_effect(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let blend = node.attr("blend").ok_or_else(unsupported)?;
+    if !matches!(blend, "over" | "mult" | "screen" | "darken" | "lighten") {
+        return Err(unsupported());
+    }
+    let cont = node.child_by_local("cont").ok_or_else(unsupported)?;
+    let mut layer = image.clone();
+    // blend 的子容器要产出图层（含 fill 的颜色），不能只取 alpha 图。
+    for kid in cont.element_children() {
+        apply_alpha_mod_step(pkg, part, &mut layer, kid, dpi)?;
+    }
+    let n = image.px.len().min(layer.px.len());
+    let mut i = 0;
+    while i + 3 < n {
+        let d = [image.px[i], image.px[i + 1], image.px[i + 2]];
+        let s = [layer.px[i], layer.px[i + 1], layer.px[i + 2]];
+        let sa = layer.px[i + 3];
+        let mixed = match blend {
+            "over" => blend_over(d, s, sa),
+            "mult" => blend_mult(d, s, sa),
+            "screen" => blend_screen(d, s, sa),
+            "darken" => blend_darken(d, s, sa),
+            "lighten" => blend_lighten(d, s, sa),
+            _ => unreachable!(),
+        };
+        image.px[i] = mixed[0];
+        image.px[i + 1] = mixed[1];
+        image.px[i + 2] = mixed[2];
+        i += 4;
+    }
+    Ok(())
+}
+
+fn apply_effect_container(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    cont: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let kind = cont.attr("type").map(str::trim).unwrap_or("sib");
+    let kids: Vec<&Element> = cont.element_children().collect();
+    if kids.is_empty() {
+        return Ok(());
+    }
+    if kind == "tree" {
+        for kid in kids {
+            apply_alpha_mod_step(pkg, part, image, kid, dpi)?;
+        }
+        return Ok(());
+    }
+    if kind != "sib" {
+        return Err(unsupported());
+    }
+    let src = image.clone();
+    let n = (image.w as usize) * (image.h as usize);
+    let mut acc = vec![255u8; n];
+    let mut had_map = false;
+    for kid in kids {
+        if is_spatial_alpha_effect(kid.local_name()) {
+            apply_alpha_mod_step(pkg, part, image, kid, dpi)?;
+        } else {
+            let map = alpha_mod_map(pkg, part, &src, kid, dpi)?;
+            if map.len() != n {
+                return Err(unsupported());
+            }
+            for (a, b) in acc.iter_mut().zip(map) {
+                *a = ((u32::from(*a) * u32::from(b) + 127) / 255) as u8;
+            }
+            had_map = true;
+        }
+    }
+    if had_map {
+        for (px, a) in image.px.chunks_exact_mut(4).zip(acc) {
+            px[3] = ((u32::from(px[3]) * u32::from(a) + 127) / 255) as u8;
+        }
     }
     Ok(())
 }

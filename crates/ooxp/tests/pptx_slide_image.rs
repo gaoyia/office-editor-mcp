@@ -3012,6 +3012,139 @@ fn blip_alpha_mod_multi_child_and_effect_container_are_painted() {
 }
 
 #[test]
+fn blip_alpha_mod_shadow_reflection_and_spatial_are_painted() {
+    let split = half_split_png(96, 96, [255, 0, 0], [0, 0, 255]);
+    let (w, rgb) = paint_blip_deck(
+        "blip-amod-reloff",
+        &split,
+        concat!(
+            r#"<a:alphaMod><a:cont type="sib">"#,
+            r#"<a:relOff tx="50000" ty="0"/>"#,
+            r#"</a:cont></a:alphaMod>"#,
+        ),
+    );
+    let shifted = pixel(&rgb, w, 192 + 72, 96 + 48);
+    let vacated = pixel(&rgb, w, 192 + 16, 96 + 48);
+    assert_eq!(
+        shifted,
+        [0, 0, 255],
+        "relOff tx=50% should keep original RGB on the right (blue) {shifted:?}"
+    );
+    assert_eq!(
+        vacated,
+        [0xAA, 0xBB, 0xCC],
+        "relOff should leave the left side as page {vacated:?}"
+    );
+
+    let (w, rgb) = paint_blip_deck(
+        "blip-amod-xfrm",
+        &split,
+        concat!(
+            r#"<a:alphaMod><a:cont>"#,
+            r#"<a:xfrm tx="457200" ty="0"/>"#,
+            r#"</a:cont></a:alphaMod>"#,
+        ),
+    );
+    let moved = pixel(&rgb, w, 192 + 72, 96 + 48);
+    assert_eq!(
+        moved,
+        [255, 0, 0],
+        "xfrm tx=48px should also move red to x=72 {moved:?}"
+    );
+
+    let gray = solid_png(96, 96, [0xC0, 0xC0, 0xC0]);
+    let blended = paint_blip_mid(
+        "blip-amod-blend",
+        &gray,
+        concat!(
+            r#"<a:alphaMod><a:cont>"#,
+            r#"<a:blend blend="mult"><a:cont>"#,
+            r#"<a:fill><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:fill>"#,
+            r#"</a:cont></a:blend>"#,
+            r#"</a:cont></a:alphaMod>"#,
+        ),
+    );
+    assert_eq!(
+        blended,
+        [0, 0, 0xC0],
+        "blend multiply with blue fill should keep blue 0xC0 {blended:?}"
+    );
+
+    let blob = center_blob_png(96, 96, [200, 40, 40], 16);
+    let (w, rgb) = paint_blip_deck(
+        "blip-amod-outer",
+        &blob,
+        concat!(
+            r#"<a:alphaMod><a:cont>"#,
+            r#"<a:outerShdw blurRad="0" dist="76200" dir="5400000">"#,
+            r#"<a:srgbClr val="000000"/>"#,
+            r#"</a:outerShdw></a:cont></a:alphaMod>"#,
+        ),
+    );
+    let below = pixel(&rgb, w, 192 + 48, 96 + 56);
+    assert_ne!(
+        below,
+        [0xAA, 0xBB, 0xCC],
+        "outerShdw downward should fill pixels just under the blob {below:?}"
+    );
+    assert!(
+        below[0] < 0xAA && below[1] < 0xBB && below[2] < 0xCC,
+        "outer shadow should darken toward black {below:?}"
+    );
+
+    let (w, rgb) = paint_blip_deck(
+        "blip-amod-inner",
+        &blob,
+        concat!(
+            r#"<a:alphaMod><a:cont>"#,
+            r#"<a:innerShdw blurRad="12700" dist="38100" dir="5400000">"#,
+            r#"<a:srgbClr val="000000"/>"#,
+            r#"</a:innerShdw></a:cont></a:alphaMod>"#,
+        ),
+    );
+    let center = pixel(&rgb, w, 192 + 48, 96 + 48);
+    let inner_edge = pixel(&rgb, w, 192 + 48, 96 + 42);
+    assert_ne!(center, [0xAA, 0xBB, 0xCC], "inner shadow should keep the blob {center:?}");
+    assert!(
+        inner_edge[0] < center[0],
+        "inner shadow with downward dir should darken the top interior of the blob {center:?} vs {inner_edge:?}"
+    );
+
+    let (w, rgb) = paint_blip_deck(
+        "blip-amod-prst",
+        &blob,
+        concat!(
+            r#"<a:alphaMod><a:cont>"#,
+            r#"<a:prstShdw prst="shdw1" dist="76200" dir="5400000">"#,
+            r#"<a:srgbClr val="000000"/>"#,
+            r#"</a:prstShdw></a:cont></a:alphaMod>"#,
+        ),
+    );
+    let prst_below = pixel(&rgb, w, 192 + 48, 96 + 56);
+    assert_ne!(
+        prst_below,
+        [0xAA, 0xBB, 0xCC],
+        "prstShdw shdw1 downward should also show a shadow {prst_below:?}"
+    );
+
+    let (w, rgb) = paint_blip_deck(
+        "blip-amod-refl",
+        &blob,
+        concat!(
+            r#"<a:alphaMod><a:cont>"#,
+            r#"<a:reflection blurRad="0" dist="0" stA="80000" stPos="0" endA="0" endPos="100000" fadeDir="5400000"/>"#,
+            r#"</a:cont></a:alphaMod>"#,
+        ),
+    );
+    let reflected = pixel(&rgb, w, 192 + 48, 96 + 64);
+    assert_ne!(
+        reflected,
+        [0xAA, 0xBB, 0xCC],
+        "reflection should put some of the blob into the lower half {reflected:?}"
+    );
+}
+
+#[test]
 fn unrotated_rect_gradient_keeps_a_simple_stroke() {
     let src = tmp("grad-stroke-src");
     run_ok(json!({
