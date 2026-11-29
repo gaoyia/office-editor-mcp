@@ -6514,6 +6514,265 @@ fn connector_glow_and_reflection_still_export() {
     assert_ne!(refl, [0, 0, 0]);
 }
 
+fn shape3d_front_bevel_xml() -> &'static str {
+    concat!(
+        r#"<a:scene3d><a:camera prst="orthographicFront"/>"#,
+        r#"<a:lightRig rig="threePt" dir="t"/></a:scene3d>"#,
+        r#"<a:sp3d prstMaterial="warmMatte">"#,
+        r#"<a:bevelT w="76200" h="76200" prst="circle"/></a:sp3d>"#,
+    )
+}
+
+fn shape3d_iso_extrusion_xml() -> &'static str {
+    concat!(
+        r#"<a:scene3d><a:camera prst="isometricOffAxis1Right"/>"#,
+        r#"<a:lightRig rig="threePt" dir="t"/></a:scene3d>"#,
+        r#"<a:sp3d extrusionH="457200" prstMaterial="warmMatte">"#,
+        r#"<a:extrusionClr><a:srgbClr val="000000"/></a:extrusionClr></a:sp3d>"#,
+    )
+}
+
+#[test]
+fn rect_top_bevel_is_drawn() {
+    let mid = solid_shape_deck("bevel-rect", "rect", 1_828_800, 914_400, 80, 80);
+    let deck = tmp("bevel-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, shape3d_front_bevel_xml())
+    });
+    let (w, rgb) = export_slide_png(&deck, "bevel-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(w, 1280);
+    let center = pixel(&rgb, w, 232, 136);
+    assert_ne!(center, page, "3D rect body should be visible {center:?}");
+    let top = pixel(&rgb, w, 232, 97);
+    let bottom = pixel(&rgb, w, 232, 174);
+    assert_ne!(top, page, "bevel top {top:?}");
+    assert_ne!(bottom, page, "bevel bottom {bottom:?}");
+    // Top light: the top band is lighter than the bottom band.
+    let top_luma = u16::from(top[0]) + u16::from(top[1]) + u16::from(top[2]);
+    let bot_luma = u16::from(bottom[0]) + u16::from(bottom[1]) + u16::from(bottom[2]);
+    assert!(
+        top_luma > bot_luma,
+        "top bevel should be lighter than the bottom {top:?} vs {bottom:?}"
+    );
+    let _ = fill;
+}
+
+#[test]
+fn triangle_with_sp3d_still_exports() {
+    let mid = solid_shape_deck("bevel-tri", "triangle", 1_828_800, 914_400, 80, 80);
+    let deck = tmp("bevel-tri-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, shape3d_front_bevel_xml())
+    });
+    let (w, rgb) = export_slide_png(&deck, "bevel-tri-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(w, 1280);
+    let midp = pixel(&rgb, w, 232, 130);
+    assert_ne!(midp, page, "3D triangle should be visible {midp:?}");
+}
+
+#[test]
+fn rect_isometric_extrusion_is_drawn() {
+    let mid = solid_shape_deck("extru-rect", "rect", 1_828_800, 914_400, 80, 80);
+    let deck = tmp("extru-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, shape3d_iso_extrusion_xml())
+    });
+    let (w, rgb) = export_slide_png(&deck, "extru-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(w, 1280);
+    assert_eq!(pixel(&rgb, w, 232, 136), fill, "front face stays the fill");
+    // Front is 80x80 at (192,96). 48px isometric offset is roughly +(31,17),
+    // so a pixel just outside the right edge should be the side, not the face.
+    let side = pixel(&rgb, w, 272 + 16, 136 + 17);
+    assert_ne!(side, page, "extrusion side should be visible {side:?}");
+    assert_ne!(side, fill, "extrusion side should not be the face {side:?}");
+}
+
+#[test]
+fn connector_with_scene3d_still_exports() {
+    let mid = connector_deck(
+        "cxn-3d",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "cxn-3d-2px");
+    let deck = inject_connector_effect(&two, "cxn-3d-fx", shape3d_front_bevel_xml());
+    let (w, rgb) = export_slide_png(&deck, "cxn-3d-out");
+    assert_eq!(w, 1280);
+    assert_eq!(
+        pixel(&rgb, w, 200, 96),
+        [0, 0, 0],
+        "connector body still paints"
+    );
+}
+
+
+fn replace_cxn_no_fill(block: &str, fill_xml: &str) -> String {
+    if !block.contains("<a:noFill/>") {
+        panic!("connector is missing a:noFill");
+    }
+    block.replacen("<a:noFill/>", fill_xml, 1)
+}
+
+fn replace_cxn_ln_fill(block: &str, fill_xml: &str) -> String {
+    let ln = block
+        .find("<a:ln")
+        .unwrap_or_else(|| panic!("connector is missing a:ln"));
+    let rel = block[ln..]
+        .find("<a:solidFill>")
+        .unwrap_or_else(|| panic!("connector line is missing a:solidFill"));
+    let start = ln + rel;
+    let rel_end = block[start..]
+        .find("</a:solidFill>")
+        .unwrap_or_else(|| panic!("connector line is missing a:solidFill end"));
+    let end = start + rel_end + "</a:solidFill>".len();
+    format!("{}{}{}", &block[..start], fill_xml, &block[end..])
+}
+
+fn map_cxn_rewrite(mid: &std::path::Path, tag: &str, f: impl FnOnce(&str) -> String) -> std::path::PathBuf {
+    let deck = tmp(tag);
+    rewrite_slide(mid, &deck, |xml| map_cxn_sp(xml, f));
+    deck
+}
+
+const CXN_RED_FILL: &str = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
+const CXN_LINE_GRAD: &str = concat!(
+    r#"<a:gradFill><a:gsLst>"#,
+    r#"<a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs>"#,
+    r#"<a:gs pos="100000"><a:srgbClr val="FFFF00"/></a:gs>"#,
+    r#"</a:gsLst><a:lin ang="0" scaled="0"/></a:gradFill>"#,
+);
+
+#[test]
+fn connector_shape_fill_is_ignored_and_matches_a_plain_stroke() {
+    let mid = connector_deck(
+        "cxn-spfill",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let plain = flatten_connector(&mid, "cxn-spfill-plain");
+    let filled = map_cxn_rewrite(&plain, "cxn-spfill-red", |block| {
+        replace_cxn_no_fill(block, CXN_RED_FILL)
+    });
+    let (w_plain, rgb_plain) = export_slide_png(&plain, "cxn-spfill-plain-out");
+    let (w, rgb) = export_slide_png(&filled, "cxn-spfill-red-out");
+    assert_eq!(w, 1280);
+    assert_eq!(w_plain, 1280);
+    assert_eq!(rgb, rgb_plain, "shape fill on a connector must not change pixels");
+    assert_eq!(pixel(&rgb, w, 200, 96), [0, 0, 0], "connector body stays black");
+    assert_eq!(pixel(&rgb, w, 200, 90), rgb_at(0xAABBCC), "page is not filled red");
+}
+
+#[test]
+fn bent_and_curved_connector_shape_fills_still_export() {
+    for (tag, prst, cx, cy) in [
+        ("cxn-spfill-bent", "bentConnector2", 80 * 9525, 80 * 9525),
+        ("cxn-spfill-curve", "curvedConnector2", 80 * 9525, 80 * 9525),
+    ] {
+        let mid = connector_deck(tag, prst, 1_828_800, 914_400, cx, cy);
+        let thick = map_cxn_rewrite(&mid, &format!("{tag}-thick"), |block| {
+            block.replace(r#"w="12700""#, r#"w="19050""#)
+        });
+        let filled = map_cxn_rewrite(&thick, &format!("{tag}-red"), |block| {
+            replace_cxn_no_fill(block, CXN_RED_FILL)
+        });
+        let (w, rgb) = export_slide_png(&filled, &format!("{tag}-out"));
+        assert_eq!(w, 1280);
+        let page = rgb_at(0xAABBCC);
+        assert_eq!(pixel(&rgb, w, 50, 50), page, "{tag} far pixel stays the page");
+        let mut ink = 0u32;
+        let mut red = 0u32;
+        for y in 90..180 {
+            for x in 180..280 {
+                let p = pixel(&rgb, w, x, y);
+                if p != page {
+                    ink += 1;
+                    if p[0] >= 200 && p[1] < 40 && p[2] < 40 {
+                        red += 1;
+                    }
+                }
+            }
+        }
+        assert!(ink >= 80, "{tag} should still paint a stroke ink={ink}");
+        assert_eq!(red, 0, "{tag} shape fill should be ignored red={red}");
+    }
+}
+
+#[test]
+fn connector_linear_gradient_stroke_shows_red_and_yellow() {
+    let mid = connector_deck(
+        "cxn-lngrad",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "cxn-lngrad-2px");
+    let deck = map_cxn_rewrite(&two, "cxn-lngrad-deck", |block| {
+        replace_cxn_ln_fill(block, CXN_LINE_GRAD)
+    });
+    let (w, rgb) = export_slide_png(&deck, "cxn-lngrad-out");
+    assert_eq!(w, 1280);
+    let page = rgb_at(0xAABBCC);
+    let left = pixel(&rgb, w, 193, 96);
+    let right = pixel(&rgb, w, 270, 96);
+    assert_ne!(left, page, "left stroke {left:?}");
+    assert_ne!(right, page, "right stroke {right:?}");
+    assert!(
+        left[0] >= 200 && left[1] < right[1],
+        "left should be redder than the right {left:?} {right:?}"
+    );
+    assert!(
+        right[0] >= 200 && right[1] >= 200 && right[1] > left[1],
+        "right should be yellower than the left {left:?} {right:?}"
+    );
+}
+
+#[test]
+fn bent_connector_linear_gradient_stroke_shows_red_and_yellow() {
+    let mid = connector_deck(
+        "cxn-bent-lngrad",
+        "bentConnector2",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        80 * 9525,
+    );
+    let thick = map_cxn_rewrite(&mid, "cxn-bent-lngrad-thick", |block| {
+        block.replace(r#"w="12700""#, r#"w="19050""#)
+    });
+    let deck = map_cxn_rewrite(&thick, "cxn-bent-lngrad-deck", |block| {
+        replace_cxn_ln_fill(block, CXN_LINE_GRAD)
+    });
+    let (w, rgb) = export_slide_png(&deck, "cxn-bent-lngrad-out");
+    assert_eq!(w, 1280);
+    let page = rgb_at(0xAABBCC);
+    let left = pixel(&rgb, w, 193, 96);
+    let right = pixel(&rgb, w, 271, 160);
+    assert_ne!(left, page, "left/top stroke {left:?}");
+    assert_ne!(right, page, "right/bottom stroke {right:?}");
+    assert!(
+        left[0] >= 200 && left[1] < right[1],
+        "left should be redder {left:?} {right:?}"
+    );
+    assert!(
+        right[0] >= 200 && right[1] >= 180,
+        "right vertical should be yellow {right:?}"
+    );
+}
+
+
 fn glow_xml(rad: &str, color_xml: &str) -> String {
     format!(r#"<a:glow rad="{rad}">{color_xml}</a:glow>"#)
 }
@@ -8677,6 +8936,25 @@ fn gears_seals_and_tab_shapes_are_painted_from_official_path_defs() {
     }
 }
 
+#[test]
+fn funnel_and_chart_marks_are_painted_from_official_path_defs() {
+    let page = rgb_at(0xAABBCC);
+    for (prst, tag, min_fill) in [
+        ("funnel", "prst-funnel", 200usize),
+        ("chartPlus", "prst-chart-plus", 20usize),
+        ("chartStar", "prst-chart-star", 20usize),
+        ("chartX", "prst-chart-x", 20usize),
+    ] {
+        let (w, rgb, n) = official_preset_fill_count(prst, tag);
+        assert!(
+            n > min_fill,
+            "{prst} should be filled, got {n} fill pixels (min {min_fill})"
+        );
+        assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} outside the box");
+        assert_eq!(pixel(&rgb, w, 50, 50), page, "{prst} page stays clear");
+    }
+}
+
 fn replace_prst_geom(xml: String, replacement: &str) -> String {
     let start = xml.find("<a:prstGeom").expect("prstGeom");
     let rest = &xml[start..];
@@ -9337,3 +9615,209 @@ fn incomplete_or_unlisted_chart_variants_still_fail() {
         );
     }
 }
+
+fn create_embed_xlsx(tag: &str) -> PathBuf {
+    let path = tmp(tag).with_extension("xlsx");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": path.to_string_lossy(),
+        "workbook": {
+            "sheets": [{
+                "name": "Sheet1",
+                "cells": [{ "ref": "A1", "value": "嵌入" }]
+            }]
+        }
+    }));
+    path
+}
+
+fn ole_preview_deck(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let shape_id = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let xlsx = create_embed_xlsx(&format!("{tag}-xlsx"));
+    let deck = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": shape_id },
+            { "op": "insertOle", "id": "slide:1", "file": xlsx.to_string_lossy() }
+        ]
+    }));
+    deck
+}
+
+#[test]
+fn ole_preview_picture_is_painted() {
+    let deck = ole_preview_deck("ole-preview");
+    let (w, rgb) = export_slide_png(&deck, "ole-preview-out");
+    // insertOle 默认框 360000,360000,3657600,2743200 EMU，96 dpi 为 38,38 起 384×288。
+    // 预览是实心红 PREVIEW_PNG。
+    assert_eq!(pixel(&rgb, w, 38, 38), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 421, 325), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 37, 38), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 38, 37), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 422, 38), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 38, 326), [0xAA, 0xBB, 0xCC]);
+}
+
+fn ink_himetric_ml() -> String {
+    r##"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<inkml:ink xmlns:inkml="http://www.w3.org/2003/InkML">
+  <inkml:definitions>
+    <inkml:context xml:id="ctx">
+      <inkml:traceFormat>
+        <inkml:channel name="X" type="integer" min="0" max="10583" units="himetric"/>
+        <inkml:channel name="Y" type="integer" min="0" max="5292" units="himetric"/>
+      </inkml:traceFormat>
+    </inkml:context>
+    <inkml:brush xml:id="br1">
+      <inkml:brushProperty name="width" value="200" units="himetric"/>
+      <inkml:brushProperty name="color" value="#0033CC"/>
+    </inkml:brush>
+  </inkml:definitions>
+  <inkml:trace contextRef="#ctx" brushRef="#br1">1000 1000, 3000 4000, 5000 1500, 8000 4000, 10000 1000</inkml:trace>
+</inkml:ink>
+"##
+    .to_string()
+}
+
+fn ink_stroke_deck(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let shape_id = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let ink_path = tmp(&format!("{tag}-ink")).with_extension("xml");
+    std::fs::write(&ink_path, ink_himetric_ml()).unwrap();
+    let deck = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": shape_id },
+            {
+                "op": "insertInk",
+                "id": "slide:1",
+                "file": ink_path.to_string_lossy(),
+                "x": 1828800,
+                "y": 914400,
+                "cx": 3810000,
+                "cy": 1905000
+            }
+        ]
+    }));
+    deck
+}
+
+#[test]
+fn ink_himetric_stroke_is_painted() {
+    let deck = ink_stroke_deck("ink-himetric");
+    let (w, rgb) = export_slide_png(&deck, "ink-himetric-out");
+    assert_eq!(pixel(&rgb, w, 0, 0), [0xAA, 0xBB, 0xCC]);
+    // 框 192,96 起 400×200。点 (1000,1000)/(10583,5292) 约 (230,134)，笔宽约 7.6px。
+    let ink = pixel(&rgb, w, 230, 134);
+    assert!(
+        ink[2] > ink[0] + 40 && ink[2] > ink[1] + 20,
+        "expected blue ink, got {ink:?}"
+    );
+}
+
+fn smartart_list_deck(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let shape_id = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": shape_id },
+            {
+                "op": "insertSmartArt",
+                "id": "slide:1",
+                "layout": "list",
+                "points": [{ "text": "甲" }, { "text": "乙" }, { "text": "丙" }],
+                "x": 1828800,
+                "y": 914400,
+                "cx": 3810000,
+                "cy": 2857500
+            }
+        ]
+    }));
+    deck
+}
+
+#[test]
+fn smartart_list_nodes_are_painted() {
+    let deck = smartart_list_deck("sa-list");
+    let (w, rgb) = export_slide_png(&deck, "sa-list-out");
+    assert_eq!(pixel(&rgb, w, 0, 0), [0xAA, 0xBB, 0xCC]);
+    // 蛇形两列：甲(287,179)、乙(497,179)、丙(392,313) 应落在 accent1 蓝框内。
+    for (x, y) in [(287u32, 179u32), (497, 179), (392, 313)] {
+        let px = pixel(&rgb, w, x, y);
+        assert!(
+            px[2] > px[0] + 20 && px[1] > px[0],
+            "expected accent box at ({x},{y}), got {px:?}"
+        );
+    }
+    assert_eq!(pixel(&rgb, w, 392, 246), [0xAA, 0xBB, 0xCC]);
+}
+

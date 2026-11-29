@@ -25,6 +25,7 @@ mod notes;
 mod ole;
 mod omml;
 mod outer_shadow;
+mod shape3d;
 mod page_bg;
 mod pattern_fill;
 mod picture;

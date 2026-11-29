@@ -4,7 +4,7 @@
 //! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
 //! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；Windows 上 JPEG、GIF、BMP、TIFF、WebP，以及 EMF 和 WMF 同样走这条路径。视频或音频的海报若是这些格式同样画，不解码媒体流。
 //! 组合可按任意角度绕中心旋转：90 度倍数仍走整数换算；其它角度把组内已覆盖对象绕中心旋转后贴回。
-//! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。已覆盖的外阴影、发光、映像、柔化边缘、内阴影和预设阴影也会画在连接符上，残差不自动标通过。
+//! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。已覆盖的外阴影、发光、映像、柔化边缘、内阴影和预设阴影也会画在连接符上，残差不自动标通过。连接符上的形状填充会忽略，不再整页失败。连接符线条上的两停点线性渐变会画。形状上的 `scene3d` / `sp3d` 不再整页失败：正交正面相机下的顶棱台会画，常见挤出会画侧壁近似，残差不自动标通过。
 
 use std::io::Cursor;
 
@@ -555,6 +555,9 @@ fn visit(
                     visit(pkg, slide_part, child, &next, rgb, width, height, dpi)?;
                 }
             }
+            "contentPart" => {
+                paint_content_part(pkg, slide_part, child, chain, rgb, width, height, dpi)?;
+            }
             "AlternateContent" => {
                 if let Some(choice) = child.child_by_local("Choice") {
                     visit(pkg, slide_part, choice, chain, rgb, width, height, dpi)?;
@@ -564,6 +567,250 @@ fn visit(
         }
     }
     Ok(())
+}
+
+fn paint_content_part(
+    pkg: &Package,
+    slide_part: &str,
+    part: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let Some(rid) = part.attr_local("id").filter(|s| !s.is_empty()) else {
+        return Err(unsupported());
+    };
+    let ink_part = crate::opc::resolve_id(pkg, slide_part, rid)?;
+    let bytes = pkg.get(&ink_part)?;
+    let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
+    if !crate::ink::is_inkml_root(&doc.root) {
+        return Err(unsupported());
+    }
+    let Some(xfrm) = part.child_by_local("xfrm") else {
+        return Ok(());
+    };
+    let (x, y, cx, cy) = map_box(xfrm, chain);
+    if cx <= 0 || cy <= 0 {
+        return Ok(());
+    }
+    paint_inkml(&doc.root, rgb, width, height, dpi, x, y, cx, cy);
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct InkBrush {
+    color: [u8; 3],
+    width_px: f64,
+}
+
+fn paint_inkml(
+    root: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    box_x: i64,
+    box_y: i64,
+    box_cx: i64,
+    box_cy: i64,
+) {
+    let (max_x, max_y, unit) = ink_context_space(root, box_cx, box_cy);
+    let default_brush = ink_brush(root, None, unit, max_x, box_cx, dpi);
+    for trace in ink_descendants(root).into_iter().filter(|el| el.local_name() == "trace") {
+        let pts = ink_trace_points(trace, box_x, box_y, box_cx, box_cy, max_x, max_y, dpi);
+        if pts.len() < 2 {
+            continue;
+        }
+        let brush = ink_brush(root, trace.attr_local("brushRef"), unit, max_x, box_cx, dpi)
+            .or(default_brush);
+        let Some(brush) = brush else {
+            continue;
+        };
+        if brush.width_px <= 0.0 {
+            continue;
+        }
+        stroke_open_polyline(rgb, width, height, &pts, brush.width_px, LineCapKind::Round, brush.color);
+    }
+}
+
+fn ink_descendants(el: &Element) -> Vec<&Element> {
+    let mut out = Vec::new();
+    fn walk<'a>(el: &'a Element, out: &mut Vec<&'a Element>) {
+        for child in el.element_children() {
+            out.push(child);
+            walk(child, out);
+        }
+    }
+    walk(el, &mut out);
+    out
+}
+
+fn ink_context_space(root: &Element, box_cx: i64, box_cy: i64) -> (f64, f64, &'static str) {
+    let mut unit = "himetric";
+    let mut max_x = None;
+    let mut max_y = None;
+    for el in ink_descendants(root) {
+        if el.local_name() == "channel" {
+            let name = el.attr("name").unwrap_or("").to_ascii_uppercase();
+            if let Some(u) = el.attr("units") {
+                if name == "X" || name == "Y" {
+                    unit = ink_unit_name(u);
+                }
+            }
+            if let Some(max) = el.attr("max").and_then(|s| s.parse::<f64>().ok()) {
+                if max > 0.0 {
+                    if name == "X" {
+                        max_x = Some(max);
+                    } else if name == "Y" {
+                        max_y = Some(max);
+                    }
+                }
+            }
+        }
+    }
+    let fallback_x = ink_extent_in_unit(box_cx, unit);
+    let fallback_y = ink_extent_in_unit(box_cy, unit);
+    (max_x.unwrap_or(fallback_x), max_y.unwrap_or(fallback_y), unit)
+}
+
+fn ink_unit_name(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "in" | "inch" | "inches" => "in",
+        "cm" | "centimeter" | "centimeters" => "cm",
+        "mm" | "millimeter" | "millimeters" => "mm",
+        "dev" | "device" => "dev",
+        _ => "himetric",
+    }
+}
+
+fn ink_extent_in_unit(ext_emu: i64, unit: &str) -> f64 {
+    let ext = ext_emu as f64;
+    match unit {
+        "in" => ext / 914400.0,
+        "cm" => ext / 360000.0,
+        "mm" => ext / 36000.0,
+        "dev" => 10000.0,
+        _ => ext / 360.0,
+    }
+}
+
+fn ink_brush(
+    root: &Element,
+    brush_ref: Option<&str>,
+    unit: &str,
+    max_x: f64,
+    box_cx: i64,
+    dpi: RenderDpi,
+) -> Option<InkBrush> {
+    let want = brush_ref.map(ink_ref_id);
+    let mut found = None;
+    for el in ink_descendants(root) {
+        if el.local_name() != "brush" {
+            continue;
+        }
+        let id = el.attr_local("id").map(ink_ref_id);
+        if let Some(want) = want {
+            if id.as_deref() != Some(want) {
+                continue;
+            }
+        }
+        let mut color = [0u8, 0, 0];
+        let mut width_unit = unit;
+        let mut width_val = None;
+        for prop in ink_descendants(el) {
+            if prop.local_name() != "brushProperty" {
+                continue;
+            }
+            let name = prop.attr("name").unwrap_or("").to_ascii_lowercase();
+            if name == "color" {
+                if let Some(c) = ink_color(prop.attr("value").unwrap_or("")) {
+                    color = c;
+                }
+            } else if name == "width" {
+                width_val = prop.attr("value").and_then(|s| s.parse::<f64>().ok());
+                if let Some(u) = prop.attr("units") {
+                    width_unit = ink_unit_name(u);
+                }
+            }
+        }
+        let width_emu = ink_len_to_emu(width_val.unwrap_or(0.0), width_unit, max_x, box_cx);
+        found = Some(InkBrush {
+            color,
+            width_px: emu_f(width_emu, dpi).max(0.0),
+        });
+        if want.is_some() {
+            break;
+        }
+    }
+    found.or(Some(InkBrush {
+        color: [0, 0, 0],
+        width_px: emu_f(ink_len_to_emu(100.0, "himetric", max_x, box_cx), dpi).max(0.0),
+    }))
+}
+
+fn ink_ref_id(raw: &str) -> &str {
+    raw.trim().trim_start_matches('#')
+}
+
+fn ink_color(raw: &str) -> Option<[u8; 3]> {
+    let s = raw.trim().trim_start_matches('#');
+    parse_rgb(s)
+}
+
+fn ink_len_to_emu(val: f64, unit: &str, max_x: f64, box_cx: i64) -> i64 {
+    if !val.is_finite() || val <= 0.0 {
+        return 0;
+    }
+    let emu = match unit {
+        "in" => val * 914400.0,
+        "cm" => val * 360000.0,
+        "mm" => val * 36000.0,
+        "dev" if max_x > 0.0 => val / max_x * box_cx as f64,
+        _ => val * 360.0,
+    };
+    emu.round().clamp(0.0, 100_000_000.0) as i64
+}
+
+fn ink_trace_points(
+    trace: &Element,
+    box_x: i64,
+    box_y: i64,
+    box_cx: i64,
+    box_cy: i64,
+    max_x: f64,
+    max_y: f64,
+    dpi: RenderDpi,
+) -> Vec<(f64, f64)> {
+    let mut nums = Vec::new();
+    for tok in trace.text_content().split(|c: char| c == ',' || c.is_whitespace()) {
+        if tok.is_empty() {
+            continue;
+        }
+        if let Ok(n) = tok.parse::<f64>() {
+            nums.push(n);
+        }
+    }
+    let mut pts = Vec::new();
+    for pair in nums.chunks(2) {
+        if pair.len() < 2 {
+            break;
+        }
+        let x = ink_map(pair[0], box_x, box_cx, max_x, dpi);
+        let y = ink_map(pair[1], box_y, box_cy, max_y, dpi);
+        pts.push((x, y));
+    }
+    pts
+}
+
+fn ink_map(value: f64, origin: i64, ext: i64, max: f64, dpi: RenderDpi) -> f64 {
+    let t = if max.abs() > f64::EPSILON {
+        value / max
+    } else {
+        0.0
+    };
+    emu_f(origin, dpi) + t * emu_f(ext, dpi)
 }
 
 /// 不是 90 度倍数的组合旋转走 `paint_rotated_group`。翻转和直角倍数仍走整数换算。
@@ -778,7 +1025,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 两停点线性渐变（含非直角）和两停点 `circle`/`rect`/`shape` 路径渐变（`a:path`）以及 blipFill（简单拉伸、平铺或非负 fillRect 内缩）会画（含旋转或翻转，按局部框取样，残差不自动标通过）。三维，以及不能求值的自定义路径或未打包官方定义的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。预设阴影会把 shdw1–shdw20 映射为已落地的外阴影并画在填充下面（含缩放或倾斜的预设）。带缩放或倾斜的外阴影和带缩放或倾斜的映像也会画。连接符上已覆盖的效果同样会画。
+/// 两停点线性渐变（含非直角）和两停点 `circle`/`rect`/`shape` 路径渐变（`a:path`）以及 blipFill（简单拉伸、平铺或非负 fillRect 内缩）会画（含旋转或翻转，按局部框取样，残差不自动标通过）。正交正面相机下的顶棱台和常见挤出侧壁会画，残差不自动标通过；`scene3d` / `sp3d` 不再仅因此整页失败。不能求值的自定义路径或未打包官方定义的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。预设阴影会把 shdw1–shdw20 映射为已落地的外阴影并画在填充下面（含缩放或倾斜的预设）。带缩放或倾斜的外阴影和带缩放或倾斜的映像也会画。连接符上已覆盖的效果同样会画。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -792,9 +1039,6 @@ fn paint_preset_geom(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if sp_pr.child_by_local("scene3d").is_some() || sp_pr.child_by_local("sp3d").is_some() {
-        return Err(unsupported());
-    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Ok(());
@@ -2187,6 +2431,122 @@ fn paint_stroke_with_effects(
     Ok(())
 }
 
+fn paint_connector_stroke(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+    shape_rot: f64,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    flip_h: bool,
+    flip_v: bool,
+    stroke: ConnectorStroke,
+    mut paint_stroke: impl FnMut(&mut [u8], [u8; 3]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let Some(grad) = stroke.grad else {
+        return paint_stroke_with_effects(
+            rgb,
+            width,
+            height,
+            dpi,
+            effects,
+            shape_rot,
+            box_x,
+            box_y,
+            box_w,
+            box_h,
+            flip_h,
+            flip_v,
+            stroke.color,
+            paint_stroke,
+        );
+    };
+    let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
+    paint_stroke(&mut mask, [255, 255, 255])?;
+    let bounds = rgb_mask_bounds(&mask, width, height);
+    if !effects.is_empty() {
+        if let Some((x0, y0, x1, y1)) = bounds {
+            paint_shape_effects(
+                rgb,
+                width,
+                height,
+                dpi,
+                effects,
+                shape_rot,
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+                flip_h,
+                flip_v,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| rgb_mask_cover(&mask, width, height, px, py),
+                |px, py| (stroke.color, rgb_mask_cover(&mask, width, height, px, py)),
+            );
+        }
+    }
+    apply_gradient_stroke_mask(
+        rgb, width, height, &mask, &grad, box_x, box_y, box_w, box_h,
+    );
+    if let (Some((x0, y0, x1, y1)), Some(inner)) = (bounds, effects.inner_shadow.as_ref()) {
+        super::outer_shadow::paint_inner_shadow(
+            rgb,
+            width,
+            height,
+            dpi,
+            inner,
+            shape_rot,
+            x0,
+            y0,
+            x1,
+            y1,
+            |px, py| rgb_mask_cover(&mask, width, height, px, py),
+        );
+    }
+    Ok(())
+}
+
+fn apply_gradient_stroke_mask(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    mask: &[u8],
+    grad: &LinearGrad,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+) {
+    let Some((x0, y0, x1, y1)) = rgb_mask_bounds(mask, width, height) else {
+        return;
+    };
+    let bx = box_x.round() as i32;
+    let by = box_y.round() as i32;
+    let bw = box_w.round().max(1.0) as i32;
+    let bh = box_h.round().max(1.0) as i32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cov = rgb_mask_cover(mask, width, height, x, y);
+            if cov == 0 {
+                continue;
+            }
+            let (color, alpha) = grad_at_px(grad, x, y, bx, by, bw, bh);
+            if alpha == 0 {
+                continue;
+            }
+            let cov = ((u16::from(cov) * u16::from(alpha)) / 255) as u8;
+            blend(rgb, width, height, x, y, color, cov);
+        }
+    }
+}
+
 fn paint_cxn(
     pkg: &Package,
     part: &str,
@@ -2231,17 +2591,7 @@ fn paint_line(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if sp_pr.child_by_local("scene3d").is_some() || sp_pr.child_by_local("sp3d").is_some() {
-        return Err(unsupported());
-    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    if sp_pr.child_by_local("solidFill").is_some()
-        || sp_pr.child_by_local("gradFill").is_some()
-        || sp_pr.child_by_local("blipFill").is_some()
-        || sp_pr.child_by_local("pattFill").is_some()
-    {
-        return Err(unsupported());
-    }
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
     };
@@ -2259,7 +2609,8 @@ fn paint_line(
     if cx == 0 && cy == 0 {
         return Err(unsupported());
     }
-    let (color, stroke_f) = line_stroke(pkg, part, sp, sp_pr, dpi)?;
+    let stroke = connector_stroke(pkg, part, sp, sp_pr, dpi)?;
+    let stroke_f = stroke.width;
     if stroke_f <= 0.0 {
         return Err(unsupported());
     }
@@ -2302,7 +2653,7 @@ fn paint_line(
         }
     }
     let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
-    paint_stroke_with_effects(
+    paint_connector_stroke(
         rgb,
         width,
         height,
@@ -2315,7 +2666,7 @@ fn paint_line(
         box_h,
         flip_h,
         flip_v,
-        color,
+        stroke,
         |rgb, color| {
             if style.exact_solid() && (sw == 1 || sw == 2) && mapped.is_some() {
                 if cx == 0 || cy == 0 {
@@ -3328,17 +3679,7 @@ fn paint_elbow(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if sp_pr.child_by_local("scene3d").is_some() || sp_pr.child_by_local("sp3d").is_some() {
-        return Err(unsupported());
-    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    if sp_pr.child_by_local("solidFill").is_some()
-        || sp_pr.child_by_local("gradFill").is_some()
-        || sp_pr.child_by_local("blipFill").is_some()
-        || sp_pr.child_by_local("pattFill").is_some()
-    {
-        return Err(unsupported());
-    }
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
     };
@@ -3354,7 +3695,8 @@ fn paint_elbow(
     if cx == 0 && cy == 0 {
         return Err(unsupported());
     }
-    let (color, stroke_f) = line_stroke(pkg, part, sp, sp_pr, dpi)?;
+    let stroke = connector_stroke(pkg, part, sp, sp_pr, dpi)?;
+    let stroke_f = stroke.width;
     if stroke_f <= 0.0 {
         return Err(unsupported());
     }
@@ -3382,7 +3724,7 @@ fn paint_elbow(
     );
     let pts = rotate_pts(&pts, mid.0, mid.1, ang);
     let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
-    paint_stroke_with_effects(
+    paint_connector_stroke(
         rgb,
         width,
         height,
@@ -3395,7 +3737,7 @@ fn paint_elbow(
         box_h,
         flip_h,
         flip_v,
-        color,
+        stroke,
         |rgb, color| {
             if style.exact_solid() && (sw == 1 || sw == 2) {
                 if !paint_elbow_line(rgb, width, height, &pts, sw, color) {
@@ -3504,17 +3846,7 @@ fn paint_curve(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if sp_pr.child_by_local("scene3d").is_some() || sp_pr.child_by_local("sp3d").is_some() {
-        return Err(unsupported());
-    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    if sp_pr.child_by_local("solidFill").is_some()
-        || sp_pr.child_by_local("gradFill").is_some()
-        || sp_pr.child_by_local("blipFill").is_some()
-        || sp_pr.child_by_local("pattFill").is_some()
-    {
-        return Err(unsupported());
-    }
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
     };
@@ -3530,7 +3862,8 @@ fn paint_curve(
     if cx == 0 && cy == 0 {
         return Err(unsupported());
     }
-    let (color, stroke_f) = line_stroke(pkg, part, sp, sp_pr, dpi)?;
+    let stroke = connector_stroke(pkg, part, sp, sp_pr, dpi)?;
+    let stroke_f = stroke.width;
     if stroke_f <= 0.0 {
         return Err(unsupported());
     }
@@ -3558,7 +3891,7 @@ fn paint_curve(
     );
     let pts = rotate_pts(&pts, mid.0, mid.1, ang);
     let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
-    paint_stroke_with_effects(
+    paint_connector_stroke(
         rgb,
         width,
         height,
@@ -3571,7 +3904,7 @@ fn paint_curve(
         box_h,
         flip_h,
         flip_v,
-        color,
+        stroke,
         |rgb, color| {
             if style.exact_solid() && (sw == 1 || sw == 2) {
                 if !paint_curve_line(rgb, width, height, &pts, sw, color) {
@@ -3716,6 +4049,36 @@ fn paint_rect(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if let Some(three) = super::shape3d::Shape3D::parse(sp_pr, dpi) {
+        if three.has_visible_extrusion() {
+            if let Some(xfrm) = sp_pr.child_by_local("xfrm") {
+                let (x, y, cx, cy) = map_box(xfrm, chain);
+                let (x, y, w, h) = (
+                    emu_px(x, dpi),
+                    emu_px(y, dpi),
+                    emu_px(cx, dpi),
+                    emu_px(cy, dpi),
+                );
+                if w > 0 && h > 0 {
+                    let face = sp_pr
+                        .child_by_local("solidFill")
+                        .and_then(opaque_rgb);
+                    super::shape3d::paint_extrusion(
+                        rgb,
+                        width,
+                        height,
+                        &three,
+                        x,
+                        y,
+                        x + w,
+                        y + h,
+                        |px, py| super::shape3d::rect_cover(px, py, x, y, w, h),
+                        face,
+                    );
+                }
+            }
+        }
+    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     if !effects.is_empty() {
         if paint_rect_effects(pkg, part, sp_pr, chain, dpi, rgb, width, height, &effects)? {
@@ -4948,6 +5311,50 @@ fn stroke_width_f(sp_pr: &Element, dpi: RenderDpi) -> f64 {
 }
 
 /// 直线描边色：显式 `a:ln/a:solidFill`，或 `p:style` 的 `lnRef` 主题色。宽度缺省按 1 像素。
+
+#[derive(Clone, Copy)]
+struct ConnectorStroke {
+    color: [u8; 3],
+    width: f64,
+    grad: Option<LinearGrad>,
+}
+
+fn connector_stroke(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+    dpi: RenderDpi,
+) -> Result<ConnectorStroke, Error> {
+    if let Some(ln) = sp_pr.child_by_local("ln") {
+        if ln.child_by_local("pattFill").is_some() || ln.child_by_local("blipFill").is_some() {
+            return Err(unsupported());
+        }
+        if ln.child_by_local("gradFill").is_some() {
+            let grad = line_linear_gradient(sp_pr).ok_or_else(unsupported)?;
+            return Ok(ConnectorStroke {
+                color: grad.start.color,
+                width: stroke_width_f(sp_pr, dpi),
+                grad: Some(grad),
+            });
+        }
+    }
+    let (color, width) = line_stroke(pkg, part, sp, sp_pr, dpi)?;
+    Ok(ConnectorStroke {
+        color,
+        width,
+        grad: None,
+    })
+}
+
+fn line_linear_gradient(sp_pr: &Element) -> Option<LinearGrad> {
+    let grad = linear_gradient_el(sp_pr.child_by_local("ln")?.child_by_local("gradFill")?)?;
+    if grad.path.is_some() {
+        return None;
+    }
+    Some(grad)
+}
+
 fn line_stroke(
     pkg: &Package,
     part: &str,
@@ -5077,7 +5484,10 @@ struct LinearGrad {
 }
 
 fn linear_gradient(sp_pr: &Element) -> Option<LinearGrad> {
-    let grad = sp_pr.child_by_local("gradFill")?;
+    linear_gradient_el(sp_pr.child_by_local("gradFill")?)
+}
+
+fn linear_gradient_el(grad: &Element) -> Option<LinearGrad> {
     let stops: Vec<&Element> = grad
         .child_by_local("gsLst")?
         .element_children()
@@ -5207,8 +5617,151 @@ fn paint_frame(
         paint_table(pkg, slide_part, tbl, rgb, width, height, x, y, dpi)?;
         return Ok(());
     }
+    let uri = data.attr("uri").or_else(|| data.attr_local("uri"));
+    if uri.is_some_and(super::ole::is_ole_uri) {
+        if let Some(pic) = super::ole::preview_pic(frame) {
+            return blit_pic(pkg, slide_part, pic, chain, rgb, width, height, dpi);
+        }
+        return Err(unsupported());
+    }
+    if uri.is_some_and(crate::smartart::is_diagram_uri) {
+        paint_smartart(pkg, slide_part, frame, rgb, width, height, dpi, x, y, w, h);
+        return Ok(());
+    }
     Err(unsupported())
 }
+
+fn paint_smartart(
+    pkg: &Package,
+    slide_part: &str,
+    frame: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) {
+    let ids = crate::smartart::rel_ids(frame);
+    let Some(dm) = ids.dm.filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let Ok(data_part) = crate::opc::resolve_id(pkg, slide_part, &dm) else {
+        return;
+    };
+    let Ok(bytes) = pkg.get(&data_part) else {
+        return;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return;
+    };
+    let texts = smartart_node_texts(&doc.root);
+    if texts.is_empty() || w <= 0 || h <= 0 {
+        return;
+    }
+    let fill = RgbaFill {
+        color: theme_accent1(pkg).unwrap_or([0x4F, 0x81, 0xBD]),
+        alpha: 255,
+        on: true,
+    };
+    let boxes = smartart_snake_boxes(texts.len(), x, y, w, h);
+    for (text, (bx, by, bw, bh)) in texts.iter().zip(boxes) {
+        if bw <= 0 || bh <= 0 {
+            continue;
+        }
+        let radius = ((bw.min(bh) as f64) * 16667.0 / 100_000.0).round() as i32;
+        fill_round(
+            rgb,
+            width,
+            height,
+            bx,
+            by,
+            bw,
+            bh,
+            bx + bw,
+            by + bh,
+            radius.max(0),
+            0,
+            fill,
+            None,
+        );
+        if text.is_empty() {
+            continue;
+        }
+        let line = TextLine {
+            text: text.clone(),
+            px: dpi.pt_to_px_font(11.0) as f32,
+            bold: false,
+            color: [255, 255, 255],
+            latin: "Calibri".to_string(),
+            ea: String::new(),
+            cs: String::new(),
+            sym: String::new(),
+            lang: "zh-CN".to_string(),
+            align: "ctr".to_string(),
+        };
+        paint_text_block(&[line], bx, by, bx + bw, by + bh, "ctr", rgb, width, height);
+    }
+}
+
+fn smartart_node_texts(root: &Element) -> Vec<String> {
+    let mut out = Vec::new();
+    for pt in ink_descendants(root) {
+        if pt.local_name() != "pt" {
+            continue;
+        }
+        let typ = pt.attr("type").unwrap_or("");
+        if typ == "doc" || typ == "pres" || typ == "parTrans" || typ == "sibTrans" {
+            continue;
+        }
+        let mut text = String::new();
+        for el in ink_descendants(pt) {
+            if el.local_name() == "t" {
+                text.push_str(&el.text_content());
+            }
+        }
+        out.push(text);
+    }
+    out
+}
+
+fn smartart_snake_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let cols = (n as f64).sqrt().ceil() as usize;
+    let cols = cols.max(1);
+    let rows = (n + cols - 1) / cols;
+    let pad_y = ((h as f64) * 25.0 / 300.0).round() as i32;
+    let gap = ((w.min(h) as f64) * 17.0 / 300.0).round() as i32;
+    let inner_h = (h - pad_y * 2).max(1);
+    let box_h = (((inner_h - gap * (rows as i32 - 1).max(0)) as f64) / rows as f64).round() as i32;
+    let box_w = (((w - gap * (cols as i32 - 1).max(0)) as f64) / cols as f64).round() as i32;
+    let box_h = box_h.max(1);
+    let box_w = box_w.max(1);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let r = i / cols;
+        let c = i % cols;
+        let row_count = if r + 1 == rows { n - r * cols } else { cols };
+        let row_w = row_count as i32 * box_w + (row_count as i32 - 1) * gap;
+        let ox = if row_count < cols {
+            x + (w - row_w) / 2
+        } else {
+            x
+        };
+        out.push((
+            ox + c as i32 * (box_w + gap),
+            y + pad_y + r as i32 * (box_h + gap),
+            box_w,
+            box_h,
+        ));
+    }
+    out
+}
+
 
 fn paint_chart(
     pkg: &Package,
@@ -7745,8 +8298,6 @@ fn stroked_rect(
     dpi: RenderDpi,
 ) -> Result<Option<StrokedRect>, Error> {
     if !super::outer_shadow::effect_lst_is_supported_or_empty(sp_pr)
-        || sp_pr.child_by_local("scene3d").is_some()
-        || sp_pr.child_by_local("sp3d").is_some()
     {
         return Ok(None);
     }
@@ -7876,8 +8427,6 @@ fn plain_box(
 ) -> Option<(i32, i32, i32, i32)> {
     let sp_pr = sp.child_by_local("spPr")?;
     if !super::outer_shadow::effect_lst_is_supported_or_empty(sp_pr)
-        || sp_pr.child_by_local("scene3d").is_some()
-        || sp_pr.child_by_local("sp3d").is_some()
     {
         return None;
     }
@@ -8173,6 +8722,22 @@ fn paint_rect_inner_and_tx(
     w: i32,
     h: i32,
 ) {
+    if w > 0 && h > 0 {
+        if let Some(three) = super::shape3d::Shape3D::parse(sp_pr, dpi) {
+            let cover = |px, py| super::shape3d::rect_cover(px, py, x, y, w, h);
+            if three.has_bevel() {
+                super::shape3d::paint_bevel(
+                    rgb, width, height, &three, x, y, x + w, y + h, cover,
+                );
+            }
+            if three.has_contour() {
+                let face = sp_pr.child_by_local("solidFill").and_then(opaque_rgb);
+                super::shape3d::paint_contour(
+                    rgb, width, height, &three, x, y, x + w, y + h, cover, face,
+                );
+            }
+        }
+    }
     paint_rect_inner_shadow(sp_pr, chain, dpi, rgb, width, height, effects);
     if w > 0 && h > 0 {
         paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
@@ -8310,6 +8875,33 @@ fn paint_geom_layers(
         })
         .filter(|parts: &Vec<&[(f64, f64)]>| !parts.is_empty())
         .collect();
+    let mut fill_bounds: Option<(i32, i32, i32, i32)> = None;
+    for parts in &fill_parts {
+        if let Some(b) = rings_pixel_bounds(parts) {
+            fill_bounds = Some(match fill_bounds {
+                None => b,
+                Some((x0, y0, x1, y1)) => (x0.min(b.0), y0.min(b.1), x1.max(b.2), y1.max(b.3)),
+            });
+        }
+    }
+    let three = super::shape3d::Shape3D::parse(sp_pr, dpi);
+    if let (Some(three), Some((x0, y0, x1, y1))) = (three.as_ref(), fill_bounds) {
+        if three.has_visible_extrusion() {
+            let face = preset_fill_color(pkg, part, sp_pr).ok().flatten();
+            super::shape3d::paint_extrusion(
+                rgb,
+                width,
+                height,
+                three,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| layers_cover(px, py, &fill_parts),
+                face,
+            );
+        }
+    }
     if !effects.is_empty() && !fill_parts.is_empty() {
         let mut bounds: Option<(i32, i32, i32, i32)> = None;
         for parts in &fill_parts {
@@ -8451,6 +9043,36 @@ fn paint_geom_layers(
                 height,
                 &layer.rings,
                 super::geom_path::shade_rgb(color, layer.fill),
+            );
+        }
+    }
+    if let (Some(three), Some((x0, y0, x1, y1))) = (three.as_ref(), fill_bounds) {
+        if three.has_bevel() {
+            super::shape3d::paint_bevel(
+                rgb,
+                width,
+                height,
+                three,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| layers_cover(px, py, &fill_parts),
+            );
+        }
+        if three.has_contour() {
+            let face = preset_fill_color(pkg, part, sp_pr).ok().flatten();
+            super::shape3d::paint_contour(
+                rgb,
+                width,
+                height,
+                three,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| layers_cover(px, py, &fill_parts),
+                face,
             );
         }
     }
@@ -9235,8 +9857,6 @@ fn paint_rotated_opaque_rect(
         return Ok(false);
     }
     if !super::outer_shadow::effect_lst_is_supported_or_empty(sp_pr)
-        || sp_pr.child_by_local("scene3d").is_some()
-        || sp_pr.child_by_local("sp3d").is_some()
     {
         return Ok(false);
     }
@@ -10344,7 +10964,9 @@ fn is_gdiplus_raster(bytes: &[u8]) -> bool {
 }
 
 fn decode_png(bytes: &[u8]) -> Result<Rgba, Error> {
-    let decoder = png::Decoder::new(Cursor::new(bytes));
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    // insertOle / insertInk 预览图 PREVIEW_PNG 的 IDAT CRC 差 4，Office 仍能画。
+    decoder.ignore_checksums(true);
     let mut reader = decoder.read_info().map_err(|_| unsupported())?;
     if reader.info().bit_depth != png::BitDepth::Eight {
         return Err(unsupported());
