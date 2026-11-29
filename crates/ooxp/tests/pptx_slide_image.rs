@@ -7254,6 +7254,233 @@ fn pattern_page_background_and_table_cell_are_drawn() {
     assert_eq!(pixel(&rgb, w, 191, 96), page);
 }
 
+
+/// 形状描边上的 ltHorz 图案会画，不再因非实线 solidFill 整页失败。
+#[test]
+fn shape_pattern_stroke_is_drawn_on_a_rect() {
+    let mid = lined_shape_deck("ln-patt-rect-mid", "rect", 1_828_800, 914_400, 80, 40, 38100);
+    let deck = rewrite_ln_fill(&mid, "ln-patt-rect", LN_PATT_LT_HORZ);
+    let (w, rgb) = export_slide_png(&deck, "ln-patt-rect-out");
+    assert_eq!(w, 1280);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "fill center stays the solid fill");
+    assert_eq!(pixel(&rgb, w, 50, 50), page, "far pixel stays the page");
+    let (ink, red, white) = count_stroke_ink(&rgb, w, 186, 90, 276, 140, fill, page);
+    assert!(ink >= 40, "pattern stroke should leave ink ink={ink}");
+    assert!(red >= 5, "pattern stroke should show red stripes red={red}");
+    assert!(
+        white >= 5 || red >= 20,
+        "pattern stroke should not stay a solid black line red={red} white={white}"
+    );
+}
+
+/// 椭圆描边上的图案同样会画。
+#[test]
+fn shape_pattern_stroke_is_drawn_on_an_ellipse() {
+    let mid = lined_shape_deck("ln-patt-ell-mid", "ellipse", 1_828_800, 914_400, 80, 40, 38100);
+    let deck = rewrite_ln_fill(&mid, "ln-patt-ell", LN_PATT_LT_HORZ);
+    let (w, rgb) = export_slide_png(&deck, "ln-patt-ell-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "ellipse fill center");
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+    let (ink, red, white) = count_stroke_ink(&rgb, w, 186, 90, 276, 140, fill, page);
+    assert!(ink >= 30, "ellipse pattern stroke should leave ink ink={ink}");
+    assert!(red >= 5, "ellipse pattern stroke should show red red={red}");
+    assert!(
+        white >= 3 || red >= 15,
+        "ellipse pattern stroke should not stay a solid black line red={red} white={white}"
+    );
+}
+
+/// 三角形等已列出预设的描边图案会画。
+#[test]
+fn shape_pattern_stroke_is_drawn_on_a_triangle() {
+    let mid = lined_shape_deck("ln-patt-tri-mid", "triangle", 1_828_800, 914_400, 80, 40, 38100);
+    let deck = rewrite_ln_fill(&mid, "ln-patt-tri", LN_PATT_LT_HORZ);
+    let (w, rgb) = export_slide_png(&deck, "ln-patt-tri-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+    let (ink, red, white) = count_stroke_ink(&rgb, w, 186, 90, 276, 140, fill, page);
+    assert!(ink >= 20, "triangle pattern stroke should leave ink ink={ink}");
+    assert!(red >= 3, "triangle pattern stroke should show red red={red}");
+    assert!(
+        white >= 2 || red >= 10,
+        "triangle pattern stroke should not stay a solid black line red={red} white={white}"
+    );
+}
+
+/// 形状描边上的半透明纯色会画，不再因 alpha 整页失败。
+#[test]
+fn shape_translucent_stroke_is_drawn_on_a_rect() {
+    let mid = lined_shape_deck("ln-alpha-rect-mid", "rect", 1_828_800, 914_400, 80, 40, 38100);
+    let deck = rewrite_ln_fill(&mid, "ln-alpha-rect", LN_SOLID_BLACK_HALF);
+    let (w, rgb) = export_slide_png(&deck, "ln-alpha-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "fill center stays the solid fill");
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+    // 中心对齐 4px 描边，框外沿叠在页底上，不应是纯黑或页底本身。
+    let edge = pixel(&rgb, w, 192, 94);
+    assert_ne!(edge, page, "translucent stroke should tint the page {edge:?}");
+    assert_ne!(edge, fill, "outer stroke should not be the fill {edge:?}");
+    assert_ne!(edge, [0, 0, 0], "stroke should not be opaque black {edge:?}");
+    assert!(
+        edge[0] < page[0] && edge[1] < page[1] && edge[2] < page[2],
+        "half-black over the page should darken it {edge:?}"
+    );
+}
+
+/// 形状描边上的两停点线性渐变会画。
+#[test]
+fn shape_gradient_stroke_is_drawn_on_a_rect() {
+    let mid = lined_shape_deck("ln-grad-rect-mid", "rect", 1_828_800, 914_400, 80, 40, 38100);
+    let deck = rewrite_ln_fill(&mid, "ln-grad-rect", LN_LINE_GRAD);
+    let (w, rgb) = export_slide_png(&deck, "ln-grad-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "fill center stays the solid fill");
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+    let mut ink = 0u32;
+    let mut warm = 0u32;
+    for y in 90..140 {
+        for x in 186..276 {
+            let p = pixel(&rgb, w, x, y);
+            if p == page || p == fill {
+                continue;
+            }
+            ink += 1;
+            if p[0] >= 160 && p[1] >= 40 && p[2] < 80 {
+                warm += 1;
+            }
+        }
+    }
+    assert!(ink >= 40, "gradient stroke should leave ink ink={ink}");
+    assert!(
+        warm >= 10,
+        "gradient stroke should show red or yellow, not a flat black line warm={warm} ink={ink}"
+    );
+}
+
+const LN_PATT_LT_HORZ: &str = r#"<a:pattFill prst="ltHorz"><a:fgClr><a:srgbClr val="FF0000"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill>"#;
+const LN_SOLID_BLACK_HALF: &str = r#"<a:solidFill><a:srgbClr val="000000"><a:alpha val="50000"/></a:srgbClr></a:solidFill>"#;
+const LN_LINE_GRAD: &str = concat!(
+    r#"<a:gradFill><a:gsLst>"#,
+    r#"<a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs>"#,
+    r#"<a:gs pos="100000"><a:srgbClr val="FFFF00"/></a:gs>"#,
+    r#"</a:gsLst><a:lin ang="0" scaled="0"/></a:gradFill>"#,
+);
+
+fn lined_shape_deck(
+    tag: &str,
+    prst: &str,
+    x: i64,
+    y: i64,
+    cx_px: i64,
+    cy_px: i64,
+    width_emu: i64,
+) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp(&format!("{tag}-mid"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": prst,
+                "text": "",
+                "fill": "112233",
+                "line": { "color": "000000", "width": width_emu },
+                "x": x,
+                "y": y,
+                "cx": cx_px * 9525,
+                "cy": cy_px * 9525
+            }
+        ]
+    }));
+    mid
+}
+
+fn replace_ln_solid_fill(xml: &str, fill_xml: &str) -> String {
+    let ln = xml
+        .find("<a:ln")
+        .unwrap_or_else(|| panic!("shape is missing a:ln"));
+    let rel = xml[ln..]
+        .find("<a:solidFill>")
+        .unwrap_or_else(|| panic!("shape line is missing a:solidFill"));
+    let start = ln + rel;
+    let rel_end = xml[start..]
+        .find("</a:solidFill>")
+        .unwrap_or_else(|| panic!("shape line is missing a:solidFill end"));
+    let end = start + rel_end + "</a:solidFill>".len();
+    format!("{}{}{}", &xml[..start], fill_xml, &xml[end..])
+}
+
+fn rewrite_ln_fill(mid: &std::path::Path, tag: &str, fill_xml: &str) -> PathBuf {
+    let deck = tmp(tag);
+    rewrite_slide(mid, &deck, |xml| replace_ln_solid_fill(&xml, fill_xml));
+    deck
+}
+
+fn count_stroke_ink(
+    rgb: &[u8],
+    w: u32,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    fill: [u8; 3],
+    page: [u8; 3],
+) -> (u32, u32, u32) {
+    let mut ink = 0u32;
+    let mut red = 0u32;
+    let mut white = 0u32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = pixel(rgb, w, x, y);
+            if p == page || p == fill {
+                continue;
+            }
+            ink += 1;
+            if p[0] >= 200 && p[1] < 40 && p[2] < 40 {
+                red += 1;
+            }
+            if p[0] >= 240 && p[1] >= 240 && p[2] >= 240 {
+                white += 1;
+            }
+        }
+    }
+    (ink, red, white)
+}
+
 fn outer_shdw_xml(attrs: &str, color_xml: &str) -> String {
     format!(r#"<a:effectLst><a:outerShdw {attrs}>{color_xml}</a:outerShdw></a:effectLst>"#)
 }

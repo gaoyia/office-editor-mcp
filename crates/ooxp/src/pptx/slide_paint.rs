@@ -4575,7 +4575,7 @@ fn paint_rect(
     if sp_pr.child_by_local("gradFill").is_some() {
         let grad = linear_gradient(pkg, part, sp_pr).ok_or_else(unsupported)?;
         fill_gradient(rgb, width, height, x, y, w, h, grad);
-        overlay_simple_rect_stroke(sp_pr, rgb, width, height, x, y, w, h, dpi);
+        overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
         paint_rect_inner_and_tx(
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
@@ -4596,7 +4596,7 @@ fn paint_rect(
             dpi,
             |_, _| 255,
         )?;
-        overlay_simple_rect_stroke(sp_pr, rgb, width, height, x, y, w, h, dpi);
+        overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
         paint_rect_inner_and_tx(
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
@@ -4605,24 +4605,197 @@ fn paint_rect(
     if let Some(fill) = sp_pr.child_by_local("pattFill") {
         let patt = parse_patt_fill(pkg, part, fill)?;
         paint_patt_box(rgb, width, height, x, y, w, h, patt, dpi);
-        // 简单 1 / 2 像素实线仍可叠加；更复杂的描边不把整页卡死，图案先画出来。
-        if !line_is_clear(sp_pr) {
-            if let Ok(Some(stroke)) = stroke_color(sp_pr) {
-                let sw = stroke_px(sp_pr, dpi);
-                if sw == 1 || sw == 2 {
-                    let _ = paint_stroked_rect(rgb, width, height, x, y, w, h, None, stroke, sw);
-                }
-            }
-        }
+        overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
         paint_rect_inner_and_tx(
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
     }
+    // 仅在能画出图案/渐变/半透明描边时，才补画被简单直角路径跳过的填充。
+    // 未识别线型仍保持原样：不把整页卡死，也不把原先故意不画的描边或框硬画出来。
+    if parse_shape_line_fill(pkg, part, sp_pr)?.is_some() {
+        if let Some((color, alpha)) = leftover_axis_rect_fill(pkg, part, sp_pr)? {
+            if alpha == 255 {
+                fill_rect(rgb, width, height, x, y, w, h, color);
+            } else {
+                blend_rect(rgb, width, height, x, y, w, h, color, alpha);
+            }
+        }
+        overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
+        paint_rect_inner_and_tx(
+            sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+        );
+    }
     Ok(())
 }
 
-fn overlay_simple_rect_stroke(
+
+enum ShapeLineFill {
+    Patt(super::pattern_fill::PatternFill),
+    Grad(LinearGrad),
+    Solid { color: [u8; 3], alpha: u8 },
+}
+
+fn parse_shape_line_fill(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+) -> Result<Option<ShapeLineFill>, Error> {
+    if line_is_clear(sp_pr) {
+        return Ok(None);
+    }
+    if reject_fancy_line(sp_pr).is_err() {
+        return Ok(None);
+    }
+    let Some(ln) = sp_pr.child_by_local("ln") else {
+        return Ok(None);
+    };
+    if let Some(el) = ln.child_by_local("pattFill") {
+        return Ok(Some(ShapeLineFill::Patt(parse_patt_fill(pkg, part, el)?)));
+    }
+    if let Some(el) = ln.child_by_local("gradFill") {
+        return Ok(linear_gradient_el(pkg, part, el).map(ShapeLineFill::Grad));
+    }
+    if ln.child_by_local("blipFill").is_some() || ln.child_by_local("grpFill").is_some() {
+        return Ok(None);
+    }
+    if let Some(fill) = ln.child_by_local("solidFill") {
+        if stroke_color(sp_pr)?.is_some() {
+            return Ok(None);
+        }
+        if let Some(clr) = only_child(fill) {
+            if let Some((color, alpha)) = color_rgba(pkg, part, clr) {
+                if alpha == 0 {
+                    return Ok(None);
+                }
+                return Ok(Some(ShapeLineFill::Solid { color, alpha }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn apply_shape_line_fill(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    mask: &[u8],
+    fill: &ShapeLineFill,
+    dpi: RenderDpi,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+) {
+    match fill {
+        ShapeLineFill::Patt(patt) => {
+            apply_patt_stroke_mask(rgb, width, height, mask, *patt, dpi, box_x, box_y);
+        }
+        ShapeLineFill::Grad(grad) => {
+            apply_gradient_stroke_mask(
+                rgb, width, height, mask, grad, box_x, box_y, box_w, box_h,
+            );
+        }
+        ShapeLineFill::Solid { color, alpha } => {
+            apply_solid_stroke_mask(rgb, width, height, mask, *color, *alpha);
+        }
+    }
+}
+
+fn apply_solid_stroke_mask(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    mask: &[u8],
+    color: [u8; 3],
+    alpha: u8,
+) {
+    let Some((x0, y0, x1, y1)) = rgb_mask_bounds(mask, width, height) else {
+        return;
+    };
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cov = rgb_mask_cover(mask, width, height, x, y);
+            if cov == 0 {
+                continue;
+            }
+            if alpha == 255 {
+                blend(rgb, width, height, x, y, color, cov);
+            } else {
+                let cov = ((u16::from(cov) * u16::from(alpha) + 127) / 255) as u8;
+                blend_src_over(rgb, width, height, x, y, color, cov);
+            }
+        }
+    }
+}
+
+fn write_mask_cover(mask: &mut [u8], width: u32, height: u32, x: i32, y: i32, cov: u8) {
+    if cov == 0 || x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+        return;
+    }
+    let i = (y as usize * width as usize + x as usize) * 3;
+    mask[i] = mask[i].max(cov);
+    mask[i + 1] = mask[i + 1].max(cov);
+    mask[i + 2] = mask[i + 2].max(cov);
+}
+
+fn blank_rgb_mask(width: u32, height: u32) -> Vec<u8> {
+    vec![0u8; width as usize * height as usize * 3]
+}
+
+fn paint_rect_outline_mask(
+    mask: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    stroke_f: f64,
+) {
+    if w <= 0 || h <= 0 || stroke_f <= 0.0 {
+        return;
+    }
+    let x0 = f64::from(x);
+    let y0 = f64::from(y);
+    let x1 = f64::from(x + w);
+    let y1 = f64::from(y + h);
+    let pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)];
+    stroke_open_polyline(
+        mask,
+        width,
+        height,
+        &pts,
+        stroke_f,
+        LineCapKind::Flat,
+        [255, 255, 255],
+    );
+}
+
+fn leftover_axis_rect_fill(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+) -> Result<Option<([u8; 3], u8)>, Error> {
+    if let Some(fill) = sp_pr.child_by_local("solidFill") {
+        if let Some(clr) = only_child(fill) {
+            if let Some(pair) = color_rgba(pkg, part, clr) {
+                return Ok(Some(pair));
+            }
+        }
+        if let Some(color) = opaque_rgb(fill) {
+            return Ok(Some((color, 255)));
+        }
+    }
+    if let Some(color) = scheme_rect_color(pkg, part, sp_pr)? {
+        return Ok(Some((color, 255)));
+    }
+    Ok(None)
+}
+
+fn overlay_rect_line(
+    pkg: &Package,
+    part: &str,
     sp_pr: &Element,
     rgb: &mut [u8],
     width: u32,
@@ -4632,10 +4805,29 @@ fn overlay_simple_rect_stroke(
     w: i32,
     h: i32,
     dpi: RenderDpi,
-) {
-    // 简单 1 / 2 像素实线仍可叠加；更复杂的描边不把整页卡死，填充先画出来。
+) -> Result<(), Error> {
     if line_is_clear(sp_pr) {
-        return;
+        return Ok(());
+    }
+    if let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? {
+        let stroke_f = stroke_width_f(sp_pr, dpi);
+        if stroke_f > 0.0 && w > 0 && h > 0 {
+            let mut mask = blank_rgb_mask(width, height);
+            paint_rect_outline_mask(&mut mask, width, height, x, y, w, h, stroke_f);
+            apply_shape_line_fill(
+                rgb,
+                width,
+                height,
+                &mask,
+                &fill,
+                dpi,
+                f64::from(x),
+                f64::from(y),
+                f64::from(w),
+                f64::from(h),
+            );
+        }
+        return Ok(());
     }
     if let Ok(Some(stroke)) = stroke_color(sp_pr) {
         let sw = stroke_px(sp_pr, dpi);
@@ -4643,7 +4835,220 @@ fn overlay_simple_rect_stroke(
             let _ = paint_stroked_rect(rgb, width, height, x, y, w, h, None, stroke, sw);
         }
     }
+    Ok(())
 }
+
+fn overlay_ellipse_line(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    oval: &Oval,
+    turned: bool,
+) -> Result<(), Error> {
+    let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? else {
+        return Ok(());
+    };
+    if oval.stroke_f <= 0.0 || oval.w <= 0.0 || oval.h <= 0.0 {
+        return Ok(());
+    }
+    let mut mask = blank_rgb_mask(width, height);
+    if turned {
+        paint_ellipse_turned_outline_mask(&mut mask, width, height, oval);
+    } else {
+        paint_ellipse_outline_mask(&mut mask, width, height, oval);
+    }
+    apply_shape_line_fill(
+        rgb, width, height, &mask, &fill, dpi, oval.x, oval.y, oval.w, oval.h,
+    );
+    Ok(())
+}
+
+fn paint_ellipse_outline_mask(mask: &mut [u8], width: u32, height: u32, oval: &Oval) {
+    let cx = oval.x + oval.w / 2.0;
+    let cy = oval.y + oval.h / 2.0;
+    let rx = oval.w / 2.0;
+    let ry = oval.h / 2.0;
+    let half = oval.stroke_f / 2.0;
+    let outer_rx = rx + half;
+    let outer_ry = ry + half;
+    let inner_rx = (rx - half).max(0.0);
+    let inner_ry = (ry - half).max(0.0);
+    let x0 = (oval.x - half).floor() as i32 - 1;
+    let y0 = (oval.y - half).floor() as i32 - 1;
+    let x1 = (oval.x + oval.w + half).ceil() as i32 + 1;
+    let y1 = (oval.y + oval.h + half).ceil() as i32 + 1;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let outer = ellipse_cover(px, py, cx, cy, outer_rx, outer_ry);
+            let inner = if inner_rx > 0.0 && inner_ry > 0.0 {
+                ellipse_cover(px, py, cx, cy, inner_rx, inner_ry)
+            } else {
+                0.0
+            };
+            let cov = cover_byte((outer - inner).clamp(0.0, 1.0), 255);
+            write_mask_cover(mask, width, height, px, py, cov);
+        }
+    }
+}
+
+fn paint_ellipse_turned_outline_mask(mask: &mut [u8], width: u32, height: u32, oval: &Oval) {
+    let cx = oval.x + oval.w / 2.0;
+    let cy = oval.y + oval.h / 2.0;
+    let rx = oval.w / 2.0;
+    let ry = oval.h / 2.0;
+    let half = oval.stroke_f / 2.0;
+    let outer_rx = rx + half;
+    let outer_ry = ry + half;
+    let inner_rx = (rx - half).max(0.0);
+    let inner_ry = (ry - half).max(0.0);
+    let pad = oval.stroke_f.max(0.0) + 2.0;
+    let (x0, y0, x1, y1) = turned_aabb(oval.x, oval.y, oval.w, oval.h, oval.ang, pad);
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (lx, ly) = world_to_local(
+                f64::from(px) + 0.5,
+                f64::from(py) + 0.5,
+                cx,
+                cy,
+                oval.ang,
+                oval.flip_h,
+                oval.flip_v,
+            );
+            let outer = ellipse_cover_at(lx, ly, cx, cy, outer_rx, outer_ry);
+            let inner = if inner_rx > 0.0 && inner_ry > 0.0 {
+                ellipse_cover_at(lx, ly, cx, cy, inner_rx, inner_ry)
+            } else {
+                0.0
+            };
+            let cov = cover_byte((outer - inner).clamp(0.0, 1.0), 255);
+            write_mask_cover(mask, width, height, px, py, cov);
+        }
+    }
+}
+
+fn overlay_round_line(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    round: &Round,
+    turned: bool,
+) -> Result<(), Error> {
+    let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? else {
+        return Ok(());
+    };
+    if round.stroke_f <= 0.0 || round.wf <= 0.0 || round.hf <= 0.0 {
+        return Ok(());
+    }
+    let mut mask = blank_rgb_mask(width, height);
+    paint_round_outline_mask(&mut mask, width, height, round, turned);
+    apply_shape_line_fill(
+        rgb, width, height, &mask, &fill, dpi, round.xf, round.yf, round.wf, round.hf,
+    );
+    Ok(())
+}
+
+fn paint_round_outline_mask(mask: &mut [u8], width: u32, height: u32, round: &Round, turned: bool) {
+    let half = round.stroke_f / 2.0;
+    let x = round.xf;
+    let y = round.yf;
+    let w = round.wf;
+    let h = round.hf;
+    let r = round.radius_f;
+    let pad = round.stroke_f.max(0.0) + 2.0;
+    let (x0, y0, x1, y1) = if turned {
+        turned_aabb(x, y, w, h, round.ang, pad)
+    } else {
+        (
+            (x - half).floor() as i32 - 1,
+            (y - half).floor() as i32 - 1,
+            (x + w + half).ceil() as i32 + 1,
+            (y + h + half).ceil() as i32 + 1,
+        )
+    };
+    let cx = x + w / 2.0;
+    let cy = y + h / 2.0;
+    let iw = (w - round.stroke_f).max(0.0);
+    let ih = (h - round.stroke_f).max(0.0);
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (lx, ly) = if turned {
+                world_to_local(
+                    f64::from(px) + 0.5,
+                    f64::from(py) + 0.5,
+                    cx,
+                    cy,
+                    round.ang,
+                    round.flip_h,
+                    round.flip_v,
+                )
+            } else {
+                (f64::from(px) + 0.5, f64::from(py) + 0.5)
+            };
+            let outer = inside_round_at(
+                lx,
+                ly,
+                x - half,
+                y - half,
+                w + round.stroke_f,
+                h + round.stroke_f,
+                r + half,
+            );
+            let inner = iw > 0.0
+                && ih > 0.0
+                && inside_round_at(lx, ly, x + half, y + half, iw, ih, (r - half).max(0.0));
+            if outer && !inner {
+                write_mask_cover(mask, width, height, px, py, 255);
+            }
+        }
+    }
+}
+
+fn overlay_geom_lines(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    lines: &[&[(f64, f64)]],
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+) -> Result<(), Error> {
+    let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? else {
+        return Ok(());
+    };
+    let stroke_f = stroke_width_f(sp_pr, dpi);
+    if stroke_f <= 0.0 || lines.is_empty() {
+        return Ok(());
+    }
+    let mut mask = blank_rgb_mask(width, height);
+    for line in lines {
+        stroke_open_polyline(
+            &mut mask,
+            width,
+            height,
+            line,
+            stroke_f,
+            LineCapKind::Round,
+            [255, 255, 255],
+        );
+    }
+    apply_shape_line_fill(rgb, width, height, &mask, &fill, dpi, box_x, box_y, box_w, box_h);
+    Ok(())
+}
+
+
 
 fn paint_ellipse(
     pkg: &Package,
@@ -4788,6 +5193,7 @@ fn paint_ellipse(
         }
     }
     fill_ellipse(rgb, width, height, &oval);
+    overlay_ellipse_line(pkg, part, sp_pr, rgb, width, height, dpi, &oval, false)?;
     let cx = oval.x + oval.w / 2.0;
     let cy = oval.y + oval.h / 2.0;
     let rx = oval.w / 2.0;
@@ -5051,6 +5457,7 @@ fn paint_round(
             color,
         );
     }
+    overlay_round_line(pkg, part, sp_pr, rgb, width, height, dpi, &round, false)?;
     paint_inner_shadow_if_any(
         rgb,
         width,
@@ -5220,6 +5627,7 @@ fn paint_ellipse_turned(
         );
     }
     fill_ellipse_turned(rgb, width, height, oval);
+    overlay_ellipse_line(pkg, part, sp_pr, rgb, width, height, dpi, oval, true)?;
     paint_inner_shadow_if_any(
         rgb, width, height, dpi, effects, oval.ang, x0, y0, x1, y1, &cover,
     );
@@ -5411,6 +5819,7 @@ fn paint_round_turned(
         );
     }
     fill_round_turned(rgb, width, height, round);
+    overlay_round_line(pkg, part, sp_pr, rgb, width, height, dpi, round, true)?;
     paint_inner_shadow_if_any(
         rgb, width, height, dpi, effects, round.ang, x0, y0, x1, y1, &cover,
     );
@@ -5834,11 +6243,13 @@ fn stroke_color(sp_pr: &Element) -> Result<Option<[u8; 3]>, Error> {
         .child_by_local("ln")
         .and_then(|ln| ln.child_by_local("solidFill"))
     else {
-        return Err(unsupported());
+        return Ok(None);
     };
-    let (color, alpha) = rgba_of(fill).ok_or_else(unsupported)?;
+    let Some((color, alpha)) = rgba_of(fill) else {
+        return Ok(None);
+    };
     if alpha != 255 {
-        return Err(unsupported());
+        return Ok(None);
     }
     Ok(Some(color))
 }
@@ -10705,10 +11116,27 @@ fn paint_geom_layers(
         }
     }
     }
+    let mut stroke_owned: Vec<Vec<(f64, f64)>> = Vec::new();
+    for layer in layers {
+        if !layer.strokes.is_empty() {
+            continue;
+        }
+        for ring in &layer.rings {
+            if ring.len() < 2 {
+                continue;
+            }
+            let mut pts = ring.clone();
+            if pts.first() != pts.last() {
+                pts.push(ring[0]);
+            }
+            stroke_owned.push(pts);
+        }
+    }
     let stroke_lines: Vec<&[(f64, f64)]> = layers
         .iter()
         .flat_map(|layer| layer.strokes.iter().map(|line| line.as_slice()))
         .filter(|line| line.len() >= 2)
+        .chain(stroke_owned.iter().map(|line| line.as_slice()))
         .collect();
     if !stroke_lines.is_empty() {
         if let Some((color, stroke_f)) = simple_preset_stroke(pkg, part, sp, sp_pr, dpi) {
@@ -10723,6 +11151,21 @@ fn paint_geom_layers(
                     color,
                 );
             }
+        } else {
+            overlay_geom_lines(
+                pkg,
+                part,
+                sp_pr,
+                rgb,
+                width,
+                height,
+                dpi,
+                &stroke_lines,
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+            )?;
         }
     }
     if !fill_parts.is_empty() {
