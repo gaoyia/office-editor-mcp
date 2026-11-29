@@ -382,6 +382,8 @@ pub(super) struct OtherSpec {
     pub(super) ser_lines: bool,
     pub(super) split_last: usize,
     pub(super) bubble_scale: f64,
+    pub(super) of_pie_bar: bool,
+    pub(super) radar_style: RadarStyle,
 }
 
 impl Default for OtherSpec {
@@ -393,6 +395,8 @@ impl Default for OtherSpec {
             ser_lines: false,
             split_last: 3,
             bubble_scale: 100.0,
+            of_pie_bar: false,
+            radar_style: RadarStyle::Marker,
         }
     }
 }
@@ -404,6 +408,13 @@ pub(super) enum OtherKind {
     Bubble,
     Stock,
     SurfaceTop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RadarStyle {
+    Marker,
+    Standard,
+    Filled,
 }
 
 /// Close-enough 3D view parameters. Explicit XML values win; omitted

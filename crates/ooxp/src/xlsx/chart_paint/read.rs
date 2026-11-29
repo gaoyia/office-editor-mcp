@@ -507,6 +507,7 @@ pub(super) fn read_linear_frame_grad(
     }))
 }
 
+#[allow(dead_code)]
 pub(super) fn read_chart(
     root: &Element,
     accents: [[u8; 3]; 6],
@@ -514,7 +515,20 @@ pub(super) fn read_chart(
     sheet: &str,
     dpi: RenderDpi,
 ) -> Result<ColumnChart, Error> {
+    // Excel / unit-test path keeps the existing official-gold thresholds.
+    read_chart_hosted(root, accents, cells, sheet, dpi, ChartHost::Excel)
+}
+
+pub(super) fn read_chart_hosted(
+    root: &Element,
+    accents: [[u8; 3]; 6],
+    cells: Option<&super::super::sparkline::CellCache>,
+    sheet: &str,
+    dpi: RenderDpi,
+    host: ChartHost,
+) -> Result<ColumnChart, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    let slide = matches!(host, ChartHost::Slide);
     let chart = root.child_by_local("chart").ok_or_else(unsupported)?;
     let plot = chart.child_by_local("plotArea").ok_or_else(unsupported)?;
     let wrappers: Vec<&Element> = plot
@@ -798,7 +812,11 @@ pub(super) fn read_chart(
             // Close-enough: holeSize is percent of the outer diameter.
             // ECMA default is 50; official F25 gold writes 50. Out of 10..=90 stays NI.
             let hole = number_val(wrapper, "holeSize").unwrap_or(50.0);
-            if !hole.is_finite() || !(10.0..=90.0).contains(&hole) {
+            // Excel keeps the official-gold 10..=90 hole. A slide may also
+            // paint a smaller official-exportable hole such as 5.
+            let hole_ok = hole.is_finite()
+                && ((10.0..=90.0).contains(&hole) || (slide && (1.0..=90.0).contains(&hole)));
+            if !hole_ok {
                 return Err(unsupported());
             }
             hole_size = Some(hole);
@@ -809,7 +827,10 @@ pub(super) fn read_chart(
                 .child_by_local("ofPieType")
                 .and_then(|el| el.attr_local("val"))
                 .unwrap_or("pie");
-            if typ != "pie" {
+            // Excel keeps pie-of-pie only. A slide may also paint bar-of-pie
+            // with the existing close-enough of-pie layout (bar instead of
+            // the second pie). Residuals stay under review.
+            if typ != "pie" && !(slide && typ == "bar") {
                 return Err(unsupported());
             }
             if wrapper
@@ -856,6 +877,8 @@ pub(super) fn read_chart(
                 ser_lines: wrapper.child_by_local("serLines").is_some(),
                 split_last: 3,
                 bubble_scale: 100.0,
+                of_pie_bar: typ == "bar",
+                radar_style: RadarStyle::Marker,
             });
             PlotKind::Pie
         }
@@ -864,17 +887,22 @@ pub(super) fn read_chart(
                 .child_by_local("radarStyle")
                 .and_then(|el| el.attr_local("val"))
                 .unwrap_or("standard");
-            // Official F25 gold is radarStyle=marker (lines + markers).
-            // filled / standard stay NI without gold.
-            if style != "marker" {
-                return Err(unsupported());
-            }
+            // Official F25 gold / Excel export is radarStyle=marker.
+            // A slide may also paint standard (lines only) or filled
+            // (filled polygon) close-enough. Residuals stay under review.
+            let radar_style = match style {
+                "marker" => RadarStyle::Marker,
+                "standard" if slide => RadarStyle::Standard,
+                "filled" if slide => RadarStyle::Filled,
+                _ => return Err(unsupported()),
+            };
             if flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
             data_labels_hidden(wrapper.child_by_local("dLbls"))?;
             other = Some(OtherSpec {
                 kind: OtherKind::Radar,
+                radar_style,
                 ..OtherSpec::default()
             });
             PlotKind::StandardLine
@@ -1172,14 +1200,17 @@ pub(super) fn read_chart(
     if let Some(gap) = up_down_gap {
         gap_width = gap;
     }
-    let overlap = number_val(wrapper, "overlap").unwrap_or(0.0);
+    let mut overlap = number_val(wrapper, "overlap").unwrap_or(0.0);
     // Official Excel 16 stacked / percentStacked barChart writes overlap=100.
-    // lineChart / areaChart have no overlap element.
+    // lineChart / areaChart have no overlap element. Excel keeps that gate.
+    // A slide that only changes grouping (no overlap element) still paints
+    // as fully overlapping stacked bars/columns, close enough to Office.
     if stacking != Stacking::Clustered
         && matches!(kind, PlotKind::ClusteredColumn | PlotKind::ClusteredBar)
     {
         match number_val(wrapper, "overlap") {
             Some(v) if (v - 100.0).abs() <= 1e-9 => {}
+            _ if slide => overlap = 100.0,
             _ => return Err(unsupported()),
         }
     }
@@ -1466,7 +1497,12 @@ pub(super) fn read_chart(
             marker_color: style.marker_color,
             line_color,
             x_values,
-            invert_if_negative: is_bar && flag(ser, "invertIfNegative").unwrap_or(true),
+            // OOXML default invertIfNegative is true, but official stacked
+            // bar/column paints still export when the flag is omitted. Excel
+            // keeps the existing reject; a slide treats an omitted flag as
+            // false so grouping-only stacked columns can paint.
+            invert_if_negative: is_bar
+                && flag(ser, "invertIfNegative").unwrap_or(!(slide && stacking != Stacking::Clustered)),
             point_inversion,
             negative_outline,
             value_label,
@@ -1930,16 +1966,20 @@ pub(super) fn read_chart(
                 return Err(unsupported());
             }
         }
-        // Official xlLineStacked writes c:marker/symbol=none. Auto or shaped
-        // markers on stacked lines are not uniquely locked.
+        // Official xlLineStacked / Excel export writes c:marker/symbol=none.
+        // A slide may also paint auto or shaped markers on a stacked line.
+        // Official stacked area writes valAx crossBetween=midCat; a slide
+        // that only changes grouping (between) still paints with the
+        // existing between layout. Residuals stay under review.
         if kind == PlotKind::StandardLine
             && series
                 .iter()
                 .any(|ser| !matches!(ser.marker, MarkerKind::None))
+            && !slide
         {
             return Err(unsupported());
         }
-        if kind == PlotKind::StandardArea && !area_midcat {
+        if kind == PlotKind::StandardArea && !area_midcat && !slide {
             return Err(unsupported());
         }
         if !matches!(

@@ -183,20 +183,47 @@ fn draw_of_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, spec: &OtherSpec
     }
 
     let sec_sum: f64 = second.iter().map(|p| p.1).sum();
+    let bar_w = (sec_d * 0.28).max(8.0);
+    let bar_h = sec_d.max(8.0);
+    let bar_x = sec_cx - bar_w / 2.0;
+    let bar_top = sec_cy - bar_h / 2.0;
     if sec_sum > 0.0 {
-        let mut s0 = 0.0;
-        for (idx, value) in &second {
-            let end = s0 + 360.0 * (value / sec_sum);
-            let fill = pie_slice_fill(chart, *idx);
-            if fill.alpha > 0 {
-                canvas.fill_wedge(sec_cx, sec_cy, sec_r, s0, end, fill.color, fill.alpha);
+        if spec.of_pie_bar {
+            // Close-enough bar-of-pie: a vertical stacked bar on the right.
+            let mut y = bar_top + bar_h;
+            for (idx, value) in &second {
+                let h = bar_h * (value / sec_sum);
+                y -= h;
+                let fill = pie_slice_fill(chart, *idx);
+                if fill.alpha > 0 && h > 0.0 {
+                    canvas.fill_fractional_rect_cov(
+                        &Rect {
+                            x: bar_x,
+                            y,
+                            w: bar_w,
+                            h,
+                        },
+                        fill.color,
+                        fill.alpha,
+                    );
+                }
             }
-            s0 = end;
+        } else {
+            let mut s0 = 0.0;
+            for (idx, value) in &second {
+                let end = s0 + 360.0 * (value / sec_sum);
+                let fill = pie_slice_fill(chart, *idx);
+                if fill.alpha > 0 {
+                    canvas.fill_wedge(sec_cx, sec_cy, sec_r, s0, end, fill.color, fill.alpha);
+                }
+                s0 = end;
+            }
         }
     }
 
     if spec.ser_lines && other_sum > 0.0 && sec_r > 0.0 {
-        // Close-enough connectors from the Other slice chord to the second pie.
+        // Close-enough connectors from the Other slice chord to the second pie
+        // or to the stacked bar.
         let mid_a = ((other_start + other_end) / 2.0).to_radians();
         let a0 = other_start.to_radians();
         let a1 = other_end.to_radians();
@@ -209,8 +236,16 @@ fn draw_of_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, spec: &OtherSpec
             main_cy - a1.cos() * main_r,
         );
         let left = (sec_cx - sec_r, sec_cy);
-        let left_top = (sec_cx - sec_r * 0.3, sec_cy - sec_r * 0.85);
-        let left_bot = (sec_cx - sec_r * 0.3, sec_cy + sec_r * 0.85);
+        let left_top = if spec.of_pie_bar {
+            (bar_x, bar_top)
+        } else {
+            (sec_cx - sec_r * 0.3, sec_cy - sec_r * 0.85)
+        };
+        let left_bot = if spec.of_pie_bar {
+            (bar_x, bar_top + bar_h)
+        } else {
+            (sec_cx - sec_r * 0.3, sec_cy + sec_r * 0.85)
+        };
         let _ = mid_a;
         canvas.stroke_segment(p0.0, p0.1, left_top.0, left_top.1, 1.0, [90, 90, 90]);
         canvas.stroke_segment(p1.0, p1.1, left_bot.0, left_bot.1, 1.0, [90, 90, 90]);
@@ -302,6 +337,15 @@ pub(super) fn paint_radar(
             let r = ((v - scale.min) / (scale.max - scale.min).max(1e-12) * r_max).max(0.0);
             pts.push(radar_point(cx, cy, r, i, n_cat));
         }
+        let radar_style = chart
+            .other
+            .as_ref()
+            .map(|spec| spec.radar_style)
+            .unwrap_or(RadarStyle::Marker);
+        if radar_style == RadarStyle::Filled && pts.len() >= 3 {
+            // Close-enough filled radar: a translucent polygon, then the outline.
+            canvas.fill_polygon_alpha(&pts, color, 160);
+        }
         if pts.len() >= 2 {
             for w in 0..pts.len() {
                 let a = pts[w];
@@ -309,8 +353,10 @@ pub(super) fn paint_radar(
                 canvas.stroke_segment(a.0, a.1, b.0, b.1, 1.5, color);
             }
         }
-        for p in &pts {
-            paint_marker(canvas, ser.marker, p.0, p.1, ser.marker_color.unwrap_or(color));
+        if radar_style == RadarStyle::Marker {
+            for p in &pts {
+                paint_marker(canvas, ser.marker, p.0, p.1, ser.marker_color.unwrap_or(color));
+            }
         }
     }
     finish_frame(

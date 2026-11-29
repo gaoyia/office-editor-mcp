@@ -12442,22 +12442,7 @@ fn incomplete_or_unlisted_chart_variants_still_export() {
         ),
     ];
     for (tag, typ, series, edit) in cases {
-        let src = chart_deck(tag, typ, series.clone());
-        let deck = if let Some(edit) = edit {
-            let dst = tmp(&format!("{tag}-edit"));
-            rewrite_chart(&src, &dst, edit);
-            dst
-        } else {
-            src
-        };
-        let (w, rgb) = export_slide_png(&deck, tag);
-        assert_eq!(w, 1280, "{tag} width");
-        assert_eq!(rgb.len(), 1280 * 720 * 3, "{tag} size");
-        assert_eq!(
-            pixel(&rgb, w, 0, 0),
-            [0xAA, 0xBB, 0xCC],
-            "{tag} page corner"
-        );
+        export_chart_ok(tag, typ, series.clone(), *edit);
     }
 }
 

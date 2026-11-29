@@ -124,7 +124,7 @@ pub(crate) fn render_chart_with_media(
     } else {
         None
     };
-    let chart = read_chart(root, accents, cells, sheet, dpi)?;
+    let chart = read_chart_hosted(root, accents, cells, sheet, dpi, host)?;
     let font = font_bytes.and_then(|bytes| Font::from_bytes(bytes, FontSettings::default()).ok());
     let mut canvas = Canvas::with_dpi(width, height, dpi);
     canvas.excel_layout = matches!(host, ChartHost::Excel);
