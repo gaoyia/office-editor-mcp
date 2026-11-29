@@ -167,7 +167,7 @@ fn paint_page_background(
                     return Ok(());
                 }
             }
-            if let Some(grad) = page_linear_gradient(pr) {
+            if let Some(grad) = page_linear_gradient(pkg, part, pr) {
                 fill_gradient(rgb, width, height, 0, 0, width as i32, height as i32, grad);
                 return Ok(());
             }
@@ -196,7 +196,7 @@ fn paint_page_background(
     Ok(())
 }
 
-fn page_linear_gradient(pr: &Element) -> Option<LinearGrad> {
+fn page_linear_gradient(pkg: &Package, part: &str, pr: &Element) -> Option<LinearGrad> {
     if pr
         .attr("shadeToTitle")
         .is_some_and(|val| val == "1" || val.eq_ignore_ascii_case("true"))
@@ -212,7 +212,7 @@ fn page_linear_gradient(pr: &Element) -> Option<LinearGrad> {
         }
     }
     let _ = fill?;
-    let grad = linear_gradient(pr)?;
+    let grad = linear_gradient(pkg, part, pr)?;
     if grad_is_translucent(&grad) {
         return None;
     }
@@ -2478,6 +2478,8 @@ fn paint_stroke_with_effects(
 }
 
 fn paint_connector_stroke(
+    pkg: &Package,
+    part: &str,
     rgb: &mut [u8],
     width: u32,
     height: u32,
@@ -2537,6 +2539,12 @@ fn paint_connector_stroke(
         }
         three_mask = Some(mask);
     }
+    let ln = sp_pr.child_by_local("ln");
+    let patt = ln
+        .and_then(|ln| ln.child_by_local("pattFill"))
+        .map(|fill| parse_patt_fill(pkg, part, fill))
+        .transpose()?;
+    let blip = ln.and_then(|ln| ln.child_by_local("blipFill"));
     if let Some(grad) = stroke.grad {
         let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
         paint_stroke(&mut mask, [255, 255, 255])?;
@@ -2568,6 +2576,113 @@ fn paint_connector_stroke(
         apply_gradient_stroke_mask(
             rgb, width, height, &mask, &grad, box_x, box_y, box_w, box_h,
         );
+        if let (Some((x0, y0, x1, y1)), Some(inner)) = (bounds, effects.inner_shadow.as_ref()) {
+            super::outer_shadow::paint_inner_shadow(
+                rgb,
+                width,
+                height,
+                dpi,
+                inner,
+                shape_rot,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| rgb_mask_cover(&mask, width, height, px, py),
+            );
+        }
+    } else if let Some(patt) = patt {
+        let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
+        paint_stroke(&mut mask, [255, 255, 255])?;
+        let bounds = rgb_mask_bounds(&mask, width, height);
+        if !effects.is_empty() {
+            if let Some((x0, y0, x1, y1)) = bounds {
+                paint_shape_effects(
+                    rgb,
+                    width,
+                    height,
+                    dpi,
+                    effects,
+                    shape_rot,
+                    box_x,
+                    box_y,
+                    box_w,
+                    box_h,
+                    flip_h,
+                    flip_v,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    |px, py| rgb_mask_cover(&mask, width, height, px, py),
+                    |px, py| (stroke.color, rgb_mask_cover(&mask, width, height, px, py)),
+                );
+            }
+        }
+        apply_patt_stroke_mask(
+            rgb, width, height, &mask, patt, dpi, box_x, box_y,
+        );
+        if let (Some((x0, y0, x1, y1)), Some(inner)) = (bounds, effects.inner_shadow.as_ref()) {
+            super::outer_shadow::paint_inner_shadow(
+                rgb,
+                width,
+                height,
+                dpi,
+                inner,
+                shape_rot,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| rgb_mask_cover(&mask, width, height, px, py),
+            );
+        }
+    } else if let Some(fill) = blip {
+        let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
+        paint_stroke(&mut mask, [255, 255, 255])?;
+        let bounds = rgb_mask_bounds(&mask, width, height);
+        if !effects.is_empty() {
+            if let Some((x0, y0, x1, y1)) = bounds {
+                paint_shape_effects(
+                    rgb,
+                    width,
+                    height,
+                    dpi,
+                    effects,
+                    shape_rot,
+                    box_x,
+                    box_y,
+                    box_w,
+                    box_h,
+                    flip_h,
+                    flip_v,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    |px, py| rgb_mask_cover(&mask, width, height, px, py),
+                    |px, py| (stroke.color, rgb_mask_cover(&mask, width, height, px, py)),
+                );
+            }
+        }
+        let dx = box_x.round() as i32;
+        let dy = box_y.round() as i32;
+        let dw = box_w.round().max(1.0) as u32;
+        let dh = box_h.round().max(1.0) as u32;
+        paint_blip_fill(
+            pkg,
+            part,
+            fill,
+            dx,
+            dy,
+            dw,
+            dh,
+            rgb,
+            width,
+            height,
+            dpi,
+            |px, py| rgb_mask_cover(&mask, width, height, px, py),
+        )?;
         if let (Some((x0, y0, x1, y1)), Some(inner)) = (bounds, effects.inner_shadow.as_ref()) {
             super::outer_shadow::paint_inner_shadow(
                 rgb,
@@ -2651,6 +2766,34 @@ fn apply_gradient_stroke_mask(
                 continue;
             }
             let cov = ((u16::from(cov) * u16::from(alpha)) / 255) as u8;
+            blend(rgb, width, height, x, y, color, cov);
+        }
+    }
+}
+
+fn apply_patt_stroke_mask(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    mask: &[u8],
+    patt: super::pattern_fill::PatternFill,
+    dpi: RenderDpi,
+    box_x: f64,
+    box_y: f64,
+) {
+    let Some((x0, y0, x1, y1)) = rgb_mask_bounds(mask, width, height) else {
+        return;
+    };
+    let bx = box_x.round() as i32;
+    let by = box_y.round() as i32;
+    let dpi_f = dpi.get();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cov = rgb_mask_cover(mask, width, height, x, y);
+            if cov == 0 {
+                continue;
+            }
+            let color = patt.color_at(x - bx, y - by, dpi_f);
             blend(rgb, width, height, x, y, color, cov);
         }
     }
@@ -2763,6 +2906,8 @@ fn paint_line(
     }
     let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
     paint_connector_stroke(
+        pkg,
+        part,
         rgb,
         width,
         height,
@@ -3905,6 +4050,8 @@ fn paint_elbow(
     let pts = rotate_pts(&pts, mid.0, mid.1, ang);
     let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
     paint_connector_stroke(
+        pkg,
+        part,
         rgb,
         width,
         height,
@@ -4073,6 +4220,8 @@ fn paint_curve(
     let pts = rotate_pts(&pts, mid.0, mid.1, ang);
     let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
     paint_connector_stroke(
+        pkg,
+        part,
         rgb,
         width,
         height,
@@ -4404,20 +4553,15 @@ fn paint_rect(
         return Ok(());
     }
     if sp_pr.child_by_local("gradFill").is_some() {
-        let grad = linear_gradient(sp_pr).ok_or_else(unsupported)?;
-        if !line_is_clear(sp_pr) {
-            return Err(unsupported());
-        }
+        let grad = linear_gradient(pkg, part, sp_pr).ok_or_else(unsupported)?;
         fill_gradient(rgb, width, height, x, y, w, h, grad);
+        overlay_simple_rect_stroke(sp_pr, rgb, width, height, x, y, w, h, dpi);
         paint_rect_inner_and_tx(
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
-        if !line_is_clear(sp_pr) {
-            return Err(unsupported());
-        }
         paint_blip_fill(
             pkg,
             part,
@@ -4432,6 +4576,7 @@ fn paint_rect(
             dpi,
             |_, _| 255,
         )?;
+        overlay_simple_rect_stroke(sp_pr, rgb, width, height, x, y, w, h, dpi);
         paint_rect_inner_and_tx(
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
@@ -4457,6 +4602,29 @@ fn paint_rect(
     Ok(())
 }
 
+fn overlay_simple_rect_stroke(
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    dpi: RenderDpi,
+) {
+    // 简单 1 / 2 像素实线仍可叠加；更复杂的描边不把整页卡死，填充先画出来。
+    if line_is_clear(sp_pr) {
+        return;
+    }
+    if let Ok(Some(stroke)) = stroke_color(sp_pr) {
+        let sw = stroke_px(sp_pr, dpi);
+        if sw == 1 || sw == 2 {
+            let _ = paint_stroked_rect(rgb, width, height, x, y, w, h, None, stroke, sw);
+        }
+    }
+}
+
 fn paint_ellipse(
     pkg: &Package,
     part: &str,
@@ -4469,7 +4637,7 @@ fn paint_ellipse(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    let Some(oval) = oval_box(sp_pr, chain, dpi)? else {
+    let Some(oval) = oval_box(pkg, part, sp_pr, chain, dpi)? else {
         return Ok(());
     };
     if oval_is_turned(&oval) {
@@ -4644,7 +4812,7 @@ fn paint_round(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    let Some(round) = round_box(sp_pr, chain, dpi)? else {
+    let Some(round) = round_box(pkg, part, sp_pr, chain, dpi)? else {
         return Ok(());
     };
     if round_is_turned(&round) {
@@ -5370,6 +5538,8 @@ struct Round {
 }
 
 fn oval_box(
+    pkg: &Package,
+    part: &str,
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     dpi: RenderDpi,
@@ -5382,7 +5552,7 @@ fn oval_box(
     if w <= 0.0 || h <= 0.0 || emu_px(ecx, dpi) <= 0 || emu_px(ecy, dpi) <= 0 {
         return Ok(None);
     }
-    let (fill, grad) = shape_paint(sp_pr)?;
+    let (fill, grad) = shape_paint(pkg, part, sp_pr)?;
     Ok(Some(Oval {
         x: emu_f(ex, dpi),
         y: emu_f(ey, dpi),
@@ -5399,6 +5569,8 @@ fn oval_box(
 }
 
 fn round_box(
+    pkg: &Package,
+    part: &str,
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     dpi: RenderDpi,
@@ -5416,7 +5588,7 @@ fn round_box(
     if w <= 0 || h <= 0 {
         return Ok(None);
     }
-    let (fill, grad) = shape_paint(sp_pr)?;
+    let (fill, grad) = shape_paint(pkg, part, sp_pr)?;
     Ok(Some(Round {
         x,
         y,
@@ -5464,7 +5636,7 @@ fn empty_fill() -> RgbaFill {
 }
 
 /// 纯色、两色直线渐变，或两停点 `circle`/`rect`/`shape` 路径渐变。图片填充由调用方另画。解析不了的渐变让整页失败。
-fn shape_paint(sp_pr: &Element) -> Result<(RgbaFill, Option<LinearGrad>), Error> {
+fn shape_paint(pkg: &Package, part: &str, sp_pr: &Element) -> Result<(RgbaFill, Option<LinearGrad>), Error> {
     if sp_pr.child_by_local("noFill").is_some() {
         return Ok((empty_fill(), None));
     }
@@ -5479,7 +5651,7 @@ fn shape_paint(sp_pr: &Element) -> Result<(RgbaFill, Option<LinearGrad>), Error>
             None,
         ));
     }
-    if let Some(grad) = linear_gradient(sp_pr) {
+    if let Some(grad) = linear_gradient(pkg, part, sp_pr) {
         return Ok((
             RgbaFill {
                 color: grad.start.color,
@@ -5529,10 +5701,14 @@ fn connector_stroke(
 ) -> Result<ConnectorStroke, Error> {
     if let Some(ln) = sp_pr.child_by_local("ln") {
         if ln.child_by_local("pattFill").is_some() || ln.child_by_local("blipFill").is_some() {
-            return Err(unsupported());
+            return Ok(ConnectorStroke {
+                color: [0, 0, 0],
+                width: stroke_width_f(sp_pr, dpi),
+                grad: None,
+            });
         }
         if ln.child_by_local("gradFill").is_some() {
-            let grad = line_linear_gradient(sp_pr).ok_or_else(unsupported)?;
+            let grad = line_linear_gradient(pkg, part, sp_pr).ok_or_else(unsupported)?;
             return Ok(ConnectorStroke {
                 color: grad.start.color,
                 width: stroke_width_f(sp_pr, dpi),
@@ -5548,8 +5724,8 @@ fn connector_stroke(
     })
 }
 
-fn line_linear_gradient(sp_pr: &Element) -> Option<LinearGrad> {
-    let grad = linear_gradient_el(sp_pr.child_by_local("ln")?.child_by_local("gradFill")?)?;
+fn line_linear_gradient(pkg: &Package, part: &str, sp_pr: &Element) -> Option<LinearGrad> {
+    let grad = linear_gradient_el(pkg, part, sp_pr.child_by_local("ln")?.child_by_local("gradFill")?)?;
     if grad.path.is_some() {
         return None;
     }
@@ -5676,52 +5852,91 @@ struct PathGrad {
     b: i64,
 }
 
+const MAX_GRAD_STOPS: usize = 16;
+
 #[derive(Clone, Copy)]
 struct LinearGrad {
     start: GradStop,
     end: GradStop,
     ang: i64,
     path: Option<PathGrad>,
+    stop_n: u8,
+    stop_pos: [i64; MAX_GRAD_STOPS],
+    stop_val: [GradStop; MAX_GRAD_STOPS],
 }
 
-fn linear_gradient(sp_pr: &Element) -> Option<LinearGrad> {
-    linear_gradient_el(sp_pr.child_by_local("gradFill")?)
+impl LinearGrad {
+    fn ends(start: GradStop, end: GradStop, ang: i64, path: Option<PathGrad>) -> Self {
+        let mut grad = Self {
+            start,
+            end,
+            ang,
+            path,
+            stop_n: 0,
+            stop_pos: [0; MAX_GRAD_STOPS],
+            stop_val: [GradStop {
+                color: [0, 0, 0],
+                alpha: 255,
+            }; MAX_GRAD_STOPS],
+        };
+        grad.stop_n = 2;
+        grad.stop_pos[0] = 0;
+        grad.stop_val[0] = start;
+        grad.stop_pos[1] = 100_000;
+        grad.stop_val[1] = end;
+        grad
+    }
 }
 
-fn linear_gradient_el(grad: &Element) -> Option<LinearGrad> {
-    let stops: Vec<&Element> = grad
+fn linear_gradient(pkg: &Package, part: &str, sp_pr: &Element) -> Option<LinearGrad> {
+    linear_gradient_el(pkg, part, sp_pr.child_by_local("gradFill")?)
+}
+
+fn linear_gradient_el(pkg: &Package, part: &str, grad: &Element) -> Option<LinearGrad> {
+    let raw: Vec<&Element> = grad
         .child_by_local("gsLst")?
         .element_children()
         .filter(|el| el.local_name() == "gs")
         .collect();
-    if stops.len() != 2 {
+    if raw.len() < 2 || raw.len() > MAX_GRAD_STOPS {
         return None;
     }
-    let pos = |el: &Element| el.attr("pos").unwrap_or("0").parse::<i64>().ok();
-    if pos(stops[0]) != Some(0) || pos(stops[1]) != Some(100_000) {
-        return None;
+    let mut parsed: Vec<(i64, GradStop)> = Vec::with_capacity(raw.len());
+    for el in raw {
+        let pos = el.attr("pos").unwrap_or("0").parse::<i64>().ok()?;
+        let (color, alpha) = gs_rgba(pkg, part, el)?;
+        parsed.push((
+            pos,
+            GradStop { color, alpha },
+        ));
     }
-    let (c0, a0) = rgba_of(stops[0])?;
-    let (c1, a1) = rgba_of(stops[1])?;
-    let start = GradStop {
-        color: c0,
-        alpha: a0,
-    };
-    let end = GradStop {
-        color: c1,
-        alpha: a1,
+    parsed.sort_by_key(|item| item.0);
+    let start = parsed[0].1;
+    let end = parsed[parsed.len() - 1].1;
+    let mut stop_pos = [0i64; MAX_GRAD_STOPS];
+    let mut stop_val = [GradStop {
+        color: [0, 0, 0],
+        alpha: 255,
+    }; MAX_GRAD_STOPS];
+    for (i, (pos, val)) in parsed.iter().enumerate() {
+        stop_pos[i] = *pos;
+        stop_val[i] = *val;
+    }
+    let built = LinearGrad {
+        start,
+        end,
+        ang: 0,
+        path: None,
+        stop_n: parsed.len() as u8,
+        stop_pos,
+        stop_val,
     };
     if let Some(lin) = grad.child_by_local("lin") {
         if grad.child_by_local("path").is_some() {
             return None;
         }
         let ang: i64 = lin.attr("ang").unwrap_or("0").parse().ok()?;
-        return Some(LinearGrad {
-            start,
-            end,
-            ang,
-            path: None,
-        });
+        return Some(LinearGrad { ang, ..built });
     }
     let path = grad.child_by_local("path")?;
     let kind = match path.attr("path")? {
@@ -5736,9 +5951,6 @@ fn linear_gradient_el(grad: &Element) -> Option<LinearGrad> {
         Some(raw) => raw.parse().ok(),
     };
     Some(LinearGrad {
-        start,
-        end,
-        ang: 0,
         path: Some(PathGrad {
             kind,
             l: coord("l")?,
@@ -5746,7 +5958,46 @@ fn linear_gradient_el(grad: &Element) -> Option<LinearGrad> {
             r: coord("r")?,
             b: coord("b")?,
         }),
+        ..built
     })
+}
+
+fn gs_rgba(pkg: &Package, part: &str, gs: &Element) -> Option<([u8; 3], u8)> {
+    for child in gs.element_children() {
+        if let Some(rgba) = color_rgba(pkg, part, child) {
+            return Some(rgba);
+        }
+    }
+    None
+}
+
+fn color_rgba(pkg: &Package, part: &str, clr: &Element) -> Option<([u8; 3], u8)> {
+    let mut alpha = 255u8;
+    for child in clr.element_children() {
+        if child.local_name() != "alpha" {
+            continue;
+        }
+        let val: u32 = child.attr("val")?.parse().ok()?;
+        alpha = ((u64::from(val.min(100_000)) * 255 + 50_000) / 100_000) as u8;
+    }
+    let rgb = match clr.local_name() {
+        "srgbClr" => parse_rgb(clr.attr("val")?)?,
+        "schemeClr" => scheme_rgb_val(pkg, part, clr.attr("val")?)?,
+        "prstClr" => super::outer_shadow::preset_rgb(clr.attr("val")?)?,
+        "sysClr" => parse_rgb(clr.attr("lastClr")?)?,
+        "scrgbClr" => scrgb_rgb(clr)?,
+        _ => return None,
+    };
+    Some((rgb, alpha))
+}
+
+fn scrgb_rgb(clr: &Element) -> Option<[u8; 3]> {
+    let ch = |name: &str| -> Option<u8> {
+        let v: i64 = clr.attr(name)?.parse().ok()?;
+        let v = v.clamp(0, 100_000);
+        Some(((v * 255 + 50_000) / 100_000) as u8)
+    };
+    Some([ch("r")?, ch("g")?, ch("b")?])
 }
 
 fn round_adj(sp_pr: &Element) -> i64 {
@@ -8210,7 +8461,34 @@ fn ray_segment_s(
 }
 
 fn grad_is_translucent(grad: &LinearGrad) -> bool {
+    if grad.stop_n >= 2 {
+        return (0..grad.stop_n as usize).any(|i| grad.stop_val[i].alpha < 255);
+    }
     grad.start.alpha < 255 || grad.end.alpha < 255
+}
+
+fn stop_along(grad: &LinearGrad, along: f64) -> (GradStop, GradStop, f64) {
+    if grad.stop_n < 2 {
+        return (grad.start, grad.end, along.clamp(0.0, 1.0));
+    }
+    let pos = along * 100_000.0;
+    let n = grad.stop_n as usize;
+    if pos <= grad.stop_pos[0] as f64 {
+        return (grad.stop_val[0], grad.stop_val[0], 0.0);
+    }
+    if pos >= grad.stop_pos[n - 1] as f64 {
+        return (grad.stop_val[n - 1], grad.stop_val[n - 1], 0.0);
+    }
+    for i in 0..n - 1 {
+        let a = grad.stop_pos[i] as f64;
+        let b = grad.stop_pos[i + 1] as f64;
+        if pos <= b {
+            let span = b - a;
+            let t = if span <= 0.0 { 0.0 } else { ((pos - a) / span).clamp(0.0, 1.0) };
+            return (grad.stop_val[i], grad.stop_val[i + 1], t);
+        }
+    }
+    (grad.stop_val[n - 1], grad.stop_val[n - 1], 0.0)
 }
 
 fn grad_at(grad: &LinearGrad, col: i32, row: i32, w: i32, h: i32) -> ([u8; 3], u8) {
@@ -8229,22 +8507,23 @@ fn grad_at_ex(
         return (grad.start.color, grad.start.alpha);
     }
     let along = grad_along_ex(grad, col, row, w, h, outline);
+    let (a, b, t) = stop_along(grad, along);
     if grad_is_translucent(grad) {
         let color = [
-            srgb_mix(grad.start.color[0], grad.end.color[0], along),
-            srgb_mix(grad.start.color[1], grad.end.color[1], along),
-            srgb_mix(grad.start.color[2], grad.end.color[2], along),
+            srgb_mix(a.color[0], b.color[0], t),
+            srgb_mix(a.color[1], b.color[1], t),
+            srgb_mix(a.color[2], b.color[2], t),
         ];
-        let alpha = mix_alpha(grad.start.alpha, grad.end.alpha, along);
+        let alpha = mix_alpha(a.alpha, b.alpha, t);
         return (color, alpha);
     }
-    let share = grad_weight(along);
+    let share = grad_weight(t);
     let color = [
-        gamma_mix(grad.start.color[0], grad.end.color[0], share),
-        gamma_mix(grad.start.color[1], grad.end.color[1], share),
-        gamma_mix(grad.start.color[2], grad.end.color[2], share),
+        gamma_mix(a.color[0], b.color[0], share),
+        gamma_mix(a.color[1], b.color[1], share),
+        gamma_mix(a.color[2], b.color[2], share),
     ];
-    let alpha = mix_alpha(grad.start.alpha, grad.end.alpha, share);
+    let alpha = mix_alpha(a.alpha, b.alpha, share);
     (color, alpha)
 }
 
@@ -8272,14 +8551,13 @@ fn grad_at_f_ex(
         );
     }
     let along = grad_along_ex(grad, col, row, w, h, outline);
+    let (a, b, t) = stop_along(grad, along);
     let color = [
-        srgb_mix_f(grad.start.color[0], grad.end.color[0], along),
-        srgb_mix_f(grad.start.color[1], grad.end.color[1], along),
-        srgb_mix_f(grad.start.color[2], grad.end.color[2], along),
+        srgb_mix_f(a.color[0], b.color[0], t),
+        srgb_mix_f(a.color[1], b.color[1], t),
+        srgb_mix_f(a.color[2], b.color[2], t),
     ];
-    let alpha = (f64::from(grad.start.alpha)
-        + (f64::from(grad.end.alpha) - f64::from(grad.start.alpha)) * along)
-        / 255.0;
+    let alpha = (f64::from(a.alpha) + (f64::from(b.alpha) - f64::from(a.alpha)) * t) / 255.0;
     (color, alpha)
 }
 
@@ -10007,7 +10285,7 @@ fn paint_geom_layers(
             fill_rings_pattern(rgb, width, height, &layer.rings, patt, dpi, box_x, box_y);
         }
     } else if sp_pr.child_by_local("gradFill").is_some() {
-        let grad = linear_gradient(sp_pr).ok_or_else(unsupported)?;
+        let grad = linear_gradient(pkg, part, sp_pr).ok_or_else(unsupported)?;
         for layer in layers {
             if layer.fill == super::geom_path::FillShade::None {
                 continue;
@@ -10680,7 +10958,7 @@ fn shape_fill_sampler(
         }
         return FillSampler::None;
     }
-    if let Some(grad) = linear_gradient(sp_pr) {
+    if let Some(grad) = linear_gradient(pkg, part, sp_pr) {
         return FillSampler::Grad {
             grad,
             box_x,
@@ -10854,7 +11132,7 @@ fn paint_turned_rect_grad_or_blip(
     ];
     let rings = [ring];
     if has_grad {
-        let grad = linear_gradient(sp_pr).ok_or_else(unsupported)?;
+        let grad = linear_gradient(pkg, part, sp_pr).ok_or_else(unsupported)?;
         fill_rings_gradient(
             rgb, width, height, &rings, &grad, xf, yf, wf, hf, ang, flip_h, flip_v,
         );
@@ -10992,10 +11270,21 @@ fn paint_blip_fill(
     }
     let image = load_blip_png(pkg, slide_part, fill)?;
     let crop = source_window(fill, image.w, image.h)?;
+    let clip_x = dest_x;
+    let clip_y = dest_y;
+    let clip_x1 = dest_x.saturating_add_unsigned(dest_w);
+    let clip_y1 = dest_y.saturating_add_unsigned(dest_h);
     let (dest_x, dest_y, dest_w, dest_h) = fill_rect_dest(fill, dest_x, dest_y, dest_w, dest_h)?;
     if dest_w == 0 || dest_h == 0 {
         return Ok(());
     }
+    let cover = |px: i32, py: i32| -> u8 {
+        if px < clip_x || py < clip_y || px >= clip_x1 || py >= clip_y1 {
+            0
+        } else {
+            cover(px, py)
+        }
+    };
     if let Some(tile) = parse_tile(fill, dpi)? {
         paint_tiled_image(
             rgb, width, height, dest_x, dest_y, dest_w, dest_h, &image, crop, tile, cover,
@@ -11206,7 +11495,9 @@ fn raster_image(
             )
         };
         let Some(px) = scaled else {
-            return Err(unsupported());
+            // 1x1 海报等源在部分 GDI+ 缩放路径上会失败，退回最近邻放大。
+            let source = extract_rgba(image, sx0, sy0, src_w, src_h)?;
+            return Ok(raster_nearest(&source, dest_w, dest_h));
         };
         Ok(Rgba {
             w: dest_w,
@@ -11245,7 +11536,6 @@ fn extract_rgba(image: &Rgba, sx: u32, sy: u32, sw: u32, sh: u32) -> Result<Rgba
     Ok(Rgba { w: sw, h: sh, px })
 }
 
-#[cfg(not(windows))]
 fn raster_nearest(image: &Rgba, dest_w: u32, dest_h: u32) -> Rgba {
     let mut px = vec![0u8; dest_w as usize * dest_h as usize * 4];
     for row in 0..dest_h {
@@ -11262,6 +11552,16 @@ fn raster_nearest(image: &Rgba, dest_w: u32, dest_h: u32) -> Rgba {
         h: dest_h,
         px,
     }
+}
+
+fn flipped_rgba(image: &Rgba, flip_h: bool, flip_v: bool) -> Rgba {
+    let mut out = Rgba {
+        w: image.w,
+        h: image.h,
+        px: image.px.clone(),
+    };
+    flip_rgba(&mut out, flip_h, flip_v);
+    out
 }
 
 fn flip_rgba(image: &mut Rgba, flip_h: bool, flip_v: bool) {
@@ -11479,7 +11779,7 @@ fn percent_round(pct: i64, extent: u32) -> i32 {
     n.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
 }
 
-/// 非负 `fillRect` 把图画进内缩后的目标框。负偏移仍整页失败。
+/// `fillRect` 把图画进偏移后的目标框。负偏移会把目标框扩出形状，由调用方裁到形状内。
 fn fill_rect_dest(
     fill: &Element,
     dest_x: i32,
@@ -11497,28 +11797,23 @@ fn fill_rect_dest(
     let t = parse_i64_attr(rect, "t")?.unwrap_or(0);
     let r = parse_i64_attr(rect, "r")?.unwrap_or(0);
     let b = parse_i64_attr(rect, "b")?.unwrap_or(0);
-    if l < 0 || t < 0 || r < 0 || b < 0 {
-        return Err(unsupported());
-    }
     let left = percent_round(l, dest_w);
     let top = percent_round(t, dest_h);
     let right = percent_round(r, dest_w);
     let bottom = percent_round(b, dest_h);
-    if left < 0 || top < 0 || right < 0 || bottom < 0 {
-        return Err(unsupported());
-    }
-    let left = left as u32;
-    let top = top as u32;
-    let right = right as u32;
-    let bottom = bottom as u32;
-    if left.saturating_add(right) >= dest_w || top.saturating_add(bottom) >= dest_h {
+    let out_w = i64::from(dest_w) - i64::from(left) - i64::from(right);
+    let out_h = i64::from(dest_h) - i64::from(top) - i64::from(bottom);
+    if out_w <= 0 || out_h <= 0 {
         return Ok((dest_x, dest_y, 0, 0));
     }
+    if out_w > i64::from(u32::MAX) || out_h > i64::from(u32::MAX) {
+        return Err(unsupported());
+    }
     Ok((
-        dest_x.saturating_add_unsigned(left),
-        dest_y.saturating_add_unsigned(top),
-        dest_w - left - right,
-        dest_h - top - bottom,
+        dest_x.saturating_add(left),
+        dest_y.saturating_add(top),
+        out_w as u32,
+        out_h as u32,
     ))
 }
 
@@ -11541,18 +11836,21 @@ struct TileSpec {
     sx: i64,
     sy: i64,
     algn: TileAlign,
+    flip_x: bool,
+    flip_y: bool,
 }
 
 fn parse_tile(fill: &Element, dpi: RenderDpi) -> Result<Option<TileSpec>, Error> {
     let Some(tile) = fill.child_by_local("tile") else {
         return Ok(None);
     };
-    if let Some(flip) = tile.attr("flip") {
-        let flip = flip.trim();
-        if !flip.is_empty() && !flip.eq_ignore_ascii_case("none") {
-            return Err(unsupported());
-        }
-    }
+    let (flip_x, flip_y) = match tile.attr("flip").map(str::trim) {
+        None | Some("") | Some("none") => (false, false),
+        Some("x") => (true, false),
+        Some("y") => (false, true),
+        Some("xy") => (true, true),
+        Some(_) => return Err(unsupported()),
+    };
     let sx = parse_i64_attr(tile, "sx")?.unwrap_or(100_000);
     let sy = parse_i64_attr(tile, "sy")?.unwrap_or(100_000);
     if !(1..=10_000_000).contains(&sx) || !(1..=10_000_000).contains(&sy) {
@@ -11578,6 +11876,8 @@ fn parse_tile(fill: &Element, dpi: RenderDpi) -> Result<Option<TileSpec>, Error>
         sx,
         sy,
         algn,
+        flip_x,
+        flip_y,
     }))
 }
 
@@ -11627,6 +11927,8 @@ struct PreparedTile {
     oy: i32,
     tw: i32,
     th: i32,
+    flip_x: bool,
+    flip_y: bool,
 }
 
 struct PreparedBlip {
@@ -11735,6 +12037,8 @@ fn prepare_tile(
         oy,
         tw: tile_w as i32,
         th: tile_h as i32,
+        flip_x: tile.flip_x,
+        flip_y: tile.flip_y,
     })
 }
 
@@ -11779,8 +12083,18 @@ fn sample_prepared_blip_ref(
         if ly_i >= prepared.dest_y.saturating_add_unsigned(prepared.dest_h) {
             return None;
         }
-        let sx = (lx_i - tile.ox).rem_euclid(tile.tw) as u32;
-        let sy = (ly_i - tile.oy).rem_euclid(tile.th) as u32;
+        let sx0 = (lx_i - tile.ox).rem_euclid(tile.tw);
+        let sy0 = (ly_i - tile.oy).rem_euclid(tile.th);
+        let col = div_floor(lx_i - tile.ox, tile.tw);
+        let row = div_floor(ly_i - tile.oy, tile.th);
+        let mut sx = sx0 as u32;
+        let mut sy = sy0 as u32;
+        if tile.flip_x && col.rem_euclid(2) != 0 {
+            sx = (tile.tw as u32).saturating_sub(1).saturating_sub(sx);
+        }
+        if tile.flip_y && row.rem_euclid(2) != 0 {
+            sy = (tile.th as u32).saturating_sub(1).saturating_sub(sy);
+        }
         return rgba_pixel(&tile.img, sx, sy);
     }
     if prepared.inset {
@@ -11837,6 +12151,9 @@ fn paint_tiled_image(
     let tile_w = tw as u32;
     let tile_h = th as u32;
     let tile_img = &prepared.img;
+    let tile_x = flipped_rgba(tile_img, true, false);
+    let tile_y = flipped_rgba(tile_img, false, true);
+    let tile_xy = flipped_rgba(tile_img, true, true);
     let col0 = div_floor(dest_x - ox, tw);
     let row0 = div_floor(dest_y - oy, th);
     let col1 = div_floor(
@@ -11855,9 +12172,17 @@ fn paint_tiled_image(
             let Some(ty) = oy.checked_add(row.checked_mul(th).ok_or_else(unsupported)?) else {
                 continue;
             };
+            let fx = prepared.flip_x && col.rem_euclid(2) != 0;
+            let fy = prepared.flip_y && row.rem_euclid(2) != 0;
+            let src = match (fx, fy) {
+                (false, false) => tile_img,
+                (true, false) => &tile_x,
+                (false, true) => &tile_y,
+                (true, true) => &tile_xy,
+            };
             blit_tile_clipped(
                 rgb, width, height, dest_x, dest_y, dest_w, dest_h, tx, ty, tile_w, tile_h,
-                &tile_img, &cover,
+                src, &cover,
             );
         }
     }
@@ -11924,10 +12249,43 @@ fn apply_blip_effects(image: &mut Rgba, blip: &Element) -> Result<(), Error> {
                 let amt = parse_i64_attr(child, "amt")?.unwrap_or(100_000);
                 apply_alpha_mod(image, amt);
             }
+            "duotone" => apply_duotone(image, child)?,
             _ => return Err(unsupported()),
         }
     }
     Ok(())
+}
+
+fn apply_duotone(image: &mut Rgba, duo: &Element) -> Result<(), Error> {
+    let colors: Vec<&Element> = duo.element_children().collect();
+    if colors.len() != 2 {
+        return Err(unsupported());
+    }
+    let c0 = duotone_color(colors[0])?;
+    let c1 = duotone_color(colors[1])?;
+    for px in image.px.chunks_exact_mut(4) {
+        let y = (u32::from(px[0]) * 77 + u32::from(px[1]) * 150 + u32::from(px[2]) * 29 + 128) / 256;
+        let y = y.min(255);
+        px[0] = mix_channel(c0[0], c1[0], y);
+        px[1] = mix_channel(c0[1], c1[1], y);
+        px[2] = mix_channel(c0[2], c1[2], y);
+    }
+    Ok(())
+}
+
+fn mix_channel(a: u8, b: u8, t: u32) -> u8 {
+    ((u32::from(a) * (255 - t) + u32::from(b) * t + 127) / 255) as u8
+}
+
+fn duotone_color(clr: &Element) -> Result<[u8; 3], Error> {
+    match clr.local_name() {
+        "srgbClr" => parse_rgb(clr.attr("val").ok_or_else(unsupported)?).ok_or_else(unsupported),
+        "prstClr" => super::outer_shadow::preset_rgb(clr.attr("val").ok_or_else(unsupported)?)
+            .ok_or_else(unsupported),
+        "scrgbClr" => scrgb_rgb(clr).ok_or_else(unsupported),
+        "sysClr" => parse_rgb(clr.attr("lastClr").ok_or_else(unsupported)?).ok_or_else(unsupported),
+        _ => Err(unsupported()),
+    }
 }
 
 fn grayscale_image(image: &mut Rgba) {
@@ -12630,18 +12988,18 @@ mod tests {
             0,
             1,
             720,
-            LinearGrad {
-                start: GradStop {
+            LinearGrad::ends(
+                GradStop {
                     color: [0, 0, 0],
                     alpha: 255,
                 },
-                end: GradStop {
+                GradStop {
                     color: [255, 255, 255],
                     alpha: 255,
                 },
-                ang: RIGHT_ANGLE,
-                path: None,
-            },
+                RIGHT_ANGLE,
+                None,
+            ),
         );
         let at = |y: usize| rgb[y * 3];
         assert_eq!(at(180), 105);
@@ -12657,18 +13015,18 @@ mod tests {
             0,
             1,
             720,
-            LinearGrad {
-                start: GradStop {
+            LinearGrad::ends(
+                GradStop {
                     color: [0x0B, 0x25, 0x45],
                     alpha: 255,
                 },
-                end: GradStop {
+                GradStop {
                     color: [0x1B, 0x6C, 0xA8],
                     alpha: 255,
                 },
-                ang: RIGHT_ANGLE,
-                path: None,
-            },
+                RIGHT_ANGLE,
+                None,
+            ),
         );
         assert_eq!(&navy[360 * 3..360 * 3 + 3], &[21, 82, 130]);
     }
@@ -12974,18 +13332,18 @@ mod tests {
             0,
             10,
             1,
-            LinearGrad {
-                start: GradStop {
+            LinearGrad::ends(
+                GradStop {
                     color: [255, 0, 0],
                     alpha: 128,
                 },
-                end: GradStop {
+                GradStop {
                     color: [255, 0, 0],
                     alpha: 128,
                 },
-                ang: 0,
-                path: None,
-            },
+                0,
+                None,
+            ),
         );
         let over =
             |dst: u8, src: u8| ((u16::from(src) * 128 + u16::from(dst) * 127 + 127) / 255) as u8;
@@ -13009,18 +13367,18 @@ mod tests {
             0,
             96,
             1,
-            LinearGrad {
-                start: GradStop {
+            LinearGrad::ends(
+                GradStop {
                     color: [255, 0, 0],
                     alpha: 128,
                 },
-                end: GradStop {
+                GradStop {
                     color: [0, 0, 255],
                     alpha: 128,
                 },
-                ang: 0,
-                path: None,
-            },
+                0,
+                None,
+            ),
         );
         let at = |x: usize| [rgb[x * 3], rgb[x * 3 + 1], rgb[x * 3 + 2]];
         // 与 Office 16.0 96x48 半透明红到蓝金样的端点和中点一致。

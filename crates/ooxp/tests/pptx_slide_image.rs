@@ -2298,68 +2298,298 @@ fn blip_grayscale_and_lum_mod_are_drawn() {
 }
 
 #[test]
-fn negative_fill_rect_and_tile_flip_and_duotone_stay_unimplemented() {
+fn negative_fill_rect_is_clipped_to_the_shape() {
     let deck = blip_shape_deck(
-        "blip-ni",
+        "blip-neg-fillrect",
         &solid_png(8, 8, [0x22, 0x88, 0x44]),
         914400,
         914400,
     );
-    let neg = tmp("blip-neg-fillrect");
-    rewrite_slide(&deck, &neg, |xml| {
+    let painted = tmp("blip-neg-fillrect-painted");
+    rewrite_slide(&deck, &painted, |xml| {
         swap(
             xml,
             "<a:stretch><a:fillRect/></a:stretch>",
-            "<a:stretch><a:fillRect l=\"-10000\"/></a:stretch>",
+            r#"<a:stretch><a:fillRect l="-10000"/></a:stretch>"#,
         )
     });
-    let err = run(&json!({
-        "schemaVersion": 1,
-        "action": "exportSlideImage",
-        "path": neg.to_string_lossy(),
-        "id": "slide:1",
-        "output": tmp("blip-neg-out").with_extension("png").to_string_lossy()
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let (w, rgb) = export_slide_png(&painted, "blip-neg-fillrect-out");
+    let page = rgb_at(0xAABBCC);
+    let ink = [0x22, 0x88, 0x44];
+    // l=-10% on a 96px box expands dest 10px left; ink stays inside the 96x96 shape.
+    assert_eq!(pixel(&rgb, w, 192, 96), ink);
+    assert_eq!(pixel(&rgb, w, 192 + 95, 96 + 95), ink);
+    assert_eq!(pixel(&rgb, w, 191, 96), page, "overflow left of the shape is clipped");
+    assert_eq!(pixel(&rgb, w, 288, 96), page);
+}
 
-    let flip = tmp("blip-tile-flip");
-    rewrite_slide(&deck, &flip, |xml| {
+#[test]
+fn tile_flip_xy_mirrors_adjacent_tiles() {
+    let deck = blip_shape_deck("blip-tile-flip", &pattern_2x2_png(), 914400, 914400);
+    let painted = tmp("blip-tile-flip-painted");
+    rewrite_slide(&deck, &painted, |xml| {
         swap(
             xml,
             "<a:stretch><a:fillRect/></a:stretch>",
-            "<a:tile flip=\"xy\"/>",
+            r#"<a:tile flip="xy"/>"#,
         )
     });
-    let err = run(&json!({
-        "schemaVersion": 1,
-        "action": "exportSlideImage",
-        "path": flip.to_string_lossy(),
-        "id": "slide:1",
-        "output": tmp("blip-flip-out").with_extension("png").to_string_lossy()
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let (w, rgb) = export_slide_png(&painted, "blip-tile-flip-out");
+    // Origin tile is unchanged; odd columns flip x, odd rows flip y.
+    assert_eq!(pixel(&rgb, w, 192, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 193, 96), [0x00, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192, 97), [0x00, 0x00, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 193, 97), [0xFF, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 194, 96), [0x00, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 195, 96), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192, 98), [0x00, 0x00, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 193, 98), [0xFF, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 194, 98), [0xFF, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 195, 98), [0x00, 0x00, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
+}
 
-    let duo = tmp("blip-duotone");
-    rewrite_slide(&deck, &duo, |xml| {
+#[test]
+fn blip_duotone_maps_luma_between_two_colors() {
+    let deck = blip_shape_deck(
+        "blip-duotone",
+        &solid_png(8, 8, [0x80, 0x80, 0x80]),
+        914400,
+        914400,
+    );
+    let painted = tmp("blip-duotone-painted");
+    rewrite_slide(&deck, &painted, |xml| {
         xml.replace(
-            "<a:blip r:embed=\"rId2\"/>",
-            "<a:blip r:embed=\"rId2\"><a:duotone><a:srgbClr val=\"FF0000\"/><a:srgbClr val=\"0000FF\"/></a:duotone></a:blip>",
+            r#"<a:blip r:embed="rId2"/>"#,
+            r#"<a:blip r:embed="rId2"><a:duotone><a:srgbClr val="FF0000"/><a:srgbClr val="0000FF"/></a:duotone></a:blip>"#,
         )
     });
-    let err = run(&json!({
+    let (w, rgb) = export_slide_png(&painted, "blip-duotone-out");
+    let p = pixel(&rgb, w, 192 + 40, 96 + 40);
+    // Mid-gray luma sits about halfway from red to blue.
+    assert!(p[0] > 80 && p[0] < 180, "red channel of duotone {p:?}");
+    assert!(p[2] > 80 && p[2] < 180, "blue channel of duotone {p:?}");
+    assert!(p[1] < 40, "green stays low {p:?}");
+    assert_ne!(p, [0x80, 0x80, 0x80]);
+    assert_ne!(p, [0xAA, 0xBB, 0xCC]);
+}
+#[test]
+fn mid_stop_and_scrgb_and_scheme_gradients_are_painted() {
+    let src = tmp("mid-grad-src");
+    run_ok(json!({
         "schemaVersion": 1,
-        "action": "exportSlideImage",
-        "path": duo.to_string_lossy(),
-        "id": "slide:1",
-        "output": tmp("blip-duo-out").with_extension("png").to_string_lossy()
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let mid = tmp("mid-grad-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "line": { "color": null },
+                "fill": {
+                    "type": "grad",
+                    "ang": 0,
+                    "stops": [
+                        { "pos": 0, "color": "FF0000" },
+                        { "pos": 50000, "color": "00FF00" },
+                        { "pos": 100000, "color": "0000FF" }
+                    ]
+                },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 457200
+            }
+        ]
+    }));
+    let (w, rgb) = export_slide_png(&mid, "mid-grad-out");
+    let page = rgb_at(0xAABBCC);
+    let left = pixel(&rgb, w, 192, 120);
+    let midp = pixel(&rgb, w, 240, 120);
+    let right = pixel(&rgb, w, 287, 120);
+    assert_ne!(left, page);
+    assert_ne!(midp, page);
+    assert_ne!(right, page);
+    assert!(left[0] > 200 && left[1] < 80, "left should stay red {left:?}");
+    assert!(midp[1] > 150 && midp[0] < 120 && midp[2] < 120, "mid stop should be green {midp:?}");
+    assert!(right[2] > 200 && right[0] < 80, "right should stay blue {right:?}");
+
+    // 非末端停点：20% 之前是红，80% 之后是黄。
+    let band = tmp("band-grad-deck");
+    rewrite_slide(&mid, &band, |xml| {
+        xml.replace(
+            r#"<a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="50000"><a:srgbClr val="00FF00"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs>"#,
+            r#"<a:gs pos="20000"><a:scrgbClr r="100000" g="0" b="0"/></a:gs><a:gs pos="80000"><a:scrgbClr r="100000" g="100000" b="0"/></a:gs>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&band, "band-grad-out");
+    let left = pixel(&rgb, w, 192, 120);
+    let right = pixel(&rgb, w, 287, 120);
+    assert!(left[0] > 200 && left[1] < 40 && left[2] < 40, "before first stop stays red {left:?}");
+    assert!(right[0] > 200 && right[1] > 200 && right[2] < 40, "after last stop stays yellow {right:?}");
+
+    // schemeClr dk1 -> lt1：左暗右亮。
+    let scheme = tmp("scheme-grad-deck");
+    rewrite_slide(&mid, &scheme, |xml| {
+        xml.replace(
+            r#"<a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="50000"><a:srgbClr val="00FF00"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs>"#,
+            r#"<a:gs pos="0"><a:schemeClr val="dk1"/></a:gs><a:gs pos="100000"><a:schemeClr val="lt1"/></a:gs>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&scheme, "scheme-grad-out");
+    let left = pixel(&rgb, w, 192, 120);
+    let right = pixel(&rgb, w, 287, 120);
+    let luma = |p: [u8; 3]| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
+    assert!(luma(left) < 80, "dk1 should be dark {left:?}");
+    assert!(luma(right) > 600, "lt1 should be light {right:?}");
+}
+
+#[test]
+fn unrotated_rect_gradient_keeps_a_simple_stroke() {
+    let src = tmp("grad-stroke-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp("grad-stroke-deck");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "line": { "color": "000000", "width": 19050 },
+                "fill": {
+                    "type": "grad",
+                    "ang": 0,
+                    "stops": [
+                        { "pos": 0, "color": "FF0000" },
+                        { "pos": 100000, "color": "FFFF00" }
+                    ]
+                },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 457200
+            }
+        ]
+    }));
+    let (w, rgb) = export_slide_png(&deck, "grad-stroke-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = pixel(&rgb, w, 240, 120);
+    let edge = pixel(&rgb, w, 192, 96);
+    assert_ne!(fill, page, "gradient fill should paint");
+    assert!(fill[0] > 200, "interior stays in the red-yellow gradient {fill:?}");
+    assert!(fill[1] > 40, "interior is not a flat red stroke {fill:?}");
+    assert_ne!(edge, page, "stroke should paint on the edge");
+    assert!(edge[0] < 40 && edge[1] < 40 && edge[2] < 40, "edge should be a black stroke {edge:?}");
+    // 2px 描边可能略出框 1 像素，更外侧仍是页底。
+    assert_eq!(pixel(&rgb, w, 189, 94), page);
+}
+
+#[test]
+fn default_one_by_one_video_poster_is_upscaled() {
+    let src = tmp("media-1x1-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let mp4 = src.with_extension("mp4");
+    std::fs::write(
+        &mp4,
+        [
+            0x00u8, 0x00, 0x00, 0x18, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm', 0x00, 0x00,
+            0x00, 0x00, b'i', b's', b'o', b'm', b'm', b'p', b'4', b'1',
+        ],
+    )
+    .unwrap();
+    let deck = tmp("media-1x1-deck");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertVideo",
+                "id": "slide:1",
+                "file": mp4.to_string_lossy(),
+                "x": 952500,
+                "y": 762000,
+                "cx": 762000,
+                "cy": 381000
+            }
+        ]
+    }));
+    let (w, rgb) = export_slide_png(&deck, "media-1x1-out");
+    let page = rgb_at(0xAABBCC);
+    let red = rgb_at(0xFF0000);
+    // 默认 1x1 红海报放大到 80x40，原点 (100, 80)。
+    assert_eq!(pixel(&rgb, w, 140, 100), red);
+    assert_eq!(pixel(&rgb, w, 100, 80), red);
+    assert_eq!(pixel(&rgb, w, 179, 119), red);
+    assert_eq!(pixel(&rgb, w, 99, 80), page);
+    assert_eq!(pixel(&rgb, w, 100, 79), page);
 }
 
 #[test]
@@ -3202,6 +3432,51 @@ fn rewrite_named(src: &Path, dst: &Path, mut edit: impl FnMut(&str, String) -> S
         zip_out.finish().unwrap();
     }
     std::fs::write(dst, out.into_inner()).unwrap();
+}
+
+
+fn add_slide_png(src: &Path, dst: &Path, media_name: &str, rel_id: &str, png: &[u8]) -> PathBuf {
+    let media_part = format!("ppt/media/{media_name}");
+    let bytes = std::fs::read(src).unwrap();
+    let mut zip_in = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut out = Cursor::new(Vec::new());
+    {
+        let mut zip_out = zip::ZipWriter::new(&mut out);
+        let opt = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for i in 0..zip_in.len() {
+            let mut file = zip_in.by_index(i).unwrap();
+            let name = file.name().to_string();
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).unwrap();
+            if name == "[Content_Types].xml" {
+                let mut xml = String::from_utf8(data).unwrap();
+                if !xml.contains("Extension=\"png\"") {
+                    xml = xml.replace(
+                        "</Types>",
+                        "<Default Extension=\"png\" ContentType=\"image/png\"/></Types>",
+                    );
+                }
+                data = xml.into_bytes();
+            } else if name == "ppt/slides/_rels/slide1.xml.rels" {
+                let mut xml = String::from_utf8(data).unwrap();
+                if !xml.contains(&format!("Id=\"{rel_id}\"")) {
+                    let rel = format!(
+                        "<Relationship Id=\"{rel_id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/{media_name}\"/>"
+                    );
+                    xml = xml.replace("</Relationships>", &format!("{rel}</Relationships>"));
+                }
+                data = xml.into_bytes();
+            }
+            zip_out.start_file(&name, opt).unwrap();
+            zip_out.write_all(&data).unwrap();
+        }
+        zip_out.start_file(&media_part, opt).unwrap();
+        zip_out.write_all(png).unwrap();
+        zip_out.finish().unwrap();
+    }
+    std::fs::write(dst, out.into_inner()).unwrap();
+    dst.to_path_buf()
 }
 
 fn rgba_png(w: u32, h: u32, px: &[[u8; 4]]) -> Vec<u8> {
@@ -6971,6 +7246,77 @@ fn glow_xml(rad: &str, color_xml: &str) -> String {
 
 fn tight_reflection_xml() -> &'static str {
     r#"<a:reflection blurRad="6350" stA="50000" endA="300" endPos="35000" dist="0" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/>"#
+}
+
+#[test]
+fn connector_pattern_and_blip_strokes_are_painted() {
+    let mid = connector_deck(
+        "cxn-patt",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "cxn-patt-2px");
+    let thick = map_cxn_rewrite(&two, "cxn-patt-thick", |block| {
+        block.replace(r#"w="12700""#, r#"w="19050""#)
+    });
+    let patt = map_cxn_rewrite(&thick, "cxn-patt-deck", |block| {
+        replace_cxn_ln_fill(
+            block,
+            r#"<a:pattFill prst="ltHorz"><a:fgClr><a:srgbClr val="FF0000"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&patt, "cxn-patt-out");
+    assert_eq!(w, 1280);
+    let page = rgb_at(0xAABBCC);
+    let mut ink = 0u32;
+    let mut red = 0u32;
+    let mut white = 0u32;
+    for y in 92..101 {
+        for x in 193..270 {
+            let p = pixel(&rgb, w, x, y);
+            if p != page {
+                ink += 1;
+                if p[0] >= 200 && p[1] < 40 && p[2] < 40 {
+                    red += 1;
+                }
+                if p[0] >= 240 && p[1] >= 240 && p[2] >= 240 {
+                    white += 1;
+                }
+            }
+        }
+    }
+    assert!(ink >= 40, "pattern stroke should leave ink ink={ink}");
+    assert!(red >= 5, "pattern stroke should show red stripes red={red}");
+    assert!(
+        white >= 5 || red >= 20,
+        "pattern stroke should not stay a solid black line red={red} white={white}"
+    );
+
+    let with_png = add_slide_png(
+        &thick,
+        &tmp("cxn-blip-media"),
+        "image1.png",
+        "rId2",
+        &solid_png(8, 8, [0x00, 0x80, 0xFF]),
+    );
+    let blip = map_cxn_rewrite(&with_png, "cxn-blip-deck", |block| {
+        replace_cxn_ln_fill(
+            block,
+            r#"<a:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&blip, "cxn-blip-out");
+    let mut blue = 0u32;
+    for x in 193..270 {
+        let p = pixel(&rgb, w, x, 96);
+        if p[2] >= 180 && p[0] < 80 {
+            blue += 1;
+        }
+    }
+    assert!(blue >= 20, "blip stroke should show the blue poster blue={blue}");
 }
 
 #[test]
