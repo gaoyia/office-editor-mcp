@@ -9964,14 +9964,253 @@ fn smartart_list_nodes_are_painted() {
     let deck = smartart_list_deck("sa-list");
     let (w, rgb) = export_slide_png(&deck, "sa-list-out");
     assert_eq!(pixel(&rgb, w, 0, 0), [0xAA, 0xBB, 0xCC]);
-    // 蛇形两列：甲(287,179)、乙(497,179)、丙(392,313) 应落在 accent1 蓝框内。
-    for (x, y) in [(287u32, 179u32), (497, 179), (392, 313)] {
+    // 蛇形两列框仍在原位置。中心是正文，取框内偏上的填色点。
+    for (x, y) in [(210u32, 130u32), (420, 130), (315, 264)] {
         let px = pixel(&rgb, w, x, y);
         assert!(
-            px[2] > px[0] + 20 && px[1] > px[0],
+            i16::from(px[2]) > i16::from(px[0]) + 20 && px[1] > px[0],
             "expected accent box at ({x},{y}), got {px:?}"
         );
     }
+    // 甲字中心是镂空，不能取 (287,179)。框内应有浅色正文，边线为 lt1。
+    let edge = pixel(&rgb, w, 192, 179);
+    assert!(
+        edge[0] > 200 && edge[1] > 200 && edge[2] > 200,
+        "expected a light outline, got {edge:?}"
+    );
+    let mut interior_light = 0u32;
+    for y in 127..232 {
+        for x in 198..377 {
+            let px = pixel(&rgb, w, x, y);
+            if px[0] > 200 && px[1] > 200 && px[2] > 200 {
+                interior_light += 1;
+            }
+        }
+    }
+    assert!(
+        interior_light > 200,
+        "expected body text inside the first node, light pixels {interior_light}"
+    );
     assert_eq!(pixel(&rgb, w, 392, 246), [0xAA, 0xBB, 0xCC]);
+}
+
+fn smartart_org_deck(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let shape_id = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": shape_id },
+            {
+                "op": "insertSmartArt",
+                "id": "slide:1",
+                "layout": "org",
+                "points": [
+                    { "text": "甲" },
+                    { "text": "乙", "parent": 0 },
+                    { "text": "丙", "parent": 0 }
+                ],
+                "x": 1828800,
+                "y": 914400,
+                "cx": 3810000,
+                "cy": 2857500
+            }
+        ]
+    }));
+    deck
+}
+
+fn smartart_cycle_deck(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let shape_id = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": shape_id },
+            {
+                "op": "insertSmartArt",
+                "id": "slide:1",
+                "layout": "cycle",
+                "points": [{ "text": "甲" }, { "text": "乙" }, { "text": "丙" }],
+                "x": 1828800,
+                "y": 914400,
+                "cx": 3810000,
+                "cy": 2857500
+            }
+        ]
+    }));
+    deck
+}
+
+#[test]
+fn smartart_org_root_sits_above_its_children() {
+    let deck = smartart_org_deck("sa-org");
+    let (w, rgb) = export_slide_png(&deck, "sa-org-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 0, 0), page);
+    // 框 192,96 400×300：根在上排居中，两个子节点在下排。
+    let root = pixel(&rgb, w, 350, 150);
+    assert!(
+        i16::from(root[2]) > i16::from(root[0]) + 20 && root[1] > root[0],
+        "expected root fill, got {root:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 210, 150), page, "left of the root stays the page");
+    let left = pixel(&rgb, w, 220, 280);
+    let right = pixel(&rgb, w, 450, 280);
+    assert!(
+        i16::from(left[2]) > i16::from(left[0]) + 20 && left[1] > left[0],
+        "expected left child, got {left:?}"
+    );
+    assert!(
+        i16::from(right[2]) > i16::from(right[0]) + 20 && right[1] > right[0],
+        "expected right child, got {right:?}"
+    );
+}
+
+#[test]
+fn smartart_cycle_nodes_leave_the_center_open() {
+    let deck = smartart_cycle_deck("sa-cycle");
+    let (w, rgb) = export_slide_png(&deck, "sa-cycle-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 0, 0), page);
+    // Frame center 392,246 should stay the page; nodes sit around it.
+    assert_eq!(pixel(&rgb, w, 392, 246), page, "cycle center stays open");
+    let mut hit = 0u32;
+    for (x, y) in [(392u32, 140), (500, 300), (280, 300)] {
+        let px = pixel(&rgb, w, x, y);
+        if px[2] > px[0] + 20 && px[1] > px[0] {
+            hit += 1;
+        }
+    }
+    assert!(hit >= 1, "expected cycle nodes around the center, hit {hit}");
+    let mut any_text = false;
+    for y in 96..396 {
+        for x in 192..592 {
+            let px = pixel(&rgb, w, x as u32, y as u32);
+            if px[0] > 200 && px[1] > 200 && px[2] > 200 && px != page {
+                any_text = true;
+            }
+        }
+    }
+    assert!(any_text, "cycle nodes should show light text or outline");
+}
+
+#[test]
+fn smartart_drawing_cache_is_painted() {
+    let mid = smartart_list_deck("sa-cache-mid");
+    let deck = inject_smartart_drawing_cache(&mid, "sa-cache");
+    let (w, rgb) = export_slide_png(&deck, "sa-cache-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 0, 0), page);
+    // Cache places a 80x80 red rect at 20,20 inside the 400x300 frame (192,96).
+    let px = pixel(&rgb, w, 192 + 40, 96 + 40);
+    assert_eq!(px, [0xCC, 0x00, 0x00], "cached shape fill {px:?}");
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 40), [255, 255, 255], "cached left outline");
+}
+
+fn inject_smartart_drawing_cache(mid: &std::path::Path, tag: &str) -> PathBuf {
+    let dest = tmp(tag);
+    if dest.exists() {
+        let _ = std::fs::remove_file(&dest);
+    }
+    let src = std::fs::read(mid).expect("read mid");
+    let mut zin = zip::ZipArchive::new(std::io::Cursor::new(src)).expect("zip");
+    let drawing = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+        r#"<dsp:spTree>"#,
+        r#"<dsp:nvGrpSpPr><dsp:cNvPr id="1" name=""/><dsp:cNvGrpSpPr/><dsp:nvPr/></dsp:nvGrpSpPr>"#,
+        r#"<dsp:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="3810000" cy="2857500"/>"#,
+        r#"<a:chOff x="0" y="0"/><a:chExt cx="3810000" cy="2857500"/></a:xfrm></dsp:grpSpPr>"#,
+        r#"<dsp:sp modelId="1">"#,
+        r#"<dsp:nvSpPr><dsp:cNvPr id="2" name=""/><dsp:cNvSpPr/><dsp:nvPr/></dsp:nvSpPr>"#,
+        r#"<dsp:spPr><a:xfrm><a:off x="190500" y="190500"/><a:ext cx="762000" cy="762000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+        r#"<a:solidFill><a:srgbClr val="CC0000"/></a:solidFill>"#,
+        r#"<a:ln w="28575"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln>"#,
+        r#"</dsp:spPr><dsp:txBody><a:bodyPr/><a:lstStyle/><a:p/></dsp:txBody></dsp:sp>"#,
+        r#"</dsp:spTree></dsp:drawing>"#,
+    );
+    let mut buf = Vec::new();
+    {
+        let mut zout = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = zip::write::SimpleFileOptions::default();
+        for i in 0..zin.len() {
+            let mut file = zin.by_index(i).expect("entry");
+            let name = file.name().to_string();
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut data).expect("read entry");
+            if name == "[Content_Types].xml" {
+                let xml = String::from_utf8(data).unwrap();
+                let needle = "</Types>";
+                let insert = concat!(
+                    r#"<Override PartName="/ppt/diagrams/drawing1.xml" "#,
+                    r#"ContentType="application/vnd.ms-office.drawingml.diagramDrawing+xml"/>"#,
+                );
+                data = xml.replace(needle, &format!("{insert}{needle}")).into_bytes();
+            }
+            zout.start_file(&name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+        let rels = concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rId1" "#,
+            r#"Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" "#,
+            r#"Target="drawing1.xml"/></Relationships>"#,
+        );
+        zout.start_file("ppt/diagrams/_rels/data1.xml.rels", opts).unwrap();
+        zout.write_all(rels.as_bytes()).unwrap();
+        zout.start_file("ppt/diagrams/drawing1.xml", opts).unwrap();
+        zout.write_all(drawing.as_bytes()).unwrap();
+        zout.finish().unwrap();
+    }
+    std::fs::write(&dest, buf).expect("write cache deck");
+    dest
 }
 
