@@ -11665,7 +11665,10 @@ fn blit_pic(
     let tiled = parse_tile(fill, dpi)?;
     let moved = fill_rect_moves(fill);
     if (tiled.is_some() || moved) && (flip_h || flip_v || rot_is_on(rot)) {
-        return Err(unsupported());
+        return paint_pic_tile_or_inset_turned(
+            pkg, slide_part, pic, fill, rgb, width, height, dpi, dest_x, dest_y, dest_w, dest_h,
+            flip_h, flip_v, rot,
+        );
     }
     let (dest_x, dest_y, dest_w, dest_h) = fill_rect_dest(fill, dest_x, dest_y, dest_w, dest_h)?;
     if dest_w == 0 || dest_h == 0 {
@@ -11752,6 +11755,101 @@ fn blit_pic(
         0,
         |_, _| 255,
     );
+    if let Some(sp_pr) = pic.child_by_local("spPr") {
+        if let Ok(effects) = parse_shape_effects(pkg, slide_part, sp_pr) {
+            paint_pic_inner_shadow(
+                rgb, width, height, dpi, &effects, dest_x, dest_y, dest_w, dest_h, flip_h, flip_v,
+                rot,
+            );
+        }
+    }
+    Ok(())
+}
+
+fn paint_pic_tile_or_inset_turned(
+    pkg: &Package,
+    slide_part: &str,
+    pic: &Element,
+    fill: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+    flip_h: bool,
+    flip_v: bool,
+    rot: f64,
+) -> Result<(), Error> {
+    let box_x = f64::from(dest_x);
+    let box_y = f64::from(dest_y);
+    let box_w = f64::from(dest_w);
+    let box_h = f64::from(dest_h);
+    if box_w <= 0.0 || box_h <= 0.0 {
+        return Ok(());
+    }
+    let ang = rot.to_radians();
+    let cx = box_x + box_w / 2.0;
+    let cy = box_y + box_h / 2.0;
+    let map = |px: f64, py: f64| {
+        let mut qx = px;
+        let mut qy = py;
+        if flip_h {
+            qx = 2.0 * cx - qx;
+        }
+        if flip_v {
+            qy = 2.0 * cy - qy;
+        }
+        rotate_about(qx, qy, cx, cy, ang)
+    };
+    let ring = vec![
+        map(box_x, box_y),
+        map(box_x + box_w, box_y),
+        map(box_x + box_w, box_y + box_h),
+        map(box_x, box_y + box_h),
+    ];
+    if let Some(sp_pr) = pic.child_by_local("spPr") {
+        let effects = parse_shape_effects(pkg, slide_part, sp_pr)?;
+        if !effects.is_empty() {
+            paint_rings_effects(
+                pkg,
+                slide_part,
+                sp_pr,
+                rgb,
+                width,
+                height,
+                dpi,
+                &effects,
+                ang,
+                std::slice::from_ref(&ring),
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+                flip_h,
+                flip_v,
+            );
+        }
+    }
+    paint_rings_blip(
+        pkg,
+        slide_part,
+        fill,
+        rgb,
+        width,
+        height,
+        dpi,
+        std::slice::from_ref(&ring),
+        box_x,
+        box_y,
+        box_w,
+        box_h,
+        ang,
+        flip_h,
+        flip_v,
+    )?;
     if let Some(sp_pr) = pic.child_by_local("spPr") {
         if let Ok(effects) = parse_shape_effects(pkg, slide_part, sp_pr) {
             paint_pic_inner_shadow(

@@ -6051,6 +6051,73 @@ fn with_pic_xfrm_attrs(xml: String, extra: &str) -> String {
     out
 }
 
+
+fn with_pic_blip_fill_choice(xml: String, choice: &str) -> String {
+    let Some(pic) = xml.find("<p:pic") else {
+        panic!("缺少 p:pic");
+    };
+    let rel_stretch = xml[pic..].find("<a:stretch");
+    let rel_tile = xml[pic..].find("<a:tile");
+    let rel = match (rel_stretch, rel_tile) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => panic!("缺少 blipFill 的 stretch/tile"),
+    };
+    let abs = pic + rel;
+    let end = if xml[abs..].starts_with("<a:stretch") {
+        if let Some(close) = xml[abs..].find("</a:stretch>") {
+            abs + close + "</a:stretch>".len()
+        } else if let Some(gt) = xml[abs..].find("/>") {
+            abs + gt + 2
+        } else {
+            panic!("stretch 标签未闭合");
+        }
+    } else if let Some(close) = xml[abs..].find("</a:tile>") {
+        abs + close + "</a:tile>".len()
+    } else if let Some(gt) = xml[abs..].find("/>") {
+        abs + gt + 2
+    } else if let Some(gt) = xml[abs..].find('>') {
+        abs + gt + 1
+    } else {
+        panic!("tile 标签未闭合");
+    };
+    let mut out = String::with_capacity(xml.len() + choice.len());
+    out.push_str(&xml[..abs]);
+    out.push_str(choice);
+    out.push_str(&xml[end..]);
+    out
+}
+
+fn export_picture_fill_xfrm(
+    png: &[u8],
+    x: i64,
+    y: i64,
+    cx: i64,
+    cy: i64,
+    bg: &str,
+    xfrm_extra: &str,
+    fill_choice: &str,
+    tag: &str,
+) -> (u32, u32, Vec<u8>) {
+    let src = picture_deck(png, x, y, cx, cy, bg, tag);
+    let deck = tmp(&format!("{tag}-xfrm"));
+    rewrite_slide(&src, &deck, |xml| {
+        let xml = with_pic_xfrm_attrs(xml, xfrm_extra);
+        with_pic_blip_fill_choice(xml, fill_choice)
+    });
+    let out = tmp(&format!("{tag}-out")).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    decode_png(&std::fs::read(&out).unwrap())
+}
+
+
 fn export_picture_xfrm(
     png: &[u8],
     x: i64,
@@ -6307,6 +6374,153 @@ fn flipped_and_rotated_picture_is_drawn() {
     let ink = pixel(&rgb, pw, cx, cy);
     assert_ne!(ink, rgb_at(0xAABBCC), "翻转加旋转后中心应有图");
 }
+
+/// 平铺的 p:pic 绕中心顺时针转 90 度后仍画出，图案随框转，未旋转外框左侧露出页底。
+#[test]
+fn tiled_picture_quarter_turn_is_drawn() {
+    let src_w = 20u32;
+    let src_h = 20u32;
+    let w = 80u32;
+    let h = 40u32;
+    let x0 = 100u32;
+    let y0 = 80u32;
+    let png = quadrant_png(src_w, src_h);
+    let (pw, ph, rgb) = export_picture_fill_xfrm(
+        &png,
+        i64::from(x0) * 9525,
+        i64::from(y0) * 9525,
+        i64::from(w) * 9525,
+        i64::from(h) * 9525,
+        "AABBCC",
+        "rot=\"5400000\"",
+        "<a:tile/>",
+        "pic-tile-rot90",
+    );
+    assert!(pw >= x0 + w + 20 && ph >= y0 + h + 20);
+    let bg = rgb_at(0xAABBCC);
+    let cx = x0 + w / 2;
+    let cy = y0 + h / 2;
+    let nx = cx - h / 2;
+    let ny = cy - w / 2;
+    assert_ne!(
+        pixel(&rgb, pw, cx, cy),
+        bg,
+        "旋转后中心应有平铺色"
+    );
+    // 20x20 四色块在 80x40 框里至少重复一次，旋转后的新框里应能看到多于一种源色。
+    let mut seen = std::collections::BTreeSet::new();
+    for y in ny + 4..ny + w - 4 {
+        for x in nx + 4..nx + h - 4 {
+            let p = pixel(&rgb, pw, x, y);
+            if p != bg {
+                seen.insert(p);
+            }
+        }
+    }
+    assert!(
+        seen.len() >= 2,
+        "旋转后的平铺框应出现至少两种源色，实际 {seen:?}"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, x0 + 2, y0 + h / 2),
+        bg,
+        "未旋转外框左侧中点应露出页底"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, nx.saturating_sub(3), ny + w / 2),
+        bg,
+        "旋转后外框之外仍是页底"
+    );
+}
+
+/// 水平翻转的平铺 p:pic 左右对调，位置仍在原框内。
+#[test]
+fn tiled_picture_mirrors_horizontally() {
+    let src_w = 20u32;
+    let src_h = 20u32;
+    let w = 80u32;
+    let h = 40u32;
+    let x0 = 100u32;
+    let y0 = 80u32;
+    let png = quadrant_png(src_w, src_h);
+    let (pw, _, rgb) = export_picture_fill_xfrm(
+        &png,
+        i64::from(x0) * 9525,
+        i64::from(y0) * 9525,
+        i64::from(w) * 9525,
+        i64::from(h) * 9525,
+        "AABBCC",
+        "flipH=\"1\"",
+        "<a:tile/>",
+        "pic-tile-fliph",
+    );
+    let bg = rgb_at(0xAABBCC);
+    // 未翻转时左上 20x20 是红，翻转后右上对应位置应是红。
+    assert_eq!(
+        pixel(&rgb, pw, x0 + w - 5, y0 + 5),
+        rgb_at(0xFF0000),
+        "水平翻转后右上内侧应是源图左上红"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, x0 + 5, y0 + 5),
+        rgb_at(0x00FF00),
+        "水平翻转后左上内侧应是源图右上绿"
+    );
+    assert_ne!(pixel(&rgb, pw, x0 + 25, y0 + 5), bg, "平铺应在框内重复");
+    assert_eq!(
+        pixel(&rgb, pw, x0.saturating_sub(2), y0 + 5),
+        bg
+    );
+}
+
+/// 带会移动 fillRect 的 p:pic 旋转后仍画出，内缩区有图，旋转后外框两端露出页底。
+#[test]
+fn inset_fillrect_picture_quarter_turn_is_drawn() {
+    let src_w = 40u32;
+    let src_h = 20u32;
+    let w = 80u32;
+    let h = 40u32;
+    let x0 = 100u32;
+    let y0 = 80u32;
+    let png = quadrant_png(src_w, src_h);
+    let (pw, _, rgb) = export_picture_fill_xfrm(
+        &png,
+        i64::from(x0) * 9525,
+        i64::from(y0) * 9525,
+        i64::from(w) * 9525,
+        i64::from(h) * 9525,
+        "AABBCC",
+        "rot=\"5400000\"",
+        "<a:stretch><a:fillRect l=\"25000\" r=\"25000\"/></a:stretch>",
+        "pic-fillrect-rot90",
+    );
+    let bg = rgb_at(0xAABBCC);
+    let cx = x0 + w / 2;
+    let cy = y0 + h / 2;
+    let ny = cy - w / 2;
+    assert_ne!(
+        pixel(&rgb, pw, cx, cy),
+        bg,
+        "内缩填充旋转后中心应有图"
+    );
+    // 未旋转时左右各内缩 25%（20px），旋转 90 度后这些边落到新框上下两端。
+    assert_eq!(
+        pixel(&rgb, pw, cx, ny + 5),
+        bg,
+        "旋转后新框上端原内缩区应露出页底"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, cx, ny + w - 5),
+        bg,
+        "旋转后新框下端原内缩区应露出页底"
+    );
+    assert_eq!(
+        pixel(&rgb, pw, x0 + 2, y0 + h / 2),
+        bg,
+        "未旋转外框左侧中点应露出页底"
+    );
+}
+
 
 fn raster_fixture(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
