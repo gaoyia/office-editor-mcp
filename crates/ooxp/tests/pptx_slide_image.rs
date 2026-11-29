@@ -1555,7 +1555,7 @@ fn grouped_rects_keep_their_boxes_and_scaled_groups_map_first() {
 }
 
 #[test]
-fn whole_pixel_crop_copies_the_source_and_a_fractional_crop_fails() {
+fn whole_pixel_crop_copies_the_source_and_a_fractional_crop_is_drawn() {
     let src = tmp("crop-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -1657,16 +1657,23 @@ fn whole_pixel_crop_copies_the_source_and_a_fractional_crop_fails() {
             "<a:blip r:embed=\"rId2\"/><a:srcRect l=\"12500\"/>",
         )
     });
-    let err = run(&json!({
+    let frac_out = tmp("crop-frac-png").with_extension("png");
+    run_ok(json!({
         "schemaVersion": 1,
         "action": "exportSlideImage",
         "path": fractional.to_string_lossy(),
         "id": "slide:1",
-        "output": tmp("crop-frac-png").with_extension("png").to_string_lossy()
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+        "output": frac_out.to_string_lossy()
+    }));
+    let (w, _h, rgb) = decode_png(&std::fs::read(&frac_out).unwrap());
+    // 2x2 目标框应画出对不齐裁剪后的图，不再整页失败。残差待审，不在此断言官方像素。
+    let bg = [0xF0, 0xF0, 0xF0];
+    assert_ne!(pixel(&rgb, w, 96, 96), bg, "frac crop top-left");
+    assert_ne!(pixel(&rgb, w, 97, 96), bg, "frac crop top-right");
+    assert_ne!(pixel(&rgb, w, 96, 97), bg, "frac crop bottom-left");
+    assert_ne!(pixel(&rgb, w, 97, 97), bg, "frac crop bottom-right");
+    assert_eq!(pixel(&rgb, w, 95, 96), bg);
+    assert_eq!(pixel(&rgb, w, 96, 95), bg);
 }
 
 #[test]

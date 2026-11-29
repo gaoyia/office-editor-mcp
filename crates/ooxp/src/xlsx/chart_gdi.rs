@@ -2245,6 +2245,155 @@ mod win {
         Some(out)
     }
 
+    /// 从源图的浮点窗口放大到 dest_w×dest_h。
+    /// 供 PPT 对不齐的 srcRect 裁剪使用。整数窗口仍走 scale_device_rgba_window，避免改已验收路径。
+    pub fn scale_device_rgba_window_f(
+        src: &[u8],
+        src_w: u32,
+        src_h: u32,
+        sx: f64,
+        sy: f64,
+        sw: f64,
+        sh: f64,
+        dest_x: i32,
+        dest_y: i32,
+        dest_w: u32,
+        dest_h: u32,
+    ) -> Option<Vec<u8>> {
+        if src_w == 0
+            || src_h == 0
+            || dest_w == 0
+            || dest_h == 0
+            || !(sw.is_finite() && sh.is_finite() && sx.is_finite() && sy.is_finite())
+            || sw <= 0.0
+            || sh <= 0.0
+        {
+            return None;
+        }
+        if src_w > i32::MAX as u32
+            || src_h > i32::MAX as u32
+            || dest_w > i32::MAX as u32
+            || dest_h > i32::MAX as u32
+        {
+            return None;
+        }
+        if src.len() != (src_w as usize) * (src_h as usize) * 4 {
+            return None;
+        }
+        gdiplus_token()?;
+        let origin_x = dest_x.min(0);
+        let origin_y = dest_y.min(0);
+        let draw_x = dest_x.checked_sub(origin_x)?;
+        let draw_y = dest_y.checked_sub(origin_y)?;
+        let buf_w = (draw_x as u64).checked_add(u64::from(dest_w))?;
+        let buf_h = (draw_y as u64).checked_add(u64::from(dest_h))?;
+        if buf_w > i32::MAX as u64 || buf_h > i32::MAX as u64 {
+            return None;
+        }
+        let buf_w = buf_w as u32;
+        let buf_h = buf_h as u32;
+        let img_w = src_w as i32;
+        let img_h = src_h as i32;
+        let bw = buf_w as i32;
+        let buf_hi = buf_h as i32;
+        let mut src_pixels = vec![0u32; (src_w as usize) * (src_h as usize)];
+        for (i, chunk) in src.as_chunks::<4>().0.iter().enumerate() {
+            src_pixels[i] = (u32::from(chunk[3]) << 24)
+                | (u32::from(chunk[0]) << 16)
+                | (u32::from(chunk[1]) << 8)
+                | u32::from(chunk[2]);
+        }
+        let mut dest_pixels = vec![0u32; (buf_w as usize) * (buf_h as usize)];
+        let ok = unsafe {
+            let mut src_bmp = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                img_w,
+                img_h,
+                img_w * 4,
+                PIXEL_FORMAT_32BPP_ARGB,
+                src_pixels.as_mut_ptr().cast(),
+                &mut src_bmp,
+            ) != 0
+                || src_bmp.is_null()
+            {
+                return None;
+            }
+            GdipBitmapSetResolution(src_bmp, 96.0, 96.0);
+            let mut dest_bmp = std::ptr::null_mut();
+            if GdipCreateBitmapFromScan0(
+                bw,
+                buf_hi,
+                bw * 4,
+                PIXEL_FORMAT_32BPP_ARGB,
+                dest_pixels.as_mut_ptr().cast(),
+                &mut dest_bmp,
+            ) != 0
+                || dest_bmp.is_null()
+            {
+                GdipDisposeImage(src_bmp);
+                return None;
+            }
+            GdipBitmapSetResolution(dest_bmp, 96.0, 96.0);
+            let mut graphics = std::ptr::null_mut();
+            if GdipGetImageGraphicsContext(dest_bmp, &mut graphics) != 0 || graphics.is_null() {
+                GdipDisposeImage(dest_bmp);
+                GdipDisposeImage(src_bmp);
+                return None;
+            }
+            GdipSetPageUnit(graphics, UNIT_PIXEL);
+            GdipSetSmoothingMode(graphics, SMOOTHING_NONE);
+            GdipSetPixelOffsetMode(graphics, PIXEL_OFFSET_HALF);
+            GdipSetInterpolationMode(graphics, INTERPOLATION_HIGH_QUALITY_BICUBIC);
+            GdipSetCompositingMode(graphics, COMPOSITING_MODE_SOURCE_COPY);
+            GdipSetCompositingQuality(graphics, COMPOSITING_QUALITY_HIGH_QUALITY);
+            let mut attrs = std::ptr::null_mut();
+            if GdipCreateImageAttributes(&mut attrs) != 0 || attrs.is_null() {
+                GdipDeleteGraphics(graphics);
+                GdipDisposeImage(dest_bmp);
+                GdipDisposeImage(src_bmp);
+                return None;
+            }
+            GdipSetImageAttributesWrapMode(attrs, WRAP_MODE_TILE_FLIP_XY, 0, 0);
+            let status = GdipDrawImageRectRect(
+                graphics,
+                src_bmp,
+                draw_x as f32,
+                draw_y as f32,
+                dest_w as f32,
+                dest_h as f32,
+                sx as f32,
+                sy as f32,
+                sw as f32,
+                sh as f32,
+                UNIT_PIXEL,
+                attrs,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+            GdipDisposeImageAttributes(attrs);
+            GdipDeleteGraphics(graphics);
+            GdipDisposeImage(dest_bmp);
+            GdipDisposeImage(src_bmp);
+            status == 0
+        };
+        if !ok {
+            return None;
+        }
+        let buf_w_us = buf_w as usize;
+        let dw_us = dest_w as usize;
+        let mut out = Vec::with_capacity(dw_us * (dest_h as usize) * 4);
+        for row in 0..dest_h as usize {
+            let start = (draw_y as usize + row) * buf_w_us + draw_x as usize;
+            for px in dest_pixels[start..start + dw_us].iter().copied() {
+                out.push(((px >> 16) & 0xff) as u8);
+                out.push(((px >> 8) & 0xff) as u8);
+                out.push((px & 0xff) as u8);
+                out.push(((px >> 24) & 0xff) as u8);
+            }
+        }
+        Some(out)
+    }
+
     fn page_pixel(rgb: &[u8], page_w: u32, page_h: u32, x: i32, y: i32) -> [u8; 3] {
         if x < 0 || y < 0 || x >= page_w as i32 || y >= page_h as i32 {
             return [255, 255, 255];
@@ -2675,6 +2824,7 @@ pub use win::{
     decode_device_raster, fill_device_beziers, fill_device_ellipse, fill_device_line,
     fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
     fill_device_round_rect, fill_device_stroked_rect, scale_device_rgba, scale_device_rgba_window,
+    scale_device_rgba_window_f,
 };
 
 #[cfg(all(windows, not(test)))]
@@ -3023,6 +3173,23 @@ pub fn scale_device_rgba_window(
     _: u32,
     _: u32,
     _: u32,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn scale_device_rgba_window_f(
+    _: &[u8],
+    _: u32,
+    _: u32,
+    _: f64,
+    _: f64,
+    _: f64,
+    _: f64,
     _: i32,
     _: i32,
     _: u32,

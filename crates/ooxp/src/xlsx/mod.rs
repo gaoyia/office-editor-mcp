@@ -83,6 +83,7 @@ pub(crate) use chart_gdi::{
     decode_device_raster, fill_device_beziers, fill_device_ellipse, fill_device_line,
     fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
     fill_device_round_rect, fill_device_stroked_rect, scale_device_rgba, scale_device_rgba_window,
+    scale_device_rgba_window_f,
     Face,
 };
 

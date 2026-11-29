@@ -24,7 +24,7 @@ use crate::xlsx::{
     fill_device_round_rect, fill_device_stroked_rect, Face,
 };
 #[cfg(windows)]
-use crate::xlsx::{scale_device_rgba, scale_device_rgba_window};
+use crate::xlsx::{scale_device_rgba, scale_device_rgba_window, scale_device_rgba_window_f};
 
 const MAX_PX: u32 = 4096;
 
@@ -9677,31 +9677,37 @@ fn sample_rgba(
     image: &Rgba,
     u: f64,
     v: f64,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
 ) -> Option<([u8; 3], u8)> {
     if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
         return None;
     }
-    let (sx, sy, sw, sh) = match crop {
-        Some((x, y, w, h)) => (x, y, w, h),
-        None => (0, 0, image.w, image.h),
-    };
-    if sw == 0 || sh == 0 {
+    let win = crop_window(crop, image);
+    if let Some((sx, sy, sw, sh)) = win.whole() {
+        if sw == 0 || sh == 0 {
+            return None;
+        }
+        let x = sx.saturating_add(((u * f64::from(sw)).floor() as u32).min(sw.saturating_sub(1)));
+        let y = sy.saturating_add(((v * f64::from(sh)).floor() as u32).min(sh.saturating_sub(1)));
+        if x >= image.w || y >= image.h {
+            return None;
+        }
+        let i = ((y * image.w + x) * 4) as usize;
+        if i + 3 >= image.px.len() {
+            return None;
+        }
+        return Some((
+            [image.px[i], image.px[i + 1], image.px[i + 2]],
+            image.px[i + 3],
+        ));
+    }
+    if win.w <= 0.0 || win.h <= 0.0 {
         return None;
     }
-    let x = sx.saturating_add(((u * f64::from(sw)).floor() as u32).min(sw.saturating_sub(1)));
-    let y = sy.saturating_add(((v * f64::from(sh)).floor() as u32).min(sh.saturating_sub(1)));
-    if x >= image.w || y >= image.h {
-        return None;
-    }
-    let i = ((y * image.w + x) * 4) as usize;
-    if i + 3 >= image.px.len() {
-        return None;
-    }
-    Some((
-        [image.px[i], image.px[i + 1], image.px[i + 2]],
-        image.px[i + 3],
-    ))
+    let sx = win.x + u * win.w - 0.5;
+    let sy = win.y + v * win.h - 0.5;
+    let pix = sample_rgba_at(&image.px, image.w, image.h, sx, sy);
+    Some(([pix[0], pix[1], pix[2]], pix[3]))
 }
 
 /// 渐变椭圆用 GDI+ 覆盖率，再按像素取渐变色。软件斜坡对不上 Office 16.0 的抗锯齿边。
@@ -11622,7 +11628,7 @@ fn paint_pic_effects(
     dpi: RenderDpi,
     effects: &super::outer_shadow::ShapeEffects,
     image: &Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     dest_x: i32,
     dest_y: i32,
     dest_w: u32,
@@ -11729,7 +11735,7 @@ enum FillSampler {
     },
     Blip {
         image: Rgba,
-        crop: Option<(u32, u32, u32, u32)>,
+        crop: Option<CropBox>,
         box_x: f64,
         box_y: f64,
         box_w: f64,
@@ -12534,15 +12540,15 @@ fn rot_is_on(deg: f64) -> bool {
 
 fn raster_image(
     image: &Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     dest_x: i32,
     dest_y: i32,
     dest_w: u32,
     dest_h: u32,
 ) -> Result<Rgba, Error> {
-    let (sx0, sy0, src_w, src_h) = match crop {
-        Some((x, y, w, h)) => (x, y, w, h),
-        None => (0, 0, image.w, image.h),
+    let win = crop_window(crop, image);
+    let Some((sx0, sy0, src_w, src_h)) = win.whole() else {
+        return raster_frac_window(image, win, dest_x, dest_y, dest_w, dest_h);
     };
     if src_w == dest_w && src_h == dest_h {
         return extract_rgba(image, sx0, sy0, src_w, src_h);
@@ -12753,11 +12759,105 @@ fn sample_rgba_clamp(src: &[u8], width: u32, height: u32, x: i64, y: i64) -> [u8
     [src[i], src[i + 1], src[i + 2], src[i + 3]]
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CropBox {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+impl CropBox {
+    fn from_whole(x: u32, y: u32, w: u32, h: u32) -> Self {
+        Self {
+            x: f64::from(x),
+            y: f64::from(y),
+            w: f64::from(w),
+            h: f64::from(h),
+        }
+    }
+
+    fn whole(self) -> Option<(u32, u32, u32, u32)> {
+        let u = |v: f64| -> Option<u32> {
+            if v.is_finite() && v >= 0.0 && v <= f64::from(u32::MAX) && v.fract() == 0.0 {
+                Some(v as u32)
+            } else {
+                None
+            }
+        };
+        Some((u(self.x)?, u(self.y)?, u(self.w)?, u(self.h)?))
+    }
+}
+
+fn crop_window(crop: Option<CropBox>, image: &Rgba) -> CropBox {
+    crop.unwrap_or(CropBox::from_whole(0, 0, image.w, image.h))
+}
+
+fn percent_f(pct: i64, extent: u32) -> f64 {
+    (pct as f64) * f64::from(extent) / 100_000.0
+}
+
+fn scale_bilinear_window(image: &Rgba, win: CropBox, dest_w: u32, dest_h: u32) -> Rgba {
+    let mut px = vec![0u8; dest_w as usize * dest_h as usize * 4];
+    if dest_w == 0 || dest_h == 0 || win.w <= 0.0 || win.h <= 0.0 {
+        return Rgba {
+            w: dest_w,
+            h: dest_h,
+            px,
+        };
+    }
+    for row in 0..dest_h {
+        let sy = win.y + (f64::from(row) + 0.5) * win.h / f64::from(dest_h) - 0.5;
+        for col in 0..dest_w {
+            let sx = win.x + (f64::from(col) + 0.5) * win.w / f64::from(dest_w) - 0.5;
+            let pix = sample_rgba_at(&image.px, image.w, image.h, sx, sy);
+            let di = (row as usize * dest_w as usize + col as usize) * 4;
+            px[di..di + 4].copy_from_slice(&pix);
+        }
+    }
+    Rgba {
+        w: dest_w,
+        h: dest_h,
+        px,
+    }
+}
+
+fn raster_frac_window(
+    image: &Rgba,
+    win: CropBox,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+) -> Result<Rgba, Error> {
+    if dest_w == 0 || dest_h == 0 {
+        return Ok(Rgba {
+            w: dest_w,
+            h: dest_h,
+            px: Vec::new(),
+        });
+    }
+    if dest_w > MAX_PX || dest_h > MAX_PX || win.w <= 0.0 || win.h <= 0.0 {
+        return Err(unsupported());
+    }
+    #[cfg(windows)]
+    if let Some(px) = scale_device_rgba_window_f(
+        &image.px, image.w, image.h, win.x, win.y, win.w, win.h, dest_x, dest_y, dest_w, dest_h,
+    ) {
+        return Ok(Rgba {
+            w: dest_w,
+            h: dest_h,
+            px,
+        });
+    }
+    Ok(scale_bilinear_window(image, win, dest_w, dest_h))
+}
+
 fn source_window(
     el: &Element,
     image_w: u32,
     image_h: u32,
-) -> Result<Option<(u32, u32, u32, u32)>, Error> {
+) -> Result<Option<CropBox>, Error> {
     let fill = if el.local_name() == "blipFill" {
         el
     } else if let Some(fill) = el.child_by_local("blipFill") {
@@ -12777,20 +12877,37 @@ fn source_window(
     if l == 0 && t == 0 && r == 0 && b == 0 {
         return Ok(None);
     }
-    let left = percent_px(l, image_w).ok_or_else(unsupported)?;
-    let top = percent_px(t, image_h).ok_or_else(unsupported)?;
-    let right = percent_px(r, image_w).ok_or_else(unsupported)?;
-    let bottom = percent_px(b, image_h).ok_or_else(unsupported)?;
-    let Some(src_w) = image_w.checked_sub(left).and_then(|w| w.checked_sub(right)) else {
-        return Err(unsupported());
-    };
-    let Some(src_h) = image_h.checked_sub(top).and_then(|h| h.checked_sub(bottom)) else {
-        return Err(unsupported());
-    };
-    if src_w == 0 || src_h == 0 {
+    if let (Some(left), Some(top), Some(right), Some(bottom)) = (
+        percent_px(l, image_w),
+        percent_px(t, image_h),
+        percent_px(r, image_w),
+        percent_px(b, image_h),
+    ) {
+        if let (Some(src_w), Some(src_h)) = (
+            image_w.checked_sub(left).and_then(|w| w.checked_sub(right)),
+            image_h.checked_sub(top).and_then(|h| h.checked_sub(bottom)),
+        ) {
+            if src_w > 0 && src_h > 0 {
+                return Ok(Some(CropBox::from_whole(left, top, src_w, src_h)));
+            }
+        }
+    }
+    // 对不齐或向外的 srcRect 仍画，用浮点源窗口交给 GDI+ / 双线性，不再整页失败。
+    let left = percent_f(l, image_w);
+    let top = percent_f(t, image_h);
+    let right = percent_f(r, image_w);
+    let bottom = percent_f(b, image_h);
+    let src_w = f64::from(image_w) - left - right;
+    let src_h = f64::from(image_h) - top - bottom;
+    if !src_w.is_finite() || !src_h.is_finite() || src_w <= 0.0 || src_h <= 0.0 {
         return Err(unsupported());
     }
-    Ok(Some((left, top, src_w, src_h)))
+    Ok(Some(CropBox {
+        x: left,
+        y: top,
+        w: src_w,
+        h: src_h,
+    }))
 }
 
 fn percent_attr(el: &Element, name: &str) -> Result<i64, Error> {
@@ -12999,7 +13116,7 @@ struct PreparedTile {
 
 struct PreparedBlip {
     image: Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     box_x: f64,
     box_y: f64,
     box_w: f64,
@@ -13014,7 +13131,7 @@ struct PreparedBlip {
 
 struct PreparedBlipRef<'a> {
     image: &'a Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     box_x: f64,
     box_y: f64,
     box_w: f64,
@@ -13073,28 +13190,37 @@ fn prepare_blip_fill(
 
 fn prepare_tile(
     image: &Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     dest_x: i32,
     dest_y: i32,
     dest_w: u32,
     dest_h: u32,
     tile: TileSpec,
 ) -> Result<PreparedTile, Error> {
-    let (sx0, sy0, src_w, src_h) = match crop {
-        Some((x, y, w, h)) => (x, y, w, h),
-        None => (0, 0, image.w, image.h),
-    };
-    let tile_w = ((i128::from(src_w) * i128::from(tile.sx) + 50_000) / 100_000) as i64;
-    let tile_h = ((i128::from(src_h) * i128::from(tile.sy) + 50_000) / 100_000) as i64;
-    if tile_w < 1 || tile_h < 1 || tile_w as u32 > MAX_PX || tile_h as u32 > MAX_PX {
-        return Err(unsupported());
-    }
-    let tile_w = tile_w as u32;
-    let tile_h = tile_h as u32;
-    let tile_img = if tile_w == src_w && tile_h == src_h {
-        extract_rgba(image, sx0, sy0, src_w, src_h)?
+    let win = crop_window(crop, image);
+    let (tile_w, tile_h, tile_img) = if let Some((sx0, sy0, src_w, src_h)) = win.whole() {
+        let tile_w = ((i128::from(src_w) * i128::from(tile.sx) + 50_000) / 100_000) as i64;
+        let tile_h = ((i128::from(src_h) * i128::from(tile.sy) + 50_000) / 100_000) as i64;
+        if tile_w < 1 || tile_h < 1 || tile_w as u32 > MAX_PX || tile_h as u32 > MAX_PX {
+            return Err(unsupported());
+        }
+        let tile_w = tile_w as u32;
+        let tile_h = tile_h as u32;
+        let tile_img = if tile_w == src_w && tile_h == src_h {
+            extract_rgba(image, sx0, sy0, src_w, src_h)?
+        } else {
+            raster_image(image, crop, dest_x, dest_y, tile_w, tile_h)?
+        };
+        (tile_w, tile_h, tile_img)
     } else {
-        raster_image(image, crop, dest_x, dest_y, tile_w, tile_h)?
+        let tile_w = ((win.w * (tile.sx as f64) + 50_000.0) / 100_000.0).round() as i64;
+        let tile_h = ((win.h * (tile.sy as f64) + 50_000.0) / 100_000.0).round() as i64;
+        if tile_w < 1 || tile_h < 1 || tile_w as u32 > MAX_PX || tile_h as u32 > MAX_PX {
+            return Err(unsupported());
+        }
+        let tile_w = tile_w as u32;
+        let tile_h = tile_h as u32;
+        (tile_w, tile_h, raster_frac_window(image, win, dest_x, dest_y, tile_w, tile_h)?)
     };
     let (ox, oy) = tile_origin(dest_x, dest_y, dest_w, dest_h, tile_w, tile_h, &tile);
     Ok(PreparedTile {
@@ -13202,7 +13328,7 @@ fn paint_tiled_image(
     dest_w: u32,
     dest_h: u32,
     image: &Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     tile: TileSpec,
     cover: impl Fn(i32, i32) -> u8,
 ) -> Result<(), Error> {
@@ -13579,7 +13705,7 @@ enum OverlayFill {
     Solid(([u8; 3], u8)),
     Grad(LinearGrad),
     Patt(super::pattern_fill::PatternFill),
-    Blip { image: Rgba, crop: Option<(u32, u32, u32, u32)> },
+    Blip { image: Rgba, crop: Option<CropBox> },
     TiledBlip(PreparedTile),
 }
 
@@ -13627,7 +13753,7 @@ fn overlay_color_at(overlay: &OverlayFill, x: i32, y: i32, w: i32, h: i32, dpi: 
 
 fn sample_stretched_blip(
     image: &Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     x: i32,
     y: i32,
     w: i32,
@@ -14765,7 +14891,7 @@ fn paint_image(
     dest_w: u32,
     dest_h: u32,
     image: &Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
 ) -> Result<(), Error> {
     paint_image_covered(
         rgb,
@@ -14790,63 +14916,67 @@ fn paint_image_covered(
     dest_w: u32,
     dest_h: u32,
     image: &Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     cover: impl Fn(i32, i32) -> u8,
 ) -> Result<(), Error> {
     if dest_w == 0 || dest_h == 0 {
         return Ok(());
     }
-    let (sx0, sy0, src_w, src_h) = match crop {
-        Some((x, y, w, h)) => (x, y, w, h),
-        None => (0, 0, image.w, image.h),
-    };
-    if src_w == dest_w && src_h == dest_h {
-        blit_image_window(
-            rgb, width, height, dest_x, dest_y, dest_w, dest_h, image, sx0, sy0, cover,
-        );
-        return Ok(());
-    }
-    // 放大、缩小或单轴缩放走同一套路径。位置和尺寸靠近 Office，残差不自动标通过。
-    if dest_w > MAX_PX || dest_h > MAX_PX {
-        return Err(unsupported());
-    }
-    #[cfg(windows)]
-    {
-        // 未裁的放大仍走原来的紧凑目标位图，避免改动已验收的纯放大路径。
-        // 裁后再放要把源矩形画在原图上，并按页面上的真实 dest_x/dest_y 取相位。
-        let scaled = if sx0 == 0 && sy0 == 0 && src_w == image.w && src_h == image.h {
-            scale_device_rgba(&image.px, image.w, image.h, dest_w, dest_h)
-        } else {
-            scale_device_rgba_window(
-                &image.px, image.w, image.h, sx0, sy0, src_w, src_h, dest_x, dest_y, dest_w, dest_h,
-            )
-        };
-        let Some(scaled) = scaled else {
-            return Err(unsupported());
-        };
-        let scaled = Rgba {
-            w: dest_w,
-            h: dest_h,
-            px: scaled,
-        };
-        blit_image_window(
-            rgb, width, height, dest_x, dest_y, dest_w, dest_h, &scaled, 0, 0, cover,
-        );
-    }
-    #[cfg(not(windows))]
-    {
-        // 非 Windows 没有 GDI+ 对照路径。不透明图沿用原来的最近邻，不声称与 Office 差 0。
-        // 带透明像素的放大不能静默用最近邻冒充成功。
-        let Some(source) = crop_rgba(image, sx0, sy0, src_w, src_h) else {
-            return Err(unsupported());
-        };
-        if !image_is_opaque(&source) {
+    let win = crop_window(crop, image);
+    if let Some((sx0, sy0, src_w, src_h)) = win.whole() {
+        if src_w == dest_w && src_h == dest_h {
+            blit_image_window(
+                rgb, width, height, dest_x, dest_y, dest_w, dest_h, image, sx0, sy0, cover,
+            );
+            return Ok(());
+        }
+        // 放大、缩小或单轴缩放走同一套路径。位置和尺寸靠近 Office，残差不自动标通过。
+        if dest_w > MAX_PX || dest_h > MAX_PX {
             return Err(unsupported());
         }
-        blit_image_nearest(
-            rgb, width, height, dest_x, dest_y, dest_w, dest_h, &source, cover,
-        );
+        #[cfg(windows)]
+        {
+            // 未裁的放大仍走原来的紧凑目标位图，避免改动已验收的纯放大路径。
+            // 裁后再放要把源矩形画在原图上，并按页面上的真实 dest_x/dest_y 取相位。
+            let scaled = if sx0 == 0 && sy0 == 0 && src_w == image.w && src_h == image.h {
+                scale_device_rgba(&image.px, image.w, image.h, dest_w, dest_h)
+            } else {
+                scale_device_rgba_window(
+                    &image.px, image.w, image.h, sx0, sy0, src_w, src_h, dest_x, dest_y, dest_w, dest_h,
+                )
+            };
+            let Some(scaled) = scaled else {
+                return Err(unsupported());
+            };
+            let scaled = Rgba {
+                w: dest_w,
+                h: dest_h,
+                px: scaled,
+            };
+            blit_image_window(
+                rgb, width, height, dest_x, dest_y, dest_w, dest_h, &scaled, 0, 0, cover,
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            // 非 Windows 没有 GDI+ 对照路径。不透明图沿用原来的最近邻，不声称与 Office 差 0。
+            // 带透明像素的放大不能静默用最近邻冒充成功。
+            let Some(source) = crop_rgba(image, sx0, sy0, src_w, src_h) else {
+                return Err(unsupported());
+            };
+            if !image_is_opaque(&source) {
+                return Err(unsupported());
+            }
+            blit_image_nearest(
+                rgb, width, height, dest_x, dest_y, dest_w, dest_h, &source, cover,
+            );
+        }
+        return Ok(());
     }
+    let scaled = raster_frac_window(image, win, dest_x, dest_y, dest_w, dest_h)?;
+    blit_image_window(
+        rgb, width, height, dest_x, dest_y, dest_w, dest_h, &scaled, 0, 0, cover,
+    );
     Ok(())
 }
 
@@ -15331,7 +15461,23 @@ mod tests {
     fn one_to_one_crop_keeps_the_source_pixels() {
         let xml = r#"<p:pic xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:blipFill><a:blip r:embed="rId2"/><a:srcRect l="25000" t="25000" r="25000" b="25000"/><a:stretch><a:fillRect/></a:stretch></p:blipFill></p:pic>"#;
         let doc = crate::xml::parse(xml.as_bytes()).unwrap();
-        assert_eq!(source_window(&doc.root, 4, 4).unwrap(), Some((1, 1, 2, 2)));
+        assert_eq!(
+            source_window(&doc.root, 4, 4).unwrap().and_then(CropBox::whole),
+            Some((1, 1, 2, 2))
+        );
+        let frac = concat!(
+            r#"<p:pic xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<p:blipFill><a:blip r:embed="rId2"/><a:srcRect l="12500"/>"#,
+            r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill></p:pic>"#,
+        );
+        let frac_doc = crate::xml::parse(frac.as_bytes()).unwrap();
+        let frac_win = source_window(&frac_doc.root, 4, 4).unwrap().expect("frac crop");
+        assert!(frac_win.whole().is_none(), "12.5% of 4px is not whole");
+        assert!((frac_win.x - 0.5).abs() < 1e-9);
+        assert!(frac_win.y.abs() < 1e-9);
+        assert!((frac_win.w - 3.5).abs() < 1e-9);
+        assert!((frac_win.h - 4.0).abs() < 1e-9);
     }
 
     #[test]
