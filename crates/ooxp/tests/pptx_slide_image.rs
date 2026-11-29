@@ -6271,19 +6271,77 @@ fn common_inner_shadow_darkens_inside_a_picture() {
 }
 
 #[test]
-fn scaled_outer_shadow_still_fails_the_slide() {
-    let mid = solid_shape_deck("shdw-scaled-mid", "rect", 1_828_800, 914_400, 16, 16);
+fn scaled_outer_shadow_grows_from_the_alignment() {
+    // 80x40 box at (192,96). 150% around default algn=b grows 20px above the top
+    // and 20px past each side, with no offset.
+    let mid = solid_shape_deck("shdw-scaled-mid", "rect", 1_828_800, 914_400, 80, 40);
     let scaled = tmp("shdw-scaled-deck");
     rewrite_slide(&mid, &scaled, |xml| {
         inject_every_sp_pr_effect(
             xml,
             &outer_shdw_xml(
-                r#"sx="102000" sy="102000" dist="9525" dir="2700000""#,
-                r#"<a:srgbClr val="000000"/>"#,
+                r#"sx="150000" sy="150000" blurRad="0" dist="0""#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
             ),
         )
     });
-    export_must_fail(&scaled, "shdw-scaled-out");
+    let (w, rgb) = export_slide_png(&scaled, "shdw-scaled-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(w, 1280);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "body stays solid");
+    assert_eq!(
+        pixel(&rgb, w, 232, 90),
+        shadow,
+        "scaled shadow above the top {:?}",
+        pixel(&rgb, w, 232, 90)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 180, 116),
+        shadow,
+        "scaled shadow past the left side {:?}",
+        pixel(&rgb, w, 180, 116)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 232, 70),
+        page,
+        "past the scaled top stays page"
+    );
+}
+
+#[test]
+fn skewed_outer_shadow_shears_from_the_alignment() {
+    // Horizontal skew ~40.89° around algn=b shifts the top of an 80x40 box
+    // about 35px to the left, with the bottom edge staying put.
+    let mid = solid_shape_deck("shdw-skew-mid", "rect", 1_828_800, 914_400, 80, 40);
+    let skewed = tmp("shdw-skew-deck");
+    rewrite_slide(&mid, &skewed, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &outer_shdw_xml(
+                r#"kx="2453400" blurRad="0" dist="0""#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&skewed, "shdw-skew-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "body stays solid");
+    assert_eq!(
+        pixel(&rgb, w, 172, 96),
+        shadow,
+        "skewed shadow left of the top {:?}",
+        pixel(&rgb, w, 172, 96)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 191, 135),
+        page,
+        "bottom-left outside should stay the page {:?}",
+        pixel(&rgb, w, 191, 135)
+    );
 }
 
 #[test]
@@ -6696,29 +6754,143 @@ fn bare_preset_shadow_still_paints_the_shape() {
 }
 
 #[test]
-fn scaled_preset_shadow_still_fails_the_slide() {
-    let mid = solid_shape_deck("fx-prst-scale-mid", "rect", 1_828_800, 914_400, 16, 16);
+fn scaled_preset_shadow_grows_from_the_alignment() {
+    // shdw10 is 125% around algn=br, so an 80x40 box grows 20px left and 10px up.
+    let mid = solid_shape_deck("fx-prst-scale-mid", "rect", 1_828_800, 914_400, 80, 40);
     let deck = tmp("fx-prst-scale-deck");
     rewrite_slide(&mid, &deck, |xml| {
         inject_every_sp_pr_effect(
             xml,
-            r#"<a:effectLst><a:prstShdw prst="shdw10"><a:srgbClr val="000000"/></a:prstShdw></a:effectLst>"#,
+            &prst_shdw_xml(
+                "shdw10",
+                "",
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
         )
     });
-    export_must_fail(&deck, "fx-prst-scale-out");
+    let (w, rgb) = export_slide_png(&deck, "fx-prst-scale-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "body stays solid");
+    assert_eq!(
+        pixel(&rgb, w, 180, 90),
+        shadow,
+        "shdw10 above-left of the box {:?}",
+        pixel(&rgb, w, 180, 90)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 180, 80),
+        page,
+        "past the scaled top-left stays page"
+    );
 }
 
 #[test]
-fn scaled_reflection_still_fails_the_slide() {
-    let mid = solid_shape_deck("fx-refl-scale-mid", "rect", 1_828_800, 914_400, 16, 16);
+fn perspective_preset_shadow_is_drawn_in_front_of_the_box() {
+    // shdw20 is a front flip (sy=-100%, algn=b). With no dist it sits just below the box.
+    let mid = solid_shape_deck("fx-prst-front-mid", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("fx-prst-front-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &prst_shdw_xml(
+                "shdw20",
+                "",
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "fx-prst-front-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "body stays solid");
+    assert_eq!(
+        pixel(&rgb, w, 232, 150),
+        shadow,
+        "front shadow below the box {:?}",
+        pixel(&rgb, w, 232, 150)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 232, 180),
+        page,
+        "past the flipped height stays page"
+    );
+}
+
+#[test]
+fn perspective_preset_shadow_shears_in_front_of_the_box() {
+    // shdw7 is sy=-50%, kx=+40.89°, algn=b. The half-height flip sits below the
+    // box and shears so the far edge (the mapped top) shifts left.
+    let mid = solid_shape_deck("fx-prst-persp-mid", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("fx-prst-persp-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &prst_shdw_xml(
+                "shdw7",
+                "",
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "fx-prst-persp-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "body stays solid");
+    // Just below the bottom edge, the near side of the flip has little shear.
+    assert_eq!(
+        pixel(&rgb, w, 232, 140),
+        shadow,
+        "front-left perspective just below {:?}",
+        pixel(&rgb, w, 232, 140)
+    );
+    // Far edge is 20px below the bottom and shifted ~31px left
+    // (source Δy = -36 after sy=-50%, times tan 40.89°, because skew
+    // is applied in unscaled space). At y=154 the shadow spans about
+    // x=161..241, so a pixel left of the box is shaded and a pixel
+    // right of the box stays the page.
+    assert_eq!(
+        pixel(&rgb, w, 180, 154),
+        shadow,
+        "sheared far edge left of the box {:?}",
+        pixel(&rgb, w, 180, 154)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 280, 154),
+        page,
+        "right of the sheared far edge should stay the page {:?}",
+        pixel(&rgb, w, 280, 154)
+    );
+}
+
+#[test]
+fn scaled_reflection_is_shorter_than_a_full_flip() {
+    // sy=-50% around default algn=b occupies half the box height below the
+    // bottom. Uniform opacity so the height, not the fade, is what we check.
+    let mid = solid_shape_deck("fx-refl-scale-mid", "rect", 1_828_800, 914_400, 80, 40);
     let deck = tmp("fx-refl-scale-deck");
     rewrite_slide(&mid, &deck, |xml| {
         inject_every_sp_pr_effect(
             xml,
-            r#"<a:effectLst><a:reflection sy="-50000" stA="50000" endA="300" endPos="35000"/></a:effectLst>"#,
+            r#"<a:effectLst><a:reflection sy="-50000" stA="50000" endA="50000" endPos="100000"/></a:effectLst>"#,
         )
     });
-    export_must_fail(&deck, "fx-refl-scale-out");
+    let (w, rgb) = export_slide_png(&deck, "fx-refl-scale-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 232, 116), fill, "body stays solid");
+    let near = pixel(&rgb, w, 232, 146);
+    assert_ne!(near, page, "half-height reflection just below {near:?}");
+    assert_ne!(near, fill);
+    assert_eq!(
+        pixel(&rgb, w, 232, 166),
+        page,
+        "past the half-height reflection stays the page {:?}",
+        pixel(&rgb, w, 232, 166)
+    );
 }
 
 fn with_xfrm_rot(xml: String, rot: &str, flip_h: bool, flip_v: bool) -> String {
