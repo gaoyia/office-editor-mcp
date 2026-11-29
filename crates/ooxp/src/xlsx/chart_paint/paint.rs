@@ -129,8 +129,7 @@ pub(super) fn paint_scatter(
         title_face.as_ref(),
         gdi.as_ref(),
         title_px,
-        canvas.w,
-        canvas.dpi,
+        canvas,
     );
     let em = text_height(font, label_px).max(gdi.as_ref().map_or(0.0, |f| f.em_box()));
     let y_scale = axis::scale(
@@ -163,17 +162,17 @@ pub(super) fn paint_scatter(
             title_lines.len(),
         )
     } else {
-        scale_plot_leading(canvas.dpi, INSET_TOP)
+        canvas.plot_leading(INSET_TOP)
     };
     let inset_right = legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi);
     let mut plot_r = canvas.w as i32 - inset_right;
-    let mut plot_b = canvas.h as i32 - scale_plot_trailing(canvas.dpi, INSET_BOTTOM);
+    let mut plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_BOTTOM);
     if !chart.legend_spec.legacy {
         let reserve = legend_layout.reserve();
         axis_x += reserve[0];
         plot_x = axis_x + 1;
         plot_y += reserve[1];
-        plot_r = canvas.w as i32 - 1 - scale_plot_leading(canvas.dpi, INSET_TOP) - reserve[2];
+        plot_r = canvas.w as i32 - 1 - canvas.plot_leading(INSET_TOP) - reserve[2];
         plot_b -= reserve[3];
         if plot_r <= plot_x || plot_b <= plot_y {
             return Err(legend::unsupported());
@@ -183,7 +182,7 @@ pub(super) fn paint_scatter(
     // inside the plot, so the bottom no longer reserves a label gutter.
     let y_cross_interior = y_scale.min < -1e-12 && y_scale.max > 1e-12;
     if y_cross_interior {
-        plot_b = canvas.h as i32 - scale_plot_trailing(canvas.dpi, INSET_TOP);
+        plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_TOP);
         if !chart.legend_spec.legacy {
             plot_b -= legend_layout.reserve()[3];
         }
@@ -356,7 +355,7 @@ pub(super) fn paint_scatter(
     let baseline = if y_cross_interior {
         f64::from(axis_line_y) + canvas.dpi.scale_f(10.0)
     } else {
-        f64::from(canvas.h as i32 - scale_plot_trailing(canvas.dpi, INSET_BOTTOM))
+        f64::from(canvas.h as i32 - canvas.plot_trailing(INSET_BOTTOM))
             + canvas.dpi.scale_f(10.0)
     };
     for (tick, label) in x_ticks.iter().zip(&x_labels) {
@@ -574,8 +573,7 @@ pub(super) fn paint_bar(
         title_face.as_ref(),
         gdi.as_ref(),
         title_px,
-        canvas.w,
-        canvas.dpi,
+        canvas,
     );
     let em = text_height(font, label_px).max(gdi.as_ref().map_or(0.0, |f| f.em_box()));
     let widest_cat = chart
@@ -605,10 +603,10 @@ pub(super) fn paint_bar(
         && !chart.secondary_line_on_right;
     let need_top_val = (val_axis_at_top && val_labels) || sec_labels;
     let need_bottom_val = !val_axis_at_top && val_labels;
-    let val_label_top = scale_plot_leading(canvas.dpi, INSET_BOTTOM);
-    let val_label_bottom = scale_plot_trailing(canvas.dpi, INSET_BOTTOM);
-    let unused_top = scale_plot_leading(canvas.dpi, INSET_TOP);
-    let unused_bottom = scale_plot_trailing(canvas.dpi, INSET_TOP);
+    let val_label_top = canvas.plot_leading(INSET_BOTTOM);
+    let val_label_bottom = canvas.plot_trailing(INSET_BOTTOM);
+    let unused_top = canvas.plot_leading(INSET_TOP);
+    let unused_bottom = canvas.plot_trailing(INSET_TOP);
     let mut plot_y = if chart.title.is_some() {
         let mut y = titled_plot_y(
             canvas.dpi,
@@ -641,7 +639,7 @@ pub(super) fn paint_bar(
         axis_x += reserve[0];
         plot_x = axis_x + 1;
         plot_y += reserve[1];
-        plot_r = canvas.w as i32 - 1 - scale_plot_leading(canvas.dpi, INSET_TOP) - reserve[2];
+        plot_r = canvas.w as i32 - 1 - canvas.plot_leading(INSET_TOP) - reserve[2];
         plot_b -= reserve[3];
         if plot_r <= plot_x || plot_b <= plot_y {
             return Err(legend::unsupported());
@@ -1009,8 +1007,7 @@ pub(super) fn paint_pie(
         title_face.as_ref(),
         gdi.as_ref(),
         title_px,
-        canvas.w,
-        canvas.dpi,
+        canvas,
     );
     let title_top = canvas.dpi.scale_f(4.0);
     // Public Office PlotArea probes: the pie is not an inscribed circle of
@@ -1316,7 +1313,7 @@ pub(super) fn draw_pie_legend(
             font,
             gdi,
             &name,
-            f64::from(x + swatch_h + legend_filled_key_gap(canvas.dpi)),
+            f64::from(x + swatch_h + canvas.filled_key_gap()),
             legend_filled_label_top(y, swatch_h, gdi, font, px),
             px,
             INK,
@@ -1346,7 +1343,7 @@ fn paint_pie_legend_entry(
         font,
         gdi,
         name,
-        f64::from(x + swatch + legend_filled_key_gap(canvas.dpi)),
+        f64::from(x + swatch + canvas.filled_key_gap()),
         legend_filled_label_top(y, swatch, gdi, font, px),
         px,
         INK,
@@ -1552,8 +1549,7 @@ pub(super) fn paint(
         title_face.as_ref(),
         gdi.as_ref(),
         title_px,
-        canvas.w,
-        canvas.dpi,
+        canvas,
     );
     // Use the full supplied font line box, not just the GDI raster ascent.
     // Glyph drawing can use the existing GDI fallback; label packing must reserve
@@ -1646,17 +1642,17 @@ pub(super) fn paint(
         }
         y
     } else {
-        scale_plot_leading(canvas.dpi, INSET_TOP)
+        canvas.plot_leading(INSET_TOP)
     };
     let inset_right = legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi);
     let mut plot_r = canvas.w as i32 - inset_right;
-    let mut plot_b = canvas.h as i32 - scale_plot_trailing(canvas.dpi, INSET_BOTTOM);
+    let mut plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_BOTTOM);
     if !chart.legend_spec.legacy {
         let reserve = legend_layout.reserve();
         axis_x += reserve[0];
         plot_x = axis_x + 1;
         plot_y += reserve[1];
-        plot_r = canvas.w as i32 - 1 - scale_plot_leading(canvas.dpi, INSET_TOP) - reserve[2];
+        plot_r = canvas.w as i32 - 1 - canvas.plot_leading(INSET_TOP) - reserve[2];
         plot_b -= reserve[3];
         if plot_r <= plot_x || plot_b <= plot_y {
             return Err(legend::unsupported());
@@ -1666,7 +1662,7 @@ pub(super) fn paint(
     // inside the plot (or at its top for negative-only values), keeping the
     // bottom category-label gutter shortens every tick interval and moves 0.
     if !scale.category_labels_below() {
-        plot_b = canvas.h as i32 - 1 - scale_plot_leading(canvas.dpi, INSET_TOP);
+        plot_b = canvas.h as i32 - 1 - canvas.plot_leading(INSET_TOP);
         if !chart.legend_spec.legacy {
             plot_b -= legend_layout.reserve()[3];
         }
@@ -1676,8 +1672,8 @@ pub(super) fn paint(
     // (F16-6) does not get this top gutter. Official valAx maxMin with the
     // crossing at min likewise keeps the category labels in the top gutter.
     if scale.category_labels_above() {
-        plot_y += scale_plot_trailing(canvas.dpi, INSET_BOTTOM)
-            - scale_plot_leading(canvas.dpi, INSET_TOP);
+        plot_y += canvas.plot_trailing(INSET_BOTTOM)
+            - canvas.plot_leading(INSET_TOP);
     }
     let (secondary_ticks, secondary_tick_labels, right_axis_x) =
         if let Some(sec) = secondary_scale.as_ref() {
@@ -4040,7 +4036,11 @@ pub(super) fn draw_legend(
         return Ok(());
     }
     let key_width = legend_key_width(chart.kind, canvas.dpi.scale_px(LEGEND_SWATCH), canvas.dpi);
-    let key_gap = legend_key_gap(chart.kind, canvas.dpi);
+    let key_gap = if matches!(chart.kind, PlotKind::StandardLine | PlotKind::Scatter { .. }) {
+        legend_key_gap(chart.kind, canvas.dpi)
+    } else {
+        canvas.filled_key_gap()
+    };
     let pitch = canvas.dpi.scale_px(24);
     let n = chart.series.len() as i32;
     if n == 0 {

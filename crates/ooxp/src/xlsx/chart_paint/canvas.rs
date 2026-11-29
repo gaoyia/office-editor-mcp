@@ -28,6 +28,10 @@ pub(super) struct Canvas {
     pub(super) plot_fill: Option<PlotPaint>,
     pub(super) dpi: RenderDpi,
     pub(super) blips: BTreeMap<String, Vec<u8>>,
+    /// Excel Chart.Export keeps 96-first ceil/floor plot insets and a tighter
+    /// filled-key gap at non-96 DPI. Slide/Word hosts set this to false so
+    /// those lengths use native EMU rounding instead.
+    pub(super) excel_layout: bool,
 }
 
 pub(super) fn angle_in_wedge(dx: f64, dy: f64, start_deg: f64, end_deg: f64) -> bool {
@@ -107,6 +111,34 @@ impl Canvas {
             plot_fill: None,
             dpi,
             blips: BTreeMap::new(),
+            excel_layout: true,
+        }
+    }
+
+    /// Excel 边距用 Chart.Export 的 ceil/floor；幻灯片/Word 用原生四舍五入。
+    pub(super) fn plot_leading(&self, px96: i32) -> i32 {
+        if self.excel_layout {
+            scale_plot_leading(self.dpi, px96)
+        } else {
+            self.dpi.px96_to_px_native(px96)
+        }
+    }
+
+    pub(super) fn plot_trailing(&self, px96: i32) -> i32 {
+        if self.excel_layout {
+            scale_plot_trailing(self.dpi, px96)
+        } else {
+            self.dpi.px96_to_px_native(px96)
+        }
+    }
+
+    pub(super) fn filled_key_gap(&self) -> i32 {
+        if self.excel_layout {
+            legend_filled_key_gap(self.dpi)
+        } else if self.dpi.is_default() {
+            LEGEND_GAP
+        } else {
+            self.dpi.px96_to_px_native(LEGEND_GAP)
         }
     }
 

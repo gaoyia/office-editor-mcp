@@ -5295,7 +5295,7 @@ fn paint_default_table_grid(
     if xs.len() < 2 || ys.len() < 2 {
         return;
     }
-    let sw = dpi.scale_px(DEFAULT_TABLE_GRID_PX);
+    let sw = dpi.px96_to_px_native(DEFAULT_TABLE_GRID_PX);
     if !paint_default_table_grid_gdi(
         rgb,
         width,
@@ -5657,7 +5657,7 @@ fn paint_medium_style2_header_bottom_bar(
         return;
     }
     let edge = ys[1];
-    let bar = dpi.scale_px(MEDIUM_STYLE2_HEADER_BAR_PX);
+    let bar = dpi.px96_to_px_native(MEDIUM_STYLE2_HEADER_BAR_PX);
     let cols = xs.len() - 1;
     let mut i = 0usize;
     while i < cols {

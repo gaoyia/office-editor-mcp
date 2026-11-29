@@ -4362,6 +4362,102 @@
         );
     }
 
+
+    #[test]
+    fn slide_plot_insets_use_native_round_not_excel_ceil_floor() {
+        let dpi106 =
+            RenderDpi::from_request(serde_json::json!({"dpi": 106}).as_object().unwrap()).unwrap();
+        // Excel wrappers stay on official Chart.Export ceil/floor.
+        assert_eq!(scale_plot_leading(dpi106, INSET_TOP), 16);
+        assert_eq!(scale_plot_trailing(dpi106, INSET_BOTTOM), 37);
+        let mut slide = Canvas::with_dpi(424, 265, dpi106);
+        slide.excel_layout = false;
+        assert_eq!(slide.plot_leading(INSET_TOP), 15);
+        assert_eq!(slide.plot_trailing(INSET_BOTTOM), 38);
+        assert_eq!(slide.filled_key_gap(), dpi106.px96_to_px_native(LEGEND_GAP));
+        assert_eq!(slide.filled_key_gap(), 7);
+        let excel = Canvas::with_dpi(424, 265, dpi106);
+        assert!(excel.excel_layout);
+        assert_eq!(excel.plot_leading(INSET_TOP), 16);
+        assert_eq!(excel.plot_trailing(INSET_BOTTOM), 37);
+        assert_eq!(excel.filled_key_gap(), LEGEND_GAP_SCALED_DPI);
+        let mut s96 = Canvas::new(424, 265);
+        s96.excel_layout = false;
+        assert_eq!(s96.plot_leading(INSET_TOP), 14);
+        assert_eq!(s96.plot_trailing(INSET_BOTTOM), 34);
+        assert_eq!(s96.filled_key_gap(), LEGEND_GAP);
+    }
+
+    fn first_plot_ink_row(rgb: &[u8], w: u32, h: u32, x: i32) -> Option<i32> {
+        // Skip the Excel rounded-frame hairline on row 0.
+        for y in 2..h as i32 {
+            let i = (y as usize * w as usize + x as usize) * 3;
+            let px = [rgb[i], rgb[i + 1], rgb[i + 2]];
+            if px[0] < 40 && px[1] < 40 && px[2] < 40 {
+                return Some(y);
+            }
+        }
+        None
+    }
+
+    fn decode_chart_rgb(png: &[u8]) -> (u32, u32, Vec<u8>) {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut buf = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let data = &buf[..info.buffer_size()];
+        let rgb = match info.color_type {
+            png::ColorType::Rgb => data.to_vec(),
+            png::ColorType::Rgba => data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| {
+                    p[..3].iter().map(move |c| {
+                        ((u16::from(*c) * u16::from(p[3]) + 255 * (255 - u16::from(p[3])) + 127)
+                            / 255) as u8
+                    })
+                })
+                .collect(),
+            other => panic!("unexpected color type {other:?}"),
+        };
+        (info.width, info.height, rgb)
+    }
+
+    #[test]
+    fn slide_chart_106dpi_grid_uses_native_top_inset() {
+        let s1 = [Some(10.0), Some(20.0), Some(30.0), Some(40.0)];
+        let s2 = [Some(20.0), Some(10.0), Some(20.0), Some(10.0)];
+        let series: [&[Option<f64>]; 2] = [&s1, &s2];
+        let doc = crate::xml::parse(clustered_three_xml(&series).as_bytes()).unwrap();
+        let dpi = |v| {
+            RenderDpi::from_request(serde_json::json!({ "dpi": v }).as_object().unwrap()).unwrap()
+        };
+        let top = |host: ChartHost, d: RenderDpi| {
+            let png = render_chart_at(
+                &doc.root,
+                424,
+                265,
+                FALLBACK_ACCENTS,
+                None,
+                host,
+                None,
+                "",
+                d,
+            )
+            .unwrap();
+            let (w, h, rgb) = decode_chart_rgb(&png);
+            first_plot_ink_row(&rgb, w, h, 180).expect("plot ink")
+        };
+        // 96 dpi: both hosts keep the historical 14 px top inset.
+        assert_eq!(top(ChartHost::Excel, RenderDpi::DEFAULT), 14);
+        assert_eq!(top(ChartHost::Slide, RenderDpi::DEFAULT), 14);
+        // 106 dpi: Excel Chart.Export ceil(14*106/96)=16; Word/PPT native round=15.
+        assert_eq!(top(ChartHost::Excel, dpi(106)), 16);
+        assert_eq!(top(ChartHost::Slide, dpi(106)), 15);
+    }
+
     #[test]
     fn half_pixel_lands_on_even() {
         assert_eq!(round_half_even(149.5), 150);

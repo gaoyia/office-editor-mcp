@@ -59,6 +59,13 @@ impl RenderDpi {
         }
     }
 
+    /// 把 96 dpi 下的整像素长度按请求 DPI 做一次 EMU 四舍五入（EMU = px×9525）。
+    /// 对整数字段与 `scale_px` 数值相同，但语义是 Word/PPT 原生换算，
+    /// 不是 Excel 专用的 96-first。Word/PPT 应调用本方法，不要用 `scale_px`。
+    pub fn px96_to_px_native(self, px96: i32) -> i32 {
+        self.emu_to_px_round(i64::from(px96) * 9_525) as i32
+    }
+
     pub fn scale_f(self, px96: f64) -> f64 {
         if self.is_default() {
             px96
@@ -183,6 +190,13 @@ mod tests {
         assert_eq!(dpi.emu_to_px_round(5_486_400), 636);
         assert_eq!(dpi.emu_to_px_round(3_200_400), 371);
         assert_eq!(dpi.scale_px(64), 71);
+        // 整像素常量的原生 EMU 换算与 scale_px 数值相同，但 14/34 与 Excel
+        // Chart.Export 的 ceil/floor 边距（16/37）不同。
+        assert_eq!(dpi.px96_to_px_native(64), 71);
+        assert_eq!(dpi.px96_to_px_native(14), 15);
+        assert_eq!(dpi.px96_to_px_native(34), 38);
+        assert_eq!(dpi.px96_to_px_native(2), 2);
+        assert_eq!(RenderDpi::DEFAULT.px96_to_px_native(14), 14);
         assert_eq!(dpi.excel_row_px(15.0), 22);
         // Official 106 CopyPicture 2026-11-18: 14.25->21, 20->29, 23->33.
         assert_eq!(dpi.excel_row_px(14.25), 21);
