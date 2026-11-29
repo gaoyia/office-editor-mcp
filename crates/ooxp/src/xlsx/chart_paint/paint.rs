@@ -809,6 +809,22 @@ pub(super) fn paint_bar(
                 sec.reversed,
                 Some(true),
             )?;
+            if chart
+                .series
+                .iter()
+                .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::StandardArea)
+            {
+                draw_areas(
+                    canvas,
+                    chart,
+                    &plot,
+                    sec.min,
+                    sec.max,
+                    sec.crossing(),
+                    sec.reversed,
+                    Some(true),
+                );
+            }
         } else {
             // Official same-type secondary bars overlap in the same category
             // slots: each wrapper is a one-series cluster. Paint primary first.
@@ -851,6 +867,28 @@ pub(super) fn paint_bar(
             );
         }
         draw_clustered_bars(canvas, chart, &plot, axis_min, axis_max, scale.reversed, None);
+        // bar+col: official keeps bar-axis display (cats on the left, values
+        // at the bottom) and still paints barDir=col as vertical columns on
+        // that plot. Reuse the existing column geometry; residuals stay
+        // under review. Excel leftover gates do not reach here.
+        if chart
+            .series
+            .iter()
+            .any(|ser| ser.plot_kind == PlotKind::ClusteredColumn)
+        {
+            draw_bars(
+                canvas,
+                chart,
+                &plot,
+                axis_min,
+                axis_max,
+                step,
+                scale.log_base,
+                scale.crossing(),
+                scale.reversed,
+                None,
+            );
+        }
         // Shared-primary bar+line: paint the line in bar coordinates after
         // the bars. Close-enough; not a general F26 combo lock.
         if chart
@@ -1850,6 +1888,17 @@ pub(super) fn paint(
                         sec.reversed,
                         Some(true),
                     )?;
+                } else if sec_kind == PlotKind::StandardArea {
+                    draw_areas(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
                 } else {
                     draw_bars(
                         canvas,
@@ -1969,16 +2018,35 @@ pub(super) fn paint(
                     scale.reversed,
                     Some(false),
                 );
-                draw_areas(
-                    canvas,
-                    chart,
-                    &plot,
-                    sec.min,
-                    sec.max,
-                    sec.crossing(),
-                    sec.reversed,
-                    Some(true),
-                );
+                let sec_kind = chart
+                    .series
+                    .iter()
+                    .find(|ser| ser.on_secondary)
+                    .map(|ser| ser.plot_kind)
+                    .unwrap_or(PlotKind::StandardArea);
+                if sec_kind == PlotKind::StandardLine {
+                    draw_lines(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.log_base,
+                        sec.reversed,
+                        Some(true),
+                    )?;
+                } else {
+                    draw_areas(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
+                }
             } else {
                 paint_combo_layers(
                     canvas,

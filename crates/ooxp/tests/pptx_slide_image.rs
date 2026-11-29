@@ -12697,6 +12697,92 @@ fn volume_stock_and_leftover_style_combos_export() {
         ]),
         None,
     );
+    export_chart_ok(
+        "cht-combo-four-wrappers",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "line"},
+            {"name": "S3", "categories": ["A", "B", "C"], "values": [3, 1, 2], "type": "area"},
+            {"name": "S4", "categories": ["A", "B", "C"], "values": [2, 3, 1], "type": "bar"}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-combo-bar-col",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "bar"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "col"}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-combo-col-bar",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "bar"}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-combo-col-area-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "area"}
+        ]),
+        Some(f21_secondary_axes_xml),
+    );
+    export_chart_ok(
+        "cht-combo-area-line-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "area"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "line"}
+        ]),
+        Some(f21_secondary_axes_xml),
+    );
+    export_chart_ok(
+        "cht-combo-bar-area-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "bar"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "area"}
+        ]),
+        Some(f21_secondary_axes_xml),
+    );
+}
+
+fn f21_secondary_axes_xml(xml: String) -> String {
+    let parts: Vec<&str> = xml.split(r#"<c:axId val="1"/><c:axId val="2"/>"#).collect();
+    assert_eq!(
+        parts.len(),
+        3,
+        "expected two shared-primary axId pairs on combo chart"
+    );
+    let xml = format!(
+        r#"{}<c:axId val="1"/><c:axId val="2"/>{}<c:axId val="3"/><c:axId val="4"/>{}"#,
+        parts[0], parts[1], parts[2]
+    );
+    let extra = concat!(
+        r#"<c:catAx><c:axId val="3"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+        r#"<c:delete val="1"/><c:axPos val="b"/><c:crossAx val="4"/><c:auto val="1"/>"#,
+        r#"<c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>"#,
+        r#"<c:valAx><c:axId val="4"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+        r#"<c:delete val="0"/><c:axPos val="r"/><c:numFmt formatCode="General" sourceLinked="1"/>"#,
+        r#"<c:crossAx val="3"/><c:crosses val="max"/><c:crossBetween val="between"/></c:valAx>"#,
+    );
+    let xml = xml.replacen("</c:plotArea>", &format!("{extra}</c:plotArea>"), 1);
+    assert!(
+        xml.contains(r#"<c:axId val="3"/>"#)
+            && xml.contains(r#"<c:axId val="4"/>"#)
+            && xml.contains(r#"<c:axPos val="r"/>"#)
+            && xml.contains(r#"<c:crosses val="max"/>"#),
+        "missing F21-style secondary axes"
+    );
+    xml
 }
 
 fn bar_area_axes_xml(xml: String) -> String {

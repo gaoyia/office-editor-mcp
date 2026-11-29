@@ -535,7 +535,10 @@ pub(super) fn read_chart_hosted(
         .element_children()
         .filter(|child| is_chart_wrapper(child.local_name()))
         .collect();
-    if wrappers.is_empty() || wrappers.len() > 3 {
+    if wrappers.is_empty()
+        || wrappers.len() > 4
+        || (wrappers.len() == 4 && !slide)
+    {
         return Err(unsupported());
     }
     let wrapper = wrappers[0];
@@ -552,8 +555,14 @@ pub(super) fn read_chart_hosted(
             // Official F26-5 bar+line auto-secondary uses a mixed layout
             // (bar valAx at the bottom, line valAx on the right). Other
             // two-wrapper secondary encodings keep the F21 pairing.
-            if official_like_bar_line_wrappers(&wrappers) {
-                Some(axis::read_locked_bar_line_mixed_secondary(plot)?)
+            if official_like_bar_line_wrappers(&wrappers)
+                || (slide && official_like_bar_area_wrappers(&wrappers))
+            {
+                if slide {
+                    Some(axis::read_locked_bar_mixed_secondary_slide(plot)?)
+                } else {
+                    Some(axis::read_locked_bar_line_mixed_secondary(plot)?)
+                }
             } else {
                 Some(axis::read_locked_secondary_axes(plot)?)
             }
@@ -1120,6 +1129,17 @@ pub(super) fn read_chart_hosted(
         // Close-enough composition, not a general F26 combo lock.
         let official_bar_line_combo =
             kind == PlotKind::ClusteredBar && wrappers[1].local_name() == "lineChart";
+        // Slide-only composition of already-locked secondary axes with
+        // area or reversed line wrappers. Excel leftover gates stay closed.
+        let official_col_area_combo = slide
+            && kind == PlotKind::ClusteredColumn
+            && wrappers[1].local_name() == "areaChart";
+        let official_area_line_combo = slide
+            && kind == PlotKind::StandardArea
+            && wrappers[1].local_name() == "lineChart";
+        let official_bar_area_combo = slide
+            && kind == PlotKind::ClusteredBar
+            && wrappers[1].local_name() == "areaChart";
         if same_wrapper {
             if !matches!(
                 kind,
@@ -1130,7 +1150,12 @@ pub(super) fn read_chart_hosted(
             ) {
                 return Err(unsupported());
             }
-        } else if !official_col_line_combo && !official_bar_line_combo {
+        } else if !official_col_line_combo
+            && !official_bar_line_combo
+            && !official_col_area_combo
+            && !official_area_line_combo
+            && !official_bar_area_combo
+        {
             return Err(unsupported());
         }
         if stacking != Stacking::Clustered {
@@ -1162,7 +1187,11 @@ pub(super) fn read_chart_hosted(
                 return Err(unsupported());
             }
         }
-        if kind == PlotKind::StandardLine || official_col_line_combo || official_bar_line_combo {
+        if kind == PlotKind::StandardLine
+            || official_col_line_combo
+            || official_bar_line_combo
+            || official_area_line_combo
+        {
             let grouping = wrappers[1]
                 .child_by_local("grouping")
                 .and_then(|el| el.attr_local("val"))
@@ -1174,7 +1203,10 @@ pub(super) fn read_chart_hosted(
                 return Err(unsupported());
             }
         }
-        if kind == PlotKind::StandardArea {
+        if official_col_area_combo
+            || official_bar_area_combo
+            || (kind == PlotKind::StandardArea && same_wrapper)
+        {
             let grouping = wrappers[1]
                 .child_by_local("grouping")
                 .and_then(|el| el.attr_local("val"))
@@ -2689,6 +2721,14 @@ fn official_like_bar_line_wrappers(wrappers: &[&Element]) -> bool {
         && wrapper_ser_count(wrappers[1]) == 1
 }
 
+fn official_like_bar_area_wrappers(wrappers: &[&Element]) -> bool {
+    wrappers.len() == 2
+        && clustered_bar_wrapper(wrappers[0])
+        && standard_area_combo_wrapper(wrappers[1])
+        && wrapper_ser_count(wrappers[0]) == 1
+        && wrapper_ser_count(wrappers[1]) == 1
+}
+
 fn col_combo_wrapper(wrap: &Element, slide: bool) -> bool {
     if wrap.local_name() != "barChart" {
         return false;
@@ -2731,6 +2771,33 @@ fn official_like_volume_stock_combo(wrappers: &[&Element]) -> bool {
         && official_like_volume_stock_wrapper(wrappers[1])
 }
 
+fn official_like_four_wrapper_combo(wrappers: &[&Element], slide: bool) -> bool {
+    if !slide || wrappers.len() != 4 {
+        return false;
+    }
+    let mut saw_col = false;
+    let mut saw_line = false;
+    let mut saw_area = false;
+    let mut saw_bar = false;
+    for wrap in wrappers {
+        if wrapper_ser_count(wrap) != 1 {
+            return false;
+        }
+        if clustered_col_wrapper(wrap) && !saw_col {
+            saw_col = true;
+        } else if line_combo_wrapper(wrap, true) && !saw_line {
+            saw_line = true;
+        } else if standard_area_combo_wrapper(wrap) && !saw_area {
+            saw_area = true;
+        } else if clustered_bar_wrapper(wrap) && !saw_bar {
+            saw_bar = true;
+        } else {
+            return false;
+        }
+    }
+    saw_col && saw_line && saw_area && saw_bar
+}
+
 fn official_like_three_wrapper_combo(wrappers: &[&Element], slide: bool) -> bool {
     if !slide || wrappers.len() != 3 {
         return false;
@@ -2760,14 +2827,15 @@ fn official_like_three_wrapper_combo(wrappers: &[&Element], slide: bool) -> bool
 /// one catAx/valAx pair with crossBetween=between. Close-enough composition
 /// of already-locked paint paths; not a general F26 combo lock.
 /// A slide may also paint 3 column series, a stacked col+line, line+area,
-/// bar+area, line+bar, area+bar, line+col, area+line, a three-wrapper
-/// col+line+area, or a volume (vhlc/vohlc) stock.
+/// bar+area, line+bar, area+bar, line+col, area+line, bar+col, col+bar,
+/// a three-wrapper col+line+area, a four-wrapper col+line+area+bar,
+/// or a volume (vhlc/vohlc) stock.
 fn official_like_shared_primary_combo(
     wrappers: &[&Element],
     slide: bool,
 ) -> Result<(), Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
-    if wrappers.len() != 2 && wrappers.len() != 3 {
+    if wrappers.len() != 2 && wrappers.len() != 3 && !(slide && wrappers.len() == 4) {
         return Err(unsupported());
     }
     let ids: Vec<Vec<_>> = wrappers.iter().map(|wrap| wrapper_ax_ids(wrap)).collect();
@@ -2782,6 +2850,12 @@ fn official_like_shared_primary_combo(
     }
     for wrap in wrappers {
         data_labels_hidden(wrap.child_by_local("dLbls"))?;
+    }
+    if wrappers.len() == 4 {
+        if official_like_four_wrapper_combo(wrappers, slide) {
+            return Ok(());
+        }
+        return Err(unsupported());
     }
     if wrappers.len() == 3 {
         if official_like_three_wrapper_combo(wrappers, slide) {
@@ -2846,6 +2920,16 @@ fn official_like_shared_primary_combo(
         && line_combo_wrapper(wrappers[1], slide)
         && n0 == 1
         && n1 == 1;
+    let bar_col = slide
+        && clustered_bar_wrapper(wrappers[0])
+        && clustered_col_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
+    let col_bar = slide
+        && clustered_col_wrapper(wrappers[0])
+        && clustered_bar_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
     let volume_stock = slide && official_like_volume_stock_combo(wrappers);
     if col_line
         || area_col
@@ -2857,6 +2941,8 @@ fn official_like_shared_primary_combo(
         || area_bar
         || line_col
         || area_line
+        || bar_col
+        || col_bar
         || volume_stock
     {
         Ok(())
