@@ -9682,3 +9682,83 @@ fn ole_preview_picture_is_painted() {
     assert_eq!(pixel(&rgb, w, 38, 326), [0xAA, 0xBB, 0xCC]);
 }
 
+fn ink_himetric_ml() -> String {
+    r##"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<inkml:ink xmlns:inkml="http://www.w3.org/2003/InkML">
+  <inkml:definitions>
+    <inkml:context xml:id="ctx">
+      <inkml:traceFormat>
+        <inkml:channel name="X" type="integer" min="0" max="10583" units="himetric"/>
+        <inkml:channel name="Y" type="integer" min="0" max="5292" units="himetric"/>
+      </inkml:traceFormat>
+    </inkml:context>
+    <inkml:brush xml:id="br1">
+      <inkml:brushProperty name="width" value="200" units="himetric"/>
+      <inkml:brushProperty name="color" value="#0033CC"/>
+    </inkml:brush>
+  </inkml:definitions>
+  <inkml:trace contextRef="#ctx" brushRef="#br1">1000 1000, 3000 4000, 5000 1500, 8000 4000, 10000 1000</inkml:trace>
+</inkml:ink>
+"##
+    .to_string()
+}
+
+fn ink_stroke_deck(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let shape_id = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let ink_path = tmp(&format!("{tag}-ink")).with_extension("xml");
+    std::fs::write(&ink_path, ink_himetric_ml()).unwrap();
+    let deck = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": shape_id },
+            {
+                "op": "insertInk",
+                "id": "slide:1",
+                "file": ink_path.to_string_lossy(),
+                "x": 1828800,
+                "y": 914400,
+                "cx": 3810000,
+                "cy": 1905000
+            }
+        ]
+    }));
+    deck
+}
+
+#[test]
+fn ink_himetric_stroke_is_painted() {
+    let deck = ink_stroke_deck("ink-himetric");
+    let (w, rgb) = export_slide_png(&deck, "ink-himetric-out");
+    assert_eq!(pixel(&rgb, w, 0, 0), [0xAA, 0xBB, 0xCC]);
+    // 框 192,96 起 400×200。点 (1000,1000)/(10583,5292) 约 (230,134)，笔宽约 7.6px。
+    let ink = pixel(&rgb, w, 230, 134);
+    assert!(
+        ink[2] > ink[0] + 40 && ink[2] > ink[1] + 20,
+        "expected blue ink, got {ink:?}"
+    );
+}
+
+

@@ -555,6 +555,9 @@ fn visit(
                     visit(pkg, slide_part, child, &next, rgb, width, height, dpi)?;
                 }
             }
+            "contentPart" => {
+                paint_content_part(pkg, slide_part, child, chain, rgb, width, height, dpi)?;
+            }
             "AlternateContent" => {
                 if let Some(choice) = child.child_by_local("Choice") {
                     visit(pkg, slide_part, choice, chain, rgb, width, height, dpi)?;
@@ -564,6 +567,250 @@ fn visit(
         }
     }
     Ok(())
+}
+
+fn paint_content_part(
+    pkg: &Package,
+    slide_part: &str,
+    part: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let Some(rid) = part.attr_local("id").filter(|s| !s.is_empty()) else {
+        return Err(unsupported());
+    };
+    let ink_part = crate::opc::resolve_id(pkg, slide_part, rid)?;
+    let bytes = pkg.get(&ink_part)?;
+    let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
+    if !crate::ink::is_inkml_root(&doc.root) {
+        return Err(unsupported());
+    }
+    let Some(xfrm) = part.child_by_local("xfrm") else {
+        return Ok(());
+    };
+    let (x, y, cx, cy) = map_box(xfrm, chain);
+    if cx <= 0 || cy <= 0 {
+        return Ok(());
+    }
+    paint_inkml(&doc.root, rgb, width, height, dpi, x, y, cx, cy);
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct InkBrush {
+    color: [u8; 3],
+    width_px: f64,
+}
+
+fn paint_inkml(
+    root: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    box_x: i64,
+    box_y: i64,
+    box_cx: i64,
+    box_cy: i64,
+) {
+    let (max_x, max_y, unit) = ink_context_space(root, box_cx, box_cy);
+    let default_brush = ink_brush(root, None, unit, max_x, box_cx, dpi);
+    for trace in ink_descendants(root).into_iter().filter(|el| el.local_name() == "trace") {
+        let pts = ink_trace_points(trace, box_x, box_y, box_cx, box_cy, max_x, max_y, dpi);
+        if pts.len() < 2 {
+            continue;
+        }
+        let brush = ink_brush(root, trace.attr_local("brushRef"), unit, max_x, box_cx, dpi)
+            .or(default_brush);
+        let Some(brush) = brush else {
+            continue;
+        };
+        if brush.width_px <= 0.0 {
+            continue;
+        }
+        stroke_open_polyline(rgb, width, height, &pts, brush.width_px, LineCapKind::Round, brush.color);
+    }
+}
+
+fn ink_descendants(el: &Element) -> Vec<&Element> {
+    let mut out = Vec::new();
+    fn walk<'a>(el: &'a Element, out: &mut Vec<&'a Element>) {
+        for child in el.element_children() {
+            out.push(child);
+            walk(child, out);
+        }
+    }
+    walk(el, &mut out);
+    out
+}
+
+fn ink_context_space(root: &Element, box_cx: i64, box_cy: i64) -> (f64, f64, &'static str) {
+    let mut unit = "himetric";
+    let mut max_x = None;
+    let mut max_y = None;
+    for el in ink_descendants(root) {
+        if el.local_name() == "channel" {
+            let name = el.attr("name").unwrap_or("").to_ascii_uppercase();
+            if let Some(u) = el.attr("units") {
+                if name == "X" || name == "Y" {
+                    unit = ink_unit_name(u);
+                }
+            }
+            if let Some(max) = el.attr("max").and_then(|s| s.parse::<f64>().ok()) {
+                if max > 0.0 {
+                    if name == "X" {
+                        max_x = Some(max);
+                    } else if name == "Y" {
+                        max_y = Some(max);
+                    }
+                }
+            }
+        }
+    }
+    let fallback_x = ink_extent_in_unit(box_cx, unit);
+    let fallback_y = ink_extent_in_unit(box_cy, unit);
+    (max_x.unwrap_or(fallback_x), max_y.unwrap_or(fallback_y), unit)
+}
+
+fn ink_unit_name(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "in" | "inch" | "inches" => "in",
+        "cm" | "centimeter" | "centimeters" => "cm",
+        "mm" | "millimeter" | "millimeters" => "mm",
+        "dev" | "device" => "dev",
+        _ => "himetric",
+    }
+}
+
+fn ink_extent_in_unit(ext_emu: i64, unit: &str) -> f64 {
+    let ext = ext_emu as f64;
+    match unit {
+        "in" => ext / 914400.0,
+        "cm" => ext / 360000.0,
+        "mm" => ext / 36000.0,
+        "dev" => 10000.0,
+        _ => ext / 360.0,
+    }
+}
+
+fn ink_brush(
+    root: &Element,
+    brush_ref: Option<&str>,
+    unit: &str,
+    max_x: f64,
+    box_cx: i64,
+    dpi: RenderDpi,
+) -> Option<InkBrush> {
+    let want = brush_ref.map(ink_ref_id);
+    let mut found = None;
+    for el in ink_descendants(root) {
+        if el.local_name() != "brush" {
+            continue;
+        }
+        let id = el.attr_local("id").map(ink_ref_id);
+        if let Some(want) = want {
+            if id.as_deref() != Some(want) {
+                continue;
+            }
+        }
+        let mut color = [0u8, 0, 0];
+        let mut width_unit = unit;
+        let mut width_val = None;
+        for prop in ink_descendants(el) {
+            if prop.local_name() != "brushProperty" {
+                continue;
+            }
+            let name = prop.attr("name").unwrap_or("").to_ascii_lowercase();
+            if name == "color" {
+                if let Some(c) = ink_color(prop.attr("value").unwrap_or("")) {
+                    color = c;
+                }
+            } else if name == "width" {
+                width_val = prop.attr("value").and_then(|s| s.parse::<f64>().ok());
+                if let Some(u) = prop.attr("units") {
+                    width_unit = ink_unit_name(u);
+                }
+            }
+        }
+        let width_emu = ink_len_to_emu(width_val.unwrap_or(0.0), width_unit, max_x, box_cx);
+        found = Some(InkBrush {
+            color,
+            width_px: emu_f(width_emu, dpi).max(0.0),
+        });
+        if want.is_some() {
+            break;
+        }
+    }
+    found.or(Some(InkBrush {
+        color: [0, 0, 0],
+        width_px: emu_f(ink_len_to_emu(100.0, "himetric", max_x, box_cx), dpi).max(0.0),
+    }))
+}
+
+fn ink_ref_id(raw: &str) -> &str {
+    raw.trim().trim_start_matches('#')
+}
+
+fn ink_color(raw: &str) -> Option<[u8; 3]> {
+    let s = raw.trim().trim_start_matches('#');
+    parse_rgb(s)
+}
+
+fn ink_len_to_emu(val: f64, unit: &str, max_x: f64, box_cx: i64) -> i64 {
+    if !val.is_finite() || val <= 0.0 {
+        return 0;
+    }
+    let emu = match unit {
+        "in" => val * 914400.0,
+        "cm" => val * 360000.0,
+        "mm" => val * 36000.0,
+        "dev" if max_x > 0.0 => val / max_x * box_cx as f64,
+        _ => val * 360.0,
+    };
+    emu.round().clamp(0.0, 100_000_000.0) as i64
+}
+
+fn ink_trace_points(
+    trace: &Element,
+    box_x: i64,
+    box_y: i64,
+    box_cx: i64,
+    box_cy: i64,
+    max_x: f64,
+    max_y: f64,
+    dpi: RenderDpi,
+) -> Vec<(f64, f64)> {
+    let mut nums = Vec::new();
+    for tok in trace.text_content().split(|c: char| c == ',' || c.is_whitespace()) {
+        if tok.is_empty() {
+            continue;
+        }
+        if let Ok(n) = tok.parse::<f64>() {
+            nums.push(n);
+        }
+    }
+    let mut pts = Vec::new();
+    for pair in nums.chunks(2) {
+        if pair.len() < 2 {
+            break;
+        }
+        let x = ink_map(pair[0], box_x, box_cx, max_x, dpi);
+        let y = ink_map(pair[1], box_y, box_cy, max_y, dpi);
+        pts.push((x, y));
+    }
+    pts
+}
+
+fn ink_map(value: f64, origin: i64, ext: i64, max: f64, dpi: RenderDpi) -> f64 {
+    let t = if max.abs() > f64::EPSILON {
+        value / max
+    } else {
+        0.0
+    };
+    emu_f(origin, dpi) + t * emu_f(ext, dpi)
 }
 
 /// 不是 90 度倍数的组合旋转走 `paint_rotated_group`。翻转和直角倍数仍走整数换算。
