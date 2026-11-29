@@ -40,17 +40,27 @@ pub(crate) struct Reflection {
     pub rot_with_shape: bool,
 }
 
+/// 常见柔化边缘。按 `rad`（EMU）模糊形状覆盖率。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct SoftEdge {
+    pub rad_emu: f64,
+}
+
 /// 一条 `effectLst` 里已覆盖的效果。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ShapeEffects {
     pub shadow: Option<OuterShadow>,
     pub glow: Option<Glow>,
     pub reflection: Option<Reflection>,
+    pub soft_edge: Option<SoftEdge>,
 }
 
 impl ShapeEffects {
     pub(crate) fn is_empty(&self) -> bool {
-        self.shadow.is_none() && self.glow.is_none() && self.reflection.is_none()
+        self.shadow.is_none()
+            && self.glow.is_none()
+            && self.reflection.is_none()
+            && self.soft_edge.is_none()
     }
 }
 
@@ -58,7 +68,7 @@ fn unsupported() -> Error {
     Error::with_path(ErrorKind::SlideImageUnsupported, "id")
 }
 
-/// `spPr` 上没有效果、空的 `effectLst`，或只含已覆盖的外阴影 / 发光 / 常见映像时返回 true。
+/// `spPr` 上没有效果、空的 `effectLst`，或只含已覆盖的外阴影 / 发光 / 常见映像 / 常见柔化边缘时返回 true。
 /// 颜色要在出图时再解析；解不出则整页失败。连接符不要用这个放行。
 pub(crate) fn effect_lst_is_supported_or_empty(sp_pr: &Element) -> bool {
     effect_lst_structure_ok(sp_pr.child_by_local("effectLst"))
@@ -69,7 +79,7 @@ fn effect_lst_structure_ok(list: Option<&Element>) -> bool {
 }
 
 /// 解析 `spPr` / `pic` 上的 `a:effectLst`。没有或空列表返回空的 `ShapeEffects`。
-/// 可同时包含一条可画的 `outerShdw`、`glow` 和常见 `reflection`。其它效果或未覆盖的属性返回错误。
+/// 可同时包含一条可画的 `outerShdw`、`glow`、常见 `reflection` 和常见 `softEdge`。其它效果或未覆盖的属性返回错误。
 pub(crate) fn parse_shape_effects(
     props: &Element,
     resolve_shadow: impl Fn(&Element) -> Option<([u8; 3], u8)>,
@@ -86,6 +96,9 @@ pub(crate) fn parse_shape_effects(
     if let Some(node) = nodes.reflection {
         effects.reflection = Some(read_reflection(node)?);
     }
+    if let Some(node) = nodes.soft_edge {
+        effects.soft_edge = Some(read_soft_edge(node)?);
+    }
     Ok(effects)
 }
 
@@ -101,6 +114,7 @@ struct EffectNodes<'a> {
     shadow: Option<&'a Element>,
     glow: Option<&'a Element>,
     reflection: Option<&'a Element>,
+    soft_edge: Option<&'a Element>,
 }
 
 fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Error> {
@@ -109,12 +123,14 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
             shadow: None,
             glow: None,
             reflection: None,
+            soft_edge: None,
         });
     };
     let mut nodes = EffectNodes {
         shadow: None,
         glow: None,
         reflection: None,
+        soft_edge: None,
     };
     for child in list.element_children() {
         match child.local_name() {
@@ -135,6 +151,12 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
                     return Err(unsupported());
                 }
                 nodes.reflection = Some(child);
+            }
+            "softEdge" => {
+                if nodes.soft_edge.is_some() {
+                    return Err(unsupported());
+                }
+                nodes.soft_edge = Some(child);
             }
             _ => return Err(unsupported()),
         }
@@ -399,6 +421,104 @@ fn blend_over(
         } else {
             let dst = f64::from(rgb[i + k]);
             rgb[i + k] = (src * a + dst * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+fn read_soft_edge(node: &Element) -> Result<SoftEdge, Error> {
+    if node.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let raw = node.attr("rad").ok_or_else(unsupported)?;
+    let rad_emu: f64 = raw.parse().map_err(|_| unsupported())?;
+    if !rad_emu.is_finite() || rad_emu < 0.0 {
+        return Err(unsupported());
+    }
+    Ok(SoftEdge { rad_emu })
+}
+
+fn soft_radius_px(dpi: RenderDpi, rad_emu: f64) -> i32 {
+    let rad_px = dpi.emu_to_px_f(rad_emu).max(0.0).min(64.0);
+    if rad_px > 0.5 {
+        rad_px.round().max(1.0) as i32
+    } else {
+        0
+    }
+}
+
+/// 按半径模糊形状覆盖率，再用填充色按模糊后的透明度叠上去。接近即可，残差不自动标通过。
+pub(crate) fn paint_soft_edge(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    soft: &SoftEdge,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+    color_at: impl Fn(i32, i32) -> ([u8; 3], u8),
+) {
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let radius = soft_radius_px(dpi, soft.rad_emu);
+    if radius == 0 {
+        return;
+    }
+    let bx0 = x0 - radius;
+    let by0 = y0 - radius;
+    let bx1 = x1 + radius;
+    let by1 = y1 + radius;
+    let bw = bx1 - bx0;
+    let bh = by1 - by0;
+    if bw <= 0 || bh <= 0 {
+        return;
+    }
+    let max_px = 4_096i32 * 4_096;
+    if i64::from(bw) * i64::from(bh) > i64::from(max_px) {
+        return;
+    }
+    let mut mask = vec![0.0_f32; (bw as usize) * (bh as usize)];
+    for y in by0..by1 {
+        for x in bx0..bx1 {
+            let cov = cover(x, y);
+            if cov == 0 {
+                continue;
+            }
+            let dx = x - bx0;
+            let dy = y - by0;
+            if dx >= 0 && dy >= 0 && dx < bw && dy < bh {
+                mask[(dy * bw + dx) as usize] = f32::from(cov) / 255.0;
+            }
+        }
+    }
+    let blurred = box_blur_approx(bw as u32, bh as u32, &mask, radius);
+    for y in 0..bh {
+        for x in 0..bw {
+            let a = blurred[(y * bw + x) as usize] as f64;
+            if a <= 1.0 / 255.0 {
+                continue;
+            }
+            let (color, fill_a) = color_at(bx0 + x, by0 + y);
+            if fill_a == 0 {
+                continue;
+            }
+            let alpha = a * (f64::from(fill_a) / 255.0);
+            blend_over(
+                rgb,
+                width,
+                height,
+                bx0 + x,
+                by0 + y,
+                [
+                    f64::from(color[0]),
+                    f64::from(color[1]),
+                    f64::from(color[2]),
+                ],
+                alpha,
+            );
         }
     }
 }
@@ -849,14 +969,19 @@ mod tests {
     }
 
     #[test]
-    fn soft_edge_and_preset_shadow_still_fail() {
+    fn parses_common_soft_edge() {
         let soft = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:softEdge rad="50800"/></a:effectLst></p:spPr>"#;
-        let prst = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:prstShdw prst="shdw1"><a:srgbClr val="000000"/></a:prstShdw></a:effectLst></p:spPr>"#;
         let soft_doc = parse_xml(soft);
+        let fx = parse_shape_effects(&soft_doc.root, resolve_srgb, resolve_srgb).unwrap();
+        assert_eq!(fx.soft_edge.unwrap().rad_emu, 50_800.0);
+        assert!(effect_lst_is_supported_or_empty(&soft_doc.root));
+    }
+
+    #[test]
+    fn preset_shadow_still_fails() {
+        let prst = r#"<p:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:effectLst><a:prstShdw prst="shdw1"><a:srgbClr val="000000"/></a:prstShdw></a:effectLst></p:spPr>"#;
         let prst_doc = parse_xml(prst);
-        assert!(parse_shape_effects(&soft_doc.root, resolve_srgb, resolve_srgb).is_err());
         assert!(parse_shape_effects(&prst_doc.root, resolve_srgb, resolve_srgb).is_err());
-        assert!(!effect_lst_is_supported_or_empty(&soft_doc.root));
         assert!(!effect_lst_is_supported_or_empty(&prst_doc.root));
     }
 }

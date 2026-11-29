@@ -6298,17 +6298,80 @@ fn glow_is_drawn_on_a_triangle() {
     assert_ne!(halo, fill);
 }
 
-#[test]
-fn soft_edge_and_preset_shadow_still_fail_the_slide() {
-    let mid = solid_shape_deck("fx-ni-mid", "rect", 1_828_800, 914_400, 16, 16);
-    let soft = tmp("fx-soft-deck");
-    rewrite_slide(&mid, &soft, |xml| {
-        inject_every_sp_pr_effect(
-            xml,
-            r#"<a:effectLst><a:softEdge rad="50800"/></a:effectLst>"#,
-        )
+fn soft_edge_xml(rad: &str) -> String {
+    format!(r#"<a:effectLst><a:softEdge rad="{rad}"/></a:effectLst>"#)
+}
+
+fn export_soft_edge(tag: &str, prst: &str, cx_px: i64, cy_px: i64) -> (u32, Vec<u8>) {
+    let mid = solid_shape_deck(tag, prst, 1_828_800, 914_400, cx_px, cy_px);
+    let deck = tmp(&format!("{tag}-deck"));
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, &soft_edge_xml("50800"))
     });
-    export_must_fail(&soft, "fx-soft-out");
+    export_slide_png(&deck, &format!("{tag}-out"))
+}
+
+fn soft_edge_feathers(rgb: &[u8], w: u32, inside_x: u32, inside_y: u32, out_x: u32, out_y: u32) {
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(
+        pixel(rgb, w, inside_x, inside_y),
+        fill,
+        "center should stay solid"
+    );
+    assert_eq!(pixel(rgb, w, 8, 8), page, "far corner stays page");
+    let fringe = pixel(rgb, w, out_x, out_y);
+    assert_ne!(fringe, page, "soft edge should spill a fringe");
+    assert_ne!(fringe, fill, "fringe should not be the solid fill");
+}
+
+#[test]
+fn common_soft_edge_feathers_rect_ellipse_round_rect_and_preset() {
+    // 80x40 box at (192,96). rad=50800 EMU is about 5px at 96 dpi.
+    let (w, rgb) = export_soft_edge("fx-soft-rect", "rect", 80, 40);
+    assert_eq!(w, 1280);
+    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+
+    let (w, rgb) = export_soft_edge("fx-soft-ell", "ellipse", 80, 40);
+    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+
+    let (w, rgb) = export_soft_edge("fx-soft-rr", "roundRect", 80, 40);
+    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+
+    let (w, rgb) = export_soft_edge("fx-soft-tri", "triangle", 80, 80);
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    // triangle peak is near the top-center of the 80x80 box; the body is lower.
+    assert_eq!(pixel(&rgb, w, 232, 150), fill, "triangle body");
+    let fringe = pixel(&rgb, w, 232, 94);
+    assert_ne!(fringe, page, "triangle soft fringe above the peak");
+    assert_ne!(fringe, fill);
+    assert_eq!(pixel(&rgb, w, 8, 8), page);
+}
+
+#[test]
+fn common_soft_edge_feathers_a_picture() {
+    let png = solid_png(40, 20, [0x11, 0x22, 0x33]);
+    let mid = picture_deck(
+        &png,
+        1_828_800,
+        914_400,
+        80 * 9525,
+        40 * 9525,
+        "AABBCC",
+        "fx-soft-pic",
+    );
+    let deck = tmp("fx-soft-pic-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, &soft_edge_xml("50800"))
+    });
+    let (w, rgb) = export_slide_png(&deck, "fx-soft-pic-out");
+    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+}
+
+#[test]
+fn preset_shadow_still_fails_the_slide() {
+    let mid = solid_shape_deck("fx-prst-mid", "rect", 1_828_800, 914_400, 16, 16);
     let prst = tmp("fx-prst-deck");
     rewrite_slide(&mid, &prst, |xml| {
         inject_every_sp_pr_effect(

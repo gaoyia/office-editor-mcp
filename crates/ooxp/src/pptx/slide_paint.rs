@@ -778,7 +778,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 两停点直角线性渐变和简单拉伸的 blipFill 会画（含旋转或翻转，按局部框取样，残差不自动标通过）。平铺或会移动的 fillRect 图片填充、路径或非直角渐变、三维，以及不能求值的自定义路径或仍未列出的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。缩放或倾斜阴影、内阴影、预设阴影和柔化边缘仍整页失败。
+/// 两停点直角线性渐变和简单拉伸的 blipFill 会画（含旋转或翻转，按局部框取样，残差不自动标通过）。平铺或会移动的 fillRect 图片填充、路径或非直角渐变、三维，以及不能求值的自定义路径或仍未列出的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。缩放或倾斜阴影、内阴影、预设阴影和带缩放或倾斜的映像仍整页失败。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -3515,7 +3515,21 @@ fn paint_rect(
 ) -> Result<(), Error> {
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     if !effects.is_empty() {
-        paint_rect_effects(pkg, part, sp_pr, chain, dpi, rgb, width, height, &effects)?;
+        if paint_rect_effects(pkg, part, sp_pr, chain, dpi, rgb, width, height, &effects)? {
+            if let Some(xfrm) = sp_pr.child_by_local("xfrm") {
+                let (x, y, cx, cy) = map_box(xfrm, chain);
+                let (x, y, w, h) = (
+                    emu_px(x, dpi),
+                    emu_px(y, dpi),
+                    emu_px(cx, dpi),
+                    emu_px(cy, dpi),
+                );
+                if w > 0 && h > 0 {
+                    paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+                }
+            }
+            return Ok(());
+        }
     }
     if let Some(stroked) = stroked_rect(pkg, part, sp_pr, chain, dpi)? {
         if !paint_stroked_rect(
@@ -3710,6 +3724,32 @@ fn paint_ellipse(
             |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
             |px, py| sampler.color_at(px, py),
         );
+        if paint_soft_fill_if_any(
+            rgb,
+            width,
+            height,
+            dpi,
+            &effects,
+            x0,
+            y0,
+            x1,
+            y1,
+            |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
+            |px, py| sampler.color_at(px, py),
+        ) {
+            paint_tx(
+                sp,
+                oval.x.round() as i32,
+                oval.y.round() as i32,
+                oval.w.round() as i32,
+                oval.h.round() as i32,
+                rgb,
+                width,
+                height,
+                dpi,
+            );
+            return Ok(());
+        }
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
         let (x, y, w, h) = (
@@ -3832,6 +3872,30 @@ fn paint_round(
             },
             |px, py| sampler.color_at(px, py),
         );
+        if paint_soft_fill_if_any(
+            rgb,
+            width,
+            height,
+            dpi,
+            &effects,
+            round.x,
+            round.y,
+            round.x + round.w,
+            round.y + round.h,
+            |px, py| {
+                if inside_round(px, py, round.x, round.y, round.w, round.h, round.radius) {
+                    255
+                } else {
+                    0
+                }
+            },
+            |px, py| sampler.color_at(px, py),
+        ) {
+            paint_tx(
+                sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
+            );
+            return Ok(());
+        }
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
         paint_blip_fill(
@@ -4020,9 +4084,35 @@ fn paint_ellipse_turned(
             y0,
             x1,
             y1,
-            cover,
+            &cover,
             |px, py| sampler.color_at(px, py),
         );
+        if paint_soft_fill_if_any(
+            rgb,
+            width,
+            height,
+            dpi,
+            effects,
+            x0,
+            y0,
+            x1,
+            y1,
+            &cover,
+            |px, py| sampler.color_at(px, py),
+        ) {
+            paint_tx(
+                sp,
+                oval.x.round() as i32,
+                oval.y.round() as i32,
+                oval.w.round() as i32,
+                oval.h.round() as i32,
+                rgb,
+                width,
+                height,
+                dpi,
+            );
+            return Ok(());
+        }
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
         paint_turned_blip(
@@ -4155,9 +4245,27 @@ fn paint_round_turned(
             y0,
             x1,
             y1,
-            cover,
+            &cover,
             |px, py| sampler.color_at(px, py),
         );
+        if paint_soft_fill_if_any(
+            rgb,
+            width,
+            height,
+            dpi,
+            effects,
+            x0,
+            y0,
+            x1,
+            y1,
+            &cover,
+            |px, py| sampler.color_at(px, py),
+        ) {
+            paint_tx(
+                sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
+            );
+            return Ok(());
+        }
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
         paint_turned_blip(
@@ -7232,6 +7340,31 @@ fn paint_parsed_outer_shadow(
     );
 }
 
+fn paint_soft_fill_if_any(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+    color_at: impl Fn(i32, i32) -> ([u8; 3], u8),
+) -> bool {
+    let Some(soft) = effects.soft_edge.as_ref() else {
+        return false;
+    };
+    if soft.rad_emu <= 0.0 {
+        return false;
+    }
+    super::outer_shadow::paint_soft_edge(
+        rgb, width, height, dpi, soft, x0, y0, x1, y1, cover, color_at,
+    );
+    true
+}
+
 fn paint_shape_effects(
     rgb: &mut [u8],
     width: u32,
@@ -7391,6 +7524,21 @@ fn paint_geom_layers(
                 |px, py| layers_cover(px, py, &fill_parts),
                 |px, py| sampler.color_at(px, py),
             );
+            if paint_soft_fill_if_any(
+                rgb,
+                width,
+                height,
+                dpi,
+                effects,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| layers_cover(px, py, &fill_parts),
+                |px, py| sampler.color_at(px, py),
+            ) {
+                return Ok(());
+            }
         }
     }
     if let Some(fill) = sp_pr.child_by_local("pattFill") {
@@ -7505,14 +7653,14 @@ fn paint_rect_effects(
     width: u32,
     height: u32,
     effects: &super::outer_shadow::ShapeEffects,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
-        return Ok(());
+        return Ok(false);
     };
     let (x, y, cx, cy) = map_box(xfrm, chain);
     let (xf, yf, wf, hf) = (emu_f(x, dpi), emu_f(y, dpi), emu_f(cx, dpi), emu_f(cy, dpi));
     if wf <= 0.0 || hf <= 0.0 {
-        return Ok(());
+        return Ok(false);
     }
     let ang = rot_radians(xfrm.attr("rot"))?;
     let flip_h = crate::xml::attr_is_true(xfrm, "flipH");
@@ -7552,7 +7700,26 @@ fn paint_rect_effects(
             },
             |px, py| sampler.color_at(px, py),
         );
-        return Ok(());
+        let painted = paint_soft_fill_if_any(
+            rgb,
+            width,
+            height,
+            dpi,
+            effects,
+            x,
+            y,
+            x + w,
+            y + h,
+            |px, py| {
+                if px >= x && px < x + w && py >= y && py < y + h {
+                    255
+                } else {
+                    0
+                }
+            },
+            |px, py| sampler.color_at(px, py),
+        );
+        return Ok(painted);
     }
     let cxp = xf + wf / 2.0;
     let cyp = yf + hf / 2.0;
@@ -7572,7 +7739,7 @@ fn paint_rect_effects(
         dpi,
         effects,
         ang,
-        &[ring],
+        std::slice::from_ref(&ring),
         xf,
         yf,
         wf,
@@ -7580,7 +7747,27 @@ fn paint_rect_effects(
         flip_h,
         flip_v,
     );
-    Ok(())
+    let bounds = rings_pixel_bounds(&[ring.as_slice()]);
+    let painted = if let Some((x0, y0, x1, y1)) = bounds {
+        let sampler =
+            shape_fill_sampler(pkg, part, sp_pr, xf, yf, wf, hf, ang, flip_h, flip_v, dpi);
+        paint_soft_fill_if_any(
+            rgb,
+            width,
+            height,
+            dpi,
+            effects,
+            x0,
+            y0,
+            x1,
+            y1,
+            |px, py| poly_cover_rings(f64::from(px) + 0.5, f64::from(py) + 0.5, &[&ring]),
+            |px, py| sampler.color_at(px, py),
+        )
+    } else {
+        false
+    };
+    Ok(painted)
 }
 
 fn paint_pic_effects(
@@ -7598,7 +7785,7 @@ fn paint_pic_effects(
     flip_h: bool,
     flip_v: bool,
     rot: f64,
-) {
+) -> bool {
     let xf = f64::from(dest_x);
     let yf = f64::from(dest_y);
     let wf = f64::from(dest_w);
@@ -7641,8 +7828,8 @@ fn paint_pic_effects(
             flip_h,
             flip_v,
         );
-        let u = (lx - xf) / wf;
-        let v = (ly - yf) / hf;
+        let u = ((lx - xf) / wf).clamp(0.0, 0.999_999);
+        let v = ((ly - yf) / hf).clamp(0.0, 0.999_999);
         sample_rgba(image, u, v, crop).unwrap_or(([0, 0, 0], 0))
     };
     let (x0, y0, x1, y1) = if rot_is_on(rot) {
@@ -7657,8 +7844,11 @@ fn paint_pic_effects(
     };
     paint_shape_effects(
         rgb, width, height, dpi, effects, rot, xf, yf, wf, hf, flip_h, flip_v, x0, y0, x1, y1,
-        cover, color_at,
+        &cover, &color_at,
     );
+    paint_soft_fill_if_any(
+        rgb, width, height, dpi, effects, x0, y0, x1, y1, &cover, &color_at,
+    )
 }
 
 enum FillSampler {
@@ -7787,8 +7977,8 @@ impl FillSampler {
                     *flip_h,
                     *flip_v,
                 );
-                let u = (lx - box_x) / box_w;
-                let v = (ly - box_y) / box_h;
+                let u = ((lx - box_x) / box_w).clamp(0.0, 0.999_999);
+                let v = ((ly - box_y) / box_h).clamp(0.0, 0.999_999);
                 sample_rgba(image, u, v, *crop).unwrap_or(([0, 0, 0], 0))
             }
         }
@@ -8196,10 +8386,12 @@ fn blit_pic(
     if let Some(sp_pr) = pic.child_by_local("spPr") {
         let effects = parse_shape_effects(pkg, slide_part, sp_pr)?;
         if !effects.is_empty() {
-            paint_pic_effects(
+            if paint_pic_effects(
                 rgb, width, height, dpi, &effects, &image, crop, dest_x, dest_y, dest_w, dest_h,
                 flip_h, flip_v, rot,
-            );
+            ) {
+                return Ok(());
+            }
         }
     }
     if let Some(tile) = tiled {
