@@ -2493,6 +2493,25 @@ fn paint_combo_layers(
             group_secondary,
         );
     }
+    // line+bar / area+bar keep the first-wrapper column-style axes (cats
+    // at the bottom, values at the left). Official still paints barDir=bar
+    // as horizontal bars on that plot. Reuse the existing bar geometry;
+    // residuals stay under review. Excel leftover gates do not reach here.
+    if chart
+        .series
+        .iter()
+        .any(|ser| ser.plot_kind == PlotKind::ClusteredBar && in_group(ser))
+    {
+        draw_clustered_bars(
+            canvas,
+            chart,
+            plot,
+            axis_min,
+            axis_max,
+            reversed,
+            group_secondary,
+        );
+    }
     draw_official_like_drop_hi_low_up_down(
         canvas,
         chart,

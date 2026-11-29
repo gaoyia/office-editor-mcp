@@ -2760,7 +2760,8 @@ fn official_like_three_wrapper_combo(wrappers: &[&Element], slide: bool) -> bool
 /// one catAx/valAx pair with crossBetween=between. Close-enough composition
 /// of already-locked paint paths; not a general F26 combo lock.
 /// A slide may also paint 3 column series, a stacked col+line, line+area,
-/// bar+area, a three-wrapper col+line+area, or a volume (vhlc/vohlc) stock.
+/// bar+area, line+bar, area+bar, line+col, area+line, a three-wrapper
+/// col+line+area, or a volume (vhlc/vohlc) stock.
 fn official_like_shared_primary_combo(
     wrappers: &[&Element],
     slide: bool,
@@ -2823,8 +2824,41 @@ fn official_like_shared_primary_combo(
         && standard_area_combo_wrapper(wrappers[1])
         && n0 == 1
         && n1 == 1;
+    // Reversed wrapper order: official PowerPoint exports these on a
+    // shared primary pair. Slide-only; Excel leftover gates stay closed.
+    let line_bar = slide
+        && line_combo_wrapper(wrappers[0], slide)
+        && clustered_bar_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
+    let area_bar = slide
+        && standard_area_combo_wrapper(wrappers[0])
+        && clustered_bar_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
+    let line_col = slide
+        && line_combo_wrapper(wrappers[0], slide)
+        && clustered_col_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
+    let area_line = slide
+        && standard_area_combo_wrapper(wrappers[0])
+        && line_combo_wrapper(wrappers[1], slide)
+        && n0 == 1
+        && n1 == 1;
     let volume_stock = slide && official_like_volume_stock_combo(wrappers);
-    if col_line || area_col || col_area || bar_line || line_area || bar_area || volume_stock {
+    if col_line
+        || area_col
+        || col_area
+        || bar_line
+        || line_area
+        || bar_area
+        || line_bar
+        || area_bar
+        || line_col
+        || area_line
+        || volume_stock
+    {
         Ok(())
     } else {
         Err(unsupported())

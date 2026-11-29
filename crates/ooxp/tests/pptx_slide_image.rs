@@ -12659,6 +12659,44 @@ fn volume_stock_and_leftover_style_combos_export() {
         ]),
         None,
     );
+    // Reversed wrapper order (line/area first). Official Export is clean;
+    // these stayed outside the shared-primary gate and skipped the chart.
+    export_chart_ok(
+        "cht-combo-line-bar",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "line"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "bar"}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-combo-area-bar",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "area"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "bar"}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-combo-line-col",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "line"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-combo-area-line",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "area"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "line"}
+        ]),
+        None,
+    );
 }
 
 fn bar_area_axes_xml(xml: String) -> String {
