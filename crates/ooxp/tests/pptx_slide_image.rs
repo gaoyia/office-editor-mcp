@@ -12753,6 +12753,52 @@ fn volume_stock_and_leftover_style_combos_export() {
         ]),
         Some(f21_secondary_axes_xml),
     );
+    export_chart_ok(
+        "cht-combo-line-area-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "line"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "area"}
+        ]),
+        Some(f21_secondary_axes_xml),
+    );
+    export_chart_ok(
+        "cht-combo-area-col-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "area"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "col"}
+        ]),
+        Some(f21_secondary_axes_xml),
+    );
+    export_chart_ok(
+        "cht-combo-bar-col-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "bar"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "col"}
+        ]),
+        Some(f21_secondary_axes_xml),
+    );
+    export_chart_ok(
+        "cht-combo-three-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5], "type": "line"},
+            {"name": "S3", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "area"}
+        ]),
+        Some(f21_secondary_last_wrapper_xml),
+    );
+    export_chart_ok(
+        "cht-combo-col-area-onecat-secondary",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "area"}
+        ]),
+        Some(f21_secondary_onecat_xml),
+    );
 }
 
 fn f21_secondary_axes_xml(xml: String) -> String {
@@ -12766,6 +12812,24 @@ fn f21_secondary_axes_xml(xml: String) -> String {
         r#"{}<c:axId val="1"/><c:axId val="2"/>{}<c:axId val="3"/><c:axId val="4"/>{}"#,
         parts[0], parts[1], parts[2]
     );
+    append_f21_secondary_axes(xml)
+}
+
+fn f21_secondary_last_wrapper_xml(xml: String) -> String {
+    let marker = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let parts: Vec<&str> = xml.split(marker).collect();
+    assert!(
+        parts.len() >= 3,
+        "expected at least two shared-primary axId pairs on combo chart, got {}",
+        parts.len() - 1
+    );
+    let last = parts[parts.len() - 1];
+    let head = parts[..parts.len() - 1].join(marker);
+    let xml = format!(r#"{head}<c:axId val="3"/><c:axId val="4"/>{last}"#);
+    append_f21_secondary_axes(xml)
+}
+
+fn append_f21_secondary_axes(xml: String) -> String {
     let extra = concat!(
         r#"<c:catAx><c:axId val="3"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#,
         r#"<c:delete val="1"/><c:axPos val="b"/><c:crossAx val="4"/><c:auto val="1"/>"#,
@@ -12781,6 +12845,33 @@ fn f21_secondary_axes_xml(xml: String) -> String {
             && xml.contains(r#"<c:axPos val="r"/>"#)
             && xml.contains(r#"<c:crosses val="max"/>"#),
         "missing F21-style secondary axes"
+    );
+    xml
+}
+
+fn f21_secondary_onecat_xml(xml: String) -> String {
+    let parts: Vec<&str> = xml.split(r#"<c:axId val="1"/><c:axId val="2"/>"#).collect();
+    assert_eq!(
+        parts.len(),
+        3,
+        "expected two shared-primary axId pairs on combo chart"
+    );
+    let xml = format!(
+        r#"{}<c:axId val="1"/><c:axId val="2"/>{}<c:axId val="1"/><c:axId val="4"/>{}"#,
+        parts[0], parts[1], parts[2]
+    );
+    let extra = concat!(
+        r#"<c:valAx><c:axId val="4"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+        r#"<c:delete val="0"/><c:axPos val="r"/><c:numFmt formatCode="General" sourceLinked="1"/>"#,
+        r#"<c:crossAx val="1"/><c:crosses val="max"/><c:crossBetween val="between"/></c:valAx>"#,
+    );
+    let xml = xml.replacen("</c:plotArea>", &format!("{extra}</c:plotArea>"), 1);
+    assert!(
+        xml.contains(r#"<c:axId val="4"/>"#)
+            && xml.contains(r#"<c:axPos val="r"/>"#)
+            && xml.contains(r#"<c:crosses val="max"/>"#)
+            && !xml.contains(r#"<c:axId val="3"/>"#),
+        "missing two-valAx one-catAx secondary encoding"
     );
     xml
 }

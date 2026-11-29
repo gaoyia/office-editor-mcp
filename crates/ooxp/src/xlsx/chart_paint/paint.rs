@@ -825,6 +825,24 @@ pub(super) fn paint_bar(
                     Some(true),
                 );
             }
+            if chart
+                .series
+                .iter()
+                .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::ClusteredColumn)
+            {
+                draw_bars(
+                    canvas,
+                    chart,
+                    &plot,
+                    sec.min,
+                    sec.max,
+                    sec.major,
+                    sec.log_base,
+                    sec.crossing(),
+                    sec.reversed,
+                    Some(true),
+                );
+            }
         } else {
             // Official same-type secondary bars overlap in the same category
             // slots: each wrapper is a one-series cluster. Paint primary first.
@@ -1854,8 +1872,11 @@ pub(super) fn paint(
         PlotKind::ClusteredColumn => {
             if secondary_scale.is_some() {
                 // Official same-type secondary columns overlap: each wrapper
-                // is a one-series cluster. Paint primary first, secondary on top.
-                draw_bars(
+                // is a one-series cluster. A three-wrapper secondary also
+                // paints a primary line (or area/bar) with the shared combo
+                // layers, then the secondary series on the right scale.
+                // Close-enough; not a general F26 combo lock.
+                paint_combo_layers(
                     canvas,
                     chart,
                     &plot,
@@ -1866,18 +1887,13 @@ pub(super) fn paint(
                     scale.crossing(),
                     scale.reversed,
                     Some(false),
-                );
+                )?;
                 let sec = secondary_scale.as_ref().unwrap();
-                let sec_kind = chart
+                if chart
                     .series
                     .iter()
-                    .find(|ser| ser.on_secondary)
-                    .map(|ser| ser.plot_kind)
-                    .unwrap_or(PlotKind::ClusteredColumn);
-                // Official F21-8 paints the column on the primary scale and
-                // the line on the secondary scale. Close-enough; not a general
-                // F26 combo lock. Do not paint only one series.
-                if sec_kind == PlotKind::StandardLine {
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::StandardLine)
+                {
                     draw_lines(
                         canvas,
                         chart,
@@ -1888,7 +1904,12 @@ pub(super) fn paint(
                         sec.reversed,
                         Some(true),
                     )?;
-                } else if sec_kind == PlotKind::StandardArea {
+                }
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::StandardArea)
+                {
                     draw_areas(
                         canvas,
                         chart,
@@ -1899,7 +1920,12 @@ pub(super) fn paint(
                         sec.reversed,
                         Some(true),
                     );
-                } else {
+                }
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::ClusteredColumn)
+                {
                     draw_bars(
                         canvas,
                         chart,
@@ -1951,27 +1977,67 @@ pub(super) fn paint(
                     scale.reversed,
                     Some(false),
                 )?;
-                draw_official_like_drop_hi_low_up_down(
-                    canvas,
-                    chart,
-                    &plot,
-                    sec.min,
-                    sec.max,
-                    sec.log_base,
-                    sec.crossing(),
-                    sec.reversed,
-                    Some(true),
-                );
-                draw_lines(
-                    canvas,
-                    chart,
-                    &plot,
-                    sec.min,
-                    sec.max,
-                    sec.log_base,
-                    sec.reversed,
-                    Some(true),
-                )?;
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::StandardLine)
+                {
+                    draw_official_like_drop_hi_low_up_down(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.log_base,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
+                    draw_lines(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.log_base,
+                        sec.reversed,
+                        Some(true),
+                    )?;
+                }
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::StandardArea)
+                {
+                    draw_areas(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
+                }
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::ClusteredColumn)
+                {
+                    draw_bars(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.major,
+                        sec.log_base,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
+                }
             } else if chart
                 .series
                 .iter()
@@ -2035,6 +2101,19 @@ pub(super) fn paint(
                         sec.reversed,
                         Some(true),
                     )?;
+                } else if sec_kind == PlotKind::ClusteredColumn {
+                    draw_bars(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.major,
+                        sec.log_base,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
                 } else {
                     draw_areas(
                         canvas,

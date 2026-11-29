@@ -550,13 +550,17 @@ pub(super) fn read_chart_hosted(
         .element_children()
         .filter(|e| e.local_name() == "catAx")
         .count();
+    let two_or_three = wrappers.len() == 2 || (slide && wrappers.len() == 3);
     let locked_secondary = if wrappers.len() >= 2 {
-        if wrappers.len() == 2 && n_val == 2 && n_cat == 2 {
+        if n_val == 2 && n_cat == 2 && two_or_three {
             // Official F26-5 bar+line auto-secondary uses a mixed layout
             // (bar valAx at the bottom, line valAx on the right). Other
             // two-wrapper secondary encodings keep the F21 pairing.
+            // Slide also accepts bar+col on that mixed reader, and a
+            // three-wrapper with a secondary axis on the F21 pairing.
             if official_like_bar_line_wrappers(&wrappers)
                 || (slide && official_like_bar_area_wrappers(&wrappers))
+                || (slide && official_like_bar_col_wrappers(&wrappers))
             {
                 if slide {
                     Some(axis::read_locked_bar_mixed_secondary_slide(plot)?)
@@ -566,6 +570,9 @@ pub(super) fn read_chart_hosted(
             } else {
                 Some(axis::read_locked_secondary_axes(plot)?)
             }
+        } else if slide && n_val == 2 && n_cat == 1 && wrappers.len() == 2 {
+            // Two valAx share one catAx; no hidden secondary catAx.
+            Some(axis::read_locked_secondary_axes_slide_onecat(plot)?)
         } else if n_val == 1 && n_cat == 1 {
             official_like_shared_primary_combo(&wrappers, slide)?;
             None
@@ -1122,7 +1129,10 @@ pub(super) fn read_chart_hosted(
         // clustered-column + standard-line combo. Close-enough composition
         // of already-locked pairing and paint paths; not a unique official
         // matrix lock, and not a general F26 heterogeneous-combo lock.
-        let same_wrapper = wrappers[1].local_name() == wrapper.local_name();
+        // barChart covers both clustered bar and clustered column; a mixed
+        // bar+col secondary must not be treated as two same-type bars.
+        let same_wrapper = wrappers[1].local_name() == wrapper.local_name()
+            && bar_chart_dir(wrappers[1]) == bar_chart_dir(wrapper);
         let official_col_line_combo =
             kind == PlotKind::ClusteredColumn && wrappers[1].local_name() == "lineChart";
         // Official F26-5: clustered bar + standard line on a right valAx.
@@ -1140,7 +1150,22 @@ pub(super) fn read_chart_hosted(
         let official_bar_area_combo = slide
             && kind == PlotKind::ClusteredBar
             && wrappers[1].local_name() == "areaChart";
-        if same_wrapper {
+        let official_line_area_combo = slide
+            && kind == PlotKind::StandardLine
+            && wrappers[1].local_name() == "areaChart";
+        let official_area_col_combo = slide
+            && kind == PlotKind::StandardArea
+            && wrappers[1].local_name() == "barChart";
+        let official_bar_col_combo = slide
+            && kind == PlotKind::ClusteredBar
+            && wrappers[1].local_name() == "barChart";
+        let official_three_secondary = slide
+            && wrappers.len() == 3
+            && official_like_slide_secondary_wrappers(&wrappers);
+        if official_three_secondary {
+            // Validated below by the per-wrapper type helper, series count,
+            // and primary/secondary axId pairing.
+        } else if same_wrapper {
             if !matches!(
                 kind,
                 PlotKind::ClusteredColumn
@@ -1155,6 +1180,9 @@ pub(super) fn read_chart_hosted(
             && !official_col_area_combo
             && !official_area_line_combo
             && !official_bar_area_combo
+            && !official_line_area_combo
+            && !official_area_col_combo
+            && !official_bar_col_combo
         {
             return Err(unsupported());
         }
@@ -1187,6 +1215,19 @@ pub(super) fn read_chart_hosted(
                 return Err(unsupported());
             }
         }
+        if official_area_col_combo || official_bar_col_combo {
+            let dir = wrappers[1]
+                .child_by_local("barDir")
+                .and_then(|el| el.attr_local("val"))
+                .unwrap_or("bar");
+            let grouping = wrappers[1]
+                .child_by_local("grouping")
+                .and_then(|el| el.attr_local("val"))
+                .unwrap_or("clustered");
+            if dir != "col" || grouping != "clustered" {
+                return Err(unsupported());
+            }
+        }
         if kind == PlotKind::StandardLine
             || official_col_line_combo
             || official_bar_line_combo
@@ -1205,6 +1246,7 @@ pub(super) fn read_chart_hosted(
         }
         if official_col_area_combo
             || official_bar_area_combo
+            || official_line_area_combo
             || (kind == PlotKind::StandardArea && same_wrapper)
         {
             let grouping = wrappers[1]
@@ -1248,6 +1290,21 @@ pub(super) fn read_chart_hosted(
             if uses_primary == uses_secondary {
                 return Err(unsupported());
             }
+        }
+        let any_primary = wrappers.iter().any(|wrap| {
+            wrap.element_children()
+                .filter(|el| el.local_name() == "axId")
+                .filter_map(|el| el.attr_local("val"))
+                .any(|id| id == sec.primary_val_id.as_str())
+        });
+        let any_secondary = wrappers.iter().any(|wrap| {
+            wrap.element_children()
+                .filter(|el| el.local_name() == "axId")
+                .filter_map(|el| el.attr_local("val"))
+                .any(|id| id == sec.secondary_val_id.as_str())
+        });
+        if !any_primary || !any_secondary {
+            return Err(unsupported());
         }
         let _ = sec;
     }
@@ -2727,6 +2784,36 @@ fn official_like_bar_area_wrappers(wrappers: &[&Element]) -> bool {
         && standard_area_combo_wrapper(wrappers[1])
         && wrapper_ser_count(wrappers[0]) == 1
         && wrapper_ser_count(wrappers[1]) == 1
+}
+
+fn bar_chart_dir(wrap: &Element) -> Option<&str> {
+    if wrap.local_name() != "barChart" {
+        return None;
+    }
+    Some(
+        wrap.child_by_local("barDir")
+            .and_then(|el| el.attr_local("val"))
+            .unwrap_or("col"),
+    )
+}
+
+fn official_like_bar_col_wrappers(wrappers: &[&Element]) -> bool {
+    wrappers.len() == 2
+        && clustered_bar_wrapper(wrappers[0])
+        && clustered_col_wrapper(wrappers[1])
+        && wrapper_ser_count(wrappers[0]) == 1
+        && wrapper_ser_count(wrappers[1]) == 1
+}
+
+fn official_like_slide_secondary_wrappers(wrappers: &[&Element]) -> bool {
+    (wrappers.len() == 2 || wrappers.len() == 3)
+        && wrappers.iter().all(|wrap| {
+            wrapper_ser_count(wrap) == 1
+                && (clustered_col_wrapper(wrap)
+                    || clustered_bar_wrapper(wrap)
+                    || standard_line_combo_wrapper(wrap)
+                    || standard_area_combo_wrapper(wrap))
+        })
 }
 
 fn col_combo_wrapper(wrap: &Element, slide: bool) -> bool {
