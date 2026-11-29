@@ -1,6 +1,6 @@
 //! 把 DrawingML 的 `pathLst` 和公式求成可填充的折线层。
 //!
-//! 用于常见预设的官方路径定义（含圆环箭头、动作按钮、齿轮、印章、选项卡形及同批接入的常见形状）和幻灯片里较简单的 `custGeom`。
+//! 用于常见预设的官方路径定义（含圆环箭头、动作按钮、齿轮、印章、选项卡形、漏斗、图表标记及同批接入的常见形状）和幻灯片里较简单的 `custGeom`。
 //! 不能求值或不能识别的命令仍让整页失败。接近 Office，残差不自动标通过。
 
 use std::collections::HashMap;
@@ -628,6 +628,10 @@ pub(crate) fn official_preset_names() -> &'static [&'static str] {
         "cornerTabs",
         "plaqueTabs",
         "squareTabs",
+        "funnel",
+        "chartPlus",
+        "chartStar",
+        "chartX",
     ]
 }
 
@@ -665,6 +669,8 @@ mod tests {
         assert!(official_preset_names().contains(&"gear6"));
         assert!(official_preset_names().contains(&"irregularSeal1"));
         assert!(official_preset_names().contains(&"squareTabs"));
+        assert!(official_preset_names().contains(&"funnel"));
+        assert!(official_preset_names().contains(&"chartPlus"));
     }
 
     #[test]

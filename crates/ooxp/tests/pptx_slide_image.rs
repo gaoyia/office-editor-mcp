@@ -8936,6 +8936,25 @@ fn gears_seals_and_tab_shapes_are_painted_from_official_path_defs() {
     }
 }
 
+#[test]
+fn funnel_and_chart_marks_are_painted_from_official_path_defs() {
+    let page = rgb_at(0xAABBCC);
+    for (prst, tag, min_fill) in [
+        ("funnel", "prst-funnel", 200usize),
+        ("chartPlus", "prst-chart-plus", 20usize),
+        ("chartStar", "prst-chart-star", 20usize),
+        ("chartX", "prst-chart-x", 20usize),
+    ] {
+        let (w, rgb, n) = official_preset_fill_count(prst, tag);
+        assert!(
+            n > min_fill,
+            "{prst} should be filled, got {n} fill pixels (min {min_fill})"
+        );
+        assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} outside the box");
+        assert_eq!(pixel(&rgb, w, 50, 50), page, "{prst} page stays clear");
+    }
+}
+
 fn replace_prst_geom(xml: String, replacement: &str) -> String {
     let start = xml.find("<a:prstGeom").expect("prstGeom");
     let rest = &xml[start..];
