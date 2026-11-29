@@ -5624,8 +5624,144 @@ fn paint_frame(
         }
         return Err(unsupported());
     }
-        Err(unsupported())
+    if uri.is_some_and(crate::smartart::is_diagram_uri) {
+        paint_smartart(pkg, slide_part, frame, rgb, width, height, dpi, x, y, w, h);
+        return Ok(());
+    }
+    Err(unsupported())
 }
+
+fn paint_smartart(
+    pkg: &Package,
+    slide_part: &str,
+    frame: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) {
+    let ids = crate::smartart::rel_ids(frame);
+    let Some(dm) = ids.dm.filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let Ok(data_part) = crate::opc::resolve_id(pkg, slide_part, &dm) else {
+        return;
+    };
+    let Ok(bytes) = pkg.get(&data_part) else {
+        return;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return;
+    };
+    let texts = smartart_node_texts(&doc.root);
+    if texts.is_empty() || w <= 0 || h <= 0 {
+        return;
+    }
+    let fill = RgbaFill {
+        color: theme_accent1(pkg).unwrap_or([0x4F, 0x81, 0xBD]),
+        alpha: 255,
+        on: true,
+    };
+    let boxes = smartart_snake_boxes(texts.len(), x, y, w, h);
+    for (text, (bx, by, bw, bh)) in texts.iter().zip(boxes) {
+        if bw <= 0 || bh <= 0 {
+            continue;
+        }
+        let radius = ((bw.min(bh) as f64) * 16667.0 / 100_000.0).round() as i32;
+        fill_round(
+            rgb,
+            width,
+            height,
+            bx,
+            by,
+            bw,
+            bh,
+            bx + bw,
+            by + bh,
+            radius.max(0),
+            0,
+            fill,
+            None,
+        );
+        if text.is_empty() {
+            continue;
+        }
+        let line = TextLine {
+            text: text.clone(),
+            px: dpi.pt_to_px_font(11.0) as f32,
+            bold: false,
+            color: [255, 255, 255],
+            latin: "Calibri".to_string(),
+            ea: String::new(),
+            cs: String::new(),
+            sym: String::new(),
+            lang: "zh-CN".to_string(),
+            align: "ctr".to_string(),
+        };
+        paint_text_block(&[line], bx, by, bx + bw, by + bh, "ctr", rgb, width, height);
+    }
+}
+
+fn smartart_node_texts(root: &Element) -> Vec<String> {
+    let mut out = Vec::new();
+    for pt in ink_descendants(root) {
+        if pt.local_name() != "pt" {
+            continue;
+        }
+        let typ = pt.attr("type").unwrap_or("");
+        if typ == "doc" || typ == "pres" || typ == "parTrans" || typ == "sibTrans" {
+            continue;
+        }
+        let mut text = String::new();
+        for el in ink_descendants(pt) {
+            if el.local_name() == "t" {
+                text.push_str(&el.text_content());
+            }
+        }
+        out.push(text);
+    }
+    out
+}
+
+fn smartart_snake_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let cols = (n as f64).sqrt().ceil() as usize;
+    let cols = cols.max(1);
+    let rows = (n + cols - 1) / cols;
+    let pad_y = ((h as f64) * 25.0 / 300.0).round() as i32;
+    let gap = ((w.min(h) as f64) * 17.0 / 300.0).round() as i32;
+    let inner_h = (h - pad_y * 2).max(1);
+    let box_h = (((inner_h - gap * (rows as i32 - 1).max(0)) as f64) / rows as f64).round() as i32;
+    let box_w = (((w - gap * (cols as i32 - 1).max(0)) as f64) / cols as f64).round() as i32;
+    let box_h = box_h.max(1);
+    let box_w = box_w.max(1);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let r = i / cols;
+        let c = i % cols;
+        let row_count = if r + 1 == rows { n - r * cols } else { cols };
+        let row_w = row_count as i32 * box_w + (row_count as i32 - 1) * gap;
+        let ox = if row_count < cols {
+            x + (w - row_w) / 2
+        } else {
+            x
+        };
+        out.push((
+            ox + c as i32 * (box_w + gap),
+            y + pad_y + r as i32 * (box_h + gap),
+            box_w,
+            box_h,
+        ));
+    }
+    out
+}
+
 
 fn paint_chart(
     pkg: &Package,

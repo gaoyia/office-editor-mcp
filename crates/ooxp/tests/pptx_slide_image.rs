@@ -9761,4 +9761,63 @@ fn ink_himetric_stroke_is_painted() {
     );
 }
 
+fn smartart_list_deck(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let shape_id = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let deck = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": shape_id },
+            {
+                "op": "insertSmartArt",
+                "id": "slide:1",
+                "layout": "list",
+                "points": [{ "text": "甲" }, { "text": "乙" }, { "text": "丙" }],
+                "x": 1828800,
+                "y": 914400,
+                "cx": 3810000,
+                "cy": 2857500
+            }
+        ]
+    }));
+    deck
+}
+
+#[test]
+fn smartart_list_nodes_are_painted() {
+    let deck = smartart_list_deck("sa-list");
+    let (w, rgb) = export_slide_png(&deck, "sa-list-out");
+    assert_eq!(pixel(&rgb, w, 0, 0), [0xAA, 0xBB, 0xCC]);
+    // 蛇形两列：甲(287,179)、乙(497,179)、丙(392,313) 应落在 accent1 蓝框内。
+    for (x, y) in [(287u32, 179u32), (497, 179), (392, 313)] {
+        let px = pixel(&rgb, w, x, y);
+        assert!(
+            px[2] > px[0] + 20 && px[1] > px[0],
+            "expected accent box at ({x},{y}), got {px:?}"
+        );
+    }
+    assert_eq!(pixel(&rgb, w, 392, 246), [0xAA, 0xBB, 0xCC]);
+}
 
