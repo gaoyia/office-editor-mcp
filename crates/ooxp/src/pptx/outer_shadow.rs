@@ -1,4 +1,4 @@
-//! 幻灯片形状和图片上可稳定落地的 `a:effectLst` 子集。
+//! 幻灯片形状和图片上可稳定落地的 `a:effectLst` 子集，以及只含这些已覆盖效果的 `a:effectDag`（含已命名容器）。
 //!
 //! 外阴影画偏移、模糊、颜色、不透明度和缩放或倾斜。发光画轮廓外的色晕。映像按局部框
 //! 对齐点做缩放或倾斜（常见垂直映像是底边翻转），并沿竖直方向淡出。常见柔化边缘按半径
@@ -9,6 +9,8 @@
 //! `shdw17` / `shdw18` 另画一层方向相反的浅色外阴影）。可同时存在的简单组合会一起画。
 //! 连接符上已覆盖的效果同样会画。接近 Office，不是官方核或像素的唯一锁定；残差留待审页，
 //! 不自动标通过。
+
+use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, ErrorKind};
 use crate::render_dpi::RenderDpi;
@@ -125,14 +127,20 @@ fn effect_lst_structure_ok(list: Option<&Element>) -> bool {
     parse_effect_children(list).is_ok()
 }
 
-/// 解析 `spPr` / `pic` 上的 `a:effectLst`。没有或空列表返回空的 `ShapeEffects`。
+/// 解析 `spPr` / `pic` 上的 `a:effectLst`，或只含已覆盖效果的 `a:effectDag`（含已命名容器）。没有或空列表返回空的 `ShapeEffects`。
 /// 可同时包含一条可画的 `outerShdw`（含缩放或倾斜）、`glow`、`reflection`（含缩放或倾斜）、常见 `softEdge`、常见 `innerShdw` 和 `prstShdw`（`shdw1`–`shdw20`）。其它效果或未覆盖的属性返回错误。
 pub(crate) fn parse_shape_effects(
     props: &Element,
     resolve_shadow: impl Fn(&Element) -> Option<([u8; 3], u8)>,
     resolve_effect: impl Fn(&Element) -> Option<([u8; 3], u8)>,
 ) -> Result<ShapeEffects, Error> {
-    let nodes = parse_effect_children(props.child_by_local("effectLst"))?;
+    let nodes = if let Some(list) = props.child_by_local("effectLst") {
+        parse_effect_children(Some(list))?
+    } else if let Some(dag) = props.child_by_local("effectDag") {
+        parse_dag_effect_nodes(dag)?
+    } else {
+        parse_effect_children(None)?
+    };
     let mut effects = ShapeEffects::default();
     if let Some(node) = nodes.shadow {
         effects.shadow = Some(read_outer_shadow(node, &resolve_shadow)?);
@@ -172,6 +180,134 @@ struct EffectNodes<'a> {
     reflection: Option<&'a Element>,
     soft_edge: Option<&'a Element>,
     inner_shadow: Option<&'a Element>,
+}
+
+// inserted into outer_shadow.rs before parse_shape_effects is fine as new fns after parse_effect_children
+
+fn parse_dag_effect_nodes(dag: &Element) -> Result<EffectNodes<'_>, Error> {
+    let mut names = HashMap::new();
+    let mut referenced = HashSet::new();
+    collect_dag_refs(dag, &mut names, &mut referenced);
+    let mut nodes = empty_effect_nodes();
+    let mut resolving = HashSet::new();
+    walk_dag_node(dag, &mut nodes, &names, &referenced, &mut resolving, true);
+    Ok(nodes)
+}
+
+fn empty_effect_nodes<'a>() -> EffectNodes<'a> {
+    EffectNodes {
+        shadow: None,
+        preset_shadow: None,
+        glow: None,
+        reflection: None,
+        soft_edge: None,
+        inner_shadow: None,
+    }
+}
+
+fn collect_dag_refs<'a>(
+    node: &'a Element,
+    names: &mut HashMap<String, &'a Element>,
+    referenced: &mut HashSet<String>,
+) {
+    let local = node.local_name();
+    if local == "cont" || local == "effectDag" {
+        if let Some(name) = node.attr("name").map(str::trim).filter(|s| !s.is_empty()) {
+            names.entry(name.to_string()).or_insert(node);
+        }
+    }
+    if local == "effect" {
+        if let Some(r) = node.attr("ref").map(str::trim).filter(|s| !s.is_empty()) {
+            if !matches!(r, "fill" | "line" | "fillLine" | "children") {
+                referenced.insert(r.to_string());
+            }
+        }
+    }
+    for child in node.element_children() {
+        collect_dag_refs(child, names, referenced);
+    }
+}
+
+fn is_dag_definition(node: &Element, referenced: &HashSet<String>) -> bool {
+    if !matches!(node.local_name(), "cont" | "effectDag") {
+        return false;
+    }
+    match node.attr("name").map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => referenced.contains(name),
+        None => false,
+    }
+}
+
+fn walk_dag_node<'a>(
+    node: &'a Element,
+    nodes: &mut EffectNodes<'a>,
+    names: &HashMap<String, &'a Element>,
+    referenced: &HashSet<String>,
+    resolving: &mut HashSet<String>,
+    apply_even_if_named: bool,
+) {
+    let local = node.local_name();
+    if local == "cont" || local == "effectDag" {
+        if !apply_even_if_named && is_dag_definition(node, referenced) {
+            return;
+        }
+        for child in node.element_children() {
+            walk_dag_node(child, nodes, names, referenced, resolving, false);
+        }
+        return;
+    }
+    if local == "effect" {
+        let Some(r) = node.attr("ref").map(str::trim).filter(|s| !s.is_empty()) else {
+            return;
+        };
+        if matches!(r, "fill" | "line" | "fillLine" | "children") {
+            return;
+        }
+        if !resolving.insert(r.to_string()) {
+            return;
+        }
+        if let Some(target) = names.get(r).copied() {
+            walk_dag_node(target, nodes, names, referenced, resolving, true);
+        }
+        resolving.remove(r);
+        return;
+    }
+    match local {
+        "outerShdw" => {
+            if nodes.shadow.is_none() && nodes.preset_shadow.is_none() {
+                nodes.shadow = Some(node);
+            }
+        }
+        "glow" => {
+            if nodes.glow.is_none() {
+                nodes.glow = Some(node);
+            }
+        }
+        "reflection" => {
+            if nodes.reflection.is_none() {
+                nodes.reflection = Some(node);
+            }
+        }
+        "softEdge" => {
+            if nodes.soft_edge.is_none() {
+                nodes.soft_edge = Some(node);
+            }
+        }
+        "innerShdw" => {
+            if nodes.inner_shadow.is_none() && scale_is_identity(node) && !has_skew(node) {
+                nodes.inner_shadow = Some(node);
+            }
+        }
+        "prstShdw" => {
+            if nodes.shadow.is_none()
+                && nodes.preset_shadow.is_none()
+                && preset_shadow_is_supported(node)
+            {
+                nodes.preset_shadow = Some(node);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Error> {

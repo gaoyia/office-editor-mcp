@@ -7097,6 +7097,59 @@ fn outer_shadow_offset_color_and_opacity_are_drawn_on_a_rect() {
 }
 
 #[test]
+fn effect_dag_outer_shadow_and_named_container_are_drawn_on_a_rect() {
+    let mid = solid_shape_deck("dag-outer", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("dag-outer-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            concat!(
+                r#"<a:effectDag type="tree">"#,
+                r#"<a:outerShdw blurRad="0" dist="95250" dir="2700000" rotWithShape="0">"#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+                r#"</a:outerShdw></a:effectDag>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "dag-outer-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(&rgb, w, 192, 96), fill);
+    assert_eq!(
+        pixel(&rgb, w, 278, 142),
+        shadow,
+        "effectDag outerShdw should match effectLst offset shadow {:?}",
+        pixel(&rgb, w, 278, 142)
+    );
+
+    let mid = solid_shape_deck("dag-named", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("dag-named-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            concat!(
+                r#"<a:effectDag type="sib">"#,
+                r#"<a:cont name="sh" type="tree">"#,
+                r#"<a:outerShdw blurRad="0" dist="95250" dir="2700000" rotWithShape="0">"#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+                r#"</a:outerShdw></a:cont>"#,
+                r#"<a:effect ref="sh"/>"#,
+                r#"</a:effectDag>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "dag-named-out");
+    assert_eq!(pixel(&rgb, w, 192, 96), fill);
+    assert_eq!(
+        pixel(&rgb, w, 278, 142),
+        shadow,
+        "named effectDag container should paint the same shadow {:?}",
+        pixel(&rgb, w, 278, 142)
+    );
+}
+
+#[test]
 fn outer_shadow_blur_softens_the_offset_edge() {
     let mid = solid_shape_deck("shdw-blur", "rect", 1_828_800, 914_400, 80, 40);
     let deck = tmp("shdw-blur-deck");
