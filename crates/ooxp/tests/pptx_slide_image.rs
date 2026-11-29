@@ -2468,6 +2468,139 @@ fn mid_stop_and_scrgb_and_scheme_gradients_are_painted() {
 }
 
 #[test]
+fn hsl_and_transformed_and_many_gradient_stops_are_painted() {
+    let src = tmp("hsl-grad-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let title = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let mid = tmp("hsl-grad-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "line": { "color": null },
+                "fill": {
+                    "type": "grad",
+                    "ang": 0,
+                    "stops": [
+                        { "pos": 0, "color": "FF0000" },
+                        { "pos": 100000, "color": "00FF00" }
+                    ]
+                },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 457200
+            }
+        ]
+    }));
+
+    let hsl = tmp("hsl-grad-deck");
+    rewrite_slide(&mid, &hsl, |xml| {
+        xml.replace(
+            r#"<a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="00FF00"/></a:gs>"#,
+            r#"<a:gs pos="0"><a:hslClr hue="0" sat="100000" lum="50000"/></a:gs><a:gs pos="100000"><a:hslClr hue="7200000" sat="100000" lum="50000"/></a:gs>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&hsl, "hsl-grad-out");
+    let page = rgb_at(0xAABBCC);
+    let left = pixel(&rgb, w, 192, 120);
+    let right = pixel(&rgb, w, 287, 120);
+    assert_ne!(left, page);
+    assert_ne!(right, page);
+    assert!(left[0] > 200 && left[1] < 80 && left[2] < 80, "hsl hue 0 should be red {left:?}");
+    assert!(right[1] > 200 && right[0] < 80 && right[2] < 80, "hsl hue 120deg should be green {right:?}");
+
+    let lum = tmp("lum-grad-deck");
+    rewrite_slide(&mid, &lum, |xml| {
+        xml.replace(
+            r#"<a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="00FF00"/></a:gs>"#,
+            r#"<a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="FF0000"><a:lumMod val="50000"/></a:srgbClr></a:gs>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&lum, "lum-grad-out");
+    let left = pixel(&rgb, w, 192, 120);
+    let right = pixel(&rgb, w, 287, 120);
+    assert!(left[0] > 200 && left[1] < 40, "unmodified stop stays red {left:?}");
+    assert!(
+        right[0] < left[0] && right[0] > 40 && right[1] < 80,
+        "lumMod 50% should darken the red stop {left:?} {right:?}"
+    );
+
+    let mut many = String::new();
+    for i in 0..20 {
+        let pos = i * 100_000 / 19;
+        let r = 255 - (i * 255 / 19);
+        let b = i * 255 / 19;
+        many.push_str(&format!(
+            r#"<a:gs pos="{pos}"><a:srgbClr val="{r:02X}00{b:02X}"/></a:gs>"#
+        ));
+    }
+    let many_deck = tmp("many-grad-deck");
+    rewrite_slide(&mid, &many_deck, |xml| {
+        xml.replace(
+            r#"<a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="00FF00"/></a:gs>"#,
+            &many,
+        )
+    });
+    let (w, rgb) = export_slide_png(&many_deck, "many-grad-out");
+    let left = pixel(&rgb, w, 192, 120);
+    let right = pixel(&rgb, w, 287, 120);
+    assert!(left[0] > 200 && left[2] < 80, "20-stop left should stay red {left:?}");
+    assert!(right[2] > 200 && right[0] < 80, "20-stop right should stay blue {right:?}");
+}
+
+#[test]
+fn blip_duotone_scheme_colors_are_painted() {
+    // 纯灰在 dk1/lt1（通常是黑/白）下会映回相近中灰，看不出效果是否生效。
+    // 用带彩度的源图：成功套色后应变为接近中性的灰度。
+    let deck = blip_shape_deck(
+        "blip-duo-scheme",
+        &solid_png(8, 8, [200, 40, 40]),
+        914400,
+        914400,
+    );
+    let painted = tmp("blip-duo-scheme-painted");
+    rewrite_slide(&deck, &painted, |xml| {
+        xml.replace(
+            r#"<a:blip r:embed="rId2"/>"#,
+            r#"<a:blip r:embed="rId2"><a:duotone><a:schemeClr val="dk1"/><a:schemeClr val="lt1"/></a:duotone></a:blip>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&painted, "blip-duo-scheme-out");
+    let p = pixel(&rgb, w, 192 + 40, 96 + 40);
+    let luma = u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
+    assert!(p[0].abs_diff(p[1]) < 20 && p[1].abs_diff(p[2]) < 20, "dk1-lt1 duotone should stay neutral {p:?}");
+    assert!(luma > 150 && luma < 550, "red luma should map between dark and light {p:?}");
+    assert_ne!(p, [200, 40, 40]);
+    assert_ne!(p, [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
 fn unrotated_rect_gradient_keeps_a_simple_stroke() {
     let src = tmp("grad-stroke-src");
     run_ok(json!({

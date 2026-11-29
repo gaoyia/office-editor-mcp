@@ -4972,7 +4972,7 @@ fn paint_round(
                 round.radius_f,
                 round.stroke_f,
                 round.fill,
-                round.grad,
+                round.grad.as_ref(),
                 color,
             );
         }
@@ -4988,7 +4988,7 @@ fn paint_round(
             round.h,
             round.radius_f,
             round.fill,
-            round.grad,
+            round.grad.as_ref(),
         )
     {
         // 无描边时用 GDI+ 圆角覆盖率铺渐变或纯色。
@@ -5006,7 +5006,7 @@ fn paint_round(
             round.radius,
             inset,
             round.fill,
-            round.grad,
+            round.grad.as_ref(),
         );
     }
     if let Some(color) = round.stroke {
@@ -5685,7 +5685,7 @@ fn stroke_width_f(sp_pr: &Element, dpi: RenderDpi) -> f64 {
 
 /// 直线描边色：显式 `a:ln/a:solidFill`，或 `p:style` 的 `lnRef` 主题色。宽度缺省按 1 像素。
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ConnectorStroke {
     color: [u8; 3],
     width: f64,
@@ -5852,39 +5852,24 @@ struct PathGrad {
     b: i64,
 }
 
-const MAX_GRAD_STOPS: usize = 16;
-
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct LinearGrad {
     start: GradStop,
     end: GradStop,
     ang: i64,
     path: Option<PathGrad>,
-    stop_n: u8,
-    stop_pos: [i64; MAX_GRAD_STOPS],
-    stop_val: [GradStop; MAX_GRAD_STOPS],
+    stops: Vec<(i64, GradStop)>,
 }
 
 impl LinearGrad {
     fn ends(start: GradStop, end: GradStop, ang: i64, path: Option<PathGrad>) -> Self {
-        let mut grad = Self {
+        Self {
             start,
             end,
             ang,
             path,
-            stop_n: 0,
-            stop_pos: [0; MAX_GRAD_STOPS],
-            stop_val: [GradStop {
-                color: [0, 0, 0],
-                alpha: 255,
-            }; MAX_GRAD_STOPS],
-        };
-        grad.stop_n = 2;
-        grad.stop_pos[0] = 0;
-        grad.stop_val[0] = start;
-        grad.stop_pos[1] = 100_000;
-        grad.stop_val[1] = end;
-        grad
+            stops: vec![(0, start), (100_000, end)],
+        }
     }
 }
 
@@ -5898,38 +5883,24 @@ fn linear_gradient_el(pkg: &Package, part: &str, grad: &Element) -> Option<Linea
         .element_children()
         .filter(|el| el.local_name() == "gs")
         .collect();
-    if raw.len() < 2 || raw.len() > MAX_GRAD_STOPS {
+    if raw.len() < 2 {
         return None;
     }
     let mut parsed: Vec<(i64, GradStop)> = Vec::with_capacity(raw.len());
     for el in raw {
         let pos = el.attr("pos").unwrap_or("0").parse::<i64>().ok()?;
         let (color, alpha) = gs_rgba(pkg, part, el)?;
-        parsed.push((
-            pos,
-            GradStop { color, alpha },
-        ));
+        parsed.push((pos, GradStop { color, alpha }));
     }
     parsed.sort_by_key(|item| item.0);
     let start = parsed[0].1;
     let end = parsed[parsed.len() - 1].1;
-    let mut stop_pos = [0i64; MAX_GRAD_STOPS];
-    let mut stop_val = [GradStop {
-        color: [0, 0, 0],
-        alpha: 255,
-    }; MAX_GRAD_STOPS];
-    for (i, (pos, val)) in parsed.iter().enumerate() {
-        stop_pos[i] = *pos;
-        stop_val[i] = *val;
-    }
     let built = LinearGrad {
         start,
         end,
         ang: 0,
         path: None,
-        stop_n: parsed.len() as u8,
-        stop_pos,
-        stop_val,
+        stops: parsed,
     };
     if let Some(lin) = grad.child_by_local("lin") {
         if grad.child_by_local("path").is_some() {
@@ -5972,22 +5943,17 @@ fn gs_rgba(pkg: &Package, part: &str, gs: &Element) -> Option<([u8; 3], u8)> {
 }
 
 fn color_rgba(pkg: &Package, part: &str, clr: &Element) -> Option<([u8; 3], u8)> {
-    let mut alpha = 255u8;
-    for child in clr.element_children() {
-        if child.local_name() != "alpha" {
-            continue;
-        }
-        let val: u32 = child.attr("val")?.parse().ok()?;
-        alpha = ((u64::from(val.min(100_000)) * 255 + 50_000) / 100_000) as u8;
-    }
-    let rgb = match clr.local_name() {
+    let mut rgb = match clr.local_name() {
         "srgbClr" => parse_rgb(clr.attr("val")?)?,
         "schemeClr" => scheme_rgb_val(pkg, part, clr.attr("val")?)?,
         "prstClr" => super::outer_shadow::preset_rgb(clr.attr("val")?)?,
         "sysClr" => parse_rgb(clr.attr("lastClr")?)?,
         "scrgbClr" => scrgb_rgb(clr)?,
+        "hslClr" => hsl_clr_rgb(clr)?,
         _ => return None,
     };
+    let mut alpha = 255u8;
+    apply_color_transforms(&mut rgb, &mut alpha, clr)?;
     Some((rgb, alpha))
 }
 
@@ -5998,6 +5964,228 @@ fn scrgb_rgb(clr: &Element) -> Option<[u8; 3]> {
         Some(((v * 255 + 50_000) / 100_000) as u8)
     };
     Some([ch("r")?, ch("g")?, ch("b")?])
+}
+
+fn hsl_clr_rgb(clr: &Element) -> Option<[u8; 3]> {
+    let hue: i64 = clr.attr("hue").unwrap_or("0").parse().ok()?;
+    let sat: i64 = clr.attr("sat").unwrap_or("0").parse().ok()?;
+    let lum: i64 = clr.attr("lum").unwrap_or("0").parse().ok()?;
+    let h = (hue as f64 / 21_600_000.0).rem_euclid(1.0);
+    let s = (sat as f64 / 100_000.0).clamp(0.0, 1.0);
+    let l = (lum as f64 / 100_000.0).clamp(0.0, 1.0);
+    Some(dml_hsl_rgb(h, s, l))
+}
+
+fn percent_val(el: &Element) -> Option<i64> {
+    el.attr("val")?.parse().ok()
+}
+
+fn apply_color_transforms(rgb: &mut [u8; 3], alpha: &mut u8, clr: &Element) -> Option<()> {
+    for child in clr.element_children() {
+        match child.local_name() {
+            "alpha" => {
+                let val = percent_val(child)?.clamp(0, 100_000);
+                *alpha = ((val * 255 + 50_000) / 100_000) as u8;
+            }
+            "alphaMod" => {
+                let val = percent_val(child)?.max(0);
+                let next = i64::from(*alpha) * val / 100_000;
+                *alpha = next.clamp(0, 255) as u8;
+            }
+            "alphaOff" => {
+                let val = percent_val(child)?;
+                let next = i64::from(*alpha) + (val * 255 + if val >= 0 { 50_000 } else { -50_000 }) / 100_000;
+                *alpha = next.clamp(0, 255) as u8;
+            }
+            "lumMod" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                *rgb = dml_lum_mod(*rgb, f);
+            }
+            "lumOff" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                *rgb = dml_lum_off(*rgb, f);
+            }
+            "satMod" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                *rgb = dml_sat_mod(*rgb, f);
+            }
+            "satOff" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                *rgb = dml_sat_off(*rgb, f);
+            }
+            "hueMod" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                *rgb = dml_hue_mod(*rgb, f);
+            }
+            "hueOff" => {
+                let val = percent_val(child)?;
+                *rgb = dml_hue_off(*rgb, val);
+            }
+            "tint" => {
+                let f = (percent_val(child)? as f64 / 100_000.0).clamp(0.0, 1.0);
+                *rgb = dml_tint(*rgb, f);
+            }
+            "shade" => {
+                let f = (percent_val(child)? as f64 / 100_000.0).clamp(0.0, 1.0);
+                *rgb = dml_shade(*rgb, f);
+            }
+            "lum" => {
+                let f = (percent_val(child)?.clamp(0, 100_000) as f64) / 100_000.0;
+                let (h, s, _) = dml_rgb_hsl(*rgb);
+                *rgb = dml_hsl_rgb(h, s, f);
+            }
+            "sat" => {
+                let f = (percent_val(child)?.clamp(0, 100_000) as f64) / 100_000.0;
+                let (h, _, l) = dml_rgb_hsl(*rgb);
+                *rgb = dml_hsl_rgb(h, f, l);
+            }
+            "hue" => {
+                let val = percent_val(child)?;
+                let h = (val as f64 / 21_600_000.0).rem_euclid(1.0);
+                let (_, s, l) = dml_rgb_hsl(*rgb);
+                *rgb = dml_hsl_rgb(h, s, l);
+            }
+            "redMod" | "greenMod" | "blueMod" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                let i = match child.local_name() {
+                    "redMod" => 0,
+                    "greenMod" => 1,
+                    _ => 2,
+                };
+                let v = (f64::from(rgb[i]) * f).round().clamp(0.0, 255.0) as u8;
+                rgb[i] = v;
+            }
+            "redOff" | "greenOff" | "blueOff" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                let i = match child.local_name() {
+                    "redOff" => 0,
+                    "greenOff" => 1,
+                    _ => 2,
+                };
+                let v = (f64::from(rgb[i]) + 255.0 * f).round().clamp(0.0, 255.0) as u8;
+                rgb[i] = v;
+            }
+            "gray" => {
+                let ( _, _, l) = dml_rgb_hsl(*rgb);
+                let y = (l * 255.0).round().clamp(0.0, 255.0) as u8;
+                *rgb = [y, y, y];
+            }
+            "comp" => {
+                let (h, s, l) = dml_rgb_hsl(*rgb);
+                *rgb = dml_hsl_rgb((h + 0.5).rem_euclid(1.0), s, l);
+            }
+            "inv" => {
+                *rgb = [255 - rgb[0], 255 - rgb[1], 255 - rgb[2]];
+            }
+            // 其余少见变换先忽略，不把整页卡死。
+            _ => {}
+        }
+    }
+    Some(())
+}
+
+fn dml_lum_mod(rgb: [u8; 3], factor: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb(h, s, (l * factor).clamp(0.0, 1.0))
+}
+
+fn dml_lum_off(rgb: [u8; 3], offset: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb(h, s, (l + offset).clamp(0.0, 1.0))
+}
+
+fn dml_sat_mod(rgb: [u8; 3], factor: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb(h, (s * factor).clamp(0.0, 1.0), l)
+}
+
+fn dml_sat_off(rgb: [u8; 3], offset: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb(h, (s + offset).clamp(0.0, 1.0), l)
+}
+
+fn dml_hue_mod(rgb: [u8; 3], factor: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb((h * factor).rem_euclid(1.0), s, l)
+}
+
+fn dml_hue_off(rgb: [u8; 3], offset: i64) -> [u8; 3] {
+    // DrawingML hueOff 用 ST_Angle：60_000 = 1 度。
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb((h + offset as f64 / 21_600_000.0).rem_euclid(1.0), s, l)
+}
+
+fn dml_tint(rgb: [u8; 3], t: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb(h, s, (l * (1.0 - t) + t).clamp(0.0, 1.0))
+}
+
+fn dml_shade(rgb: [u8; 3], t: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb(h, s, (l * t).clamp(0.0, 1.0))
+}
+
+fn dml_rgb_hsl(rgb: [u8; 3]) -> (f64, f64, f64) {
+    let r = f64::from(rgb[0]) / 255.0;
+    let g = f64::from(rgb[1]) / 255.0;
+    let b = f64::from(rgb[2]) / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    if (max - min).abs() < 1e-8 {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let h = if (max - r).abs() < 1e-8 {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if (max - g).abs() < 1e-8 {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    (h / 6.0, s, l)
+}
+
+fn dml_hsl_rgb(h: f64, s: f64, l: f64) -> [u8; 3] {
+    if s <= 1e-8 {
+        let v = (l * 255.0).round().clamp(0.0, 255.0) as u8;
+        return [v, v, v];
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    [
+        dml_hue_channel(p, q, h + 1.0 / 3.0),
+        dml_hue_channel(p, q, h),
+        dml_hue_channel(p, q, h - 1.0 / 3.0),
+    ]
+}
+
+fn dml_hue_channel(p: f64, q: f64, mut t: f64) -> u8 {
+    if t < 0.0 {
+        t += 1.0;
+    }
+    if t > 1.0 {
+        t -= 1.0;
+    }
+    let v = if t < 1.0 / 6.0 {
+        p + (q - p) * 6.0 * t
+    } else if t < 0.5 {
+        q
+    } else if t < 2.0 / 3.0 {
+        p + (q - p) * (2.0 / 3.0 - t) * 6.0
+    } else {
+        p
+    };
+    (v * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 fn round_adj(sp_pr: &Element) -> i64 {
@@ -8282,7 +8470,7 @@ fn edge_path_t(point: f64, focus: f64, outer: f64) -> f64 {
     }
 }
 
-fn path_is_shape(grad: Option<LinearGrad>) -> bool {
+fn path_is_shape(grad: Option<&LinearGrad>) -> bool {
     matches!(
         grad.and_then(|grad| grad.path).map(|path| path.kind),
         Some(PathKind::Shape)
@@ -8461,34 +8649,38 @@ fn ray_segment_s(
 }
 
 fn grad_is_translucent(grad: &LinearGrad) -> bool {
-    if grad.stop_n >= 2 {
-        return (0..grad.stop_n as usize).any(|i| grad.stop_val[i].alpha < 255);
+    if grad.stops.len() >= 2 {
+        return grad.stops.iter().any(|(_, stop)| stop.alpha < 255);
     }
     grad.start.alpha < 255 || grad.end.alpha < 255
 }
 
 fn stop_along(grad: &LinearGrad, along: f64) -> (GradStop, GradStop, f64) {
-    if grad.stop_n < 2 {
+    if grad.stops.len() < 2 {
         return (grad.start, grad.end, along.clamp(0.0, 1.0));
     }
     let pos = along * 100_000.0;
-    let n = grad.stop_n as usize;
-    if pos <= grad.stop_pos[0] as f64 {
-        return (grad.stop_val[0], grad.stop_val[0], 0.0);
+    let n = grad.stops.len();
+    if pos <= grad.stops[0].0 as f64 {
+        return (grad.stops[0].1, grad.stops[0].1, 0.0);
     }
-    if pos >= grad.stop_pos[n - 1] as f64 {
-        return (grad.stop_val[n - 1], grad.stop_val[n - 1], 0.0);
+    if pos >= grad.stops[n - 1].0 as f64 {
+        return (grad.stops[n - 1].1, grad.stops[n - 1].1, 0.0);
     }
     for i in 0..n - 1 {
-        let a = grad.stop_pos[i] as f64;
-        let b = grad.stop_pos[i + 1] as f64;
+        let a = grad.stops[i].0 as f64;
+        let b = grad.stops[i + 1].0 as f64;
         if pos <= b {
             let span = b - a;
-            let t = if span <= 0.0 { 0.0 } else { ((pos - a) / span).clamp(0.0, 1.0) };
-            return (grad.stop_val[i], grad.stop_val[i + 1], t);
+            let t = if span <= 0.0 {
+                0.0
+            } else {
+                ((pos - a) / span).clamp(0.0, 1.0)
+            };
+            return (grad.stops[i].1, grad.stops[i + 1].1, t);
         }
     }
-    (grad.stop_val[n - 1], grad.stop_val[n - 1], 0.0)
+    (grad.stops[n - 1].1, grad.stops[n - 1].1, 0.0)
 }
 
 fn grad_at(grad: &LinearGrad, col: i32, row: i32, w: i32, h: i32) -> ([u8; 3], u8) {
@@ -8592,7 +8784,7 @@ fn mix_alpha(start: u8, end: u8, share: f64) -> u8 {
 }
 
 fn paint_color(oval: &Oval, px: i32, py: i32) -> ([u8; 3], u8) {
-    if let Some(grad) = oval.grad {
+    if let Some(grad) = oval.grad.as_ref() {
         let (x, y, w, h) = (
             oval.x.round() as i32,
             oval.y.round() as i32,
@@ -8635,7 +8827,7 @@ fn fill_ellipse(rgb: &mut [u8], width: u32, height: u32, oval: &Oval) {
         return;
     }
     if oval.grad.is_some()
-        && !path_is_shape(oval.grad)
+        && !path_is_shape(oval.grad.as_ref())
         && oval.stroke.is_none()
         && fill_ellipse_device_grad(rgb, width, height, oval)
     {
@@ -8652,7 +8844,7 @@ fn oval_is_turned(oval: &Oval) -> bool {
 }
 
 fn oval_paint_color(oval: &Oval, lx: f64, ly: f64) -> ([u8; 3], u8) {
-    if let Some(grad) = oval.grad {
+    if let Some(grad) = oval.grad.as_ref() {
         let w = oval.w.round().clamp(1.0, 100_000.0) as i32;
         let h = oval.h.round().clamp(1.0, 100_000.0) as i32;
         let outline = shape_ellipse_outline(&grad, w, h);
@@ -8759,7 +8951,7 @@ fn round_is_turned(round: &Round) -> bool {
 }
 
 fn round_paint_color(round: &Round, lx: f64, ly: f64) -> ([u8; 3], u8) {
-    if let Some(grad) = round.grad {
+    if let Some(grad) = round.grad.as_ref() {
         let w = round.wf.round().clamp(1.0, 100_000.0) as i32;
         let h = round.hf.round().clamp(1.0, 100_000.0) as i32;
         let outline = shape_round_outline(&grad, w, h, round.radius_f);
@@ -8890,7 +9082,7 @@ fn fill_ellipse_device_grad(rgb: &mut [u8], width: u32, height: u32, oval: &Oval
             let px = map.x + lx;
             let py = map.y + ly;
             paint_grad_cover(
-                rgb, width, height, px, py, oval.grad, oval.fill, x, y, w, h, cov,
+                rgb, width, height, px, py, oval.grad.as_ref(), oval.fill, x, y, w, h, cov,
             );
         }
     }
@@ -9167,7 +9359,7 @@ fn paint_grad_cover(
     height: u32,
     px: i32,
     py: i32,
-    grad: Option<LinearGrad>,
+    grad: Option<&LinearGrad>,
     fill: RgbaFill,
     x: i32,
     y: i32,
@@ -9211,7 +9403,7 @@ fn fill_round_device(
     h: i32,
     radius_f: f64,
     fill: RgbaFill,
-    grad: Option<LinearGrad>,
+    grad: Option<&LinearGrad>,
 ) -> bool {
     if !fill.on {
         return true;
@@ -9240,7 +9432,7 @@ fn fill_round(
     radius: i32,
     inset: i32,
     fill: RgbaFill,
-    grad: Option<LinearGrad>,
+    grad: Option<&LinearGrad>,
 ) {
     if !fill.on {
         return;
@@ -9296,7 +9488,7 @@ fn paint_round_corners(
     radius_f: f64,
     stroke_f: f64,
     fill: RgbaFill,
-    grad: Option<LinearGrad>,
+    grad: Option<&LinearGrad>,
     stroke: [u8; 3],
 ) {
     if radius_f <= 0.0 || stroke_f <= 0.0 || inset <= 0 {
@@ -11307,7 +11499,7 @@ fn load_blip_png(pkg: &Package, slide_part: &str, fill: &Element) -> Result<Rgba
     let part = opc::resolve_id(pkg, slide_part, rid)?;
     let bytes = pkg.get(&part)?;
     let mut image = decode_raster(bytes)?;
-    apply_blip_effects(&mut image, blip)?;
+    apply_blip_effects(pkg, slide_part, &mut image, blip)?;
     Ok(image)
 }
 
@@ -12232,7 +12424,7 @@ fn blit_tile_clipped(
     );
 }
 
-fn apply_blip_effects(image: &mut Rgba, blip: &Element) -> Result<(), Error> {
+fn apply_blip_effects(pkg: &Package, part: &str, image: &mut Rgba, blip: &Element) -> Result<(), Error> {
     for child in blip.element_children() {
         match child.local_name() {
             "extLst" => {}
@@ -12249,20 +12441,20 @@ fn apply_blip_effects(image: &mut Rgba, blip: &Element) -> Result<(), Error> {
                 let amt = parse_i64_attr(child, "amt")?.unwrap_or(100_000);
                 apply_alpha_mod(image, amt);
             }
-            "duotone" => apply_duotone(image, child)?,
+            "duotone" => apply_duotone(pkg, part, image, child)?,
             _ => return Err(unsupported()),
         }
     }
     Ok(())
 }
 
-fn apply_duotone(image: &mut Rgba, duo: &Element) -> Result<(), Error> {
+fn apply_duotone(pkg: &Package, part: &str, image: &mut Rgba, duo: &Element) -> Result<(), Error> {
     let colors: Vec<&Element> = duo.element_children().collect();
     if colors.len() != 2 {
         return Err(unsupported());
     }
-    let c0 = duotone_color(colors[0])?;
-    let c1 = duotone_color(colors[1])?;
+    let c0 = duotone_color(pkg, part, colors[0])?;
+    let c1 = duotone_color(pkg, part, colors[1])?;
     for px in image.px.chunks_exact_mut(4) {
         let y = (u32::from(px[0]) * 77 + u32::from(px[1]) * 150 + u32::from(px[2]) * 29 + 128) / 256;
         let y = y.min(255);
@@ -12277,15 +12469,10 @@ fn mix_channel(a: u8, b: u8, t: u32) -> u8 {
     ((u32::from(a) * (255 - t) + u32::from(b) * t + 127) / 255) as u8
 }
 
-fn duotone_color(clr: &Element) -> Result<[u8; 3], Error> {
-    match clr.local_name() {
-        "srgbClr" => parse_rgb(clr.attr("val").ok_or_else(unsupported)?).ok_or_else(unsupported),
-        "prstClr" => super::outer_shadow::preset_rgb(clr.attr("val").ok_or_else(unsupported)?)
-            .ok_or_else(unsupported),
-        "scrgbClr" => scrgb_rgb(clr).ok_or_else(unsupported),
-        "sysClr" => parse_rgb(clr.attr("lastClr").ok_or_else(unsupported)?).ok_or_else(unsupported),
-        _ => Err(unsupported()),
-    }
+fn duotone_color(pkg: &Package, part: &str, clr: &Element) -> Result<[u8; 3], Error> {
+    color_rgba(pkg, part, clr)
+        .map(|(rgb, _)| rgb)
+        .ok_or_else(unsupported)
 }
 
 fn grayscale_image(image: &mut Rgba) {
