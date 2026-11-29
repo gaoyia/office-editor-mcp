@@ -1,6 +1,6 @@
 //! 把 DrawingML 的 `pathLst` 和公式求成可填充的折线层。
 //!
-//! 用于常见预设的官方路径定义（含圆环箭头及同批接入的常见形状）和幻灯片里较简单的 `custGeom`。
+//! 用于常见预设的官方路径定义（含圆环箭头、动作按钮、齿轮、印章、选项卡形及同批接入的常见形状）和幻灯片里较简单的 `custGeom`。
 //! 不能求值或不能识别的命令仍让整页失败。接近 Office，残差不自动标通过。
 
 use std::collections::HashMap;
@@ -609,6 +609,25 @@ pub(crate) fn official_preset_names() -> &'static [&'static str] {
         "upDownArrowCallout",
         "uturnArrow",
         "verticalScroll",
+        "actionButtonBackPrevious",
+        "actionButtonBeginning",
+        "actionButtonBlank",
+        "actionButtonDocument",
+        "actionButtonEnd",
+        "actionButtonForwardNext",
+        "actionButtonHelp",
+        "actionButtonHome",
+        "actionButtonInformation",
+        "actionButtonMovie",
+        "actionButtonReturn",
+        "actionButtonSound",
+        "gear6",
+        "gear9",
+        "irregularSeal1",
+        "irregularSeal2",
+        "cornerTabs",
+        "plaqueTabs",
+        "squareTabs",
     ]
 }
 
@@ -642,7 +661,10 @@ mod tests {
         assert!(official_preset_layers("notAShape", 10.0, 10.0, None).is_none());
         assert!(official_preset_names().contains(&"heart"));
         assert!(official_preset_names().contains(&"leftCircularArrow"));
-        assert!(!official_preset_names().contains(&"actionButtonHome"));
+        assert!(official_preset_names().contains(&"actionButtonHome"));
+        assert!(official_preset_names().contains(&"gear6"));
+        assert!(official_preset_names().contains(&"irregularSeal1"));
+        assert!(official_preset_names().contains(&"squareTabs"));
     }
 
     #[test]
@@ -651,9 +673,9 @@ mod tests {
             let layers = official_preset_layers(name, 96.0, 96.0, None)
                 .unwrap_or_else(|| panic!("{name} missing from packed defs"))
                 .unwrap_or_else(|err| panic!("{name} failed: {err}"));
-            let has_ring = layers.iter().any(|layer| {
-                layer.rings.iter().any(|ring| ring.len() >= 3)
-            });
+            let has_ring = layers
+                .iter()
+                .any(|layer| layer.rings.iter().any(|ring| ring.len() >= 3));
             assert!(
                 has_ring,
                 "{name} produced no fillable ring: {} layers",

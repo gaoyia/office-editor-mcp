@@ -8319,14 +8319,52 @@ fn common_official_presets_are_painted() {
 }
 
 #[test]
-fn unlisted_action_button_still_fails_the_slide() {
-    assert_eq!(
-        export_preset_err(
-            &preset_deck_as("prst-action-home", "rect", "actionButtonHome"),
-            "prst-action-home",
-        ),
-        ErrorCode::NotImplemented
-    );
+fn action_buttons_are_painted_from_official_path_defs() {
+    let page = rgb_at(0xAABBCC);
+    for (prst, tag) in [
+        ("actionButtonHome", "prst-action-home"),
+        ("actionButtonHelp", "prst-action-help"),
+        ("actionButtonBlank", "prst-action-blank"),
+        ("actionButtonForwardNext", "prst-action-next"),
+        ("actionButtonBackPrevious", "prst-action-back"),
+        ("actionButtonBeginning", "prst-action-begin"),
+        ("actionButtonEnd", "prst-action-end"),
+        ("actionButtonReturn", "prst-action-return"),
+        ("actionButtonDocument", "prst-action-doc"),
+        ("actionButtonSound", "prst-action-sound"),
+        ("actionButtonMovie", "prst-action-movie"),
+        ("actionButtonInformation", "prst-action-info"),
+    ] {
+        let (w, rgb, n) = official_preset_fill_count(prst, tag);
+        assert!(
+            n > 200,
+            "{prst} should fill the button face, got {n} fill pixels"
+        );
+        assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} outside the box");
+        assert_eq!(pixel(&rgb, w, 50, 50), page, "{prst} page stays clear");
+    }
+}
+
+#[test]
+fn gears_seals_and_tab_shapes_are_painted_from_official_path_defs() {
+    let page = rgb_at(0xAABBCC);
+    for (prst, tag, min_fill) in [
+        ("gear6", "prst-gear6", 200usize),
+        ("gear9", "prst-gear9", 200usize),
+        ("irregularSeal1", "prst-seal1", 200usize),
+        ("irregularSeal2", "prst-seal2", 200usize),
+        ("cornerTabs", "prst-corner-tabs", 20usize),
+        ("plaqueTabs", "prst-plaque-tabs", 20usize),
+        ("squareTabs", "prst-square-tabs", 20usize),
+    ] {
+        let (w, rgb, n) = official_preset_fill_count(prst, tag);
+        assert!(
+            n > min_fill,
+            "{prst} should be filled, got {n} fill pixels (min {min_fill})"
+        );
+        assert_eq!(pixel(&rgb, w, 191, 96), page, "{prst} outside the box");
+        assert_eq!(pixel(&rgb, w, 50, 50), page, "{prst} page stays clear");
+    }
 }
 
 fn replace_prst_geom(xml: String, replacement: &str) -> String {
