@@ -5370,7 +5370,14 @@ fn paint_frame(
         paint_table(pkg, slide_part, tbl, rgb, width, height, x, y, dpi)?;
         return Ok(());
     }
-    Err(unsupported())
+    let uri = data.attr("uri").or_else(|| data.attr_local("uri"));
+    if uri.is_some_and(super::ole::is_ole_uri) {
+        if let Some(pic) = super::ole::preview_pic(frame) {
+            return blit_pic(pkg, slide_part, pic, chain, rgb, width, height, dpi);
+        }
+        return Err(unsupported());
+    }
+        Err(unsupported())
 }
 
 fn paint_chart(
@@ -10574,7 +10581,9 @@ fn is_gdiplus_raster(bytes: &[u8]) -> bool {
 }
 
 fn decode_png(bytes: &[u8]) -> Result<Rgba, Error> {
-    let decoder = png::Decoder::new(Cursor::new(bytes));
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    // insertOle / insertInk 预览图 PREVIEW_PNG 的 IDAT CRC 差 4，Office 仍能画。
+    decoder.ignore_checksums(true);
     let mut reader = decoder.read_info().map_err(|_| unsupported())?;
     if reader.info().bit_depth != png::BitDepth::Eight {
         return Err(unsupported());

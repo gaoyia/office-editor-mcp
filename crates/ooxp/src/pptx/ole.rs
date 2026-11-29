@@ -365,9 +365,31 @@ fn is_counted_frame(el: &Element, rels: &Relationships) -> bool {
         .any(|r| r.id == rid && !r.is_external() && is_ole_rel(&r.rel_type))
 }
 
-fn is_ole_uri(u: &str) -> bool {
+pub(crate) fn is_ole_uri(u: &str) -> bool {
     let n = u.trim_end_matches('/');
     n == OLE_URI || n == OLE_URI_ISO
+}
+
+/// 预览图优先取 Fallback 里的 `p:pic`，没有再找框内任意一张。
+pub(crate) fn preview_pic(frame: &Element) -> Option<&Element> {
+    find_pic_under(frame, true).or_else(|| find_pic_under(frame, false))
+}
+
+fn find_pic_under(el: &Element, fallback_only: bool) -> Option<&Element> {
+    if el.local_name() == "pic" && !fallback_only {
+        return Some(el);
+    }
+    let fallback_only = if el.local_name() == "Fallback" {
+        false
+    } else {
+        fallback_only
+    };
+    for child in el.element_children() {
+        if let Some(pic) = find_pic_under(child, fallback_only) {
+            return Some(pic);
+        }
+    }
+    None
 }
 
 fn is_ole_rel(rel_type: &str) -> bool {

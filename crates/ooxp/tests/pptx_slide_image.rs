@@ -9615,3 +9615,70 @@ fn incomplete_or_unlisted_chart_variants_still_fail() {
         );
     }
 }
+
+fn create_embed_xlsx(tag: &str) -> PathBuf {
+    let path = tmp(tag).with_extension("xlsx");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": path.to_string_lossy(),
+        "workbook": {
+            "sheets": [{
+                "name": "Sheet1",
+                "cells": [{ "ref": "A1", "value": "嵌入" }]
+            }]
+        }
+    }));
+    path
+}
+
+fn ole_preview_deck(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let tree = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree
+    };
+    let shape_id = tree["slides"][0]["shapes"][0]["id"].as_str().unwrap();
+    let xlsx = create_embed_xlsx(&format!("{tag}-xlsx"));
+    let deck = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": shape_id },
+            { "op": "insertOle", "id": "slide:1", "file": xlsx.to_string_lossy() }
+        ]
+    }));
+    deck
+}
+
+#[test]
+fn ole_preview_picture_is_painted() {
+    let deck = ole_preview_deck("ole-preview");
+    let (w, rgb) = export_slide_png(&deck, "ole-preview-out");
+    // insertOle 默认框 360000,360000,3657600,2743200 EMU，96 dpi 为 38,38 起 384×288。
+    // 预览是实心红 PREVIEW_PNG。
+    assert_eq!(pixel(&rgb, w, 38, 38), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 421, 325), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 37, 38), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 38, 37), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 422, 38), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 38, 326), [0xAA, 0xBB, 0xCC]);
+}
+
