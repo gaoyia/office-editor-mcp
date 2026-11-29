@@ -6893,6 +6893,340 @@ fn rt_triangle_flip_and_rotation_are_applied() {
     assert_eq!(pixel(&rgb, w, 210, 110), fill);
 }
 
+fn preset_grad_deck(tag: &str, prst: &str, ang: i64) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": prst,
+                "text": "",
+                "line": { "color": null },
+                "fill": {
+                    "type": "grad",
+                    "ang": ang,
+                    "stops": [
+                        { "pos": 0, "color": "FF0000" },
+                        { "pos": 100000, "color": "0000FF" }
+                    ]
+                },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 914400
+            }
+        ]
+    }));
+    deck
+}
+
+fn preset_blip_deck(tag: &str, prst: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let png_path = src.with_extension("png");
+    std::fs::write(&png_path, solid_png(8, 8, [0x22, 0x88, 0x44])).unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": prst,
+                "text": "",
+                "line": { "color": null },
+                "fill": { "type": "blip", "file": png_path.to_string_lossy() },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 914400
+            }
+        ]
+    }));
+    deck
+}
+
+#[test]
+fn triangle_and_arrow_two_stop_gradients_are_painted() {
+    let page = rgb_at(0xAABBCC);
+    let (w, rgb) = export_slide_png(
+        &preset_grad_deck("prst-tri-grad", "triangle", 0),
+        "prst-tri-grad-out",
+    );
+    let left = pixel(&rgb, w, 210, 180);
+    let right = pixel(&rgb, w, 270, 180);
+    assert_ne!(left, page, "triangle left base should be filled {left:?}");
+    assert_ne!(
+        right, page,
+        "triangle right base should be filled {right:?}"
+    );
+    assert_ne!(
+        left, right,
+        "left-to-right gradient should differ across the base {left:?} {right:?}"
+    );
+    assert!(left[0] > left[2], "left should be redder {left:?}");
+    assert!(right[2] > right[0], "right should be bluer {right:?}");
+    assert_eq!(pixel(&rgb, w, 192, 110), page);
+
+    let (w, rgb) = export_slide_png(
+        &preset_grad_deck("prst-arr-grad", "rightArrow", 0),
+        "prst-arr-grad-out",
+    );
+    let mid = pixel(&rgb, w, 240, 144);
+    assert_ne!(mid, page, "arrow center should be filled {mid:?}");
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn star_and_rotated_triangle_gradients_are_painted() {
+    let page = rgb_at(0xAABBCC);
+    let (w, rgb) = export_slide_png(
+        &preset_grad_deck("prst-star-grad", "star5", 0),
+        "prst-star-grad-out",
+    );
+    let mid = pixel(&rgb, w, 240, 144);
+    assert_ne!(mid, page, "star center should be filled {mid:?}");
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+
+    let mid_deck = preset_grad_deck("prst-tri-rot-grad", "triangle", 0);
+    let deck = tmp("prst-tri-rot-grad-deck");
+    rewrite_slide(&mid_deck, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "prst-tri-rot-grad-out");
+    let mid = pixel(&rgb, w, 240, 144);
+    assert_ne!(
+        mid, page,
+        "rotated triangle center should be filled {mid:?}"
+    );
+    let spilled = pixel(&rgb, w, 176, 144);
+    assert_ne!(
+        spilled, page,
+        "45° triangle should spill left of the box {spilled:?}"
+    );
+}
+
+#[test]
+fn triangle_stretch_blip_fill_is_clipped_to_the_shape() {
+    let page = rgb_at(0xAABBCC);
+    let ink = [0x22, 0x88, 0x44];
+    let (w, rgb) = export_slide_png(
+        &preset_blip_deck("prst-tri-blip", "triangle"),
+        "prst-tri-blip-out",
+    );
+    assert_eq!(pixel(&rgb, w, 240, 160), ink);
+    assert_eq!(pixel(&rgb, w, 192, 110), page);
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn tiled_blip_on_a_preset_still_fails_the_slide() {
+    let mid = preset_blip_deck("prst-tri-tile", "triangle");
+    let deck = tmp("prst-tri-tile-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        swap(xml, "<a:stretch><a:fillRect/></a:stretch>", "<a:tile/>")
+    });
+    export_must_fail(&deck, "prst-tri-tile-out");
+}
+
+#[test]
+fn non_right_angle_gradient_on_a_preset_still_fails_the_slide() {
+    export_must_fail(
+        &preset_grad_deck("prst-tri-ang-grad", "triangle", 2_700_000),
+        "prst-tri-ang-grad-out",
+    );
+}
+
+#[test]
+fn quarter_turn_rect_gradient_follows_the_local_axis() {
+    let src = tmp("rect-rot-grad-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("rect-rot-grad-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "line": { "color": null },
+                "fill": {
+                    "type": "grad",
+                    "ang": 0,
+                    "stops": [
+                        { "pos": 0, "color": "FF0000" },
+                        { "pos": 100000, "color": "0000FF" }
+                    ]
+                },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 160 * 9525,
+                "cy": 40 * 9525
+            }
+        ]
+    }));
+    let deck = tmp("rect-rot-grad-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "5400000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rect-rot-grad-out");
+    let page = rgb_at(0xAABBCC);
+    let top = pixel(&rgb, w, 272, 50);
+    let bot = pixel(&rgb, w, 272, 180);
+    assert_ne!(top, page, "rotated rect top {top:?}");
+    assert_ne!(bot, page, "rotated rect bottom {bot:?}");
+    assert!(
+        top[0] > top[2],
+        "local left (world top) should be redder {top:?}"
+    );
+    assert!(
+        bot[2] > bot[0],
+        "local right (world bottom) should be bluer {bot:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 200, 116), page);
+}
+
+#[test]
+fn angled_rect_stretch_blip_fill_is_drawn() {
+    let src = tmp("rect-rot-blip-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let png_path = src.with_extension("png");
+    std::fs::write(&png_path, solid_png(8, 8, [0x22, 0x88, 0x44])).unwrap();
+    let mid = tmp("rect-rot-blip-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "line": { "color": null },
+                "fill": { "type": "blip", "file": png_path.to_string_lossy() },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 160 * 9525,
+                "cy": 40 * 9525
+            }
+        ]
+    }));
+    let deck = tmp("rect-rot-blip-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rect-rot-blip-out");
+    let page = rgb_at(0xAABBCC);
+    let ink = [0x22, 0x88, 0x44];
+    assert_eq!(pixel(&rgb, w, 272, 116), ink, "rotated rect center");
+    let spilled = pixel(&rgb, w, 240, 70);
+    assert_eq!(
+        spilled, ink,
+        "45° rect blip should spill above the box {spilled:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 191, 95), page);
+}
+
 #[test]
 fn parallelogram_adj_val_is_honored() {
     let bg = rgb_at(0xAABBCC);

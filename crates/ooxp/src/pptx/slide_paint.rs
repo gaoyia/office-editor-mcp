@@ -778,7 +778,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 渐变、图片、半透明、三维，以及未列出的预设或自定义路径，整页失败。仅含可解析 `a:outerShdw` 的外阴影会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。缩放或倾斜阴影、内阴影、预设阴影、发光、映像和柔化边缘仍整页失败。
+/// 两停点直角线性渐变和简单拉伸的 blipFill 会画（含旋转或翻转，按局部框取样，残差不自动标通过）。平铺或会移动的 fillRect 图片填充、路径或非直角渐变、三维，以及未列出的预设或自定义路径，整页失败。仅含可解析 `a:outerShdw` 的外阴影会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。缩放或倾斜阴影、内阴影、预设阴影、发光、映像和柔化边缘仍整页失败。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -839,6 +839,15 @@ fn paint_preset_geom(
     if let Some(fill) = sp_pr.child_by_local("pattFill") {
         let patt = parse_patt_fill(pkg, part, fill)?;
         fill_rings_pattern(rgb, width, height, &rings, patt, dpi, xf, yf);
+    } else if sp_pr.child_by_local("gradFill").is_some() {
+        let grad = linear_gradient(sp_pr).ok_or_else(unsupported)?;
+        fill_rings_gradient(
+            rgb, width, height, &rings, &grad, xf, yf, wf, hf, ang, flip_h, flip_v,
+        );
+    } else if let Some(fill) = sp_pr.child_by_local("blipFill") {
+        paint_rings_blip(
+            pkg, part, fill, rgb, width, height, dpi, &rings, xf, yf, wf, hf, ang, flip_h, flip_v,
+        )?;
     } else if let Some(color) = preset_fill_color(pkg, part, sp_pr)? {
         fill_rings(rgb, width, height, &rings, color);
     }
@@ -1435,6 +1444,169 @@ fn fill_rings_pattern(
             }
         }
     }
+}
+
+fn fill_rings_gradient(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    rings: &[Vec<(f64, f64)>],
+    grad: &LinearGrad,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
+) {
+    let parts: Vec<&[(f64, f64)]> = rings
+        .iter()
+        .map(|ring| ring.as_slice())
+        .filter(|ring| ring.len() >= 3)
+        .collect();
+    if parts.is_empty() {
+        return;
+    }
+    let Some((min_x, min_y, max_x, max_y)) = rings_pixel_bounds(&parts) else {
+        return;
+    };
+    let gw = box_w.round().clamp(1.0, 100_000.0) as i32;
+    let gh = box_h.round().clamp(1.0, 100_000.0) as i32;
+    let cx = box_x + box_w / 2.0;
+    let cy = box_y + box_h / 2.0;
+    let translucent = grad_is_translucent(grad);
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            let cov = poly_cover_rings(f64::from(px) + 0.5, f64::from(py) + 0.5, &parts);
+            if cov == 0 {
+                continue;
+            }
+            let (lx, ly) = world_to_local(
+                f64::from(px) + 0.5,
+                f64::from(py) + 0.5,
+                cx,
+                cy,
+                ang,
+                flip_h,
+                flip_v,
+            );
+            let col = (lx - box_x).floor() as i32;
+            let row = (ly - box_y).floor() as i32;
+            if translucent {
+                let (color, alpha) = grad_at_f(grad, col, row, gw, gh);
+                let a = alpha * (f64::from(cov) / 255.0);
+                blend_f(rgb, width, height, px, py, color, a);
+            } else {
+                let (color, alpha) = grad_at(grad, col, row, gw, gh);
+                blend(
+                    rgb,
+                    width,
+                    height,
+                    px,
+                    py,
+                    color,
+                    cover_byte(1.0, alpha).min(cov),
+                );
+            }
+        }
+    }
+}
+
+fn paint_rings_blip(
+    pkg: &Package,
+    part: &str,
+    fill: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    rings: &[Vec<(f64, f64)>],
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
+) -> Result<(), Error> {
+    if parse_tile(fill, dpi)?.is_some() || fill_rect_moves(fill) {
+        return Err(unsupported());
+    }
+    if box_w <= 0.0 || box_h <= 0.0 {
+        return Ok(());
+    }
+    let parts: Vec<&[(f64, f64)]> = rings
+        .iter()
+        .map(|ring| ring.as_slice())
+        .filter(|ring| ring.len() >= 3)
+        .collect();
+    if parts.is_empty() {
+        return Ok(());
+    }
+    let Some((min_x, min_y, max_x, max_y)) = rings_pixel_bounds(&parts) else {
+        return Ok(());
+    };
+    let image = load_blip_png(pkg, part, fill)?;
+    let crop = source_window(fill, image.w, image.h)?;
+    let cx = box_x + box_w / 2.0;
+    let cy = box_y + box_h / 2.0;
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            let cov = poly_cover_rings(f64::from(px) + 0.5, f64::from(py) + 0.5, &parts);
+            if cov == 0 {
+                continue;
+            }
+            let (lx, ly) = world_to_local(
+                f64::from(px) + 0.5,
+                f64::from(py) + 0.5,
+                cx,
+                cy,
+                ang,
+                flip_h,
+                flip_v,
+            );
+            let u = (lx - box_x) / box_w;
+            let v = (ly - box_y) / box_h;
+            let Some((color, alpha)) = sample_rgba(&image, u, v, crop) else {
+                continue;
+            };
+            blend(
+                rgb,
+                width,
+                height,
+                px,
+                py,
+                color,
+                cover_byte(1.0, alpha).min(cov),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn rings_pixel_bounds(parts: &[&[(f64, f64)]]) -> Option<(i32, i32, i32, i32)> {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for pts in parts {
+        for p in *pts {
+            min_x = min_x.min(p.0);
+            min_y = min_y.min(p.1);
+            max_x = max_x.max(p.0);
+            max_y = max_y.max(p.1);
+        }
+    }
+    if !min_x.is_finite() {
+        return None;
+    }
+    Some((
+        min_x.floor() as i32 - 1,
+        min_y.floor() as i32 - 1,
+        max_x.ceil() as i32 + 1,
+        max_y.ceil() as i32 + 1,
+    ))
 }
 
 fn parse_patt_fill(
@@ -3401,6 +3573,9 @@ fn paint_rect(
     if paint_rotated_opaque_rect(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi)? {
         return Ok(());
     }
+    if paint_turned_rect_grad_or_blip(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi)? {
+        return Ok(());
+    }
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Ok(());
     };
@@ -3408,10 +3583,6 @@ fn paint_rect(
         return Err(unsupported());
     }
     if rotated(sp_pr) {
-        if sp_pr.child_by_local("gradFill").is_some() || sp_pr.child_by_local("blipFill").is_some()
-        {
-            return Err(unsupported());
-        }
         if let Some(fill) = sp_pr.child_by_local("pattFill") {
             let patt = parse_patt_fill(pkg, part, fill)?;
             let (x, y, cx, cy) = map_box(xfrm, chain);
@@ -7222,6 +7393,78 @@ fn shape_has_text(sp: &Element) -> bool {
 }
 
 /// 没有描边的不透明纯色矩形，绕中心做非直角旋转。Windows 上走公开 GDI+ 变换填充。
+fn paint_turned_rect_grad_or_blip(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+) -> Result<bool, Error> {
+    if !rotated(sp_pr) {
+        return Ok(false);
+    }
+    let has_grad = sp_pr.child_by_local("gradFill").is_some();
+    let has_blip = sp_pr.child_by_local("blipFill").is_some();
+    if !has_grad && !has_blip {
+        return Ok(false);
+    }
+    let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
+        return Ok(false);
+    };
+    let (x, y, cx, cy) = map_box(xfrm, chain);
+    let (xf, yf, wf, hf) = (emu_f(x, dpi), emu_f(y, dpi), emu_f(cx, dpi), emu_f(cy, dpi));
+    if wf <= 0.0 || hf <= 0.0 {
+        return Ok(true);
+    }
+    let ang = rot_radians(xfrm.attr("rot"))?;
+    let flip_h = crate::xml::attr_is_true(xfrm, "flipH");
+    let flip_v = crate::xml::attr_is_true(xfrm, "flipV");
+    let cxp = xf + wf / 2.0;
+    let cyp = yf + hf / 2.0;
+    let map = |px: f64, py: f64| {
+        let mut qx = px;
+        let mut qy = py;
+        if flip_h {
+            qx = 2.0 * cxp - qx;
+        }
+        if flip_v {
+            qy = 2.0 * cyp - qy;
+        }
+        rotate_about(qx, qy, cxp, cyp, ang)
+    };
+    let ring = vec![
+        map(xf, yf),
+        map(xf + wf, yf),
+        map(xf + wf, yf + hf),
+        map(xf, yf + hf),
+    ];
+    let rings = [ring];
+    if has_grad {
+        let grad = linear_gradient(sp_pr).ok_or_else(unsupported)?;
+        fill_rings_gradient(
+            rgb, width, height, &rings, &grad, xf, yf, wf, hf, ang, flip_h, flip_v,
+        );
+    } else if let Some(fill) = sp_pr.child_by_local("blipFill") {
+        paint_rings_blip(
+            pkg, part, fill, rgb, width, height, dpi, &rings, xf, yf, wf, hf, ang, flip_h, flip_v,
+        )?;
+    }
+    let (tx, ty, tw, th) = (
+        emu_px(x, dpi),
+        emu_px(y, dpi),
+        emu_px(cx, dpi),
+        emu_px(cy, dpi),
+    );
+    if tw > 0 && th > 0 {
+        paint_tx(sp, tx, ty, tw, th, rgb, width, height, dpi);
+    }
+    Ok(true)
+}
+
 fn paint_rotated_opaque_rect(
     pkg: &Package,
     part: &str,
