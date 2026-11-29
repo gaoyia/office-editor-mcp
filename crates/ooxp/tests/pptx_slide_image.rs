@@ -1,4 +1,4 @@
-//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画），以及 Windows 上的 JPEG、GIF、BMP 和 TIFF、不透明的两种纯色预设图案填充、实心矩形、形状图片填充、渐变、多行文本、水平或垂直的直线，以及已覆盖的幻灯片图表子集。没有本页页底时铺白。
+//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画），以及 Windows 上的 JPEG、GIF、BMP、TIFF、WebP，以及 EMF 和 WMF、不透明的两种纯色预设图案填充、实心矩形、形状图片填充、渐变、多行文本、水平或垂直的直线，以及已覆盖的幻灯片图表子集。没有本页页底时铺白。
 
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -5515,42 +5515,118 @@ fn bmp_picture_flip_and_shape_fill_reuse_the_png_path() {
     }
 }
 
-#[test]
-fn webp_and_emf_pictures_still_fail_the_slide() {
-    // insertPicture 会拒绝 WebP；先插入 PNG，再换成 WebP 字节，检查导出仍失败。
-    let src = picture_from_bytes("pic-webp-src", &unique_4x4_png(), "png", 4 * 9525, 4 * 9525);
-    let webp = tmp("pic-webp");
+fn assert_green_at(rgb: &[u8], w: u32, x: u32, y: u32, tag: &str) {
+    let px = pixel(rgb, w, x, y);
+    assert!(
+        px[1] > 140 && px[0] < 40 && px[2] < 40,
+        "{tag} should be green at ({x},{y}): {px:?}"
+    );
+}
+
+fn webp_picture_deck(tag: &str, cx: i64, cy: i64) -> std::path::PathBuf {
+    // insertPicture 会拒绝 WebP；先插入 PNG，再换成 WebP 字节。
+    let src = picture_from_bytes(tag, &unique_4x4_png(), "png", cx, cy);
+    let deck = tmp(&format!("{tag}-deck"));
     replace_part(
         &src,
-        &webp,
+        &deck,
         "ppt/media/image1.png",
         &raster_fixture("solid-green-8x8.webp"),
     );
-    let out = tmp("pic-webp-out").with_extension("png");
-    let err = run(&json!({
-        "schemaVersion": 1,
-        "action": "exportSlideImage",
-        "path": webp.to_string_lossy(),
-        "id": "slide:1",
-        "output": out.to_string_lossy()
-    })
-    .to_string())
-    .unwrap_err()
-    .code();
-    assert_eq!(err, ErrorCode::NotImplemented);
-    let src = picture_from_bytes("pic-emf-src", &unique_4x4_png(), "png", 4 * 9525, 4 * 9525);
-    let emf = tmp("pic-emf");
+    deck
+}
+
+#[test]
+fn webp_emf_and_wmf_pictures_are_drawn() {
+    let bg = rgb_at(0xAABBCC);
+    #[cfg(windows)]
+    {
+        let webp = webp_picture_deck("pic-webp", 8 * 9525, 8 * 9525);
+        let (w, _, rgb) = {
+            let out = tmp("pic-webp-out").with_extension("png");
+            run_ok(json!({
+                "schemaVersion": 1,
+                "action": "exportSlideImage",
+                "path": webp.to_string_lossy(),
+                "id": "slide:1",
+                "output": out.to_string_lossy()
+            }));
+            decode_rgb(&std::fs::read(&out).unwrap())
+        };
+        assert_eq!((w, 720), (1280, 720));
+        assert_green_at(&rgb, w, 192 + 4, 96 + 4, "webp");
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+
+        let (w, _, rgb) = export_picture_bytes(
+            "pic-emf",
+            &raster_fixture("solid-green-32x32.emf"),
+            "emf",
+            32 * 9525,
+            32 * 9525,
+        );
+        assert_green_at(&rgb, w, 192 + 16, 96 + 16, "emf");
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+
+        let (w, _, rgb) = export_picture_bytes(
+            "pic-wmf",
+            &raster_fixture("solid-green-32x32.wmf"),
+            "wmf",
+            32 * 9525,
+            32 * 9525,
+        );
+        assert_green_at(&rgb, w, 192 + 16, 96 + 16, "wmf");
+        assert_eq!(pixel(&rgb, w, 191, 96), bg);
+    }
+    #[cfg(not(windows))]
+    {
+        let webp = webp_picture_deck("pic-webp-ni", 8 * 9525, 8 * 9525);
+        let out = tmp("pic-webp-ni-out").with_extension("png");
+        let err = run(&json!({
+            "schemaVersion": 1,
+            "action": "exportSlideImage",
+            "path": webp.to_string_lossy(),
+            "id": "slide:1",
+            "output": out.to_string_lossy()
+        })
+        .to_string())
+        .unwrap_err()
+        .code();
+        assert_eq!(err, ErrorCode::NotImplemented);
+        assert_eq!(
+            export_picture_bytes_err(
+                "pic-emf-ni",
+                &raster_fixture("solid-green-32x32.emf"),
+                "emf"
+            ),
+            ErrorCode::NotImplemented
+        );
+        assert_eq!(
+            export_picture_bytes_err(
+                "pic-wmf-ni",
+                &raster_fixture("solid-green-32x32.wmf"),
+                "wmf"
+            ),
+            ErrorCode::NotImplemented
+        );
+        let _ = bg;
+    }
+}
+
+#[test]
+fn unsupported_raster_bytes_still_fail_the_slide() {
+    let src = picture_from_bytes("pic-bad-src", &unique_4x4_png(), "png", 4 * 9525, 4 * 9525);
+    let bad = tmp("pic-bad");
     replace_part(
         &src,
-        &emf,
+        &bad,
         "ppt/media/image1.png",
         b"not-a-supported-raster-image",
     );
-    let out = tmp("pic-emf-out").with_extension("png");
+    let out = tmp("pic-bad-out").with_extension("png");
     let err = run(&json!({
         "schemaVersion": 1,
         "action": "exportSlideImage",
-        "path": emf.to_string_lossy(),
+        "path": bad.to_string_lossy(),
         "id": "slide:1",
         "output": out.to_string_lossy()
     })

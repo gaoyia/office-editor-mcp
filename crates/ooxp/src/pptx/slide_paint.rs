@@ -1,8 +1,8 @@
 //! 幻灯片只读栅格化。先铺页底，再按文档顺序画形状、图、表和文字。
-//! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满或基本平铺的不透明嵌入 PNG，或 Windows 上的 JPEG / GIF / BMP / TIFF，或两停点、不透明的线性 `a:gradFill`（含非直角），或不透明的两停点 `circle`/`rect` 路径渐变。
+//! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满或基本平铺的不透明嵌入 PNG，或 Windows 上的 JPEG / GIF / BMP / TIFF / WebP，以及 EMF / WMF，或两停点、不透明的线性 `a:gradFill`（含非直角），或不透明的两停点 `circle`/`rect` 路径渐变。
 //! 没有或画不了时铺白，不再往下继承。画不了的对象让整页失败，不交出缺一块的图。
 //! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
-//! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；Windows 上 JPEG、GIF、BMP 和 TIFF 同样走这条路径。视频或音频的海报若是这些格式同样画，不解码媒体流。
+//! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；Windows 上 JPEG、GIF、BMP、TIFF、WebP，以及 EMF 和 WMF 同样走这条路径。视频或音频的海报若是这些格式同样画，不解码媒体流。
 //! 组合可按任意角度绕中心旋转：90 度倍数仍走整数换算；其它角度把组内已覆盖对象绕中心旋转后贴回。
 //! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。
 
@@ -237,7 +237,7 @@ fn page_blip_fill(pr: &Element) -> Option<&Element> {
     fill
 }
 
-/// 只画没有旋转、没有裁剪、拉伸铺满或基本平铺、全部不透明的嵌入 PNG，或 Windows 上同样条件的 JPEG / GIF / BMP / TIFF。其余页底图返回 false，由调用方铺白。
+/// 只画没有旋转、没有裁剪、拉伸铺满或基本平铺、全部不透明的嵌入 PNG，或 Windows 上同样条件的 JPEG / GIF / BMP / TIFF / WebP，以及 EMF / WMF。其余页底图返回 false，由调用方铺白。
 /// 不走 t93u 对透明放大的残差接受。负 fillRect、裁剪平铺等未覆盖变体仍铺白，不因此让整页失败。
 fn paint_opaque_page_blip(
     pkg: &Package,
@@ -9781,8 +9781,20 @@ fn decode_raster(bytes: &[u8]) -> Result<Rgba, Error> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return decode_png(bytes);
     }
-    if is_gdiplus_raster(bytes) {
+    if is_gdiplus_raster(bytes)
+        || super::wic_raster::is_emf(bytes)
+        || super::wic_raster::is_wmf(bytes)
+    {
         let Some((w, h, px)) = decode_device_raster(bytes) else {
+            return Err(unsupported());
+        };
+        if px.len() != (w as usize) * (h as usize) * 4 {
+            return Err(unsupported());
+        }
+        return Ok(Rgba { w, h, px });
+    }
+    if super::wic_raster::is_webp(bytes) {
+        let Some((w, h, px)) = super::wic_raster::decode_wic_raster(bytes) else {
             return Err(unsupported());
         };
         if px.len() != (w as usize) * (h as usize) * 4 {

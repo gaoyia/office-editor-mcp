@@ -1177,7 +1177,7 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - docx 与 pptx 上发 `exportSheetImage` 报 `InvalidField`
 - `exportSlideImage` 的 id 不是 `slide:N` 报 `InvalidId`。页不存在报 `IdNotFound`
 - 图带对不齐的裁剪，或还有别的画不了的对象，`exportSlideImage` 报 `NotImplemented`。缩小或单轴缩放会画。页底画不了时铺白，不因此报错
-- 两色渐变不是 `srgbClr`、档位不在两端、是 `path=shape` 或无法解析的路径渐变，或矩形上的渐变还带描边，`exportSlideImage` 报 `NotImplemented`。已列出的预设以及旋转或翻转的矩形、椭圆和圆角矩形可画两停点 `circle`/`rect` 路径渐变。形状上的 `blipFill` 已画拉伸、平铺（`flip` 为 `none` 或省略）和非负 `fillRect` 内缩（旋转或翻转的矩形、椭圆、圆角矩形，以及已列出的预设形状同样支持简单拉伸、平铺或非负 `fillRect` 内缩）；对不齐的裁剪、负的 `fillRect`、无法解码的图（如 EMF、WMF、WebP 或 SVG）、除灰度 / `lumMod` / `lumOff` / `alphaModFix` 以外的颜色变换，或矩形上还带描边，仍报 `NotImplemented`，不再静默跳过
+- 两色渐变不是 `srgbClr`、档位不在两端、是 `path=shape` 或无法解析的路径渐变，或矩形上的渐变还带描边，`exportSlideImage` 报 `NotImplemented`。已列出的预设以及旋转或翻转的矩形、椭圆和圆角矩形可画两停点 `circle`/`rect` 路径渐变。形状上的 `blipFill` 已画拉伸、平铺（`flip` 为 `none` 或省略）和非负 `fillRect` 内缩（旋转或翻转的矩形、椭圆、圆角矩形，以及已列出的预设形状同样支持简单拉伸、平铺或非负 `fillRect` 内缩）；对不齐的裁剪、负的 `fillRect`、无法解码的图（如 SVG；非 Windows 上的 WebP / EMF / WMF；或 Windows 上缺少解码器的 WebP）、除灰度 / `lumMod` / `lumOff` / `alphaModFix` 以外的颜色变换，或矩形上还带描边，仍报 `NotImplemented`，不再静默跳过
 - 形状、页底和表单元格上的不透明两种纯色 `a:pattFill`（全部 `ST_PresetPatternVal`）会画，残差不自动标通过。半透明或带颜色变换的图案色、线或描边上的图案、以及无法识别的 `prst` 仍报 `NotImplemented`；页底解析不了时仍铺白
 - 形状和图片上仅含可解析 `a:outerShdw` 的外阴影会画（偏移、模糊、颜色和不透明度）。常见发光、常见垂直映像、常见柔化边缘、常见内阴影和常见预设阴影（以及它们与外阴影的简单组合）也会画。接近 Office，残差不自动标通过。带缩放或倾斜的预设阴影、带缩放或倾斜的外阴影、带缩放或倾斜的映像、连接符上的效果，或其它未覆盖的 `effectLst` 子项，仍报 `NotImplemented`
 - 椭圆和圆角矩形可按 `a:xfrm/@rot` 绕框中心旋转，并支持 `flipH` / `flipV`；已覆盖的填充、描边和外阴影随形状一起转。接近 Office，残差不自动标通过。旋转或翻转形状上的平铺或会移动的 `fillRect` 图片填充仍报 `NotImplemented`

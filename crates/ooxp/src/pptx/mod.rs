@@ -34,6 +34,7 @@ mod section;
 pub(crate) mod shape;
 mod show;
 mod slide_paint;
+mod wic_raster;
 mod slides;
 mod smartart;
 mod table;
