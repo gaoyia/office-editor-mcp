@@ -5872,6 +5872,288 @@ fn pattern_page_background_and_table_cell_are_drawn() {
     assert_eq!(pixel(&rgb, w, 191, 96), page);
 }
 
+fn outer_shdw_xml(attrs: &str, color_xml: &str) -> String {
+    format!(r#"<a:effectLst><a:outerShdw {attrs}>{color_xml}</a:outerShdw></a:effectLst>"#)
+}
+
+fn inject_every_sp_pr_effect(xml: String, snippet: &str) -> String {
+    xml.replace("</p:spPr>", &format!("{snippet}</p:spPr>"))
+}
+
+fn solid_shape_deck(tag: &str, prst: &str, x: i64, y: i64, cx_px: i64, cy_px: i64) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp(&format!("{tag}-mid"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": prst,
+                "text": "",
+                "fill": "112233",
+                "line": { "color": null },
+                "x": x,
+                "y": y,
+                "cx": cx_px * 9525,
+                "cy": cy_px * 9525
+            }
+        ]
+    }));
+    mid
+}
+
+fn over_black(dst: [u8; 3], alpha: u8) -> [u8; 3] {
+    let a = f64::from(alpha) / 255.0;
+    [
+        (f64::from(dst[0]) * (1.0 - a)).round() as u8,
+        (f64::from(dst[1]) * (1.0 - a)).round() as u8,
+        (f64::from(dst[2]) * (1.0 - a)).round() as u8,
+    ]
+}
+
+fn export_must_fail(deck: &std::path::Path, tag: &str) {
+    let out = tmp(tag).with_extension("png");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": deck.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    })
+    .to_string())
+    .unwrap_err()
+    .code();
+    assert_eq!(err, ErrorCode::NotImplemented);
+}
+
+#[test]
+fn outer_shadow_offset_color_and_opacity_are_drawn_on_a_rect() {
+    let mid = solid_shape_deck("shdw-rect", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("shdw-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &outer_shdw_xml(
+                r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "shdw-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    assert_eq!(pixel(&rgb, w, 192, 96), fill);
+    assert_eq!(pixel(&rgb, w, 271, 135), fill);
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+    assert_eq!(pixel(&rgb, w, 192, 95), page);
+    assert_eq!(
+        pixel(&rgb, w, 278, 142),
+        shadow,
+        "offset shadow {:?}",
+        pixel(&rgb, w, 278, 142)
+    );
+    assert_eq!(pixel(&rgb, w, 272, 136), shadow);
+}
+
+#[test]
+fn outer_shadow_blur_softens_the_offset_edge() {
+    let mid = solid_shape_deck("shdw-blur", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("shdw-blur-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &outer_shdw_xml(
+                r#"blurRad="38100" dist="95250" dir="2700000" rotWithShape="0""#,
+                r#"<a:prstClr val="black"><a:alpha val="40000"/></a:prstClr>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "shdw-blur-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 192, 96), fill);
+    let leaked = pixel(&rgb, w, 282, 146);
+    assert_ne!(leaked, page, "blur should leak past the hard offset");
+    assert_ne!(leaked, fill);
+}
+
+#[test]
+fn bare_outer_shadow_still_paints_the_shape() {
+    let mid = solid_shape_deck("shdw-bare", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("shdw-bare-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, "<a:effectLst><a:outerShdw/></a:effectLst>")
+    });
+    let (w, rgb) = export_slide_png(&deck, "shdw-bare-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 192, 96), rgb_at(0x112233));
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn triangle_and_ellipse_outer_shadows_are_drawn() {
+    let src = tmp("shdw-geom-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("shdw-geom-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "triangle",
+                "text": "",
+                "fill": "112233",
+                "line": { "color": null },
+                "x": 1_828_800,
+                "y": 914_400,
+                "cx": 48 * 9525,
+                "cy": 48 * 9525
+            },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "ellipse",
+                "text": "",
+                "fill": "112233",
+                "line": { "color": null },
+                "x": 2_743_200,
+                "y": 914_400,
+                "cx": 48 * 9525,
+                "cy": 48 * 9525
+            }
+        ]
+    }));
+    let snippet = outer_shdw_xml(
+        r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
+        r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+    );
+    let deck = tmp("shdw-geom-deck");
+    rewrite_slide(&mid, &deck, |xml| inject_every_sp_pr_effect(xml, &snippet));
+    let (w, rgb) = export_slide_png(&deck, "shdw-geom-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    let shadow = over_black(page, 102);
+    let tri = pixel(&rgb, w, 192 + 24, 96 + 36);
+    let oval = pixel(&rgb, w, 288 + 24, 96 + 24);
+    assert_eq!(tri, fill, "triangle fill {tri:?}");
+    assert_eq!(oval, fill, "ellipse fill {oval:?}");
+    let tri_sh = pixel(&rgb, w, 192 + 24 + 7, 96 + 47 + 7);
+    assert_ne!(tri_sh, page, "triangle shadow {tri_sh:?}");
+    assert_ne!(tri_sh, fill);
+    let oval_sh = pixel(&rgb, w, 288 + 47, 96 + 47);
+    assert_ne!(oval_sh, page, "ellipse shadow {oval_sh:?}");
+    assert_ne!(oval_sh, fill);
+    let _ = shadow;
+}
+
+#[test]
+fn inner_shadow_and_scaled_outer_shadow_still_fail_the_slide() {
+    let mid = solid_shape_deck("shdw-inner-mid", "rect", 1_828_800, 914_400, 16, 16);
+    let inner = tmp("shdw-inner-deck");
+    rewrite_slide(&mid, &inner, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            r#"<a:effectLst><a:innerShdw blurRad="50800"><a:srgbClr val="000000"/></a:innerShdw></a:effectLst>"#,
+        )
+    });
+    export_must_fail(&inner, "shdw-inner-out");
+    let scaled = tmp("shdw-scaled-deck");
+    rewrite_slide(&mid, &scaled, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &outer_shdw_xml(
+                r#"sx="102000" sy="102000" dist="9525" dir="2700000""#,
+                r#"<a:srgbClr val="000000"/>"#,
+            ),
+        )
+    });
+    export_must_fail(&scaled, "shdw-scaled-out");
+}
+
+#[test]
+fn connector_outer_shadow_still_fails_the_slide() {
+    let src = tmp("shdw-cxn-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "connectors": [{
+                    "prst": "straightConnector1",
+                    "x": 1_828_800,
+                    "y": 914_400,
+                    "cx": 80 * 9525,
+                    "cy": 762_000
+                }]
+            }]
+        }
+    }));
+    let deck = tmp("shdw-cxn-deck");
+    rewrite_slide(&src, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            &outer_shdw_xml(
+                r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
+                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+            ),
+        )
+    });
+    export_must_fail(&deck, "shdw-cxn-out");
+}
+
 fn two_rect_group_deck(tag: &str) -> PathBuf {
     let src = tmp(&format!("{tag}-src"));
     run_ok(json!({

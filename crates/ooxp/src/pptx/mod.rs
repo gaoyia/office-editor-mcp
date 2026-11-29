@@ -23,6 +23,7 @@ mod model3d;
 mod notes;
 mod ole;
 mod omml;
+mod outer_shadow;
 mod page_bg;
 mod pattern_fill;
 mod picture;

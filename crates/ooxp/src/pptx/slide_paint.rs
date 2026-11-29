@@ -778,7 +778,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 渐变、图片、半透明、效果或三维，以及未列出的预设或自定义路径，整页失败。不透明的两种纯色预设图案会画，残差不自动标通过。
+/// 渐变、图片、半透明、三维，以及未列出的预设或自定义路径，整页失败。仅含可解析 `a:outerShdw` 的外阴影会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。缩放或倾斜阴影、内阴影、预设阴影、发光、映像和柔化边缘仍整页失败。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -792,14 +792,10 @@ fn paint_preset_geom(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if sp_pr
-        .child_by_local("effectLst")
-        .is_some_and(|lst| lst.element_children().next().is_some())
-        || sp_pr.child_by_local("scene3d").is_some()
-        || sp_pr.child_by_local("sp3d").is_some()
-    {
+    if sp_pr.child_by_local("scene3d").is_some() || sp_pr.child_by_local("sp3d").is_some() {
         return Err(unsupported());
     }
+    let shadow = parse_shape_outer_shadow(pkg, part, sp_pr)?;
     if prst.is_empty() {
         return Err(unsupported());
     }
@@ -837,6 +833,9 @@ fn paint_preset_geom(
     };
     let rings: Vec<_> = shape.rings.into_iter().map(&map_pts).collect();
     let strokes: Vec<_> = shape.strokes.into_iter().map(&map_pts).collect();
+    if let Some(shadow) = shadow.as_ref() {
+        paint_rings_outer_shadow(rgb, width, height, dpi, shadow, ang, &rings);
+    }
     if let Some(fill) = sp_pr.child_by_local("pattFill") {
         let patt = parse_patt_fill(pkg, part, fill)?;
         fill_rings_pattern(rgb, width, height, &rings, patt, dpi, xf, yf);
@@ -3276,6 +3275,10 @@ fn paint_rect(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    let shadow = parse_shape_outer_shadow(pkg, part, sp_pr)?;
+    if let Some(shadow) = shadow.as_ref() {
+        paint_rect_outer_shadow(sp_pr, chain, dpi, rgb, width, height, shadow)?;
+    }
     if let Some(stroked) = stroked_rect(pkg, part, sp_pr, chain, dpi)? {
         if !paint_stroked_rect(
             rgb,
@@ -3429,9 +3432,33 @@ fn paint_ellipse(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    let shadow = parse_shape_outer_shadow(pkg, part, sp_pr)?;
     let Some(oval) = oval_box(sp_pr, chain, dpi)? else {
         return Ok(());
     };
+    if let Some(shadow) = shadow.as_ref() {
+        let cx = oval.x + oval.w / 2.0;
+        let cy = oval.y + oval.h / 2.0;
+        let rx = oval.w / 2.0;
+        let ry = oval.h / 2.0;
+        let x0 = oval.x.floor() as i32 - 1;
+        let y0 = oval.y.floor() as i32 - 1;
+        let x1 = (oval.x + oval.w).ceil() as i32 + 1;
+        let y1 = (oval.y + oval.h).ceil() as i32 + 1;
+        paint_parsed_outer_shadow(
+            rgb,
+            width,
+            height,
+            dpi,
+            shadow,
+            0.0,
+            x0,
+            y0,
+            x1,
+            y1,
+            |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
+        );
+    }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
         let (x, y, w, h) = (
             oval.x.round() as i32,
@@ -3504,9 +3531,31 @@ fn paint_round(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    let shadow = parse_shape_outer_shadow(pkg, part, sp_pr)?;
     let Some(round) = round_box(sp_pr, chain, dpi)? else {
         return Ok(());
     };
+    if let Some(shadow) = shadow.as_ref() {
+        paint_parsed_outer_shadow(
+            rgb,
+            width,
+            height,
+            dpi,
+            shadow,
+            0.0,
+            round.x,
+            round.y,
+            round.x + round.w,
+            round.y + round.h,
+            |px, py| {
+                if inside_round(px, py, round.x, round.y, round.w, round.h, round.radius) {
+                    255
+                } else {
+                    0
+                }
+            },
+        );
+    }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
         paint_blip_fill(
             pkg,
@@ -5984,9 +6033,7 @@ fn stroked_rect(
     chain: &[super::layout_check::GroupXfrm],
     dpi: RenderDpi,
 ) -> Result<Option<StrokedRect>, Error> {
-    if sp_pr
-        .child_by_local("effectLst")
-        .is_some_and(|effects| effects.element_children().next().is_some())
+    if !super::outer_shadow::effect_lst_is_supported_or_empty(sp_pr)
         || sp_pr.child_by_local("scene3d").is_some()
         || sp_pr.child_by_local("sp3d").is_some()
     {
@@ -6117,9 +6164,7 @@ fn plain_box(
     dpi: RenderDpi,
 ) -> Option<(i32, i32, i32, i32)> {
     let sp_pr = sp.child_by_local("spPr")?;
-    if sp_pr
-        .child_by_local("effectLst")
-        .is_some_and(|effects| effects.element_children().next().is_some())
+    if !super::outer_shadow::effect_lst_is_supported_or_empty(sp_pr)
         || sp_pr.child_by_local("scene3d").is_some()
         || sp_pr.child_by_local("sp3d").is_some()
     {
@@ -6160,10 +6205,20 @@ fn scheme_rect_color(pkg: &Package, part: &str, sp_pr: &Element) -> Result<Optio
 
 /// 按这块所在部件的配色表和母版主题取色。规则与页底的 `plain_color` 相同。
 fn scheme_rgb(pkg: &Package, part: &str, clr: &Element) -> Option<[u8; 3]> {
+    if !color_is_plain(clr) {
+        return None;
+    }
+    scheme_rgb_val(pkg, part, clr.attr("val")?)
+}
+
+fn scheme_rgb_val(pkg: &Package, part: &str, name: &str) -> Option<[u8; 3]> {
     if part.contains("/slideMasters/") {
         let master = super::list_pin::parse_part(pkg, part).ok()?;
         let theme = theme_doc(pkg, part)?;
-        return plain_color(clr, master.root.child_by_local("clrMap"), Some(&theme.root));
+        return theme_color(
+            &theme.root,
+            &mapped_name(master.root.child_by_local("clrMap"), name),
+        );
     }
     if part.contains("/slideLayouts/") {
         let layout = super::list_pin::parse_part(pkg, part).ok()?;
@@ -6171,7 +6226,7 @@ fn scheme_rgb(pkg: &Package, part: &str, clr: &Element) -> Option<[u8; 3]> {
         let master = super::list_pin::parse_part(pkg, &master_part).ok()?;
         let theme = theme_doc(pkg, &master_part)?;
         let map = override_map(&layout.root).or_else(|| master.root.child_by_local("clrMap"));
-        return plain_color(clr, map, Some(&theme.root));
+        return theme_color(&theme.root, &mapped_name(map, name));
     }
     let slide = super::list_pin::parse_part(pkg, part).ok()?;
     let layout_part = linked_part(pkg, part, "/slideLayout").ok().flatten();
@@ -6196,7 +6251,223 @@ fn scheme_rgb(pkg: &Package, part: &str, clr: &Element) -> Option<[u8; 3]> {
         layout.as_ref().map(|doc| &doc.root),
         master.as_ref().map(|doc| &doc.root),
     );
-    plain_color(clr, map, theme.as_ref().map(|doc| &doc.root))
+    theme_color(
+        theme.as_ref().map(|doc| &doc.root)?,
+        &mapped_name(map, name),
+    )
+}
+
+fn parse_shape_outer_shadow(
+    pkg: &Package,
+    part: &str,
+    props: &Element,
+) -> Result<Option<super::outer_shadow::OuterShadow>, Error> {
+    super::outer_shadow::parse_outer_shadow(props, |clr| resolve_shadow_color(pkg, part, clr))
+}
+
+fn resolve_shadow_color(pkg: &Package, part: &str, clr: &Element) -> Option<([u8; 3], u8)> {
+    let mut alpha = 255u8;
+    for child in clr.element_children() {
+        if child.local_name() != "alpha" {
+            return None;
+        }
+        let val: u32 = child.attr("val")?.parse().ok()?;
+        alpha = ((u64::from(val.min(100_000)) * 255 + 50_000) / 100_000) as u8;
+    }
+    let rgb = match clr.local_name() {
+        "srgbClr" => parse_rgb(clr.attr("val")?)?,
+        "schemeClr" => scheme_rgb_val(pkg, part, clr.attr("val")?)?,
+        "prstClr" => super::outer_shadow::preset_rgb(clr.attr("val")?)?,
+        _ => return None,
+    };
+    Some((rgb, alpha))
+}
+
+fn paint_parsed_outer_shadow(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    shadow: &super::outer_shadow::OuterShadow,
+    shape_rot: f64,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+) {
+    super::outer_shadow::paint_outer_shadow(
+        rgb, width, height, dpi, shadow, shape_rot, x0, y0, x1, y1, cover,
+    );
+}
+
+fn paint_box_outer_shadow(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    shadow: &super::outer_shadow::OuterShadow,
+    shape_rot: f64,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    paint_parsed_outer_shadow(
+        rgb,
+        width,
+        height,
+        dpi,
+        shadow,
+        shape_rot,
+        x,
+        y,
+        x + w,
+        y + h,
+        |px, py| {
+            if px >= x && px < x + w && py >= y && py < y + h {
+                255
+            } else {
+                0
+            }
+        },
+    );
+}
+
+fn paint_rings_outer_shadow(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    shadow: &super::outer_shadow::OuterShadow,
+    shape_rot: f64,
+    rings: &[Vec<(f64, f64)>],
+) {
+    let parts: Vec<&[(f64, f64)]> = rings
+        .iter()
+        .map(|ring| ring.as_slice())
+        .filter(|ring| ring.len() >= 3)
+        .collect();
+    if parts.is_empty() {
+        return;
+    }
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for pts in &parts {
+        for p in *pts {
+            min_x = min_x.min(p.0);
+            min_y = min_y.min(p.1);
+            max_x = max_x.max(p.0);
+            max_y = max_y.max(p.1);
+        }
+    }
+    if !min_x.is_finite() {
+        return;
+    }
+    let x0 = min_x.floor() as i32 - 1;
+    let y0 = min_y.floor() as i32 - 1;
+    let x1 = max_x.ceil() as i32 + 1;
+    let y1 = max_y.ceil() as i32 + 1;
+    paint_parsed_outer_shadow(
+        rgb,
+        width,
+        height,
+        dpi,
+        shadow,
+        shape_rot,
+        x0,
+        y0,
+        x1,
+        y1,
+        |px, py| poly_cover_rings(px as f64 + 0.5, py as f64 + 0.5, &parts),
+    );
+}
+
+fn paint_rect_outer_shadow(
+    sp_pr: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    dpi: RenderDpi,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    shadow: &super::outer_shadow::OuterShadow,
+) -> Result<(), Error> {
+    let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
+        return Ok(());
+    };
+    let (x, y, cx, cy) = map_box(xfrm, chain);
+    let (xf, yf, wf, hf) = (emu_f(x, dpi), emu_f(y, dpi), emu_f(cx, dpi), emu_f(cy, dpi));
+    if wf <= 0.0 || hf <= 0.0 {
+        return Ok(());
+    }
+    let ang = rot_radians(xfrm.attr("rot"))?;
+    if ang == 0.0 {
+        let (x, y, w, h) = (
+            emu_px(x, dpi),
+            emu_px(y, dpi),
+            emu_px(cx, dpi),
+            emu_px(cy, dpi),
+        );
+        paint_box_outer_shadow(rgb, width, height, dpi, shadow, ang, x, y, w, h);
+        return Ok(());
+    }
+    let cxp = xf + wf / 2.0;
+    let cyp = yf + hf / 2.0;
+    let ring = vec![
+        rotate_about(xf, yf, cxp, cyp, ang),
+        rotate_about(xf + wf, yf, cxp, cyp, ang),
+        rotate_about(xf + wf, yf + hf, cxp, cyp, ang),
+        rotate_about(xf, yf + hf, cxp, cyp, ang),
+    ];
+    paint_rings_outer_shadow(rgb, width, height, dpi, shadow, ang, &[ring]);
+    Ok(())
+}
+
+fn paint_pic_outer_shadow(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    shadow: &super::outer_shadow::OuterShadow,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+    rot: f64,
+) {
+    if !rot_is_on(rot) {
+        paint_box_outer_shadow(
+            rgb,
+            width,
+            height,
+            dpi,
+            shadow,
+            rot,
+            dest_x,
+            dest_y,
+            dest_w as i32,
+            dest_h as i32,
+        );
+        return;
+    }
+    let xf = f64::from(dest_x);
+    let yf = f64::from(dest_y);
+    let wf = f64::from(dest_w);
+    let hf = f64::from(dest_h);
+    let cxp = xf + wf / 2.0;
+    let cyp = yf + hf / 2.0;
+    let ring = vec![
+        rotate_about(xf, yf, cxp, cyp, rot),
+        rotate_about(xf + wf, yf, cxp, cyp, rot),
+        rotate_about(xf + wf, yf + hf, cxp, cyp, rot),
+        rotate_about(xf, yf + hf, cxp, cyp, rot),
+    ];
+    paint_rings_outer_shadow(rgb, width, height, dpi, shadow, rot, &[ring]);
 }
 
 fn theme_doc(pkg: &Package, master_part: &str) -> Option<crate::xml::Document> {
@@ -6293,9 +6564,7 @@ fn paint_rotated_opaque_rect(
     if prst != "rect" {
         return Ok(false);
     }
-    if sp_pr
-        .child_by_local("effectLst")
-        .is_some_and(|effects| effects.element_children().next().is_some())
+    if !super::outer_shadow::effect_lst_is_supported_or_empty(sp_pr)
         || sp_pr.child_by_local("scene3d").is_some()
         || sp_pr.child_by_local("sp3d").is_some()
     {
@@ -6454,6 +6723,13 @@ fn blit_pic(
     let (dest_x, dest_y, dest_w, dest_h) = fill_rect_dest(fill, dest_x, dest_y, dest_w, dest_h)?;
     if dest_w == 0 || dest_h == 0 {
         return Ok(());
+    }
+    if let Some(sp_pr) = pic.child_by_local("spPr") {
+        if let Some(shadow) = parse_shape_outer_shadow(pkg, slide_part, sp_pr)? {
+            paint_pic_outer_shadow(
+                rgb, width, height, dpi, &shadow, dest_x, dest_y, dest_w, dest_h, rot,
+            );
+        }
     }
     if let Some(tile) = tiled {
         paint_tiled_image(
