@@ -778,7 +778,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 两停点直角线性渐变和简单拉伸的 blipFill 会画（含旋转或翻转，按局部框取样，残差不自动标通过）。平铺或会移动的 fillRect 图片填充、路径或非直角渐变、三维，以及不能求值的自定义路径或仍未列出的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。常见预设阴影会把不带缩放或倾斜的 shdw1、shdw2、shdw5、shdw6、shdw13、shdw14、shdw17、shdw18 映射为已落地的外阴影并画在填充下面。缩放或倾斜阴影、带缩放或倾斜的预设阴影和带缩放或倾斜的映像仍整页失败。
+/// 两停点直角线性渐变和 blipFill（简单拉伸、平铺或非负 fillRect 内缩）会画（含旋转或翻转，按局部框取样，残差不自动标通过）。路径或非直角渐变、三维，以及不能求值的自定义路径或仍未列出的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。常见预设阴影会把不带缩放或倾斜的 shdw1、shdw2、shdw5、shdw6、shdw13、shdw14、shdw17、shdw18 映射为已落地的外阴影并画在填充下面。缩放或倾斜阴影、带缩放或倾斜的预设阴影和带缩放或倾斜的映像仍整页失败。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -1514,9 +1514,6 @@ fn paint_rings_blip(
     flip_h: bool,
     flip_v: bool,
 ) -> Result<(), Error> {
-    if parse_tile(fill, dpi)?.is_some() || fill_rect_moves(fill) {
-        return Err(unsupported());
-    }
     if box_w <= 0.0 || box_h <= 0.0 {
         return Ok(());
     }
@@ -1531,8 +1528,7 @@ fn paint_rings_blip(
     let Some((min_x, min_y, max_x, max_y)) = rings_pixel_bounds(&parts) else {
         return Ok(());
     };
-    let image = load_blip_png(pkg, part, fill)?;
-    let crop = source_window(fill, image.w, image.h)?;
+    let prepared = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi)?;
     let cx = box_x + box_w / 2.0;
     let cy = box_y + box_h / 2.0;
     for py in min_y..=max_y {
@@ -1550,9 +1546,7 @@ fn paint_rings_blip(
                 flip_h,
                 flip_v,
             );
-            let u = (lx - box_x) / box_w;
-            let v = (ly - box_y) / box_h;
-            let Some((color, alpha)) = sample_rgba(&image, u, v, crop) else {
+            let Some((color, alpha)) = sample_prepared_blip(&prepared, lx, ly) else {
                 continue;
             };
             blend(
@@ -4520,11 +4514,10 @@ fn paint_turned_blip(
     y1: i32,
     cover_at: impl Fn(f64, f64) -> u8,
 ) -> Result<(), Error> {
-    if parse_tile(fill, dpi)?.is_some() || fill_rect_moves(fill) {
-        return Err(unsupported());
+    if box_w <= 0.0 || box_h <= 0.0 {
+        return Ok(());
     }
-    let image = load_blip_png(pkg, part, fill)?;
-    let crop = source_window(fill, image.w, image.h)?;
+    let prepared = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi)?;
     let cx = box_x + box_w / 2.0;
     let cy = box_y + box_h / 2.0;
     for py in y0..y1 {
@@ -4542,12 +4535,7 @@ fn paint_turned_blip(
             if cov == 0 {
                 continue;
             }
-            if box_w <= 0.0 || box_h <= 0.0 {
-                continue;
-            }
-            let u = (lx - box_x) / box_w;
-            let v = (ly - box_y) / box_h;
-            let Some((color, alpha)) = sample_rgba(&image, u, v, crop) else {
+            let Some((color, alpha)) = sample_prepared_blip(&prepared, lx, ly) else {
                 continue;
             };
             blend(
@@ -8216,6 +8204,12 @@ enum FillSampler {
         ang: f64,
         flip_h: bool,
         flip_v: bool,
+        dest_x: i32,
+        dest_y: i32,
+        dest_w: u32,
+        dest_h: u32,
+        inset: bool,
+        tile: Option<PreparedTile>,
     },
 }
 
@@ -8290,6 +8284,12 @@ impl FillSampler {
                 ang,
                 flip_h,
                 flip_v,
+                dest_x,
+                dest_y,
+                dest_w,
+                dest_h,
+                inset,
+                tile,
             } => {
                 if *box_w <= 0.0 || *box_h <= 0.0 {
                     return ([0, 0, 0], 0);
@@ -8305,6 +8305,23 @@ impl FillSampler {
                     *flip_h,
                     *flip_v,
                 );
+                if tile.is_some() || *inset {
+                    let prepared = PreparedBlipRef {
+                        image,
+                        crop: *crop,
+                        box_x: *box_x,
+                        box_y: *box_y,
+                        box_w: *box_w,
+                        box_h: *box_h,
+                        dest_x: *dest_x,
+                        dest_y: *dest_y,
+                        dest_w: *dest_w,
+                        dest_h: *dest_h,
+                        inset: *inset,
+                        tile: tile.as_ref(),
+                    };
+                    return sample_prepared_blip_ref(&prepared, lx, ly).unwrap_or(([0, 0, 0], 0));
+                }
                 let u = ((lx - box_x) / box_w).clamp(0.0, 0.999_999);
                 let v = ((ly - box_y) / box_h).clamp(0.0, 0.999_999);
                 sample_rgba(image, u, v, *crop).unwrap_or(([0, 0, 0], 0))
@@ -8363,23 +8380,24 @@ fn shape_fill_sampler(
         }
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
-        let tiled = parse_tile(fill, dpi).ok().flatten().is_some();
-        if !tiled && !fill_rect_moves(fill) {
-            if let Ok(image) = load_blip_png(pkg, part, fill) {
-                if let Ok(crop) = source_window(fill, image.w, image.h) {
-                    return FillSampler::Blip {
-                        image,
-                        crop,
-                        box_x,
-                        box_y,
-                        box_w,
-                        box_h,
-                        ang,
-                        flip_h,
-                        flip_v,
-                    };
-                }
-            }
+        if let Ok(prepared) = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi) {
+            return FillSampler::Blip {
+                image: prepared.image,
+                crop: prepared.crop,
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+                ang,
+                flip_h,
+                flip_v,
+                dest_x: prepared.dest_x,
+                dest_y: prepared.dest_y,
+                dest_w: prepared.dest_w,
+                dest_h: prepared.dest_h,
+                inset: prepared.inset,
+                tile: prepared.tile,
+            };
         }
     }
     FillSampler::None
@@ -9276,22 +9294,97 @@ fn tile_origin(
     (ox + tile.tx, oy + tile.ty)
 }
 
-fn paint_tiled_image(
-    rgb: &mut [u8],
-    width: u32,
-    height: u32,
+struct PreparedTile {
+    img: Rgba,
+    ox: i32,
+    oy: i32,
+    tw: i32,
+    th: i32,
+}
+
+struct PreparedBlip {
+    image: Rgba,
+    crop: Option<(u32, u32, u32, u32)>,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
     dest_x: i32,
     dest_y: i32,
     dest_w: u32,
     dest_h: u32,
+    inset: bool,
+    tile: Option<PreparedTile>,
+}
+
+struct PreparedBlipRef<'a> {
+    image: &'a Rgba,
+    crop: Option<(u32, u32, u32, u32)>,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+    inset: bool,
+    tile: Option<&'a PreparedTile>,
+}
+
+fn box_dest(box_x: f64, box_y: f64, box_w: f64, box_h: f64) -> (i32, i32, u32, u32) {
+    let dest_x = box_x.round() as i32;
+    let dest_y = box_y.round() as i32;
+    let dest_w = box_w.round().clamp(0.0, f64::from(u32::MAX)) as u32;
+    let dest_h = box_h.round().clamp(0.0, f64::from(u32::MAX)) as u32;
+    (dest_x, dest_y, dest_w, dest_h)
+}
+
+fn prepare_blip_fill(
+    pkg: &Package,
+    part: &str,
+    fill: &Element,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    dpi: RenderDpi,
+) -> Result<PreparedBlip, Error> {
+    let image = load_blip_png(pkg, part, fill)?;
+    let crop = source_window(fill, image.w, image.h)?;
+    let (dest_x, dest_y, dest_w, dest_h) = box_dest(box_x, box_y, box_w, box_h);
+    let (dest_x, dest_y, dest_w, dest_h) = fill_rect_dest(fill, dest_x, dest_y, dest_w, dest_h)?;
+    let tile = match parse_tile(fill, dpi)? {
+        Some(spec) => Some(prepare_tile(
+            &image, crop, dest_x, dest_y, dest_w, dest_h, spec,
+        )?),
+        None => None,
+    };
+    Ok(PreparedBlip {
+        image,
+        crop,
+        box_x,
+        box_y,
+        box_w,
+        box_h,
+        dest_x,
+        dest_y,
+        dest_w,
+        dest_h,
+        inset: fill_rect_moves(fill),
+        tile,
+    })
+}
+
+fn prepare_tile(
     image: &Rgba,
     crop: Option<(u32, u32, u32, u32)>,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
     tile: TileSpec,
-    cover: impl Fn(i32, i32) -> u8,
-) -> Result<(), Error> {
-    if dest_w == 0 || dest_h == 0 {
-        return Ok(());
-    }
+) -> Result<PreparedTile, Error> {
     let (sx0, sy0, src_w, src_h) = match crop {
         Some((x, y, w, h)) => (x, y, w, h),
         None => (0, 0, image.w, image.h),
@@ -9309,8 +9402,107 @@ fn paint_tiled_image(
         raster_image(image, crop, dest_x, dest_y, tile_w, tile_h)?
     };
     let (ox, oy) = tile_origin(dest_x, dest_y, dest_w, dest_h, tile_w, tile_h, &tile);
-    let tw = tile_w as i32;
-    let th = tile_h as i32;
+    Ok(PreparedTile {
+        img: tile_img,
+        ox,
+        oy,
+        tw: tile_w as i32,
+        th: tile_h as i32,
+    })
+}
+
+fn sample_prepared_blip(prepared: &PreparedBlip, lx: f64, ly: f64) -> Option<([u8; 3], u8)> {
+    sample_prepared_blip_ref(
+        &PreparedBlipRef {
+            image: &prepared.image,
+            crop: prepared.crop,
+            box_x: prepared.box_x,
+            box_y: prepared.box_y,
+            box_w: prepared.box_w,
+            box_h: prepared.box_h,
+            dest_x: prepared.dest_x,
+            dest_y: prepared.dest_y,
+            dest_w: prepared.dest_w,
+            dest_h: prepared.dest_h,
+            inset: prepared.inset,
+            tile: prepared.tile.as_ref(),
+        },
+        lx,
+        ly,
+    )
+}
+
+fn sample_prepared_blip_ref(prepared: &PreparedBlipRef<'_>, lx: f64, ly: f64) -> Option<([u8; 3], u8)> {
+    if let Some(tile) = prepared.tile {
+        if prepared.dest_w == 0 || prepared.dest_h == 0 || tile.tw <= 0 || tile.th <= 0 {
+            return None;
+        }
+        let lx_i = lx.floor() as i32;
+        let ly_i = ly.floor() as i32;
+        if lx_i < prepared.dest_x || ly_i < prepared.dest_y {
+            return None;
+        }
+        if lx_i >= prepared.dest_x.saturating_add_unsigned(prepared.dest_w) {
+            return None;
+        }
+        if ly_i >= prepared.dest_y.saturating_add_unsigned(prepared.dest_h) {
+            return None;
+        }
+        let sx = (lx_i - tile.ox).rem_euclid(tile.tw) as u32;
+        let sy = (ly_i - tile.oy).rem_euclid(tile.th) as u32;
+        return rgba_pixel(&tile.img, sx, sy);
+    }
+    if prepared.inset {
+        if prepared.dest_w == 0 || prepared.dest_h == 0 {
+            return None;
+        }
+        let u = (lx - f64::from(prepared.dest_x)) / f64::from(prepared.dest_w);
+        let v = (ly - f64::from(prepared.dest_y)) / f64::from(prepared.dest_h);
+        return sample_rgba(prepared.image, u, v, prepared.crop);
+    }
+    if prepared.box_w <= 0.0 || prepared.box_h <= 0.0 {
+        return None;
+    }
+    let u = (lx - prepared.box_x) / prepared.box_w;
+    let v = (ly - prepared.box_y) / prepared.box_h;
+    sample_rgba(prepared.image, u, v, prepared.crop)
+}
+
+fn rgba_pixel(image: &Rgba, x: u32, y: u32) -> Option<([u8; 3], u8)> {
+    if x >= image.w || y >= image.h {
+        return None;
+    }
+    let i = ((y * image.w + x) * 4) as usize;
+    if i + 3 >= image.px.len() {
+        return None;
+    }
+    Some(([image.px[i], image.px[i + 1], image.px[i + 2]], image.px[i + 3]))
+}
+
+fn paint_tiled_image(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+    image: &Rgba,
+    crop: Option<(u32, u32, u32, u32)>,
+    tile: TileSpec,
+    cover: impl Fn(i32, i32) -> u8,
+) -> Result<(), Error> {
+    if dest_w == 0 || dest_h == 0 {
+        return Ok(());
+    }
+    let prepared = prepare_tile(image, crop, dest_x, dest_y, dest_w, dest_h, tile)?;
+    let tw = prepared.tw;
+    let th = prepared.th;
+    let ox = prepared.ox;
+    let oy = prepared.oy;
+    let tile_w = tw as u32;
+    let tile_h = th as u32;
+    let tile_img = &prepared.img;
     let col0 = div_floor(dest_x - ox, tw);
     let row0 = div_floor(dest_y - oy, th);
     let col1 = div_floor(

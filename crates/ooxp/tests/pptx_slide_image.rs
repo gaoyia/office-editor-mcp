@@ -7549,14 +7549,140 @@ fn triangle_stretch_blip_fill_is_clipped_to_the_shape() {
     assert_eq!(pixel(&rgb, w, 191, 96), page);
 }
 
-#[test]
-fn tiled_blip_on_a_preset_still_fails_the_slide() {
-    let mid = preset_blip_deck("prst-tri-tile", "triangle");
-    let deck = tmp("prst-tri-tile-deck");
+fn preset_pattern_blip_deck(tag: &str, prst: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let png_path = src.with_extension("png");
+    std::fs::write(&png_path, pattern_2x2_png()).unwrap();
+    let deck = tmp(&format!("{tag}-deck"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": prst,
+                "text": "",
+                "line": { "color": null },
+                "fill": { "type": "blip", "file": png_path.to_string_lossy() },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 914400,
+                "cy": 914400
+            }
+        ]
+    }));
+    deck
+}
+
+fn export_preset_tiled_blip(tag: &str, prst: &str) -> (u32, Vec<u8>) {
+    let mid = preset_pattern_blip_deck(tag, prst);
+    let deck = tmp(&format!("{tag}-tiled"));
     rewrite_slide(&mid, &deck, |xml| {
         swap(xml, "<a:stretch><a:fillRect/></a:stretch>", "<a:tile/>")
     });
-    export_must_fail(&deck, "prst-tri-tile-out");
+    export_slide_png(&deck, &format!("{tag}-out"))
+}
+
+#[test]
+fn triangle_tiled_blip_fill_is_clipped_to_the_shape() {
+    // 96x96 box at (192,96). 2x2 pattern tiles 1:1 from the local top-left.
+    let (w, rgb) = export_preset_tiled_blip("prst-tri-tile", "triangle");
+    let page = rgb_at(0xAABBCC);
+    // (240,160) is inside the triangle: +48,+64 from origin → even,even → red.
+    assert_eq!(pixel(&rgb, w, 240, 160), [0xFF, 0x00, 0x00], "triangle body tile");
+    assert_eq!(pixel(&rgb, w, 241, 160), [0x00, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 240, 161), [0x00, 0x00, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 192, 110), page, "outside the left edge");
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn tiled_blip_fill_is_clipped_on_ellipse_round_rect_and_heart() {
+    let page = rgb_at(0xAABBCC);
+    let (w, rgb) = export_preset_tiled_blip("prst-ell-tile", "ellipse");
+    assert_eq!(pixel(&rgb, w, 240, 144), [0xFF, 0x00, 0x00], "ellipse center");
+    assert_eq!(pixel(&rgb, w, 241, 144), [0x00, 0xFF, 0x00]);
+    assert_eq!(pixel(&rgb, w, 192, 96), page, "ellipse corner stays page");
+
+    let (w, rgb) = export_preset_tiled_blip("prst-rr-tile", "roundRect");
+    assert_eq!(pixel(&rgb, w, 240, 144), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 216, 96), [0xFF, 0x00, 0x00], "roundRect top edge");
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+
+    let (w, rgb) = export_preset_tiled_blip("prst-heart-tile", "heart");
+    assert_eq!(pixel(&rgb, w, 240, 144), [0xFF, 0x00, 0x00], "heart body");
+    assert_eq!(pixel(&rgb, w, 192, 96), page, "heart box corner stays page");
+}
+
+#[test]
+fn triangle_fill_rect_blip_insets_inside_the_shape() {
+    let mid = preset_blip_deck("prst-tri-inset", "triangle");
+    let deck = tmp("prst-tri-inset-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        swap(
+            xml,
+            "<a:stretch><a:fillRect/></a:stretch>",
+            "<a:stretch><a:fillRect l=\"25000\" t=\"25000\" r=\"25000\" b=\"25000\"/></a:stretch>",
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "prst-tri-inset-out");
+    let page = rgb_at(0xAABBCC);
+    let ink = [0x22, 0x88, 0x44];
+    // 25% inset on a 96px box is (216,120) 48x48. (240,144) is inside both.
+    assert_eq!(pixel(&rgb, w, 240, 144), ink, "inside the inset");
+    // (210,170) is still inside the triangle but left of the inset.
+    assert_eq!(pixel(&rgb, w, 210, 170), page, "outside the inset, inside the shape");
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+}
+
+#[test]
+fn rotated_rect_tiled_blip_fill_is_drawn() {
+    let mid = preset_pattern_blip_deck("prst-rot-tile", "rect");
+    let deck = tmp("prst-rot-tile-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        let xml = swap(xml, "<a:stretch><a:fillRect/></a:stretch>", "<a:tile/>");
+        with_xfrm_rot(xml, "5400000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "prst-rot-tile-out");
+    let page = rgb_at(0xAABBCC);
+    let center = pixel(&rgb, w, 240, 144);
+    assert_ne!(center, page, "rotated rect center is tiled {center:?}");
+    assert!(
+        center == [0xFF, 0x00, 0x00]
+            || center == [0x00, 0xFF, 0x00]
+            || center == [0x00, 0x00, 0xFF]
+            || center == [0xFF, 0xFF, 0x00],
+        "center should be a 2x2 tile color {center:?}"
+    );
+    let neighbor = pixel(&rgb, w, 241, 144);
+    assert_ne!(neighbor, page);
+    assert_ne!(neighbor, center, "adjacent tile pixels differ");
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
 }
 
 #[test]
