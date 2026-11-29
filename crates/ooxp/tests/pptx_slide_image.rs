@@ -7686,6 +7686,18 @@ fn rotated_rect_tiled_blip_fill_is_drawn() {
 }
 
 fn with_path_gradient(xml: String) -> String {
+    with_named_path_gradient(xml, "circle")
+}
+
+fn with_rect_path_gradient(xml: String) -> String {
+    with_named_path_gradient(xml, "rect")
+}
+
+fn with_shape_path_gradient(xml: String) -> String {
+    with_named_path_gradient(xml, "shape")
+}
+
+fn with_named_path_gradient(xml: String, path: &str) -> String {
     let Some(start) = xml.find("<a:lin") else {
         panic!("no linear gradient: {xml}");
     };
@@ -7699,9 +7711,9 @@ fn with_path_gradient(xml: String) -> String {
     };
     let mut out = String::new();
     out.push_str(&xml[..start]);
-    out.push_str(
-        r#"<a:path path="circle"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path>"#,
-    );
+    out.push_str(&format!(
+        r#"<a:path path="{path}"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path>"#
+    ));
     out.push_str(&xml[end..]);
     out
 }
@@ -7785,11 +7797,102 @@ fn non_right_angle_gradient_is_painted_on_ellipse_round_rect_and_rotated_rect() 
 }
 
 #[test]
-fn path_gradient_on_a_preset_still_fails_the_slide() {
+fn path_circle_gradient_on_a_preset_is_clipped_to_the_shape() {
+    let page = rgb_at(0xAABBCC);
     let mid = preset_grad_deck("prst-tri-path-grad", "triangle", 0);
     let deck = tmp("prst-tri-path-grad-deck");
     rewrite_slide(&mid, &deck, with_path_gradient);
-    export_must_fail(&deck, "prst-tri-path-grad-out");
+    let (w, rgb) = export_slide_png(&deck, "prst-tri-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let down = pixel(&rgb, w, 240, 180);
+    assert_ne!(center, page, "triangle center should be filled {center:?}");
+    assert_ne!(down, page, "triangle interior should be filled {down:?}");
+    assert!(
+        center[0] > down[0],
+        "circle path center should be redder than a lower point {center:?} {down:?}"
+    );
+    assert!(
+        center[2] < down[2],
+        "lower point should be bluer than the center {center:?} {down:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 192, 110), page);
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn path_circle_gradient_is_painted_on_ellipse_round_rect_and_rotated_rect() {
+    let page = rgb_at(0xAABBCC);
+    let mid = preset_grad_deck("ell-path-grad", "ellipse", 0);
+    let deck = tmp("ell-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_path_gradient);
+    let (w, rgb) = export_slide_png(&deck, "ell-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let edge = pixel(&rgb, w, 240, 110);
+    assert_ne!(center, page, "ellipse center should be filled {center:?}");
+    assert_ne!(edge, page, "ellipse interior should be filled {edge:?}");
+    assert!(
+        center[0] > edge[0],
+        "ellipse center should be redder {center:?} {edge:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+
+    let mid = preset_grad_deck("rr-path-grad", "roundRect", 0);
+    let deck = tmp("rr-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_path_gradient);
+    let (w, rgb) = export_slide_png(&deck, "rr-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let edge = pixel(&rgb, w, 240, 100);
+    assert_ne!(center, page, "roundRect center should be filled {center:?}");
+    assert!(
+        center[0] > edge[0],
+        "roundRect center should be redder {center:?} {edge:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+
+    let mid = preset_grad_deck("rect-rot-path-grad", "rect", 0);
+    let mid_deck = tmp("rect-rot-path-grad-mid");
+    rewrite_slide(&mid, &mid_deck, with_path_gradient);
+    let deck = tmp("rect-rot-path-grad-deck");
+    rewrite_slide(&mid_deck, &deck, |xml| {
+        with_xfrm_rot(xml, "2700000", false, false)
+    });
+    let (w, rgb) = export_slide_png(&deck, "rect-rot-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    assert_ne!(
+        center, page,
+        "rotated rect center should be filled {center:?}"
+    );
+    assert!(
+        center[0] > center[2],
+        "rotated rect center should stay redder {center:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn path_rect_gradient_on_a_rect_is_painted() {
+    let page = rgb_at(0xAABBCC);
+    let mid = preset_grad_deck("rect-path-grad", "rect", 0);
+    let deck = tmp("rect-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_rect_path_gradient);
+    let (w, rgb) = export_slide_png(&deck, "rect-path-grad-out");
+    let center = pixel(&rgb, w, 240, 144);
+    let mid_top = pixel(&rgb, w, 240, 100);
+    assert_ne!(center, page, "rect path center should be filled {center:?}");
+    assert_ne!(mid_top, page, "rect path interior should be filled {mid_top:?}");
+    assert!(
+        center[0] > mid_top[0],
+        "rect path center should be redder than a point toward the side {center:?} {mid_top:?}"
+    );
+    assert_eq!(pixel(&rgb, w, 50, 50), page);
+}
+
+#[test]
+fn shape_path_gradient_still_fails_the_slide() {
+    let mid = preset_grad_deck("prst-tri-shape-path-grad", "triangle", 0);
+    let deck = tmp("prst-tri-shape-path-grad-deck");
+    rewrite_slide(&mid, &deck, with_shape_path_gradient);
+    export_must_fail(&deck, "prst-tri-shape-path-grad-out");
 }
 
 #[test]

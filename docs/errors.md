@@ -1177,11 +1177,11 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - docx 与 pptx 上发 `exportSheetImage` 报 `InvalidField`
 - `exportSlideImage` 的 id 不是 `slide:N` 报 `InvalidId`。页不存在报 `IdNotFound`
 - 图带对不齐的裁剪，或还有别的画不了的对象，`exportSlideImage` 报 `NotImplemented`。缩小或单轴缩放会画。页底画不了时铺白，不因此报错
-- 两色渐变不是 `srgbClr` 直线、档位不在两端、或是路径渐变，或矩形上的渐变还带描边，`exportSlideImage` 报 `NotImplemented`。形状上的 `blipFill` 已画拉伸、平铺（`flip` 为 `none` 或省略）和非负 `fillRect` 内缩（旋转或翻转的矩形、椭圆、圆角矩形，以及已列出的预设形状同样支持简单拉伸、平铺或非负 `fillRect` 内缩）；对不齐的裁剪、负的 `fillRect`、无法解码的图（如 EMF、WMF、WebP 或 SVG）、除灰度 / `lumMod` / `lumOff` / `alphaModFix` 以外的颜色变换，或矩形上还带描边，仍报 `NotImplemented`，不再静默跳过
+- 两色渐变不是 `srgbClr`、档位不在两端、是 `path=shape` 或无法解析的路径渐变，或矩形上的渐变还带描边，`exportSlideImage` 报 `NotImplemented`。已列出的预设以及旋转或翻转的矩形、椭圆和圆角矩形可画两停点 `circle`/`rect` 路径渐变。形状上的 `blipFill` 已画拉伸、平铺（`flip` 为 `none` 或省略）和非负 `fillRect` 内缩（旋转或翻转的矩形、椭圆、圆角矩形，以及已列出的预设形状同样支持简单拉伸、平铺或非负 `fillRect` 内缩）；对不齐的裁剪、负的 `fillRect`、无法解码的图（如 EMF、WMF、WebP 或 SVG）、除灰度 / `lumMod` / `lumOff` / `alphaModFix` 以外的颜色变换，或矩形上还带描边，仍报 `NotImplemented`，不再静默跳过
 - 形状、页底和表单元格上的不透明两种纯色 `a:pattFill`（全部 `ST_PresetPatternVal`）会画，残差不自动标通过。半透明或带颜色变换的图案色、线或描边上的图案、以及无法识别的 `prst` 仍报 `NotImplemented`；页底解析不了时仍铺白
 - 形状和图片上仅含可解析 `a:outerShdw` 的外阴影会画（偏移、模糊、颜色和不透明度）。常见发光、常见垂直映像、常见柔化边缘、常见内阴影和常见预设阴影（以及它们与外阴影的简单组合）也会画。接近 Office，残差不自动标通过。带缩放或倾斜的预设阴影、带缩放或倾斜的外阴影、带缩放或倾斜的映像、连接符上的效果，或其它未覆盖的 `effectLst` 子项，仍报 `NotImplemented`
 - 椭圆和圆角矩形可按 `a:xfrm/@rot` 绕框中心旋转，并支持 `flipH` / `flipV`；已覆盖的填充、描边和外阴影随形状一起转。接近 Office，残差不自动标通过。旋转或翻转形状上的平铺或会移动的 `fillRect` 图片填充仍报 `NotImplemented`
-- 已列出的预设形状以及旋转或翻转的矩形、椭圆和圆角矩形可画两停点线性渐变（含非直角）和 `blipFill`（简单拉伸、平铺或非负 `fillRect` 内缩，按局部框取样）。接近 Office，残差不自动标通过。路径渐变仍报 `NotImplemented`
+- 已列出的预设形状以及旋转或翻转的矩形、椭圆和圆角矩形可画两停点线性渐变（含非直角）、两停点 `circle`/`rect` 路径渐变（`a:path`）和 `blipFill`（简单拉伸、平铺或非负 `fillRect` 内缩，按局部框取样）。接近 Office，残差不自动标通过。`path=shape` 的路径渐变仍报 `NotImplemented`
 - 常见圆环箭头（`leftCircularArrow`、`circularArrow`、`leftRightCircularArrow`）以及同批按官方路径定义接入的常见预设（U 形或弯曲箭头、括号和大括号、弦形和楔形、其余星形、数学运算符、其余常见流程图预设、卷轴和缎带等）会画。接近 Office，残差不自动标通过。动作按钮、齿轮、印章和选项卡形仍报 `NotImplemented`
 - 幻灯片上的组合可以绕中心转 90 度的倍数，也可以水平或垂直翻转。子矩形也可以绕自己的中心转 90 度的倍数，并和组合自己的直角或翻转叠在一起。子矩形自己的水平或垂直翻转不改变这块纯色。组合可以再套一层。里层也可以绕中心转 90 度。里层和外层可以同时绕中心转 90 度。非直角组合把组内已覆盖对象绕中心旋转后贴回；`layoutCheck` 的包围盒仍只按 90 度倍数换算
 - 直线、直角折线和弯曲连接符除原有 1 / 2 像素不透明平头实线外，还可画常见虚线、自定义虚线、圆头或方头、常见线端箭头、常见复合线和其它宽度，并可按 xfrm 绕框中心旋转。渐变或图案描边、半透明描边、效果或三维、无法识别的线型值仍报 `NotImplemented`

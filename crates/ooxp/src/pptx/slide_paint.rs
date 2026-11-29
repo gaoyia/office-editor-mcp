@@ -1,5 +1,5 @@
 //! 幻灯片只读栅格化。先铺页底，再按文档顺序画形状、图、表和文字。
-//! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满或基本平铺的不透明嵌入 PNG，或 Windows 上的 JPEG / GIF / BMP / TIFF，或两停点、不透明的线性 `a:gradFill`（含非直角）。
+//! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满或基本平铺的不透明嵌入 PNG，或 Windows 上的 JPEG / GIF / BMP / TIFF，或两停点、不透明的线性 `a:gradFill`（含非直角），或不透明的两停点 `circle`/`rect` 路径渐变。
 //! 没有或画不了时铺白，不再往下继承。画不了的对象让整页失败，不交出缺一块的图。
 //! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
 //! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；Windows 上 JPEG、GIF、BMP 和 TIFF 同样走这条路径。视频或音频的海报若是这些格式同样画，不解码媒体流。
@@ -778,7 +778,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 两停点线性渐变（含非直角）和 blipFill（简单拉伸、平铺或非负 fillRect 内缩）会画（含旋转或翻转，按局部框取样，残差不自动标通过）。路径渐变、三维，以及不能求值的自定义路径或仍未列出的预设（如动作按钮、齿轮、印章和选项卡形），整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。常见预设阴影会把不带缩放或倾斜的 shdw1、shdw2、shdw5、shdw6、shdw13、shdw14、shdw17、shdw18 映射为已落地的外阴影并画在填充下面。缩放或倾斜阴影、带缩放或倾斜的预设阴影和带缩放或倾斜的映像仍整页失败。
+/// 两停点线性渐变（含非直角）和两停点 `circle`/`rect` 路径渐变（`a:path`）以及 blipFill（简单拉伸、平铺或非负 fillRect 内缩）会画（含旋转或翻转，按局部框取样，残差不自动标通过）。`path=shape` 的路径渐变、三维，以及不能求值的自定义路径或仍未列出的预设（如动作按钮、齿轮、印章和选项卡形），整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。常见预设阴影会把不带缩放或倾斜的 shdw1、shdw2、shdw5、shdw6、shdw13、shdw14、shdw17、shdw18 映射为已落地的外阴影并画在填充下面。缩放或倾斜阴影、带缩放或倾斜的预设阴影和带缩放或倾斜的映像仍整页失败。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -4686,7 +4686,7 @@ fn empty_fill() -> RgbaFill {
     }
 }
 
-/// 纯色或两色直线渐变。图片填充由调用方另画。解析不了的渐变让整页失败。
+/// 纯色、两色直线渐变，或两停点 `circle`/`rect` 路径渐变。图片填充由调用方另画。解析不了的渐变让整页失败。
 fn shape_paint(sp_pr: &Element) -> Result<(RgbaFill, Option<LinearGrad>), Error> {
     if sp_pr.child_by_local("noFill").is_some() {
         return Ok((empty_fill(), None));
@@ -4840,10 +4840,26 @@ struct GradStop {
 }
 
 #[derive(Clone, Copy)]
+enum PathKind {
+    Circle,
+    Rect,
+}
+
+#[derive(Clone, Copy)]
+struct PathGrad {
+    kind: PathKind,
+    l: i64,
+    t: i64,
+    r: i64,
+    b: i64,
+}
+
+#[derive(Clone, Copy)]
 struct LinearGrad {
     start: GradStop,
     end: GradStop,
     ang: i64,
+    path: Option<PathGrad>,
 }
 
 fn linear_gradient(sp_pr: &Element) -> Option<LinearGrad> {
@@ -4862,22 +4878,48 @@ fn linear_gradient(sp_pr: &Element) -> Option<LinearGrad> {
     }
     let (c0, a0) = rgba_of(stops[0])?;
     let (c1, a1) = rgba_of(stops[1])?;
-    let ang: i64 = grad
-        .child_by_local("lin")?
-        .attr("ang")
-        .unwrap_or("0")
-        .parse()
-        .ok()?;
+    let start = GradStop {
+        color: c0,
+        alpha: a0,
+    };
+    let end = GradStop {
+        color: c1,
+        alpha: a1,
+    };
+    if let Some(lin) = grad.child_by_local("lin") {
+        if grad.child_by_local("path").is_some() {
+            return None;
+        }
+        let ang: i64 = lin.attr("ang").unwrap_or("0").parse().ok()?;
+        return Some(LinearGrad {
+            start,
+            end,
+            ang,
+            path: None,
+        });
+    }
+    let path = grad.child_by_local("path")?;
+    let kind = match path.attr("path")? {
+        "circle" => PathKind::Circle,
+        "rect" => PathKind::Rect,
+        _ => return None,
+    };
+    let fill_to = path.child_by_local("fillToRect")?;
+    let coord = |name: &str| match fill_to.attr(name) {
+        None => Some(0),
+        Some(raw) => raw.parse().ok(),
+    };
     Some(LinearGrad {
-        start: GradStop {
-            color: c0,
-            alpha: a0,
-        },
-        end: GradStop {
-            color: c1,
-            alpha: a1,
-        },
-        ang,
+        start,
+        end,
+        ang: 0,
+        path: Some(PathGrad {
+            kind,
+            l: coord("l")?,
+            t: coord("t")?,
+            r: coord("r")?,
+            b: coord("b")?,
+        }),
     })
 }
 
@@ -6102,6 +6144,9 @@ fn grad_along(grad: &LinearGrad, col: i32, row: i32, w: i32, h: i32) -> f64 {
     if w <= 0 || h <= 0 {
         return 0.0;
     }
+    if let Some(path) = grad.path {
+        return path_grad_along(path, col, row, w, h);
+    }
     let turn = grad.ang.rem_euclid(FULL_TURN);
     if turn % RIGHT_ANGLE == 0 {
         let quarter = turn / RIGHT_ANGLE;
@@ -6126,6 +6171,88 @@ fn grad_along(grad: &LinearGrad, col: i32, row: i32, w: i32, h: i32) -> f64 {
         0.0
     } else {
         ((proj - min) / span).clamp(0.0, 1.0)
+    }
+}
+
+
+fn path_grad_along(path: PathGrad, col: i32, row: i32, w: i32, h: i32) -> f64 {
+    let x = f64::from(col) + 0.5;
+    let y = f64::from(row) + 0.5;
+    let wf = f64::from(w);
+    let hf = f64::from(h);
+    let l0 = wf * path.l as f64 / 100_000.0;
+    let t0 = hf * path.t as f64 / 100_000.0;
+    let r0 = wf * (1.0 - path.r as f64 / 100_000.0);
+    let b0 = hf * (1.0 - path.b as f64 / 100_000.0);
+    let (fl, fr) = if l0 <= r0 { (l0, r0) } else { (r0, l0) };
+    let (ft, fb) = if t0 <= b0 { (t0, b0) } else { (b0, t0) };
+    match path.kind {
+        PathKind::Circle => circle_path_t(x, y, wf, hf, fl, ft, fr, fb),
+        PathKind::Rect => rect_path_t(x, y, wf, hf, fl, ft, fr, fb),
+    }
+}
+
+/// `path=circle`：从焦点（`fillToRect` 上最近的点）沿射线量到形状框外接圆。
+/// 对中心焦点等于到最远角的距离归一化，与 PowerPoint 16 的 From Center 一致。
+fn circle_path_t(x: f64, y: f64, w: f64, h: f64, fl: f64, ft: f64, fr: f64, fb: f64) -> f64 {
+    if x >= fl && x <= fr && y >= ft && y <= fb {
+        return 0.0;
+    }
+    let fx = x.clamp(fl, fr);
+    let fy = y.clamp(ft, fb);
+    let dx = x - fx;
+    let dy = y - fy;
+    let dist = dx.hypot(dy);
+    if dist < 1e-12 {
+        return 0.0;
+    }
+    let cx = w / 2.0;
+    let cy = h / 2.0;
+    let radius = (w / 2.0).hypot(h / 2.0);
+    if radius < 1e-12 {
+        return 0.0;
+    }
+    let vx = dx / dist;
+    let vy = dy / dist;
+    let ox = fx - cx;
+    let oy = fy - cy;
+    let b = 2.0 * (ox * vx + oy * vy);
+    let c = ox * ox + oy * oy - radius * radius;
+    let disc = b * b - 4.0 * c;
+    if disc < 0.0 {
+        return 1.0;
+    }
+    let root = disc.sqrt();
+    let s1 = (-b - root) / 2.0;
+    let s2 = (-b + root) / 2.0;
+    let s = if s2 > 1e-12 {
+        s2
+    } else if s1 > 1e-12 {
+        s1
+    } else {
+        return 1.0;
+    };
+    (dist / s).clamp(0.0, 1.0)
+}
+
+/// `path=rect`：焦点矩形线性扩展到形状框，取四个方向里最大的 t。
+fn rect_path_t(x: f64, y: f64, w: f64, h: f64, fl: f64, ft: f64, fr: f64, fb: f64) -> f64 {
+    if x >= fl && x <= fr && y >= ft && y <= fb {
+        return 0.0;
+    }
+    let t = edge_path_t(x, fl, 0.0)
+        .max(edge_path_t(x, fr, w))
+        .max(edge_path_t(y, ft, 0.0))
+        .max(edge_path_t(y, fb, h));
+    t.clamp(0.0, 1.0)
+}
+
+fn edge_path_t(point: f64, focus: f64, outer: f64) -> f64 {
+    let denom = outer - focus;
+    if denom.abs() < 1e-12 {
+        0.0
+    } else {
+        ((point - focus) / denom).max(0.0)
     }
 }
 
@@ -10306,6 +10433,7 @@ mod tests {
                     alpha: 255,
                 },
                 ang: RIGHT_ANGLE,
+                path: None,
             },
         );
         let at = |y: usize| rgb[y * 3];
@@ -10332,6 +10460,7 @@ mod tests {
                     alpha: 255,
                 },
                 ang: RIGHT_ANGLE,
+                path: None,
             },
         );
         assert_eq!(&navy[360 * 3..360 * 3 + 3], &[21, 82, 130]);
@@ -10648,6 +10777,7 @@ mod tests {
                     alpha: 128,
                 },
                 ang: 0,
+                path: None,
             },
         );
         let over =
@@ -10682,6 +10812,7 @@ mod tests {
                     alpha: 128,
                 },
                 ang: 0,
+                path: None,
             },
         );
         let at = |x: usize| [rgb[x * 3], rgb[x * 3 + 1], rgb[x * 3 + 2]];
