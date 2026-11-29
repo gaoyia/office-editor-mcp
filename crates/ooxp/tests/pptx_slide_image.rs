@@ -6344,36 +6344,174 @@ fn skewed_outer_shadow_shears_from_the_alignment() {
     );
 }
 
-#[test]
-fn connector_outer_shadow_still_fails_the_slide() {
-    let src = tmp("shdw-cxn-src");
+fn connector_deck(tag: &str, prst: &str, x: i64, y: i64, cx: i64, cy: i64) -> std::path::PathBuf {
+    let src = tmp(&format!("{tag}-src"));
     run_ok(json!({
         "schemaVersion": 1,
         "action": "create",
         "path": src.to_string_lossy(),
         "presentation": {
             "slides": [{
-                "connectors": [{
-                    "prst": "straightConnector1",
-                    "x": 1_828_800,
-                    "y": 914_400,
-                    "cx": 80 * 9525,
-                    "cy": 762_000
-                }]
+                "connectors": [{ "prst": prst, "x": x, "y": y, "cx": cx, "cy": cy }]
             }]
         }
     }));
-    let deck = tmp("shdw-cxn-deck");
-    rewrite_slide(&src, &deck, |xml| {
-        inject_every_sp_pr_effect(
-            xml,
-            &outer_shdw_xml(
-                r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
-                r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
-            ),
-        )
+    let mid = tmp(&format!("{tag}-mid"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [{ "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" }]
+    }));
+    mid
+}
+
+fn map_cxn_sp(xml: String, f: impl FnOnce(&str) -> String) -> String {
+    let start = xml
+        .find("<p:cxnSp")
+        .unwrap_or_else(|| panic!("slide is missing p:cxnSp"));
+    let rel_end = xml[start..]
+        .find("</p:cxnSp>")
+        .unwrap_or_else(|| panic!("slide is missing p:cxnSp end"));
+    let end = start + rel_end + "</p:cxnSp>".len();
+    format!("{}{}{}", &xml[..start], f(&xml[start..end]), &xml[end..])
+}
+
+fn inject_connector_effect(mid: &std::path::Path, tag: &str, snippet: &str) -> std::path::PathBuf {
+    let deck = tmp(&format!("{tag}-deck"));
+    rewrite_slide(mid, &deck, |xml| {
+        map_cxn_sp(xml, |block| {
+            block.replace("</p:spPr>", &format!("{snippet}</p:spPr>"))
+        })
     });
-    export_must_fail(&deck, "shdw-cxn-out");
+    deck
+}
+
+fn flatten_connector(mid: &std::path::Path, tag: &str) -> std::path::PathBuf {
+    let out = tmp(tag);
+    rewrite_slide(mid, &out, |xml| {
+        map_cxn_sp(xml, |block| {
+            block
+                .replace(r#"cy="762000""#, r#"cy="0""#)
+                .replace(r#"w="12700""#, r#"w="19050""#)
+        })
+    });
+    out
+}
+
+#[test]
+fn connector_outer_shadow_is_drawn_on_a_straight_line() {
+    // 80px 2-pixel horizontal connector at (192,96). Shadow is 10px at 45°.
+    // create rejects cy=0, so start from a dummy height and flatten in XML.
+    let mid = connector_deck(
+        "shdw-cxn",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "shdw-cxn-2px");
+    let deck = inject_connector_effect(
+        &two,
+        "shdw-cxn-fx",
+        &outer_shdw_xml(
+            r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
+            r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+        ),
+    );
+    let (w, rgb) = export_slide_png(&deck, "shdw-cxn-out");
+    let page = rgb_at(0xAABBCC);
+    let shadow = over_black(page, 102);
+    assert_eq!(w, 1280);
+    // 2px horizontal line occupies y=95 and y=96, x=192..272, no fill.
+    assert_eq!(pixel(&rgb, w, 200, 96), [0, 0, 0], "connector body");
+    assert_eq!(
+        pixel(&rgb, w, 207, 102),
+        shadow,
+        "offset connector shadow {:?}",
+        pixel(&rgb, w, 207, 102)
+    );
+    assert_eq!(
+        pixel(&rgb, w, 200, 90),
+        page,
+        "above the line stays the page"
+    );
+}
+
+#[test]
+fn connector_outer_shadow_is_drawn_on_bent_and_curved_connectors() {
+    let snippet = outer_shdw_xml(
+        r#"blurRad="0" dist="95250" dir="2700000" rotWithShape="0""#,
+        r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr>"#,
+    );
+    let mid = connector_deck(
+        "shdw-cxn-bent",
+        "bentConnector2",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        80 * 9525,
+    );
+    let deck = inject_connector_effect(&mid, "shdw-cxn-bent-fx", &snippet);
+    let (w, rgb) = export_slide_png(&deck, "shdw-cxn-bent-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(w, 1280);
+    // L-shape: top run to (272,96), then down to (272,176). 10px at 45° is ~7px.
+    let shade = pixel(&rgb, w, 279, 183);
+    assert_ne!(shade, page, "bent connector shadow {shade:?}");
+    assert_ne!(
+        shade,
+        [0, 0, 0],
+        "shadow should not be the stroke {shade:?}"
+    );
+
+    let mid = connector_deck(
+        "shdw-cxn-curve",
+        "curvedConnector3",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        80 * 9525,
+    );
+    let deck = inject_connector_effect(&mid, "shdw-cxn-curve-fx", &snippet);
+    let (w, rgb) = export_slide_png(&deck, "shdw-cxn-curve-out");
+    let start = pixel(&rgb, w, 192, 96);
+    assert_ne!(start, page, "curved connector start {start:?}");
+    let shade = pixel(&rgb, w, 199, 103);
+    assert_ne!(shade, page, "curved connector shadow {shade:?}");
+}
+
+#[test]
+fn connector_glow_and_reflection_still_export() {
+    let mid = connector_deck(
+        "fx-cxn-glow",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "fx-cxn-glow-2px");
+    let snippet = format!(
+        "<a:effectLst>{}{}</a:effectLst>",
+        glow_xml(
+            "127000",
+            r#"<a:srgbClr val="FF0000"><a:alpha val="40000"/></a:srgbClr>"#,
+        ),
+        r#"<a:reflection sy="-100000" stA="50000" endA="50000" endPos="100000"/>"#,
+    );
+    let deck = inject_connector_effect(&two, "fx-cxn-glow-fx", &snippet);
+    let (w, rgb) = export_slide_png(&deck, "fx-cxn-glow-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(pixel(&rgb, w, 200, 96), [0, 0, 0], "connector body");
+    let halo = pixel(&rgb, w, 200, 88);
+    assert_ne!(halo, page, "connector glow {halo:?}");
+    assert_ne!(halo, [0, 0, 0]);
+    let refl = pixel(&rgb, w, 200, 100);
+    assert_ne!(refl, page, "connector reflection {refl:?}");
+    assert_ne!(refl, [0, 0, 0]);
 }
 
 fn glow_xml(rad: &str, color_xml: &str) -> String {

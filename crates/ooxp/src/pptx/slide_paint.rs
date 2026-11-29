@@ -4,7 +4,7 @@
 //! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
 //! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；Windows 上 JPEG、GIF、BMP、TIFF、WebP，以及 EMF 和 WMF 同样走这条路径。视频或音频的海报若是这些格式同样画，不解码媒体流。
 //! 组合可按任意角度绕中心旋转：90 度倍数仍走整数换算；其它角度把组内已覆盖对象绕中心旋转后贴回。
-//! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。
+//! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。已覆盖的外阴影、发光、映像、柔化边缘、内阴影和预设阴影也会画在连接符上，残差不自动标通过。
 
 use std::io::Cursor;
 
@@ -778,7 +778,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 两停点线性渐变（含非直角）和两停点 `circle`/`rect`/`shape` 路径渐变（`a:path`）以及 blipFill（简单拉伸、平铺或非负 fillRect 内缩）会画（含旋转或翻转，按局部框取样，残差不自动标通过）。三维，以及不能求值的自定义路径或未打包官方定义的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。预设阴影会把 shdw1–shdw20 映射为已落地的外阴影并画在填充下面（含缩放或倾斜的预设）。带缩放或倾斜的外阴影和带缩放或倾斜的映像也会画。连接符上的效果仍整页失败。
+/// 两停点线性渐变（含非直角）和两停点 `circle`/`rect`/`shape` 路径渐变（`a:path`）以及 blipFill（简单拉伸、平铺或非负 fillRect 内缩）会画（含旋转或翻转，按局部框取样，残差不自动标通过）。三维，以及不能求值的自定义路径或未打包官方定义的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。预设阴影会把 shdw1–shdw20 映射为已落地的外阴影并画在填充下面（含缩放或倾斜的预设）。带缩放或倾斜的外阴影和带缩放或倾斜的映像也会画。连接符上已覆盖的效果同样会画。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -2048,6 +2048,145 @@ fn swap_xy(pts: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     pts.into_iter().map(|(x, y)| (y, x)).collect()
 }
 
+
+fn rgb_mask_cover(mask: &[u8], width: u32, height: u32, x: i32, y: i32) -> u8 {
+    if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+        return 0;
+    }
+    let i = (y as usize * width as usize + x as usize) * 3;
+    mask[i].max(mask[i + 1]).max(mask[i + 2])
+}
+
+fn rgb_mask_bounds(mask: &[u8], width: u32, height: u32) -> Option<(i32, i32, i32, i32)> {
+    let mut x0 = i32::MAX;
+    let mut y0 = i32::MAX;
+    let mut x1 = i32::MIN;
+    let mut y1 = i32::MIN;
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            if rgb_mask_cover(mask, width, height, x, y) == 0 {
+                continue;
+            }
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x + 1);
+            y1 = y1.max(y + 1);
+        }
+    }
+    if x1 <= x0 || y1 <= y0 {
+        None
+    } else {
+        Some((x0, y0, x1, y1))
+    }
+}
+
+fn connector_box(x: i64, y: i64, cx: i64, cy: i64, stroke_f: f64, dpi: RenderDpi) -> (f64, f64, f64, f64) {
+    let x0 = emu_f(x, dpi);
+    let y0 = emu_f(y, dpi);
+    let x1 = emu_f(x + cx, dpi);
+    let y1 = emu_f(y + cy, dpi);
+    let min_d = stroke_f.max(1.0);
+    (
+        x0.min(x1),
+        y0.min(y1),
+        (x1 - x0).abs().max(min_d),
+        (y1 - y0).abs().max(min_d),
+    )
+}
+
+fn paint_stroke_with_effects(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+    shape_rot: f64,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    flip_h: bool,
+    flip_v: bool,
+    stroke_color: [u8; 3],
+    mut paint_stroke: impl FnMut(&mut [u8], [u8; 3]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    if effects.is_empty() {
+        return paint_stroke(rgb, stroke_color);
+    }
+    let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
+    paint_stroke(&mut mask, [255, 255, 255])?;
+    let bounds = rgb_mask_bounds(&mask, width, height);
+    if let Some((x0, y0, x1, y1)) = bounds {
+        paint_shape_effects(
+            rgb,
+            width,
+            height,
+            dpi,
+            effects,
+            shape_rot,
+            box_x,
+            box_y,
+            box_w,
+            box_h,
+            flip_h,
+            flip_v,
+            x0,
+            y0,
+            x1,
+            y1,
+            |px, py| rgb_mask_cover(&mask, width, height, px, py),
+            |px, py| (stroke_color, rgb_mask_cover(&mask, width, height, px, py)),
+        );
+        if paint_soft_fill_if_any(
+            rgb,
+            width,
+            height,
+            dpi,
+            effects,
+            x0,
+            y0,
+            x1,
+            y1,
+            |px, py| rgb_mask_cover(&mask, width, height, px, py),
+            |px, py| (stroke_color, rgb_mask_cover(&mask, width, height, px, py)),
+        ) {
+            if let Some(inner) = effects.inner_shadow.as_ref() {
+                super::outer_shadow::paint_inner_shadow(
+                    rgb,
+                    width,
+                    height,
+                    dpi,
+                    inner,
+                    shape_rot,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    |px, py| rgb_mask_cover(&mask, width, height, px, py),
+                );
+            }
+            return Ok(());
+        }
+    }
+    paint_stroke(rgb, stroke_color)?;
+    if let (Some((x0, y0, x1, y1)), Some(inner)) = (bounds, effects.inner_shadow.as_ref()) {
+        super::outer_shadow::paint_inner_shadow(
+            rgb,
+            width,
+            height,
+            dpi,
+            inner,
+            shape_rot,
+            x0,
+            y0,
+            x1,
+            y1,
+            |px, py| rgb_mask_cover(&mask, width, height, px, py),
+        );
+    }
+    Ok(())
+}
+
 fn paint_cxn(
     pkg: &Package,
     part: &str,
@@ -2092,14 +2231,10 @@ fn paint_line(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if sp_pr
-        .child_by_local("effectLst")
-        .is_some_and(|effects| effects.element_children().next().is_some())
-        || sp_pr.child_by_local("scene3d").is_some()
-        || sp_pr.child_by_local("sp3d").is_some()
-    {
+    if sp_pr.child_by_local("scene3d").is_some() || sp_pr.child_by_local("sp3d").is_some() {
         return Err(unsupported());
     }
+    let effects = parse_shape_effects(pkg, part, sp_pr)?;
     if sp_pr.child_by_local("solidFill").is_some()
         || sp_pr.child_by_local("gradFill").is_some()
         || sp_pr.child_by_local("blipFill").is_some()
@@ -2130,61 +2265,105 @@ fn paint_line(
     }
     let style = parse_line_style(sp_pr, stroke_f)?;
     let sw = stroke_f.round().max(0.0) as i32;
+    let ang = if mapped.is_some() { 0.0 } else { ang };
     if style.exact_solid() && (sw == 1 || sw == 2) && mapped.is_some() {
-        if cx == 0 || cy == 0 {
-            if cy == 0 {
-                paint_h_line(
-                    rgb,
-                    width,
-                    height,
-                    emu_px(x, dpi),
-                    emu_px(x + cx, dpi),
-                    emu_px(y, dpi),
-                    sw,
-                    color,
-                );
-                return Ok(());
+        if cx != 0 && cy != 0 {
+            let x0 = emu_px(if flip_h { x + cx } else { x }, dpi);
+            let y0 = emu_px(if flip_v { y + cy } else { y }, dpi);
+            let x1 = emu_px(if flip_h { x } else { x + cx }, dpi);
+            let y1 = emu_px(if flip_v { y } else { y + cy }, dpi);
+            if x0 == x1 && y0 == y1 {
+                return Err(unsupported());
             }
+        } else if cy != 0 {
             let y0 = emu_px(y, dpi);
             let y1 = emu_px(y + cy, dpi);
             if sw == 1 && y0 == y1 {
                 return Err(unsupported());
             }
-            paint_v_line(rgb, width, height, emu_px(x, dpi), y0, y1, sw, color);
-            return Ok(());
         }
-        let x0 = emu_px(if flip_h { x + cx } else { x }, dpi);
-        let y0 = emu_px(if flip_v { y + cy } else { y }, dpi);
-        let x1 = emu_px(if flip_h { x } else { x + cx }, dpi);
-        let y1 = emu_px(if flip_v { y } else { y + cy }, dpi);
-        if x0 == x1 && y0 == y1 {
+    } else {
+        let p0 = (
+            emu_f(if flip_h { x + cx } else { x }, dpi),
+            emu_f(if flip_v { y + cy } else { y }, dpi),
+        );
+        let p1 = (
+            emu_f(if flip_h { x } else { x + cx }, dpi),
+            emu_f(if flip_v { y } else { y + cy }, dpi),
+        );
+        let mid = (
+            (emu_f(x, dpi) + emu_f(x + cx, dpi)) * 0.5,
+            (emu_f(y, dpi) + emu_f(y + cy, dpi)) * 0.5,
+        );
+        let p0 = rotate_about(p0.0, p0.1, mid.0, mid.1, ang);
+        let p1 = rotate_about(p1.0, p1.1, mid.0, mid.1, ang);
+        if (p0.0 - p1.0).hypot(p0.1 - p1.1) <= 1e-9 {
             return Err(unsupported());
         }
-        if !paint_diag_line(rgb, width, height, x0, y0, x1, y1, sw, color) {
-            return Err(unsupported());
-        }
-        return Ok(());
     }
-    let p0 = (
-        emu_f(if flip_h { x + cx } else { x }, dpi),
-        emu_f(if flip_v { y + cy } else { y }, dpi),
-    );
-    let p1 = (
-        emu_f(if flip_h { x } else { x + cx }, dpi),
-        emu_f(if flip_v { y } else { y + cy }, dpi),
-    );
-    let mid = (
-        (emu_f(x, dpi) + emu_f(x + cx, dpi)) * 0.5,
-        (emu_f(y, dpi) + emu_f(y + cy, dpi)) * 0.5,
-    );
-    let ang = if mapped.is_some() { 0.0 } else { ang };
-    let p0 = rotate_about(p0.0, p0.1, mid.0, mid.1, ang);
-    let p1 = rotate_about(p1.0, p1.1, mid.0, mid.1, ang);
-    if (p0.0 - p1.0).hypot(p0.1 - p1.1) <= 1e-9 {
-        return Err(unsupported());
-    }
-    paint_styled_polyline(rgb, width, height, &[p0, p1], stroke_f, &style, color);
-    Ok(())
+    let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
+    paint_stroke_with_effects(
+        rgb,
+        width,
+        height,
+        dpi,
+        &effects,
+        ang,
+        box_x,
+        box_y,
+        box_w,
+        box_h,
+        flip_h,
+        flip_v,
+        color,
+        |rgb, color| {
+            if style.exact_solid() && (sw == 1 || sw == 2) && mapped.is_some() {
+                if cx == 0 || cy == 0 {
+                    if cy == 0 {
+                        paint_h_line(
+                            rgb,
+                            width,
+                            height,
+                            emu_px(x, dpi),
+                            emu_px(x + cx, dpi),
+                            emu_px(y, dpi),
+                            sw,
+                            color,
+                        );
+                        return Ok(());
+                    }
+                    let y0 = emu_px(y, dpi);
+                    let y1 = emu_px(y + cy, dpi);
+                    paint_v_line(rgb, width, height, emu_px(x, dpi), y0, y1, sw, color);
+                    return Ok(());
+                }
+                let x0 = emu_px(if flip_h { x + cx } else { x }, dpi);
+                let y0 = emu_px(if flip_v { y + cy } else { y }, dpi);
+                let x1 = emu_px(if flip_h { x } else { x + cx }, dpi);
+                let y1 = emu_px(if flip_v { y } else { y + cy }, dpi);
+                if !paint_diag_line(rgb, width, height, x0, y0, x1, y1, sw, color) {
+                    return Err(unsupported());
+                }
+                return Ok(());
+            }
+            let p0 = (
+                emu_f(if flip_h { x + cx } else { x }, dpi),
+                emu_f(if flip_v { y + cy } else { y }, dpi),
+            );
+            let p1 = (
+                emu_f(if flip_h { x } else { x + cx }, dpi),
+                emu_f(if flip_v { y } else { y + cy }, dpi),
+            );
+            let mid = (
+                (emu_f(x, dpi) + emu_f(x + cx, dpi)) * 0.5,
+                (emu_f(y, dpi) + emu_f(y + cy, dpi)) * 0.5,
+            );
+            let p0 = rotate_about(p0.0, p0.1, mid.0, mid.1, ang);
+            let p1 = rotate_about(p1.0, p1.1, mid.0, mid.1, ang);
+            paint_styled_polyline(rgb, width, height, &[p0, p1], stroke_f, &style, color);
+            Ok(())
+        },
+    )
 }
 
 /// 直线上的复合线：缺省或 `sng` 当单线；其它常见复合线画平行细线。
@@ -3149,14 +3328,10 @@ fn paint_elbow(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if sp_pr
-        .child_by_local("effectLst")
-        .is_some_and(|effects| effects.element_children().next().is_some())
-        || sp_pr.child_by_local("scene3d").is_some()
-        || sp_pr.child_by_local("sp3d").is_some()
-    {
+    if sp_pr.child_by_local("scene3d").is_some() || sp_pr.child_by_local("sp3d").is_some() {
         return Err(unsupported());
     }
+    let effects = parse_shape_effects(pkg, part, sp_pr)?;
     if sp_pr.child_by_local("solidFill").is_some()
         || sp_pr.child_by_local("gradFill").is_some()
         || sp_pr.child_by_local("blipFill").is_some()
@@ -3206,18 +3381,36 @@ fn paint_elbow(
         (emu_f(y, dpi) + emu_f(y + cy, dpi)) * 0.5,
     );
     let pts = rotate_pts(&pts, mid.0, mid.1, ang);
-    if style.exact_solid() && (sw == 1 || sw == 2) {
-        if !paint_elbow_line(rgb, width, height, &pts, sw, color) {
-            return Err(unsupported());
-        }
-        return Ok(());
-    }
-    let pts: Vec<(f64, f64)> = pts
-        .iter()
-        .map(|(px, py)| (*px as f64, *py as f64))
-        .collect();
-    paint_styled_polyline(rgb, width, height, &pts, stroke_f, &style, color);
-    Ok(())
+    let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
+    paint_stroke_with_effects(
+        rgb,
+        width,
+        height,
+        dpi,
+        &effects,
+        ang,
+        box_x,
+        box_y,
+        box_w,
+        box_h,
+        flip_h,
+        flip_v,
+        color,
+        |rgb, color| {
+            if style.exact_solid() && (sw == 1 || sw == 2) {
+                if !paint_elbow_line(rgb, width, height, &pts, sw, color) {
+                    return Err(unsupported());
+                }
+                return Ok(());
+            }
+            let pts: Vec<(f64, f64)> = pts
+                .iter()
+                .map(|(px, py)| (*px as f64, *py as f64))
+                .collect();
+            paint_styled_polyline(rgb, width, height, &pts, stroke_f, &style, color);
+            Ok(())
+        },
+    )
 }
 
 fn elbow_adj(sp_pr: &Element, name: &str) -> i64 {
@@ -3311,14 +3504,10 @@ fn paint_curve(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if sp_pr
-        .child_by_local("effectLst")
-        .is_some_and(|effects| effects.element_children().next().is_some())
-        || sp_pr.child_by_local("scene3d").is_some()
-        || sp_pr.child_by_local("sp3d").is_some()
-    {
+    if sp_pr.child_by_local("scene3d").is_some() || sp_pr.child_by_local("sp3d").is_some() {
         return Err(unsupported());
     }
+    let effects = parse_shape_effects(pkg, part, sp_pr)?;
     if sp_pr.child_by_local("solidFill").is_some()
         || sp_pr.child_by_local("gradFill").is_some()
         || sp_pr.child_by_local("blipFill").is_some()
@@ -3368,15 +3557,33 @@ fn paint_curve(
         (emu_f(y, dpi) + emu_f(y + cy, dpi)) * 0.5,
     );
     let pts = rotate_pts(&pts, mid.0, mid.1, ang);
-    if style.exact_solid() && (sw == 1 || sw == 2) {
-        if !paint_curve_line(rgb, width, height, &pts, sw, color) {
-            return Err(unsupported());
-        }
-        return Ok(());
-    }
-    let flat = flatten_beziers(&pts);
-    paint_styled_polyline(rgb, width, height, &flat, stroke_f, &style, color);
-    Ok(())
+    let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
+    paint_stroke_with_effects(
+        rgb,
+        width,
+        height,
+        dpi,
+        &effects,
+        ang,
+        box_x,
+        box_y,
+        box_w,
+        box_h,
+        flip_h,
+        flip_v,
+        color,
+        |rgb, color| {
+            if style.exact_solid() && (sw == 1 || sw == 2) {
+                if !paint_curve_line(rgb, width, height, &pts, sw, color) {
+                    return Err(unsupported());
+                }
+                return Ok(());
+            }
+            let flat = flatten_beziers(&pts);
+            paint_styled_polyline(rgb, width, height, &flat, stroke_f, &style, color);
+            Ok(())
+        },
+    )
 }
 
 fn curve_points(

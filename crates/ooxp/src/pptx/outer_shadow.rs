@@ -7,7 +7,7 @@
 //! （`dist` / `dir` 取自元素，缺省为 0，`rotWithShape` 恒为 false；带缩放或倾斜的预设
 //! 写入对应的 `sx` / `sy` / `kx` / `ky` / `algn`；`shdw13` 另画一层更远的浅色外阴影，
 //! `shdw17` / `shdw18` 另画一层方向相反的浅色外阴影）。可同时存在的简单组合会一起画。
-//! 连接符上的效果仍让整页失败。接近 Office，不是官方核或像素的唯一锁定；残差留待审页，
+//! 连接符上已覆盖的效果同样会画。接近 Office，不是官方核或像素的唯一锁定；残差留待审页，
 //! 不自动标通过。
 
 use crate::error::{Error, ErrorKind};
@@ -116,7 +116,7 @@ fn unsupported() -> Error {
 }
 
 /// `spPr` 上没有效果、空的 `effectLst`，或只含已覆盖的外阴影（含缩放或倾斜）/ 发光 / 映像（含缩放或倾斜）/ 常见柔化边缘 / 常见内阴影 / 预设阴影时返回 true。
-/// 颜色要在出图时再解析；解不出则整页失败。连接符不要用这个放行。
+/// 颜色要在出图时再解析；解不出则整页失败。连接符走同一套解析，再按描边覆盖率画已覆盖的效果。
 pub(crate) fn effect_lst_is_supported_or_empty(sp_pr: &Element) -> bool {
     effect_lst_structure_ok(sp_pr.child_by_local("effectLst"))
 }
