@@ -1,4 +1,4 @@
-//! 幻灯片形状和图片上可稳定落地的 `a:effectLst` 子集，以及只含这些已覆盖效果的 `a:effectDag`（含已命名容器）。
+//! 幻灯片形状和图片上可稳定落地的 `a:effectLst` 子集（含 `blur` 与 `fillOverlay`），以及只含这些已覆盖效果的 `a:effectDag`（含已命名容器）。
 //!
 //! 外阴影画偏移、模糊、颜色、不透明度和缩放或倾斜。发光画轮廓外的色晕。映像按局部框
 //! 对齐点做缩放或倾斜（常见垂直映像是底边翻转），并沿竖直方向淡出。常见柔化边缘按半径
@@ -100,6 +100,10 @@ pub(crate) struct ShapeEffects {
     pub reflection: Option<Reflection>,
     pub soft_edge: Option<SoftEdge>,
     pub inner_shadow: Option<InnerShadow>,
+    /// `effectLst` / `effectDag` 里已收集到 `a:blur`。
+    pub blur: bool,
+    /// `effectLst` / `effectDag` 里已收集到 `a:fillOverlay`。
+    pub fill_overlay: bool,
 }
 
 impl ShapeEffects {
@@ -110,6 +114,12 @@ impl ShapeEffects {
             && self.reflection.is_none()
             && self.soft_edge.is_none()
             && self.inner_shadow.is_none()
+            && !self.blur
+            && !self.fill_overlay
+    }
+
+    pub(crate) fn has_raster_fx(&self) -> bool {
+        self.blur || self.fill_overlay
     }
 }
 
@@ -117,7 +127,7 @@ fn unsupported() -> Error {
     Error::with_path(ErrorKind::SlideImageUnsupported, "id")
 }
 
-/// `spPr` 上没有效果、空的 `effectLst`，或只含已覆盖的外阴影（含缩放或倾斜）/ 发光 / 映像（含缩放或倾斜）/ 常见柔化边缘 / 常见内阴影 / 预设阴影时返回 true。
+/// `spPr` 上没有效果、空的 `effectLst`，或只含已覆盖的外阴影（含缩放或倾斜）/ 发光 / 映像（含缩放或倾斜）/ 常见柔化边缘 / 常见内阴影 / 预设阴影 / `blur` / `fillOverlay` 时返回 true。
 /// 颜色要在出图时再解析；解不出则整页失败。连接符走同一套解析，再按描边覆盖率画已覆盖的效果。
 pub(crate) fn effect_lst_is_supported_or_empty(sp_pr: &Element) -> bool {
     effect_lst_structure_ok(sp_pr.child_by_local("effectLst"))
@@ -127,8 +137,34 @@ fn effect_lst_structure_ok(list: Option<&Element>) -> bool {
     parse_effect_children(list).is_ok()
 }
 
+
+/// 取出 `effectLst` 或已展开 `effectDag` 里第一个已覆盖的命名子节点（`blur` / `fillOverlay`）。
+pub(crate) fn shape_effect_child<'a>(props: &'a Element, local: &str) -> Option<&'a Element> {
+    if let Some(list) = props.child_by_local("effectLst") {
+        if let Some(node) = list.child_by_local(local) {
+            return Some(node);
+        }
+    }
+    if let Some(dag) = props.child_by_local("effectDag") {
+        if let Ok(nodes) = parse_dag_effect_nodes(dag) {
+            return match local {
+                "blur" => nodes.blur,
+                "fillOverlay" => nodes.fill_overlay,
+                "outerShdw" => nodes.shadow,
+                "prstShdw" => nodes.preset_shadow,
+                "glow" => nodes.glow,
+                "reflection" => nodes.reflection,
+                "softEdge" => nodes.soft_edge,
+                "innerShdw" => nodes.inner_shadow,
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
 /// 解析 `spPr` / `pic` 上的 `a:effectLst`，或只含已覆盖效果的 `a:effectDag`（含已命名容器）。没有或空列表返回空的 `ShapeEffects`。
-/// 可同时包含一条可画的 `outerShdw`（含缩放或倾斜）、`glow`、`reflection`（含缩放或倾斜）、常见 `softEdge`、常见 `innerShdw` 和 `prstShdw`（`shdw1`–`shdw20`）。其它效果或未覆盖的属性返回错误。
+/// 可同时包含一条可画的 `outerShdw`（含缩放或倾斜）、`glow`、`reflection`（含缩放或倾斜）、常见 `softEdge`、常见 `innerShdw`、`prstShdw`（`shdw1`–`shdw20`）、`blur` 和 `fillOverlay`。其它效果或未覆盖的属性返回错误。
 pub(crate) fn parse_shape_effects(
     props: &Element,
     resolve_shadow: impl Fn(&Element) -> Option<([u8; 3], u8)>,
@@ -162,6 +198,8 @@ pub(crate) fn parse_shape_effects(
     if let Some(node) = nodes.inner_shadow {
         effects.inner_shadow = Some(read_inner_shadow(node, &resolve_shadow)?);
     }
+    effects.blur = nodes.blur.is_some();
+    effects.fill_overlay = nodes.fill_overlay.is_some();
     Ok(effects)
 }
 
@@ -180,6 +218,8 @@ struct EffectNodes<'a> {
     reflection: Option<&'a Element>,
     soft_edge: Option<&'a Element>,
     inner_shadow: Option<&'a Element>,
+    blur: Option<&'a Element>,
+    fill_overlay: Option<&'a Element>,
 }
 
 // inserted into outer_shadow.rs before parse_shape_effects is fine as new fns after parse_effect_children
@@ -202,6 +242,8 @@ fn empty_effect_nodes<'a>() -> EffectNodes<'a> {
         reflection: None,
         soft_edge: None,
         inner_shadow: None,
+        blur: None,
+        fill_overlay: None,
     }
 }
 
@@ -306,6 +348,16 @@ fn walk_dag_node<'a>(
                 nodes.preset_shadow = Some(node);
             }
         }
+        "blur" => {
+            if nodes.blur.is_none() {
+                nodes.blur = Some(node);
+            }
+        }
+        "fillOverlay" => {
+            if nodes.fill_overlay.is_none() {
+                nodes.fill_overlay = Some(node);
+            }
+        }
         _ => {}
     }
 }
@@ -319,6 +371,8 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
             reflection: None,
             soft_edge: None,
             inner_shadow: None,
+            blur: None,
+            fill_overlay: None,
         });
     };
     let mut nodes = EffectNodes {
@@ -328,6 +382,8 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
         reflection: None,
         soft_edge: None,
         inner_shadow: None,
+        blur: None,
+        fill_overlay: None,
     };
     for child in list.element_children() {
         match child.local_name() {
@@ -369,6 +425,18 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
                     return Err(unsupported());
                 }
                 nodes.preset_shadow = Some(child);
+            }
+            "blur" => {
+                if nodes.blur.is_some() {
+                    return Err(unsupported());
+                }
+                nodes.blur = Some(child);
+            }
+            "fillOverlay" => {
+                if nodes.fill_overlay.is_some() {
+                    return Err(unsupported());
+                }
+                nodes.fill_overlay = Some(child);
             }
             _ => return Err(unsupported()),
         }

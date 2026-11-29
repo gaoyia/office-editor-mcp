@@ -2395,6 +2395,9 @@ fn connector_box(x: i64, y: i64, cx: i64, cy: i64, stroke_f: f64, dpi: RenderDpi
 }
 
 fn paint_stroke_with_effects(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
     rgb: &mut [u8],
     width: u32,
     height: u32,
@@ -2437,7 +2440,10 @@ fn paint_stroke_with_effects(
             |px, py| rgb_mask_cover(&mask, width, height, px, py),
             |px, py| (stroke_color, rgb_mask_cover(&mask, width, height, px, py)),
         );
-        if paint_soft_fill_if_any(
+        if paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -2449,7 +2455,7 @@ fn paint_stroke_with_effects(
             y1,
             |px, py| rgb_mask_cover(&mask, width, height, px, py),
             |px, py| (stroke_color, rgb_mask_cover(&mask, width, height, px, py)),
-        ) {
+        )? {
             if let Some(inner) = effects.inner_shadow.as_ref() {
                 super::outer_shadow::paint_inner_shadow(
                     rgb,
@@ -2710,6 +2716,9 @@ fn paint_connector_stroke(
         }
     } else {
         paint_stroke_with_effects(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -4688,7 +4697,10 @@ fn paint_ellipse(
             |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
             |px, py| sampler.color_at(px, py),
         );
-        if paint_soft_fill_if_any(
+        if paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -4700,7 +4712,7 @@ fn paint_ellipse(
             y1,
             |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
             |px, py| sampler.color_at(px, py),
-        ) {
+        )? {
             paint_inner_shadow_if_any(
                 rgb,
                 width,
@@ -4871,7 +4883,10 @@ fn paint_round(
             },
             |px, py| sampler.color_at(px, py),
         );
-        if paint_soft_fill_if_any(
+        if paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -4889,7 +4904,7 @@ fn paint_round(
                 }
             },
             |px, py| sampler.color_at(px, py),
-        ) {
+        )? {
             paint_inner_shadow_if_any(
                 rgb,
                 width,
@@ -5125,7 +5140,10 @@ fn paint_ellipse_turned(
             &cover,
             |px, py| sampler.color_at(px, py),
         );
-        if paint_soft_fill_if_any(
+        if paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -5137,7 +5155,7 @@ fn paint_ellipse_turned(
             y1,
             &cover,
             |px, py| sampler.color_at(px, py),
-        ) {
+        )? {
             paint_inner_shadow_if_any(
                 rgb, width, height, dpi, effects, oval.ang, x0, y0, x1, y1, &cover,
             );
@@ -5293,7 +5311,10 @@ fn paint_round_turned(
             &cover,
             |px, py| sampler.color_at(px, py),
         );
-        if paint_soft_fill_if_any(
+        if paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -5305,7 +5326,7 @@ fn paint_round_turned(
             y1,
             &cover,
             |px, py| sampler.color_at(px, py),
-        ) {
+        )? {
             paint_inner_shadow_if_any(
                 rgb, width, height, dpi, effects, round.ang, x0, y0, x1, y1, &cover,
             );
@@ -10048,6 +10069,95 @@ fn paint_parsed_outer_shadow(
     );
 }
 
+
+fn rasterize_covered_fill(
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+    color_at: impl Fn(i32, i32) -> ([u8; 3], u8),
+) -> Rgba {
+    let w = (x1 - x0).max(0) as u32;
+    let h = (y1 - y0).max(0) as u32;
+    let mut px = vec![0_u8; (w as usize) * (h as usize) * 4];
+    if w == 0 || h == 0 {
+        return Rgba { w, h, px };
+    }
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cov = cover(x, y);
+            if cov == 0 {
+                continue;
+            }
+            let (rgb, a) = color_at(x, y);
+            let a = ((u16::from(a) * u16::from(cov) + 127) / 255) as u8;
+            if a == 0 {
+                continue;
+            }
+            let i = (((y - y0) as u32 * w + (x - x0) as u32) * 4) as usize;
+            px[i] = rgb[0];
+            px[i + 1] = rgb[1];
+            px[i + 2] = rgb[2];
+            px[i + 3] = a;
+        }
+    }
+    Rgba { w, h, px }
+}
+
+fn paint_fill_effects_if_any(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+    color_at: impl Fn(i32, i32) -> ([u8; 3], u8),
+) -> Result<bool, Error> {
+    if !effects.has_raster_fx() {
+        return Ok(paint_soft_fill_if_any(
+            rgb, width, height, dpi, effects, x0, y0, x1, y1, cover, color_at,
+        ));
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return Ok(false);
+    }
+    let mut image = rasterize_covered_fill(x0, y0, x1, y1, cover, color_at);
+    let mut pad_x = 0_i32;
+    let mut pad_y = 0_i32;
+    if let Some(overlay) = super::outer_shadow::shape_effect_child(sp_pr, "fillOverlay") {
+        apply_fill_overlay(pkg, part, &mut image, overlay, dpi)?;
+    }
+    if let Some(blur) = super::outer_shadow::shape_effect_child(sp_pr, "blur") {
+        let before_w = image.w;
+        let before_h = image.h;
+        apply_blip_blur(&mut image, blur, dpi)?;
+        pad_x = (image.w as i32 - before_w as i32) / 2;
+        pad_y = (image.h as i32 - before_h as i32) / 2;
+    }
+    blit_image_window(
+        rgb,
+        width,
+        height,
+        x0 - pad_x,
+        y0 - pad_y,
+        image.w,
+        image.h,
+        &image,
+        0,
+        0,
+        |_, _| 255,
+    );
+    Ok(true)
+}
+
 fn paint_soft_fill_if_any(
     rgb: &mut [u8],
     width: u32,
@@ -10447,7 +10557,10 @@ fn paint_geom_layers(
                 |px, py| layers_cover(px, py, &fill_parts),
                 |px, py| sampler.color_at(px, py),
             );
-            if paint_soft_fill_if_any(
+            if paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
                 rgb,
                 width,
                 height,
@@ -10459,7 +10572,7 @@ fn paint_geom_layers(
                 y1,
                 |px, py| layers_cover(px, py, &fill_parts),
                 |px, py| sampler.color_at(px, py),
-            ) {
+            )? {
                 paint_inner_shadow_if_any(
                     rgb,
                     width,
@@ -10718,7 +10831,10 @@ fn paint_rect_effects(
             },
             |px, py| sampler.color_at(px, py),
         );
-        let painted = paint_soft_fill_if_any(
+        let painted = paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -10736,7 +10852,7 @@ fn paint_rect_effects(
                 }
             },
             |px, py| sampler.color_at(px, py),
-        );
+        )?;
         return Ok(painted);
     }
     let cxp = xf + wf / 2.0;
@@ -10770,7 +10886,10 @@ fn paint_rect_effects(
         let sampler =
             shape_fill_sampler(pkg, part, sp_pr, xf, yf, wf, hf, ang, flip_h, flip_v, dpi)
                 .with_local_outline(vec![rect_local_ring(wf, hf)]);
-        paint_soft_fill_if_any(
+        paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -10782,7 +10901,7 @@ fn paint_rect_effects(
             y1,
             |px, py| poly_cover_rings(f64::from(px) + 0.5, f64::from(py) + 0.5, &[&ring]),
             |px, py| sampler.color_at(px, py),
-        )
+        )?
     } else {
         false
     };
@@ -10852,6 +10971,9 @@ fn paint_pic_inner_shadow(
 }
 
 fn paint_pic_effects(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
     rgb: &mut [u8],
     width: u32,
     height: u32,
@@ -10866,7 +10988,7 @@ fn paint_pic_effects(
     flip_h: bool,
     flip_v: bool,
     rot: f64,
-) -> bool {
+) -> Result<bool, Error> {
     let xf = f64::from(dest_x);
     let yf = f64::from(dest_y);
     let wf = f64::from(dest_w);
@@ -10927,9 +11049,12 @@ fn paint_pic_effects(
         rgb, width, height, dpi, effects, rot, xf, yf, wf, hf, flip_h, flip_v, x0, y0, x1, y1,
         &cover, &color_at,
     );
-    paint_soft_fill_if_any(
+    Ok(paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
         rgb, width, height, dpi, effects, x0, y0, x1, y1, &cover, &color_at,
-    )
+    )?)
 }
 
 enum FillSampler {
@@ -11550,9 +11675,9 @@ fn blit_pic(
         let effects = parse_shape_effects(pkg, slide_part, sp_pr)?;
         if !effects.is_empty() {
             if paint_pic_effects(
-                rgb, width, height, dpi, &effects, &image, crop, dest_x, dest_y, dest_w, dest_h,
+                pkg, slide_part, sp_pr, rgb, width, height, dpi, &effects, &image, crop, dest_x, dest_y, dest_w, dest_h,
                 flip_h, flip_v, rot,
-            ) {
+            )? {
                 paint_pic_inner_shadow(
                     rgb, width, height, dpi, &effects, dest_x, dest_y, dest_w, dest_h, flip_h,
                     flip_v, rot,

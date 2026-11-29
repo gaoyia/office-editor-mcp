@@ -7150,6 +7150,44 @@ fn effect_dag_outer_shadow_and_named_container_are_drawn_on_a_rect() {
 }
 
 #[test]
+fn effect_lst_blur_and_fill_overlay_are_drawn_on_a_rect() {
+    let mid = solid_shape_deck("lst-overlay", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("lst-overlay-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            concat!(
+                r#"<a:effectLst>"#,
+                r#"<a:fillOverlay blend="over">"#,
+                r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#,
+                r#"</a:fillOverlay></a:effectLst>"#,
+            ),
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "lst-overlay-out");
+    let page = rgb_at(0xAABBCC);
+    let over = rgb_at(0xFF0000);
+    assert_eq!(pixel(&rgb, w, 192, 96), over, "opaque fillOverlay should replace the fill");
+    assert_eq!(pixel(&rgb, w, 271, 135), over);
+    assert_eq!(pixel(&rgb, w, 191, 96), page);
+
+    let mid = solid_shape_deck("lst-blur", "rect", 1_828_800, 914_400, 80, 40);
+    let deck = tmp("lst-blur-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(
+            xml,
+            r#"<a:effectLst><a:blur rad="38100" grow="1"/></a:effectLst>"#,
+        )
+    });
+    let (w, rgb) = export_slide_png(&deck, "lst-blur-out");
+    let fill = rgb_at(0x112233);
+    assert_eq!(pixel(&rgb, w, 220, 110), fill, "blur should keep the fill center");
+    let leaked = pixel(&rgb, w, 188, 96);
+    assert_ne!(leaked, page, "grow blur should leak past the hard left edge");
+    assert_ne!(leaked, fill);
+}
+
+#[test]
 fn outer_shadow_blur_softens_the_offset_edge() {
     let mid = solid_shape_deck("shdw-blur", "rect", 1_828_800, 914_400, 80, 40);
     let deck = tmp("shdw-blur-deck");
