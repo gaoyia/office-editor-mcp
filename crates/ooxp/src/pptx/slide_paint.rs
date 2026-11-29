@@ -4,7 +4,7 @@
 //! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
 //! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；Windows 上 JPEG、GIF、BMP、TIFF、WebP，以及 EMF 和 WMF 同样走这条路径。视频或音频的海报若是这些格式同样画，不解码媒体流。
 //! 组合可按任意角度绕中心旋转：90 度倍数仍走整数换算；其它角度把组内已覆盖对象绕中心旋转后贴回。
-//! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。已覆盖的外阴影、发光、映像、柔化边缘、内阴影和预设阴影也会画在连接符上，残差不自动标通过。形状上的 `scene3d` / `sp3d` 不再整页失败：正交正面相机下的顶棱台会画，常见挤出会画侧壁近似，残差不自动标通过。
+//! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。已覆盖的外阴影、发光、映像、柔化边缘、内阴影和预设阴影也会画在连接符上，残差不自动标通过。连接符上的形状填充会忽略，不再整页失败。连接符线条上的两停点线性渐变会画。形状上的 `scene3d` / `sp3d` 不再整页失败：正交正面相机下的顶棱台会画，常见挤出会画侧壁近似，残差不自动标通过。
 
 use std::io::Cursor;
 
@@ -2184,6 +2184,122 @@ fn paint_stroke_with_effects(
     Ok(())
 }
 
+fn paint_connector_stroke(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+    shape_rot: f64,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+    flip_h: bool,
+    flip_v: bool,
+    stroke: ConnectorStroke,
+    mut paint_stroke: impl FnMut(&mut [u8], [u8; 3]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let Some(grad) = stroke.grad else {
+        return paint_stroke_with_effects(
+            rgb,
+            width,
+            height,
+            dpi,
+            effects,
+            shape_rot,
+            box_x,
+            box_y,
+            box_w,
+            box_h,
+            flip_h,
+            flip_v,
+            stroke.color,
+            paint_stroke,
+        );
+    };
+    let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
+    paint_stroke(&mut mask, [255, 255, 255])?;
+    let bounds = rgb_mask_bounds(&mask, width, height);
+    if !effects.is_empty() {
+        if let Some((x0, y0, x1, y1)) = bounds {
+            paint_shape_effects(
+                rgb,
+                width,
+                height,
+                dpi,
+                effects,
+                shape_rot,
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+                flip_h,
+                flip_v,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| rgb_mask_cover(&mask, width, height, px, py),
+                |px, py| (stroke.color, rgb_mask_cover(&mask, width, height, px, py)),
+            );
+        }
+    }
+    apply_gradient_stroke_mask(
+        rgb, width, height, &mask, &grad, box_x, box_y, box_w, box_h,
+    );
+    if let (Some((x0, y0, x1, y1)), Some(inner)) = (bounds, effects.inner_shadow.as_ref()) {
+        super::outer_shadow::paint_inner_shadow(
+            rgb,
+            width,
+            height,
+            dpi,
+            inner,
+            shape_rot,
+            x0,
+            y0,
+            x1,
+            y1,
+            |px, py| rgb_mask_cover(&mask, width, height, px, py),
+        );
+    }
+    Ok(())
+}
+
+fn apply_gradient_stroke_mask(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    mask: &[u8],
+    grad: &LinearGrad,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+) {
+    let Some((x0, y0, x1, y1)) = rgb_mask_bounds(mask, width, height) else {
+        return;
+    };
+    let bx = box_x.round() as i32;
+    let by = box_y.round() as i32;
+    let bw = box_w.round().max(1.0) as i32;
+    let bh = box_h.round().max(1.0) as i32;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cov = rgb_mask_cover(mask, width, height, x, y);
+            if cov == 0 {
+                continue;
+            }
+            let (color, alpha) = grad_at_px(grad, x, y, bx, by, bw, bh);
+            if alpha == 0 {
+                continue;
+            }
+            let cov = ((u16::from(cov) * u16::from(alpha)) / 255) as u8;
+            blend(rgb, width, height, x, y, color, cov);
+        }
+    }
+}
+
 fn paint_cxn(
     pkg: &Package,
     part: &str,
@@ -2229,13 +2345,6 @@ fn paint_line(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    if sp_pr.child_by_local("solidFill").is_some()
-        || sp_pr.child_by_local("gradFill").is_some()
-        || sp_pr.child_by_local("blipFill").is_some()
-        || sp_pr.child_by_local("pattFill").is_some()
-    {
-        return Err(unsupported());
-    }
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
     };
@@ -2253,7 +2362,8 @@ fn paint_line(
     if cx == 0 && cy == 0 {
         return Err(unsupported());
     }
-    let (color, stroke_f) = line_stroke(pkg, part, sp, sp_pr, dpi)?;
+    let stroke = connector_stroke(pkg, part, sp, sp_pr, dpi)?;
+    let stroke_f = stroke.width;
     if stroke_f <= 0.0 {
         return Err(unsupported());
     }
@@ -2296,7 +2406,7 @@ fn paint_line(
         }
     }
     let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
-    paint_stroke_with_effects(
+    paint_connector_stroke(
         rgb,
         width,
         height,
@@ -2309,7 +2419,7 @@ fn paint_line(
         box_h,
         flip_h,
         flip_v,
-        color,
+        stroke,
         |rgb, color| {
             if style.exact_solid() && (sw == 1 || sw == 2) && mapped.is_some() {
                 if cx == 0 || cy == 0 {
@@ -3323,13 +3433,6 @@ fn paint_elbow(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    if sp_pr.child_by_local("solidFill").is_some()
-        || sp_pr.child_by_local("gradFill").is_some()
-        || sp_pr.child_by_local("blipFill").is_some()
-        || sp_pr.child_by_local("pattFill").is_some()
-    {
-        return Err(unsupported());
-    }
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
     };
@@ -3345,7 +3448,8 @@ fn paint_elbow(
     if cx == 0 && cy == 0 {
         return Err(unsupported());
     }
-    let (color, stroke_f) = line_stroke(pkg, part, sp, sp_pr, dpi)?;
+    let stroke = connector_stroke(pkg, part, sp, sp_pr, dpi)?;
+    let stroke_f = stroke.width;
     if stroke_f <= 0.0 {
         return Err(unsupported());
     }
@@ -3373,7 +3477,7 @@ fn paint_elbow(
     );
     let pts = rotate_pts(&pts, mid.0, mid.1, ang);
     let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
-    paint_stroke_with_effects(
+    paint_connector_stroke(
         rgb,
         width,
         height,
@@ -3386,7 +3490,7 @@ fn paint_elbow(
         box_h,
         flip_h,
         flip_v,
-        color,
+        stroke,
         |rgb, color| {
             if style.exact_solid() && (sw == 1 || sw == 2) {
                 if !paint_elbow_line(rgb, width, height, &pts, sw, color) {
@@ -3496,13 +3600,6 @@ fn paint_curve(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    if sp_pr.child_by_local("solidFill").is_some()
-        || sp_pr.child_by_local("gradFill").is_some()
-        || sp_pr.child_by_local("blipFill").is_some()
-        || sp_pr.child_by_local("pattFill").is_some()
-    {
-        return Err(unsupported());
-    }
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Err(unsupported());
     };
@@ -3518,7 +3615,8 @@ fn paint_curve(
     if cx == 0 && cy == 0 {
         return Err(unsupported());
     }
-    let (color, stroke_f) = line_stroke(pkg, part, sp, sp_pr, dpi)?;
+    let stroke = connector_stroke(pkg, part, sp, sp_pr, dpi)?;
+    let stroke_f = stroke.width;
     if stroke_f <= 0.0 {
         return Err(unsupported());
     }
@@ -3546,7 +3644,7 @@ fn paint_curve(
     );
     let pts = rotate_pts(&pts, mid.0, mid.1, ang);
     let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
-    paint_stroke_with_effects(
+    paint_connector_stroke(
         rgb,
         width,
         height,
@@ -3559,7 +3657,7 @@ fn paint_curve(
         box_h,
         flip_h,
         flip_v,
-        color,
+        stroke,
         |rgb, color| {
             if style.exact_solid() && (sw == 1 || sw == 2) {
                 if !paint_curve_line(rgb, width, height, &pts, sw, color) {
@@ -4966,6 +5064,50 @@ fn stroke_width_f(sp_pr: &Element, dpi: RenderDpi) -> f64 {
 }
 
 /// 直线描边色：显式 `a:ln/a:solidFill`，或 `p:style` 的 `lnRef` 主题色。宽度缺省按 1 像素。
+
+#[derive(Clone, Copy)]
+struct ConnectorStroke {
+    color: [u8; 3],
+    width: f64,
+    grad: Option<LinearGrad>,
+}
+
+fn connector_stroke(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+    dpi: RenderDpi,
+) -> Result<ConnectorStroke, Error> {
+    if let Some(ln) = sp_pr.child_by_local("ln") {
+        if ln.child_by_local("pattFill").is_some() || ln.child_by_local("blipFill").is_some() {
+            return Err(unsupported());
+        }
+        if ln.child_by_local("gradFill").is_some() {
+            let grad = line_linear_gradient(sp_pr).ok_or_else(unsupported)?;
+            return Ok(ConnectorStroke {
+                color: grad.start.color,
+                width: stroke_width_f(sp_pr, dpi),
+                grad: Some(grad),
+            });
+        }
+    }
+    let (color, width) = line_stroke(pkg, part, sp, sp_pr, dpi)?;
+    Ok(ConnectorStroke {
+        color,
+        width,
+        grad: None,
+    })
+}
+
+fn line_linear_gradient(sp_pr: &Element) -> Option<LinearGrad> {
+    let grad = linear_gradient_el(sp_pr.child_by_local("ln")?.child_by_local("gradFill")?)?;
+    if grad.path.is_some() {
+        return None;
+    }
+    Some(grad)
+}
+
 fn line_stroke(
     pkg: &Package,
     part: &str,
@@ -5095,7 +5237,10 @@ struct LinearGrad {
 }
 
 fn linear_gradient(sp_pr: &Element) -> Option<LinearGrad> {
-    let grad = sp_pr.child_by_local("gradFill")?;
+    linear_gradient_el(sp_pr.child_by_local("gradFill")?)
+}
+
+fn linear_gradient_el(grad: &Element) -> Option<LinearGrad> {
     let stops: Vec<&Element> = grad
         .child_by_local("gsLst")?
         .element_children()

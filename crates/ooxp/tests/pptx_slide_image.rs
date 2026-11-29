@@ -6613,6 +6613,166 @@ fn connector_with_scene3d_still_exports() {
     );
 }
 
+
+fn replace_cxn_no_fill(block: &str, fill_xml: &str) -> String {
+    if !block.contains("<a:noFill/>") {
+        panic!("connector is missing a:noFill");
+    }
+    block.replacen("<a:noFill/>", fill_xml, 1)
+}
+
+fn replace_cxn_ln_fill(block: &str, fill_xml: &str) -> String {
+    let ln = block
+        .find("<a:ln")
+        .unwrap_or_else(|| panic!("connector is missing a:ln"));
+    let rel = block[ln..]
+        .find("<a:solidFill>")
+        .unwrap_or_else(|| panic!("connector line is missing a:solidFill"));
+    let start = ln + rel;
+    let rel_end = block[start..]
+        .find("</a:solidFill>")
+        .unwrap_or_else(|| panic!("connector line is missing a:solidFill end"));
+    let end = start + rel_end + "</a:solidFill>".len();
+    format!("{}{}{}", &block[..start], fill_xml, &block[end..])
+}
+
+fn map_cxn_rewrite(mid: &std::path::Path, tag: &str, f: impl FnOnce(&str) -> String) -> std::path::PathBuf {
+    let deck = tmp(tag);
+    rewrite_slide(mid, &deck, |xml| map_cxn_sp(xml, f));
+    deck
+}
+
+const CXN_RED_FILL: &str = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
+const CXN_LINE_GRAD: &str = concat!(
+    r#"<a:gradFill><a:gsLst>"#,
+    r#"<a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs>"#,
+    r#"<a:gs pos="100000"><a:srgbClr val="FFFF00"/></a:gs>"#,
+    r#"</a:gsLst><a:lin ang="0" scaled="0"/></a:gradFill>"#,
+);
+
+#[test]
+fn connector_shape_fill_is_ignored_and_matches_a_plain_stroke() {
+    let mid = connector_deck(
+        "cxn-spfill",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let plain = flatten_connector(&mid, "cxn-spfill-plain");
+    let filled = map_cxn_rewrite(&plain, "cxn-spfill-red", |block| {
+        replace_cxn_no_fill(block, CXN_RED_FILL)
+    });
+    let (w_plain, rgb_plain) = export_slide_png(&plain, "cxn-spfill-plain-out");
+    let (w, rgb) = export_slide_png(&filled, "cxn-spfill-red-out");
+    assert_eq!(w, 1280);
+    assert_eq!(w_plain, 1280);
+    assert_eq!(rgb, rgb_plain, "shape fill on a connector must not change pixels");
+    assert_eq!(pixel(&rgb, w, 200, 96), [0, 0, 0], "connector body stays black");
+    assert_eq!(pixel(&rgb, w, 200, 90), rgb_at(0xAABBCC), "page is not filled red");
+}
+
+#[test]
+fn bent_and_curved_connector_shape_fills_still_export() {
+    for (tag, prst, cx, cy) in [
+        ("cxn-spfill-bent", "bentConnector2", 80 * 9525, 80 * 9525),
+        ("cxn-spfill-curve", "curvedConnector2", 80 * 9525, 80 * 9525),
+    ] {
+        let mid = connector_deck(tag, prst, 1_828_800, 914_400, cx, cy);
+        let thick = map_cxn_rewrite(&mid, &format!("{tag}-thick"), |block| {
+            block.replace(r#"w="12700""#, r#"w="19050""#)
+        });
+        let filled = map_cxn_rewrite(&thick, &format!("{tag}-red"), |block| {
+            replace_cxn_no_fill(block, CXN_RED_FILL)
+        });
+        let (w, rgb) = export_slide_png(&filled, &format!("{tag}-out"));
+        assert_eq!(w, 1280);
+        let page = rgb_at(0xAABBCC);
+        assert_eq!(pixel(&rgb, w, 50, 50), page, "{tag} far pixel stays the page");
+        let mut ink = 0u32;
+        let mut red = 0u32;
+        for y in 90..180 {
+            for x in 180..280 {
+                let p = pixel(&rgb, w, x, y);
+                if p != page {
+                    ink += 1;
+                    if p[0] >= 200 && p[1] < 40 && p[2] < 40 {
+                        red += 1;
+                    }
+                }
+            }
+        }
+        assert!(ink >= 80, "{tag} should still paint a stroke ink={ink}");
+        assert_eq!(red, 0, "{tag} shape fill should be ignored red={red}");
+    }
+}
+
+#[test]
+fn connector_linear_gradient_stroke_shows_red_and_yellow() {
+    let mid = connector_deck(
+        "cxn-lngrad",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "cxn-lngrad-2px");
+    let deck = map_cxn_rewrite(&two, "cxn-lngrad-deck", |block| {
+        replace_cxn_ln_fill(block, CXN_LINE_GRAD)
+    });
+    let (w, rgb) = export_slide_png(&deck, "cxn-lngrad-out");
+    assert_eq!(w, 1280);
+    let page = rgb_at(0xAABBCC);
+    let left = pixel(&rgb, w, 193, 96);
+    let right = pixel(&rgb, w, 270, 96);
+    assert_ne!(left, page, "left stroke {left:?}");
+    assert_ne!(right, page, "right stroke {right:?}");
+    assert!(
+        left[0] >= 200 && left[1] < right[1],
+        "left should be redder than the right {left:?} {right:?}"
+    );
+    assert!(
+        right[0] >= 200 && right[1] >= 200 && right[1] > left[1],
+        "right should be yellower than the left {left:?} {right:?}"
+    );
+}
+
+#[test]
+fn bent_connector_linear_gradient_stroke_shows_red_and_yellow() {
+    let mid = connector_deck(
+        "cxn-bent-lngrad",
+        "bentConnector2",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        80 * 9525,
+    );
+    let thick = map_cxn_rewrite(&mid, "cxn-bent-lngrad-thick", |block| {
+        block.replace(r#"w="12700""#, r#"w="19050""#)
+    });
+    let deck = map_cxn_rewrite(&thick, "cxn-bent-lngrad-deck", |block| {
+        replace_cxn_ln_fill(block, CXN_LINE_GRAD)
+    });
+    let (w, rgb) = export_slide_png(&deck, "cxn-bent-lngrad-out");
+    assert_eq!(w, 1280);
+    let page = rgb_at(0xAABBCC);
+    let left = pixel(&rgb, w, 193, 96);
+    let right = pixel(&rgb, w, 271, 160);
+    assert_ne!(left, page, "left/top stroke {left:?}");
+    assert_ne!(right, page, "right/bottom stroke {right:?}");
+    assert!(
+        left[0] >= 200 && left[1] < right[1],
+        "left should be redder {left:?} {right:?}"
+    );
+    assert!(
+        right[0] >= 200 && right[1] >= 180,
+        "right vertical should be yellow {right:?}"
+    );
+}
+
+
 fn glow_xml(rad: &str, color_xml: &str) -> String {
     format!(r#"<a:glow rad="{rad}">{color_xml}</a:glow>"#)
 }
