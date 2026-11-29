@@ -4,7 +4,7 @@
 //! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
 //! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；Windows 上 JPEG、GIF、BMP、TIFF、WebP，以及 EMF 和 WMF 同样走这条路径。视频或音频的海报若是这些格式同样画，不解码媒体流。
 //! 组合可按任意角度绕中心旋转：90 度倍数仍走整数换算；其它角度把组内已覆盖对象绕中心旋转后贴回。
-//! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。已覆盖的外阴影、发光、映像、柔化边缘、内阴影和预设阴影也会画在连接符上，残差不自动标通过。
+//! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。已覆盖的外阴影、发光、映像、柔化边缘、内阴影和预设阴影也会画在连接符上，残差不自动标通过。形状上的 `scene3d` / `sp3d` 不再整页失败：正交正面相机下的顶棱台会画，常见挤出会画侧壁近似，残差不自动标通过。
 
 use std::io::Cursor;
 
@@ -778,7 +778,7 @@ fn paint_sp(
 /// 顶点按默认或仅含 `val N` 的 adj 计算，可按 flip 与任意旋转绕框中心变换。
 /// 环形按偶奇规则留出内孔。弧形的填充按扇形来画，有简单实线时另描弧线。
 /// 带引出线的边框标注在有简单实线时画出引出线。
-/// 两停点线性渐变（含非直角）和两停点 `circle`/`rect`/`shape` 路径渐变（`a:path`）以及 blipFill（简单拉伸、平铺或非负 fillRect 内缩）会画（含旋转或翻转，按局部框取样，残差不自动标通过）。三维，以及不能求值的自定义路径或未打包官方定义的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。预设阴影会把 shdw1–shdw20 映射为已落地的外阴影并画在填充下面（含缩放或倾斜的预设）。带缩放或倾斜的外阴影和带缩放或倾斜的映像也会画。连接符上已覆盖的效果同样会画。
+/// 两停点线性渐变（含非直角）和两停点 `circle`/`rect`/`shape` 路径渐变（`a:path`）以及 blipFill（简单拉伸、平铺或非负 fillRect 内缩）会画（含旋转或翻转，按局部框取样，残差不自动标通过）。正交正面相机下的顶棱台和常见挤出侧壁会画，残差不自动标通过；`scene3d` / `sp3d` 不再仅因此整页失败。不能求值的自定义路径或未打包官方定义的预设，整页失败。可解析的外阴影、常见发光和常见垂直映像会画在填充下面，残差不自动标通过。不透明的两种纯色预设图案会画，残差不自动标通过。常见柔化边缘会按半径模糊形状边缘。常见内阴影会按模糊、偏移和颜色叠在填充上。预设阴影会把 shdw1–shdw20 映射为已落地的外阴影并画在填充下面（含缩放或倾斜的预设）。带缩放或倾斜的外阴影和带缩放或倾斜的映像也会画。连接符上已覆盖的效果同样会画。
 /// 简单描边可省略不画。
 fn paint_preset_geom(
     pkg: &Package,
@@ -792,9 +792,6 @@ fn paint_preset_geom(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if sp_pr.child_by_local("scene3d").is_some() || sp_pr.child_by_local("sp3d").is_some() {
-        return Err(unsupported());
-    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
         return Ok(());
@@ -2231,9 +2228,6 @@ fn paint_line(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if sp_pr.child_by_local("scene3d").is_some() || sp_pr.child_by_local("sp3d").is_some() {
-        return Err(unsupported());
-    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     if sp_pr.child_by_local("solidFill").is_some()
         || sp_pr.child_by_local("gradFill").is_some()
@@ -3328,9 +3322,6 @@ fn paint_elbow(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if sp_pr.child_by_local("scene3d").is_some() || sp_pr.child_by_local("sp3d").is_some() {
-        return Err(unsupported());
-    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     if sp_pr.child_by_local("solidFill").is_some()
         || sp_pr.child_by_local("gradFill").is_some()
@@ -3504,9 +3495,6 @@ fn paint_curve(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if sp_pr.child_by_local("scene3d").is_some() || sp_pr.child_by_local("sp3d").is_some() {
-        return Err(unsupported());
-    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     if sp_pr.child_by_local("solidFill").is_some()
         || sp_pr.child_by_local("gradFill").is_some()
@@ -3716,6 +3704,36 @@ fn paint_rect(
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if let Some(three) = super::shape3d::Shape3D::parse(sp_pr, dpi) {
+        if three.has_visible_extrusion() {
+            if let Some(xfrm) = sp_pr.child_by_local("xfrm") {
+                let (x, y, cx, cy) = map_box(xfrm, chain);
+                let (x, y, w, h) = (
+                    emu_px(x, dpi),
+                    emu_px(y, dpi),
+                    emu_px(cx, dpi),
+                    emu_px(cy, dpi),
+                );
+                if w > 0 && h > 0 {
+                    let face = sp_pr
+                        .child_by_local("solidFill")
+                        .and_then(opaque_rgb);
+                    super::shape3d::paint_extrusion(
+                        rgb,
+                        width,
+                        height,
+                        &three,
+                        x,
+                        y,
+                        x + w,
+                        y + h,
+                        |px, py| super::shape3d::rect_cover(px, py, x, y, w, h),
+                        face,
+                    );
+                }
+            }
+        }
+    }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
     if !effects.is_empty() {
         if paint_rect_effects(pkg, part, sp_pr, chain, dpi, rgb, width, height, &effects)? {
@@ -7745,8 +7763,6 @@ fn stroked_rect(
     dpi: RenderDpi,
 ) -> Result<Option<StrokedRect>, Error> {
     if !super::outer_shadow::effect_lst_is_supported_or_empty(sp_pr)
-        || sp_pr.child_by_local("scene3d").is_some()
-        || sp_pr.child_by_local("sp3d").is_some()
     {
         return Ok(None);
     }
@@ -7876,8 +7892,6 @@ fn plain_box(
 ) -> Option<(i32, i32, i32, i32)> {
     let sp_pr = sp.child_by_local("spPr")?;
     if !super::outer_shadow::effect_lst_is_supported_or_empty(sp_pr)
-        || sp_pr.child_by_local("scene3d").is_some()
-        || sp_pr.child_by_local("sp3d").is_some()
     {
         return None;
     }
@@ -8173,6 +8187,22 @@ fn paint_rect_inner_and_tx(
     w: i32,
     h: i32,
 ) {
+    if w > 0 && h > 0 {
+        if let Some(three) = super::shape3d::Shape3D::parse(sp_pr, dpi) {
+            let cover = |px, py| super::shape3d::rect_cover(px, py, x, y, w, h);
+            if three.has_bevel() {
+                super::shape3d::paint_bevel(
+                    rgb, width, height, &three, x, y, x + w, y + h, cover,
+                );
+            }
+            if three.has_contour() {
+                let face = sp_pr.child_by_local("solidFill").and_then(opaque_rgb);
+                super::shape3d::paint_contour(
+                    rgb, width, height, &three, x, y, x + w, y + h, cover, face,
+                );
+            }
+        }
+    }
     paint_rect_inner_shadow(sp_pr, chain, dpi, rgb, width, height, effects);
     if w > 0 && h > 0 {
         paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
@@ -8310,6 +8340,33 @@ fn paint_geom_layers(
         })
         .filter(|parts: &Vec<&[(f64, f64)]>| !parts.is_empty())
         .collect();
+    let mut fill_bounds: Option<(i32, i32, i32, i32)> = None;
+    for parts in &fill_parts {
+        if let Some(b) = rings_pixel_bounds(parts) {
+            fill_bounds = Some(match fill_bounds {
+                None => b,
+                Some((x0, y0, x1, y1)) => (x0.min(b.0), y0.min(b.1), x1.max(b.2), y1.max(b.3)),
+            });
+        }
+    }
+    let three = super::shape3d::Shape3D::parse(sp_pr, dpi);
+    if let (Some(three), Some((x0, y0, x1, y1))) = (three.as_ref(), fill_bounds) {
+        if three.has_visible_extrusion() {
+            let face = preset_fill_color(pkg, part, sp_pr).ok().flatten();
+            super::shape3d::paint_extrusion(
+                rgb,
+                width,
+                height,
+                three,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| layers_cover(px, py, &fill_parts),
+                face,
+            );
+        }
+    }
     if !effects.is_empty() && !fill_parts.is_empty() {
         let mut bounds: Option<(i32, i32, i32, i32)> = None;
         for parts in &fill_parts {
@@ -8451,6 +8508,36 @@ fn paint_geom_layers(
                 height,
                 &layer.rings,
                 super::geom_path::shade_rgb(color, layer.fill),
+            );
+        }
+    }
+    if let (Some(three), Some((x0, y0, x1, y1))) = (three.as_ref(), fill_bounds) {
+        if three.has_bevel() {
+            super::shape3d::paint_bevel(
+                rgb,
+                width,
+                height,
+                three,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| layers_cover(px, py, &fill_parts),
+            );
+        }
+        if three.has_contour() {
+            let face = preset_fill_color(pkg, part, sp_pr).ok().flatten();
+            super::shape3d::paint_contour(
+                rgb,
+                width,
+                height,
+                three,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| layers_cover(px, py, &fill_parts),
+                face,
             );
         }
     }
@@ -9235,8 +9322,6 @@ fn paint_rotated_opaque_rect(
         return Ok(false);
     }
     if !super::outer_shadow::effect_lst_is_supported_or_empty(sp_pr)
-        || sp_pr.child_by_local("scene3d").is_some()
-        || sp_pr.child_by_local("sp3d").is_some()
     {
         return Ok(false);
     }

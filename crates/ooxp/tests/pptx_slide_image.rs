@@ -6514,6 +6514,105 @@ fn connector_glow_and_reflection_still_export() {
     assert_ne!(refl, [0, 0, 0]);
 }
 
+fn shape3d_front_bevel_xml() -> &'static str {
+    concat!(
+        r#"<a:scene3d><a:camera prst="orthographicFront"/>"#,
+        r#"<a:lightRig rig="threePt" dir="t"/></a:scene3d>"#,
+        r#"<a:sp3d prstMaterial="warmMatte">"#,
+        r#"<a:bevelT w="76200" h="76200" prst="circle"/></a:sp3d>"#,
+    )
+}
+
+fn shape3d_iso_extrusion_xml() -> &'static str {
+    concat!(
+        r#"<a:scene3d><a:camera prst="isometricOffAxis1Right"/>"#,
+        r#"<a:lightRig rig="threePt" dir="t"/></a:scene3d>"#,
+        r#"<a:sp3d extrusionH="457200" prstMaterial="warmMatte">"#,
+        r#"<a:extrusionClr><a:srgbClr val="000000"/></a:extrusionClr></a:sp3d>"#,
+    )
+}
+
+#[test]
+fn rect_top_bevel_is_drawn() {
+    let mid = solid_shape_deck("bevel-rect", "rect", 1_828_800, 914_400, 80, 80);
+    let deck = tmp("bevel-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, shape3d_front_bevel_xml())
+    });
+    let (w, rgb) = export_slide_png(&deck, "bevel-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(w, 1280);
+    let center = pixel(&rgb, w, 232, 136);
+    assert_ne!(center, page, "3D rect body should be visible {center:?}");
+    let top = pixel(&rgb, w, 232, 97);
+    let bottom = pixel(&rgb, w, 232, 174);
+    assert_ne!(top, page, "bevel top {top:?}");
+    assert_ne!(bottom, page, "bevel bottom {bottom:?}");
+    // Top light: the top band is lighter than the bottom band.
+    let top_luma = u16::from(top[0]) + u16::from(top[1]) + u16::from(top[2]);
+    let bot_luma = u16::from(bottom[0]) + u16::from(bottom[1]) + u16::from(bottom[2]);
+    assert!(
+        top_luma > bot_luma,
+        "top bevel should be lighter than the bottom {top:?} vs {bottom:?}"
+    );
+    let _ = fill;
+}
+
+#[test]
+fn triangle_with_sp3d_still_exports() {
+    let mid = solid_shape_deck("bevel-tri", "triangle", 1_828_800, 914_400, 80, 80);
+    let deck = tmp("bevel-tri-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, shape3d_front_bevel_xml())
+    });
+    let (w, rgb) = export_slide_png(&deck, "bevel-tri-out");
+    let page = rgb_at(0xAABBCC);
+    assert_eq!(w, 1280);
+    let midp = pixel(&rgb, w, 232, 130);
+    assert_ne!(midp, page, "3D triangle should be visible {midp:?}");
+}
+
+#[test]
+fn rect_isometric_extrusion_is_drawn() {
+    let mid = solid_shape_deck("extru-rect", "rect", 1_828_800, 914_400, 80, 80);
+    let deck = tmp("extru-rect-deck");
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_every_sp_pr_effect(xml, shape3d_iso_extrusion_xml())
+    });
+    let (w, rgb) = export_slide_png(&deck, "extru-rect-out");
+    let page = rgb_at(0xAABBCC);
+    let fill = rgb_at(0x112233);
+    assert_eq!(w, 1280);
+    assert_eq!(pixel(&rgb, w, 232, 136), fill, "front face stays the fill");
+    // Front is 80x80 at (192,96). 48px isometric offset is roughly +(31,17),
+    // so a pixel just outside the right edge should be the side, not the face.
+    let side = pixel(&rgb, w, 272 + 16, 136 + 17);
+    assert_ne!(side, page, "extrusion side should be visible {side:?}");
+    assert_ne!(side, fill, "extrusion side should not be the face {side:?}");
+}
+
+#[test]
+fn connector_with_scene3d_still_exports() {
+    let mid = connector_deck(
+        "cxn-3d",
+        "straightConnector1",
+        1_828_800,
+        914_400,
+        80 * 9525,
+        762_000,
+    );
+    let two = flatten_connector(&mid, "cxn-3d-2px");
+    let deck = inject_connector_effect(&two, "cxn-3d-fx", shape3d_front_bevel_xml());
+    let (w, rgb) = export_slide_png(&deck, "cxn-3d-out");
+    assert_eq!(w, 1280);
+    assert_eq!(
+        pixel(&rgb, w, 200, 96),
+        [0, 0, 0],
+        "connector body still paints"
+    );
+}
+
 fn glow_xml(rad: &str, color_xml: &str) -> String {
     format!(r#"<a:glow rad="{rad}">{color_xml}</a:glow>"#)
 }
