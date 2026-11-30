@@ -8058,7 +8058,6 @@ fn paint_table(
         })
         .unwrap_or_default();
     let fonts = minor_fonts(pkg);
-    let header_style = header_is_bold_light(tbl);
     let style = medium_style2_look(tbl);
     let accent1 = style.and_then(|_| theme_accent1(pkg));
     let rows: Vec<&Element> = tbl
@@ -8117,6 +8116,9 @@ fn paint_table(
         if look.first_row {
             paint_medium_style2_header_bottom_bar(rgb, width, height, &xs, &ys, dpi, &grid);
         }
+        if look.last_row {
+            paint_medium_style2_last_row_top_bar(rgb, width, height, &xs, &ys, dpi, &grid);
+        }
     }
     if should_paint_default_table_grid(tbl) {
         let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
@@ -8144,7 +8146,13 @@ fn paint_table(
             part,
             grid.cells[span.row][span.col],
             &fonts,
-            header_style && span.row == 0,
+            medium_style2_accent_text(
+                style,
+                span.row,
+                span.col,
+                grid.cells.len(),
+                xs.len().saturating_sub(1),
+            ),
             px,
             py,
             cw,
@@ -8823,21 +8831,53 @@ fn paint_medium_style2_header_bottom_bar(
     dpi: RenderDpi,
     grid: &TableGrid<'_>,
 ) {
-    if xs.len() < 2 || ys.len() < 2 {
+    if ys.len() < 2 {
         return;
     }
-    let edge = ys[1];
+    paint_medium_style2_h_bar(rgb, width, height, xs, ys[1], 1, dpi, grid);
+}
+
+fn paint_medium_style2_last_row_top_bar(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+) {
+    // 至少两行才有“末行顶边”（与表头顶边不是同一条线）。
+    if ys.len() < 3 {
+        return;
+    }
+    let edge_index = ys.len() - 2;
+    paint_medium_style2_h_bar(rgb, width, height, xs, ys[edge_index], edge_index, dpi, grid);
+}
+
+fn paint_medium_style2_h_bar(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    edge: i32,
+    edge_index: usize,
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+) {
+    if xs.len() < 2 {
+        return;
+    }
     let bar = dpi.px96_to_px_native(MEDIUM_STYLE2_HEADER_BAR_PX);
     let cols = xs.len() - 1;
     let mut i = 0usize;
     while i < cols {
-        if merge_covers_horizontal_edge(grid, i, 1) {
+        if merge_covers_horizontal_edge(grid, i, edge_index) {
             i += 1;
             continue;
         }
         let start = i;
         i += 1;
-        while i < cols && !merge_covers_horizontal_edge(grid, i, 1) {
+        while i < cols && !merge_covers_horizontal_edge(grid, i, edge_index) {
             i += 1;
         }
         let x0 = xs[start];
@@ -8846,6 +8886,32 @@ fn paint_medium_style2_header_bottom_bar(
     }
 }
 
+fn medium_style2_accent_text(
+    style: Option<MediumStyle2Look>,
+    row_index: usize,
+    col_index: usize,
+    row_count: usize,
+    col_count: usize,
+) -> bool {
+    let Some(look) = style else {
+        return false;
+    };
+    if look.first_row && row_index == 0 {
+        return true;
+    }
+    if look.last_row && row_count > 0 && row_index + 1 == row_count {
+        return true;
+    }
+    if look.first_col && col_index == 0 {
+        return true;
+    }
+    if look.last_col && col_count > 0 && col_index + 1 == col_count {
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
 fn header_is_bold_light(tbl: &Element) -> bool {
     let Some(pr) = tbl.child_by_local("tblPr") else {
         return false;

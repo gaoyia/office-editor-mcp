@@ -4625,6 +4625,9 @@ fn table_last_row_uses_accent1() {
     assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 20), [0x4F, 0x81, 0xBD]);
     assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 + 20), [233, 237, 244]);
     assert_eq!(pixel(&last, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    // 官方末行顶边与表头底边相同：2 像素宽、以格线为中线的白条。
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128), [255, 255, 255]);
+    assert_ne!(pixel(&ctrl, w, 192 + 40, 96 + 128), [255, 255, 255]);
 }
 
 #[test]
@@ -4649,6 +4652,118 @@ fn table_band_col_without_band_row_alternates_columns() {
     assert_eq!(pixel(&band, w, 192 + 96 + 40, 96 + 64 + 20), [233, 237, 244]);
     assert_eq!(pixel(&band, w, 192 + 192 + 40, 96 + 64 + 20), [208, 216, 232]);
     assert_eq!(pixel(&band, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+}
+
+fn letter_table_cells(rows: usize, cols: usize) -> Vec<Vec<serde_json::Value>> {
+    vec![vec![json!({ "text": "H" }); cols]; rows]
+}
+
+fn export_style_table_slide_letters(
+    tag: &str,
+    edit: impl FnOnce(String) -> String,
+) -> (u32, Vec<u8>) {
+    let deck = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": deck.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 3,
+                    "cols": 3,
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 2743200,
+                    "cy": 1828800,
+                    "cells": letter_table_cells(3, 3)
+                }]
+            }]
+        }
+    }));
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&deck, &painted, edit);
+    let out = tmp(&format!("{tag}.png")).with_extension("png");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "exportSlideImage",
+        "path": painted.to_string_lossy(),
+        "id": "slide:1",
+        "output": out.to_string_lossy()
+    }));
+    let (w, _, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    (w, rgb)
+}
+
+fn count_color(rgb: &[u8], w: u32, x0: u32, y0: u32, x1: u32, y1: u32, color: [u8; 3]) -> usize {
+    let mut n = 0usize;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if pixel(rgb, w, x, y) == color {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn table_first_col_body_text_is_light() {
+    let (w, empty) = export_style_flag("style-firstcol-text-empty", "firstCol", "1");
+    let (w2, painted) = export_style_table_slide_letters("style-firstcol-text", |xml| {
+        inject_tblpr_attr(xml, "firstCol", "1")
+    });
+    assert_eq!(w, w2);
+    // 首列表体内部，避开表头底边白条。
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 64 + 8;
+    let y1 = 96 + 128 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_white, 0, "empty first-col body should stay accent, white={empty_white}");
+    assert!(text_white > 20, "first-col body text should be light, white={text_white}");
+    assert_eq!(text_black, 0, "first-col body text should not stay black, black={text_black}");
+}
+
+#[test]
+fn table_last_row_text_is_light() {
+    let (w, empty) = export_style_flag("style-lastrow-text-empty", "lastRow", "1");
+    let (w2, painted) = export_style_table_slide_letters("style-lastrow-text", |xml| {
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(w, w2);
+    // 末行内部，避开末行顶边白条。
+    let x0 = 192 + 96 + 8;
+    let x1 = 192 + 192 - 8;
+    let y0 = 96 + 128 + 8;
+    let y1 = 96 + 192 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_white, 0, "empty last-row body should stay accent, white={empty_white}");
+    assert!(text_white > 20, "last-row text should be light, white={text_white}");
+    assert_eq!(text_black, 0, "last-row text should not stay black, black={text_black}");
+}
+
+#[test]
+fn table_last_col_body_text_is_light() {
+    let (w, empty) = export_style_flag("style-lastcol-text-empty", "lastCol", "1");
+    let (w2, painted) = export_style_table_slide_letters("style-lastcol-text", |xml| {
+        inject_tblpr_attr(xml, "lastCol", "1")
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 192 + 8;
+    let x1 = 192 + 288 - 8;
+    let y0 = 96 + 64 + 8;
+    let y1 = 96 + 128 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_white, 0, "empty last-col body should stay accent, white={empty_white}");
+    assert!(text_white > 20, "last-col body text should be light, white={text_white}");
+    assert_eq!(text_black, 0, "last-col body text should not stay black, black={text_black}");
 }
 
 fn hide_shape_cnvpr(xml: String) -> String {
