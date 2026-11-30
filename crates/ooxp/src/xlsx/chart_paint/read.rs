@@ -1716,7 +1716,7 @@ pub(super) fn read_chart_hosted(
                 && chart3d.is_none()
                 && !on_secondary;
             if decorations_ok {
-                read_official_like_series_decor(ser, accents, dpi, values_len, kind)?
+                read_official_like_series_decor(ser, accents, dpi, values_len, kind, slide)?
             } else {
                 for name in ["dPt", "trendline", "errBars"] {
                     if ser.child_by_local(name).is_some() {
@@ -2286,8 +2286,8 @@ pub(super) fn read_chart_hosted(
         cats_from_bottom,
         title: title_text(chart),
         title_typo: title_typography(chart)?,
-        cat_axis_title: plot.child_by_local("catAx").and_then(axis_title_text),
-        val_axis_title: plot.child_by_local("valAx").and_then(axis_title_text),
+        cat_axis_title: axis_titles_of_plot(plot).0,
+        val_axis_title: axis_titles_of_plot(plot).1,
         accents,
         kind,
         first_slice_ang,
@@ -2577,13 +2577,13 @@ fn read_official_like_col_bar_decor(
                 if trendline.is_some() {
                     return Err(unsupported());
                 }
-                trendline = Some(read_official_like_trendline(child)?);
+                trendline = Some(read_official_like_trendline_kind(child, true)?);
             }
             "errBars" => {
                 if err_bars.is_some() {
                     return Err(unsupported());
                 }
-                err_bars = Some(read_official_like_err_bars(child)?);
+                err_bars = Some(read_official_like_err_bars_kind(child, true)?);
             }
             _ => {}
         }
@@ -2599,6 +2599,7 @@ fn read_official_like_series_decor(
     dpi: RenderDpi,
     n: usize,
     kind: PlotKind,
+    slide: bool,
 ) -> Result<
     (
         Vec<Option<PointMarker>>,
@@ -2643,13 +2644,13 @@ fn read_official_like_series_decor(
                 if trendline.is_some() {
                     return Err(unsupported());
                 }
-                trendline = Some(read_official_like_trendline(child)?);
+                trendline = Some(read_official_like_trendline_kind(child, slide)?);
             }
             "errBars" => {
                 if err_bars.is_some() {
                     return Err(unsupported());
                 }
-                err_bars = Some(read_official_like_err_bars(child)?);
+                err_bars = Some(read_official_like_err_bars_kind(child, slide)?);
             }
             _ => {}
         }
@@ -2780,7 +2781,27 @@ fn read_official_like_area_dpt(dpt: &Element, accents: [[u8; 3]; 6]) -> Result<(
     Ok(())
 }
 
+fn axis_titles_of_plot(plot: &Element) -> (Option<String>, Option<String>) {
+    if let Some(cat) = plot.child_by_local("catAx") {
+        (
+            axis_title_text(cat),
+            plot.child_by_local("valAx").and_then(axis_title_text),
+        )
+    } else {
+        // Scatter: first valAx is the bottom (cat) axis, second is the left (val) axis.
+        let vals: Vec<&Element> = plot.children_by_local("valAx");
+        (
+            vals.first().copied().and_then(axis_title_text),
+            vals.get(1).copied().and_then(axis_title_text),
+        )
+    }
+}
+
 fn read_official_like_trendline(el: &Element) -> Result<SeriesTrendline, Error> {
+    read_official_like_trendline_kind(el, false)
+}
+
+fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<SeriesTrendline, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     if !el
         .attrs
@@ -2789,38 +2810,74 @@ fn read_official_like_trendline(el: &Element) -> Result<SeriesTrendline, Error> 
     {
         return Err(unsupported());
     }
-    let mut saw_type = false;
+    let mut kind = None;
+    let mut order = 2u32;
+    let mut period = 2u32;
+    let mut disp_eq = false;
+    let mut disp_r2 = false;
     for child in el.element_children() {
+        if child.element_children().next().is_some() {
+            return Err(unsupported());
+        }
         match child.local_name() {
             "trendlineType" => {
-                if child.element_children().next().is_some() {
-                    return Err(unsupported());
-                }
-                if child.attr_local("val") != Some("linear") {
-                    return Err(unsupported());
-                }
-                saw_type = true;
+                let typ = child.attr_local("val").ok_or_else(unsupported)?;
+                kind = Some(match typ {
+                    "linear" => TrendlineKind::Linear,
+                    "log" if slide => TrendlineKind::Log,
+                    "exp" if slide => TrendlineKind::Exp,
+                    "power" if slide => TrendlineKind::Power,
+                    "poly" if slide => TrendlineKind::Poly,
+                    "movingAvg" if slide => TrendlineKind::MovingAvg,
+                    _ => return Err(unsupported()),
+                });
             }
-            "dispRSqr" | "dispEq" => {
-                if child.element_children().next().is_some() {
+            "order" => {
+                let parsed = child
+                    .attr_local("val")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .filter(|n| (2..=6).contains(n))
+                    .ok_or_else(unsupported)?;
+                order = parsed;
+            }
+            "period" => {
+                let parsed = child
+                    .attr_local("val")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .filter(|n| *n >= 2)
+                    .ok_or_else(unsupported)?;
+                period = parsed;
+            }
+            "dispRSqr" => {
+                disp_r2 = !matches!(child.attr_local("val"), Some("0" | "false" | "off") | None);
+                if disp_r2 && !slide {
                     return Err(unsupported());
                 }
-                if !matches!(child.attr_local("val"), Some("0" | "false" | "off")) {
+            }
+            "dispEq" => {
+                disp_eq = !matches!(child.attr_local("val"), Some("0" | "false" | "off") | None);
+                if disp_eq && !slide {
                     return Err(unsupported());
                 }
             }
             _ => return Err(unsupported()),
         }
     }
-    if !saw_type {
-        return Err(unsupported());
-    }
+    let kind = kind.ok_or_else(unsupported)?;
     Ok(SeriesTrendline {
-        kind: TrendlineKind::Linear,
+        kind,
+        order,
+        period,
+        disp_eq,
+        disp_r2,
     })
 }
 
 fn read_official_like_err_bars(el: &Element) -> Result<SeriesErrBars, Error> {
+    read_official_like_err_bars_kind(el, false)
+}
+
+fn read_official_like_err_bars_kind(el: &Element, slide: bool) -> Result<SeriesErrBars, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     if !el
         .attrs
@@ -2831,19 +2888,24 @@ fn read_official_like_err_bars(el: &Element) -> Result<SeriesErrBars, Error> {
     }
     let mut typ = None;
     let mut val = None;
-    let mut saw_fixed = false;
+    let mut val_kind = None;
+    let mut plus = Vec::new();
+    let mut minus = Vec::new();
     let mut end_caps = true;
     for child in el.element_children() {
-        if child.element_children().next().is_some() {
-            return Err(unsupported());
-        }
         match child.local_name() {
             "errDir" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
                 if child.attr_local("val") != Some("y") {
                     return Err(unsupported());
                 }
             }
             "errBarType" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
                 typ = Some(match child.attr_local("val") {
                     Some("both") => ErrBarType::Both,
                     Some("plus") => ErrBarType::Plus,
@@ -2852,16 +2914,29 @@ fn read_official_like_err_bars(el: &Element) -> Result<SeriesErrBars, Error> {
                 });
             }
             "errValType" => {
-                if child.attr_local("val") != Some("fixedVal") {
+                if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
-                saw_fixed = true;
+                val_kind = Some(match child.attr_local("val") {
+                    Some("fixedVal") => ErrValKind::Fixed,
+                    Some("stdErr") if slide => ErrValKind::StdErr,
+                    Some("stdDev") if slide => ErrValKind::StdDev,
+                    Some("percentage") if slide => ErrValKind::Percentage,
+                    Some("cust") if slide => ErrValKind::Custom,
+                    _ => return Err(unsupported()),
+                });
             }
             "noEndCap" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
                 end_caps =
                     matches!(child.attr_local("val"), Some("0" | "false" | "off") | None);
             }
             "val" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
                 let parsed = child
                     .attr_local("val")
                     .and_then(|s| s.parse::<f64>().ok())
@@ -2869,22 +2944,54 @@ fn read_official_like_err_bars(el: &Element) -> Result<SeriesErrBars, Error> {
                     .ok_or_else(unsupported)?;
                 val = Some(parsed);
             }
+            "plus" if slide => {
+                plus = read_err_cust_values(child).ok_or_else(unsupported)?;
+            }
+            "minus" if slide => {
+                minus = read_err_cust_values(child).ok_or_else(unsupported)?;
+            }
             _ => return Err(unsupported()),
         }
     }
-    // Official gold writes errDir=y, errBarType=both, errValType=fixedVal,
-    // noEndCap=0, and val. Require the explicit type and a finite value;
-    // omitted errDir stays y as in OOXML. Other encodings stay NI.
-    if !saw_fixed {
-        return Err(unsupported());
-    }
     let typ = typ.ok_or_else(unsupported)?;
-    let fixed_val = val.ok_or_else(unsupported)?;
+    let kind = val_kind.ok_or_else(unsupported)?;
+    let fixed_val = match kind {
+        ErrValKind::Fixed | ErrValKind::Percentage | ErrValKind::StdDev => {
+            val.ok_or_else(unsupported)?
+        }
+        ErrValKind::StdErr => 0.0,
+        ErrValKind::Custom => {
+            if plus.is_empty() || minus.is_empty() {
+                return Err(unsupported());
+            }
+            0.0
+        }
+    };
     Ok(SeriesErrBars {
         typ,
+        kind,
         fixed_val,
+        plus,
+        minus,
         end_caps,
     })
+}
+
+fn read_err_cust_values(el: &Element) -> Option<Vec<f64>> {
+    let lit = el.child_by_local("numLit")?;
+    let mut out = Vec::new();
+    for pt in lit.children_by_local("pt") {
+        let v = pt.child_by_local("v")?.text_content().parse::<f64>().ok()?;
+        if !v.is_finite() || v < 0.0 {
+            return None;
+        }
+        out.push(v);
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
 }
 
 fn standard_line_combo_wrapper(wrap: &Element) -> bool {

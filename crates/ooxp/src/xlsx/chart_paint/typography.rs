@@ -534,6 +534,69 @@ pub(super) fn draw_axis_titles(
     }
 }
 
+/// Slide-only close-enough axis titles on a clustered bar chart. The category
+/// title is rotated 90° (bottom to top) to the left of the category labels.
+/// The value title sits horizontally above a top value axis, or below a
+/// bottom value axis. Not a unique official inset or typography lock.
+pub(super) fn draw_bar_axis_titles(
+    canvas: &mut Canvas,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    label_px: f32,
+    plot: &Rect,
+    axis_x: i32,
+    widest_cat: i32,
+    axis_y: i32,
+    val_axis_at_top: bool,
+    cat_title: Option<&str>,
+    val_title: Option<&str>,
+) {
+    let em = text_height(font, label_px).max(gdi.map_or(0.0, |f| f.em_box()));
+    let gap = f64::from(canvas.dpi.scale_px(TICK_GAP));
+    if let Some(text) = cat_title.filter(|s| !s.is_empty()) {
+        if let Some(face) = gdi {
+            let typo_w = face.width(text);
+            let typo_h = face.em_box().max(1.0);
+            let aabb_w = typo_h;
+            let aabb_h = typo_w;
+            let tick_left = f64::from(axis_x)
+                - f64::from(widest_cat)
+                - f64::from(canvas.dpi.scale_px(TICK_GAP));
+            let aabb_x = (tick_left - gap - aabb_w).max(0.0);
+            let aabb_y = plot.y + (plot.h - aabb_h) / 2.0;
+            face.draw_cells_rotated(text, aabb_x, aabb_y + aabb_h, 90.0, INK, |px, py, rgb, cov| {
+                canvas.blend(px, py, rgb, cov);
+            });
+        } else {
+            let w = text_width(font, gdi, text, label_px);
+            let tick_left = f64::from(axis_x)
+                - f64::from(widest_cat)
+                - f64::from(canvas.dpi.scale_px(TICK_GAP));
+            draw_text(
+                canvas,
+                font,
+                gdi,
+                text,
+                (tick_left - gap - w).max(0.0),
+                plot.y + (plot.h - em) / 2.0,
+                label_px,
+                INK,
+            );
+        }
+    }
+    if let Some(text) = val_title.filter(|s| !s.is_empty()) {
+        let h = text_height(font, label_px);
+        let w = text_width(font, gdi, text, label_px);
+        let x = plot.x + (plot.w - w) / 2.0;
+        let top = if val_axis_at_top {
+            f64::from(axis_y) - canvas.dpi.scale_f(10.0) - h - gap - h
+        } else {
+            f64::from(axis_y) + canvas.dpi.scale_f(10.0) + h + gap
+        };
+        draw_text(canvas, font, gdi, text, x, top, label_px, INK);
+    }
+}
+
 pub(super) fn draw_chart_title(
     canvas: &mut Canvas,
     font: Option<&Font>,

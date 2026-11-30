@@ -259,15 +259,26 @@ pub(super) struct PointMarker {
     pub(super) color: Option<[u8; 3]>,
 }
 
-/// Official-like trendline kinds currently accepted for export.
+/// Official-like trendline kinds currently accepted for a slide export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TrendlineKind {
     Linear,
+    Log,
+    Exp,
+    Power,
+    Poly,
+    MovingAvg,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SeriesTrendline {
     pub(super) kind: TrendlineKind,
+    /// Polynomial order (2..=6). Unused for other kinds.
+    pub(super) order: u32,
+    /// Moving-average period (>=2). Unused for other kinds.
+    pub(super) period: u32,
+    pub(super) disp_eq: bool,
+    pub(super) disp_r2: bool,
 }
 
 /// Official-like error-bar direction from the data point.
@@ -278,10 +289,23 @@ pub(super) enum ErrBarType {
     Minus,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ErrValKind {
+    Fixed,
+    StdErr,
+    StdDev,
+    Percentage,
+    Custom,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct SeriesErrBars {
     pub(super) typ: ErrBarType,
+    pub(super) kind: ErrValKind,
+    /// fixedVal amount, percentage, or stdDev multiplier.
     pub(super) fixed_val: f64,
+    pub(super) plus: Vec<f64>,
+    pub(super) minus: Vec<f64>,
     pub(super) end_caps: bool,
 }
 

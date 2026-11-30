@@ -13653,6 +13653,218 @@ fn axis_titles_trendline_and_errbars_export() {
     );
 }
 
+fn scatter_axis_titles_xml(xml: String) -> String {
+    let cat = concat!(
+        r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr>"#,
+        r#"<a:r><a:t>Category</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>"#,
+    );
+    let val = concat!(
+        r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr>"#,
+        r#"<a:r><a:t>Value</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>"#,
+    );
+    let xml = xml.replacen(
+        r#"<c:valAx><c:axId val="1"/>"#,
+        &format!(r#"<c:valAx><c:axId val="1"/>{cat}"#),
+        1,
+    );
+    let xml = xml.replacen(
+        r#"<c:valAx><c:axId val="2"/>"#,
+        &format!(r#"<c:valAx><c:axId val="2"/>{val}"#),
+        1,
+    );
+    assert!(
+        xml.contains(">Category<") && xml.contains(">Value<"),
+        "missing scatter axis titles"
+    );
+    xml
+}
+
+fn series_scatter_two() -> serde_json::Value {
+    json!([
+        {"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3]},
+        {"name": "S2", "categories": [1, 2, 3], "values": [5, 1, 4]}
+    ])
+}
+
+fn first_ser_inject(xml: String, piece: &str, needle: &str, label: &str) -> String {
+    let xml = xml.replacen("</c:ser>", &format!("{piece}</c:ser>"), 1);
+    assert!(xml.contains(needle), "{label}");
+    xml
+}
+
+fn first_ser_log_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="log"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#,
+        r#"trendlineType val="log""#,
+        "missing log trendline",
+    )
+}
+
+fn first_ser_poly_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="poly"/><c:order val="2"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#,
+        r#"trendlineType val="poly""#,
+        "missing poly trendline",
+    )
+}
+
+fn first_ser_moving_avg_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="movingAvg"/><c:period val="2"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#,
+        r#"trendlineType val="movingAvg""#,
+        "missing movingAvg trendline",
+    )
+}
+
+fn first_ser_exp_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="exp"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#,
+        r#"trendlineType val="exp""#,
+        "missing exp trendline",
+    )
+}
+
+fn first_ser_power_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="power"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#,
+        r#"trendlineType val="power""#,
+        "missing power trendline",
+    )
+}
+
+fn first_ser_dispeq_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="linear"/><c:dispRSqr val="1"/><c:dispEq val="1"/></c:trendline>"#,
+        r#"dispEq val="1""#,
+        "missing dispEq trendline",
+    )
+}
+
+fn first_ser_stderr_errbars_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:errBars><c:errBarType val="both"/><c:errValType val="stdErr"/><c:noEndCap val="0"/></c:errBars>"#,
+        r#"errValType val="stdErr""#,
+        "missing stdErr error bars",
+    )
+}
+
+fn first_ser_stddev_errbars_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:errBars><c:errBarType val="both"/><c:errValType val="stdDev"/><c:noEndCap val="0"/><c:val val="1"/></c:errBars>"#,
+        r#"errValType val="stdDev""#,
+        "missing stdDev error bars",
+    )
+}
+
+fn first_ser_pct_errbars_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:errBars><c:errBarType val="both"/><c:errValType val="percentage"/><c:noEndCap val="0"/><c:val val="20"/></c:errBars>"#,
+        r#"errValType val="percentage""#,
+        "missing percentage error bars",
+    )
+}
+
+fn first_ser_cust_errbars_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:errBars><c:errBarType val="both"/><c:errValType val="cust"/><c:noEndCap val="0"/>"#,
+            r#"<c:plus><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="3"/>"#,
+            r#"<c:pt idx="0"><c:v>0.5</c:v></c:pt><c:pt idx="1"><c:v>1</c:v></c:pt><c:pt idx="2"><c:v>1.5</c:v></c:pt></c:numLit></c:plus>"#,
+            r#"<c:minus><c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="3"/>"#,
+            r#"<c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>0.5</c:v></c:pt><c:pt idx="2"><c:v>1</c:v></c:pt></c:numLit></c:minus></c:errBars>"#,
+        ),
+        r#"errValType val="cust""#,
+        "missing cust error bars",
+    )
+}
+
+#[test]
+fn axis_titles_more_trendline_and_errbars_export() {
+    // Official PowerPoint 16 can export bar and scatter axis titles, other
+    // official-like trendline types, dispEq/dispRSqr on a linear trendline,
+    // and stdErr/stdDev/percentage/cust error bars. Residuals stay under
+    // review and are not auto-marked pass. A locale trendline legend entry
+    // is not invented. Excel leftover thresholds are unchanged.
+    export_chart_ok("cht-axis-titles-bar", "bar", series_ser_two(), Some(axis_titles_xml));
+    export_chart_ok(
+        "cht-axis-titles-scatter",
+        "scatter",
+        series_scatter_two(),
+        Some(scatter_axis_titles_xml),
+    );
+    export_chart_ok("cht-axis-titles-line", "line", series_ser_two(), Some(axis_titles_xml));
+    export_chart_ok(
+        "cht-trendline-line-log",
+        "line",
+        series_ser_two(),
+        Some(first_ser_log_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-line-poly",
+        "line",
+        series_ser_two(),
+        Some(first_ser_poly_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-line-movingAvg",
+        "line",
+        series_ser_two(),
+        Some(first_ser_moving_avg_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-line-exp",
+        "line",
+        series_ser_two(),
+        Some(first_ser_exp_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-line-power",
+        "line",
+        series_ser_two(),
+        Some(first_ser_power_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-line-dispeq",
+        "line",
+        series_ser_two(),
+        Some(first_ser_dispeq_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-errbars-line-stderr",
+        "line",
+        series_ser_two(),
+        Some(first_ser_stderr_errbars_xml),
+    );
+    export_chart_ok(
+        "cht-errbars-line-stddev",
+        "line",
+        series_ser_two(),
+        Some(first_ser_stddev_errbars_xml),
+    );
+    export_chart_ok(
+        "cht-errbars-line-pct",
+        "line",
+        series_ser_two(),
+        Some(first_ser_pct_errbars_xml),
+    );
+    export_chart_ok(
+        "cht-errbars-line-cust",
+        "line",
+        series_ser_two(),
+        Some(first_ser_cust_errbars_xml),
+    );
+}
+
 #[test]
 fn ole_preview_picture_is_painted() {
     let deck = ole_preview_deck("ole-preview");
