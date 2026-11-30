@@ -2476,7 +2476,24 @@ pub(super) fn read_chart_hosted(
                 .and_then(|c| c.attr_local("val"))
                 == Some("midCat")
         });
-    if !between && !area_midcat && !scatter_midcat {
+    // Official PowerPoint 16 Export of clustered-column midCat centers
+    // categories on the plot edges (first/last clusters clip). A slide
+    // reuses the existing area midCat slot. Excel leftover still rejects
+    // column midCat.
+    let val_axes: Vec<_> = plot
+        .element_children()
+        .filter(|el| el.local_name() == "valAx")
+        .collect();
+    let col_midcat = slide
+        && matches!(kind, PlotKind::ClusteredColumn)
+        && stacking == Stacking::Clustered
+        && !val_axes.is_empty()
+        && val_axes.iter().all(|el| {
+            el.child_by_local("crossBetween")
+                .and_then(|c| c.attr_local("val"))
+                == Some("midCat")
+        });
+    if !between && !area_midcat && !scatter_midcat && !col_midcat {
         return Err(unsupported());
     }
     let vary_points = (matches!(kind, PlotKind::ClusteredColumn | PlotKind::ClusteredBar)
@@ -2739,7 +2756,10 @@ pub(super) fn read_chart_hosted(
         val_axis_line,
         cat_axis_line,
         val_ax_crosses,
-    ) = read_slide_axis_view(plot, slide);
+        val_grid_line,
+        cat_reversed,
+        cat_ax_deleted,
+    ) = read_slide_axis_view(plot, slide, kind);
     // Official evidence for valAx crosses=max is a column (vertical value
     // axis). A horizontal bar keeps that encoding NI for now.
     if matches!(kind, PlotKind::ClusteredBar)
@@ -2804,6 +2824,10 @@ pub(super) fn read_chart_hosted(
         val_axis_line,
         cat_axis_line,
         val_ax_crosses,
+        val_grid_line,
+        cat_reversed,
+        cat_ax_deleted,
+        col_midcat,
     })
 }
 
@@ -2812,6 +2836,7 @@ pub(super) fn read_chart_hosted(
 fn read_slide_axis_view(
     plot: &Element,
     slide: bool,
+    kind: PlotKind,
 ) -> (
     bool,
     bool,
@@ -2820,6 +2845,9 @@ fn read_slide_axis_view(
     Option<FrameLine>,
     Option<FrameLine>,
     axis::CatCrosses,
+    Option<FrameLine>,
+    bool,
+    bool,
 ) {
     if !slide {
         return (
@@ -2830,6 +2858,9 @@ fn read_slide_axis_view(
             None,
             None,
             axis::CatCrosses::AutoZero,
+            None,
+            false,
+            false,
         );
     }
     let cat = plot.child_by_local("catAx");
@@ -2858,6 +2889,24 @@ fn read_slide_axis_view(
         Some("max") => axis::CatCrosses::Max,
         _ => axis::CatCrosses::AutoZero,
     };
+    let val_grid_line = val
+        .and_then(|e| e.child_by_local("majorGridlines"))
+        .and_then(read_slide_explicit_frame_line);
+    // Official evidence for catAx orientation=maxMin and catAx delete=1
+    // is a clustered column. Other kinds keep the previous ignore/reject.
+    let column = matches!(kind, PlotKind::ClusteredColumn);
+    let cat_reversed = column
+        && matches!(
+            cat.and_then(|e| e.child_by_local("scaling"))
+                .and_then(|s| s.child_by_local("orientation"))
+                .and_then(|e| e.attr_local("val")),
+            Some("maxMin")
+        );
+    let cat_ax_deleted = column
+        && cat
+            .and_then(|e| e.child_by_local("delete"))
+            .and_then(|e| e.attr_local("val"))
+            .is_some_and(|v| !matches!(v, "0" | "false" | "off"));
     (
         hide_cat,
         cat_high,
@@ -2866,6 +2915,9 @@ fn read_slide_axis_view(
         val_axis_line,
         cat_axis_line,
         val_ax_crosses,
+        val_grid_line,
+        cat_reversed,
+        cat_ax_deleted,
     )
 }
 

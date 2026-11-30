@@ -564,6 +564,22 @@ pub(super) struct ColumnChart {
     /// Slide-only valAx crosses=min/max. AutoZero is the default side.
     /// Excel leftover still rejects this encoding. crossesAt stays NI.
     pub(super) val_ax_crosses: axis::CatCrosses,
+    /// Slide-only official-like solid a:ln on valAx majorGridlines.
+    /// Colors the existing 1px grid. Fancy dashes and width snapping are
+    /// not invented. Excel leftover is unchanged.
+    pub(super) val_grid_line: Option<FrameLine>,
+    /// Slide-only catAx scaling orientation=maxMin on a clustered column:
+    /// reverse category order and place the value axis at the far end.
+    /// Excel leftover still ignores this encoding.
+    pub(super) cat_reversed: bool,
+    /// Slide-only catAx delete=1 on a clustered column: hide the category
+    /// axis line and labels. Distinct from tickLblPos=none, which keeps
+    /// the axis line. Excel leftover still ignores this encoding.
+    pub(super) cat_ax_deleted: bool,
+    /// Slide-only clustered-column valAx crossBetween=midCat: first and
+    /// last categories sit on the plot edges (reuse the area midCat slot).
+    /// Excel leftover still rejects this encoding for columns.
+    pub(super) col_midcat: bool,
 }
 
 /// Close-enough official-like F25 encodings. Not unique official-matrix locks.

@@ -15357,6 +15357,105 @@ fn cat_axis_solid_ln_export() {
     );
 }
 
+fn val_grid_ln_xml(xml: String) -> String {
+    let piece = concat!(
+        r#"<c:majorGridlines><c:spPr><a:ln w="38100"><a:solidFill>"#,
+        r#"<a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>"#,
+    );
+    let xml = if xml.contains("<c:majorGridlines/>") {
+        xml.replacen("<c:majorGridlines/>", piece, 1)
+    } else {
+        axis_block_push(xml, "valAx", piece)
+    };
+    assert!(xml.contains(r#"srgbClr val="FF0000""#), "missing grid ln");
+    xml
+}
+
+fn cat_orient_maxmin_xml(xml: String) -> String {
+    let start = xml.find("<c:catAx>").expect("catAx start");
+    let end = xml.find("</c:catAx>").expect("catAx end");
+    let mut block = xml[start..end].to_string();
+    block = block.replacen(
+        r#"orientation val="minMax""#,
+        r#"orientation val="maxMin""#,
+        1,
+    );
+    let xml = format!("{}{}{}", &xml[..start], block, &xml[end..]);
+    assert!(xml.contains(r#"orientation val="maxMin""#), "missing cat maxMin");
+    xml
+}
+
+fn cat_ax_delete_xml(xml: String) -> String {
+    let start = xml.find("<c:catAx>").expect("catAx start");
+    let end = xml.find("</c:catAx>").expect("catAx end");
+    let mut block = xml[start..end].to_string();
+    block = block.replacen(r#"delete val="0""#, r#"delete val="1""#, 1);
+    let xml = format!("{}{}{}", &xml[..start], block, &xml[end..]);
+    assert!(xml.contains(r#"delete val="1""#), "missing catAx delete");
+    xml
+}
+
+fn col_midcat_xml(xml: String) -> String {
+    let xml = xml.replacen(
+        r#"crossBetween val="between""#,
+        r#"crossBetween val="midCat""#,
+        1,
+    );
+    assert!(xml.contains(r#"crossBetween val="midCat""#), "missing midCat");
+    xml
+}
+
+#[test]
+fn val_grid_solid_ln_export() {
+    // Official PowerPoint 16 paints an official-like solid a:ln on
+    // valAx majorGridlines. Residuals stay under review.
+    export_chart_ok(
+        "cht-valax-grid-ln",
+        "col",
+        series_ser_two(),
+        Some(val_grid_ln_xml),
+    );
+}
+
+#[test]
+fn cat_ax_orient_maxmin_export() {
+    // Official PowerPoint 16 Export of catAx orientation=maxMin reverses
+    // category order and places the value axis at the far end. Close-enough;
+    // residuals stay under review. Excel leftover still ignores the encoding.
+    export_chart_ok(
+        "cht-catax-orient-maxmin",
+        "col",
+        series_ser_two(),
+        Some(cat_orient_maxmin_xml),
+    );
+}
+
+#[test]
+fn cat_ax_delete_export() {
+    // Official PowerPoint 16 Export of catAx delete=1 hides the category
+    // axis line and labels. Residuals stay under review.
+    export_chart_ok(
+        "cht-catax-delete",
+        "col",
+        series_ser_two(),
+        Some(cat_ax_delete_xml),
+    );
+}
+
+#[test]
+fn col_crossbetween_midcat_export() {
+    // Official PowerPoint 16 Export of clustered-column midCat places
+    // first/last categories on the plot edges. A slide no longer skips
+    // the chart. Excel leftover still rejects the encoding. Residuals
+    // stay under review.
+    export_chart_ok(
+        "cht-col-midcat",
+        "col",
+        series_ser_two(),
+        Some(col_midcat_xml),
+    );
+}
+
 #[test]
 fn ole_preview_picture_is_painted() {
     let deck = ole_preview_deck("ole-preview");
