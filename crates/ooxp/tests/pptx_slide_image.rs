@@ -4989,6 +4989,46 @@ fn table_medium_style4_base_follows_theme_dk1_tints() {
 }
 
 #[test]
+fn table_medium_style4_accent1_paints_half_accent_grid() {
+    let (w, rgb) = export_table_style_id(
+        "style-ms4-accent1-grid",
+        "{69CF1AB2-1976-4502-BF36-3FF5EA218861}",
+    );
+    // 与 Table Grid 同一套 2px、50% source-over：外侧叠在缺省白页，内侧叠在已有填色上。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [156, 183, 217]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 20), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 20), [156, 183, 217]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [156, 183, 217]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [144, 173, 211]);
+}
+
+#[test]
+fn table_medium_style1_accent1_paints_half_accent_grid() {
+    let (w, rgb) = export_table_style_id(
+        "style-ms1-accent1-grid",
+        "{B301B821-A1FF-4177-AEE7-76D212191A09}",
+    );
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 20), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [156, 183, 217]);
+}
+
+#[test]
+fn table_medium_style1_base_paints_half_dk1_grid() {
+    let (w, rgb) = export_table_style_id(
+        "style-ms1-base-grid",
+        "{793D81CF-94F2-401A-BA57-92F5A7B2D0C5}",
+    );
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [115, 115, 115]);
+}
+
+#[test]
 fn table_no_style_table_grid_reuses_default_grid() {
     let (w, default) = export_style_table_slide("style-default-grid", 3, 3, strip_table_style_id);
     let (w2, grid) = export_table_style_id(

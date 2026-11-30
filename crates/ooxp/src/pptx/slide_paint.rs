@@ -8377,6 +8377,21 @@ fn paint_table(
             dpi,
             &vertical_runs,
             &horizontal_runs,
+            [0, 0, 0],
+        );
+    } else if let Some(color) = medium_style_grid_stroke(tbl, accent_s1, accent_s4) {
+        let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
+        let horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
+        paint_default_table_grid(
+            rgb,
+            width,
+            height,
+            &xs,
+            &ys,
+            dpi,
+            &vertical_runs,
+            &horizontal_runs,
+            color,
         );
     } else {
         paint_explicit_table_borders(pkg, part, &grid, &xs, &ys, dpi, rgb, width, height);
@@ -8677,19 +8692,8 @@ fn paint_explicit_cell_edge(
     }
 }
 
-fn should_paint_default_table_grid(tbl: &Element) -> bool {
-    if let Some(pr) = tbl.child_by_local("tblPr") {
-        if pr.child_by_local("tableStyle").is_some() {
-            return false;
-        }
-        if let Some(id) = pr.child_by_local("tableStyleId") {
-            // 内置 No Style, Table Grid 仍走已有默认灰边；其它 tableStyleId 不加这套网格。
-            if !is_builtin_table_grid_style(&id.text_content()) {
-                return false;
-            }
-        }
-    }
-    !tbl.element_children()
+fn table_has_explicit_cell_line(tbl: &Element) -> bool {
+    tbl.element_children()
         .filter(|el| el.local_name() == "tr")
         .flat_map(|tr| tr.element_children())
         .filter(|el| el.local_name() == "tc")
@@ -8702,6 +8706,36 @@ fn should_paint_default_table_grid(tbl: &Element) -> bool {
         })
 }
 
+fn should_paint_default_table_grid(tbl: &Element) -> bool {
+    if let Some(pr) = tbl.child_by_local("tblPr") {
+        if pr.child_by_local("tableStyle").is_some() {
+            return false;
+        }
+        if let Some(id) = pr.child_by_local("tableStyleId") {
+            // 内置 No Style, Table Grid 仍走已有默认灰边；其它 tableStyleId 不加这套黑色网格。
+            if !is_builtin_table_grid_style(&id.text_content()) {
+                return false;
+            }
+        }
+    }
+    !table_has_explicit_cell_line(tbl)
+}
+
+/// Medium Style 1 / 4 官方网格与 Table Grid 同一套 2px、50% source-over 路径，颜色改为主题槽。
+fn medium_style_grid_stroke(
+    tbl: &Element,
+    accent_s1: Option<[u8; 3]>,
+    accent_s4: Option<[u8; 3]>,
+) -> Option<[u8; 3]> {
+    if accent_s1.is_none() && accent_s4.is_none() {
+        return None;
+    }
+    if table_has_explicit_cell_line(tbl) {
+        return None;
+    }
+    accent_s1.or(accent_s4)
+}
+
 fn paint_default_table_grid(
     rgb: &mut [u8],
     width: u32,
@@ -8711,6 +8745,7 @@ fn paint_default_table_grid(
     dpi: RenderDpi,
     vertical_runs: &[Vec<(i32, i32)>],
     horizontal_runs: &[Vec<(i32, i32)>],
+    color: [u8; 3],
 ) {
     if xs.len() < 2 || ys.len() < 2 {
         return;
@@ -8725,6 +8760,7 @@ fn paint_default_table_grid(
         sw,
         vertical_runs,
         horizontal_runs,
+        color,
     ) {
         paint_default_table_grid_sharp(
             rgb,
@@ -8735,6 +8771,7 @@ fn paint_default_table_grid(
             sw,
             vertical_runs,
             horizontal_runs,
+            color,
         );
     }
 }
@@ -8822,13 +8859,14 @@ fn paint_default_table_grid_gdi(
     sw: i32,
     vertical_runs: &[Vec<(i32, i32)>],
     horizontal_runs: &[Vec<(i32, i32)>],
+    color: [u8; 3],
 ) -> bool {
     let x0 = xs[0];
     let x1 = xs[xs.len() - 1];
     let y0 = ys[0];
     let y1 = ys[ys.len() - 1];
     let mut ok = true;
-    // 每条网格线单独描一次：交点是两次 50% 黑叠色，不能用闭合折线一次覆盖。
+    // 每条网格线单独描一次：交点是两次 50% 叠色，不能用闭合折线一次覆盖。
     // 横向合并内部的竖向内线按行断开，不穿过合并区。
     for (i, &x) in xs.iter().enumerate() {
         // vertical_runs 为空切片：没有合并信息，整条竖线（无合并灰边不变）。
@@ -8846,7 +8884,7 @@ fn paint_default_table_grid_gdi(
                 continue;
             }
             ok &= fill_device_line(x, a, x, b, sw, |px, py, cov| {
-                blend_half_black(rgb, width, height, px, py, cov)
+                blend_half_color(rgb, width, height, px, py, color, cov)
             });
         }
     }
@@ -8864,7 +8902,7 @@ fn paint_default_table_grid_gdi(
                 continue;
             }
             ok &= fill_device_line(a, y, b, y, sw, |px, py, cov| {
-                blend_half_black(rgb, width, height, px, py, cov)
+                blend_half_color(rgb, width, height, px, py, color, cov)
             });
         }
     }
@@ -8880,6 +8918,7 @@ fn paint_default_table_grid_sharp(
     sw: i32,
     vertical_runs: &[Vec<(i32, i32)>],
     horizontal_runs: &[Vec<(i32, i32)>],
+    color: [u8; 3],
 ) {
     let y0 = ys[0];
     let y1 = ys[ys.len() - 1];
@@ -8903,7 +8942,7 @@ fn paint_default_table_grid_sharp(
             let top = if a == y0 { a - inset } else { a };
             for py in top..=b {
                 for px in (x - inset)..=x {
-                    blend_half_black(rgb, width, height, px, py, 255);
+                    blend_half_color(rgb, width, height, px, py, color, 255);
                 }
             }
         }
@@ -8924,16 +8963,16 @@ fn paint_default_table_grid_sharp(
             let left = if a == x0 { a - inset } else { a };
             for px in left..=b {
                 for py in (y - inset)..=y {
-                    blend_half_black(rgb, width, height, px, py, 255);
+                    blend_half_color(rgb, width, height, px, py, color, 255);
                 }
             }
         }
     }
 }
 
-fn blend_half_black(rgb: &mut [u8], width: u32, height: u32, x: i32, y: i32, cov: u8) {
+fn blend_half_color(rgb: &mut [u8], width: u32, height: u32, x: i32, y: i32, color: [u8; 3], cov: u8) {
     let alpha = ((u16::from(cov) * 128 + 127) / 255) as u8;
-    blend_src_over(rgb, width, height, x, y, [0, 0, 0], alpha);
+    blend_src_over(rgb, width, height, x, y, color, alpha);
 }
 
 /// PowerPoint 中等样式 2 - 强调 1。包里通常只有这个 GUID，样式正文不在部件里。
@@ -8959,6 +8998,7 @@ fn medium_style2_scheme(id: &str) -> Option<&'static str> {
 /// MS-OE376 Medium Style 1：底样式用 dk1，Accent 1–6 把 dk1 换成对应 accent。
 /// 官方锁定：表头等于主题槽本色；正文带是 80% 线性 sRGB tint 与白；无表头/末行白条。
 /// firstCol / lastRow / lastCol 不改填色。
+/// 无单元格显式边线时，网格复用已有 2px、50% source-over 路径，颜色为主题槽。
 const MEDIUM_STYLE_1_SCHEMES: &[(&str, &str)] = &[
     ("{B301B821-A1FF-4177-AEE7-76D212191A09}", "accent1"),
     ("{9DCAF9ED-07DC-4A11-8D7F-57B35C25682E}", "accent2"),
@@ -8980,6 +9020,7 @@ fn medium_style1_scheme(id: &str) -> Option<&'static str> {
 /// MS-OE376 Medium Style 4：底样式用 dk1，Accent 1–6 把 dk1 换成对应 accent。
 /// 官方锁定（firstRow+bandRow）：表头是 80% tint，正文带是 60% / 80%；无白条。
 /// firstCol / lastRow / lastCol 不改填色。未导出的 firstRow=0 或 bandRow=0 不发明。
+/// 无单元格显式边线时，网格同样复用已有 2px、50% source-over 路径，颜色为主题槽。
 const MEDIUM_STYLE_4_SCHEMES: &[(&str, &str)] = &[
     ("{69CF1AB2-1976-4502-BF36-3FF5EA218861}", "accent1"),
     ("{8A107856-5554-42FB-B03E-39F5DBC370BA}", "accent2"),
@@ -16840,6 +16881,7 @@ mod tests {
             RenderDpi::DEFAULT,
             &[],
             &[],
+            [0, 0, 0],
         );
         let at = |x: i32, y: i32| {
             let i = ((y as u32 * w + x as u32) * 3) as usize;
@@ -16856,6 +16898,48 @@ mod tests {
         assert_eq!(at(16, 24), [0x55, 0x5D, 0x66], "下边外侧");
         assert_eq!(at(4, 16), [0xAA, 0xBB, 0xCC], "框外页底不动");
         assert_eq!(at(8, 8), [0x00, 0x2A, 0x00], "内角两次 50% 叠在填色上");
+    }
+
+    #[test]
+    fn default_table_grid_half_accent_uses_the_same_two_pixel_coverage() {
+        let w = 48u32;
+        let h = 32u32;
+        let mut rgb = vec![0u8; (w * h * 3) as usize];
+        let fill = [233, 237, 244];
+        let page = [170, 187, 204];
+        let accent = [79, 129, 189];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                let color = if (8..24).contains(&x) && (8..24).contains(&y) {
+                    fill
+                } else {
+                    page
+                };
+                rgb[i..i + 3].copy_from_slice(&color);
+            }
+        }
+        paint_default_table_grid(
+            &mut rgb,
+            w,
+            h,
+            &[8, 24],
+            &[8, 24],
+            RenderDpi::DEFAULT,
+            &[],
+            &[],
+            accent,
+        );
+        let at = |x: i32, y: i32| {
+            let i = ((y as u32 * w + x as u32) * 3) as usize;
+            [rgb[i], rgb[i + 1], rgb[i + 2]]
+        };
+        assert_eq!(at(7, 16), [125, 158, 197], "左边外侧 50% accent1 叠在页底");
+        assert_eq!(at(8, 16), [156, 183, 217], "左边内侧 50% accent1 叠在 80% 带");
+        assert_eq!(at(9, 16), fill, "左边内侧下一列仍是填色");
+        assert_eq!(at(16, 7), [125, 158, 197], "上边外侧");
+        assert_eq!(at(16, 8), [156, 183, 217], "上边内侧");
+        assert_eq!(at(4, 16), page, "框外页底不动");
     }
 
     #[test]
