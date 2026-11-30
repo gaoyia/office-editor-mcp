@@ -4999,6 +4999,97 @@ fn table_no_style_table_grid_reuses_default_grid() {
     assert_eq!(default, grid, "Table Grid should match the no-style default grid");
 }
 
+const DARK_STYLE_2_BASE: &str = "{5202B0CA-FC54-4496-8BCA-5EF66A818D29}";
+
+#[test]
+fn table_dark_style2_base_uses_dk1_header_and_60_80_bands() {
+    let (w, rgb) = export_table_style_id("style-dk2-base", DARK_STYLE_2_BASE);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [231, 231, 231]);
+}
+
+#[test]
+fn table_dark_style2_first_col_and_last_row_do_not_recolor_cells() {
+    let (w, first) = export_style_table_slide("style-dk2-firstcol", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_2_BASE);
+        inject_tblpr_attr(xml, "firstCol", "1")
+    });
+    assert_eq!(pixel(&first, w, 192 + 20, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&first, w, 192 + 20, 96 + 128 + 20), [231, 231, 231]);
+    let (w2, last) = export_style_table_slide("style-dk2-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_2_BASE);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(w, w2);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 20), [231, 231, 231]);
+}
+
+#[test]
+fn table_dark_style2_band_col_uses_60_80_columns() {
+    let (w, rgb) = export_style_table_slide("style-dk2-bandcol", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_2_BASE);
+        let xml = inject_tblpr_attr(xml, "bandRow", "0");
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 64 + 20), [203, 203, 203]);
+}
+
+#[test]
+fn table_dark_style2_header_text_is_light() {
+    let (w, empty) = export_table_style_id("style-dk2-header-text-empty", DARK_STYLE_2_BASE);
+    let (w2, painted) = export_style_table_slide_letters("style-dk2-header-text", |xml| {
+        inject_table_style_id(xml, DARK_STYLE_2_BASE)
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 8;
+    let y1 = 96 + 64 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_white, 0, "empty header should stay dk1, white={empty_white}");
+    assert!(text_white > 20, "header text should be light, white={text_white}");
+    // 表头底是黑的，只断言浅色墨水出现。
+    let _ = text_black;
+}
+
+#[test]
+fn table_dark_style2_last_row_text_stays_bold_black() {
+    let (w, empty) = export_style_table_slide("style-dk2-lastrow-text-empty", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_2_BASE);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    let (w2, painted) = export_style_table_slide_letters("style-dk2-lastrow-text", |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_2_BASE);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    let (w3, plain) = export_style_table_slide_letters("style-dk2-lastrow-text-plain", |xml| {
+        inject_table_style_id(xml, DARK_STYLE_2_BASE)
+    });
+    assert_eq!(w, w2);
+    assert_eq!(w, w3);
+    let x0 = 192 + 96 + 8;
+    let x1 = 192 + 192 - 8;
+    let y0 = 96 + 128 + 8;
+    let y1 = 96 + 192 - 8;
+    let empty_tint = count_color(&empty, w, x0, y0, x1, y1, [231, 231, 231]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    let plain_black = count_color(&plain, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert!(empty_tint > 20, "empty last row should stay 80% tint, tint={empty_tint}");
+    assert_eq!(text_white, 0, "last-row text should not be light, white={text_white}");
+    assert!(text_black > 20, "last-row text should stay black, black={text_black}");
+    assert!(
+        text_black > plain_black,
+        "last-row text should be bolder than body, bold={text_black} plain={plain_black}"
+    );
+}
+
 fn hide_shape_cnvpr(xml: String) -> String {
     let key = "<p:nvSpPr>";
     let start = xml

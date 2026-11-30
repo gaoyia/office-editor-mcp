@@ -8064,6 +8064,8 @@ fn paint_table(
     let accent_s1 = style1.and_then(|_| medium_style1_accent_color(pkg, tbl));
     let style4 = medium_style4_look(tbl);
     let accent_s4 = style4.and_then(|_| medium_style4_accent_color(pkg, tbl));
+    let style_dk2 = dark_style2_look(tbl);
+    let accent_dk2 = style_dk2.and_then(|_| dark_style2_accent_color(pkg, tbl));
     let rows: Vec<&Element> = tbl
         .element_children()
         .filter(|el| el.local_name() == "tr")
@@ -8132,6 +8134,15 @@ fn paint_table(
             xs.len().saturating_sub(1),
         ) {
             fill_rect(rgb, width, height, px, py, cw, ch, color);
+        } else if let Some(color) = dark_style2_cell_fill(
+            style_dk2,
+            accent_dk2,
+            span.row,
+            span.col,
+            grid.cells.len(),
+            xs.len().saturating_sub(1),
+        ) {
+            fill_rect(rgb, width, height, px, py, cw, ch, color);
         }
     }
     if let Some(look) = style {
@@ -8174,9 +8185,16 @@ fn paint_table(
                 span.col,
                 grid.cells.len(),
                 xs.len().saturating_sub(1),
-            ) || medium_style1_header_text(style1, span.row),
+            ) || medium_style1_header_text(style1, span.row)
+                || dark_style2_header_text(style_dk2, span.row),
             medium_style1_emphasis_bold(
                 style1,
+                span.row,
+                span.col,
+                grid.cells.len(),
+                xs.len().saturating_sub(1),
+            ) || dark_style2_emphasis_bold(
+                style_dk2,
                 span.row,
                 span.col,
                 grid.cells.len(),
@@ -8768,6 +8786,20 @@ fn medium_style4_scheme(id: &str) -> Option<&'static str> {
         .map(|(_, slot)| *slot)
 }
 
+/// MS-OE376 Dark Style 2 底样式。官方锁定：表头等于 dk1 本色，正文带是已有 60%/80% 线性 sRGB tint，无白条。
+/// firstCol / lastRow / lastCol 不改填色。双槽 Accent 变体不发明。
+const DARK_STYLE_2_SCHEMES: &[(&str, &str)] = &[
+    ("{5202B0CA-FC54-4496-8BCA-5EF66A818D29}", "dk1"),
+];
+
+fn dark_style2_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    DARK_STYLE_2_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
+
 struct MinorFonts {
     latin: String,
     ea: String,
@@ -8836,6 +8868,10 @@ fn medium_style4_look(tbl: &Element) -> Option<MediumStyle2Look> {
     table_style_look(tbl, medium_style4_scheme)
 }
 
+fn dark_style2_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, dark_style2_scheme)
+}
+
 fn table_style_look(
     tbl: &Element,
     scheme: fn(&str) -> Option<&'static str>,
@@ -8884,6 +8920,14 @@ fn medium_style4_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
         .child_by_local("tableStyleId")?
         .text_content();
     theme_scheme_color(pkg, medium_style4_scheme(&id)?)
+}
+
+fn dark_style2_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let id = tbl
+        .child_by_local("tblPr")?
+        .child_by_local("tableStyleId")?
+        .text_content();
+    theme_scheme_color(pkg, dark_style2_scheme(&id)?)
 }
 
 
@@ -9058,6 +9102,61 @@ fn medium_style4_cell_fill(
         MEDIUM_STYLE2_BAND2_TINT
     };
     Some(tint_toward_white_linear_srgb(accent, t))
+}
+
+fn dark_style2_band_color(accent: [u8; 3], even: bool) -> [u8; 3] {
+    let t = if even {
+        MEDIUM_STYLE2_BAND1_TINT
+    } else {
+        MEDIUM_STYLE2_BAND2_TINT
+    };
+    tint_toward_white_linear_srgb(accent, t)
+}
+
+fn dark_style2_cell_fill(
+    style: Option<MediumStyle2Look>,
+    accent: Option<[u8; 3]>,
+    row_index: usize,
+    col_index: usize,
+    _row_count: usize,
+    _col_count: usize,
+) -> Option<[u8; 3]> {
+    let look = style?;
+    let accent = accent?;
+    if look.first_row && row_index == 0 {
+        return Some(accent);
+    }
+    // 官方 firstCol / lastRow / lastCol 不把格子改成主题色。lastRow 顶边黑条不发明。
+    if look.band_row {
+        let body = if look.first_row {
+            row_index.checked_sub(1)?
+        } else {
+            row_index
+        };
+        return Some(dark_style2_band_color(accent, body % 2 == 0));
+    }
+    if look.band_col {
+        return Some(dark_style2_band_color(accent, col_index % 2 == 0));
+    }
+    if look.first_row {
+        // firstRow 开、带色关：正文为 80% tint。
+        return Some(tint_toward_white_linear_srgb(accent, MEDIUM_STYLE2_BAND2_TINT));
+    }
+    None
+}
+
+fn dark_style2_header_text(style: Option<MediumStyle2Look>, row_index: usize) -> bool {
+    style.is_some_and(|look| look.first_row && row_index == 0)
+}
+
+fn dark_style2_emphasis_bold(
+    style: Option<MediumStyle2Look>,
+    row_index: usize,
+    col_index: usize,
+    row_count: usize,
+    col_count: usize,
+) -> bool {
+    medium_style1_emphasis_bold(style, row_index, col_index, row_count, col_count)
 }
 
 fn paint_medium_style2_header_bottom_bar(
@@ -18001,5 +18100,89 @@ mod tests {
         assert!(!is_builtin_table_grid_style(
             "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"
         ));
+    }
+
+    #[test]
+    fn dark_style2_base_cell_fill_uses_dk1_header_and_60_80_bands() {
+        let accent = [0, 0, 0];
+        let on = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: true,
+            last_row: true,
+            last_col: true,
+            band_col: false,
+        });
+        assert_eq!(dark_style2_cell_fill(on, Some(accent), 0, 1, 3, 3), Some(accent));
+        assert_eq!(
+            dark_style2_cell_fill(on, Some(accent), 1, 0, 3, 3),
+            Some([203, 203, 203])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(on, Some(accent), 2, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+        let band_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(dark_style2_cell_fill(band_col, Some(accent), 0, 1, 3, 3), Some(accent));
+        assert_eq!(
+            dark_style2_cell_fill(band_col, Some(accent), 1, 0, 3, 3),
+            Some([203, 203, 203])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(band_col, Some(accent), 1, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+        let no_band = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            dark_style2_cell_fill(no_band, Some(accent), 1, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+        let no_first = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            dark_style2_cell_fill(no_first, Some(accent), 0, 1, 3, 3),
+            Some([203, 203, 203])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(no_first, Some(accent), 1, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+    }
+
+    #[test]
+    fn dark_style2_scheme_is_only_the_base_guid() {
+        assert_eq!(
+            dark_style2_scheme("{5202B0CA-FC54-4496-8BCA-5EF66A818D29}"),
+            Some("dk1")
+        );
+        // 双槽 Accent 变体不发明。
+        assert_eq!(
+            dark_style2_scheme("{0660B408-B3CF-4A94-85FC-2B1E0A45F4A2}"),
+            None
+        );
+        assert_eq!(
+            dark_style2_scheme("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"),
+            None
+        );
     }
 }
