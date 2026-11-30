@@ -983,6 +983,11 @@ pub(super) fn bar_axes_percent_stacked(plot: &Element) -> Result<(Spec, bool), E
     bar_axes_kind(plot, true, false)
 }
 
+/// Slide-only percentStacked bar axes, including autoZero plus crossesAt.
+pub(super) fn bar_axes_percent_stacked_slide(plot: &Element) -> Result<(Spec, bool), Error> {
+    bar_axes_kind(plot, true, true)
+}
+
 /// Official PowerPoint 16 paints a clustered bar (including an insertChart
 /// bar+area / bar+line combo) even when the package writes column-style
 /// axes (catAx axPos=b, valAx axPos=l). The in-memory layout follows the
@@ -1061,21 +1066,41 @@ fn bar_axes_kind(plot: &Element, percent_stacked: bool, slide: bool) -> Result<(
     {
         return Err(unsupported());
     }
-    // Horizontal bar crossesAt is not in the F16 official column/line/area set.
+    // Horizontal bar crossesAt is not in the F16 official Excel set.
+    // Official PowerPoint 16 Export of catAx crosses=autoZero plus
+    // crossesAt on a clustered bar matches a package that only writes
+    // crossesAt. A slide honors crossesAt with the existing value-scale
+    // crossing. Excel leftover still rejects the encoding.
+    let crosses = cat
+        .child_by_local("crosses")
+        .and_then(|e| e.attr_local("val"));
     if cat.child_by_local("crossesAt").is_some()
-        || cat
-            .child_by_local("crosses")
-            .and_then(|e| e.attr_local("val"))
-            .is_some_and(|v| v != "autoZero")
+        || crosses.is_some_and(|v| v != "autoZero")
     {
-        return Err(unsupported());
+        if !(slide
+            && cat.child_by_local("crossesAt").is_some()
+            && (crosses.is_none() || crosses == Some("autoZero")))
+        {
+            return Err(unsupported());
+        }
     }
     let from_bottom = match cat_orient {
         "minMax" => true,
         "maxMin" => false,
         _ => return Err(unsupported()),
     };
-    Ok((Spec::read_axis_kind(val, percent_stacked)?, from_bottom))
+    let mut spec = Spec::read_axis_kind(val, percent_stacked)?;
+    if slide {
+        let (crosses_at, cat_crosses) = read_cat_crosses(plot, true)?;
+        spec.crosses_at = crosses_at;
+        spec.cat_crosses = cat_crosses;
+        if spec.reversed
+            && (spec.crosses_at.is_some() || !matches!(spec.cat_crosses, CatCrosses::AutoZero))
+        {
+            return Err(unsupported());
+        }
+    }
+    Ok((spec, from_bottom))
 }
 
 /// One 1-2-5 automatic-scale candidate after the already-locked 0.95 extra-major

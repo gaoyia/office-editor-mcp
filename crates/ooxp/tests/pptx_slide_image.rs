@@ -15104,6 +15104,61 @@ fn cat_crosses_at_with_auto_export() {
 }
 
 #[test]
+fn bar_crosses_at_with_auto_export() {
+    // Official PowerPoint 16 Export of a clustered bar catAx
+    // crosses=autoZero plus crossesAt matches a package that only
+    // writes crossesAt. A slide honors crossesAt with the existing
+    // value-scale crossing. Residuals stay under review. Excel
+    // leftover still rejects the encoding. leftover_3d is unchanged.
+    export_chart_ok(
+        "cht-bar-crossesat",
+        "bar",
+        series_ser_two(),
+        Some(cat_crosses_at_keep_auto_xml),
+    );
+}
+
+fn scatter_style_line_xml(xml: String) -> String {
+    let xml = if xml.contains("scatterStyle") {
+        xml.replacen(
+            r#"scatterStyle val="lineMarker""#,
+            r#"scatterStyle val="line""#,
+            1,
+        )
+        .replacen(
+            r#"scatterStyle val="marker""#,
+            r#"scatterStyle val="line""#,
+            1,
+        )
+    } else {
+        xml.replacen(
+            "<c:scatterChart>",
+            r#"<c:scatterChart><c:scatterStyle val="line"/>"#,
+            1,
+        )
+    };
+    assert!(
+        xml.contains(r#"scatterStyle val="line""#),
+        "missing scatterStyle=line"
+    );
+    xml
+}
+
+#[test]
+fn scatter_style_line_export() {
+    // Official PowerPoint 16 Export of scatterStyle=line matches
+    // lineMarker. A slide accepts the wrapper as connected points
+    // and does not invent a markers-off style. Residuals stay under
+    // review. Excel leftover F27 still rejects "line".
+    export_chart_ok(
+        "cht-scatter-style-line",
+        "scatter",
+        series_scatter_two(),
+        Some(scatter_style_line_xml),
+    );
+}
+
+#[test]
 fn ole_preview_picture_is_painted() {
     let deck = ole_preview_deck("ole-preview");
     let (w, rgb) = export_slide_png(&deck, "ole-preview-out");

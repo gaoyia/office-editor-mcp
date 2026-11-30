@@ -889,6 +889,7 @@ pub(super) fn paint_bar(
                 &plot,
                 axis_min,
                 axis_max,
+                scale.crossing(),
                 scale.reversed,
                 Some(false),
             );
@@ -945,6 +946,7 @@ pub(super) fn paint_bar(
                 &plot,
                 axis_min,
                 axis_max,
+                scale.crossing(),
                 scale.reversed,
                 Some(false),
             );
@@ -954,6 +956,7 @@ pub(super) fn paint_bar(
                 &plot,
                 sec.min,
                 sec.max,
+                sec.crossing(),
                 sec.reversed,
                 Some(true),
             );
@@ -977,7 +980,7 @@ pub(super) fn paint_bar(
                 None,
             );
         }
-        draw_clustered_bars(canvas, chart, &plot, axis_min, axis_max, scale.reversed, None);
+        draw_clustered_bars(canvas, chart, &plot, axis_min, axis_max, scale.crossing(), scale.reversed, None);
         // bar+col: official keeps bar-axis display (cats on the left, values
         // at the bottom) and still paints barDir=col as vertical columns on
         // that plot. Reuse the existing column geometry; residuals stay
@@ -2122,6 +2125,7 @@ pub(super) fn paint(
                         &plot,
                         sec.min,
                         sec.max,
+                        sec.crossing(),
                         sec.reversed,
                         Some(true),
                     );
@@ -2236,6 +2240,7 @@ pub(super) fn paint(
                         &plot,
                         sec.min,
                         sec.max,
+                        sec.crossing(),
                         sec.reversed,
                         Some(true),
                     );
@@ -2323,6 +2328,7 @@ pub(super) fn paint(
                         &plot,
                         sec.min,
                         sec.max,
+                        sec.crossing(),
                         sec.reversed,
                         Some(true),
                     );
@@ -3762,6 +3768,7 @@ fn paint_combo_layers(
             plot,
             axis_min,
             axis_max,
+            origin,
             reversed,
             group_secondary,
         );
@@ -5081,6 +5088,7 @@ pub(super) fn draw_clustered_bars(
     plot: &Rect,
     axis_min: f64,
     axis_max: f64,
+    axis_origin: f64,
     reversed: bool,
     group_secondary: Option<bool>,
 ) {
@@ -5113,8 +5121,11 @@ pub(super) fn draw_clustered_bars(
     } else {
         chart.axis.log_base
     };
+    // Official PowerPoint 16 bar crossesAt grows from the value-scale
+    // crossing, matching the category-axis line. Default autoZero is 0,
+    // so existing Excel leftover bars are unchanged.
     let x_zero = x_map(
-        0.0_f64.clamp(axis_min, axis_max),
+        axis_origin.clamp(axis_min, axis_max),
         axis_min,
         axis_max,
         plot,

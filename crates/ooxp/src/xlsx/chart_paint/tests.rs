@@ -10324,6 +10324,75 @@
         assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
     }
 
+    #[test]
+    fn cat_axis_crosses_at_grows_bars_from_the_crossing_on_slide() {
+        // Excel leftover still rejects bar crossesAt above. Official
+        // PowerPoint 16 Export grows clustered bars from the value-scale
+        // crossing. Use all-positive values so the band between 0 and the
+        // crossing must stay empty; do not lock official unfilled stubs.
+        let bar = with_cat_crosses_at(
+            &bar_xml(
+                &line_ser(0, "S", &[Some(3.0), Some(4.0), Some(6.0)], ""),
+                "",
+                "maxMin",
+                Some("bar"),
+            ),
+            "2",
+        );
+        let doc = crate::xml::parse(bar.as_bytes()).unwrap();
+        let chart = read_chart_hosted(
+            &doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "",
+            RenderDpi::DEFAULT,
+            ChartHost::Slide,
+        )
+        .unwrap();
+        assert_eq!(chart.axis.crosses_at, Some(2.0));
+        let mut canvas = Canvas::new(300, 220);
+        let plot = Rect {
+            x: 35.0,
+            y: 16.0,
+            w: 220.0,
+            h: 188.0,
+        };
+        draw_clustered_bars(&mut canvas, &chart, &plot, -8.0, 8.0, 2.0, false, None);
+        let origin_x = x_of_dir(2.0, -8.0, 8.0, &plot, false).round() as i32;
+        let zero_x = x_of_dir(0.0, -8.0, 8.0, &plot, false).round() as i32;
+        assert!(origin_x > zero_x);
+        let accent = FALLBACK_ACCENTS[0];
+        let near = |px: &[u8]| {
+            (px[0] as i16 - accent[0] as i16).abs() < 8
+                && (px[1] as i16 - accent[1] as i16).abs() < 8
+                && (px[2] as i16 - accent[2] as i16).abs() < 8
+        };
+        let mut right_of_origin = 0u32;
+        let mut between_zero_and_origin = 0u32;
+        for y in 0..canvas.h {
+            for x in 0..canvas.w {
+                let i = (y as usize * canvas.w as usize + x as usize) * 3;
+                if !near(&canvas.px[i..i + 3]) {
+                    continue;
+                }
+                if (x as i32) > origin_x {
+                    right_of_origin += 1;
+                }
+                if zero_x < x as i32 && (x as i32) < origin_x {
+                    between_zero_and_origin += 1;
+                }
+            }
+        }
+        assert!(
+            right_of_origin > 0,
+            "values above the crossing must fill toward it"
+        );
+        assert_eq!(
+            between_zero_and_origin, 0,
+            "bars must not keep growing to zero once crossesAt is set"
+        );
+    }
+
     fn with_cat_crosses(xml: &str, mode: &str) -> String {
         let xml = xml.replace(
             r#"<c:crosses val="autoZero"/>

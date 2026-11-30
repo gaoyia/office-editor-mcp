@@ -849,8 +849,14 @@ pub(super) fn read_chart_hosted(
             // Accept official-like smooth/smoothMarker as a close-enough
             // image (not a unique interpolation lock; F28 stays that).
             // scatterStyle=none and the unsaved COM name "line" stay NI.
+            // Official PowerPoint 16 Export of scatterStyle=line matches
+            // lineMarker. A slide accepts it as connected points and does
+            // not invent a markers-off style. scatterStyle=none official
+            // fails to open (0x80070570) and stays rejected. Excel leftover
+            // F27 still rejects "line" / "none".
             let connect = match style {
                 "marker" | "lineMarker" | "smooth" | "smoothMarker" => true,
+                "line" if slide => true,
                 _ => return Err(unsupported()),
             };
             scatter_wrapper_smooth = matches!(style, "smooth" | "smoothMarker");
@@ -2532,7 +2538,11 @@ pub(super) fn read_chart_hosted(
         let (spec, from_bottom) = if let Some(sec) = locked_secondary.as_ref() {
             (sec.primary, sec.cats_from_bottom)
         } else if stacking == Stacking::PercentStacked {
-            axis::bar_axes_percent_stacked(plot)?
+            if slide {
+                axis::bar_axes_percent_stacked_slide(plot)?
+            } else {
+                axis::bar_axes_percent_stacked(plot)?
+            }
         } else if slide {
             axis::bar_axes_slide(plot)?
         } else {
@@ -2607,6 +2617,7 @@ pub(super) fn read_chart_hosted(
             kind,
             PlotKind::ClusteredColumn | PlotKind::StandardLine | PlotKind::StandardArea
         )
+        && !(slide && kind == PlotKind::ClusteredBar)
     {
         return Err(unsupported());
     }
