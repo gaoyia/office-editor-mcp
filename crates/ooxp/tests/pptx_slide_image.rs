@@ -4766,6 +4766,70 @@ fn table_last_col_body_text_is_light() {
     assert_eq!(text_black, 0, "last-col body text should not stay black, black={text_black}");
 }
 
+fn inject_table_style_id(xml: String, guid: &str) -> String {
+    let start = xml
+        .find("<a:tableStyleId>")
+        .unwrap_or_else(|| panic!("missing tableStyleId {xml}"));
+    let rel = xml[start..]
+        .find("</a:tableStyleId>")
+        .unwrap_or_else(|| panic!("unterminated tableStyleId {xml}"));
+    let end = start + rel + "</a:tableStyleId>".len();
+    let mut out = xml;
+    out.replace_range(start..end, &format!("<a:tableStyleId>{guid}</a:tableStyleId>"));
+    out
+}
+
+fn export_medium_style2_id(tag: &str, guid: &str) -> (u32, Vec<u8>) {
+    export_style_table_slide(tag, 3, 3, |xml| inject_table_style_id(xml, guid))
+}
+
+#[test]
+fn table_medium_style2_accent2_follows_theme_accent2() {
+    let (w, rgb) = export_medium_style2_id(
+        "style-ms2-accent2",
+        "{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}",
+    );
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [232, 208, 208]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [244, 233, 233]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64), [255, 255, 255]);
+}
+
+#[test]
+fn table_medium_style2_accent6_follows_theme_accent6() {
+    let (w, rgb) = export_medium_style2_id(
+        "style-ms2-accent6",
+        "{93296810-A885-4BE3-A3E7-6D5BEEA58F35}",
+    );
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [247, 150, 70]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [252, 221, 207]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [253, 239, 233]);
+}
+
+#[test]
+fn table_medium_style2_base_follows_theme_dk1() {
+    let (w, rgb) = export_medium_style2_id(
+        "style-ms2-base",
+        "{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}",
+    );
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64), [255, 255, 255]);
+}
+
+#[test]
+fn table_medium_style2_accent2_last_row_uses_accent2_and_white_bar() {
+    let (w, rgb) = export_style_table_slide("style-ms2-accent2-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}");
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [232, 208, 208]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128), [255, 255, 255]);
+}
+
 fn hide_shape_cnvpr(xml: String) -> String {
     let key = "<p:nvSpPr>";
     let start = xml

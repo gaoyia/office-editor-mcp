@@ -8059,7 +8059,7 @@ fn paint_table(
         .unwrap_or_default();
     let fonts = minor_fonts(pkg);
     let style = medium_style2_look(tbl);
-    let accent1 = style.and_then(|_| theme_accent1(pkg));
+    let accent1 = style.and_then(|_| medium_style2_accent_color(pkg, tbl));
     let rows: Vec<&Element> = tbl
         .element_children()
         .filter(|el| el.local_name() == "tr")
@@ -8667,7 +8667,24 @@ fn blend_half_black(rgb: &mut [u8], width: u32, height: u32, x: i32, y: i32, cov
 }
 
 /// PowerPoint 中等样式 2 - 强调 1。包里通常只有这个 GUID，样式正文不在部件里。
-const MEDIUM_STYLE_2_ACCENT_1: &str = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
+/// MS-OE376 内置 Medium Style 2 家族：底样式用 dk1，Accent 1–6 把 dk1 换成对应 accent。
+const MEDIUM_STYLE_2_SCHEMES: &[(&str, &str)] = &[
+    ("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}", "accent1"),
+    ("{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}", "accent2"),
+    ("{F5AB1C69-6EDB-4FF4-983F-18BD219EF322}", "accent3"),
+    ("{00A15C55-8517-42AA-B614-E9B94910E393}", "accent4"),
+    ("{7DF18680-E054-41AD-8BC1-D1AEF772440D}", "accent5"),
+    ("{93296810-A885-4BE3-A3E7-6D5BEEA58F35}", "accent6"),
+    ("{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}", "dk1"),
+];
+
+fn medium_style2_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    MEDIUM_STYLE_2_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
 
 struct MinorFonts {
     latin: String,
@@ -8728,9 +8745,7 @@ struct MediumStyle2Look {
 fn medium_style2_look(tbl: &Element) -> Option<MediumStyle2Look> {
     let pr = tbl.child_by_local("tblPr")?;
     let id = pr.child_by_local("tableStyleId")?.text_content();
-    if !id.trim().eq_ignore_ascii_case(MEDIUM_STYLE_2_ACCENT_1) {
-        return None;
-    }
+    let _ = medium_style2_scheme(&id)?;
     Some(MediumStyle2Look {
         first_row: matches!(pr.attr("firstRow"), Some("1" | "true")),
         band_row: matches!(pr.attr("bandRow"), Some("1" | "true")),
@@ -8741,10 +8756,22 @@ fn medium_style2_look(tbl: &Element) -> Option<MediumStyle2Look> {
     })
 }
 
-fn theme_accent1(pkg: &Package) -> Option<[u8; 3]> {
+fn theme_scheme_color(pkg: &Package, name: &str) -> Option<[u8; 3]> {
     let bytes = pkg.get("/ppt/theme/theme1.xml").ok()?;
     let doc = crate::xml::parse(bytes).ok()?;
-    theme_color(&doc.root, "accent1")
+    theme_color(&doc.root, name)
+}
+
+fn theme_accent1(pkg: &Package) -> Option<[u8; 3]> {
+    theme_scheme_color(pkg, "accent1")
+}
+
+fn medium_style2_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let id = tbl
+        .child_by_local("tblPr")?
+        .child_by_local("tableStyleId")?
+        .text_content();
+    theme_scheme_color(pkg, medium_style2_scheme(&id)?)
 }
 
 fn srgb8_to_linear(c: u8) -> f64 {
@@ -8922,7 +8949,7 @@ fn header_is_bold_light(tbl: &Element) -> bool {
     }
     pr.child_by_local("tableStyleId")
         .map(|el| el.text_content())
-        .is_some_and(|id| id.trim().eq_ignore_ascii_case(MEDIUM_STYLE_2_ACCENT_1))
+        .is_some_and(|id| medium_style2_scheme(&id) == Some("accent1"))
 }
 
 fn paint_cell_text(
