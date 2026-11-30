@@ -203,12 +203,13 @@ pub(super) enum ValueLabel {
 }
 
 /// Slide-only close-enough dLbl numFmt. Official PowerPoint 16 paints
-/// formatCode=0.00 as two fixed decimal places, including trailing zeros.
-/// Other formatCodes stay unsupported. Excel leftover still rejects a
-/// non-General format.
+/// formatCode=0.00 as two fixed decimal places and formatCode=0.0 as one,
+/// including trailing zeros. Other formatCodes stay unsupported. Excel
+/// leftover still rejects a non-General format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LabelNumFormat {
     General,
+    FixedOne,
     FixedTwo,
 }
 

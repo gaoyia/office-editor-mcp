@@ -5780,6 +5780,14 @@
             assert!(value_label_text_formatted(value, LabelNumFormat::FixedTwo).is_none());
         }
         assert_eq!(
+            value_label_text_formatted(2.0, LabelNumFormat::FixedOne),
+            Some("2.0".to_owned())
+        );
+        assert_eq!(
+            value_label_text_formatted(1.24, LabelNumFormat::FixedOne),
+            Some("1.2".to_owned())
+        );
+        assert_eq!(
             value_label_text_formatted(2.0, LabelNumFormat::FixedTwo),
             Some("2.00".to_owned())
         );

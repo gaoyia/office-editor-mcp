@@ -2625,21 +2625,54 @@ pub(super) fn read_chart_hosted(
         }
     }
     if axis.log_base.is_some() {
-        // Official PowerPoint 16 also paints stacked-area valAx logBase=10.
-        // Clustered area log and percentStacked log stay NI.
+        // Official PowerPoint 16 also paints clustered-area valAx logBase=10
+        // and scatter y valAx logBase=10. Bubble log and percentStacked log
+        // stay NI. Excel leftover still rejects those encodings.
+        let is_bubble = matches!(
+            other.as_ref().map(|spec| spec.kind),
+            Some(OtherKind::Bubble)
+        );
         let allowed = matches!(kind, PlotKind::ClusteredColumn | PlotKind::StandardLine)
-            || (slide && matches!(kind, PlotKind::ClusteredBar))
-            || (slide
-                && stacking == Stacking::Stacked
-                && kind == PlotKind::StandardArea);
+            || (slide && matches!(kind, PlotKind::ClusteredBar | PlotKind::StandardArea))
+            || (slide && matches!(kind, PlotKind::Scatter { .. }) && !is_bubble);
         if !allowed {
             return Err(unsupported());
         }
     }
     if axis_x.as_ref().is_some_and(|spec| spec.log_base.is_some()) {
-        return Err(unsupported());
+        // Official PowerPoint 16 paints scatter x valAx logBase=10. Bubble
+        // x log is not invented; Excel leftover still rejects x log.
+        let is_bubble = matches!(
+            other.as_ref().map(|spec| spec.kind),
+            Some(OtherKind::Bubble)
+        );
+        if !(slide && matches!(kind, PlotKind::Scatter { .. }) && !is_bubble) {
+            return Err(unsupported());
+        }
     }
     if axis.log_base.is_some() && series.iter().any(|ser| ser.value_label.is_some()) {
+        // Official PowerPoint 16 paints showVal on a log value axis for
+        // clustered column and stacked column/bar/line/area. A slide reuses
+        // the existing label placement and log map. Scatter log plus labels
+        // and Excel leftover stay NI.
+        let slide_ok = slide
+            && matches!(
+                kind,
+                PlotKind::ClusteredColumn
+                    | PlotKind::ClusteredBar
+                    | PlotKind::StandardLine
+                    | PlotKind::StandardArea
+            );
+        if !slide_ok {
+            return Err(unsupported());
+        }
+    }
+    if axis_x
+        .as_ref()
+        .is_some_and(|spec| spec.log_base.is_some())
+        && series.iter().any(|ser| ser.value_label.is_some())
+    {
+        // Scatter x log plus visible labels is not official-audited.
         return Err(unsupported());
     }
     if (axis.crosses_at.is_some() || !matches!(axis.cat_crosses, axis::CatCrosses::AutoZero))
@@ -5753,11 +5786,19 @@ pub(super) fn value_label_text(value: f64) -> Option<String> {
 }
 
 /// Slide-only close-enough dLbl numFmt. Official PowerPoint 16
-/// formatCode=0.00 keeps two fraction digits, including trailing zeros.
-/// This is not a unique official format-engine lock. Other codes stay NI.
+/// formatCode=0.00 keeps two fraction digits and formatCode=0.0 keeps
+/// one, including trailing zeros. This is not a unique official
+/// format-engine lock. Other codes stay NI.
 pub(super) fn value_label_text_formatted(value: f64, format: LabelNumFormat) -> Option<String> {
     match format {
         LabelNumFormat::General => value_label_text(value),
+        LabelNumFormat::FixedOne => {
+            if !value.is_finite() || value.abs() >= 100_000_000_000.0 {
+                None
+            } else {
+                Some(format!("{value:.1}"))
+            }
+        }
         LabelNumFormat::FixedTwo => {
             if !value.is_finite() || value.abs() >= 100_000_000_000.0 {
                 None
@@ -6071,6 +6112,11 @@ pub(super) fn read_value_label_spec(
                         // column showVal labels with formatCode=0.00 as two
                         // fixed decimals. Other codes stay unsupported.
                         num_format = LabelNumFormat::FixedTwo;
+                    } else if slide && code == "0.0" {
+                        // Official PowerPoint 16 paints clustered and stacked
+                        // column showVal labels with formatCode=0.0 as one
+                        // fixed decimal. Other codes stay unsupported.
+                        num_format = LabelNumFormat::FixedOne;
                     } else {
                         return Err(unsupported());
                     }
