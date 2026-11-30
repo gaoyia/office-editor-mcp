@@ -10,7 +10,15 @@ pub(super) fn title_text(chart: &Element) -> Option<String> {
     if flag(chart, "autoTitleDeleted").unwrap_or(false) {
         return None;
     }
-    let title = chart.child_by_local("title")?;
+    titled_text(chart.child_by_local("title")?)
+}
+
+/// Axis `c:title` text. Empty or missing titles stay omitted.
+pub(super) fn axis_title_text(axis: &Element) -> Option<String> {
+    titled_text(axis.child_by_local("title")?)
+}
+
+fn titled_text(title: &Element) -> Option<String> {
     let tx = title.child_by_local("tx")?;
     if let Some(text) = tx.child_by_local("v").map(|el| el.text_content()) {
         if !text.is_empty() {
@@ -455,6 +463,138 @@ pub(super) fn pie_title_band(
     let em = title_face.map_or_else(|| text_height(font, label_px), |face| face.em_box());
     let advance = title_face.map_or(em, |face| face.line_height());
     em + dpi.pt_to_px_font(3.6 * 2.0 + 6.0) + (n_lines.saturating_sub(1) as f64) * advance
+}
+
+/// Slide-only close-enough axis titles. The value title is rotated 90°
+/// (bottom to top) to the left of the tick labels; the category title sits
+/// below the category labels. Placement is close-enough, not a unique
+/// official inset or typography lock. Empty typography uses the same
+/// label face as the ticks.
+pub(super) fn draw_axis_titles(
+    canvas: &mut Canvas,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    label_px: f32,
+    plot: &Rect,
+    axis_x: i32,
+    widest_tick: i32,
+    category_y: i32,
+    cat_title: Option<&str>,
+    val_title: Option<&str>,
+    labels_above: bool,
+) {
+    let em = text_height(font, label_px).max(gdi.map_or(0.0, |f| f.em_box()));
+    let gap = f64::from(canvas.dpi.scale_px(TICK_GAP));
+    if let Some(text) = val_title.filter(|s| !s.is_empty()) {
+        if let Some(face) = gdi {
+            let typo_w = face.width(text);
+            let typo_h = face.em_box().max(1.0);
+            // 90° escapement: AABB is em wide and typo_w tall, extending
+            // right and up from the typographic origin (sheet_paint test).
+            let aabb_w = typo_h;
+            let aabb_h = typo_w;
+            let tick_left = f64::from(axis_x)
+                - f64::from(widest_tick)
+                - f64::from(canvas.dpi.scale_px(TICK_GAP));
+            let aabb_x = (tick_left - gap - aabb_w).max(0.0);
+            let aabb_y = plot.y + (plot.h - aabb_h) / 2.0;
+            let origin_x = aabb_x;
+            let origin_y = aabb_y + aabb_h;
+            face.draw_cells_rotated(text, origin_x, origin_y, 90.0, INK, |px, py, rgb, cov| {
+                canvas.blend(px, py, rgb, cov);
+            });
+        } else {
+            let w = text_width(font, gdi, text, label_px);
+            let tick_left = f64::from(axis_x)
+                - f64::from(widest_tick)
+                - f64::from(canvas.dpi.scale_px(TICK_GAP));
+            draw_text(
+                canvas,
+                font,
+                gdi,
+                text,
+                (tick_left - gap - w).max(0.0),
+                plot.y + (plot.h - em) / 2.0,
+                label_px,
+                INK,
+            );
+        }
+    }
+    if let Some(text) = cat_title.filter(|s| !s.is_empty()) {
+        let h = text_height(font, label_px);
+        let w = text_width(font, gdi, text, label_px);
+        let label_gap = canvas.dpi.scale_f(10.0);
+        let top = if labels_above {
+            f64::from(category_y) - label_gap - h - gap - h
+        } else {
+            f64::from(category_y) + label_gap + h + gap
+        };
+        let x = plot.x + (plot.w - w) / 2.0;
+        draw_text(canvas, font, gdi, text, x, top, label_px, INK);
+    }
+}
+
+/// Slide-only close-enough axis titles on a clustered bar chart. The category
+/// title is rotated 90° (bottom to top) to the left of the category labels.
+/// The value title sits horizontally above a top value axis, or below a
+/// bottom value axis. Not a unique official inset or typography lock.
+pub(super) fn draw_bar_axis_titles(
+    canvas: &mut Canvas,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    label_px: f32,
+    plot: &Rect,
+    axis_x: i32,
+    widest_cat: i32,
+    axis_y: i32,
+    val_axis_at_top: bool,
+    cat_title: Option<&str>,
+    val_title: Option<&str>,
+) {
+    let em = text_height(font, label_px).max(gdi.map_or(0.0, |f| f.em_box()));
+    let gap = f64::from(canvas.dpi.scale_px(TICK_GAP));
+    if let Some(text) = cat_title.filter(|s| !s.is_empty()) {
+        if let Some(face) = gdi {
+            let typo_w = face.width(text);
+            let typo_h = face.em_box().max(1.0);
+            let aabb_w = typo_h;
+            let aabb_h = typo_w;
+            let tick_left = f64::from(axis_x)
+                - f64::from(widest_cat)
+                - f64::from(canvas.dpi.scale_px(TICK_GAP));
+            let aabb_x = (tick_left - gap - aabb_w).max(0.0);
+            let aabb_y = plot.y + (plot.h - aabb_h) / 2.0;
+            face.draw_cells_rotated(text, aabb_x, aabb_y + aabb_h, 90.0, INK, |px, py, rgb, cov| {
+                canvas.blend(px, py, rgb, cov);
+            });
+        } else {
+            let w = text_width(font, gdi, text, label_px);
+            let tick_left = f64::from(axis_x)
+                - f64::from(widest_cat)
+                - f64::from(canvas.dpi.scale_px(TICK_GAP));
+            draw_text(
+                canvas,
+                font,
+                gdi,
+                text,
+                (tick_left - gap - w).max(0.0),
+                plot.y + (plot.h - em) / 2.0,
+                label_px,
+                INK,
+            );
+        }
+    }
+    if let Some(text) = val_title.filter(|s| !s.is_empty()) {
+        let h = text_height(font, label_px);
+        let w = text_width(font, gdi, text, label_px);
+        let x = plot.x + (plot.w - w) / 2.0;
+        let top = if val_axis_at_top {
+            f64::from(axis_y) - canvas.dpi.scale_f(10.0) - h - gap - h
+        } else {
+            f64::from(axis_y) + canvas.dpi.scale_f(10.0) + h + gap
+        };
+        draw_text(canvas, font, gdi, text, x, top, label_px, INK);
+    }
 }
 
 pub(super) fn draw_chart_title(

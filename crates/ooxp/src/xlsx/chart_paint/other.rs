@@ -94,7 +94,7 @@ pub(super) fn paint_of_pie(
     if let Some(fill) = canvas.plot_fill.clone() {
         canvas.paint_fractional_plot(&plot, fill)?;
     }
-    draw_of_pie_slices(canvas, chart, spec, &plot);
+    draw_of_pie_slices(canvas, chart, spec, &plot, font, gdi.as_ref(), label_px);
     if !title_lines.is_empty() {
         let face = title_face.as_ref().or(gdi.as_ref());
         draw_chart_title(canvas, font, face, &title_lines, title_px, title_top);
@@ -106,11 +106,21 @@ pub(super) fn paint_of_pie(
     }
     if matches!(host, ChartHost::Excel) {
         canvas.finish_excel_frame(Some(&plot));
+    } else {
+        canvas.finish_slide_frame_lines(Some(&plot));
     }
     Ok(())
 }
 
-fn draw_of_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, spec: &OtherSpec, plot: &Rect) {
+fn draw_of_pie_slices(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    spec: &OtherSpec,
+    plot: &Rect,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    label_px: f32,
+) {
     let ser = &chart.series[0];
     let mut pts: Vec<(usize, f64)> = ser
         .values
@@ -125,11 +135,28 @@ fn draw_of_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, spec: &OtherSpec
         return;
     }
     let n = pts.len();
-    let split = spec.split_last.min(n.saturating_sub(1));
-    let second: Vec<(usize, f64)> = if split == 0 {
-        Vec::new()
+    let second: Vec<(usize, f64)> = if !spec.split_points.is_empty() {
+        let mut sec = Vec::new();
+        let mut rest = Vec::new();
+        for pt in pts.iter().copied() {
+            if spec.split_points.contains(&pt.0) {
+                sec.push(pt);
+            } else {
+                rest.push(pt);
+            }
+        }
+        if rest.is_empty() && !sec.is_empty() {
+            rest.push(sec.remove(0));
+        }
+        pts = rest;
+        sec
     } else {
-        pts.split_off(n - split)
+        let split = spec.split_last.min(n.saturating_sub(1));
+        if split == 0 {
+            Vec::new()
+        } else {
+            pts.split_off(n - split)
+        }
     };
     let other_sum: f64 = second.iter().map(|p| p.1).sum();
     let mut main = pts;
@@ -159,6 +186,7 @@ fn draw_of_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, spec: &OtherSpec
     let sec_cy = main_cy;
     let main_r = main_d / 2.0;
     let sec_r = sec_d / 2.0;
+    let mut label_pts: Vec<(f64, f64, usize, f64)> = Vec::new();
 
     let mut start = chart.first_slice_ang.rem_euclid(360.0);
     let mut other_start = 0.0;
@@ -178,25 +206,67 @@ fn draw_of_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, spec: &OtherSpec
         if fill.alpha > 0 {
             canvas.fill_wedge(main_cx, main_cy, main_r, start, end, fill.color, fill.alpha);
         }
+        let mid = ((start + end) / 2.0).to_radians();
+        label_pts.push((
+            main_cx + mid.sin() * main_r * 0.55,
+            main_cy - mid.cos() * main_r * 0.55,
+            *idx,
+            *value,
+        ));
         let _ = k;
         start = end;
     }
 
     let sec_sum: f64 = second.iter().map(|p| p.1).sum();
+    let bar_w = (sec_d * 0.28).max(8.0);
+    let bar_h = sec_d.max(8.0);
+    let bar_x = sec_cx - bar_w / 2.0;
+    let bar_top = sec_cy - bar_h / 2.0;
     if sec_sum > 0.0 {
-        let mut s0 = 0.0;
-        for (idx, value) in &second {
-            let end = s0 + 360.0 * (value / sec_sum);
-            let fill = pie_slice_fill(chart, *idx);
-            if fill.alpha > 0 {
-                canvas.fill_wedge(sec_cx, sec_cy, sec_r, s0, end, fill.color, fill.alpha);
+        if spec.of_pie_bar {
+            // Close-enough bar-of-pie: a vertical stacked bar on the right.
+            let mut y = bar_top + bar_h;
+            for (idx, value) in &second {
+                let h = bar_h * (value / sec_sum);
+                y -= h;
+                let fill = pie_slice_fill(chart, *idx);
+                if fill.alpha > 0 && h > 0.0 {
+                    canvas.fill_fractional_rect_cov(
+                        &Rect {
+                            x: bar_x,
+                            y,
+                            w: bar_w,
+                            h,
+                        },
+                        fill.color,
+                        fill.alpha,
+                    );
+                    label_pts.push((bar_x + bar_w / 2.0, y + h / 2.0, *idx, *value));
+                }
             }
-            s0 = end;
+        } else {
+            let mut s0 = 0.0;
+            for (idx, value) in &second {
+                let end = s0 + 360.0 * (value / sec_sum);
+                let fill = pie_slice_fill(chart, *idx);
+                if fill.alpha > 0 {
+                    canvas.fill_wedge(sec_cx, sec_cy, sec_r, s0, end, fill.color, fill.alpha);
+                }
+                let mid = ((s0 + end) / 2.0).to_radians();
+                label_pts.push((
+                    sec_cx + mid.sin() * sec_r * 0.55,
+                    sec_cy - mid.cos() * sec_r * 0.55,
+                    *idx,
+                    *value,
+                ));
+                s0 = end;
+            }
         }
     }
 
     if spec.ser_lines && other_sum > 0.0 && sec_r > 0.0 {
-        // Close-enough connectors from the Other slice chord to the second pie.
+        // Close-enough connectors from the Other slice chord to the second pie
+        // or to the stacked bar.
         let mid_a = ((other_start + other_end) / 2.0).to_radians();
         let a0 = other_start.to_radians();
         let a1 = other_end.to_radians();
@@ -209,12 +279,60 @@ fn draw_of_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, spec: &OtherSpec
             main_cy - a1.cos() * main_r,
         );
         let left = (sec_cx - sec_r, sec_cy);
-        let left_top = (sec_cx - sec_r * 0.3, sec_cy - sec_r * 0.85);
-        let left_bot = (sec_cx - sec_r * 0.3, sec_cy + sec_r * 0.85);
+        let left_top = if spec.of_pie_bar {
+            (bar_x, bar_top)
+        } else {
+            (sec_cx - sec_r * 0.3, sec_cy - sec_r * 0.85)
+        };
+        let left_bot = if spec.of_pie_bar {
+            (bar_x, bar_top + bar_h)
+        } else {
+            (sec_cx - sec_r * 0.3, sec_cy + sec_r * 0.85)
+        };
         let _ = mid_a;
         canvas.stroke_segment(p0.0, p0.1, left_top.0, left_top.1, 1.0, [90, 90, 90]);
         canvas.stroke_segment(p1.0, p1.1, left_bot.0, left_bot.1, 1.0, [90, 90, 90]);
         let _ = left;
+    }
+    let ser = &chart.series[0];
+    if ser.value_label.is_some() {
+        let total: f64 = ser
+            .values
+            .iter()
+            .flatten()
+            .filter(|value| value.is_finite() && value.abs() > 0.0)
+            .map(|value| value.abs())
+            .sum();
+        for (x, y, idx, value) in label_pts {
+            let Some(text) = (if idx == usize::MAX {
+                // Composite "Other" slice: official showVal is the sum.
+                // Do not invent a category name.
+                if ser.label_show_val {
+                    value_label_text(value)
+                } else {
+                    None
+                }
+            } else {
+                point_label_text(chart, ser, idx, value, Some(total))
+            }) else {
+                continue;
+            };
+            let key = ser
+                .label_show_legend_key
+                .then_some(series_label_color(chart, ser, idx));
+            let w = label_block_width(canvas, font, gdi, &text, label_px, key.is_some());
+            let h = value_label_height(font, gdi, label_px);
+            draw_label_block(
+                canvas,
+                font,
+                gdi,
+                &text,
+                x - w / 2.0,
+                y - h / 2.0,
+                label_px,
+                key,
+            );
+        }
     }
 }
 
@@ -302,6 +420,15 @@ pub(super) fn paint_radar(
             let r = ((v - scale.min) / (scale.max - scale.min).max(1e-12) * r_max).max(0.0);
             pts.push(radar_point(cx, cy, r, i, n_cat));
         }
+        let radar_style = chart
+            .other
+            .as_ref()
+            .map(|spec| spec.radar_style)
+            .unwrap_or(RadarStyle::Marker);
+        if radar_style == RadarStyle::Filled && pts.len() >= 3 {
+            // Close-enough filled radar: a translucent polygon, then the outline.
+            canvas.fill_polygon_alpha(&pts, color, 160);
+        }
         if pts.len() >= 2 {
             for w in 0..pts.len() {
                 let a = pts[w];
@@ -309,8 +436,41 @@ pub(super) fn paint_radar(
                 canvas.stroke_segment(a.0, a.1, b.0, b.1, 1.5, color);
             }
         }
-        for p in &pts {
-            paint_marker(canvas, ser.marker, p.0, p.1, ser.marker_color.unwrap_or(color));
+        if radar_style == RadarStyle::Marker {
+            for p in &pts {
+                paint_marker(canvas, ser.marker, p.0, p.1, ser.marker_color.unwrap_or(color));
+            }
+        }
+        if ser.value_label.is_some() {
+            let pad = canvas.dpi.pt_to_px_font(6.0);
+            for (i, p) in pts.iter().enumerate() {
+                let Some(value) = ser.values.get(i).copied().flatten() else {
+                    continue;
+                };
+                if !value.is_finite() {
+                    continue;
+                }
+                let Some(text) = point_label_text(chart, ser, i, value, None) else {
+                    continue;
+                };
+                let key = ser
+                    .label_show_legend_key
+                    .then_some(series_label_color(chart, ser, i));
+                let h = value_label_height(font, gdi.as_ref(), label_px);
+                let dx = p.0 - cx;
+                let dy = p.1 - cy;
+                let len = (dx * dx + dy * dy).sqrt().max(1.0);
+                draw_label_block(
+                    canvas,
+                    font,
+                    gdi.as_ref(),
+                    &text,
+                    p.0 + dx / len * pad,
+                    p.1 + dy / len * pad - h / 2.0,
+                    label_px,
+                    key,
+                );
+            }
         }
     }
     finish_frame(
@@ -394,9 +554,74 @@ pub(super) fn paint_bubble(
             }
             let px = x_map(x, x_scale.min, x_scale.max, &plot, x_scale.reversed);
             let py = y_map(y, y_scale.min, y_scale.max, &plot, y_scale.log_base, y_scale.reversed);
-            let r = (sz / max_size).sqrt() * (max_d / 2.0);
-            if r > 0.5 {
+            // Default / sizeRepresents=area: area scales with size.
+            // Slide-only sizeRepresents=w: width (diameter) scales with size.
+            // The largest bubble still uses max_d; smaller ones stay relative
+            // to package sizes. Size labels are not invented here.
+            let width_mode = chart
+                .other
+                .as_ref()
+                .is_some_and(|o| o.bubble_size_width);
+            let ratio = if width_mode {
+                sz / max_size
+            } else {
+                (sz / max_size).sqrt()
+            };
+            let r = ratio * (max_d / 2.0);
+            if r > 0.5 && !ser.area_no_fill {
                 canvas.fill_circle(px, py, r, color);
+                // Close-enough bubble3D: same 2D position and size, plus a
+                // simple highlight. Not a view3d projection and not a unique
+                // official lighting lock.
+                if chart.other.as_ref().is_some_and(|o| o.bubble_3d) && r > 1.5 {
+                    let mix = |c: u8, amt: f64| {
+                        ((c as f64) * (1.0 - amt) + 255.0 * amt).round() as u8
+                    };
+                    let hi = [mix(color[0], 0.55), mix(color[1], 0.55), mix(color[2], 0.55)];
+                    canvas.fill_circle(px - r * 0.28, py - r * 0.30, r * 0.42, hi);
+                    canvas.fill_circle(px - r * 0.25, py - r * 0.32, r * 0.16, [255, 255, 255]);
+                }
+            }
+            if ser.value_label.is_some() {
+                // Official bubble showVal writes "y, size" even without
+                // showBubbleSize in the package.
+                let Some(mut text) = point_label_text(chart, ser, i, y, None) else {
+                    continue;
+                };
+                if ser.label_show_val {
+                    if let Some(sz_text) = value_label_text(sz) {
+                        if !text.is_empty() {
+                            text.push_str(", ");
+                        }
+                        text.push_str(&sz_text);
+                    }
+                }
+                let key = ser
+                    .label_show_legend_key
+                    .then_some(series_label_color(chart, ser, i));
+                let h = value_label_height(font, gdi.as_ref(), label_px);
+                let pad = canvas.dpi.pt_to_px_font(4.0);
+                let w = label_block_width(canvas, font, gdi.as_ref(), &text, label_px, key.is_some());
+                // Official-like bubble dLblPos reuses the scatter label
+                // sides. Close-enough; size text is unchanged. Excel
+                // leftover still rejects non-default positions.
+                let (lx, top) = match ser.value_label {
+                    Some(ValueLabel::Top) => (px - w / 2.0, py - r - pad - h),
+                    Some(ValueLabel::Bottom) => (px - w / 2.0, py + r + pad),
+                    Some(ValueLabel::Left) => (px - r - pad - w, py - h / 2.0),
+                    Some(ValueLabel::Center) => (px - w / 2.0, py - h / 2.0),
+                    _ => (px + r + pad, py - h / 2.0),
+                };
+                draw_label_block(
+                    canvas,
+                    font,
+                    gdi.as_ref(),
+                    &text,
+                    lx,
+                    top,
+                    label_px,
+                    key,
+                );
             }
         }
     }
@@ -423,7 +648,7 @@ pub(super) fn paint_stock(
     font: Option<&Font>,
     host: ChartHost,
 ) -> Result<(), Error> {
-    if chart.series.len() != 3 {
+    if chart.series.len() != 3 && chart.series.len() != 4 {
         return Err(unsupported());
     }
     let (plot, font_bits) = cartesian_frame(canvas, chart, font, host)?;
@@ -438,11 +663,23 @@ pub(super) fn paint_stock(
         .unwrap_or(0)
         .max(chart.categories.len())
         .max(1);
-    draw_val_grid_y_only(canvas, chart, &plot, &scale, font, gdi.as_ref(), label_px, n);
-    let high = &chart.series[0];
-    let low = &chart.series[1];
-    let close = &chart.series[2];
+    draw_val_grid_y_only(canvas, chart, &plot, &scale, font, gdi.as_ref(), label_px, n, true);
+    let ohlc = chart.series.len() == 4;
+    let (open, high, low, close) = if ohlc {
+        (
+            Some(&chart.series[0]),
+            &chart.series[1],
+            &chart.series[2],
+            &chart.series[3],
+        )
+    } else {
+        (None, &chart.series[0], &chart.series[1], &chart.series[2])
+    };
     let stem = [60, 60, 60];
+    const UP_BAR_FILL: [u8; 3] = [255, 255, 255];
+    const DOWN_BAR_FILL: [u8; 3] = [0, 0, 0];
+    let slot = plot.w / n.max(1) as f64;
+    let bar_w = slot / (1.0 + chart.gap_width / 100.0);
     for i in 0..n {
         let x = cat_center(i, n, &plot);
         let Some(h) = high.values.get(i).copied().flatten() else {
@@ -457,6 +694,36 @@ pub(super) fn paint_stock(
         let y_h = y_map(h, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
         let y_l = y_map(l, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
         canvas.stroke_segment(x, y_h, x, y_l, 1.25, stem);
+        if ohlc {
+            if let (Some(open), Some(o), Some(c)) = (
+                open,
+                open.and_then(|s| s.values.get(i).copied().flatten()),
+                close.values.get(i).copied().flatten(),
+            ) {
+                let _ = open;
+                if o.is_finite() && c.is_finite() && (c - o).abs() > 1e-12 {
+                    let y_o = y_map(o, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
+                    let y_c = y_map(c, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
+                    let top = y_o.min(y_c);
+                    let bot = y_o.max(y_c);
+                    let left = x - bar_w / 2.0;
+                    let right = left + bar_w;
+                    let fill = if c >= o { UP_BAR_FILL } else { DOWN_BAR_FILL };
+                    canvas.fill_rect(
+                        left.round() as i32,
+                        top.round() as i32,
+                        right.round() as i32,
+                        bot.round() as i32,
+                        fill,
+                    );
+                    canvas.stroke_segment(left, top, right, top, 1.0, stem);
+                    canvas.stroke_segment(right, top, right, bot, 1.0, stem);
+                    canvas.stroke_segment(right, bot, left, bot, 1.0, stem);
+                    canvas.stroke_segment(left, bot, left, top, 1.0, stem);
+                }
+            }
+            continue;
+        }
         if let Some(c) = close.values.get(i).copied().flatten() {
             if c.is_finite() {
                 let y_c = y_map(c, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
@@ -476,6 +743,39 @@ pub(super) fn paint_stock(
                     close.marker_color.unwrap_or(color),
                 );
             }
+        }
+    }
+    let pad = canvas.dpi.pt_to_px_font(6.0);
+    for ser in &chart.series {
+        if ser.value_label.is_none() {
+            continue;
+        }
+        for i in 0..n {
+            let Some(value) = ser.values.get(i).copied().flatten() else {
+                continue;
+            };
+            if !value.is_finite() {
+                continue;
+            }
+            let Some(text) = point_label_text(chart, ser, i, value, None) else {
+                continue;
+            };
+            let key = ser
+                .label_show_legend_key
+                .then_some(series_label_color(chart, ser, i));
+            let h = value_label_height(font, gdi.as_ref(), label_px);
+            let x = cat_center(i, n, &plot);
+            let y = y_map(value, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
+            draw_label_block(
+                canvas,
+                font,
+                gdi.as_ref(),
+                &text,
+                x + pad,
+                y - h / 2.0,
+                label_px,
+                key,
+            );
         }
     }
     finish_frame(
@@ -556,10 +856,18 @@ pub(super) fn paint_surface_top(
                 let b = (vx[i + 1], vy[j], val(j, i + 1));
                 let c = (vx[i + 1], vy[j + 1], val(j + 1, i + 1));
                 let d = (vx[i], vy[j + 1], val(j + 1, i));
-                // Close-enough: two triangles, each a solid major-unit band
-                // of the average of its vertices.
-                fill_band_tri(canvas, a, b, c, &scale);
-                fill_band_tri(canvas, a, c, d, &scale);
+                if chart.wireframe {
+                    let ink = [80, 80, 80];
+                    canvas.stroke_segment(a.0, a.1, b.0, b.1, 1.0, ink);
+                    canvas.stroke_segment(b.0, b.1, c.0, c.1, 1.0, ink);
+                    canvas.stroke_segment(c.0, c.1, d.0, d.1, 1.0, ink);
+                    canvas.stroke_segment(d.0, d.1, a.0, a.1, 1.0, ink);
+                } else {
+                    // Close-enough: two triangles, each a solid major-unit band
+                    // of the average of its vertices.
+                    fill_band_tri(canvas, a, b, c, &scale);
+                    fill_band_tri(canvas, a, c, d, &scale);
+                }
             }
         }
     }
@@ -813,6 +1121,8 @@ fn finish_frame(
     }
     if matches!(host, ChartHost::Excel) {
         canvas.finish_excel_frame(Some(plot));
+    } else {
+        canvas.finish_slide_frame_lines(Some(plot));
     }
     Ok(())
 }
@@ -827,23 +1137,35 @@ fn draw_val_grid(
     gdi: Option<&super::super::chart_gdi::Face>,
     label_px: f32,
 ) {
-    draw_val_grid_y_only(canvas, chart, plot, y_scale, font, gdi, label_px, 0);
+    draw_val_grid_y_only(
+        canvas,
+        chart,
+        plot,
+        y_scale,
+        font,
+        gdi,
+        label_px,
+        0,
+        !x_scale.deleted,
+    );
     let xt = tick_values(x_scale.min, x_scale.max, x_scale.major);
     for t in &xt {
         let x = x_map(*t, x_scale.min, x_scale.max, plot, x_scale.reversed);
         canvas.stroke_segment(x, plot.y, x, plot.y + plot.h, 1.0, [220, 220, 220]);
-        let s = fmt_tick_with(*t, x_scale.tick_format);
-        let w = text_width(font, gdi, &s, label_px);
-        draw_text(
-            canvas,
-            font,
-            gdi,
-            &s,
-            x - w / 2.0,
-            plot.y + plot.h + canvas.dpi.scale_f(3.0),
-            label_px,
-            [0, 0, 0],
-        );
+        if x_scale.value_labels_visible() {
+            let s = fmt_tick_with(*t, x_scale.tick_format);
+            let w = text_width(font, gdi, &s, label_px);
+            draw_text(
+                canvas,
+                font,
+                gdi,
+                &s,
+                x - w / 2.0,
+                plot.y + plot.h + canvas.dpi.scale_f(3.0),
+                label_px,
+                [0, 0, 0],
+            );
+        }
     }
 }
 
@@ -856,8 +1178,9 @@ fn draw_val_grid_y_only(
     gdi: Option<&super::super::chart_gdi::Face>,
     label_px: f32,
     n_cat: usize,
+    draw_horizontal_axis: bool,
 ) {
-    let hide_val = scale.hide_tick_labels;
+    let hide_val = !scale.value_labels_visible();
     let ticks = tick_values(scale.min, scale.max, scale.major);
     for t in &ticks {
         let y = y_map(*t, scale.min, scale.max, plot, scale.log_base, scale.reversed);
@@ -879,15 +1202,19 @@ fn draw_val_grid_y_only(
             );
         }
     }
-    canvas.stroke_segment(plot.x, plot.y, plot.x, plot.y + plot.h, 1.0, [0, 0, 0]);
-    canvas.stroke_segment(
-        plot.x,
-        plot.y + plot.h,
-        plot.x + plot.w,
-        plot.y + plot.h,
-        1.0,
-        [0, 0, 0],
-    );
+    if !scale.deleted {
+        canvas.stroke_segment(plot.x, plot.y, plot.x, plot.y + plot.h, 1.0, [0, 0, 0]);
+    }
+    if draw_horizontal_axis {
+        canvas.stroke_segment(
+            plot.x,
+            plot.y + plot.h,
+            plot.x + plot.w,
+            plot.y + plot.h,
+            1.0,
+            [0, 0, 0],
+        );
+    }
     if n_cat > 0 {
         for i in 0..n_cat {
             let x = cat_center(i, n_cat, plot);

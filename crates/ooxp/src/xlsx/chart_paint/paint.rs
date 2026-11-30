@@ -137,17 +137,23 @@ pub(super) fn paint_scatter(
         chart.axis,
         axis::interval_budget_dpi(canvas.h, em, canvas.dpi),
     )?;
-    if y_scale.reversed || y_scale.deleted {
+    // Official PowerPoint 16 Export of scatter y valAx orientation=maxMin
+    // or delete=1 is paintable. Excel leftover still rejects those encodings.
+    if (y_scale.reversed || y_scale.deleted) && !matches!(host, ChartHost::Slide) {
         return Err(unsupported());
     }
     let y_ticks = tick_values(y_scale.min, y_scale.max, y_scale.major);
     let y_labels: Vec<String> = y_ticks.iter().copied().map(|v| fmt_tick_with(v, y_scale.tick_format)).collect();
     let y_intervals = y_ticks.len().saturating_sub(1).max(1) as i32;
-    let widest_tick = y_labels
-        .iter()
-        .map(|label| text_width(font, gdi.as_ref(), label, label_px).ceil() as i32)
-        .max()
-        .unwrap_or(0);
+    let widest_tick = if matches!(host, ChartHost::Slide) && !y_scale.value_labels_visible() {
+        0
+    } else {
+        y_labels
+            .iter()
+            .map(|label| text_width(font, gdi.as_ref(), label, label_px).ceil() as i32)
+            .max()
+            .unwrap_or(0)
+    };
     let mut axis_x = axis_x_of(widest_tick, canvas.dpi);
     let mut plot_x = axis_x + 1;
     let title_top = canvas.dpi.scale_f(4.0);
@@ -197,7 +203,9 @@ pub(super) fn paint_scatter(
         x_spec,
         x_budget,
     )?;
-    if x_scale.reversed || x_scale.deleted {
+    // Official PowerPoint 16 Export of scatter x valAx orientation=maxMin
+    // or delete=1 is paintable. Excel leftover still rejects those encodings.
+    if (x_scale.reversed || x_scale.deleted) && !matches!(host, ChartHost::Slide) {
         return Err(unsupported());
     }
     // When 0 is inside the X scale, the vertical axis sits at x=0 inside the
@@ -221,6 +229,45 @@ pub(super) fn paint_scatter(
     }
     let x_ticks = tick_values(x_scale.min, x_scale.max, x_scale.major);
     let x_labels: Vec<String> = x_ticks.iter().copied().map(|v| fmt_tick_with(v, x_scale.tick_format)).collect();
+    // Slide-only close-enough axis-title bands, same column-style layout:
+    // rotated val title left of the Y ticks, cat title below the X labels.
+    // Do not shrink a chart that has no titles. Excel leftover stays unpainted.
+    if matches!(host, ChartHost::Slide) {
+        let band = em.ceil() as i32;
+        if chart.val_axis_title.as_ref().is_some_and(|s| !s.is_empty()) && !x_cross_interior {
+            axis_x += band;
+            plot_x = axis_x + 1;
+            if plot_r <= plot_x {
+                return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+            }
+        }
+        if chart.cat_axis_title.as_ref().is_some_and(|s| !s.is_empty()) && !y_cross_interior {
+            plot_b -= band;
+            if plot_b <= plot_y {
+                return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+            }
+        }
+    }
+    // Official scatter y maxMin with autoZero at min puts the horizontal
+    // axis and its labels in the top gutter and releases the bottom.
+    // Official x delete=1 likewise releases the X-label gutter. Slide-only;
+    // Excel leftover still rejects reverse / delete.
+    if matches!(host, ChartHost::Slide) {
+        if (!y_scale.category_labels_below() || !x_scale.value_labels_visible())
+            && !y_cross_interior
+        {
+            plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_TOP);
+            if !chart.legend_spec.legacy {
+                plot_b -= legend_layout.reserve()[3];
+            }
+        }
+        if y_scale.category_labels_above() && x_scale.value_labels_visible() {
+            plot_y += canvas.plot_trailing(INSET_BOTTOM) - canvas.plot_leading(INSET_TOP);
+        }
+        if plot_r <= plot_x || plot_b <= plot_y {
+            return Err(legend::unsupported());
+        }
+    }
     let plot = Rect {
         x: f64::from(plot_x),
         y: f64::from(plot_y),
@@ -248,60 +295,87 @@ pub(super) fn paint_scatter(
     if chart.grid && y_regular {
         for i in 0..=y_intervals {
             let y = regular_grid_y(plot_y, plot_b, i, y_intervals);
-            canvas.hline_i(grid_left, plot_r, y, INK);
+            canvas.hline_i(grid_left, plot_r, y, axis_ink(chart.val_grid_line.as_ref()));
         }
     }
+    let y_at = |value: f64| {
+        y_map(
+            value,
+            y_scale.min,
+            y_scale.max,
+            &plot,
+            y_scale.log_base,
+            y_scale.reversed,
+        )
+    };
+    let x_at = |value: f64| {
+        x_map(
+            value,
+            x_scale.min,
+            x_scale.max,
+            &plot,
+            x_scale.log_base,
+            x_scale.reversed,
+        )
+    };
     if chart.grid && !y_regular {
         for value in &y_ticks {
-            let y = y_of(*value, y_scale.min, y_scale.max, &plot).ceil() as i32;
-            canvas.hline_i(grid_left, plot_r, y, INK);
+            let y = y_at(*value).ceil() as i32;
+            canvas.hline_i(grid_left, plot_r, y, axis_ink(chart.val_grid_line.as_ref()));
         }
     }
     if chart.grid_x {
         for value in &x_ticks {
-            let x = x_of(*value, x_scale.min, x_scale.max, &plot).round() as i32;
+            let x = x_at(*value).round() as i32;
             canvas.vline_i(x, plot_y, plot_b, INK);
         }
     }
     let y_parts = y_scale.major / y_scale.minor;
-    let y_tick_x = if x_cross_interior {
-        x_of(x_scale.crossing(), x_scale.min, x_scale.max, &plot).round() as i32
+    let y_tick_x = if x_cross_interior || (matches!(host, ChartHost::Slide) && x_scale.reversed) {
+        x_at(x_scale.crossing()).round() as i32
     } else {
         axis_x
     };
-    if y_regular && (y_parts - y_parts.round()).abs() < 1e-8 && (1.0..=100.0).contains(&y_parts) {
-        draw_value_minor_ticks(
-            canvas,
-            y_tick_x,
-            plot_y,
-            plot_b,
-            y_intervals,
-            y_parts.round() as i32,
-        );
-    } else {
-        for value in tick_values(y_scale.min + y_scale.minor, y_scale.max, y_scale.minor) {
-            let at_major = (value - y_scale.min) / y_scale.major;
-            if (at_major - at_major.round()).abs() < 1e-8 {
-                continue;
-            }
-            let y = y_of(value, y_scale.min, y_scale.max, &plot).round() as i32;
-            canvas.hline_i(
-                y_tick_x - canvas.dpi.scale_px(VAL_MINOR_ARM),
-                y_tick_x + canvas.dpi.scale_px(VAL_MINOR_ARM),
-                y,
-                INK,
+    if !y_scale.deleted {
+        if y_regular && (y_parts - y_parts.round()).abs() < 1e-8 && (1.0..=100.0).contains(&y_parts) {
+            draw_value_minor_ticks(
+                canvas,
+                y_tick_x,
+                plot_y,
+                plot_b,
+                y_intervals,
+                y_parts.round() as i32,
             );
+        } else {
+            for value in tick_values(y_scale.min + y_scale.minor, y_scale.max, y_scale.minor) {
+                let at_major = (value - y_scale.min) / y_scale.major;
+                if (at_major - at_major.round()).abs() < 1e-8 {
+                    continue;
+                }
+                let y = y_at(value).round() as i32;
+                canvas.hline_i(
+                    y_tick_x - canvas.dpi.scale_px(VAL_MINOR_ARM),
+                    y_tick_x + canvas.dpi.scale_px(VAL_MINOR_ARM),
+                    y,
+                    INK,
+                );
+            }
         }
     }
     draw_scatter(canvas, chart, &plot, &x_scale, &y_scale);
-    let axis_line_x = x_of(x_scale.crossing(), x_scale.min, x_scale.max, &plot).round() as i32;
-    let axis_line_y = y_of(y_scale.crossing(), y_scale.min, y_scale.max, &plot).round() as i32;
-    canvas.vline_i(axis_line_x, plot_y, plot_b, INK);
+    draw_scatter_value_labels(canvas, chart, &plot, &x_scale, &y_scale, font, gdi.as_ref(), label_px)?;
+    let axis_line_x = x_at(x_scale.crossing()).round() as i32;
+    let axis_line_y = y_at(y_scale.crossing()).round() as i32;
+    if !y_scale.deleted {
+        canvas.vline_i(axis_line_x, plot_y, plot_b, INK);
+    }
     let axis_hline_left = if x_cross_interior { plot_x } else { axis_x };
-    canvas.hline_i(axis_hline_left, plot_r, axis_line_y, INK);
-    if x_cross_interior {
+    if !x_scale.deleted {
+        canvas.hline_i(axis_hline_left, plot_r, axis_line_y, INK);
+    }
+    if !y_scale.deleted && (x_cross_interior || (matches!(host, ChartHost::Slide) && x_scale.reversed)) {
         for value in &y_ticks {
-            let y = y_of(*value, y_scale.min, y_scale.max, &plot).round() as i32;
+            let y = y_at(*value).round() as i32;
             canvas.hline_i(
                 axis_line_x - canvas.dpi.scale_px(CAT_MAJOR),
                 axis_line_x + canvas.dpi.scale_px(CAT_MAJOR_IN),
@@ -310,66 +384,102 @@ pub(super) fn paint_scatter(
             );
         }
     }
-    for value in &x_ticks {
-        let x = x_of(*value, x_scale.min, x_scale.max, &plot).round() as i32;
-        canvas.vline_i(
-            x,
-            axis_line_y - canvas.dpi.scale_px(CAT_MAJOR_IN),
-            axis_line_y + canvas.dpi.scale_px(CAT_MAJOR),
-            INK,
-        );
-    }
-    for value in tick_values(x_scale.min + x_scale.minor, x_scale.max, x_scale.minor) {
-        let at_major = (value - x_scale.min) / x_scale.major;
-        if (at_major - at_major.round()).abs() < 1e-8 {
-            continue;
+    if !x_scale.deleted {
+        for value in &x_ticks {
+            let x = x_at(*value).round() as i32;
+            canvas.vline_i(
+                x,
+                axis_line_y - canvas.dpi.scale_px(CAT_MAJOR_IN),
+                axis_line_y + canvas.dpi.scale_px(CAT_MAJOR),
+                INK,
+            );
         }
-        let x = x_of(value, x_scale.min, x_scale.max, &plot).round() as i32;
-        canvas.vline_i(
-            x,
-            axis_line_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
-            axis_line_y + canvas.dpi.scale_px(VAL_MINOR_ARM),
-            INK,
-        );
+        for value in tick_values(x_scale.min + x_scale.minor, x_scale.max, x_scale.minor) {
+            let at_major = (value - x_scale.min) / x_scale.major;
+            if (at_major - at_major.round()).abs() < 1e-8 {
+                continue;
+            }
+            let x = x_at(value).round() as i32;
+            canvas.vline_i(
+                x,
+                axis_line_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
+                axis_line_y + canvas.dpi.scale_px(VAL_MINOR_ARM),
+                INK,
+            );
+        }
     }
-    let y_label_axis = if x_cross_interior {
+    let y_label_axis = if x_cross_interior
+        || (matches!(host, ChartHost::Slide)
+            && x_scale.reversed
+            && (x_scale.crossing() - x_scale.min).abs() <= 1e-12)
+    {
         axis_line_x
     } else {
         axis_x
     };
-    for (tick, label) in y_ticks.iter().zip(&y_labels) {
-        let y = y_of(*tick, y_scale.min, y_scale.max, &plot);
-        let w = text_width(font, gdi.as_ref(), label, label_px);
-        let h = text_height(font, label_px);
-        draw_text(
-            canvas,
-            font,
-            gdi.as_ref(),
-            label,
-            f64::from(y_label_axis) - w - f64::from(canvas.dpi.scale_px(TICK_GAP)),
-            y - h / 2.0,
-            label_px,
-            INK,
-        );
+    if y_scale.value_labels_visible() {
+        for (tick, label) in y_ticks.iter().zip(&y_labels) {
+            let y = y_at(*tick);
+            let w = text_width(font, gdi.as_ref(), label, label_px);
+            let h = text_height(font, label_px);
+            draw_text(
+                canvas,
+                font,
+                gdi.as_ref(),
+                label,
+                f64::from(y_label_axis) - w - f64::from(canvas.dpi.scale_px(TICK_GAP)),
+                y - h / 2.0,
+                label_px,
+                INK,
+            );
+        }
     }
-    let baseline = if y_cross_interior {
+    let mut baseline = if y_cross_interior {
         f64::from(axis_line_y) + canvas.dpi.scale_f(10.0)
+    } else if matches!(host, ChartHost::Slide) && y_scale.category_labels_above() {
+        f64::from(axis_line_y) - canvas.dpi.scale_f(10.0) - text_height(font, label_px)
     } else {
         f64::from(canvas.h as i32 - canvas.plot_trailing(INSET_BOTTOM))
             + canvas.dpi.scale_f(10.0)
     };
-    for (tick, label) in x_ticks.iter().zip(&x_labels) {
-        let x = x_of(*tick, x_scale.min, x_scale.max, &plot);
-        let w = text_width(font, gdi.as_ref(), label, label_px);
-        draw_text(
+    if matches!(host, ChartHost::Slide)
+        && chart.cat_axis_title.as_ref().is_some_and(|s| !s.is_empty())
+        && !y_cross_interior
+        && !y_scale.category_labels_above()
+    {
+        // Keep category labels just below the reserved plot, leaving the
+        // bottom band for the cat title. Untitled scatter stays as before.
+        baseline = f64::from(plot_b) + canvas.dpi.scale_f(10.0);
+    }
+    if x_scale.value_labels_visible() {
+        for (tick, label) in x_ticks.iter().zip(&x_labels) {
+            let x = x_at(*tick);
+            let w = text_width(font, gdi.as_ref(), label, label_px);
+            draw_text(
+                canvas,
+                font,
+                gdi.as_ref(),
+                label,
+                x - w / 2.0,
+                baseline,
+                label_px,
+                INK,
+            );
+        }
+    }
+    if matches!(host, ChartHost::Slide) {
+        draw_axis_titles(
             canvas,
             font,
             gdi.as_ref(),
-            label,
-            x - w / 2.0,
-            baseline,
             label_px,
-            INK,
+            &plot,
+            y_label_axis,
+            widest_tick,
+            axis_line_y,
+            chart.cat_axis_title.as_deref(),
+            chart.val_axis_title.as_deref(),
+            false,
         );
     }
     if !title_lines.is_empty() {
@@ -384,6 +494,8 @@ pub(super) fn paint_scatter(
     }
     if matches!(host, ChartHost::Excel) {
         canvas.finish_excel_frame(Some(&plot));
+    } else {
+        canvas.finish_slide_frame_lines(Some(&plot));
     }
     Ok(())
 }
@@ -393,8 +505,26 @@ pub(super) fn x_of(value: f64, axis_min: f64, axis_max: f64, plot: &Rect) -> f64
 }
 
 pub(super) fn x_of_dir(value: f64, axis_min: f64, axis_max: f64, plot: &Rect, reversed: bool) -> f64 {
-    let span = (axis_max - axis_min).max(1e-12);
-    let mut t = (value - axis_min) / span;
+    x_map(value, axis_min, axis_max, plot, None, reversed)
+}
+
+pub(super) fn x_map(
+    value: f64,
+    axis_min: f64,
+    axis_max: f64,
+    plot: &Rect,
+    log_base: Option<f64>,
+    reversed: bool,
+) -> f64 {
+    let mut t = if let Some(base) = log_base {
+        let lo = axis_min.log(base);
+        let hi = axis_max.log(base);
+        let v = value.max(axis_min).log(base);
+        (v - lo) / (hi - lo).max(1e-12)
+    } else {
+        let span = (axis_max - axis_min).max(1e-12);
+        (value - axis_min) / span
+    };
     if reversed {
         t = 1.0 - t;
     }
@@ -471,17 +601,21 @@ pub(super) fn draw_scatter(
             let y = ser.values.get(i).and_then(|v| *v);
             match (x, y) {
                 (Some(x), Some(y)) if x.is_finite() && y.is_finite() => {
-                    let px = x_of(
+                    let px = x_map(
                         x.clamp(x_scale.min, x_scale.max),
                         x_scale.min,
                         x_scale.max,
                         plot,
+                        x_scale.log_base,
+                        x_scale.reversed,
                     );
-                    let py = y_of(
+                    let py = y_map(
                         y.clamp(y_scale.min, y_scale.max),
                         y_scale.min,
                         y_scale.max,
                         plot,
+                        y_scale.log_base,
+                        y_scale.reversed,
                     );
                     run.push((px, py));
                     points.push((px, py));
@@ -509,14 +643,16 @@ pub(super) fn draw_scatter(
                     (Some(x), Some(y)) if x.is_finite() && y.is_finite() => {
                         let (px, py) = points[pi];
                         pi += 1;
-                        let (marker, marker_color) = series_point_marker(ser, i);
+                        let (marker, marker_color, hollow, line) = series_point_marker(ser, i);
                         if !matches!(marker, MarkerKind::None) {
-                            paint_marker(
+                            paint_marker_styled(
                                 canvas,
                                 marker,
                                 px,
                                 py,
                                 marker_color.unwrap_or(color),
+                                hollow,
+                                line,
                             );
                         }
                     }
@@ -531,22 +667,26 @@ pub(super) fn draw_scatter(
             let y = ser.values.get(i).and_then(|v| *v);
             if let (Some(x), Some(y)) = (x, y) {
                 if x.is_finite() && y.is_finite() {
-                    let px = x_of(
+                    let px = x_map(
                         x.clamp(x_scale.min, x_scale.max),
                         x_scale.min,
                         x_scale.max,
                         plot,
+                        x_scale.log_base,
+                        x_scale.reversed,
                     );
                     samples.push((x, y, px));
                 }
             }
         }
         let y_at = |v: f64| {
-            y_of(
+            y_map(
                 v.clamp(y_scale.min, y_scale.max),
                 y_scale.min,
                 y_scale.max,
                 plot,
+                y_scale.log_base,
+                y_scale.reversed,
             )
         };
         draw_official_like_trendline_err_bars(canvas, ser, &samples, y_at);
@@ -691,6 +831,30 @@ pub(super) fn paint_bar(
         }
         right_axis_x = plot_r;
     }
+    // Slide-only close-enough axis-title bands on a clustered bar: one
+    // label-em left of the category labels for the rotated Category title,
+    // and one band above a top value axis (or below a bottom value axis)
+    // for the horizontal Value title. Not a unique official inset lock.
+    if matches!(host, ChartHost::Slide) {
+        let band = em.ceil() as i32;
+        if chart.cat_axis_title.as_ref().is_some_and(|s| !s.is_empty()) {
+            axis_x += band;
+            plot_x = axis_x + 1;
+            if plot_r <= plot_x {
+                return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+            }
+        }
+        if chart.val_axis_title.as_ref().is_some_and(|s| !s.is_empty()) {
+            if val_axis_at_top {
+                plot_y += band;
+            } else {
+                plot_b -= band;
+            }
+            if plot_b <= plot_y {
+                return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+            }
+        }
+    }
     let plot = Rect {
         x: f64::from(plot_x),
         y: f64::from(plot_y),
@@ -746,7 +910,11 @@ pub(super) fn paint_bar(
         None
     };
     let (axis_min, axis_max, step) = (scale.min, scale.max, scale.major);
-    let ticks = tick_values(axis_min, axis_max, step);
+    let ticks = if let Some(base) = scale.log_base {
+        tick_values_log(axis_min, axis_max, base)
+    } else {
+        tick_values(axis_min, axis_max, step)
+    };
     let tick_labels: Vec<String> = ticks.iter().copied().map(|v| fmt_tick_with(v, scale.tick_format)).collect();
     let axis_y = if val_axis_at_top { plot_y } else { plot_b };
     let (secondary_ticks, secondary_tick_labels) = if let Some(sec) = secondary_scale.as_ref() {
@@ -763,8 +931,15 @@ pub(super) fn paint_bar(
     // 主刻度、网格与条右缘共用 x_of 四舍五入，避免整数 ceil 网格与条端错开 1px。
     if chart.grid {
         for value in &ticks {
-            let x = x_of_dir(*value, axis_min, axis_max, &plot, scale.reversed).round() as i32;
-            canvas.vline_i(x, plot_y, plot_b, INK);
+            let x = x_map(*value, axis_min, axis_max, &plot, scale.log_base, scale.reversed).round() as i32;
+            canvas.vline_i(x, plot_y, plot_b, axis_ink(chart.val_grid_line.as_ref()));
+        }
+    }
+    if chart.cat_grid {
+        let n = chart.categories.len().max(1);
+        for i in 0..n {
+            let y = round_half_even(category_center_y(&plot, chart, i));
+            canvas.hline_i(plot_x, plot_r, y, axis_ink(chart.cat_grid_line.as_ref()));
         }
     }
     if !scale.deleted {
@@ -773,7 +948,7 @@ pub(super) fn paint_bar(
             if (at_major - at_major.round()).abs() < 1e-8 {
                 continue;
             }
-            let x = x_of_dir(value, axis_min, axis_max, &plot, scale.reversed).round() as i32;
+            let x = x_map(value, axis_min, axis_max, &plot, scale.log_base, scale.reversed).round() as i32;
             canvas.vline_i(
                 x,
                 axis_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
@@ -796,6 +971,7 @@ pub(super) fn paint_bar(
                 &plot,
                 axis_min,
                 axis_max,
+                scale.crossing(),
                 scale.reversed,
                 Some(false),
             );
@@ -809,6 +985,40 @@ pub(super) fn paint_bar(
                 sec.reversed,
                 Some(true),
             )?;
+            if chart
+                .series
+                .iter()
+                .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::StandardArea)
+            {
+                draw_areas(
+                    canvas,
+                    chart,
+                    &plot,
+                    sec.min,
+                    sec.max,
+                    sec.crossing(),
+                    sec.reversed,
+                    Some(true),
+                )?;
+            }
+            if chart
+                .series
+                .iter()
+                .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::ClusteredColumn)
+            {
+                draw_bars(
+                    canvas,
+                    chart,
+                    &plot,
+                    sec.min,
+                    sec.max,
+                    sec.major,
+                    sec.log_base,
+                    sec.crossing(),
+                    sec.reversed,
+                    Some(true),
+                );
+            }
         } else {
             // Official same-type secondary bars overlap in the same category
             // slots: each wrapper is a one-series cluster. Paint primary first.
@@ -818,6 +1028,7 @@ pub(super) fn paint_bar(
                 &plot,
                 axis_min,
                 axis_max,
+                scale.crossing(),
                 scale.reversed,
                 Some(false),
             );
@@ -827,12 +1038,70 @@ pub(super) fn paint_bar(
                 &plot,
                 sec.min,
                 sec.max,
+                sec.crossing(),
                 sec.reversed,
                 Some(true),
             );
         }
     } else {
-        draw_clustered_bars(canvas, chart, &plot, axis_min, axis_max, scale.reversed, None);
+        // Shared-primary bar+area: paint the area in bar coordinates first,
+        // then the clustered bars. Close-enough; not a general F26 lock.
+        if chart
+            .series
+            .iter()
+            .any(|ser| ser.plot_kind == PlotKind::StandardArea)
+        {
+            draw_areas_horizontal(
+                canvas,
+                chart,
+                &plot,
+                axis_min,
+                axis_max,
+                scale.crossing(),
+                scale.reversed,
+                None,
+            )?;
+        }
+        draw_clustered_bars(canvas, chart, &plot, axis_min, axis_max, scale.crossing(), scale.reversed, None);
+        // bar+col: official keeps bar-axis display (cats on the left, values
+        // at the bottom) and still paints barDir=col as vertical columns on
+        // that plot. Reuse the existing column geometry; residuals stay
+        // under review. Excel leftover gates do not reach here.
+        if chart
+            .series
+            .iter()
+            .any(|ser| ser.plot_kind == PlotKind::ClusteredColumn)
+        {
+            draw_bars(
+                canvas,
+                chart,
+                &plot,
+                axis_min,
+                axis_max,
+                step,
+                scale.log_base,
+                scale.crossing(),
+                scale.reversed,
+                None,
+            );
+        }
+        // Shared-primary bar+line: paint the line in bar coordinates after
+        // the bars. Close-enough; not a general F26 combo lock.
+        if chart
+            .series
+            .iter()
+            .any(|ser| ser.plot_kind == PlotKind::StandardLine)
+        {
+            draw_lines_horizontal(
+                canvas,
+                chart,
+                &plot,
+                axis_min,
+                axis_max,
+                scale.reversed,
+                None,
+            )?;
+        }
     }
     draw_horizontal_value_labels(
         canvas,
@@ -845,19 +1114,39 @@ pub(super) fn paint_bar(
         label_px,
         scale.reversed,
     )?;
-    let zero_x = x_of_dir(scale.crossing(), axis_min, axis_max, &plot, scale.reversed).round() as i32;
-    canvas.vline_i(zero_x, plot_y, plot_b, INK);
-    if !scale.deleted {
-        canvas.hline_i(plot_x, plot_r, axis_y, INK);
+    let zero_x = x_map(scale.crossing(), axis_min, axis_max, &plot, scale.log_base, scale.reversed).round() as i32;
+    if !chart.cat_ax_deleted {
+        canvas.vline_i(zero_x, plot_y, plot_b, axis_ink(chart.cat_axis_line.as_ref()));
+        if chart.bar_midcat {
+            let n = chart.categories.len().max(1);
+            for i in 0..n {
+                let y = round_half_even(category_y_midcat(
+                    &plot,
+                    i,
+                    n,
+                    chart.cats_from_bottom,
+                ));
+                canvas.hline_i(
+                    zero_x - canvas.dpi.scale_px(CAT_MAJOR),
+                    zero_x + canvas.dpi.scale_px(CAT_MAJOR_IN),
+                    y,
+                    INK,
+                );
+            }
+        } else {
+            draw_cat_ticks_y(
+                canvas,
+                chart.categories.len(),
+                plot.y,
+                plot.y + plot.h + 1.0,
+                zero_x,
+                chart.cats_from_bottom,
+            );
+        }
     }
-    draw_cat_ticks_y(
-        canvas,
-        chart.categories.len(),
-        plot.y,
-        plot.y + plot.h + 1.0,
-        zero_x,
-        chart.cats_from_bottom,
-    );
+    if !scale.deleted {
+        canvas.hline_i(plot_x, plot_r, axis_y, axis_ink(chart.val_axis_line.as_ref()));
+    }
     // With an interior autoZero crossing, official category labels sit next
     // to that axis rather than remaining in the unused left label gutter.
     // Preserve edge-axis geometry and all plot gutters; this only moves ink.
@@ -868,7 +1157,10 @@ pub(super) fn paint_bar(
     };
     // 数值标签在顶轴上方或底轴下方，跟随官方 maxMin/minMax。
     for (i, label) in chart.categories.iter().enumerate() {
-        let mid = category_mid_y(&plot, i, chart.categories.len(), chart.cats_from_bottom);
+        if !cat_label_visible(chart, i) {
+            continue;
+        }
+        let mid = category_center_y(&plot, chart, i);
         let w = text_width(font, gdi.as_ref(), label, label_px);
         let h = text_height(font, label_px);
         draw_text(
@@ -891,7 +1183,7 @@ pub(super) fn paint_bar(
         };
         for (tick, label) in ticks.iter().zip(&tick_labels) {
             let w = text_width(font, gdi.as_ref(), label, label_px);
-            let x = x_of_dir(*tick, axis_min, axis_max, &plot, scale.reversed) - w / 2.0;
+            let x = x_map(*tick, axis_min, axis_max, &plot, scale.log_base, scale.reversed) - w / 2.0;
             draw_text(
                 canvas,
                 font,
@@ -931,7 +1223,7 @@ pub(super) fn paint_bar(
             if (at_major - at_major.round()).abs() < 1e-8 {
                 continue;
             }
-            let x = x_of_dir(value, sec.min, sec.max, &plot, sec.reversed).round() as i32;
+            let x = x_map(value, sec.min, sec.max, &plot, sec.log_base, sec.reversed).round() as i32;
             canvas.vline_i(
                 x,
                 top_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
@@ -944,7 +1236,7 @@ pub(super) fn paint_bar(
             let label_top = f64::from(top_y) - canvas.dpi.scale_f(10.0) - tick_h;
             for (tick, label) in secondary_ticks.iter().zip(&secondary_tick_labels) {
                 let w = text_width(font, gdi.as_ref(), label, label_px);
-                let x = x_of_dir(*tick, sec.min, sec.max, &plot, sec.reversed) - w / 2.0;
+                let x = x_map(*tick, sec.min, sec.max, &plot, sec.log_base, sec.reversed) - w / 2.0;
                 draw_text(
                     canvas,
                     font,
@@ -959,6 +1251,21 @@ pub(super) fn paint_bar(
         }
         }
     }
+    if matches!(host, ChartHost::Slide) {
+        draw_bar_axis_titles(
+            canvas,
+            font,
+            gdi.as_ref(),
+            label_px,
+            &plot,
+            axis_x,
+            widest_cat,
+            axis_y,
+            val_axis_at_top,
+            chart.cat_axis_title.as_deref(),
+            chart.val_axis_title.as_deref(),
+        );
+    }
     if !title_lines.is_empty() {
         let face = title_face.as_ref().or(gdi.as_ref());
         draw_chart_title(canvas, font, face, &title_lines, title_px, title_top);
@@ -971,6 +1278,8 @@ pub(super) fn paint_bar(
     }
     if matches!(host, ChartHost::Excel) {
         canvas.finish_excel_frame(Some(&plot));
+    } else {
+        canvas.finish_slide_frame_lines(Some(&plot));
     }
     Ok(())
 }
@@ -1099,6 +1408,7 @@ pub(super) fn paint_pie(
         canvas.paint_fractional_plot(&plot, fill)?;
     }
     draw_pie_slices(canvas, chart, &plot);
+    draw_pie_value_labels(canvas, chart, &plot, font, gdi.as_ref(), label_px)?;
     if !title_lines.is_empty() {
         let face = title_face.as_ref().or(gdi.as_ref());
         draw_chart_title(canvas, font, face, &title_lines, title_px, title_top);
@@ -1120,6 +1430,8 @@ pub(super) fn paint_pie(
     }
     if matches!(host, ChartHost::Excel) {
         canvas.finish_excel_frame(Some(&plot));
+    } else {
+        canvas.finish_slide_frame_lines(Some(&plot));
     }
     Ok(())
 }
@@ -1333,7 +1645,9 @@ fn paint_pie_legend_entry(
     fill: &SliceFill,
 ) {
     let swatch = canvas.dpi.scale_px(LEGEND_SWATCH);
-    if let Some(grad) = fill.linear.as_ref() {
+    if let Some(patt) = fill.pattern.as_ref() {
+        canvas.fill_pattern_rect(x, y, x + swatch, y + swatch, patt);
+    } else if let Some(grad) = fill.linear.as_ref() {
         canvas.fill_linear_rect(x, y, x + swatch, y + swatch, grad);
     } else if fill.alpha > 0 {
         canvas.fill_rect_cov(x, y, x + swatch, y + swatch, fill.color, fill.alpha);
@@ -1479,7 +1793,18 @@ pub(super) fn draw_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, plot: &R
         let ox = cx + mid_rad.sin() * offset;
         let oy = cy - mid_rad.cos() * offset;
         let fill = pie_slice_fill(chart, index);
-        if let Some(grad) = fill.linear.as_ref() {
+        if let Some(patt) = fill.pattern.as_ref() {
+            // Official series pattFill is one pattern field over the pie
+            // or ring; a dPt pattFill covers only that slice. Sampling
+            // stays in canvas pixel space (existing pattern RULE). Slice
+            // outlines are not invented.
+            if let Some(hole) = chart.hole_size {
+                let inner = r_draw * (hole / 100.0).clamp(0.05, 0.95);
+                canvas.fill_ring_wedge_pattern(ox, oy, inner, r_draw, start, end, patt);
+            } else {
+                canvas.fill_wedge_pattern(ox, oy, r_draw, start, end, patt);
+            }
+        } else if let Some(grad) = fill.linear.as_ref() {
             // Sample in the existing pie plot square (the diameter box after
             // title/legend reserve), not the F06 chart-frame rectangle and
             // not a per-wedge rotated local box. Official F38 gold is one
@@ -1592,6 +1917,19 @@ pub(super) fn paint(
     } else {
         None
     };
+    // Official remaps a clustered-bar series on a column-style F21
+    // secondary (valAx r) to a top value axis, and still paints
+    // horizontal bars. Close-enough composition of already-locked bar
+    // geometry; not a general F26 combo lock.
+    let secondary_bars_on_top = secondary_scale.is_some()
+        && chart
+            .series
+            .iter()
+            .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::ClusteredBar)
+        && chart
+            .series
+            .iter()
+            .all(|ser| !ser.on_secondary || ser.plot_kind == PlotKind::ClusteredBar);
     let (axis_min, axis_max, step) = (scale.min, scale.max, scale.major);
     let log_base = scale.log_base;
     let ticks = if let Some(base) = log_base {
@@ -1601,10 +1939,13 @@ pub(super) fn paint(
     };
     let tick_labels: Vec<String> = ticks.iter().copied().map(|v| fmt_tick_with(v, scale.tick_format)).collect();
     let intervals = ticks.len().saturating_sub(1).max(1) as i32;
-    let widest_tick = if !scale.value_labels_visible() {
+    let labels_on_right = val_axis_on_far_side(chart);
+    let widest_tick = if !scale.value_labels_visible() || labels_on_right {
         // Official valAx delete=true and tickLblPos=none both release the
         // value-label gutter. delete=true also omits the axis line;
         // tickLblPos=none keeps it. This is not a 1px fudge.
+        // Official tickLblPos=high / valAx crosses=max move labels to the
+        // far side and also release the left gutter (close-enough).
         0
     } else {
         tick_labels
@@ -1683,31 +2024,64 @@ pub(super) fn paint(
                 .copied()
                 .map(|v| fmt_tick_with(v, sec.tick_format))
                 .collect();
-            let widest = labels
-                .iter()
-                .map(|label| {
-                    let width = text_width(font, gdi.as_ref(), label, label_px);
-                    let hanging = if label.starts_with('-') {
-                        text_width(font, gdi.as_ref(), "-", label_px) / 2.0
-                    } else {
-                        0.0
-                    };
-                    (width - hanging).ceil() as i32
-                })
-                .max()
-                .unwrap_or(0);
-            // Reserve the mirrored label column between the plot and the
-            // already-reserved legend. The right axis sits on the new plot
-            // edge; labels start TICK_GAP to its right. Not a 1px fudge.
-            let gutter = widest + canvas.dpi.scale_px(TICK_GAP);
-            plot_r -= gutter;
-            if plot_r <= plot_x {
-                return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+            if secondary_bars_on_top {
+                // Official paints the secondary bar values on a top axis.
+                // Reuse the bar-chart top-label gutter; do not also keep a
+                // right-axis column that official does not draw.
+                plot_y += canvas.plot_leading(INSET_BOTTOM) - canvas.plot_leading(INSET_TOP);
+                if plot_b <= plot_y {
+                    return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+                }
+                (ticks, labels, plot_r)
+            } else {
+                let widest = labels
+                    .iter()
+                    .map(|label| {
+                        let width = text_width(font, gdi.as_ref(), label, label_px);
+                        let hanging = if label.starts_with('-') {
+                            text_width(font, gdi.as_ref(), "-", label_px) / 2.0
+                        } else {
+                            0.0
+                        };
+                        (width - hanging).ceil() as i32
+                    })
+                    .max()
+                    .unwrap_or(0);
+                // Reserve the mirrored label column between the plot and the
+                // already-reserved legend. The right axis sits on the new plot
+                // edge; labels start TICK_GAP to its right. Not a 1px fudge.
+                let gutter = widest + canvas.dpi.scale_px(TICK_GAP);
+                plot_r -= gutter;
+                if plot_r <= plot_x {
+                    return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+                }
+                (ticks, labels, plot_r)
             }
-            (ticks, labels, plot_r)
         } else {
             (Vec::new(), Vec::new(), plot_r)
         };
+    // Slide-only close-enough axis-title bands: one label-em so the rotated
+    // val title sits left of the ticks and the cat title sits below the
+    // category labels. Not a unique official inset lock. Excel leftover
+    // keeps the existing unpainted layout.
+    if matches!(host, ChartHost::Slide) {
+        let band = em.ceil() as i32;
+        if chart.val_axis_title.as_ref().is_some_and(|s| !s.is_empty()) {
+            axis_x += band;
+            plot_x = axis_x + 1;
+            if plot_r <= plot_x {
+                return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+            }
+        }
+        if chart.cat_axis_title.as_ref().is_some_and(|s| !s.is_empty())
+            && scale.category_labels_below()
+        {
+            plot_b -= band;
+            if plot_b <= plot_y {
+                return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+            }
+        }
+    }
     let plot = Rect {
         x: f64::from(plot_x),
         y: f64::from(plot_y),
@@ -1731,7 +2105,7 @@ pub(super) fn paint(
     } else {
         axis_x - canvas.dpi.scale_px(TICK_OUT)
     };
-    let grid_x1 = if secondary_scale.is_some() {
+    let grid_x1 = if secondary_scale.is_some() && !secondary_bars_on_top {
         right_axis_x + canvas.dpi.scale_px(TICK_OUT)
     } else {
         plot_r
@@ -1739,13 +2113,20 @@ pub(super) fn paint(
     if chart.grid && regular {
         for i in 0..=intervals {
             let y = regular_grid_y(plot_y, plot_b, i, intervals);
-            canvas.hline_i(grid_x0, grid_x1, y, INK);
+            canvas.hline_i(grid_x0, grid_x1, y, axis_ink(chart.val_grid_line.as_ref()));
         }
     }
     if chart.grid && !regular {
         for value in &ticks {
             let y = y_map(*value, axis_min, axis_max, &plot, log_base, scale.reversed).ceil() as i32;
-            canvas.hline_i(grid_x0, grid_x1, y, INK);
+            canvas.hline_i(grid_x0, grid_x1, y, axis_ink(chart.val_grid_line.as_ref()));
+        }
+    }
+    if chart.cat_grid {
+        let n = chart.categories.len().max(1);
+        for i in 0..n {
+            let x = round_half_even(category_center_x(&plot, chart, i));
+            canvas.vline_i(x, plot_y, plot_b, axis_ink(chart.cat_grid_line.as_ref()));
         }
     }
     let parts = step / scale.minor;
@@ -1781,8 +2162,11 @@ pub(super) fn paint(
         PlotKind::ClusteredColumn => {
             if secondary_scale.is_some() {
                 // Official same-type secondary columns overlap: each wrapper
-                // is a one-series cluster. Paint primary first, secondary on top.
-                draw_bars(
+                // is a one-series cluster. A three-wrapper secondary also
+                // paints a primary line (or area/bar) with the shared combo
+                // layers, then the secondary series on the right scale.
+                // Close-enough; not a general F26 combo lock.
+                paint_combo_layers(
                     canvas,
                     chart,
                     &plot,
@@ -1793,18 +2177,13 @@ pub(super) fn paint(
                     scale.crossing(),
                     scale.reversed,
                     Some(false),
-                );
+                )?;
                 let sec = secondary_scale.as_ref().unwrap();
-                let sec_kind = chart
+                if chart
                     .series
                     .iter()
-                    .find(|ser| ser.on_secondary)
-                    .map(|ser| ser.plot_kind)
-                    .unwrap_or(PlotKind::ClusteredColumn);
-                // Official F21-8 paints the column on the primary scale and
-                // the line on the secondary scale. Close-enough; not a general
-                // F26 combo lock. Do not paint only one series.
-                if sec_kind == PlotKind::StandardLine {
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::StandardLine)
+                {
                     draw_lines(
                         canvas,
                         chart,
@@ -1815,7 +2194,28 @@ pub(super) fn paint(
                         sec.reversed,
                         Some(true),
                     )?;
-                } else {
+                }
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::StandardArea)
+                {
+                    draw_areas(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    )?;
+                }
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::ClusteredColumn)
+                {
                     draw_bars(
                         canvas,
                         chart,
@@ -1824,6 +2224,22 @@ pub(super) fn paint(
                         sec.max,
                         sec.major,
                         sec.log_base,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
+                }
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::ClusteredBar)
+                {
+                    draw_clustered_bars(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
                         sec.crossing(),
                         sec.reversed,
                         Some(true),
@@ -1867,26 +2283,101 @@ pub(super) fn paint(
                     scale.reversed,
                     Some(false),
                 )?;
-                draw_official_like_drop_hi_low_up_down(
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::StandardLine)
+                {
+                    draw_official_like_drop_hi_low_up_down(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.log_base,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
+                    draw_lines(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.log_base,
+                        sec.reversed,
+                        Some(true),
+                    )?;
+                }
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::StandardArea)
+                {
+                    draw_areas(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    )?;
+                }
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::ClusteredColumn)
+                {
+                    draw_bars(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.major,
+                        sec.log_base,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
+                }
+                if chart
+                    .series
+                    .iter()
+                    .any(|ser| ser.on_secondary && ser.plot_kind == PlotKind::ClusteredBar)
+                {
+                    draw_clustered_bars(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
+                }
+            } else if chart
+                .series
+                .iter()
+                .any(|ser| ser.plot_kind != PlotKind::StandardLine)
+            {
+                // Shared-primary line+area (and similar) reuse the existing
+                // combo layer order. Pure line charts keep the F31 path.
+                paint_combo_layers(
                     canvas,
                     chart,
                     &plot,
-                    sec.min,
-                    sec.max,
-                    sec.log_base,
-                    sec.crossing(),
-                    sec.reversed,
-                    Some(true),
-                );
-                draw_lines(
-                    canvas,
-                    chart,
-                    &plot,
-                    sec.min,
-                    sec.max,
-                    sec.log_base,
-                    sec.reversed,
-                    Some(true),
+                    axis_min,
+                    axis_max,
+                    step,
+                    log_base,
+                    scale.crossing(),
+                    scale.reversed,
+                    None,
                 )?;
             } else {
                 draw_official_like_drop_hi_low_up_down(
@@ -1914,17 +2405,60 @@ pub(super) fn paint(
                     scale.crossing(),
                     scale.reversed,
                     Some(false),
-                );
-                draw_areas(
-                    canvas,
-                    chart,
-                    &plot,
-                    sec.min,
-                    sec.max,
-                    sec.crossing(),
-                    sec.reversed,
-                    Some(true),
-                );
+                )?;
+                let sec_kind = chart
+                    .series
+                    .iter()
+                    .find(|ser| ser.on_secondary)
+                    .map(|ser| ser.plot_kind)
+                    .unwrap_or(PlotKind::StandardArea);
+                if sec_kind == PlotKind::StandardLine {
+                    draw_lines(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.log_base,
+                        sec.reversed,
+                        Some(true),
+                    )?;
+                } else if sec_kind == PlotKind::ClusteredColumn {
+                    draw_bars(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.major,
+                        sec.log_base,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
+                } else if sec_kind == PlotKind::ClusteredBar {
+                    draw_clustered_bars(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    );
+                } else {
+                    draw_areas(
+                        canvas,
+                        chart,
+                        &plot,
+                        sec.min,
+                        sec.max,
+                        sec.crossing(),
+                        sec.reversed,
+                        Some(true),
+                    )?;
+                }
             } else {
                 paint_combo_layers(
                     canvas,
@@ -1953,24 +2487,45 @@ pub(super) fn paint(
         &plot,
         axis_min,
         axis_max,
+        secondary_scale.as_ref().map(|sec| (sec.min, sec.max)),
         font,
         gdi.as_ref(),
         label_px,
     )?;
+    let val_axis_x = if val_axis_on_far_side(chart) {
+        plot_r
+    } else {
+        axis_x
+    };
     if !scale.deleted {
-        canvas.vline_i(axis_x, plot_y, plot_b, INK);
+        canvas.vline_i(val_axis_x, plot_y, plot_b, axis_ink(chart.val_axis_line.as_ref()));
     }
     // 次刻度在类目正中，会穿过柱底。先画柱再画刻度，向上的那一截才留得住。
     let category_y =
         crossing_axis_y_mode(&plot, axis_min, axis_max, step, scale.crossing(), log_base, scale.reversed);
-    canvas.hline_i(axis_x, plot_r, category_y, INK);
-    draw_cat_ticks(
-        canvas,
-        chart.categories.len(),
-        f64::from(axis_x),
-        f64::from(plot_r + 1),
-        category_y,
-    );
+    if !chart.cat_ax_deleted {
+        canvas.hline_i(axis_x, plot_r, category_y, axis_ink(chart.cat_axis_line.as_ref()));
+        if chart.col_midcat {
+            let n = chart.categories.len().max(1);
+            for i in 0..n {
+                let x = round_half_even(category_x_midcat(&plot, i, n as f64));
+                canvas.vline_i(
+                    x,
+                    category_y - canvas.dpi.scale_px(CAT_MAJOR_IN),
+                    category_y + canvas.dpi.scale_px(CAT_MAJOR),
+                    INK,
+                );
+            }
+        } else {
+            draw_cat_ticks(
+                canvas,
+                chart.categories.len(),
+                f64::from(axis_x),
+                f64::from(plot_r + 1),
+                category_y,
+            );
+        }
+    }
     draw_tick_labels(
         canvas,
         font,
@@ -1982,28 +2537,104 @@ pub(super) fn paint(
         &tick_labels,
         axis_min,
         axis_max,
-        &chart.categories,
+        chart,
         category_y,
         log_base,
         scale.category_labels_above(),
         scale.reversed,
-        scale.value_labels_visible(),
+        scale.value_labels_visible()
+            && !chart.val_tick_lbl_high
+            && !matches!(chart.val_ax_crosses, axis::CatCrosses::Max)
+            && !chart.cat_reversed,
     );
-    if let Some(sec) = secondary_scale.as_ref() {
-        canvas.vline_i(right_axis_x, plot_y, plot_b, INK);
+    if scale.value_labels_visible() && val_axis_on_far_side(chart) {
+        // Official PowerPoint 16 places these labels on the far side.
+        // Close-enough reuse of the secondary-axis right label path.
         draw_right_tick_labels(
             canvas,
             font,
             gdi.as_ref(),
             label_px,
             &plot,
-            right_axis_x,
-            &secondary_ticks,
-            &secondary_tick_labels,
-            sec.min,
-            sec.max,
-            sec.log_base,
-            sec.reversed,
+            val_axis_x,
+            &ticks,
+            &tick_labels,
+            axis_min,
+            axis_max,
+            log_base,
+            scale.reversed,
+        );
+    }
+    if let Some(sec) = secondary_scale.as_ref() {
+        if secondary_bars_on_top {
+            // Official F21 bar-on-secondary: values run along X, axis at the
+            // top of the plot. Reuse the same-type secondary bar top axis.
+            let top_y = plot_y;
+            canvas.hline_i(plot_x, plot_r, top_y, INK);
+            if sec.major.is_finite() && sec.major > 0.0 {
+                for value in tick_values(sec.min + sec.minor, sec.max, sec.minor) {
+                    let at_major = (value - sec.min) / sec.major;
+                    if (at_major - at_major.round()).abs() < 1e-8 {
+                        continue;
+                    }
+                    let x = x_of_dir(value, sec.min, sec.max, &plot, sec.reversed).round() as i32;
+                    canvas.vline_i(
+                        x,
+                        top_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
+                        top_y + canvas.dpi.scale_px(VAL_MINOR_ARM),
+                        INK,
+                    );
+                }
+            }
+            if sec.value_labels_visible() {
+                let tick_h = text_height(font, label_px);
+                let label_top = f64::from(top_y) - canvas.dpi.scale_f(10.0) - tick_h;
+                for (tick, label) in secondary_ticks.iter().zip(&secondary_tick_labels) {
+                    let w = text_width(font, gdi.as_ref(), label, label_px);
+                    let x = x_of_dir(*tick, sec.min, sec.max, &plot, sec.reversed) - w / 2.0;
+                    draw_text(
+                        canvas,
+                        font,
+                        gdi.as_ref(),
+                        label,
+                        x,
+                        label_top,
+                        label_px,
+                        INK,
+                    );
+                }
+            }
+        } else {
+            canvas.vline_i(right_axis_x, plot_y, plot_b, INK);
+            draw_right_tick_labels(
+                canvas,
+                font,
+                gdi.as_ref(),
+                label_px,
+                &plot,
+                right_axis_x,
+                &secondary_ticks,
+                &secondary_tick_labels,
+                sec.min,
+                sec.max,
+                sec.log_base,
+                sec.reversed,
+            );
+        }
+    }
+    if matches!(host, ChartHost::Slide) {
+        draw_axis_titles(
+            canvas,
+            font,
+            gdi.as_ref(),
+            label_px,
+            &plot,
+            axis_x,
+            widest_tick,
+            category_y,
+            chart.cat_axis_title.as_deref(),
+            chart.val_axis_title.as_deref(),
+            scale.category_labels_above(),
         );
     }
     if !title_lines.is_empty() {
@@ -2020,6 +2651,8 @@ pub(super) fn paint(
     }
     if matches!(host, ChartHost::Excel) {
         canvas.finish_excel_frame(Some(&plot));
+    } else {
+        canvas.finish_slide_frame_lines(Some(&plot));
     }
     Ok(())
 }
@@ -2110,6 +2743,19 @@ pub(super) fn draw_value_minor_ticks(
 /// decorations. Cap half-width is a short close-enough tick, not a unique
 /// official cap-length lock. Domain is the finite data domain (no forward
 /// or backward extension).
+fn decor_stroke(
+    canvas: &Canvas,
+    color: Option<[u8; 3]>,
+    width_emu: Option<f64>,
+    default_w: f64,
+) -> (f64, [u8; 3]) {
+    let width = width_emu
+        .map(|emu| excel_chart_line_width_px(canvas.dpi.emu_to_px_f(emu)))
+        .filter(|w| w.is_finite() && *w > 0.0)
+        .unwrap_or(default_w);
+    (width, color.unwrap_or(INK))
+}
+
 fn draw_official_like_trendline_err_bars(
     canvas: &mut Canvas,
     ser: &Series,
@@ -2117,17 +2763,49 @@ fn draw_official_like_trendline_err_bars(
     y_at: impl Fn(f64) -> f64,
 ) {
     const STROKE_W: f64 = 1.0;
-    // Close-enough cap half-width in pixels, not a unique official lock.
     const CAP_HALF: f64 = 2.0;
-    if let Some(trend) = ser.trendline {
-        if matches!(trend.kind, TrendlineKind::Linear) {
-            draw_official_like_linear_trendline(canvas, samples, &y_at, STROKE_W);
-        }
+    for trend in &ser.trendline {
+        draw_official_like_trendline(canvas, ser, trend, samples, &y_at, STROKE_W, false);
     }
-    if let Some(bars) = ser.err_bars {
-        for &(_, y, cx) in samples {
-            let plus = y + bars.fixed_val;
-            let minus = y - bars.fixed_val;
+    for bars in &ser.err_bars {
+        let (width, color) = decor_stroke(canvas, bars.line_color, bars.line_width, STROKE_W);
+        let finite: Vec<f64> = ser
+            .values
+            .iter()
+            .filter_map(|v| v.filter(|n| n.is_finite()))
+            .collect();
+        let idxs: Vec<usize> = ser
+            .values
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| v.filter(|n| n.is_finite()).map(|_| i))
+            .collect();
+        let c_at = sample_c_at(samples);
+        for (j, &(x, y, cx)) in samples.iter().enumerate() {
+            let idx = idxs.get(j).copied().unwrap_or(j);
+            let (plus_d, minus_d) = err_bar_deltas(bars, y, idx, &finite);
+            if bars.dir == ErrBarDir::X {
+                let (x_hi, x_lo) = match bars.typ {
+                    ErrBarType::Both => (x + plus_d, x - minus_d),
+                    ErrBarType::Plus => (x + plus_d, x),
+                    ErrBarType::Minus => (x, x - minus_d),
+                };
+                let cx1 = c_at(x_hi);
+                let cx2 = c_at(x_lo);
+                let cy = y_at(y);
+                canvas.stroke_segment(cx1, cy, cx2, cy, width, color);
+                if bars.end_caps {
+                    if !matches!(bars.typ, ErrBarType::Minus) {
+                        canvas.stroke_segment(cx1, cy - CAP_HALF, cx1, cy + CAP_HALF, width, color);
+                    }
+                    if !matches!(bars.typ, ErrBarType::Plus) {
+                        canvas.stroke_segment(cx2, cy - CAP_HALF, cx2, cy + CAP_HALF, width, color);
+                    }
+                }
+                continue;
+            }
+            let plus = y + plus_d;
+            let minus = y - minus_d;
             let (y_hi, y_lo) = match bars.typ {
                 ErrBarType::Both => (plus, minus),
                 ErrBarType::Plus => (plus, y),
@@ -2135,32 +2813,523 @@ fn draw_official_like_trendline_err_bars(
             };
             let cy1 = y_at(y_hi);
             let cy2 = y_at(y_lo);
-            canvas.stroke_segment(cx, cy1, cx, cy2, STROKE_W, INK);
+            canvas.stroke_segment(cx, cy1, cx, cy2, width, color);
             if bars.end_caps {
                 if !matches!(bars.typ, ErrBarType::Minus) {
-                    canvas.stroke_segment(cx - CAP_HALF, cy1, cx + CAP_HALF, cy1, STROKE_W, INK);
+                    canvas.stroke_segment(cx - CAP_HALF, cy1, cx + CAP_HALF, cy1, width, color);
                 }
                 if !matches!(bars.typ, ErrBarType::Plus) {
-                    canvas.stroke_segment(cx - CAP_HALF, cy2, cx + CAP_HALF, cy2, STROKE_W, INK);
+                    canvas.stroke_segment(cx - CAP_HALF, cy2, cx + CAP_HALF, cy2, width, color);
                 }
             }
         }
     }
 }
 
-fn draw_official_like_linear_trendline(
+/// Horizontal (bar-chart) counterpart: error bars run along the value axis,
+/// and the trendline is mapped through bar mid-rows. Close-enough, not a
+/// unique official cap or domain lock.
+fn draw_official_like_trendline_err_bars_h(
     canvas: &mut Canvas,
+    ser: &Series,
     samples: &[(f64, f64, f64)],
-    y_at: &impl Fn(f64) -> f64,
-    stroke_w: f64,
+    x_at: impl Fn(f64) -> f64,
 ) {
-    let pts: Vec<(f64, f64)> = samples
+    const STROKE_W: f64 = 1.0;
+    const CAP_HALF: f64 = 2.0;
+    for trend in &ser.trendline {
+        draw_official_like_trendline(canvas, ser, trend, samples, &x_at, STROKE_W, true);
+    }
+    for bars in &ser.err_bars {
+        let (width, color) = decor_stroke(canvas, bars.line_color, bars.line_width, STROKE_W);
+        let finite: Vec<f64> = ser
+            .values
+            .iter()
+            .filter_map(|v| v.filter(|n| n.is_finite()))
+            .collect();
+        let idxs: Vec<usize> = ser
+            .values
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| v.filter(|n| n.is_finite()).map(|_| i))
+            .collect();
+        let c_at = sample_c_at(samples);
+        for (j, &(x, y, cy)) in samples.iter().enumerate() {
+            let idx = idxs.get(j).copied().unwrap_or(j);
+            let (plus_d, minus_d) = err_bar_deltas(bars, y, idx, &finite);
+            if bars.dir == ErrBarDir::X {
+                let (x_hi, x_lo) = match bars.typ {
+                    ErrBarType::Both => (x + plus_d, x - minus_d),
+                    ErrBarType::Plus => (x + plus_d, x),
+                    ErrBarType::Minus => (x, x - minus_d),
+                };
+                let cy1 = c_at(x_hi);
+                let cy2 = c_at(x_lo);
+                let px = x_at(y);
+                canvas.stroke_segment(px, cy1, px, cy2, width, color);
+                if bars.end_caps {
+                    if !matches!(bars.typ, ErrBarType::Minus) {
+                        canvas.stroke_segment(px - CAP_HALF, cy1, px + CAP_HALF, cy1, width, color);
+                    }
+                    if !matches!(bars.typ, ErrBarType::Plus) {
+                        canvas.stroke_segment(px - CAP_HALF, cy2, px + CAP_HALF, cy2, width, color);
+                    }
+                }
+                continue;
+            }
+            let plus = y + plus_d;
+            let minus = y - minus_d;
+            let (v_hi, v_lo) = match bars.typ {
+                ErrBarType::Both => (plus, minus),
+                ErrBarType::Plus => (plus, y),
+                ErrBarType::Minus => (y, minus),
+            };
+            let x1 = x_at(v_hi);
+            let x2 = x_at(v_lo);
+            canvas.stroke_segment(x1, cy, x2, cy, width, color);
+            if bars.end_caps {
+                if !matches!(bars.typ, ErrBarType::Minus) {
+                    canvas.stroke_segment(x1, cy - CAP_HALF, x1, cy + CAP_HALF, width, color);
+                }
+                if !matches!(bars.typ, ErrBarType::Plus) {
+                    canvas.stroke_segment(x2, cy - CAP_HALF, x2, cy + CAP_HALF, width, color);
+                }
+            }
+        }
+    }
+}
+
+fn sample_c_at(samples: &[(f64, f64, f64)]) -> impl Fn(f64) -> f64 + '_ {
+    let finite: Vec<(f64, f64)> = samples
         .iter()
+        .filter(|(x, _, c)| x.is_finite() && c.is_finite())
+        .map(|(x, _, c)| (*x, *c))
+        .collect();
+    let left = finite
+        .iter()
+        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        .copied();
+    let right = finite
+        .iter()
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        .copied();
+    move |x: f64| {
+        let Some((x0, c0)) = left else {
+            return 0.0;
+        };
+        let Some((x1, c1)) = right else {
+            return c0;
+        };
+        if (x1 - x0).abs() < 1e-12 {
+            return c0;
+        }
+        c0 + (x - x0) / (x1 - x0) * (c1 - c0)
+    }
+}
+
+fn err_bar_deltas(bars: &SeriesErrBars, y: f64, idx: usize, finite: &[f64]) -> (f64, f64) {
+    match bars.kind {
+        ErrValKind::Fixed => (bars.fixed_val, bars.fixed_val),
+        ErrValKind::Percentage => {
+            let d = y.abs() * bars.fixed_val / 100.0;
+            (d, d)
+        }
+        ErrValKind::StdDev => {
+            let d = sample_stdev(finite) * bars.fixed_val;
+            (d, d)
+        }
+        ErrValKind::StdErr => {
+            let n = finite.len() as f64;
+            let d = if n > 0.0 {
+                sample_stdev(finite) / n.sqrt()
+            } else {
+                0.0
+            };
+            (d, d)
+        }
+        ErrValKind::Custom => (
+            bars.plus.get(idx).copied().unwrap_or(0.0),
+            bars.minus.get(idx).copied().unwrap_or(0.0),
+        ),
+    }
+}
+
+fn sample_stdev(values: &[f64]) -> f64 {
+    let n = values.len();
+    if n < 2 {
+        return 0.0;
+    }
+    let mean = values.iter().sum::<f64>() / n as f64;
+    let var = values.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (n - 1) as f64;
+    var.max(0.0).sqrt()
+}
+
+fn trend_span(min_x: f64, max_x: f64, trend: &SeriesTrendline, positive: bool) -> (f64, f64) {
+    let mut x0 = min_x - trend.backward;
+    let mut x1 = max_x + trend.forward;
+    if positive {
+        if x0 <= 0.0 {
+            x0 = min_x;
+        }
+        if x1 <= 0.0 {
+            x1 = max_x;
+        }
+    }
+    (x0, x1)
+}
+
+fn fmt_eq_r2(pts: &[(f64, f64, f64)], yhat: impl Fn(f64) -> f64, eq: String) -> (String, String) {
+    (
+        eq,
+        format!("R² = {}", fmt_trend_num_eq(r_squared(pts, yhat))),
+    )
+}
+
+fn fmt_trend_num_eq(v: f64) -> String {
+    // Close-enough official equation rounding (about four decimals), not a
+    // unique digit lock.
+    if !v.is_finite() {
+        return "0".into();
+    }
+    let r = (v * 10_000.0).round() / 10_000.0;
+    fmt_trend_num(r)
+}
+
+fn fmt_log_eq(a: f64, b: f64) -> String {
+    format!("y = {}ln(x){}", fmt_trend_term_eq(b, true), fmt_trend_add_eq(a))
+}
+
+fn fmt_exp_eq(a: f64, b: f64) -> String {
+    format!("y = {}e^({}x)", fmt_trend_num_eq(a), fmt_trend_num_eq(b))
+}
+
+fn fmt_power_eq(a: f64, b: f64) -> String {
+    format!("y = {}x^{}", fmt_trend_num_eq(a), fmt_trend_num_eq(b))
+}
+
+fn fmt_poly_eq(coeff: &[f64]) -> String {
+    let mut out = String::from("y = ");
+    let mut first = true;
+    for (p, &c) in coeff.iter().enumerate().rev() {
+        if c.abs() < 1e-12 {
+            continue;
+        }
+        let n = fmt_trend_num_eq(c.abs());
+        let sign = if first {
+            if c < 0.0 {
+                "-".to_string()
+            } else {
+                String::new()
+            }
+        } else if c < 0.0 {
+            " - ".to_string()
+        } else {
+            " + ".to_string()
+        };
+        let term = match p {
+            0 => n,
+            1 => format!("{n}x"),
+            2 => format!("{n}x²"),
+            3 => format!("{n}x³"),
+            _ => format!("{n}x^{p}"),
+        };
+        out.push_str(&sign);
+        out.push_str(&term);
+        first = false;
+    }
+    out
+}
+
+fn fmt_trend_term_eq(v: f64, first: bool) -> String {
+    let n = fmt_trend_num_eq(v.abs());
+    if first {
+        if v < 0.0 {
+            format!("-{n}")
+        } else {
+            n
+        }
+    } else if v < 0.0 {
+        format!(" - {n}")
+    } else {
+        format!(" + {n}")
+    }
+}
+
+fn fmt_trend_add_eq(v: f64) -> String {
+    if v.abs() < 1e-12 {
+        String::new()
+    } else if v < 0.0 {
+        format!(" - {}", fmt_trend_num_eq(v.abs()))
+    } else {
+        format!(" + {}", fmt_trend_num_eq(v))
+    }
+}
+
+fn draw_official_like_trendline(
+    canvas: &mut Canvas,
+    ser: &Series,
+    trend: &SeriesTrendline,
+    samples: &[(f64, f64, f64)],
+    map: &impl Fn(f64) -> f64,
+    stroke_w: f64,
+    horizontal: bool,
+) {
+    let pts: Vec<(f64, f64, f64)> = samples
+        .iter()
+        .copied()
         .filter(|(x, y, _)| x.is_finite() && y.is_finite())
-        .map(|(x, y, _)| (*x, *y))
         .collect();
     if pts.len() < 2 {
         return;
+    }
+    let Some(left) = pts
+        .iter()
+        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+    else {
+        return;
+    };
+    let Some(right) = pts
+        .iter()
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+    else {
+        return;
+    };
+    if (right.0 - left.0).abs() < 1e-12 {
+        return;
+    }
+    let c_at = |x: f64| left.2 + (x - left.0) / (right.0 - left.0) * (right.2 - left.2);
+    let color = trend.line_color.unwrap_or(INK);
+    let width = trend
+        .line_width
+        .map(|emu| excel_chart_line_width_px(canvas.dpi.emu_to_px_f(emu)))
+        .filter(|w| w.is_finite() && *w > 0.0)
+        .unwrap_or(stroke_w);
+    let stroke = |canvas: &mut Canvas, x0: f64, v0: f64, x1: f64, v1: f64| {
+        if horizontal {
+            canvas.stroke_segment(map(v0), c_at(x0), map(v1), c_at(x1), width, color);
+        } else {
+            canvas.stroke_segment(c_at(x0), map(v0), c_at(x1), map(v1), width, color);
+        }
+    };
+    let fitted: Option<(Vec<(f64, f64)>, Option<(String, String)>)> = match trend.kind {
+        TrendlineKind::Linear => {
+            linear_xy_maybe_intercept(&pts, trend.intercept).map(|(slope, intercept)| {
+                let data0 = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+                let data1 = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let (x0, x1) = trend_span(data0, data1, trend, false);
+                let y0 = intercept + slope * x0;
+                let y1 = intercept + slope * x1;
+                let eq = format!("y = {}x{}", fmt_trend_term(slope, true), fmt_trend_add(intercept));
+                let r2 = format!("R\u{00b2} = {}", fmt_trend_num(r_squared(&pts, |x| intercept + slope * x)));
+                (vec![(x0, y0), (x1, y1)], Some((eq, r2)))
+            })
+        }
+        TrendlineKind::Log => {
+            let fit: Vec<(f64, f64)> = pts
+                .iter()
+                .filter(|(x, _, _)| *x > 0.0)
+                .map(|(x, y, _)| (x.ln(), *y))
+                .collect();
+            linear_xy_pair(&fit).map(|(b, a)| {
+                let data0 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::INFINITY, f64::min);
+                let data1 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let (x0, x1) = trend_span(data0, data1, trend, true);
+                let mut curve = Vec::new();
+                if x0.is_finite() && x1.is_finite() && x1 > x0 {
+                    for i in 0..=32 {
+                        let t = i as f64 / 32.0;
+                        let x = x0 + (x1 - x0) * t;
+                        curve.push((x, a + b * x.ln()));
+                    }
+                }
+                let labels = Some(fmt_eq_r2(&pts, |x| a + b * x.ln(), fmt_log_eq(a, b)));
+                (curve, labels)
+            })
+        }
+        TrendlineKind::Exp => {
+            let fit: Vec<(f64, f64)> = pts
+                .iter()
+                .filter(|(_, y, _)| *y > 0.0)
+                .map(|(x, y, _)| (*x, y.ln()))
+                .collect();
+            linear_xy_pair(&fit).map(|(b, ln_a)| {
+                let data0 = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+                let data1 = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let (x0, x1) = trend_span(data0, data1, trend, false);
+                let mut curve = Vec::new();
+                if x0.is_finite() && x1.is_finite() && x1 > x0 {
+                    for i in 0..=32 {
+                        let t = i as f64 / 32.0;
+                        let x = x0 + (x1 - x0) * t;
+                        curve.push((x, (ln_a + b * x).exp()));
+                    }
+                }
+                let a = ln_a.exp();
+                let labels = Some(fmt_eq_r2(&pts, |x| (ln_a + b * x).exp(), fmt_exp_eq(a, b)));
+                (curve, labels)
+            })
+        }
+        TrendlineKind::Power => {
+            let fit: Vec<(f64, f64)> = pts
+                .iter()
+                .filter(|(x, y, _)| *x > 0.0 && *y > 0.0)
+                .map(|(x, y, _)| (x.ln(), y.ln()))
+                .collect();
+            linear_xy_pair(&fit).map(|(b, ln_a)| {
+                let a = ln_a.exp();
+                let data0 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::INFINITY, f64::min);
+                let data1 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let (x0, x1) = trend_span(data0, data1, trend, true);
+                let mut curve = Vec::new();
+                if x0.is_finite() && x1.is_finite() && x1 > x0 {
+                    for i in 0..=32 {
+                        let t = i as f64 / 32.0;
+                        let x = x0 + (x1 - x0) * t;
+                        curve.push((x, a * x.powf(b)));
+                    }
+                }
+                let labels = Some(fmt_eq_r2(&pts, |x| a * x.powf(b), fmt_power_eq(a, b)));
+                (curve, labels)
+            })
+        }
+        TrendlineKind::Poly => {
+            let order = trend.order.clamp(2, 6) as usize;
+            let xs: Vec<f64> = pts.iter().map(|p| p.0).collect();
+            let ys: Vec<f64> = pts.iter().map(|p| p.1).collect();
+            poly_fit(&xs, &ys, order).map(|coeff| {
+                let data0 = xs.iter().copied().fold(f64::INFINITY, f64::min);
+                let data1 = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let (x0, x1) = trend_span(data0, data1, trend, false);
+                let mut curve = Vec::new();
+                if x0.is_finite() && x1.is_finite() && x1 > x0 {
+                    for i in 0..=32 {
+                        let t = i as f64 / 32.0;
+                        let x = x0 + (x1 - x0) * t;
+                        curve.push((x, poly_eval(&coeff, x)));
+                    }
+                }
+                let labels = Some(fmt_eq_r2(&pts, |x| poly_eval(&coeff, x), fmt_poly_eq(&coeff)));
+                (curve, labels)
+            })
+        }
+        TrendlineKind::MovingAvg => {
+            let p = trend.period.max(2) as usize;
+            if pts.len() < p {
+                None
+            } else {
+                let mut curve = Vec::new();
+                for i in (p - 1)..pts.len() {
+                    let mean = pts[i + 1 - p..=i].iter().map(|s| s.1).sum::<f64>() / p as f64;
+                    curve.push((pts[i].0, mean));
+                }
+                Some((curve, None))
+            }
+        }
+    };
+    let Some((curve, labels)) = fitted else {
+        return;
+    };
+    for w in curve.windows(2) {
+        stroke(canvas, w[0].0, w[0].1, w[1].0, w[1].1);
+    }
+    if let Some((eq, r2)) = labels {
+        let _ = ser;
+        draw_trendline_eq_r2(canvas, &curve, &c_at, map, horizontal, trend, &eq, &r2);
+    }
+}
+
+fn curve_point_at(curve: &[(f64, f64)], t: f64) -> (f64, f64) {
+    if curve.is_empty() {
+        return (0.0, 0.0);
+    }
+    if curve.len() == 1 {
+        return curve[0];
+    }
+    let t = t.clamp(0.0, 1.0);
+    let f = t * (curve.len() - 1) as f64;
+    let i = (f.floor() as usize).min(curve.len() - 2);
+    let u = f - i as f64;
+    (
+        curve[i].0 + (curve[i + 1].0 - curve[i].0) * u,
+        curve[i].1 + (curve[i + 1].1 - curve[i].1) * u,
+    )
+}
+
+fn draw_trendline_eq_r2(
+    canvas: &mut Canvas,
+    curve: &[(f64, f64)],
+    c_at: &impl Fn(f64) -> f64,
+    map: &impl Fn(f64) -> f64,
+    horizontal: bool,
+    trend: &SeriesTrendline,
+    eq: &str,
+    r2: &str,
+) {
+    if curve.is_empty() || (!trend.disp_eq && !trend.disp_r2) {
+        return;
+    }
+    // Place the label along the fitted curve, not at curve[len/2] which
+    // for a two-point linear segment is the last sample and sits on a marker.
+    // A mid-right fraction is close enough; not a unique official inset.
+    let mid = curve_point_at(curve, 0.6);
+    let (px, py) = if horizontal {
+        (map(mid.1), c_at(mid.0))
+    } else {
+        (c_at(mid.0), map(mid.1))
+    };
+    let label_px = canvas.dpi.pt_to_px_font(LABEL_PT) as f32;
+    let gdi = super::super::chart_gdi::Face::open(label_px, false);
+    let em = text_height(None, label_px).max(gdi.as_ref().map_or(0.0, |f| f.em_box()));
+    let lines: Vec<&str> = if trend.disp_eq && trend.disp_r2 {
+        vec![eq, r2]
+    } else if trend.disp_eq {
+        vec![eq]
+    } else {
+        vec![r2]
+    };
+    let width = lines
+        .iter()
+        .map(|s| text_width(None, gdi.as_ref(), s, label_px))
+        .fold(0.0_f64, f64::max);
+    let x = (px - width / 2.0).max(0.0);
+    let mut y = py - em * (lines.len() as f64 + 0.3);
+    for line in lines {
+        draw_text(canvas, None, gdi.as_ref(), line, x, y, label_px, INK);
+        y += em;
+    }
+}
+
+fn linear_xy_maybe_intercept(pts: &[(f64, f64, f64)], intercept: Option<f64>) -> Option<(f64, f64)> {
+    match intercept {
+        None => linear_xy(pts),
+        Some(b) => {
+            let pairs: Vec<(f64, f64)> = pts.iter().map(|p| (p.0, p.1)).collect();
+            linear_xy_pair_fixed(&pairs, b)
+        }
+    }
+}
+
+fn linear_xy_pair_fixed(pts: &[(f64, f64)], intercept: f64) -> Option<(f64, f64)> {
+    if pts.len() < 2 {
+        return None;
+    }
+    let sum_xx: f64 = pts.iter().map(|p| p.0 * p.0).sum();
+    if sum_xx.abs() < 1e-12 {
+        return None;
+    }
+    // OLS slope with a forced intercept: Σ x (y - b) / Σ x².
+    let sum_x_yb: f64 = pts.iter().map(|p| p.0 * (p.1 - intercept)).sum();
+    Some((sum_x_yb / sum_xx, intercept))
+}
+
+fn linear_xy(pts: &[(f64, f64, f64)]) -> Option<(f64, f64)> {
+    let pairs: Vec<(f64, f64)> = pts.iter().map(|p| (p.0, p.1)).collect();
+    linear_xy_pair(&pairs)
+}
+
+fn linear_xy_pair(pts: &[(f64, f64)]) -> Option<(f64, f64)> {
+    if pts.len() < 2 {
+        return None;
     }
     let n = pts.len() as f64;
     let sum_x: f64 = pts.iter().map(|p| p.0).sum();
@@ -2169,43 +3338,136 @@ fn draw_official_like_linear_trendline(
     let sum_xy: f64 = pts.iter().map(|p| p.0 * p.1).sum();
     let denom = n * sum_xx - sum_x * sum_x;
     if denom.abs() < 1e-12 {
-        return;
+        return None;
     }
     let slope = (n * sum_xy - sum_x * sum_y) / denom;
     let intercept = (sum_y - slope * sum_x) / n;
-    let x0 = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-    let x1 = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-    if !x0.is_finite() || !x1.is_finite() || (x1 - x0).abs() < 1e-12 {
-        return;
-    }
-    let Some(left) = samples
-        .iter()
-        .filter(|(x, _, _)| x.is_finite())
-        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
-    else {
-        return;
-    };
-    let Some(right) = samples
-        .iter()
-        .filter(|(x, _, _)| x.is_finite())
-        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
-    else {
-        return;
-    };
-    if (right.0 - left.0).abs() < 1e-12 {
-        return;
-    }
-    let cx = |x: f64| left.2 + (x - left.0) / (right.0 - left.0) * (right.2 - left.2);
-    let y0 = intercept + slope * x0;
-    let y1 = intercept + slope * x1;
-    canvas.stroke_segment(cx(x0), y_at(y0), cx(x1), y_at(y1), stroke_w, INK);
+    Some((slope, intercept))
 }
 
-fn series_point_marker(ser: &Series, index: usize) -> (MarkerKind, Option<[u8; 3]>) {
-    if let Some(Some(point)) = ser.point_markers.get(index) {
-        (point.marker, point.color)
+fn r_squared(pts: &[(f64, f64, f64)], yhat: impl Fn(f64) -> f64) -> f64 {
+    let mean = pts.iter().map(|p| p.1).sum::<f64>() / pts.len() as f64;
+    let ss_tot: f64 = pts.iter().map(|p| (p.1 - mean) * (p.1 - mean)).sum();
+    let ss_res: f64 = pts
+        .iter()
+        .map(|p| {
+            let e = p.1 - yhat(p.0);
+            e * e
+        })
+        .sum();
+    if ss_tot.abs() < 1e-15 {
+        0.0
     } else {
-        (ser.marker, ser.marker_color)
+        (1.0 - ss_res / ss_tot).clamp(0.0, 1.0)
+    }
+}
+
+fn poly_fit(xs: &[f64], ys: &[f64], order: usize) -> Option<Vec<f64>> {
+    let n = order + 1;
+    if xs.len() < n {
+        return None;
+    }
+    let mut a = vec![vec![0.0; n]; n];
+    let mut b = vec![0.0; n];
+    for (&x, &y) in xs.iter().zip(ys) {
+        let mut pow = vec![1.0; n];
+        for p in 1..n {
+            pow[p] = pow[p - 1] * x;
+        }
+        for i in 0..n {
+            b[i] += pow[i] * y;
+            for j in 0..n {
+                a[i][j] += pow[i] * pow[j];
+            }
+        }
+    }
+    for i in 0..n {
+        let mut piv = i;
+        for r in (i + 1)..n {
+            if a[r][i].abs() > a[piv][i].abs() {
+                piv = r;
+            }
+        }
+        if a[piv][i].abs() < 1e-12 {
+            return None;
+        }
+        a.swap(i, piv);
+        b.swap(i, piv);
+        let den = a[i][i];
+        for c in i..n {
+            a[i][c] /= den;
+        }
+        b[i] /= den;
+        for r in 0..n {
+            if r == i {
+                continue;
+            }
+            let f = a[r][i];
+            for c in i..n {
+                a[r][c] -= f * a[i][c];
+            }
+            b[r] -= f * b[i];
+        }
+    }
+    Some(b)
+}
+
+fn poly_eval(coeff: &[f64], x: f64) -> f64 {
+    let mut acc = 0.0;
+    let mut p = 1.0;
+    for c in coeff {
+        acc += c * p;
+        p *= x;
+    }
+    acc
+}
+
+fn fmt_trend_num(v: f64) -> String {
+    if !v.is_finite() {
+        return "0".into();
+    }
+    let r = (v * 1e10).round() / 1e10;
+    if (r - r.round()).abs() < 1e-9 {
+        format!("{}", r.round() as i64)
+    } else {
+        let s = format!("{:.10}", r);
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+fn fmt_trend_term(v: f64, first: bool) -> String {
+    let n = fmt_trend_num(v.abs());
+    if first {
+        if v < 0.0 {
+            format!("-{n}")
+        } else {
+            n
+        }
+    } else if v < 0.0 {
+        format!(" - {n}")
+    } else {
+        format!(" + {n}")
+    }
+}
+
+fn fmt_trend_add(v: f64) -> String {
+    if v.abs() < 1e-12 {
+        String::new()
+    } else if v < 0.0 {
+        format!(" - {}", fmt_trend_num(v.abs()))
+    } else {
+        format!(" + {}", fmt_trend_num(v))
+    }
+}
+
+fn series_point_marker(
+    ser: &Series,
+    index: usize,
+) -> (MarkerKind, Option<[u8; 3]>, bool, Option<MarkerLine>) {
+    if let Some(Some(point)) = ser.point_markers.get(index) {
+        (point.marker, point.color, point.hollow, point.line)
+    } else {
+        (ser.marker, ser.marker_color, ser.marker_hollow, ser.marker_line)
     }
 }
 
@@ -2273,9 +3535,9 @@ fn draw_official_like_drop_hi_low_up_down(
             .all(|ser| ser.plot_kind != PlotKind::StandardLine);
     let x_at = |ci: usize| -> f64 {
         if midcat {
-            category_x_midcat(plot, ci, cats_f)
+            category_x_midcat(plot, category_slot_index(chart, ci), cats_f)
         } else {
-            plot.x + slot * (ci as f64 + 0.5)
+            category_center_x(plot, chart, ci)
         }
     };
     let y_at = |v: f64| {
@@ -2297,6 +3559,18 @@ fn draw_official_like_drop_hi_low_up_down(
         reversed,
     );
     let stroke_w = 1.0;
+    let (drop_w, drop_c) = decor_stroke(
+        canvas,
+        chart.drop_line_color,
+        chart.drop_line_width,
+        stroke_w,
+    );
+    let (hi_w, hi_c) = decor_stroke(
+        canvas,
+        chart.hi_low_line_color,
+        chart.hi_low_line_width,
+        stroke_w,
+    );
     // Close-enough default fills for empty upBars/downBars, not a unique RGB lock.
     const UP_BAR_FILL: [u8; 3] = [255, 255, 255];
     const DOWN_BAR_FILL: [u8; 3] = [0, 0, 0];
@@ -2333,7 +3607,11 @@ fn draw_official_like_drop_hi_low_up_down(
             let bot = y1.max(y2);
             let left = x - bar_w / 2.0;
             let right = left + bar_w;
-            let fill = if vb > va { UP_BAR_FILL } else { DOWN_BAR_FILL };
+            let fill = if vb > va {
+                chart.up_bar_fill.unwrap_or(UP_BAR_FILL)
+            } else {
+                chart.down_bar_fill.unwrap_or(DOWN_BAR_FILL)
+            };
             canvas.fill_rect(
                 left.round() as i32,
                 top.round() as i32,
@@ -2366,19 +3644,41 @@ fn draw_official_like_drop_hi_low_up_down(
             if let (Some(lo), Some(hi)) = (lo, hi) {
                 if (hi - lo).abs() > 1e-12 {
                     let x = x_at(ci);
-                    canvas.stroke_segment(x, y_at(hi), x, y_at(lo), stroke_w, INK);
+                    canvas.stroke_segment(x, y_at(hi), x, y_at(lo), hi_w, hi_c);
                 }
             }
         }
     }
     if chart.drop_lines {
-        for ser in &group {
-            for (ci, value) in ser.values.iter().enumerate() {
-                let Some(v) = value.filter(|n| n.is_finite()) else {
-                    continue;
-                };
-                let x = x_at(ci);
-                canvas.stroke_segment(x, y_at(v), x, y_axis, stroke_w, INK);
+        if matches!(
+            chart.stacking,
+            Stacking::Stacked | Stacking::PercentStacked
+        ) {
+            // Official stacked / percentStacked dropLines are a stem from
+            // the cumulative stack top down to the axis, one per category.
+            // Do not use raw series values (those sit below the stack top).
+            let percent = chart.stacking == Stacking::PercentStacked;
+            for ci in 0..cats {
+                let mut end = None;
+                for si in 0..group.len() {
+                    if let Some((_, e)) = stack_cumulative(&group, ci, si, percent) {
+                        end = Some(e);
+                    }
+                }
+                if let Some(v) = end.filter(|n| n.is_finite()) {
+                    let x = x_at(ci);
+                    canvas.stroke_segment(x, y_at(v), x, y_axis, drop_w, drop_c);
+                }
+            }
+        } else {
+            for ser in &group {
+                for (ci, value) in ser.values.iter().enumerate() {
+                    let Some(v) = value.filter(|n| n.is_finite()) else {
+                        continue;
+                    };
+                    let x = x_at(ci);
+                    canvas.stroke_segment(x, y_at(v), x, y_axis, drop_w, drop_c);
+                }
             }
         }
     }
@@ -2388,6 +3688,198 @@ fn draw_official_like_drop_hi_low_up_down(
 /// official back-to-front order: area, then columns, then lines. Cluster
 /// width follows only the column series. Close-enough; not a general
 /// heterogeneous-combo lock. Plain single-kind charts take the same path.
+
+fn draw_combo_pie_in_plot(canvas: &mut Canvas, chart: &ColumnChart, plot: &Rect) {
+    let Some(ser) = chart.series.iter().find(|s| s.plot_kind == PlotKind::Pie) else {
+        return;
+    };
+    let sum: f64 = ser
+        .values
+        .iter()
+        .flatten()
+        .filter(|value| value.is_finite() && value.abs() > 0.0)
+        .map(|value| value.abs())
+        .sum();
+    if !sum.is_finite() || sum <= 0.0 {
+        return;
+    }
+    let cx = plot.x + plot.w / 2.0;
+    let cy = plot.y + plot.h / 2.0;
+    let radius = plot.w.min(plot.h) / 2.0;
+    if radius <= 0.5 {
+        return;
+    }
+    let mut start = chart.first_slice_ang.rem_euclid(360.0);
+    for (index, value) in ser.values.iter().enumerate() {
+        let Some(value) = *value else {
+            continue;
+        };
+        if !value.is_finite() || value.abs() <= 0.0 {
+            continue;
+        }
+        let end = start + 360.0 * (value.abs() / sum);
+        let color = chart.accents[index % 6];
+        canvas.fill_wedge(cx, cy, radius, start, end, color, 255);
+        start = end;
+    }
+}
+
+fn label_point_is_shown(ser: &Series, ci: usize) -> bool {
+    if ser.deleted_label_points.binary_search(&ci).is_ok() {
+        return false;
+    }
+    if !ser.shown_label_points.is_empty() {
+        return ser.shown_label_points.binary_search(&ci).is_ok();
+    }
+    true
+}
+
+fn draw_pie_value_labels(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    plot: &Rect,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    px: f32,
+) -> Result<(), Error> {
+    let Some(ser) = chart.series.first() else {
+        return Ok(());
+    };
+    if ser.value_label.is_none() {
+        return Ok(());
+    }
+    let sum: f64 = ser
+        .values
+        .iter()
+        .flatten()
+        .filter(|value| value.is_finite() && value.abs() > 0.0)
+        .map(|value| value.abs())
+        .sum();
+    if !sum.is_finite() || sum <= 0.0 {
+        return Ok(());
+    }
+    let cx = plot.x + plot.w / 2.0;
+    let cy = plot.y + plot.h / 2.0;
+    let radius = plot.w.min(plot.h) / 2.0;
+    if radius <= 0.5 {
+        return Ok(());
+    }
+    let mut start = chart.first_slice_ang.rem_euclid(360.0);
+    for (ci, value) in ser.values.iter().enumerate() {
+        let Some(value) = *value else {
+            continue;
+        };
+        if !value.is_finite() || value.abs() <= 0.0 {
+            continue;
+        }
+        let end = start + 360.0 * (value.abs() / sum);
+        if !label_point_is_shown(ser, ci) {
+            start = end;
+            continue;
+        }
+        let mid = (start + end) / 2.0;
+        let mid_rad = mid.to_radians();
+        let Some(text) = point_label_text(chart, ser, ci, value, Some(sum)) else {
+            start = end;
+            continue;
+        };
+        let key = ser
+            .label_show_legend_key
+            .then_some(series_label_color(chart, ser, ci));
+        let w = label_block_width(canvas, font, gdi, &text, px, key.is_some());
+        let h = value_label_height(font, gdi, px);
+        // Doughnut labels sit in the ring, not in the hole. Mid-ring is
+        // close-enough; a plain pie keeps the existing mid-slice 0.55.
+        let mid_frac = chart
+            .hole_size
+            .map(|hole| ((hole / 100.0).clamp(0.05, 0.95) + 1.0) * 0.5)
+            .unwrap_or(0.55);
+        let x = cx + mid_rad.sin() * radius * mid_frac;
+        let y = cy - mid_rad.cos() * radius * mid_frac;
+        draw_label_block(canvas, font, gdi, &text, x - w / 2.0, y - h / 2.0, px, key);
+        start = end;
+    }
+    Ok(())
+}
+
+fn draw_scatter_value_labels(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    plot: &Rect,
+    x_scale: &axis::Scale,
+    y_scale: &axis::Scale,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    px: f32,
+) -> Result<(), Error> {
+    let pad = canvas.dpi.pt_to_px_font(6.0);
+    for ser in &chart.series {
+        if ser.value_label.is_none() {
+            continue;
+        }
+        for (i, value) in ser.values.iter().enumerate() {
+            let Some(value) = value.filter(|n| n.is_finite()) else {
+                continue;
+            };
+            if !label_point_is_shown(ser, i) {
+                continue;
+            }
+            let Some(x_value) = ser.x_values.get(i).copied().flatten() else {
+                continue;
+            };
+            if !x_value.is_finite() {
+                continue;
+            }
+            let Some(text) = point_label_text(chart, ser, i, value, None) else {
+                continue;
+            };
+            let key = ser
+                .label_show_legend_key
+                .then_some(series_label_color(chart, ser, i));
+            let h = value_label_height(font, gdi, px);
+            let x = x_map(
+                x_value,
+                x_scale.min,
+                x_scale.max,
+                plot,
+                x_scale.log_base,
+                x_scale.reversed,
+            );
+            let y = y_map(
+                value,
+                y_scale.min,
+                y_scale.max,
+                plot,
+                y_scale.log_base,
+                y_scale.reversed,
+            );
+            let marker_r = match ser.marker {
+                MarkerKind::None => 0.0,
+                MarkerKind::Shaped { size, .. } => size / 2.0,
+            };
+            let w = label_block_width(canvas, font, gdi, &text, px, key.is_some());
+            let (lx, top) = match ser.value_label {
+                Some(ValueLabel::Top) => (x - w / 2.0, y - h - pad - marker_r),
+                Some(ValueLabel::Bottom) => (x - w / 2.0, y + pad + marker_r),
+                Some(ValueLabel::Left) => (x - pad - marker_r - w, y - h / 2.0),
+                Some(ValueLabel::Center) => (x - w / 2.0, y - h / 2.0),
+                _ => (x + pad + marker_r, y - h / 2.0),
+            };
+            draw_label_block(
+                canvas,
+                font,
+                gdi,
+                &text,
+                lx,
+                top,
+                px,
+                key,
+            );
+        }
+    }
+    Ok(())
+}
+
 fn paint_combo_layers(
     canvas: &mut Canvas,
     chart: &ColumnChart,
@@ -2419,7 +3911,7 @@ fn paint_combo_layers(
             origin,
             reversed,
             group_secondary,
-        );
+        )?;
     }
     if chart
         .series
@@ -2434,6 +3926,26 @@ fn paint_combo_layers(
             axis_max,
             step,
             log_base,
+            origin,
+            reversed,
+            group_secondary,
+        );
+    }
+    // line+bar / area+bar keep the first-wrapper column-style axes (cats
+    // at the bottom, values at the left). Official still paints barDir=bar
+    // as horizontal bars on that plot. Reuse the existing bar geometry;
+    // residuals stay under review. Excel leftover gates do not reach here.
+    if chart
+        .series
+        .iter()
+        .any(|ser| ser.plot_kind == PlotKind::ClusteredBar && in_group(ser))
+    {
+        draw_clustered_bars(
+            canvas,
+            chart,
+            plot,
+            axis_min,
+            axis_max,
             origin,
             reversed,
             group_secondary,
@@ -2465,6 +3977,16 @@ fn paint_combo_layers(
             reversed,
             group_secondary,
         )?;
+    }
+    // Official PowerPoint paints a pie wrapper in the same plot as the
+    // columns. Close-enough composition; residuals stay under review.
+    if group_secondary.is_none()
+        && chart
+            .series
+            .iter()
+            .any(|ser| ser.plot_kind == PlotKind::Pie && in_group(ser))
+    {
+        draw_combo_pie_in_plot(canvas, chart, plot);
     }
     Ok(())
 }
@@ -2522,7 +4044,7 @@ pub(super) fn draw_lines(
                     None
                 };
                 if let Some(v) = plotted {
-                    run.push(line_point(v, ci, slot, plot, axis_min, axis_max, log_base, reversed));
+                    run.push(line_point(v, ci, chart, plot, axis_min, axis_max, log_base, reversed));
                 }
             }
             let pts = stroke_points_for_smooth_run(&run, ser.smooth);
@@ -2538,12 +4060,20 @@ pub(super) fn draw_lines(
                 let Some(v) = plotted else {
                     continue;
                 };
-                let (marker, marker_color) = series_point_marker(ser, ci);
+                let (marker, marker_color, hollow, line) = series_point_marker(ser, ci);
                 if matches!(marker, MarkerKind::None) {
                     continue;
                 }
-                let (x, y) = line_point(v, ci, slot, plot, axis_min, axis_max, log_base, reversed);
-                paint_marker(canvas, marker, x, y, marker_color.unwrap_or(color));
+                let (x, y) = line_point(v, ci, chart, plot, axis_min, axis_max, log_base, reversed);
+                paint_marker_styled(
+                    canvas,
+                    marker,
+                    x,
+                    y,
+                    marker_color.unwrap_or(color),
+                    hollow,
+                    line,
+                );
             }
         }
         if !stacked {
@@ -2552,8 +4082,8 @@ pub(super) fn draw_lines(
                 let Some(v) = value.filter(|n| n.is_finite()) else {
                     continue;
                 };
-                let (x, _) = line_point(v, ci, slot, plot, axis_min, axis_max, log_base, reversed);
-                samples.push((ci as f64, v, x));
+                let (x, _) = line_point(v, ci, chart, plot, axis_min, axis_max, log_base, reversed);
+                samples.push((ci as f64 + 1.0, v, x));
             }
             let y_at = |v: f64| {
                 y_map(
@@ -2574,14 +4104,14 @@ pub(super) fn draw_lines(
 pub(super) fn line_point(
     value: f64,
     ci: usize,
-    slot: f64,
+    chart: &ColumnChart,
     plot: &Rect,
     axis_min: f64,
     axis_max: f64,
     log_base: Option<f64>,
     reversed: bool,
 ) -> (f64, f64) {
-    let x = plot.x + slot * (ci as f64 + 0.5);
+    let x = category_center_x(plot, chart, ci);
     let y = y_map(
         value.clamp(axis_min, axis_max),
         axis_min,
@@ -2600,16 +4130,17 @@ pub(super) fn line_point(
 fn area_vertex(
     value: f64,
     ci: usize,
-    slot: f64,
+    _slot: f64,
     plot: &Rect,
     axis_min: f64,
     axis_max: f64,
     reversed: bool,
     midcat: bool,
     cats: f64,
+    chart: &ColumnChart,
 ) -> (f64, f64) {
     if midcat {
-        let x = category_x_midcat(plot, ci, cats);
+        let x = category_x_midcat(plot, category_slot_index(chart, ci), cats);
         let y = y_map(
             value.clamp(axis_min, axis_max),
             axis_min,
@@ -2620,7 +4151,7 @@ fn area_vertex(
         );
         (x, y)
     } else {
-        line_point(value, ci, slot, plot, axis_min, axis_max, None, reversed)
+        line_point(value, ci, chart, plot, axis_min, axis_max, None, reversed)
     }
 }
 
@@ -2702,6 +4233,37 @@ pub(super) fn stroke_run_style(canvas: &mut Canvas, points: &[(f64, f64)], style
     }
 }
 
+
+fn stroke_area_outline(
+    canvas: &mut Canvas,
+    run: &[(f64, f64)],
+    ser: &Series,
+    color: [u8; 3],
+) -> Result<(), Error> {
+    // Official PowerPoint 16 paints official-like a:prstDash on an area
+    // outline. Reuse the existing dashed stroke on the same top run that
+    // a solid area outline already uses. Solid outlines stay on stroke_run
+    // so already-painted area strokes are unchanged.
+    if !ser.line_visible || ser.line_width <= 0.0 {
+        return Ok(());
+    }
+    if ser.line_dash.is_some() {
+        if let Some(style) = stroke::Style::new(ser.line_width, ser.line_cap) {
+            stroke_run_pattern_join(
+                canvas,
+                run,
+                style,
+                ser.line_dash.as_deref(),
+                ser.line_join,
+                color,
+            )?;
+        }
+    } else {
+        stroke_run(canvas, run, ser.line_width, color);
+    }
+    Ok(())
+}
+
 pub(super) fn draw_areas(
     canvas: &mut Canvas,
     chart: &ColumnChart,
@@ -2711,16 +4273,16 @@ pub(super) fn draw_areas(
     origin: f64,
     reversed: bool,
     group_secondary: Option<bool>,
-) {
+) -> Result<(), Error> {
     let cats = chart.categories.len().max(1) as f64;
     let slot = (plot.w + 1.0) / cats;
     if slot <= 0.0 {
-        return;
+        return Ok(());
     }
     let zero_y = y_map(origin.clamp(axis_min, axis_max), axis_min, axis_max, plot, None, reversed);
     if chart.stacking != Stacking::Clustered {
-        draw_stacked_areas(canvas, chart, plot, axis_min, axis_max, reversed);
-        return;
+        draw_stacked_areas(canvas, chart, plot, axis_min, axis_max, reversed)?;
+        return Ok(());
     }
     for ser in &chart.series {
         if ser.plot_kind != PlotKind::StandardArea {
@@ -2734,42 +4296,38 @@ pub(super) fn draw_areas(
         }
         let fill = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
         let stroke = ser.line_color.unwrap_or(fill);
-        let paint = area_band_paint(ser, fill);
+        let paint = area_band_paint(ser, fill, plot);
         let mut run = Vec::new();
         for (ci, value) in ser.values.iter().enumerate() {
             match value {
                 Some(v) if v.is_finite() => {
                     run.push(area_vertex(
-                        *v, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats,
+                        *v, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats, chart,
                     ));
                 }
                 None if chart.area_missing_as_zero => {
                     run.push(area_vertex(
-                        0.0, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats,
+                        0.0, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats, chart,
                     ));
                 }
                 _ => {
                     fill_area_run_paint(canvas, &run, zero_y, paint);
-                    if ser.line_visible && ser.line_width > 0.0 {
-                        stroke_run(canvas, &run, ser.line_width, stroke);
-                    }
+                    stroke_area_outline(canvas, &run, ser, stroke)?;
                     run.clear();
                 }
             }
         }
         fill_area_run_paint(canvas, &run, zero_y, paint);
-        if ser.line_visible && ser.line_width > 0.0 {
-            stroke_run(canvas, &run, ser.line_width, stroke);
-        }
+        stroke_area_outline(canvas, &run, ser, stroke)?;
         let mut samples = Vec::new();
         for (ci, value) in ser.values.iter().enumerate() {
             let Some(v) = value.filter(|n| n.is_finite()) else {
                 continue;
             };
             let (x, _) = area_vertex(
-                v, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats,
+                v, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats, chart,
             );
-            samples.push((ci as f64, v, x));
+            samples.push((ci as f64 + 1.0, v, x));
         }
         let y_at = |v: f64| {
             y_map(
@@ -2783,6 +4341,7 @@ pub(super) fn draw_areas(
         };
         draw_official_like_trendline_err_bars(canvas, ser, &samples, y_at);
     }
+    Ok(())
 }
 
 pub(super) fn draw_stacked_areas(
@@ -2792,7 +4351,7 @@ pub(super) fn draw_stacked_areas(
     axis_min: f64,
     axis_max: f64,
     reversed: bool,
-) {
+) -> Result<(), Error> {
     let cats = chart.categories.len().max(1) as f64;
     let percent = chart.stacking == Stacking::PercentStacked;
     let group: Vec<&Series> = chart
@@ -2808,14 +4367,12 @@ pub(super) fn draw_stacked_areas(
         for ci in 0..ser.values.len() {
             let Some((base, end)) = stack_cumulative(&group, ci, si, percent) else {
                 fill_area_bands(canvas, &tops, &bases, fill);
-                if ser.line_visible && ser.line_width > 0.0 {
-                    stroke_run(canvas, &tops, ser.line_width, stroke);
-                }
+                stroke_area_outline(canvas, &tops, ser, stroke)?;
                 tops.clear();
                 bases.clear();
                 continue;
             };
-            let x = category_x_midcat(plot, ci, cats);
+            let x = category_x_midcat(plot, category_slot_index(chart, ci), cats);
             let y_end = y_map(
                 end.clamp(axis_min, axis_max),
                 axis_min,
@@ -2836,10 +4393,9 @@ pub(super) fn draw_stacked_areas(
             bases.push((x, y_base));
         }
         fill_area_bands(canvas, &tops, &bases, fill);
-        if ser.line_visible && ser.line_width > 0.0 {
-            stroke_run(canvas, &tops, ser.line_width, stroke);
-        }
+        stroke_area_outline(canvas, &tops, ser, stroke)?;
     }
+    Ok(())
 }
 
 pub(super) fn category_x_midcat(plot: &Rect, ci: usize, cats: f64) -> f64 {
@@ -2908,12 +4464,27 @@ pub(super) fn fill_area_band(
 enum AreaBandPaint<'a> {
     Solid([u8; 3], u8),
     Pattern(&'a super::pattern::PatternFill),
+    Linear {
+        grad: &'a LinearFrameGrad,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+    },
     Skip,
 }
 
-fn area_band_paint(ser: &Series, fallback: [u8; 3]) -> AreaBandPaint<'_> {
+fn area_band_paint<'a>(ser: &'a Series, fallback: [u8; 3], plot: &Rect) -> AreaBandPaint<'a> {
     if ser.area_no_fill {
         AreaBandPaint::Skip
+    } else if let Some(grad) = ser.area_linear.as_ref() {
+        AreaBandPaint::Linear {
+            grad,
+            x: plot.x,
+            y: plot.y,
+            w: plot.w,
+            h: plot.h,
+        }
     } else if let Some(pattern) = ser.area_pattern.as_ref() {
         AreaBandPaint::Pattern(pattern)
     } else {
@@ -2960,10 +4531,39 @@ fn fill_area_polygon(canvas: &mut Canvas, pts: &[(f64, f64)], paint: AreaBandPai
         AreaBandPaint::Skip => {}
         AreaBandPaint::Solid(color, alpha) => canvas.fill_polygon_alpha(pts, color, alpha),
         AreaBandPaint::Pattern(patt) => canvas.fill_polygon_pattern(pts, patt),
+        AreaBandPaint::Linear { grad, x, y, w, h } => {
+            canvas.fill_polygon_linear(pts, grad, x, y, w, h)
+        }
     }
 }
 
 pub(super) fn paint_marker(canvas: &mut Canvas, marker: MarkerKind, x: f64, y: f64, color: [u8; 3]) {
+    paint_marker_styled(canvas, marker, x, y, color, false, None);
+}
+
+fn stroke_closed_poly(canvas: &mut Canvas, pts: &[(f64, f64)], width: f64, color: [u8; 3]) {
+    if pts.len() < 2 || !(width > 0.0) {
+        return;
+    }
+    for i in 0..pts.len() {
+        let (x0, y0) = pts[i];
+        let (x1, y1) = pts[(i + 1) % pts.len()];
+        canvas.stroke_segment(x0, y0, x1, y1, width, color);
+    }
+}
+
+/// Slide-only official-like hollow markers (`a:noFill`) stroke the existing
+/// marker path. Filled markers keep the current fill. Legend keys stay filled;
+/// hollow legend swatches are a residual, not invented here.
+pub(super) fn paint_marker_styled(
+    canvas: &mut Canvas,
+    marker: MarkerKind,
+    x: f64,
+    y: f64,
+    color: [u8; 3],
+    hollow: bool,
+    line: Option<MarkerLine>,
+) {
     let MarkerKind::Shaped { symbol, size } = marker else {
         return;
     };
@@ -2971,6 +4571,77 @@ pub(super) fn paint_marker(canvas: &mut Canvas, marker: MarkerKind, x: f64, y: f
         return;
     }
     let half = size / 2.0;
+    let stroke_color = line.map(|l| l.color).unwrap_or(color);
+    let stroke_w = line
+        .map(|l| l.width)
+        .unwrap_or_else(|| canvas.dpi.scale_f(1.0));
+    if hollow {
+        match symbol {
+            MarkerSymbol::Circle => {
+                let inner = (half - stroke_w / 2.0).max(0.0);
+                let outer = half + stroke_w / 2.0;
+                canvas.fill_ring_wedge(x, y, inner, outer, 0.0, 360.0, stroke_color, 255);
+            }
+            MarkerSymbol::Square => stroke_closed_poly(
+                canvas,
+                &[
+                    (x - half, y - half),
+                    (x + half, y - half),
+                    (x + half, y + half),
+                    (x - half, y + half),
+                ],
+                stroke_w,
+                stroke_color,
+            ),
+            MarkerSymbol::Diamond => stroke_closed_poly(
+                canvas,
+                &[(x, y - half), (x + half, y), (x, y + half), (x - half, y)],
+                stroke_w,
+                stroke_color,
+            ),
+            MarkerSymbol::Triangle => stroke_closed_poly(
+                canvas,
+                &[(x, y - half), (x + half, y + half), (x - half, y + half)],
+                stroke_w,
+                stroke_color,
+            ),
+            MarkerSymbol::X | MarkerSymbol::Plus | MarkerSymbol::Star => {
+                paint_marker(canvas, marker, x, y, stroke_color);
+            }
+            MarkerSymbol::Dash => {
+                let h = canvas.dpi.pt_to_px_font(2.0);
+                let hh = h / 2.0;
+                stroke_closed_poly(
+                    canvas,
+                    &[
+                        (x - half, y - hh),
+                        (x + half, y - hh),
+                        (x + half, y + hh),
+                        (x - half, y + hh),
+                    ],
+                    stroke_w,
+                    stroke_color,
+                );
+            }
+            MarkerSymbol::Dot => {
+                let h = canvas.dpi.pt_to_px_font(2.0);
+                let hh = h / 2.0;
+                let hw = size / 4.0;
+                stroke_closed_poly(
+                    canvas,
+                    &[
+                        (x - hw, y - hh),
+                        (x + hw, y - hh),
+                        (x + hw, y + hh),
+                        (x - hw, y + hh),
+                    ],
+                    stroke_w,
+                    stroke_color,
+                );
+            }
+        }
+        return;
+    }
     match symbol {
         MarkerSymbol::Circle => canvas.fill_circle(x, y, half, color),
         MarkerSymbol::Square => canvas.fill_polygon(
@@ -3143,6 +4814,39 @@ pub(super) fn category_mid_y(plot: &Rect, index: usize, cats: usize, from_bottom
     category_slot_origin(plot, index, cats as usize, from_bottom) + slot / 2.0
 }
 
+fn category_y_midcat(plot: &Rect, ci: usize, cats: usize, from_bottom: bool) -> f64 {
+    let cats = cats.max(1) as f64;
+    if cats <= 1.0 {
+        plot.y + plot.h / 2.0
+    } else if from_bottom {
+        plot.y + plot.h * (cats - 1.0 - ci as f64) / (cats - 1.0)
+    } else {
+        plot.y + plot.h * (ci as f64) / (cats - 1.0)
+    }
+}
+
+fn category_center_y(plot: &Rect, chart: &ColumnChart, index: usize) -> f64 {
+    if chart.bar_midcat {
+        category_y_midcat(plot, index, chart.categories.len(), chart.cats_from_bottom)
+    } else {
+        category_mid_y(plot, index, chart.categories.len(), chart.cats_from_bottom)
+    }
+}
+
+fn bar_cluster_origin(
+    plot: &Rect,
+    chart: &ColumnChart,
+    index: usize,
+    side: f64,
+    cluster: f64,
+) -> f64 {
+    if chart.bar_midcat {
+        category_y_midcat(plot, index, chart.categories.len(), chart.cats_from_bottom) - cluster / 2.0
+    } else {
+        category_slot_origin(plot, index, chart.categories.len(), chart.cats_from_bottom) + side
+    }
+}
+
 /// Office inversion is a white negative fill with an automatic black 0.75 pt
 /// outline, NOT a solid accent and NOT transparent. Public Point.Fill/Line
 /// properties and toggled Series.InvertIfNegative exports lock this default.
@@ -3163,8 +4867,69 @@ pub(super) fn draw_bar_value(
         .copied()
         .flatten()
         .unwrap_or(series.invert_if_negative);
+    let point_fill = series
+        .point_bar_fill
+        .get(index)
+        .and_then(|fill| fill.as_ref());
+    let outline = series
+        .point_bar_outline
+        .get(index)
+        .and_then(|line| line.as_ref())
+        .or(series.bar_outline.as_ref());
+    if matches!(point_fill, Some(SlideColBarFill::NoFill)) {
+        if let Some(line) = outline {
+            canvas.stroke_frame_rect(
+                f64::from(x0),
+                f64::from(y0),
+                f64::from(x1),
+                f64::from(y1),
+                line,
+            );
+        }
+        return;
+    }
+    if series.area_no_fill && point_fill.is_none() {
+        if let Some(line) = outline {
+            canvas.stroke_frame_rect(
+                f64::from(x0),
+                f64::from(y0),
+                f64::from(x1),
+                f64::from(y1),
+                line,
+            );
+        }
+        return;
+    }
     if value >= 0.0 || !invert {
-        canvas.fill_rect(x0, y0, x1, y1, color);
+        if let Some(fill) = point_fill {
+            match fill {
+                SlideColBarFill::NoFill => {}
+                SlideColBarFill::Solid(solid) => {
+                    canvas.fill_rect(x0, y0, x1, y1, *solid);
+                }
+                SlideColBarFill::Linear(grad) => {
+                    canvas.fill_linear_rect(x0, y0, x1, y1, grad);
+                }
+                SlideColBarFill::Pattern(patt) => {
+                    canvas.fill_pattern_rect(x0, y0, x1, y1, patt);
+                }
+            }
+        } else if let Some(grad) = series.area_linear.as_ref() {
+            canvas.fill_linear_rect(x0, y0, x1, y1, grad);
+        } else if let Some(patt) = series.area_pattern.as_ref() {
+            canvas.fill_pattern_rect(x0, y0, x1, y1, patt);
+        } else {
+            canvas.fill_rect(x0, y0, x1, y1, color);
+        }
+        if let Some(line) = outline {
+            canvas.stroke_frame_rect(
+                f64::from(x0),
+                f64::from(y0),
+                f64::from(x1),
+                f64::from(y1),
+                line,
+            );
+        }
         return;
     }
     canvas.fill_rect(x0, y0, x1, y1, [255; 3]);
@@ -3372,12 +5137,192 @@ pub(super) fn stacked_edge_y(
     }
 }
 
+/// Close-enough line in bar coordinates (value along X, category along Y).
+fn draw_lines_horizontal(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    plot: &Rect,
+    axis_min: f64,
+    axis_max: f64,
+    reversed: bool,
+    group_secondary: Option<bool>,
+) -> Result<(), Error> {
+    let _cats = chart.categories.len().max(1);
+    for ser in &chart.series {
+        if ser.plot_kind != PlotKind::StandardLine {
+            continue;
+        }
+        if !group_secondary
+            .map(|flag| ser.on_secondary == flag)
+            .unwrap_or(true)
+        {
+            continue;
+        }
+        let color = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
+        let point_at = |ci: usize, v: f64| -> (f64, f64) {
+            let y = category_center_y(plot, chart, ci);
+            let x = x_of_dir(v.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
+            (x, y)
+        };
+        if ser.line_visible && ser.line_width > 0.0 {
+            let mut run = Vec::new();
+            for (ci, value) in ser.values.iter().enumerate() {
+                if let Some(v) = value.filter(|n| n.is_finite()) {
+                    run.push(point_at(ci, v));
+                } else {
+                    let pts = stroke_points_for_smooth_run(&run, ser.smooth);
+                    stroke_run_pattern_join(
+                        canvas,
+                        &pts,
+                        stroke::Style {
+                            width: ser.line_width,
+                            cap: ser.line_cap,
+                        },
+                        ser.line_dash.as_deref(),
+                        ser.line_join,
+                        color,
+                    )?;
+                    run.clear();
+                }
+            }
+            let pts = stroke_points_for_smooth_run(&run, ser.smooth);
+            stroke_run_pattern_join(
+                canvas,
+                &pts,
+                stroke::Style {
+                    width: ser.line_width,
+                    cap: ser.line_cap,
+                },
+                ser.line_dash.as_deref(),
+                ser.line_join,
+                color,
+            )?;
+        }
+        if series_has_any_marker(ser) {
+            for (ci, value) in ser.values.iter().enumerate() {
+                let Some(v) = value.filter(|n| n.is_finite()) else {
+                    continue;
+                };
+                let (marker, marker_color, hollow, line) = series_point_marker(ser, ci);
+                if matches!(marker, MarkerKind::None) {
+                    continue;
+                }
+                let (x, y) = point_at(ci, v);
+                paint_marker_styled(
+                    canvas,
+                    marker,
+                    x,
+                    y,
+                    marker_color.unwrap_or(color),
+                    hollow,
+                    line,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Close-enough area in bar coordinates (value along X, category along Y).
+/// Reuses the existing band fill; residuals stay under review.
+fn draw_areas_horizontal(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    plot: &Rect,
+    axis_min: f64,
+    axis_max: f64,
+    origin: f64,
+    reversed: bool,
+    group_secondary: Option<bool>,
+) -> Result<(), Error> {
+    let _cats = chart.categories.len().max(1);
+    let x_zero = x_of_dir(
+        origin.clamp(axis_min, axis_max),
+        axis_min,
+        axis_max,
+        plot,
+        reversed,
+    );
+    for ser in &chart.series {
+        if ser.plot_kind != PlotKind::StandardArea {
+            continue;
+        }
+        if !group_secondary
+            .map(|flag| ser.on_secondary == flag)
+            .unwrap_or(true)
+        {
+            continue;
+        }
+        let fill = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
+        let stroke = ser.line_color.unwrap_or(fill);
+        let paint = area_band_paint(ser, fill, plot);
+        let mut run = Vec::new();
+        for (ci, value) in ser.values.iter().enumerate() {
+            match value {
+                Some(v) if v.is_finite() => {
+                    let y = category_center_y(plot, chart, ci);
+                    let x = x_of_dir(v.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
+                    run.push((x, y));
+                }
+                None if chart.area_missing_as_zero => {
+                    let y = category_center_y(plot, chart, ci);
+                    run.push((x_zero, y));
+                }
+                _ => {
+                    fill_horizontal_area_run(canvas, &run, x_zero, paint);
+                    stroke_area_outline(canvas, &run, ser, stroke)?;
+                    run.clear();
+                }
+            }
+        }
+        fill_horizontal_area_run(canvas, &run, x_zero, paint);
+        stroke_area_outline(canvas, &run, ser, stroke)?;
+    }
+    Ok(())
+}
+
+fn fill_horizontal_area_run(
+    canvas: &mut Canvas,
+    run: &[(f64, f64)],
+    x_zero: f64,
+    paint: AreaBandPaint<'_>,
+) {
+    // fill_area_band_paint assumes a vertical value axis (same X, varying Y).
+    // Bar+area is the opposite: value along X, category along Y.
+    for pair in run.windows(2) {
+        let (x0, y0) = pair[0];
+        let (x1, y1) = pair[1];
+        if ![x0, y0, x1, y1, x_zero].iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        if (x0 - x_zero).abs() < 1e-12 && (x1 - x_zero).abs() < 1e-12 {
+            continue;
+        }
+        let s0 = x0 - x_zero;
+        let s1 = x1 - x_zero;
+        if s0 * s1 < 0.0 {
+            let t = s0 / (s0 - s1);
+            let xc = x0 + t * (x1 - x0);
+            let yc = y0 + t * (y1 - y0);
+            fill_area_polygon(canvas, &[(x_zero, y0), (x0, y0), (xc, yc)], paint);
+            fill_area_polygon(canvas, &[(xc, yc), (x1, y1), (x_zero, y1)], paint);
+        } else {
+            fill_area_polygon(
+                canvas,
+                &[(x_zero, y0), (x0, y0), (x1, y1), (x_zero, y1)],
+                paint,
+            );
+        }
+    }
+}
+
 pub(super) fn draw_clustered_bars(
     canvas: &mut Canvas,
     chart: &ColumnChart,
     plot: &Rect,
     axis_min: f64,
     axis_max: f64,
+    axis_origin: f64,
     reversed: bool,
     group_secondary: Option<bool>,
 ) {
@@ -3405,15 +5350,29 @@ pub(super) fn draw_clustered_bars(
     let bar_h = slot / denom;
     let cluster = bar_h * (n - (n - 1.0) * overlap);
     let side = (slot - cluster) / 2.0;
-    let x_zero = x_of_dir(0.0_f64.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
+    let log_base = if group_secondary == Some(true) {
+        chart.axis_secondary.and_then(|s| s.log_base)
+    } else {
+        chart.axis.log_base
+    };
+    // Official PowerPoint 16 bar crossesAt grows from the value-scale
+    // crossing, matching the category-axis line. Default autoZero is 0,
+    // so existing Excel leftover bars are unchanged.
+    let x_zero = x_map(
+        axis_origin.clamp(axis_min, axis_max),
+        axis_min,
+        axis_max,
+        plot,
+        log_base,
+        reversed,
+    );
     if !matches!(chart.stacking, Stacking::Clustered) {
         draw_stacked_horizontal_bars(canvas, chart, plot, axis_min, axis_max, reversed, side, slot);
         return;
     }
     let n_ser = group.len();
     for (ci, _) in chart.categories.iter().enumerate() {
-        let origin =
-            category_slot_origin(plot, ci, chart.categories.len(), chart.cats_from_bottom) + side;
+        let origin = bar_cluster_origin(plot, chart, ci, side, cluster);
         for (si, ser) in group.iter().enumerate() {
             let Some(value) = ser.values[ci] else {
                 continue;
@@ -3428,7 +5387,14 @@ pub(super) fn draw_clustered_bars(
                 si
             };
             let y = origin + place as f64 * bar_h * (1.0 - overlap);
-            let x_val = x_of_dir(value.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
+            let x_val = x_map(
+                value.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                log_base,
+                reversed,
+            );
             let w = (x_zero - x_val).abs();
             if w < 0.2 || bar_h < 0.2 {
                 continue;
@@ -3448,10 +5414,47 @@ pub(super) fn draw_clustered_bars(
             } else {
                 (x_val_i, x_zero_i)
             };
-            let y0 = round_half_even(y);
-            let y1 = round_half_even(y + bar_h);
+            let (y0f, y1f) = if chart.bar_midcat {
+                (y.max(plot.y), (y + bar_h).min(plot.y + plot.h + 1.0))
+            } else {
+                (y, y + bar_h)
+            };
+            let y0 = round_half_even(y0f);
+            let y1 = round_half_even(y1f);
+            if y1 <= y0 {
+                continue;
+            }
             draw_bar_value(canvas, ser, ci, value, [x0, y0, x1, y1], color);
         }
+    }
+    for (si, ser) in group.iter().enumerate() {
+        if ser.trendline.is_empty() && ser.err_bars.is_empty() {
+            continue;
+        }
+        let mut samples = Vec::new();
+        for (ci, value) in ser.values.iter().enumerate() {
+            let Some(v) = value.filter(|n| n.is_finite()) else {
+                continue;
+            };
+            let origin = bar_cluster_origin(plot, chart, ci, side, cluster);
+            let place = if chart.cats_from_bottom {
+                n_ser.saturating_sub(1).saturating_sub(si)
+            } else {
+                si
+            };
+            let y = origin + place as f64 * bar_h * (1.0 - overlap);
+            samples.push((ci as f64 + 1.0, v, y + bar_h * 0.5));
+        }
+        let x_at = |v: f64| {
+            x_of_dir(
+                v.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                reversed,
+            )
+        };
+        draw_official_like_trendline_err_bars_h(canvas, ser, &samples, x_at);
     }
 }
 
@@ -3477,13 +5480,20 @@ pub(super) fn draw_horizontal_value_labels(
     let overlap = chart.overlap / 100.0;
     let slot = (plot.h + 1.0) / chart.categories.len().max(1) as f64;
     let bar_h = slot / (n as f64 - (n - 1) as f64 * overlap + chart.gap_width / 100.0);
-    let side = (slot - bar_h * (n as f64 - (n - 1) as f64 * overlap)) / 2.0;
+    let cluster = bar_h * (n as f64 - (n - 1) as f64 * overlap);
+    let side = (slot - cluster) / 2.0;
     let pad = canvas.dpi.pt_to_px_font(6.0);
     for (si, ser) in chart.series.iter().enumerate() {
         let Some(position) = ser.value_label else {
             continue;
         };
-        if !matches!(position, ValueLabel::OutsideEnd | ValueLabel::InsideEnd) {
+        if !matches!(
+            position,
+            ValueLabel::OutsideEnd
+                | ValueLabel::InsideEnd
+                | ValueLabel::InsideBase
+                | ValueLabel::Center
+        ) {
             continue;
         }
         let place = if chart.cats_from_bottom {
@@ -3492,27 +5502,30 @@ pub(super) fn draw_horizontal_value_labels(
             si
         };
         for (ci, value) in ser.values.iter().enumerate() {
-            if ser.deleted_label_points.binary_search(&ci).is_ok() {
+            if !label_point_is_shown(ser, ci) {
                 continue;
             }
             let Some(value) = value else {
                 continue;
             };
-            let Some(text) = value_label_text(*value) else {
+            let Some(text) = point_label_text(chart, ser, ci, *value, None) else {
                 continue;
             };
+            let key = ser
+                .label_show_legend_key
+                .then_some(series_label_color(chart, ser, ci));
             let end = x_of_dir(value.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
-            let width = text_width(font, gdi, &text, px);
+            let width = label_block_width(canvas, font, gdi, &text, px, key.is_some());
             let height = value_label_height(font, gdi, px);
+            let zero = x_of_dir(
+                0.0_f64.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                reversed,
+            );
             let fallback_outside = position == ValueLabel::InsideEnd && *value == 0.0;
             if position == ValueLabel::InsideEnd && !fallback_outside {
-                let zero = x_of_dir(
-                    0.0_f64.clamp(axis_min, axis_max),
-                    axis_min,
-                    axis_max,
-                    plot,
-                    reversed,
-                );
                 if (end - zero).abs() < width + 2.0 * pad || bar_h < height {
                     return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
                 }
@@ -3522,18 +5535,25 @@ pub(super) fn draw_horizontal_value_labels(
             } else {
                 position
             };
-            let x = match (place_as, *value < 0.0) {
-                (ValueLabel::InsideEnd, false) | (ValueLabel::OutsideEnd, true) => {
-                    end - pad - width
+            let x = match place_as {
+                ValueLabel::Center => (end + zero) / 2.0 - width / 2.0,
+                ValueLabel::InsideBase => {
+                    // Official inBase sits near the origin, inside the bar.
+                    // Close-enough 6pt pad; do not skip short bars (that
+                    // would skip the whole official-exportable chart).
+                    if end >= zero {
+                        zero + pad
+                    } else {
+                        zero - pad - width
+                    }
                 }
-                (ValueLabel::InsideEnd, true) | (ValueLabel::OutsideEnd, false) => end + pad,
+                ValueLabel::InsideEnd if *value >= 0.0 => end - pad - width,
+                ValueLabel::OutsideEnd if *value < 0.0 => end - pad - width,
                 _ => end + pad,
             };
-            let top =
-                category_slot_origin(plot, ci, chart.categories.len(), chart.cats_from_bottom)
-                    + side
-                    + place as f64 * bar_h * (1.0 - overlap)
-                    + (bar_h - height) / 2.0;
+            let top = bar_cluster_origin(plot, chart, ci, side, cluster)
+                + place as f64 * bar_h * (1.0 - overlap)
+                + (bar_h - height) / 2.0;
             if !x.is_finite()
                 || !top.is_finite()
                 || x < 0.0
@@ -3543,7 +5563,7 @@ pub(super) fn draw_horizontal_value_labels(
             {
                 return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
             }
-            draw_text(canvas, font, gdi, &text, x, top, px, INK);
+            draw_label_block(canvas, font, gdi, &text, x, top, px, key);
         }
     }
     Ok(())
@@ -3587,12 +5607,79 @@ pub(super) fn draw_cat_ticks_y(
 /// Labels share the exact category slot / clustered-bar geometry with the marks.
 /// This deliberately supports only plain General showVal: unsupported label
 /// semantics are rejected during parsing, never reported as successful omission.
+
+fn label_key_size(canvas: &Canvas) -> f64 {
+    // Official showLegendKey swatches are about 7px at 96 dpi. Close-enough,
+    // not a unique official size lock.
+    canvas.dpi.scale_f(7.0).max(5.0)
+}
+
+fn label_key_gap(canvas: &Canvas) -> f64 {
+    canvas.dpi.scale_f(3.0).max(2.0)
+}
+
+pub(super) fn series_label_color(chart: &ColumnChart, ser: &Series, index: usize) -> [u8; 3] {
+    if matches!(chart.kind, PlotKind::Pie) {
+        return chart
+            .point_colors
+            .get(index)
+            .and_then(|color| *color)
+            .unwrap_or(chart.accents[index % 6]);
+    }
+    ser.color.unwrap_or(chart.accents[ser.slot % 6])
+}
+
+pub(super) fn label_block_width(
+    canvas: &Canvas,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    text: &str,
+    px: f32,
+    with_key: bool,
+) -> f64 {
+    let width = text_width(font, gdi, text, px);
+    if with_key {
+        width + label_key_size(canvas) + label_key_gap(canvas)
+    } else {
+        width
+    }
+}
+
+pub(super) fn draw_label_block(
+    canvas: &mut Canvas,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    text: &str,
+    x: f64,
+    top: f64,
+    px: f32,
+    key: Option<[u8; 3]>,
+) {
+    let mut tx = x;
+    if let Some(color) = key {
+        let sw = label_key_size(canvas);
+        let h = value_label_height(font, gdi, px);
+        let sy = top + (h - sw) * 0.5;
+        canvas.fill_rect_cov(
+            tx.round() as i32,
+            sy.round() as i32,
+            (tx + sw).round() as i32,
+            (sy + sw).round() as i32,
+            color,
+            255,
+        );
+        tx += sw + label_key_gap(canvas);
+    }
+    draw_text(canvas, font, gdi, text, tx, top, px, INK);
+}
+
 pub(super) fn draw_value_labels(
     canvas: &mut Canvas,
     chart: &ColumnChart,
     plot: &Rect,
     axis_min: f64,
     axis_max: f64,
+    secondary: Option<(f64, f64)>,
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
     px: f32,
@@ -3610,19 +5697,82 @@ pub(super) fn draw_value_labels(
             continue;
         };
         for (ci, value) in ser.values.iter().enumerate() {
-            if ser.deleted_label_points.binary_search(&ci).is_ok() {
+            if !label_point_is_shown(ser, ci) {
                 continue;
             }
             let Some(value) = value.filter(|n| n.is_finite()) else {
                 continue;
             };
-            let Some(text) = value_label_text(value) else {
+            let (amin, amax) = if ser.on_secondary {
+                secondary.unwrap_or((axis_min, axis_max))
+            } else {
+                (axis_min, axis_max)
+            };
+            let percent_sum = if ser.label_show_percent {
+                let sum: f64 = ser
+                    .values
+                    .iter()
+                    .flatten()
+                    .filter(|n| n.is_finite() && n.abs() > 0.0)
+                    .map(|n| n.abs())
+                    .sum();
+                Some(sum)
+            } else {
+                None
+            };
+            let Some(text) = point_label_text(chart, ser, ci, value, percent_sum) else {
                 continue;
             };
-            let w = text_width(font, gdi, &text, px);
+            let key = ser
+                .label_show_legend_key
+                .then_some(series_label_color(chart, ser, ci));
+            let w = label_block_width(canvas, font, gdi, &text, px, key.is_some());
             let h = value_label_height(font, gdi, px);
-            let y = y_of(value.clamp(axis_min, axis_max), axis_min, axis_max, plot);
+            let y = y_of(value.clamp(amin, amax), amin, amax, plot);
+            let zero = y_of(0.0_f64.clamp(amin, amax), amin, amax, plot);
+            let bar_x = plot.x
+                + slot * ci as f64
+                + side
+                + si as f64 * width * (1.0 - overlap)
+                + width / 2.0;
             let (x, top) = match position {
+                ValueLabel::InsideBase => {
+                    // Official inBase sits near the origin, inside the mark.
+                    // Close-enough 6pt pad; do not skip short marks.
+                    let top = if value < 0.0 {
+                        zero + pad
+                    } else {
+                        zero - h - pad
+                    };
+                    (bar_x - w / 2.0, top)
+                }
+                ValueLabel::Top => {
+                    let x = plot.x + slot * (ci as f64 + 0.5);
+                    let marker_r = match ser.marker {
+                        MarkerKind::None => 0.0,
+                        MarkerKind::Shaped { size, .. } => size / 2.0,
+                    };
+                    (x - w / 2.0, y - h - pad - marker_r)
+                }
+                ValueLabel::Bottom => {
+                    let x = plot.x + slot * (ci as f64 + 0.5);
+                    let marker_r = match ser.marker {
+                        MarkerKind::None => 0.0,
+                        MarkerKind::Shaped { size, .. } => size / 2.0,
+                    };
+                    (x - w / 2.0, y + pad + marker_r)
+                }
+                ValueLabel::Left => {
+                    let x = plot.x
+                        + slot * (ci as f64 + 0.5)
+                        - pad
+                        - w
+                        - match ser.marker {
+                            MarkerKind::None => 0.0,
+                            MarkerKind::Shaped { size, .. } => size / 2.0,
+                        };
+                    (x, y - h / 2.0)
+                }
                 ValueLabel::OutsideEnd | ValueLabel::InsideEnd => {
                     let x = plot.x
                         + slot * ci as f64
@@ -3637,7 +5787,7 @@ pub(super) fn draw_value_labels(
                         // Public inEnd box is 3pt from the mark end; its text
                         // has the same 3pt inset as the locked outEnd labels.
                         let zero =
-                            y_of(0.0_f64.clamp(axis_min, axis_max), axis_min, axis_max, plot);
+                            y_of(0.0_f64.clamp(amin, amax), amin, amax, plot);
                         // Short/narrow marks that cannot hold the box stay NI
                         // rather than auto-fit, clip, or stretch.
                         if (zero - y).abs() < h + 2.0 * pad || width < w + pad {
@@ -3665,6 +5815,19 @@ pub(super) fn draw_value_labels(
                         },
                     y - h / 2.0,
                 ),
+                ValueLabel::Center => {
+                    if matches!(
+                        ser.plot_kind,
+                        PlotKind::ClusteredColumn | PlotKind::ClusteredBar
+                    ) {
+                        let x = bar_x;
+                        let mid = (y + zero) / 2.0;
+                        (x - w / 2.0, mid - h / 2.0)
+                    } else {
+                        let x = plot.x + slot * (ci as f64 + 0.5);
+                        (x - w / 2.0, y - h / 2.0)
+                    }
+                }
             };
             if position == ValueLabel::InsideEnd
                 && value != 0.0
@@ -3677,7 +5840,7 @@ pub(super) fn draw_value_labels(
             {
                 return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
             }
-            draw_text(canvas, font, gdi, &text, x, top, px, INK);
+            draw_label_block(canvas, font, gdi, &text, x, top, px, key);
         }
     }
     Ok(())
@@ -3787,7 +5950,7 @@ pub(super) fn draw_bars(
         return;
     }
     for (ci, _) in chart.categories.iter().enumerate() {
-        let origin = plot.x + slot * ci as f64 + side;
+        let origin = column_cluster_origin(plot, chart, ci, slot, side, cluster);
         for (si, ser) in group.iter().enumerate() {
             let Some(value) = ser.values[ci] else {
                 continue;
@@ -3822,7 +5985,15 @@ pub(super) fn draw_bars(
                 .copied()
                 .flatten()
                 .unwrap_or(ser.invert_if_negative);
-            let bounds = column_bar_bounds(x, x + bar_w, y_zero, y_val, value, axis_origin, invert);
+            let (x0, x1) = if chart.col_midcat {
+                (
+                    x.max(plot.x),
+                    (x + bar_w).min(plot.x + plot.w + 1.0),
+                )
+            } else {
+                (x, x + bar_w)
+            };
+            let bounds = column_bar_bounds(x0, x1, y_zero, y_val, value, axis_origin, invert);
             // Inclusive outline edges may coincide for a visible 1px column;
             // coincident half-open fill edges are empty.
             if bounds[2] < bounds[0]
@@ -3833,6 +6004,31 @@ pub(super) fn draw_bars(
             }
             draw_bar_value(canvas, ser, ci, value, bounds, color);
         }
+    }
+    for (si, ser) in group.iter().enumerate() {
+        if ser.trendline.is_empty() && ser.err_bars.is_empty() {
+            continue;
+        }
+        let mut samples = Vec::new();
+        for (ci, value) in ser.values.iter().enumerate() {
+            let Some(v) = value.filter(|n| n.is_finite()) else {
+                continue;
+            };
+            let origin = column_cluster_origin(plot, chart, ci, slot, side, cluster);
+            let x = origin + si as f64 * bar_w * (1.0 - overlap);
+            samples.push((ci as f64 + 1.0, v, x + bar_w * 0.5));
+        }
+        let y_at = |v: f64| {
+            y_map(
+                v.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                log_base,
+                reversed,
+            )
+        };
+        draw_official_like_trendline_err_bars(canvas, ser, &samples, y_at);
     }
 }
 
@@ -3889,6 +6085,31 @@ pub(super) fn draw_stacked_columns(
             draw_bar_value(canvas, ser, ci, raw, bounds, color);
         }
     }
+    if chart.stacked_ser_lines {
+        let (ser_w, ser_c) = decor_stroke(
+            canvas,
+            chart.ser_line_color,
+            chart.ser_line_width,
+            1.0,
+        );
+        draw_stacked_ser_lines_v(
+            canvas,
+            group,
+            plot,
+            axis_min,
+            axis_max,
+            step,
+            log_base,
+            axis_origin,
+            reversed,
+            side,
+            slot,
+            bar_w,
+            percent,
+            ser_w,
+            ser_c,
+        );
+    }
 }
 
 pub(super) fn draw_stacked_horizontal_bars(
@@ -3914,8 +6135,23 @@ pub(super) fn draw_stacked_horizontal_bars(
             if bar_h < 0.2 {
                 continue;
             }
-            let x_base = x_of_dir(base.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
-            let x_end = x_of_dir(end.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
+            let log_base = chart.axis.log_base;
+            let x_base = x_map(
+                base.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                log_base,
+                reversed,
+            );
+            let x_end = x_map(
+                end.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                log_base,
+                reversed,
+            );
             let w = (x_end - x_base).abs();
             if w < 0.2 {
                 continue;
@@ -3938,10 +6174,175 @@ pub(super) fn draw_stacked_horizontal_bars(
             draw_bar_value(canvas, ser, ci, raw, [x0, y0, x1, y1], color);
         }
     }
+    if chart.stacked_ser_lines {
+        let (ser_w, ser_c) = decor_stroke(
+            canvas,
+            chart.ser_line_color,
+            chart.ser_line_width,
+            1.0,
+        );
+        draw_stacked_ser_lines_h(
+            canvas,
+            &group,
+            plot,
+            axis_min,
+            axis_max,
+            chart.axis.log_base,
+            reversed,
+            side,
+            slot,
+            bar_h,
+            percent,
+            chart.categories.len(),
+            chart.cats_from_bottom,
+            ser_w,
+            ser_c,
+        );
+    }
+}
+
+fn draw_stacked_ser_lines_v(
+    canvas: &mut Canvas,
+    group: &[&Series],
+    plot: &Rect,
+    axis_min: f64,
+    axis_max: f64,
+    step: f64,
+    log_base: Option<f64>,
+    axis_origin: f64,
+    reversed: bool,
+    side: f64,
+    slot: f64,
+    bar_w: f64,
+    percent: bool,
+    width: f64,
+    color: [u8; 3],
+) {
+    let n_cats = group
+        .iter()
+        .map(|ser| ser.values.len())
+        .max()
+        .unwrap_or(0);
+    for si in 0..group.len() {
+        let mut prev: Option<(f64, f64)> = None;
+        for ci in 0..n_cats {
+            let Some((_, end)) = stack_segment(group, ci, si, percent) else {
+                prev = None;
+                continue;
+            };
+            let x = plot.x + slot * ci as f64 + side + bar_w * 0.5;
+            let y = stacked_edge_y(
+                plot, axis_min, axis_max, step, end, log_base, reversed, axis_origin,
+            ) as f64;
+            if let Some((px, py)) = prev {
+                canvas.stroke_segment(px, py, x, y, width, color);
+            }
+            prev = Some((x, y));
+        }
+    }
+}
+
+fn draw_stacked_ser_lines_h(
+    canvas: &mut Canvas,
+    group: &[&Series],
+    plot: &Rect,
+    axis_min: f64,
+    axis_max: f64,
+    log_base: Option<f64>,
+    reversed: bool,
+    side: f64,
+    _slot: f64,
+    bar_h: f64,
+    percent: bool,
+    n_cats: usize,
+    cats_from_bottom: bool,
+    width: f64,
+    color: [u8; 3],
+) {
+    let n_cats = n_cats.max(group.iter().map(|ser| ser.values.len()).max().unwrap_or(0));
+    for si in 0..group.len() {
+        let mut prev: Option<(f64, f64)> = None;
+        for ci in 0..n_cats {
+            let Some((_, end)) = stack_segment(group, ci, si, percent) else {
+                prev = None;
+                continue;
+            };
+            let origin = category_slot_origin(plot, ci, n_cats, cats_from_bottom) + side;
+            let y = origin + bar_h * 0.5;
+            let x = x_map(
+                end.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                log_base,
+                reversed,
+            );
+            if let Some((px, py)) = prev {
+                canvas.stroke_segment(px, py, x, y, width, color);
+            }
+            prev = Some((x, y));
+        }
+    }
 }
 
 pub(super) fn axis_x_of(widest_tick: i32, dpi: RenderDpi) -> i32 {
     dpi.scale_px(LABEL_EDGE) + widest_tick + dpi.scale_px(TICK_GAP)
+}
+
+fn val_axis_on_far_side(chart: &ColumnChart) -> bool {
+    chart.axis_secondary.is_none()
+        && (chart.val_tick_lbl_high
+            || matches!(chart.val_ax_crosses, axis::CatCrosses::Max)
+            || chart.cat_reversed)
+}
+
+fn category_slot_index(chart: &ColumnChart, index: usize) -> usize {
+    if chart.cat_reversed {
+        chart.categories.len().saturating_sub(1).saturating_sub(index)
+    } else {
+        index
+    }
+}
+
+fn category_center_x(plot: &Rect, chart: &ColumnChart, index: usize) -> f64 {
+    let n = chart.categories.len().max(1);
+    let slot_i = category_slot_index(chart, index);
+    if chart.col_midcat {
+        category_x_midcat(plot, slot_i, n as f64)
+    } else {
+        let slot = (plot.w + 1.0) / n as f64;
+        plot.x + slot * (slot_i as f64 + 0.5)
+    }
+}
+
+fn column_cluster_origin(
+    plot: &Rect,
+    chart: &ColumnChart,
+    index: usize,
+    slot: f64,
+    side: f64,
+    cluster: f64,
+) -> f64 {
+    let slot_i = category_slot_index(chart, index);
+    if chart.col_midcat {
+        category_x_midcat(plot, slot_i, chart.categories.len().max(1) as f64) - cluster / 2.0
+    } else {
+        plot.x + slot * slot_i as f64 + side
+    }
+}
+
+fn cat_label_visible(chart: &ColumnChart, index: usize) -> bool {
+    if chart.hide_cat_tick_labels || chart.cat_ax_deleted {
+        return false;
+    }
+    match chart.tick_lbl_skip {
+        Some(n) if n >= 2 => index % n as usize == 0,
+        _ => true,
+    }
+}
+
+fn axis_ink(line: Option<&FrameLine>) -> [u8; 3] {
+    line.map(|l| l.color).unwrap_or(INK)
 }
 
 pub(super) fn draw_tick_labels(
@@ -3955,7 +6356,7 @@ pub(super) fn draw_tick_labels(
     labels: &[String],
     axis_min: f64,
     axis_max: f64,
-    categories: &[String],
+    chart: &ColumnChart,
     category_y: i32,
     log_base: Option<f64>,
     labels_above: bool,
@@ -3979,17 +6380,23 @@ pub(super) fn draw_tick_labels(
         );
     }
     }
-    let cats = categories.len().max(1) as f64;
-    let slot = (plot.w + 1.0) / cats;
+    let categories = &chart.categories;
     let gap = canvas.dpi.scale_f(10.0);
-    let baseline = if labels_above {
+    // Official tickLblPos=high places category labels at the far (top)
+    // side of the plot. Close-enough; gutter residuals stay under review.
+    let baseline = if chart.cat_tick_lbl_high {
+        f64::from(plot.y) - gap - text_height(font, px)
+    } else if labels_above {
         f64::from(category_y) - gap - text_height(font, px)
     } else {
         f64::from(category_y) + gap
     };
     for (i, label) in categories.iter().enumerate() {
+        if !cat_label_visible(chart, i) {
+            continue;
+        }
         let w = text_width(font, gdi, label, px);
-        let x = plot.x + slot * (i as f64 + 0.5) - w / 2.0;
+        let x = category_center_x(plot, chart, i) - w / 2.0;
         draw_text(canvas, font, gdi, label, x, baseline, px, INK);
     }
 }
@@ -4042,7 +6449,8 @@ pub(super) fn draw_legend(
         canvas.filled_key_gap()
     };
     let pitch = canvas.dpi.scale_px(24);
-    let n = chart.series.len() as i32;
+    let named_trends = named_trendline_legend_names(chart);
+    let n = (chart.series.len() + named_trends.len()) as i32;
     if n == 0 {
         return Ok(());
     }
@@ -4094,7 +6502,46 @@ pub(super) fn draw_legend(
         );
         y += pitch;
     }
+    // Package-resident c:name only. Locale captions such as Linear (S1)
+    // are not invented. Official PowerPoint 16 places these after the
+    // series entries.
+    for name in &named_trends {
+        let mid_y = y + canvas.dpi.scale_px(LEGEND_SWATCH) / 2;
+        canvas.stroke_segment(
+            f64::from(x),
+            f64::from(mid_y),
+            f64::from(x + key_width),
+            f64::from(mid_y),
+            1.0,
+            INK,
+        );
+        draw_text(
+            canvas,
+            font,
+            gdi,
+            name,
+            f64::from(x + key_width + key_gap),
+            legend_filled_label_top(y, canvas.dpi.scale_px(LEGEND_SWATCH), gdi, font, px),
+            px,
+            INK,
+        );
+        y += pitch;
+    }
     Ok(())
+}
+
+fn named_trendline_legend_names(chart: &ColumnChart) -> Vec<String> {
+    let mut names = Vec::new();
+    for ser in &chart.series {
+        for trend in &ser.trendline {
+            if let Some(name) = trend.name.as_deref().map(str::trim) {
+                if !name.is_empty() {
+                    names.push(name.to_string());
+                }
+            }
+        }
+    }
+    names
 }
 
 /// 短名字维持测过的 60 像素。长名字把绘图区右缘向左推，避免字被画布切掉。
@@ -4111,12 +6558,15 @@ pub(super) fn legend_right_inset(
     // Excel 和幻灯片都按 GDI+ 默认排版宽度把绘图区向左推。
     // 字形前进宽度更窄，类目槽会被撑开，右边的柱跟着偏出去。
     let from_layout = gdi.is_some();
+    let named_trends = named_trendline_legend_names(chart);
     let widest = chart
         .series
         .iter()
-        .map(|ser| match gdi {
-            Some(face) => face.layout_width(&ser.name),
-            None => text_width(font, None, &ser.name, px),
+        .map(|ser| ser.name.as_str())
+        .chain(named_trends.iter().map(String::as_str))
+        .map(|name| match gdi {
+            Some(face) => face.layout_width(name),
+            None => text_width(font, None, name, px),
         })
         .fold(0.0, f64::max);
     // 默认排版宽度已经含防裁切的边，再向上取整会把绘图区多让出 1 像素。
@@ -4240,6 +6690,7 @@ pub(super) fn fmt_tick_with(value: f64, format: axis::TickFormat) -> String {
         axis::TickFormat::General => fmt_tick_general(value),
         axis::TickFormat::Integer => fmt_fixed_int(value, false),
         axis::TickFormat::Fixed2 => fmt_fixed(value, 2, false),
+        axis::TickFormat::Fixed3 => fmt_fixed(value, 3, false),
         axis::TickFormat::Percent => fmt_fixed_int(value * 100.0, true),
         axis::TickFormat::PercentFixed2 => fmt_fixed(value * 100.0, 2, true),
         axis::TickFormat::Thousands => fmt_thousands(value),

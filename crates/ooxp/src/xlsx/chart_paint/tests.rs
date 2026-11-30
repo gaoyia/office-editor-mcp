@@ -1015,8 +1015,8 @@
         let dpi=RenderDpi::from_request(serde_json::json!({"dpi":106}).as_object().unwrap()).unwrap();
         for (attribute,ordinary,scatter) in [("",4.0,4.0),("w='28575'",3.0,4.0),("w='12700'",1.0,2.0)] {
             let doc=crate::xml::parse(format!("<spPr><ln {attribute}/></spPr>").as_bytes()).unwrap();
-            assert_eq!(read_line_sp_pr(&doc.root,FALLBACK_ACCENTS,dpi,true).unwrap().width,ordinary);
-            assert_eq!(read_line_sp_pr(&doc.root,FALLBACK_ACCENTS,dpi,false).unwrap().width,scatter);
+            assert_eq!(read_line_sp_pr(&doc.root,FALLBACK_ACCENTS,dpi,true,false).unwrap().width,ordinary);
+            assert_eq!(read_line_sp_pr(&doc.root,FALLBACK_ACCENTS,dpi,false,false).unwrap().width,scatter);
         }
     }
 
@@ -3781,7 +3781,7 @@
         );
         let doc = crate::xml::parse(LONG_LEGEND.as_bytes()).unwrap();
         for (host, expected) in [
-            (ChartHost::Slide, png::ColorType::Rgb),
+            (ChartHost::Slide, png::ColorType::Rgba),
             (ChartHost::Excel, png::ColorType::Rgba),
         ] {
             let data =
@@ -5410,7 +5410,7 @@
                         )
                         .unwrap();
                     } else {
-                        draw_value_labels(canvas, chart, &plot, 0.0, 10.0, None, Some(&face), 14.0)
+                        draw_value_labels(canvas, chart, &plot, 0.0, 10.0, None, None, Some(&face), 14.0)
                             .unwrap();
                     }
                 }
@@ -5527,7 +5527,7 @@
                     (0.0, 10.0)
                 };
                 let mut canvas = Canvas::with_dpi(576, 336, dpi);
-                draw_value_labels(&mut canvas, &chart, &plot, lo, hi, None, Some(&face), 14.0)
+                draw_value_labels(&mut canvas, &chart, &plot, lo, hi, None, None, Some(&face), 14.0)
                     .unwrap();
                 let slot = (plot.w + 1.0) / 3.0;
                 let mark_width = slot / (1.0 + chart.gap_width / 100.0);
@@ -5580,6 +5580,7 @@
                             &small,
                             lo,
                             hi,
+                            None,
                             None,
                             Some(&face),
                             14.0
@@ -5776,7 +5777,36 @@
         );
         for value in [f64::INFINITY, 100_000_000_000.0] {
             assert!(value_label_text(value).is_none());
+            assert!(value_label_text_formatted(value, LabelNumFormat::FixedTwo).is_none());
         }
+        assert_eq!(
+            value_label_text_formatted(2.0, LabelNumFormat::FixedOne),
+            Some("2.0".to_owned())
+        );
+        assert_eq!(
+            value_label_text_formatted(1.24, LabelNumFormat::FixedOne),
+            Some("1.2".to_owned())
+        );
+        assert_eq!(
+            value_label_text_formatted(2.0, LabelNumFormat::FixedTwo),
+            Some("2.00".to_owned())
+        );
+        assert_eq!(
+            value_label_text_formatted(1.25, LabelNumFormat::FixedTwo),
+            Some("1.25".to_owned())
+        );
+        assert_eq!(
+            value_label_text_formatted(1.25, LabelNumFormat::General),
+            Some("1.25".to_owned())
+        );
+        assert_eq!(
+            value_label_text_formatted(2.0, LabelNumFormat::FixedThree),
+            Some("2.000".to_owned())
+        );
+        assert_eq!(
+            value_label_text_formatted(1.234, LabelNumFormat::FixedThree),
+            Some("1.234".to_owned())
+        );
         let xml = standard_line_xml(
             &line_ser(
                 0,
@@ -10323,6 +10353,75 @@
         assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
     }
 
+    #[test]
+    fn cat_axis_crosses_at_grows_bars_from_the_crossing_on_slide() {
+        // Excel leftover still rejects bar crossesAt above. Official
+        // PowerPoint 16 Export grows clustered bars from the value-scale
+        // crossing. Use all-positive values so the band between 0 and the
+        // crossing must stay empty; do not lock official unfilled stubs.
+        let bar = with_cat_crosses_at(
+            &bar_xml(
+                &line_ser(0, "S", &[Some(3.0), Some(4.0), Some(6.0)], ""),
+                "",
+                "maxMin",
+                Some("bar"),
+            ),
+            "2",
+        );
+        let doc = crate::xml::parse(bar.as_bytes()).unwrap();
+        let chart = read_chart_hosted(
+            &doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "",
+            RenderDpi::DEFAULT,
+            ChartHost::Slide,
+        )
+        .unwrap();
+        assert_eq!(chart.axis.crosses_at, Some(2.0));
+        let mut canvas = Canvas::new(300, 220);
+        let plot = Rect {
+            x: 35.0,
+            y: 16.0,
+            w: 220.0,
+            h: 188.0,
+        };
+        draw_clustered_bars(&mut canvas, &chart, &plot, -8.0, 8.0, 2.0, false, None);
+        let origin_x = x_of_dir(2.0, -8.0, 8.0, &plot, false).round() as i32;
+        let zero_x = x_of_dir(0.0, -8.0, 8.0, &plot, false).round() as i32;
+        assert!(origin_x > zero_x);
+        let accent = FALLBACK_ACCENTS[0];
+        let near = |px: &[u8]| {
+            (px[0] as i16 - accent[0] as i16).abs() < 8
+                && (px[1] as i16 - accent[1] as i16).abs() < 8
+                && (px[2] as i16 - accent[2] as i16).abs() < 8
+        };
+        let mut right_of_origin = 0u32;
+        let mut between_zero_and_origin = 0u32;
+        for y in 0..canvas.h {
+            for x in 0..canvas.w {
+                let i = (y as usize * canvas.w as usize + x as usize) * 3;
+                if !near(&canvas.px[i..i + 3]) {
+                    continue;
+                }
+                if (x as i32) > origin_x {
+                    right_of_origin += 1;
+                }
+                if zero_x < x as i32 && (x as i32) < origin_x {
+                    between_zero_and_origin += 1;
+                }
+            }
+        }
+        assert!(
+            right_of_origin > 0,
+            "values above the crossing must fill toward it"
+        );
+        assert_eq!(
+            between_zero_and_origin, 0,
+            "bars must not keep growing to zero once crossesAt is set"
+        );
+    }
+
     fn with_cat_crosses(xml: &str, mode: &str) -> String {
         let xml = xml.replace(
             r#"<c:crosses val="autoZero"/>
@@ -10641,6 +10740,13 @@
             ]
         );
         assert_eq!(
+            ticks.map(|v| fmt_tick_with(v, TickFormat::Fixed3)),
+            [
+                "-8.000", "-6.000", "-4.000", "-2.000", "0.000", "2.000", "4.000",
+                "6.000", "8.000"
+            ]
+        );
+        assert_eq!(
             ticks.map(|v| fmt_tick_with(v, TickFormat::Percent)),
             [
                 "-800%", "-600%", "-400%", "-200%", "0%", "200%", "400%", "600%",
@@ -10681,6 +10787,7 @@
             ["-8,000", "-6,000", "-2,000", "0", "2,000", "8,000"]
         );
         assert_eq!(fmt_tick_with(-0.0, TickFormat::Fixed2), "0.00");
+        assert_eq!(fmt_tick_with(-0.0, TickFormat::Fixed3), "0.000");
         assert_eq!(fmt_tick_with(-0.0, TickFormat::Percent), "0%");
         assert_eq!(fmt_tick_with(-0.0, TickFormat::Scientific2), "0.00E+00");
     }
@@ -10711,6 +10818,58 @@
         )
         .unwrap();
         assert_eq!(fixed_chart.axis.tick_format, super::axis::TickFormat::Fixed2);
+
+        let fixed3 = with_val_num_fmt(&general, "0.000");
+        let fixed3_doc = crate::xml::parse(fixed3.as_bytes()).unwrap();
+        let err = render_rgb_chart(
+            &fixed3_doc.root,
+            424,
+            265,
+            FALLBACK_ACCENTS,
+            None,
+            ChartHost::Excel,
+            None,
+            "",
+        )
+        .expect_err("Excel leftover still rejects valAx formatCode=0.000");
+        assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+        let fixed3_chart = read_chart(
+            &fixed3_doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "",
+            RenderDpi::DEFAULT,
+        );
+        // read_chart defaults to Excel and must still reject 0.000.
+        assert!(fixed3_chart.is_err(), "Excel read_chart rejects 0.000");
+        let fixed3_png = render_rgb_chart(
+            &fixed3_doc.root,
+            424,
+            265,
+            FALLBACK_ACCENTS,
+            None,
+            ChartHost::Slide,
+            None,
+            "",
+        )
+        .unwrap();
+        let general_slide_png = render_rgb_chart(
+            &general_doc.root,
+            424,
+            265,
+            FALLBACK_ACCENTS,
+            None,
+            ChartHost::Slide,
+            None,
+            "",
+        )
+        .unwrap();
+        let general_slide_x = first_axis_x(&general_slide_png);
+        let fixed3_x = first_axis_x(&fixed3_png);
+        assert!(
+            fixed3_x > general_slide_x + 8,
+            "0.000 tick labels must widen the left gutter; general={general_slide_x} fixed3={fixed3_x}"
+        );
 
         let general_png = render_rgb_chart(
             &general_doc.root,

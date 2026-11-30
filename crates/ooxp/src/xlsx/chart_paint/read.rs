@@ -38,6 +38,54 @@ pub(super) fn read_frame_with(root: &Element, scheme: &ThemeScheme) -> Result<Fr
     })
 }
 
+/// Slide-only official-like explicit chartSpace or plotArea fill: a single
+/// opaque `a:srgbClr` solid with no color transforms, an official-like
+/// `a:pattFill`, or an official-like linear `a:gradFill` (srgb stops;
+/// omitted `a:lin` is horizontal). Other fills, alpha on a solid, sysClr,
+/// scheme colors, blip, and path shade are not invented; the caller keeps
+/// the default transparent slide chart area. Excel leftover frame parsing
+/// (`read_frame_with`) is unchanged.
+pub(super) fn read_slide_explicit_frame_fill(node: &Element) -> Option<SlideFrameFill> {
+    let props = node.child_by_local("spPr")?;
+    let mut fill = None;
+    for prop in props.element_children() {
+        match prop.local_name() {
+            "solidFill" if fill.is_none() => {
+                if color_has_non_opaque_alpha(prop) {
+                    return None;
+                }
+                let color = pie_color_node(prop)?;
+                if color.local_name() != "srgbClr" || color.element_children().next().is_some() {
+                    return None;
+                }
+                fill = Some(SlideFrameFill::Solid(color_of_slot(
+                    prop,
+                    &FALLBACK_ACCENTS,
+                )?));
+            }
+            "pattFill" if fill.is_none() => {
+                fill = Some(SlideFrameFill::Pattern(
+                    read_official_like_area_pattern(prop, FALLBACK_ACCENTS).ok()?,
+                ));
+            }
+            "gradFill" if fill.is_none() => {
+                fill = Some(SlideFrameFill::Linear(read_slide_area_grad(prop).ok()?));
+            }
+            "ln" | "effectLst" | "extLst" => {}
+            _ => return None,
+        }
+    }
+    fill
+}
+
+/// Slide-only official-like chartSpace or plotArea `a:ln`: opaque srgb solid
+/// with an explicit width. Fancy dash, compound, cap, or line ends are not
+/// invented. Excel leftover frame parsing is unchanged.
+pub(super) fn read_slide_explicit_frame_line(node: &Element) -> Option<FrameLine> {
+    let sp = node.child_by_local("spPr")?;
+    read_slide_official_like_bar_outline(sp, FALLBACK_ACCENTS)
+}
+
 pub(super) fn read_frame_fill(node: &Element, scheme: &ThemeScheme) -> Result<FrameFill, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let Some(props) = node.child_by_local("spPr") else {
@@ -507,6 +555,7 @@ pub(super) fn read_linear_frame_grad(
     }))
 }
 
+#[allow(dead_code)]
 pub(super) fn read_chart(
     root: &Element,
     accents: [[u8; 3]; 6],
@@ -514,14 +563,30 @@ pub(super) fn read_chart(
     sheet: &str,
     dpi: RenderDpi,
 ) -> Result<ColumnChart, Error> {
+    // Excel / unit-test path keeps the existing official-gold thresholds.
+    read_chart_hosted(root, accents, cells, sheet, dpi, ChartHost::Excel)
+}
+
+pub(super) fn read_chart_hosted(
+    root: &Element,
+    accents: [[u8; 3]; 6],
+    cells: Option<&super::super::sparkline::CellCache>,
+    sheet: &str,
+    dpi: RenderDpi,
+    host: ChartHost,
+) -> Result<ColumnChart, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    let slide = matches!(host, ChartHost::Slide);
     let chart = root.child_by_local("chart").ok_or_else(unsupported)?;
     let plot = chart.child_by_local("plotArea").ok_or_else(unsupported)?;
     let wrappers: Vec<&Element> = plot
         .element_children()
         .filter(|child| is_chart_wrapper(child.local_name()))
         .collect();
-    if wrappers.is_empty() || wrappers.len() > 2 {
+    if wrappers.is_empty()
+        || wrappers.len() > 4
+        || (wrappers.len() == 4 && !slide)
+    {
         return Err(unsupported());
     }
     let wrapper = wrappers[0];
@@ -533,18 +598,31 @@ pub(super) fn read_chart(
         .element_children()
         .filter(|e| e.local_name() == "catAx")
         .count();
-    let locked_secondary = if wrappers.len() == 2 {
-        if n_val == 2 && n_cat == 2 {
+    let two_or_three = wrappers.len() == 2 || (slide && wrappers.len() == 3);
+    let locked_secondary = if wrappers.len() >= 2 {
+        if n_val == 2 && n_cat == 2 && two_or_three {
             // Official F26-5 bar+line auto-secondary uses a mixed layout
             // (bar valAx at the bottom, line valAx on the right). Other
             // two-wrapper secondary encodings keep the F21 pairing.
-            if official_like_bar_line_wrappers(&wrappers) {
-                Some(axis::read_locked_bar_line_mixed_secondary(plot)?)
+            // Slide also accepts bar+col on that mixed reader, and a
+            // three-wrapper with a secondary axis on the F21 pairing.
+            if official_like_bar_line_wrappers(&wrappers)
+                || (slide && official_like_bar_area_wrappers(&wrappers))
+                || (slide && official_like_bar_col_wrappers(&wrappers))
+            {
+                if slide {
+                    Some(axis::read_locked_bar_mixed_secondary_slide(plot)?)
+                } else {
+                    Some(axis::read_locked_bar_line_mixed_secondary(plot)?)
+                }
             } else {
                 Some(axis::read_locked_secondary_axes(plot)?)
             }
+        } else if slide && n_val == 2 && n_cat == 1 && wrappers.len() == 2 {
+            // Two valAx share one catAx; no hidden secondary catAx.
+            Some(axis::read_locked_secondary_axes_slide_onecat(plot)?)
         } else if n_val == 1 && n_cat == 1 {
-            official_like_shared_primary_combo(&wrappers)?;
+            official_like_shared_primary_combo(&wrappers, slide)?;
             None
         } else {
             return Err(unsupported());
@@ -558,9 +636,19 @@ pub(super) fn read_chart(
     let mut hole_size: Option<f64> = None;
     let mut scatter_wrapper_smooth = false;
     let mut drop_lines = false;
+    let mut drop_line_color = None;
+    let mut drop_line_width = None;
     let mut hi_low_lines = false;
+    let mut hi_low_line_color = None;
+    let mut hi_low_line_width = None;
     let mut up_down_bars = false;
     let mut up_down_gap: Option<f64> = None;
+    let mut up_bar_fill = None;
+    let mut down_bar_fill = None;
+    let mut wireframe = false;
+    let mut stacked_ser_lines = false;
+    let mut ser_line_color = None;
+    let mut ser_line_width = None;
     let kind = match wrapper.local_name() {
         "barChart" => {
             let dir = wrapper
@@ -601,6 +689,23 @@ pub(super) fn read_chart(
                     return Err(unsupported());
                 }
             }
+            if slide && matches!(stacking, Stacking::Stacked | Stacking::PercentStacked) {
+                for child in wrapper.element_children() {
+                    if child.local_name() != "serLines" {
+                        continue;
+                    }
+                    if official_like_empty_chart_decor(child) {
+                        stacked_ser_lines = true;
+                    } else if let Ok((color, width)) = read_slide_decor_sppr(child) {
+                        // Official PowerPoint 16 paints official-like solid
+                        // srgb + width on stacked serLines. Other line styles
+                        // are not invented; the chart still paints.
+                        stacked_ser_lines = true;
+                        ser_line_color = color;
+                        ser_line_width = width;
+                    }
+                }
+            }
             match dir {
                 "col" => PlotKind::ClusteredColumn,
                 "bar" => PlotKind::ClusteredBar,
@@ -622,24 +727,58 @@ pub(super) fn read_chart(
                 return Err(unsupported());
             }
             if flag(wrapper, "smooth").unwrap_or(false) {
-                return Err(unsupported());
+                // Official PowerPoint 16 still paints a standard line when the
+                // wrapper is smooth=1 and each series is smooth=0 (no curve).
+                // A slide accepts the wrapper so the chart is not skipped;
+                // series c:smooth still decides the curve. Excel leftover
+                // stays NI.
+                if !slide {
+                    return Err(unsupported());
+                }
             }
             for child in wrapper.element_children() {
                 match child.local_name() {
-                    "dropLines" if stacking == Stacking::Clustered
-                        && official_like_empty_chart_decor(child) =>
+                    "dropLines"
+                        if stacking == Stacking::Clustered
+                            || (slide
+                                && matches!(
+                                    stacking,
+                                    Stacking::Stacked | Stacking::PercentStacked
+                                )) =>
                     {
-                        drop_lines = true;
+                        if official_like_empty_chart_decor(child) {
+                            drop_lines = true;
+                        } else if slide {
+                            let (color, width) = read_slide_decor_sppr(child)?;
+                            drop_lines = true;
+                            drop_line_color = color;
+                            drop_line_width = width;
+                        } else {
+                            return Err(unsupported());
+                        }
                     }
-                    "hiLowLines" if stacking == Stacking::Clustered
-                        && official_like_empty_chart_decor(child) =>
-                    {
-                        hi_low_lines = true;
+                    "hiLowLines" if stacking == Stacking::Clustered => {
+                        if official_like_empty_chart_decor(child) {
+                            hi_low_lines = true;
+                        } else if slide {
+                            let (color, width) = read_slide_decor_sppr(child)?;
+                            hi_low_lines = true;
+                            hi_low_line_color = color;
+                            hi_low_line_width = width;
+                        } else {
+                            return Err(unsupported());
+                        }
                     }
                     "upDownBars" if stacking == Stacking::Clustered => {
                         if let Some(gap) = official_like_up_down_bars(child) {
                             up_down_bars = true;
                             up_down_gap = Some(gap);
+                        } else if slide {
+                            let (gap, up, down) = read_slide_up_down_bars(child)?;
+                            up_down_bars = true;
+                            up_down_gap = Some(gap);
+                            up_bar_fill = up;
+                            down_bar_fill = down;
                         } else {
                             return Err(unsupported());
                         }
@@ -663,7 +802,11 @@ pub(super) fn read_chart(
             if flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Slide may paint wrapper showVal via read_value_label. Excel
+            // leftover thresholds stay hidden-only.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             let blanks = chart
                 .child_by_local("dispBlanksAs")
                 .and_then(|el| el.attr_local("val"))
@@ -672,6 +815,19 @@ pub(super) fn read_chart(
                 return Err(unsupported());
             }
             for child in wrapper.element_children() {
+                if slide
+                    && ((matches!(child.local_name(), "dropLines" | "hiLowLines")
+                        && official_like_empty_chart_decor(child))
+                        || (child.local_name() == "upDownBars"
+                            && official_like_up_down_bars(child).is_some()))
+                {
+                    // Official PowerPoint 16 Export opens these encodings but
+                    // paints no stems, hi-low lines, or up/down bars. Accept
+                    // the official-like empty element and do not invent
+                    // geometry. Missing up/down children stay rejected.
+                    // Excel leftover F31 stays NI.
+                    continue;
+                }
                 if matches!(
                     child.local_name(),
                     "dropLines" | "hiLowLines" | "upDownBars"
@@ -693,8 +849,14 @@ pub(super) fn read_chart(
             // Accept official-like smooth/smoothMarker as a close-enough
             // image (not a unique interpolation lock; F28 stays that).
             // scatterStyle=none and the unsaved COM name "line" stay NI.
+            // Official PowerPoint 16 Export of scatterStyle=line matches
+            // lineMarker. A slide accepts it as connected points and does
+            // not invent a markers-off style. scatterStyle=none official
+            // fails to open (0x80070570) and stays rejected. Excel leftover
+            // F27 still rejects "line" / "none".
             let connect = match style {
                 "marker" | "lineMarker" | "smooth" | "smoothMarker" => true,
+                "line" if slide => true,
                 _ => return Err(unsupported()),
             };
             scatter_wrapper_smooth = matches!(style, "smooth" | "smoothMarker");
@@ -716,14 +878,27 @@ pub(super) fn read_chart(
             }
             for child in wrapper.element_children() {
                 if child.local_name() == "dropLines" {
-                    if stacking == Stacking::Clustered && official_like_empty_chart_decor(child) {
+                    let drop_ok = stacking == Stacking::Clustered
+                        || (slide
+                            && matches!(
+                                stacking,
+                                Stacking::Stacked | Stacking::PercentStacked
+                            ));
+                    if drop_ok && official_like_empty_chart_decor(child) {
                         drop_lines = true;
+                    } else if slide && drop_ok {
+                        let (color, width) = read_slide_decor_sppr(child)?;
+                        drop_lines = true;
+                        drop_line_color = color;
+                        drop_line_width = width;
                     } else {
                         return Err(unsupported());
                     }
                 }
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             let blanks_el = chart.child_by_local("dispBlanksAs");
             let blanks = blanks_el
                 .and_then(|el| el.attr_local("val"))
@@ -753,7 +928,9 @@ pub(super) fn read_chart(
             {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             let blanks = chart
                 .child_by_local("dispBlanksAs")
                 .and_then(|el| el.attr_local("val"))
@@ -781,7 +958,11 @@ pub(super) fn read_chart(
             {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover stays hidden-only. A slide may paint official-like
+            // visible doughnut labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             let blanks = chart
                 .child_by_local("dispBlanksAs")
                 .and_then(|el| el.attr_local("val"))
@@ -798,7 +979,11 @@ pub(super) fn read_chart(
             // Close-enough: holeSize is percent of the outer diameter.
             // ECMA default is 50; official F25 gold writes 50. Out of 10..=90 stays NI.
             let hole = number_val(wrapper, "holeSize").unwrap_or(50.0);
-            if !hole.is_finite() || !(10.0..=90.0).contains(&hole) {
+            // Excel keeps the official-gold 10..=90 hole. A slide may also
+            // paint a smaller official-exportable hole such as 5.
+            let hole_ok = hole.is_finite()
+                && ((10.0..=90.0).contains(&hole) || (slide && (1.0..=90.0).contains(&hole)));
+            if !hole_ok {
                 return Err(unsupported());
             }
             hole_size = Some(hole);
@@ -809,7 +994,10 @@ pub(super) fn read_chart(
                 .child_by_local("ofPieType")
                 .and_then(|el| el.attr_local("val"))
                 .unwrap_or("pie");
-            if typ != "pie" {
+            // Excel keeps pie-of-pie only. A slide may also paint bar-of-pie
+            // with the existing close-enough of-pie layout (bar instead of
+            // the second pie). Residuals stay under review.
+            if typ != "pie" && !(slide && typ == "bar") {
                 return Err(unsupported());
             }
             if wrapper
@@ -820,7 +1008,11 @@ pub(super) fn read_chart(
             {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover stays hidden-only. A slide may paint official-like
+            // visible of-pie labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             let blanks = chart
                 .child_by_local("dispBlanksAs")
                 .and_then(|el| el.attr_local("val"))
@@ -836,14 +1028,81 @@ pub(super) fn read_chart(
             }
             // Official F25 gold omits splitType/splitPos/custSplit (Excel auto =
             // last three points, keeping at least one on the main pie).
-            // barOfPie and explicit splits stay NI; this is close-enough, not a
-            // unique official-matrix lock.
-            if wrapper.child_by_local("splitType").is_some()
-                || wrapper.child_by_local("splitPos").is_some()
-                || wrapper.child_by_local("custSplit").is_some()
-            {
-                return Err(unsupported());
-            }
+            // Excel leftover still rejects explicit splits. A slide may paint
+            // official-like splitType=pos (last splitPos points), val (value
+            // strictly less than splitPos), percent (share*100 strictly less
+            // than splitPos), or cust (c:secondPiePt indices). Close-enough,
+            // not a unique official-matrix lock.
+            let split_type = wrapper
+                .child_by_local("splitType")
+                .and_then(|el| el.attr_local("val"));
+            let split_pos = number_val(wrapper, "splitPos");
+            let cust = wrapper.child_by_local("custSplit");
+            let (split_last, split_kind, split_threshold, split_points) =
+                if split_type.is_some() || split_pos.is_some() || cust.is_some() {
+                    if !slide {
+                        return Err(unsupported());
+                    }
+                    match split_type {
+                        Some("pos") => {
+                            if cust.is_some() {
+                                return Err(unsupported());
+                            }
+                            let Some(pos) = split_pos else {
+                                return Err(unsupported());
+                            };
+                            if !pos.is_finite() || pos < 1.0 || pos.fract() != 0.0 {
+                                return Err(unsupported());
+                            }
+                            (pos as usize, OfPieSplit::Pos, None, Vec::new())
+                        }
+                        Some("val") | Some("percent") => {
+                            if cust.is_some() {
+                                return Err(unsupported());
+                            }
+                            let Some(pos) = split_pos else {
+                                return Err(unsupported());
+                            };
+                            if !pos.is_finite() || pos < 0.0 {
+                                return Err(unsupported());
+                            }
+                            let kind = if split_type == Some("val") {
+                                OfPieSplit::Val
+                            } else {
+                                OfPieSplit::Percent
+                            };
+                            (3, kind, Some(pos), Vec::new())
+                        }
+                        Some("cust") => {
+                            let Some(cust) = cust else {
+                                return Err(unsupported());
+                            };
+                            if split_pos.is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut points = Vec::new();
+                            for child in cust.element_children() {
+                                if child.local_name() != "secondPiePt" {
+                                    return Err(unsupported());
+                                }
+                                let idx = child
+                                    .attr_local("val")
+                                    .and_then(|s| s.parse::<usize>().ok())
+                                    .ok_or_else(unsupported)?;
+                                if !points.contains(&idx) {
+                                    points.push(idx);
+                                }
+                            }
+                            if points.is_empty() {
+                                return Err(unsupported());
+                            }
+                            (3, OfPieSplit::Cust, None, points)
+                        }
+                        _ => return Err(unsupported()),
+                    }
+                } else {
+                    (3, OfPieSplit::Pos, None, Vec::new())
+                };
             let gap = number_val(wrapper, "gapWidth").unwrap_or(150.0);
             let second = number_val(wrapper, "secondPieSize").unwrap_or(75.0);
             if !gap.is_finite() || gap < 0.0 || !second.is_finite() || second <= 0.0 {
@@ -854,8 +1113,15 @@ pub(super) fn read_chart(
                 of_pie_gap: gap,
                 second_pie_size: second,
                 ser_lines: wrapper.child_by_local("serLines").is_some(),
-                split_last: 3,
+                split_last,
+                split_threshold,
+                split_kind,
+                split_points,
                 bubble_scale: 100.0,
+                of_pie_bar: typ == "bar",
+                radar_style: RadarStyle::Marker,
+                bubble_3d: false,
+                bubble_size_width: false,
             });
             PlotKind::Pie
         }
@@ -864,17 +1130,26 @@ pub(super) fn read_chart(
                 .child_by_local("radarStyle")
                 .and_then(|el| el.attr_local("val"))
                 .unwrap_or("standard");
-            // Official F25 gold is radarStyle=marker (lines + markers).
-            // filled / standard stay NI without gold.
-            if style != "marker" {
-                return Err(unsupported());
-            }
+            // Official F25 gold / Excel export is radarStyle=marker.
+            // A slide may also paint standard (lines only) or filled
+            // (filled polygon) close-enough. Residuals stay under review.
+            let radar_style = match style {
+                "marker" => RadarStyle::Marker,
+                "standard" if slide => RadarStyle::Standard,
+                "filled" if slide => RadarStyle::Filled,
+                _ => return Err(unsupported()),
+            };
             if flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover stays hidden-only. A slide may paint official-like
+            // visible radar labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             other = Some(OtherSpec {
                 kind: OtherKind::Radar,
+                radar_style,
                 ..OtherSpec::default()
             });
             PlotKind::StandardLine
@@ -883,20 +1158,46 @@ pub(super) fn read_chart(
             if flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
-            if flag(wrapper, "showNegBubbles").unwrap_or(false) {
+            // Excel leftover stays hidden-only. A slide may paint official-like
+            // visible bubble labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
+            // Excel leftover still rejects showNegBubbles. A slide may
+            // accept the flag; negative-y bubbles use the existing scale,
+            // and non-positive sizes stay unpainted. Hollow or inverted
+            // negative-size rendering is not invented.
+            if flag(wrapper, "showNegBubbles").unwrap_or(false) && !slide {
                 return Err(unsupported());
             }
-            if flag(wrapper, "bubble3D").unwrap_or(false) {
-                return Err(unsupported());
-            }
+            // Excel leftover still rejects bubble3D. A slide may paint a
+            // close-enough shaded sphere at the same 2D size and position.
+            let bubble_3d = if flag(wrapper, "bubble3D").unwrap_or(false) {
+                if !slide {
+                    return Err(unsupported());
+                }
+                true
+            } else {
+                false
+            };
             let scale = number_val(wrapper, "bubbleScale").unwrap_or(100.0);
             if !scale.is_finite() || scale <= 0.0 {
                 return Err(unsupported());
             }
+            // Official PowerPoint 16 sizeRepresents=w makes diameter
+            // proportional to bubbleSize (area is the default). A slide
+            // honors that relative mapping from package sizes only. Excel
+            // leftover stays on the existing area scale.
+            let bubble_size_width = slide
+                && wrapper
+                    .child_by_local("sizeRepresents")
+                    .and_then(|el| el.attr_local("val"))
+                    == Some("w");
             other = Some(OtherSpec {
                 kind: OtherKind::Bubble,
                 bubble_scale: scale,
+                bubble_3d,
+                bubble_size_width,
                 ..OtherSpec::default()
             });
             PlotKind::Scatter { connect: false }
@@ -907,14 +1208,24 @@ pub(super) fn read_chart(
                 .filter(|el| el.local_name() == "ser")
                 .count();
             // Official F25 gold is HLC (exactly 3 series) with hiLowLines and
-            // no upDownBars. OHLC / volume / upDownBars stay NI.
-            if nser != 3 || wrapper.child_by_local("hiLowLines").is_none() {
+            // no upDownBars. OHLC / volume / upDownBars stay NI on Excel.
+            // A slide may also paint official-like upDownBars on HLC or OHLC.
+            if wrapper.child_by_local("hiLowLines").is_none() {
                 return Err(unsupported());
             }
-            if wrapper.child_by_local("upDownBars").is_some() {
+            let up_down = wrapper.child_by_local("upDownBars");
+            let slide_up_down = slide && up_down.and_then(official_like_up_down_bars).is_some();
+            if up_down.is_some() && !slide_up_down {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            if nser != 3 && !(slide_up_down && nser == 4) {
+                return Err(unsupported());
+            }
+            // Excel leftover stays hidden-only. A slide may paint official-like
+            // visible stock labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             other = Some(OtherSpec {
                 kind: OtherKind::Stock,
                 ..OtherSpec::default()
@@ -922,10 +1233,18 @@ pub(super) fn read_chart(
             PlotKind::StandardLine
         }
         "surfaceChart" => {
-            if flag(wrapper, "wireframe").unwrap_or(false) {
+            let wf = flag(wrapper, "wireframe").unwrap_or(false);
+            // Official F25 surfaceChart gold is wireframe=0. A slide may also
+            // paint the same top-down contour as a close-enough wireframe mesh.
+            if wf && !slide {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            wireframe = wf;
+            // Excel leftover stays hidden-only. Official contour showVal is
+            // inert (no cell labels). A slide still accepts the chart.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             other = Some(OtherSpec {
                 kind: OtherKind::SurfaceTop,
                 ..OtherSpec::default()
@@ -953,7 +1272,11 @@ pub(super) fn read_chart(
             if flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover_3d stays hidden-only. A slide may paint
+            // official-like visible labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             PlotKind::ClusteredColumn
         }
         "line3DChart" => {
@@ -964,7 +1287,11 @@ pub(super) fn read_chart(
             if grouping != "standard" || flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover_3d stays hidden-only. A slide may paint
+            // official-like visible labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             PlotKind::StandardLine
         }
         "area3DChart" => {
@@ -975,7 +1302,11 @@ pub(super) fn read_chart(
             if grouping != "standard" || flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover_3d stays hidden-only. A slide may paint
+            // official-like visible labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             let blanks_el = chart.child_by_local("dispBlanksAs");
             let blanks = blanks_el
                 .and_then(|el| el.attr_local("val"))
@@ -995,7 +1326,11 @@ pub(super) fn read_chart(
             {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover_3d stays hidden-only. A slide may paint
+            // official-like visible labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             if plot
                 .element_children()
                 .any(|el| matches!(el.local_name(), "valAx" | "catAx" | "dateAx" | "serAx"))
@@ -1005,9 +1340,13 @@ pub(super) fn read_chart(
             PlotKind::Pie
         }
         "surface3DChart" => {
-            if flag(wrapper, "wireframe").unwrap_or(false) {
+            let wf = flag(wrapper, "wireframe").unwrap_or(false);
+            // Official F24 gold is surface3DChart with wireframe=0. A slide
+            // may also paint the same projection as a close-enough wire mesh.
+            if wf && !slide {
                 return Err(unsupported());
             }
+            wireframe = wf;
             data_labels_hidden(wrapper.child_by_local("dLbls"))?;
             PlotKind::StandardArea
         }
@@ -1017,6 +1356,19 @@ pub(super) fn read_chart(
     // and secondary encodings with drop/hiLow/upDown stay NI (no gold).
     if wrappers.len() > 1 && (drop_lines || hi_low_lines || up_down_bars) {
         return Err(unsupported());
+    }
+    // A slide volume stock is barChart + stockChart sharing the primary
+    // axis pair. Read hiLow / upDown from the stock wrapper after the
+    // F31 combo-decor gate so Excel leftovers stay NI.
+    if slide && official_like_volume_stock_combo(&wrappers) {
+        let stock = wrappers[1];
+        hi_low_lines = stock.child_by_local("hiLowLines").is_some();
+        if let Some(ud) = stock.child_by_local("upDownBars") {
+            if let Some(gap) = official_like_up_down_bars(ud) {
+                up_down_bars = true;
+                up_down_gap = Some(gap);
+            }
+        }
     }
     let chart3d = match wrapper.local_name() {
         "bar3DChart" => Some(Chart3DKind::ColumnClustered),
@@ -1057,14 +1409,55 @@ pub(super) fn read_chart(
         // clustered-column + standard-line combo. Close-enough composition
         // of already-locked pairing and paint paths; not a unique official
         // matrix lock, and not a general F26 heterogeneous-combo lock.
-        let same_wrapper = wrappers[1].local_name() == wrapper.local_name();
+        // barChart covers both clustered bar and clustered column; a mixed
+        // bar+col secondary must not be treated as two same-type bars.
+        let same_wrapper = wrappers[1].local_name() == wrapper.local_name()
+            && bar_chart_dir(wrappers[1]) == bar_chart_dir(wrapper);
         let official_col_line_combo =
             kind == PlotKind::ClusteredColumn && wrappers[1].local_name() == "lineChart";
         // Official F26-5: clustered bar + standard line on a right valAx.
         // Close-enough composition, not a general F26 combo lock.
         let official_bar_line_combo =
             kind == PlotKind::ClusteredBar && wrappers[1].local_name() == "lineChart";
-        if same_wrapper {
+        // Slide-only composition of already-locked secondary axes with
+        // area or reversed line wrappers. Excel leftover gates stay closed.
+        let official_col_area_combo = slide
+            && kind == PlotKind::ClusteredColumn
+            && wrappers[1].local_name() == "areaChart";
+        let official_area_line_combo = slide
+            && kind == PlotKind::StandardArea
+            && wrappers[1].local_name() == "lineChart";
+        let official_bar_area_combo = slide
+            && kind == PlotKind::ClusteredBar
+            && wrappers[1].local_name() == "areaChart";
+        let official_line_area_combo = slide
+            && kind == PlotKind::StandardLine
+            && wrappers[1].local_name() == "areaChart";
+        let official_area_col_combo = slide
+            && kind == PlotKind::StandardArea
+            && bar_chart_dir(wrappers[1]) == Some("col");
+        let official_bar_col_combo = slide
+            && kind == PlotKind::ClusteredBar
+            && bar_chart_dir(wrappers[1]) == Some("col");
+        let official_line_col_combo = slide
+            && kind == PlotKind::StandardLine
+            && bar_chart_dir(wrappers[1]) == Some("col");
+        let official_line_bar_combo = slide
+            && kind == PlotKind::StandardLine
+            && bar_chart_dir(wrappers[1]) == Some("bar");
+        let official_area_bar_combo = slide
+            && kind == PlotKind::StandardArea
+            && bar_chart_dir(wrappers[1]) == Some("bar");
+        let official_col_bar_combo = slide
+            && kind == PlotKind::ClusteredColumn
+            && bar_chart_dir(wrappers[1]) == Some("bar");
+        let official_three_secondary = slide
+            && wrappers.len() == 3
+            && official_like_slide_secondary_wrappers(&wrappers);
+        if official_three_secondary {
+            // Validated below by the per-wrapper type helper, series count,
+            // and primary/secondary axId pairing.
+        } else if same_wrapper {
             if !matches!(
                 kind,
                 PlotKind::ClusteredColumn
@@ -1074,7 +1467,19 @@ pub(super) fn read_chart(
             ) {
                 return Err(unsupported());
             }
-        } else if !official_col_line_combo && !official_bar_line_combo {
+        } else if !official_col_line_combo
+            && !official_bar_line_combo
+            && !official_col_area_combo
+            && !official_area_line_combo
+            && !official_bar_area_combo
+            && !official_line_area_combo
+            && !official_area_col_combo
+            && !official_bar_col_combo
+            && !official_line_col_combo
+            && !official_line_bar_combo
+            && !official_area_bar_combo
+            && !official_col_bar_combo
+        {
             return Err(unsupported());
         }
         if stacking != Stacking::Clustered {
@@ -1106,7 +1511,38 @@ pub(super) fn read_chart(
                 return Err(unsupported());
             }
         }
-        if kind == PlotKind::StandardLine || official_col_line_combo || official_bar_line_combo {
+        if official_area_col_combo || official_bar_col_combo || official_line_col_combo {
+            let dir = wrappers[1]
+                .child_by_local("barDir")
+                .and_then(|el| el.attr_local("val"))
+                .unwrap_or("bar");
+            let grouping = wrappers[1]
+                .child_by_local("grouping")
+                .and_then(|el| el.attr_local("val"))
+                .unwrap_or("clustered");
+            if dir != "col" || grouping != "clustered" {
+                return Err(unsupported());
+            }
+        }
+        if official_line_bar_combo || official_area_bar_combo || official_col_bar_combo {
+            let dir = wrappers[1]
+                .child_by_local("barDir")
+                .and_then(|el| el.attr_local("val"))
+                .unwrap_or("col");
+            let grouping = wrappers[1]
+                .child_by_local("grouping")
+                .and_then(|el| el.attr_local("val"))
+                .unwrap_or("clustered");
+            if dir != "bar" || grouping != "clustered" {
+                return Err(unsupported());
+            }
+        }
+        if wrappers[1].local_name() == "lineChart"
+            && (kind == PlotKind::StandardLine
+                || official_col_line_combo
+                || official_bar_line_combo
+                || official_area_line_combo)
+        {
             let grouping = wrappers[1]
                 .child_by_local("grouping")
                 .and_then(|el| el.attr_local("val"))
@@ -1118,7 +1554,11 @@ pub(super) fn read_chart(
                 return Err(unsupported());
             }
         }
-        if kind == PlotKind::StandardArea {
+        if official_col_area_combo
+            || official_bar_area_combo
+            || official_line_area_combo
+            || (kind == PlotKind::StandardArea && same_wrapper)
+        {
             let grouping = wrappers[1]
                 .child_by_local("grouping")
                 .and_then(|el| el.attr_local("val"))
@@ -1161,6 +1601,21 @@ pub(super) fn read_chart(
                 return Err(unsupported());
             }
         }
+        let any_primary = wrappers.iter().any(|wrap| {
+            wrap.element_children()
+                .filter(|el| el.local_name() == "axId")
+                .filter_map(|el| el.attr_local("val"))
+                .any(|id| id == sec.primary_val_id.as_str())
+        });
+        let any_secondary = wrappers.iter().any(|wrap| {
+            wrap.element_children()
+                .filter(|el| el.local_name() == "axId")
+                .filter_map(|el| el.attr_local("val"))
+                .any(|id| id == sec.secondary_val_id.as_str())
+        });
+        if !any_primary || !any_secondary {
+            return Err(unsupported());
+        }
         let _ = sec;
     }
     let vary = if kind == PlotKind::Pie {
@@ -1172,23 +1627,27 @@ pub(super) fn read_chart(
     if let Some(gap) = up_down_gap {
         gap_width = gap;
     }
-    let overlap = number_val(wrapper, "overlap").unwrap_or(0.0);
+    let mut overlap = number_val(wrapper, "overlap").unwrap_or(0.0);
     // Official Excel 16 stacked / percentStacked barChart writes overlap=100.
-    // lineChart / areaChart have no overlap element.
+    // lineChart / areaChart have no overlap element. Excel keeps that gate.
+    // A slide that only changes grouping (no overlap element) still paints
+    // as fully overlapping stacked bars/columns, close enough to Office.
     if stacking != Stacking::Clustered
         && matches!(kind, PlotKind::ClusteredColumn | PlotKind::ClusteredBar)
     {
         match number_val(wrapper, "overlap") {
             Some(v) if (v - 100.0).abs() <= 1e-9 => {}
+            _ if slide => overlap = 100.0,
             _ => return Err(unsupported()),
         }
     }
     let mut series = Vec::new();
-    let ser_wrappers: Vec<&Element> = if locked_secondary.is_some() || wrappers.len() == 2 {
+    let ser_wrappers: Vec<&Element> = if locked_secondary.is_some() || wrappers.len() >= 2 {
         wrappers.clone()
     } else {
         vec![wrapper]
     };
+    let chart_kind = kind;
     for wrap in &ser_wrappers {
     let kind = match wrap.local_name() {
         "barChart" => {
@@ -1202,8 +1661,17 @@ pub(super) fn read_chart(
                 _ => return Err(unsupported()),
             }
         }
-        "lineChart" => PlotKind::StandardLine,
+        "lineChart" | "stockChart" => PlotKind::StandardLine,
         "areaChart" => PlotKind::StandardArea,
+        // Official insertChart col+scatter on shared cat/val axes writes
+        // category strings in xVal. Paint as a standard line+marker on the
+        // category slots. Standalone scatter keeps PlotKind::Scatter.
+        "scatterChart"
+            if slide && !matches!(chart_kind, PlotKind::Scatter { .. }) =>
+        {
+            PlotKind::StandardLine
+        }
+        "pieChart" if slide && !matches!(chart_kind, PlotKind::Pie) => PlotKind::Pie,
         _ => kind,
     };
     let on_secondary = locked_secondary.as_ref().is_some_and(|sec| {
@@ -1218,7 +1686,16 @@ pub(super) fn read_chart(
         .filter(|el| el.local_name() == "ser")
     {
         let order = number_val(ser, "order").unwrap_or(series.len() as f64) as usize;
-        let (values, x_values) = if matches!(kind, PlotKind::Scatter { .. }) {
+        let (values, x_values) = if wrap.local_name() == "scatterChart"
+            && matches!(kind, PlotKind::StandardLine)
+        {
+            // Shared-primary combo: yVal on the category axis, same as a line.
+            let values = series_numbers(ser.child_by_local("yVal"), sheet, cells);
+            if values.is_empty() {
+                continue;
+            }
+            (values, Vec::new())
+        } else if matches!(kind, PlotKind::Scatter { .. }) {
             let ys = series_numbers(ser.child_by_local("yVal"), sheet, cells);
             let mut xs = series_numbers(ser.child_by_local("xVal"), sheet, cells);
             // Official F25 bubble xVal is a strRef of numeric strings (plus a
@@ -1247,18 +1724,35 @@ pub(super) fn read_chart(
             }
             (values, Vec::new())
         };
-        let value_label = if matches!(
+        let label_spec = if matches!(
             kind,
             PlotKind::ClusteredColumn | PlotKind::ClusteredBar | PlotKind::StandardLine
-        ) {
-            read_value_label(wrap, ser, kind)?
+        ) || (slide
+            && matches!(
+                kind,
+                PlotKind::StandardArea | PlotKind::Pie | PlotKind::Scatter { .. }
+            ))
+        {
+            read_value_label_spec(wrap, ser, kind, slide)?
         } else {
             data_labels_hidden(ser.child_by_local("dLbls"))?;
             None
         };
-        if on_secondary && value_label.is_some() {
+        // Excel leftover thresholds still reject a labelled secondary series.
+        // A slide may place official-like secondary labels on the secondary scale.
+        if on_secondary && label_spec.is_some() && !slide {
             return Err(unsupported());
         }
+        let mut value_label = label_spec.map(|spec| spec.position);
+        let mut label_show_val = label_spec.map(|spec| spec.show_val).unwrap_or(false);
+        let label_show_cat = label_spec.map(|spec| spec.show_cat).unwrap_or(false);
+        let label_show_percent = label_spec.map(|spec| spec.show_percent).unwrap_or(false);
+        let label_show_ser = label_spec.map(|spec| spec.show_ser).unwrap_or(false);
+        let label_show_legend_key = label_spec.map(|spec| spec.show_legend_key).unwrap_or(false);
+        let label_num_format = label_spec
+            .map(|spec| spec.num_format)
+            .unwrap_or(LabelNumFormat::General);
+        let mut shown_label_points = Vec::new();
         if value_label.is_some()
             && values
                 .iter()
@@ -1317,11 +1811,21 @@ pub(super) fn read_chart(
         }
         if matches!(other.as_ref().map(|o| o.kind), Some(OtherKind::Bubble)) {
             if flag(ser, "bubble3D").unwrap_or(false) {
-                return Err(unsupported());
+                if !slide {
+                    return Err(unsupported());
+                }
+                if let Some(spec) = other.as_mut() {
+                    spec.bubble_3d = true;
+                }
             }
             for point in ser.element_children().filter(|el| el.local_name() == "dPt") {
                 if flag(point, "bubble3D").unwrap_or(false) {
-                    return Err(unsupported());
+                    if !slide {
+                        return Err(unsupported());
+                    }
+                    if let Some(spec) = other.as_mut() {
+                        spec.bubble_3d = true;
+                    }
                 }
             }
         }
@@ -1330,6 +1834,7 @@ pub(super) fn read_chart(
         let mut fill_alpha = 255u8;
         let mut area_no_fill = false;
         let mut area_pattern = None;
+        let mut area_linear = None;
         let style = match kind {
             PlotKind::ClusteredColumn | PlotKind::ClusteredBar => LineSeriesStyle {
         join: stroke::Join::Round,
@@ -1340,13 +1845,25 @@ pub(super) fn read_chart(
                 width: 0.0,
                 marker: MarkerKind::None,
                 marker_color: None,
+                marker_hollow: false,
+                marker_line: None,
                 smooth: false,
             },
             PlotKind::StandardLine => {
-                let style = read_line_series(ser, accents, dpi, order, true)?;
+                let mut style = read_line_series(ser, accents, dpi, order, true, slide)?;
                 // Official F28 gold is a single standard lineChart
                 // (wrapper smooth=0) with per-series c:smooth. Combo,
-                // radar, stacked, 3D, and dashed pens stay NI.
+                // radar, stacked, 3D, and dashed pens stay NI on Excel.
+                // A slide may also paint an official-like smooth line in
+                // a shared-primary combo, inheriting wrapper c:smooth
+                // when the series flag is omitted. Official PowerPoint 16
+                // also paints stacked or percentStacked line series
+                // c:smooth=1; a slide reuses the existing smooth polyline
+                // on the cumulative stacked run.
+                if slide {
+                    style.smooth = flag(ser, "smooth")
+                        .unwrap_or(flag(wrap, "smooth").unwrap_or(style.smooth));
+                }
                 if style.smooth
                     && (stacking != Stacking::Clustered
                         || wrappers.len() > 1
@@ -1357,7 +1874,27 @@ pub(super) fn read_chart(
                         )
                         || style.dash.is_some())
                 {
-                    return Err(unsupported());
+                    let slide_combo_smooth = slide
+                        && wrappers.len() > 1
+                        && stacking == Stacking::Clustered
+                        && chart3d.is_none()
+                        && !matches!(
+                            other.as_ref().map(|o| o.kind),
+                            Some(OtherKind::Radar)
+                        )
+                        && style.dash.is_none();
+                    let slide_stacked_smooth = slide
+                        && stacking != Stacking::Clustered
+                        && wrappers.len() == 1
+                        && chart3d.is_none()
+                        && !matches!(
+                            other.as_ref().map(|o| o.kind),
+                            Some(OtherKind::Radar)
+                        )
+                        && style.dash.is_none();
+                    if !slide_combo_smooth && !slide_stacked_smooth {
+                        return Err(unsupported());
+                    }
                 }
                 style
             }
@@ -1366,20 +1903,23 @@ pub(super) fn read_chart(
                     && wrappers.len() == 1
                     && chart3d.is_none()
                     && !on_secondary;
-                let area = read_area_series(ser, accents, dpi, allow_complex_fills)?;
+                let area = read_area_series(ser, accents, dpi, allow_complex_fills, slide)?;
                 line_color = area.line_color;
                 fill_alpha = area.fill_alpha;
                 area_no_fill = area.no_fill;
                 area_pattern = area.pattern;
+                area_linear = area.linear;
                 LineSeriesStyle {
         join: stroke::Join::Round,
-        dash: None,
+        dash: area.dash,
                 cap: stroke::Cap::Round,
                     color: area.fill,
                     visible: area.line_visible,
                     width: area.line_width,
                     marker: MarkerKind::None,
                     marker_color: None,
+                    marker_hollow: false,
+                    marker_line: None,
                     smooth: false,
                 }
             }
@@ -1387,11 +1927,22 @@ pub(super) fn read_chart(
                 ser,
                 accents,
                 dpi,
-                wrapper.local_name() == "pieChart" && chart3d.is_none(),
+                chart3d.is_none()
+                    && (wrapper.local_name() == "pieChart"
+                        || (slide && wrapper.local_name() == "doughnutChart")),
+                slide,
             )?,
             PlotKind::Scatter { connect } => {
-                let mut style = read_line_series(ser, accents, dpi, order, false)?;
-                if style.cap != stroke::Cap::Round || style.dash.is_some() { return Err(unsupported()); }
+                let mut style = read_line_series(ser, accents, dpi, order, false, slide)?;
+                // Official PowerPoint 16 paints a scatter series with an
+                // official-like a:prstDash. A slide reuses the existing
+                // dashed stroke. Non-round caps stay NI. Excel leftover
+                // still rejects a dashed scatter pen.
+                if style.cap != stroke::Cap::Round
+                    || (style.dash.is_some() && !slide)
+                {
+                    return Err(unsupported());
+                }
                 if !connect {
                     style.visible = false;
                 }
@@ -1431,6 +1982,76 @@ pub(super) fn read_chart(
             None
         };
         let values_len = values.len();
+        let mut series_color = style.color;
+        let mut bar_outline = None;
+        let mut point_bar_outline = vec![None; values_len];
+        if slide && is_bar {
+            let allow_complex_fills = matches!(
+                stacking,
+                Stacking::Clustered | Stacking::Stacked | Stacking::PercentStacked
+            ) && wrappers.len() == 1
+                && chart3d.is_none()
+                && !on_secondary;
+            if allow_complex_fills {
+                if let Some(sp) = ser.child_by_local("spPr") {
+                    bar_outline = read_slide_official_like_bar_outline(sp, accents);
+                    if let Some(fill) = read_slide_col_bar_complex_fill(sp, accents) {
+                        match fill {
+                            SlideColBarFill::NoFill => area_no_fill = true,
+                            SlideColBarFill::Solid(color) => series_color = Some(color),
+                            SlideColBarFill::Pattern(patt) => {
+                                series_color = Some(patt.fg);
+                                area_pattern = Some(patt);
+                            }
+                            SlideColBarFill::Linear(grad) => {
+                                series_color = Some(grad.sample(0.0));
+                                area_linear = Some(grad);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut point_bar_fill = vec![None; values_len];
+        if slide && is_bar {
+            let allow_point_fills = matches!(
+                stacking,
+                Stacking::Clustered | Stacking::Stacked | Stacking::PercentStacked
+            ) && wrappers.len() == 1
+                && chart3d.is_none()
+                && !on_secondary;
+            if allow_point_fills {
+                for point in ser.element_children().filter(|el| el.local_name() == "dPt") {
+                    let Some(idx) = number_val(point, "idx") else {
+                        continue;
+                    };
+                    if !idx.is_finite() || idx < 0.0 || idx.fract() != 0.0 {
+                        continue;
+                    }
+                    let index = idx as usize;
+                    if index >= point_bar_fill.len() {
+                        continue;
+                    }
+                    if let Some(sp) = point.child_by_local("spPr") {
+                        point_bar_outline[index] =
+                            read_slide_official_like_bar_outline(sp, accents);
+                        if let Some(fill) = read_slide_col_bar_complex_fill(sp, accents) {
+                            point_bar_fill[index] = Some(fill);
+                        }
+                    }
+                }
+            }
+        }
+        if slide && matches!(other.as_ref().map(|o| o.kind), Some(OtherKind::Bubble)) {
+            if let Some(sp) = ser.child_by_local("spPr") {
+                if matches!(
+                    read_slide_col_bar_complex_fill(sp, accents),
+                    Some(SlideColBarFill::NoFill)
+                ) {
+                    area_no_fill = true;
+                }
+            }
+        }
         let (point_markers, trendline, err_bars) = if matches!(
             kind,
             PlotKind::StandardLine | PlotKind::StandardArea | PlotKind::Scatter { .. }
@@ -1440,22 +2061,81 @@ pub(super) fn read_chart(
                 && chart3d.is_none()
                 && !on_secondary;
             if decorations_ok {
-                read_official_like_series_decor(ser, accents, dpi, values_len, kind)?
+                read_official_like_series_decor(ser, accents, dpi, values_len, kind, slide)?
             } else {
                 for name in ["dPt", "trendline", "errBars"] {
                     if ser.child_by_local(name).is_some() {
                         return Err(unsupported());
                     }
                 }
-                (vec![None; values_len], None, None)
+                (vec![None; values_len], Vec::new(), Vec::new())
+            }
+        } else if slide
+            && matches!(kind, PlotKind::ClusteredColumn | PlotKind::ClusteredBar)
+        {
+            // Slide-only official-like linear trendline and y/fixedVal error
+            // bars on a clustered column or bar. Excel leftover still drops
+            // these children. dPt invertIfNegative is already applied above.
+            let decorations_ok = stacking == Stacking::Clustered
+                && wrappers.len() == 1
+                && chart3d.is_none()
+                && !on_secondary;
+            if decorations_ok {
+                read_official_like_col_bar_decor(ser)?
+            } else {
+                (Vec::new(), Vec::new(), Vec::new())
             }
         } else {
-            (Vec::new(), None, None)
+            (Vec::new(), Vec::new(), Vec::new())
+        };
+        let deleted_label_points = {
+            let kinds = matches!(
+                kind,
+                PlotKind::ClusteredColumn | PlotKind::ClusteredBar | PlotKind::StandardLine
+            );
+            let mut visibility = if kinds {
+                read_deleted_label_points(ser.child_by_local("dLbls"), values_len)?
+            } else {
+                PointLabelVisibility {
+                    deleted: Vec::new(),
+                    shown: Vec::new(),
+                }
+            };
+            if slide && kinds {
+                let wrapper_vis =
+                    read_deleted_label_points(wrap.child_by_local("dLbls"), values_len)?;
+                visibility = merge_point_label_visibility(wrapper_vis, visibility);
+            }
+            if value_label.is_none() && !visibility.shown.is_empty() {
+                // Excel leftover still rejects per-point showVal when the
+                // series default is hidden. A slide paints those points
+                // with the kind's default position and showVal only; it
+                // does not invent series or category caption flags.
+                if !slide {
+                    return Err(unsupported());
+                }
+                value_label = Some(match kind {
+                    PlotKind::ClusteredColumn | PlotKind::ClusteredBar => ValueLabel::OutsideEnd,
+                    PlotKind::StandardLine => ValueLabel::Right,
+                    _ => return Err(unsupported()),
+                });
+                label_show_val = true;
+                shown_label_points = visibility.shown.clone();
+                if shown_label_points.iter().any(|&idx| {
+                    values
+                        .get(idx)
+                        .and_then(|v| *v)
+                        .is_some_and(|v| value_label_text(v).is_none())
+                }) {
+                    return Err(unsupported());
+                }
+            }
+            visibility.deleted
         };
         series[order] = Series {
             name,
             values,
-            color: style.color,
+            color: series_color,
             slot: order,
             line_visible: style.visible,
             line_width: style.width,
@@ -1464,28 +2144,27 @@ pub(super) fn read_chart(
             line_dash: style.dash,
             marker: style.marker,
             marker_color: style.marker_color,
+            marker_hollow: style.marker_hollow,
+            marker_line: style.marker_line,
             line_color,
             x_values,
-            invert_if_negative: is_bar && flag(ser, "invertIfNegative").unwrap_or(true),
+            // OOXML default invertIfNegative is true, but official stacked
+            // bar/column paints still export when the flag is omitted. Excel
+            // keeps the existing reject; a slide treats an omitted flag as
+            // false so grouping-only stacked columns can paint.
+            invert_if_negative: is_bar
+                && flag(ser, "invertIfNegative").unwrap_or(!(slide && stacking != Stacking::Clustered)),
             point_inversion,
             negative_outline,
             value_label,
-            deleted_label_points: if matches!(
-                kind,
-                PlotKind::ClusteredColumn | PlotKind::ClusteredBar | PlotKind::StandardLine
-            ) {
-                let visibility =
-                    read_deleted_label_points(ser.child_by_local("dLbls"), values_len)?;
-                if value_label.is_none() && !visibility.shown.is_empty() {
-                    // Point showVal=1 cannot silently omit labels when the
-                    // series itself is hidden; that combination stays NI
-                    // until per-point show is painted.
-                    return Err(unsupported());
-                }
-                visibility.deleted
-            } else {
-                Vec::new()
-            },
+            label_show_val,
+            label_show_cat,
+            label_show_percent,
+            label_show_ser,
+            label_show_legend_key,
+            label_num_format,
+            deleted_label_points,
+            shown_label_points,
             error_points,
             unavailable_points,
             span_blanks: kind == PlotKind::StandardLine
@@ -1507,6 +2186,10 @@ pub(super) fn read_chart(
             fill_alpha,
             area_no_fill,
             area_pattern,
+            area_linear,
+            point_bar_fill,
+            bar_outline,
+            point_bar_outline,
         };
     }
     }
@@ -1572,9 +2255,14 @@ pub(super) fn read_chart(
         }
         categories.truncate(n);
     }
-    // Close-enough stock dateAx labels: format numeric Excel serials
-    // (1900 system) as yyyy-mm-dd. Not a unique official date-axis lock.
-    if matches!(other.as_ref().map(|o| o.kind), Some(OtherKind::Stock)) {
+    // Close-enough dateAx labels: format numeric Excel serials (1900
+    // system) as yyyy-mm-dd. Evenly spaced category slots, not a
+    // continuous time scale. Also used for stock. Not a unique official
+    // date-axis lock.
+    let has_date_ax = plot
+        .element_children()
+        .any(|e| e.local_name() == "dateAx");
+    if has_date_ax || matches!(other.as_ref().map(|o| o.kind), Some(OtherKind::Stock)) {
         categories = categories
             .into_iter()
             .map(|s| {
@@ -1597,7 +2285,54 @@ pub(super) fn read_chart(
                         .count()
                 })
                 .unwrap_or(0);
-            spec.split_last = 3.min(n_pts.saturating_sub(1));
+            spec.split_last = spec.split_last.min(n_pts.saturating_sub(1));
+            if matches!(spec.split_kind, OfPieSplit::Val | OfPieSplit::Percent | OfPieSplit::Cust)
+            {
+                let finite: Vec<(usize, f64)> = series
+                    .first()
+                    .map(|ser| {
+                        ser.values
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, v)| {
+                                v.filter(|n| n.is_finite() && n.abs() > 0.0)
+                                    .map(|n| (i, n.abs()))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let total: f64 = finite.iter().map(|p| p.1).sum();
+                let mut points = match spec.split_kind {
+                    OfPieSplit::Cust => spec
+                        .split_points
+                        .iter()
+                        .copied()
+                        .filter(|i| finite.iter().any(|(j, _)| j == i))
+                        .collect::<Vec<_>>(),
+                    OfPieSplit::Val => {
+                        let th = spec.split_threshold.unwrap_or(0.0);
+                        finite
+                            .iter()
+                            .filter(|(_, v)| *v < th)
+                            .map(|(i, _)| *i)
+                            .collect()
+                    }
+                    OfPieSplit::Percent => {
+                        let th = spec.split_threshold.unwrap_or(0.0);
+                        finite
+                            .iter()
+                            .filter(|(_, v)| total > 0.0 && *v / total * 100.0 < th)
+                            .map(|(i, _)| *i)
+                            .collect()
+                    }
+                    OfPieSplit::Pos => Vec::new(),
+                };
+                if !finite.is_empty() && points.len() >= finite.len() {
+                    let keep = finite[0].0;
+                    points.retain(|i| *i != keep);
+                }
+                spec.split_points = points;
+            }
         }
         if spec.kind == OtherKind::Bubble {
             let any_size = series.iter().any(|ser| {
@@ -1765,7 +2500,28 @@ pub(super) fn read_chart(
                 .and_then(|c| c.attr_local("val"))
                 == Some("midCat")
         });
-    if !between && !area_midcat && !scatter_midcat {
+    // Official PowerPoint 16 Export of column, line, or bar midCat
+    // (clustered, stacked, or percentStacked) centers categories on the
+    // plot edges (first/last marks clip). A slide reuses the existing
+    // area midCat slot. Official clustered-bar midCat does the same
+    // along Y. Excel leftover still rejects column, line, and bar midCat.
+    let val_axes: Vec<_> = plot
+        .element_children()
+        .filter(|el| el.local_name() == "valAx")
+        .collect();
+    let midcat_axes = !val_axes.is_empty()
+        && val_axes.iter().all(|el| {
+            el.child_by_local("crossBetween")
+                .and_then(|c| c.attr_local("val"))
+                == Some("midCat")
+        });
+    let col_midcat = slide
+        && matches!(kind, PlotKind::ClusteredColumn | PlotKind::StandardLine)
+        && midcat_axes;
+    let bar_midcat = slide
+        && matches!(kind, PlotKind::ClusteredBar)
+        && midcat_axes;
+    if !between && !area_midcat && !scatter_midcat && !col_midcat && !bar_midcat {
         return Err(unsupported());
     }
     let vary_points = (matches!(kind, PlotKind::ClusteredColumn | PlotKind::ClusteredBar)
@@ -1785,7 +2541,10 @@ pub(super) fn read_chart(
                 accents,
                 n,
                 dpi,
-                wrapper.local_name() == "pieChart" && chart3d.is_none(),
+                chart3d.is_none()
+                    && (wrapper.local_name() == "pieChart"
+                        || (slide && wrapper.local_name() == "doughnutChart")),
+                slide,
             )?
         } else {
             (Vec::new(), 0.0, Vec::new(), None, Vec::new())
@@ -1805,7 +2564,7 @@ pub(super) fn read_chart(
             }
         }
     }
-    let (axis, axis_x, grid_x, cats_from_bottom) = if matches!(kind, PlotKind::Pie) {
+    let (mut axis, axis_x, grid_x, cats_from_bottom) = if matches!(kind, PlotKind::Pie) {
         (axis::Spec::default(), None, false, true)
     } else if matches!(kind, PlotKind::Scatter { .. }) {
         let (x, y) = axis::scatter_axes(plot)?;
@@ -1824,7 +2583,13 @@ pub(super) fn read_chart(
         let (spec, from_bottom) = if let Some(sec) = locked_secondary.as_ref() {
             (sec.primary, sec.cats_from_bottom)
         } else if stacking == Stacking::PercentStacked {
-            axis::bar_axes_percent_stacked(plot)?
+            if slide {
+                axis::bar_axes_percent_stacked_slide(plot)?
+            } else {
+                axis::bar_axes_percent_stacked(plot)?
+            }
+        } else if slide {
+            axis::bar_axes_slide(plot)?
         } else {
             axis::bar_axes(plot)?
         };
@@ -1833,28 +2598,101 @@ pub(super) fn read_chart(
         let sec = locked_secondary.as_ref().unwrap();
         (sec.primary, None, false, true)
     } else if stacking == Stacking::PercentStacked {
-        (axis::Spec::read_percent_stacked(plot)?, None, false, true)
+        let spec = if slide {
+            axis::Spec::read_percent_stacked_slide(plot)?
+        } else {
+            axis::Spec::read_percent_stacked(plot)?
+        };
+        (spec, None, false, true)
     } else {
-        (axis::Spec::read(plot)?, None, false, true)
+        let spec = if slide {
+            axis::Spec::read_slide(plot)?
+        } else {
+            axis::Spec::read(plot)?
+        };
+        (spec, None, false, true)
     };
+    // Official PowerPoint 16 Export of percentStacked with omitted min/max
+    // and General numFmt still paints a 0..1 percent axis. Apply that
+    // default on a slide only. Excel leftover still keeps auto percent NI.
+    if slide
+        && stacking == Stacking::PercentStacked
+        && matches!(
+            kind,
+            PlotKind::ClusteredColumn
+                | PlotKind::ClusteredBar
+                | PlotKind::StandardLine
+                | PlotKind::StandardArea
+        )
+    {
+        if axis.min.is_none() && axis.max.is_none() {
+            axis.min = Some(0.0);
+            axis.max = Some(1.0);
+        }
+        if matches!(axis.tick_format, axis::TickFormat::General) {
+            axis.tick_format = axis::TickFormat::Percent;
+        }
+    }
     let axis_secondary = locked_secondary.as_ref().map(|sec| sec.secondary);
     if axis_secondary.is_some() {
-        if series.iter().any(|ser| ser.value_label.is_some())
+        // Excel leftover thresholds still reject any labels on a secondary-axis
+        // chart. A slide may paint official-like primary or secondary labels.
+        if (!slide && series.iter().any(|ser| ser.value_label.is_some()))
             || !series.iter().any(|ser| ser.on_secondary)
             || !series.iter().any(|ser| !ser.on_secondary)
         {
             return Err(unsupported());
         }
     }
-    if axis.log_base.is_some()
-        && !matches!(kind, PlotKind::ClusteredColumn | PlotKind::StandardLine)
-    {
-        return Err(unsupported());
+    if axis.log_base.is_some() {
+        // Official PowerPoint 16 also paints clustered-area valAx logBase=10
+        // and scatter y valAx logBase=10. Bubble log and percentStacked log
+        // stay NI. Excel leftover still rejects those encodings.
+        let is_bubble = matches!(
+            other.as_ref().map(|spec| spec.kind),
+            Some(OtherKind::Bubble)
+        );
+        let allowed = matches!(kind, PlotKind::ClusteredColumn | PlotKind::StandardLine)
+            || (slide && matches!(kind, PlotKind::ClusteredBar | PlotKind::StandardArea))
+            || (slide && matches!(kind, PlotKind::Scatter { .. }) && !is_bubble);
+        if !allowed {
+            return Err(unsupported());
+        }
     }
     if axis_x.as_ref().is_some_and(|spec| spec.log_base.is_some()) {
-        return Err(unsupported());
+        // Official PowerPoint 16 paints scatter x valAx logBase=10. Bubble
+        // x log is not invented; Excel leftover still rejects x log.
+        let is_bubble = matches!(
+            other.as_ref().map(|spec| spec.kind),
+            Some(OtherKind::Bubble)
+        );
+        if !(slide && matches!(kind, PlotKind::Scatter { .. }) && !is_bubble) {
+            return Err(unsupported());
+        }
     }
     if axis.log_base.is_some() && series.iter().any(|ser| ser.value_label.is_some()) {
+        // Official PowerPoint 16 paints showVal on a log value axis for
+        // clustered column and stacked column/bar/line/area. A slide reuses
+        // the existing label placement and log map. Scatter log plus labels
+        // and Excel leftover stay NI.
+        let slide_ok = slide
+            && matches!(
+                kind,
+                PlotKind::ClusteredColumn
+                    | PlotKind::ClusteredBar
+                    | PlotKind::StandardLine
+                    | PlotKind::StandardArea
+            );
+        if !slide_ok {
+            return Err(unsupported());
+        }
+    }
+    if axis_x
+        .as_ref()
+        .is_some_and(|spec| spec.log_base.is_some())
+        && series.iter().any(|ser| ser.value_label.is_some())
+    {
+        // Scatter x log plus visible labels is not official-audited.
         return Err(unsupported());
     }
     if (axis.crosses_at.is_some() || !matches!(axis.cat_crosses, axis::CatCrosses::AutoZero))
@@ -1862,15 +2700,24 @@ pub(super) fn read_chart(
             kind,
             PlotKind::ClusteredColumn | PlotKind::StandardLine | PlotKind::StandardArea
         )
+        && !(slide && kind == PlotKind::ClusteredBar)
     {
         return Err(unsupported());
     }
-    // Official F20 evidence is clustered column, standard line, and clustered bar.
+    // Official F20 evidence is clustered column, standard line, and
+    // clustered bar. Official PowerPoint 16 also paints scatter y valAx
+    // delete=1 and standard-area valAx delete=1. Excel leftover still
+    // rejects scatter and area delete.
     if axis.deleted
         && !matches!(
             kind,
             PlotKind::ClusteredColumn | PlotKind::StandardLine | PlotKind::ClusteredBar
         )
+        && !(slide
+            && matches!(
+                kind,
+                PlotKind::Scatter { .. } | PlotKind::StandardArea
+            ))
     {
         return Err(unsupported());
     }
@@ -1880,7 +2727,17 @@ pub(super) fn read_chart(
         // F22-6 / F23-7 omit min/max/major on stacked charts; that reuses
         // scale_values on stacked or algebraic-cumulative extents
         // (close-enough, not a unique official auto-scale lock).
-        // percentStacked auto stays NI (no official gold).
+        // Official PowerPoint 16 also paints stacked column/bar/line/area
+        // valAx delete=1 and orientation=maxMin, and percentStacked column
+        // delete=1 and maxMin. A slide reuses the existing deleted / reversed
+        // paint path. Official PowerPoint 16 also paints showVal on stacked
+        // and percentStacked column, bar, line, and area (no explicit
+        // dLblPos; area explicit ctr stays 0x80070570). A slide reuses the
+        // existing stacked label placement. Official PowerPoint 16 also
+        // paints stacked column/bar/line/area valAx logBase=10; a slide
+        // reuses the existing log scale. Excel leftover still rejects
+        // those encodings. percentStacked auto and log, custom crosses,
+        // and invert stay NI.
         if axis.min.is_none() || axis.max.is_none() {
             if stacking != Stacking::Stacked
                 || !matches!(
@@ -1894,15 +2751,24 @@ pub(super) fn read_chart(
                 return Err(unsupported());
             }
         }
-        if axis.log_base.is_some()
-            || axis.reversed
-            || axis.deleted
+        if (axis.log_base.is_some()
+            && !(slide
+                && stacking == Stacking::Stacked
+                && matches!(
+                    kind,
+                    PlotKind::ClusteredColumn
+                        | PlotKind::ClusteredBar
+                        | PlotKind::StandardLine
+                        | PlotKind::StandardArea
+                )))
             || axis.crosses_at.is_some()
             || !matches!(axis.cat_crosses, axis::CatCrosses::AutoZero)
-            || series.iter().any(|ser| ser.value_label.is_some())
+            || (series.iter().any(|ser| ser.value_label.is_some()) && !slide)
             || series.iter().any(|ser| {
                 ser.invert_if_negative || ser.point_inversion.iter().any(|p| p.is_some())
             })
+            || ((axis.reversed || axis.deleted)
+                && !slide)
         {
             return Err(unsupported());
         }
@@ -1930,16 +2796,20 @@ pub(super) fn read_chart(
                 return Err(unsupported());
             }
         }
-        // Official xlLineStacked writes c:marker/symbol=none. Auto or shaped
-        // markers on stacked lines are not uniquely locked.
+        // Official xlLineStacked / Excel export writes c:marker/symbol=none.
+        // A slide may also paint auto or shaped markers on a stacked line.
+        // Official stacked area writes valAx crossBetween=midCat; a slide
+        // that only changes grouping (between) still paints with the
+        // existing between layout. Residuals stay under review.
         if kind == PlotKind::StandardLine
             && series
                 .iter()
                 .any(|ser| !matches!(ser.marker, MarkerKind::None))
+            && !slide
         {
             return Err(unsupported());
         }
-        if kind == PlotKind::StandardArea && !area_midcat {
+        if kind == PlotKind::StandardArea && !area_midcat && !slide {
             return Err(unsupported());
         }
         if !matches!(
@@ -1952,7 +2822,44 @@ pub(super) fn read_chart(
             return Err(unsupported());
         }
     }
-    if chart3d.is_some() && series.iter().any(|ser| ser.value_label.is_some()) {
+    // Excel leftover_3d stays NI when a 3D chart has visible labels.
+    // A slide may place official-like labels on the projected geometry.
+    if !slide && chart3d.is_some() && series.iter().any(|ser| ser.value_label.is_some()) {
+        return Err(unsupported());
+    }
+    let disp_unit = if slide {
+        read_disp_unit(plot, kind)
+    } else {
+        None
+    };
+    if let Some(u) = disp_unit {
+        for ser in &mut series {
+            for v in &mut ser.values {
+                if let Some(n) = v {
+                    *n /= u;
+                }
+            }
+        }
+    }
+    let (
+        hide_cat_tick_labels,
+        cat_tick_lbl_high,
+        val_tick_lbl_high,
+        tick_lbl_skip,
+        val_axis_line,
+        cat_axis_line,
+        val_ax_crosses,
+        val_grid_line,
+        cat_grid,
+        cat_grid_line,
+        cat_reversed,
+        cat_ax_deleted,
+    ) = read_slide_axis_view(plot, slide, kind);
+    // Official evidence for valAx crosses=max is a column (vertical value
+    // axis). A horizontal bar keeps that encoding NI for now.
+    if matches!(kind, PlotKind::ClusteredBar)
+        && matches!(val_ax_crosses, axis::CatCrosses::Max)
+    {
         return Err(unsupported());
     }
     Ok(ColumnChart {
@@ -1975,6 +2882,8 @@ pub(super) fn read_chart(
         cats_from_bottom,
         title: title_text(chart),
         title_typo: title_typography(chart)?,
+        cat_axis_title: axis_titles_of_plot(plot).0,
+        val_axis_title: axis_titles_of_plot(plot).1,
         accents,
         kind,
         first_slice_ang,
@@ -1990,9 +2899,170 @@ pub(super) fn read_chart(
         hole_size,
         other,
         drop_lines,
+        drop_line_color,
+        drop_line_width,
         hi_low_lines,
+        hi_low_line_color,
+        hi_low_line_width,
         up_down_bars,
+        up_bar_fill,
+        down_bar_fill,
+        wireframe,
+        stacked_ser_lines,
+        ser_line_color,
+        ser_line_width,
+        disp_unit,
+        hide_cat_tick_labels,
+        cat_tick_lbl_high,
+        val_tick_lbl_high,
+        tick_lbl_skip,
+        val_axis_line,
+        cat_axis_line,
+        val_ax_crosses,
+        val_grid_line,
+        cat_grid,
+        cat_grid_line,
+        cat_reversed,
+        cat_ax_deleted,
+        col_midcat,
+        bar_midcat,
     })
+}
+
+
+
+fn read_slide_axis_view(
+    plot: &Element,
+    slide: bool,
+    kind: PlotKind,
+) -> (
+    bool,
+    bool,
+    bool,
+    Option<u32>,
+    Option<FrameLine>,
+    Option<FrameLine>,
+    axis::CatCrosses,
+    Option<FrameLine>,
+    bool,
+    Option<FrameLine>,
+    bool,
+    bool,
+) {
+    if !slide {
+        return (
+            false,
+            false,
+            false,
+            None,
+            None,
+            None,
+            axis::CatCrosses::AutoZero,
+            None,
+            false,
+            None,
+            false,
+            false,
+        );
+    }
+    let cat = plot.child_by_local("catAx");
+    let val = plot.child_by_local("valAx");
+    let cat_pos = cat
+        .and_then(|e| e.child_by_local("tickLblPos"))
+        .and_then(|e| e.attr_local("val"));
+    let val_pos = val
+        .and_then(|e| e.child_by_local("tickLblPos"))
+        .and_then(|e| e.attr_local("val"));
+    let hide_cat = matches!(cat_pos, Some("none"));
+    let cat_high = matches!(cat_pos, Some("high"));
+    let val_high = matches!(val_pos, Some("high"));
+    let tick_lbl_skip = cat
+        .and_then(|e| e.child_by_local("tickLblSkip"))
+        .and_then(|e| e.attr_local("val"))
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|n| *n >= 2);
+    let val_axis_line = val.and_then(read_slide_explicit_frame_line);
+    let cat_axis_line = cat.and_then(read_slide_explicit_frame_line);
+    let val_ax_crosses = match val
+        .and_then(|e| e.child_by_local("crosses"))
+        .and_then(|e| e.attr_local("val"))
+    {
+        Some("min") => axis::CatCrosses::Min,
+        Some("max") => axis::CatCrosses::Max,
+        _ => axis::CatCrosses::AutoZero,
+    };
+    let val_grid_line = val
+        .and_then(|e| e.child_by_local("majorGridlines"))
+        .and_then(read_slide_explicit_frame_line);
+    // Official PowerPoint 16 evidence for catAx orientation=maxMin and
+    // catAx delete=1 covers clustered columns, standard lines, and
+    // standard areas. Clustered bars already reverse via cats_from_bottom;
+    // official bar delete hides the left category axis. Excel leftover
+    // still ignores or rejects these encodings.
+    let cartesian = matches!(
+        kind,
+        PlotKind::ClusteredColumn | PlotKind::StandardLine | PlotKind::StandardArea
+    );
+    let cat_reversed = cartesian
+        && matches!(
+            cat.and_then(|e| e.child_by_local("scaling"))
+                .and_then(|s| s.child_by_local("orientation"))
+                .and_then(|e| e.attr_local("val")),
+            Some("maxMin")
+        );
+    let cat_ax_deleted = (cartesian || matches!(kind, PlotKind::ClusteredBar))
+        && cat
+            .and_then(|e| e.child_by_local("delete"))
+            .and_then(|e| e.attr_local("val"))
+            .is_some_and(|v| !matches!(v, "0" | "false" | "off"));
+    let cat_grid_el = cat.and_then(|e| e.child_by_local("majorGridlines"));
+    // Official PowerPoint 16 also paints clustered-bar category grids
+    // (horizontal lines at category centers). Excel leftover still
+    // rejects that encoding in bar_axes.
+    let cat_grid = (cartesian || matches!(kind, PlotKind::ClusteredBar))
+        && cat_grid_el.is_some();
+    let cat_grid_line = cat_grid_el.and_then(read_slide_explicit_frame_line);
+    (
+        hide_cat,
+        cat_high,
+        val_high,
+        tick_lbl_skip,
+        val_axis_line,
+        cat_axis_line,
+        val_ax_crosses,
+        val_grid_line,
+        cat_grid,
+        cat_grid_line,
+        cat_reversed,
+        cat_ax_deleted,
+    )
+}
+
+fn read_disp_unit(plot: &Element, kind: PlotKind) -> Option<f64> {
+    if matches!(kind, PlotKind::Scatter { .. }) {
+        return None;
+    }
+    let axis = plot.child_by_local("valAx")?;
+    let units = axis.child_by_local("dispUnits")?;
+    if let Some(el) = units.child_by_local("builtInUnit") {
+        return match el.attr_local("val")? {
+            "hundreds" => Some(100.0),
+            "thousands" => Some(1_000.0),
+            "tenThousands" => Some(10_000.0),
+            "hundredThousands" => Some(100_000.0),
+            "millions" => Some(1_000_000.0),
+            "tenMillions" => Some(10_000_000.0),
+            "hundredMillions" => Some(100_000_000.0),
+            "billions" => Some(1_000_000_000.0),
+            "trillions" => Some(1_000_000_000_000.0),
+            _ => None,
+        };
+    }
+    units
+        .child_by_local("custUnit")
+        .and_then(|el| el.attr_local("val"))
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|n| n.is_finite() && *n > 0.0)
 }
 
 fn read_view3d(chart: &Element) -> View3D {
@@ -2200,6 +3270,109 @@ fn official_like_up_down_bars(el: &Element) -> Option<f64> {
     }
 }
 
+/// Slide-only official-like c:upDownBars: gapWidth (default 150) plus
+/// upBars and downBars that are empty or carry a single official-like
+/// solid srgb fill. Missing bars, gradients, or unknown children stay
+/// NI. Excel leftover F31 still uses official_like_up_down_bars.
+fn read_slide_up_down_bars(
+    el: &Element,
+) -> Result<(f64, Option<[u8; 3]>, Option<[u8; 3]>), Error> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    if !el
+        .attrs
+        .iter()
+        .all(|(k, _)| k == "xmlns" || k.starts_with("xmlns:"))
+    {
+        return Err(unsupported());
+    }
+    let mut gap = 150.0;
+    let mut saw_up = false;
+    let mut saw_down = false;
+    let mut up_fill = None;
+    let mut down_fill = None;
+    for child in el.element_children() {
+        match child.local_name() {
+            "gapWidth" => {
+                let Some(raw) = child.attr_local("val") else {
+                    return Err(unsupported());
+                };
+                let v = raw.parse::<f64>().map_err(|_| unsupported())?;
+                if !v.is_finite() || v < 0.0 {
+                    return Err(unsupported());
+                }
+                if child
+                    .attrs
+                    .iter()
+                    .any(|(k, _)| {
+                        k != "val"
+                            && k.rsplit(':').next() != Some("val")
+                            && k != "xmlns"
+                            && !k.starts_with("xmlns:")
+                    })
+                {
+                    return Err(unsupported());
+                }
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                gap = v;
+            }
+            "upBars" if !saw_up => {
+                up_fill = read_slide_up_down_bar_fill(child)?;
+                saw_up = true;
+            }
+            "downBars" if !saw_down => {
+                down_fill = read_slide_up_down_bar_fill(child)?;
+                saw_down = true;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if saw_up && saw_down {
+        Ok((gap, up_fill, down_fill))
+    } else {
+        Err(unsupported())
+    }
+}
+
+fn read_slide_up_down_bar_fill(el: &Element) -> Result<Option<[u8; 3]>, Error> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    if official_like_empty_chart_decor(el) {
+        return Ok(None);
+    }
+    let mut sppr = None;
+    for child in el.element_children() {
+        if child.local_name() == "spPr" && sppr.is_none() {
+            sppr = Some(child);
+        } else {
+            return Err(unsupported());
+        }
+    }
+    let sppr = sppr.ok_or_else(unsupported)?;
+    let mut fill = None;
+    for child in sppr.element_children() {
+        if child.local_name() == "solidFill" && fill.is_none() {
+            let mut colors = child.element_children();
+            let color = colors.next().ok_or_else(unsupported)?;
+            if colors.next().is_some() {
+                return Err(unsupported());
+            }
+            if color.local_name() != "srgbClr" {
+                return Err(unsupported());
+            }
+            let rgb = parse_hex(color.attr_local("val").ok_or_else(unsupported)?)
+                .ok_or_else(unsupported)?;
+            if color.element_children().next().is_some() {
+                return Err(unsupported());
+            }
+            fill = Some(rgb);
+        } else {
+            return Err(unsupported());
+        }
+    }
+    fill.ok_or_else(unsupported).map(Some)
+}
+
 /// Official-like inert metadata: an extLst that only carries uniqueId
 /// values. Other extensions stay NI.
 fn official_like_inert_unique_id_ext_lst(el: &Element) -> bool {
@@ -2241,6 +3414,40 @@ fn official_like_flag_off(el: &Element, name: &str) -> bool {
     !flag(el, name).unwrap_or(false)
 }
 
+/// Slide-only official-like linear trendline and y/fixedVal error bars on a
+/// clustered column or bar. Point markers stay unread here; invertIfNegative
+/// dPt is already applied by the bar/column path.
+fn read_official_like_col_bar_decor(
+    ser: &Element,
+) -> Result<
+    (
+        Vec<Option<PointMarker>>,
+        Vec<SeriesTrendline>,
+        Vec<SeriesErrBars>,
+    ),
+    Error,
+> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    let mut trendline: Vec<SeriesTrendline> = Vec::new();
+    let mut err_bars: Vec<SeriesErrBars> = Vec::new();
+    for child in ser.element_children() {
+        match child.local_name() {
+            "trendline" => {
+                trendline.push(read_official_like_trendline_kind(child, true)?);
+            }
+            "errBars" => {
+                let bars = read_official_like_err_bars_kind(child, true)?;
+                if err_bars.iter().any(|e| e.dir == bars.dir) {
+                    return Err(unsupported());
+                }
+                err_bars.push(bars);
+            }
+            _ => {}
+        }
+    }
+    Ok((Vec::new(), trendline, err_bars))
+}
+
 /// Official-like line/scatter/area dPt, linear trendline, and y/fixedVal
 /// error bars. Styled, other types, or unknown children stay NI.
 fn read_official_like_series_decor(
@@ -2249,11 +3456,12 @@ fn read_official_like_series_decor(
     dpi: RenderDpi,
     n: usize,
     kind: PlotKind,
+    slide: bool,
 ) -> Result<
     (
         Vec<Option<PointMarker>>,
-        Option<SeriesTrendline>,
-        Option<SeriesErrBars>,
+        Vec<SeriesTrendline>,
+        Vec<SeriesErrBars>,
     ),
     Error,
 > {
@@ -2261,8 +3469,8 @@ fn read_official_like_series_decor(
     let is_area = kind == PlotKind::StandardArea;
     let mut point_markers = vec![None; n];
     let mut area_used = vec![false; n];
-    let mut trendline = None;
-    let mut err_bars = None;
+    let mut trendline: Vec<SeriesTrendline> = Vec::new();
+    let mut err_bars: Vec<SeriesErrBars> = Vec::new();
     for child in ser.element_children() {
         match child.local_name() {
             "dPt" => {
@@ -2286,20 +3494,24 @@ fn read_official_like_series_decor(
                         return Err(unsupported());
                     }
                     point_markers[index] =
-                        Some(read_official_like_line_scatter_dpt(child, accents, dpi)?);
+                        Some(read_official_like_line_scatter_dpt(child, accents, dpi, slide)?);
                 }
             }
             "trendline" => {
-                if trendline.is_some() {
+                if !slide && !trendline.is_empty() {
                     return Err(unsupported());
                 }
-                trendline = Some(read_official_like_trendline(child)?);
+                trendline.push(read_official_like_trendline_kind(child, slide)?);
             }
             "errBars" => {
-                if err_bars.is_some() {
+                let bars = read_official_like_err_bars_kind(child, slide)?;
+                if !slide && !err_bars.is_empty() {
                     return Err(unsupported());
                 }
-                err_bars = Some(read_official_like_err_bars(child)?);
+                if err_bars.iter().any(|e| e.dir == bars.dir) {
+                    return Err(unsupported());
+                }
+                err_bars.push(bars);
             }
             _ => {}
         }
@@ -2311,6 +3523,7 @@ fn read_official_like_line_scatter_dpt(
     dpt: &Element,
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
+    slide: bool,
 ) -> Result<PointMarker, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     if !official_like_flag_off(dpt, "bubble3D") {
@@ -2324,7 +3537,7 @@ fn read_official_like_line_scatter_dpt(
                 if marker.is_some() {
                     return Err(unsupported());
                 }
-                marker = Some(read_official_like_dpt_marker(child, accents, dpi)?);
+                marker = Some(read_official_like_dpt_marker(child, accents, dpi, slide)?);
             }
             "extLst" => {
                 if !official_like_inert_unique_id_ext_lst(child) {
@@ -2336,10 +3549,12 @@ fn read_official_like_line_scatter_dpt(
     }
     // Require an explicit marker symbol and size. An omitted dPt marker
     // would need an invented default color/symbol, which stays NI.
-    let (kind, color) = marker.ok_or_else(unsupported)?;
+    let (kind, color, hollow, line) = marker.ok_or_else(unsupported)?;
     Ok(PointMarker {
         marker: kind,
         color,
+        hollow,
+        line,
     })
 }
 
@@ -2347,7 +3562,8 @@ fn read_official_like_dpt_marker(
     marker: &Element,
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
-) -> Result<(MarkerKind, Option<[u8; 3]>), Error> {
+    slide: bool,
+) -> Result<(MarkerKind, Option<[u8; 3]>, bool, Option<MarkerLine>), Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let symbol = marker
         .child_by_local("symbol")
@@ -2362,6 +3578,8 @@ fn read_official_like_dpt_marker(
         return Err(unsupported());
     }
     let mut marker_color = None;
+    let mut hollow = false;
+    let mut line = None;
     for child in marker.element_children() {
         match child.local_name() {
             "symbol" | "size" => {}
@@ -2372,9 +3590,22 @@ fn read_official_like_dpt_marker(
                             marker_color =
                                 Some(color_of_slot(sp, &accents).ok_or_else(unsupported)?);
                         }
-                        "noFill" => return Err(unsupported()),
+                        "noFill" => {
+                            if !slide {
+                                return Err(unsupported());
+                            }
+                            hollow = true;
+                        }
                         "ln" => {
-                            let _ = read_solid_ln(sp, accents, 1.0, dpi)?;
+                            let style = read_solid_ln(sp, accents, 1.0, dpi)?;
+                            if let Some(color) = style.color {
+                                if style.visible && style.width > 0.0 {
+                                    line = Some(MarkerLine {
+                                        color,
+                                        width: style.width,
+                                    });
+                                }
+                            }
                         }
                         "effectLst" => {
                             if sp.element_children().next().is_some() {
@@ -2388,7 +3619,7 @@ fn read_official_like_dpt_marker(
             _ => return Err(unsupported()),
         }
     }
-    Ok((shaped_marker(symbol, size_pt, dpi), marker_color))
+    Ok((shaped_marker(symbol, size_pt, dpi), marker_color, hollow, line))
 }
 
 fn read_official_like_area_dpt(dpt: &Element, accents: [[u8; 3]; 6]) -> Result<(), Error> {
@@ -2430,7 +3661,27 @@ fn read_official_like_area_dpt(dpt: &Element, accents: [[u8; 3]; 6]) -> Result<(
     Ok(())
 }
 
+fn axis_titles_of_plot(plot: &Element) -> (Option<String>, Option<String>) {
+    if let Some(cat) = plot.child_by_local("catAx") {
+        (
+            axis_title_text(cat),
+            plot.child_by_local("valAx").and_then(axis_title_text),
+        )
+    } else {
+        // Scatter: first valAx is the bottom (cat) axis, second is the left (val) axis.
+        let vals: Vec<&Element> = plot.children_by_local("valAx");
+        (
+            vals.first().copied().and_then(axis_title_text),
+            vals.get(1).copied().and_then(axis_title_text),
+        )
+    }
+}
+
 fn read_official_like_trendline(el: &Element) -> Result<SeriesTrendline, Error> {
+    read_official_like_trendline_kind(el, false)
+}
+
+fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<SeriesTrendline, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     if !el
         .attrs
@@ -2439,38 +3690,201 @@ fn read_official_like_trendline(el: &Element) -> Result<SeriesTrendline, Error> 
     {
         return Err(unsupported());
     }
-    let mut saw_type = false;
+    let mut kind = None;
+    let mut order = 2u32;
+    let mut period = 2u32;
+    let mut disp_eq = false;
+    let mut disp_r2 = false;
+    let mut forward = 0.0;
+    let mut backward = 0.0;
+    let mut intercept = None;
+    let mut name = None;
+    let mut line_color = None;
+    let mut line_width = None;
     for child in el.element_children() {
+        if child.local_name() == "spPr" {
+            // Excel leftover still rejects a styled trendline, including a
+            // width-only a:ln. A slide may paint official-like solid a:ln
+            // + a:solidFill (srgb). Locale trendline legend text is not
+            // invented.
+            if !slide {
+                return Err(unsupported());
+            }
+            let (color, width) = read_slide_trendline_sppr(child)?;
+            line_color = color;
+            line_width = width;
+            continue;
+        }
+        if child.element_children().next().is_some() {
+            return Err(unsupported());
+        }
         match child.local_name() {
             "trendlineType" => {
-                if child.element_children().next().is_some() {
-                    return Err(unsupported());
-                }
-                if child.attr_local("val") != Some("linear") {
-                    return Err(unsupported());
-                }
-                saw_type = true;
+                let typ = child.attr_local("val").ok_or_else(unsupported)?;
+                kind = Some(match typ {
+                    "linear" => TrendlineKind::Linear,
+                    "log" if slide => TrendlineKind::Log,
+                    "exp" if slide => TrendlineKind::Exp,
+                    "power" if slide => TrendlineKind::Power,
+                    "poly" if slide => TrendlineKind::Poly,
+                    "movingAvg" if slide => TrendlineKind::MovingAvg,
+                    _ => return Err(unsupported()),
+                });
             }
-            "dispRSqr" | "dispEq" => {
-                if child.element_children().next().is_some() {
+            "order" => {
+                let parsed = child
+                    .attr_local("val")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .filter(|n| (2..=6).contains(n))
+                    .ok_or_else(unsupported)?;
+                order = parsed;
+            }
+            "period" => {
+                let parsed = child
+                    .attr_local("val")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .filter(|n| *n >= 2)
+                    .ok_or_else(unsupported)?;
+                period = parsed;
+            }
+            "dispRSqr" => {
+                disp_r2 = !matches!(child.attr_local("val"), Some("0" | "false" | "off") | None);
+                if disp_r2 && !slide {
                     return Err(unsupported());
                 }
-                if !matches!(child.attr_local("val"), Some("0" | "false" | "off")) {
+            }
+            "dispEq" => {
+                disp_eq = !matches!(child.attr_local("val"), Some("0" | "false" | "off") | None);
+                if disp_eq && !slide {
                     return Err(unsupported());
                 }
+            }
+            "forward" if slide => {
+                forward = child
+                    .attr_local("val")
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|n| n.is_finite() && *n >= 0.0)
+                    .ok_or_else(unsupported)?;
+            }
+            "backward" if slide => {
+                backward = child
+                    .attr_local("val")
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|n| n.is_finite() && *n >= 0.0)
+                    .ok_or_else(unsupported)?;
+            }
+            "intercept" if slide => {
+                intercept = Some(
+                    child
+                        .attr_local("val")
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .filter(|n| n.is_finite())
+                        .ok_or_else(unsupported)?,
+                );
+            }
+            "name" if slide => {
+                // Write contract uses <c:name>text</c:name> (direct text, not a:t).
+                let trimmed = child.text_content().trim().to_string();
+                if trimmed.is_empty() {
+                    return Err(unsupported());
+                }
+                name = Some(trimmed);
             }
             _ => return Err(unsupported()),
         }
     }
-    if !saw_type {
-        return Err(unsupported());
-    }
+    let kind = kind.ok_or_else(unsupported)?;
     Ok(SeriesTrendline {
-        kind: TrendlineKind::Linear,
+        kind,
+        order,
+        period,
+        disp_eq,
+        disp_r2,
+        forward,
+        backward,
+        intercept,
+        name,
+        line_color,
+        line_width,
     })
 }
 
+/// Official-like solid trendline line: a single a:ln with a:solidFill and
+/// srgbClr, optional w in EMU. Other fills, dashes, or effects stay
+/// unsupported so Excel leftover width-only fixtures stay NI on Excel and
+/// do not invent a color on a slide.
+fn read_slide_trendline_sppr(sppr: &Element) -> Result<(Option<[u8; 3]>, Option<f64>), Error> {
+    read_slide_solid_or_width_ln(sppr)
+}
+
+/// Official-like solid or width-only a:ln in c:spPr. A width-only line
+/// keeps the default INK color (locale captions are not invented). Other
+/// fills, dashes, or effects stay unsupported so Excel leftover
+/// width-only fixtures stay NI on Excel.
+fn read_slide_solid_or_width_ln(sppr: &Element) -> Result<(Option<[u8; 3]>, Option<f64>), Error> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    let mut ln = None;
+    for child in sppr.element_children() {
+        if child.local_name() == "ln" && ln.is_none() {
+            ln = Some(child);
+        } else {
+            return Err(unsupported());
+        }
+    }
+    let ln = ln.ok_or_else(unsupported)?;
+    let width_emu = ln
+        .attr_local("w")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|w| w.is_finite() && *w > 0.0);
+    let mut color = None;
+    for child in ln.element_children() {
+        if child.local_name() != "solidFill" {
+            return Err(unsupported());
+        }
+        let Some(clr) = child.element_children().next() else {
+            return Err(unsupported());
+        };
+        if clr.local_name() != "srgbClr" {
+            return Err(unsupported());
+        }
+        let val = clr.attr_local("val").ok_or_else(unsupported)?;
+        if val.len() != 6 {
+            return Err(unsupported());
+        }
+        let parse_byte = |s: &str| u8::from_str_radix(s, 16).map_err(|_| unsupported());
+        color = Some([
+            parse_byte(&val[0..2])?,
+            parse_byte(&val[2..4])?,
+            parse_byte(&val[4..6])?,
+        ]);
+    }
+    if color.is_none() && width_emu.is_none() {
+        return Err(unsupported());
+    }
+    Ok((color, width_emu))
+}
+
+/// Slide-only line decoration (dropLines / hiLowLines) with a single
+/// official-like c:spPr. Empty decorations stay on the existing path.
+fn read_slide_decor_sppr(el: &Element) -> Result<(Option<[u8; 3]>, Option<f64>), Error> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    let mut sppr = None;
+    for child in el.element_children() {
+        if child.local_name() == "spPr" && sppr.is_none() {
+            sppr = Some(child);
+        } else {
+            return Err(unsupported());
+        }
+    }
+    let sppr = sppr.ok_or_else(unsupported)?;
+    read_slide_solid_or_width_ln(sppr)
+}
+
 fn read_official_like_err_bars(el: &Element) -> Result<SeriesErrBars, Error> {
+    read_official_like_err_bars_kind(el, false)
+}
+
+fn read_official_like_err_bars_kind(el: &Element, slide: bool) -> Result<SeriesErrBars, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     if !el
         .attrs
@@ -2481,19 +3895,29 @@ fn read_official_like_err_bars(el: &Element) -> Result<SeriesErrBars, Error> {
     }
     let mut typ = None;
     let mut val = None;
-    let mut saw_fixed = false;
+    let mut val_kind = None;
+    let mut plus = Vec::new();
+    let mut minus = Vec::new();
     let mut end_caps = true;
+    let mut dir = ErrBarDir::Y;
+    let mut line_color = None;
+    let mut line_width = None;
     for child in el.element_children() {
-        if child.element_children().next().is_some() {
-            return Err(unsupported());
-        }
         match child.local_name() {
             "errDir" => {
-                if child.attr_local("val") != Some("y") {
+                if child.element_children().next().is_some() {
                     return Err(unsupported());
+                }
+                match child.attr_local("val") {
+                    Some("y") | None => {}
+                    Some("x") if slide => dir = ErrBarDir::X,
+                    _ => return Err(unsupported()),
                 }
             }
             "errBarType" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
                 typ = Some(match child.attr_local("val") {
                     Some("both") => ErrBarType::Both,
                     Some("plus") => ErrBarType::Plus,
@@ -2502,16 +3926,29 @@ fn read_official_like_err_bars(el: &Element) -> Result<SeriesErrBars, Error> {
                 });
             }
             "errValType" => {
-                if child.attr_local("val") != Some("fixedVal") {
+                if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
-                saw_fixed = true;
+                val_kind = Some(match child.attr_local("val") {
+                    Some("fixedVal") => ErrValKind::Fixed,
+                    Some("stdErr") if slide => ErrValKind::StdErr,
+                    Some("stdDev") if slide => ErrValKind::StdDev,
+                    Some("percentage") if slide => ErrValKind::Percentage,
+                    Some("cust") if slide => ErrValKind::Custom,
+                    _ => return Err(unsupported()),
+                });
             }
             "noEndCap" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
                 end_caps =
                     matches!(child.attr_local("val"), Some("0" | "false" | "off") | None);
             }
             "val" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
                 let parsed = child
                     .attr_local("val")
                     .and_then(|s| s.parse::<f64>().ok())
@@ -2519,25 +3956,69 @@ fn read_official_like_err_bars(el: &Element) -> Result<SeriesErrBars, Error> {
                     .ok_or_else(unsupported)?;
                 val = Some(parsed);
             }
+            "plus" if slide => {
+                plus = read_err_cust_values(child).ok_or_else(unsupported)?;
+            }
+            "minus" if slide => {
+                minus = read_err_cust_values(child).ok_or_else(unsupported)?;
+            }
+            "spPr" if slide => {
+                let (color, width) = read_slide_solid_or_width_ln(child)?;
+                line_color = color;
+                line_width = width;
+            }
             _ => return Err(unsupported()),
         }
     }
-    // Official gold writes errDir=y, errBarType=both, errValType=fixedVal,
-    // noEndCap=0, and val. Require the explicit type and a finite value;
-    // omitted errDir stays y as in OOXML. Other encodings stay NI.
-    if !saw_fixed {
-        return Err(unsupported());
-    }
     let typ = typ.ok_or_else(unsupported)?;
-    let fixed_val = val.ok_or_else(unsupported)?;
+    let kind = val_kind.ok_or_else(unsupported)?;
+    let fixed_val = match kind {
+        ErrValKind::Fixed | ErrValKind::Percentage | ErrValKind::StdDev => {
+            val.ok_or_else(unsupported)?
+        }
+        ErrValKind::StdErr => 0.0,
+        ErrValKind::Custom => {
+            if plus.is_empty() || minus.is_empty() {
+                return Err(unsupported());
+            }
+            0.0
+        }
+    };
     Ok(SeriesErrBars {
         typ,
+        kind,
         fixed_val,
+        plus,
+        minus,
         end_caps,
+        dir,
+        line_color,
+        line_width,
     })
 }
 
+fn read_err_cust_values(el: &Element) -> Option<Vec<f64>> {
+    let lit = el.child_by_local("numLit")?;
+    let mut out = Vec::new();
+    for pt in lit.children_by_local("pt") {
+        let v = pt.child_by_local("v")?.text_content().parse::<f64>().ok()?;
+        if !v.is_finite() || v < 0.0 {
+            return None;
+        }
+        out.push(v);
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
 fn standard_line_combo_wrapper(wrap: &Element) -> bool {
+    line_combo_wrapper(wrap, false)
+}
+
+fn line_combo_wrapper(wrap: &Element, slide: bool) -> bool {
     if wrap.local_name() != "lineChart" {
         return false;
     }
@@ -2545,9 +4026,11 @@ fn standard_line_combo_wrapper(wrap: &Element) -> bool {
         .child_by_local("grouping")
         .and_then(|el| el.attr_local("val"))
         .unwrap_or("standard");
+    // Excel keeps official F26 wrapper smooth=0. A slide may also paint
+    // an official-like smooth line with the existing line path.
     if grouping != "standard"
         || flag(wrap, "varyColors").unwrap_or(false)
-        || flag(wrap, "smooth").unwrap_or(false)
+        || (flag(wrap, "smooth").unwrap_or(false) && !slide)
     {
         return false;
     }
@@ -2562,10 +4045,12 @@ fn standard_line_combo_wrapper(wrap: &Element) -> bool {
     wrap.element_children()
         .filter(|el| el.local_name() == "ser")
         .all(|ser| {
-            ser.child_by_local("marker")
-                .and_then(|m| m.child_by_local("symbol"))
-                .and_then(|s| s.attr_local("val"))
-                == Some("none")
+            slide
+                || ser
+                    .child_by_local("marker")
+                    .and_then(|m| m.child_by_local("symbol"))
+                    .and_then(|s| s.attr_local("val"))
+                    == Some("none")
         })
 }
 
@@ -2592,32 +4077,196 @@ fn official_like_bar_line_wrappers(wrappers: &[&Element]) -> bool {
         && wrapper_ser_count(wrappers[1]) == 1
 }
 
+fn official_like_bar_area_wrappers(wrappers: &[&Element]) -> bool {
+    wrappers.len() == 2
+        && clustered_bar_wrapper(wrappers[0])
+        && standard_area_combo_wrapper(wrappers[1])
+        && wrapper_ser_count(wrappers[0]) == 1
+        && wrapper_ser_count(wrappers[1]) == 1
+}
+
+fn bar_chart_dir(wrap: &Element) -> Option<&str> {
+    if wrap.local_name() != "barChart" {
+        return None;
+    }
+    Some(
+        wrap.child_by_local("barDir")
+            .and_then(|el| el.attr_local("val"))
+            .unwrap_or("col"),
+    )
+}
+
+fn official_like_bar_col_wrappers(wrappers: &[&Element]) -> bool {
+    wrappers.len() == 2
+        && clustered_bar_wrapper(wrappers[0])
+        && clustered_col_wrapper(wrappers[1])
+        && wrapper_ser_count(wrappers[0]) == 1
+        && wrapper_ser_count(wrappers[1]) == 1
+}
+
+fn official_like_slide_secondary_wrappers(wrappers: &[&Element]) -> bool {
+    (wrappers.len() == 2 || wrappers.len() == 3)
+        && wrappers.iter().all(|wrap| {
+            wrapper_ser_count(wrap) == 1
+                && (clustered_col_wrapper(wrap)
+                    || clustered_bar_wrapper(wrap)
+                    || standard_line_combo_wrapper(wrap)
+                    || standard_area_combo_wrapper(wrap))
+        })
+}
+
+fn col_combo_wrapper(wrap: &Element, slide: bool) -> bool {
+    if wrap.local_name() != "barChart" {
+        return false;
+    }
+    let dir = wrap
+        .child_by_local("barDir")
+        .and_then(|el| el.attr_local("val"))
+        .unwrap_or("bar");
+    let grouping = wrap
+        .child_by_local("grouping")
+        .and_then(|el| el.attr_local("val"))
+        .unwrap_or("clustered");
+    // Excel keeps official F26 col grouping=clustered. A slide may also
+    // compose an already-locked stacked column path with a line.
+    let grouping_ok = grouping == "clustered" || (slide && grouping == "stacked");
+    dir == "col"
+        && grouping_ok
+        && !flag(wrap, "varyColors").unwrap_or(false)
+        && (number_val(wrap, "gapWidth").unwrap_or(150.0) - 150.0).abs() <= 1e-9
+        && number_val(wrap, "overlap").unwrap_or(0.0).abs() <= 1e-9
+}
+
+fn official_like_volume_stock_wrapper(wrap: &Element) -> bool {
+    if wrap.local_name() != "stockChart" || wrap.child_by_local("hiLowLines").is_none() {
+        return false;
+    }
+    let n = wrapper_ser_count(wrap);
+    let up = wrap.child_by_local("upDownBars");
+    match (n, up) {
+        (3, None) => true,
+        (4, Some(el)) => official_like_up_down_bars(el).is_some(),
+        _ => false,
+    }
+}
+
+fn official_like_volume_stock_combo(wrappers: &[&Element]) -> bool {
+    wrappers.len() == 2
+        && clustered_col_wrapper(wrappers[0])
+        && wrapper_ser_count(wrappers[0]) == 1
+        && official_like_volume_stock_wrapper(wrappers[1])
+}
+
+fn official_like_four_wrapper_combo(wrappers: &[&Element], slide: bool) -> bool {
+    if !slide || wrappers.len() != 4 {
+        return false;
+    }
+    let mut saw_col = false;
+    let mut saw_line = false;
+    let mut saw_area = false;
+    let mut saw_bar = false;
+    for wrap in wrappers {
+        if wrapper_ser_count(wrap) != 1 {
+            return false;
+        }
+        if clustered_col_wrapper(wrap) && !saw_col {
+            saw_col = true;
+        } else if line_combo_wrapper(wrap, true) && !saw_line {
+            saw_line = true;
+        } else if standard_area_combo_wrapper(wrap) && !saw_area {
+            saw_area = true;
+        } else if clustered_bar_wrapper(wrap) && !saw_bar {
+            saw_bar = true;
+        } else {
+            return false;
+        }
+    }
+    saw_col && saw_line && saw_area && saw_bar
+}
+
+fn official_like_three_wrapper_combo(wrappers: &[&Element], slide: bool) -> bool {
+    if !slide || wrappers.len() != 3 {
+        return false;
+    }
+    let mut saw_col = false;
+    let mut saw_line = false;
+    let mut saw_area = false;
+    for wrap in wrappers {
+        if wrapper_ser_count(wrap) != 1 {
+            return false;
+        }
+        if clustered_col_wrapper(wrap) && !saw_col {
+            saw_col = true;
+        } else if line_combo_wrapper(wrap, true) && !saw_line {
+            saw_line = true;
+        } else if standard_area_combo_wrapper(wrap) && !saw_area {
+            saw_area = true;
+        } else {
+            return false;
+        }
+    }
+    saw_col && saw_line && saw_area
+}
+
 /// Official F26 shared-primary combos: clustered col + standard line
 /// (1 or 2 column series), or standard area + clustered col (1+1), sharing
 /// one catAx/valAx pair with crossBetween=between. Close-enough composition
 /// of already-locked paint paths; not a general F26 combo lock.
-fn official_like_shared_primary_combo(wrappers: &[&Element]) -> Result<(), Error> {
+/// A slide may also paint 3 column series, a stacked col+line, line+area,
+/// bar+area, line+bar, area+bar, line+col, area+line, bar+col, col+bar,
+/// a three-wrapper col+line+area, a four-wrapper col+line+area+bar,
+/// or a volume (vhlc/vohlc) stock.
+fn official_like_shared_primary_combo(
+    wrappers: &[&Element],
+    slide: bool,
+) -> Result<(), Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
-    if wrappers.len() != 2 {
+    if wrappers.len() != 2 && wrappers.len() != 3 && !(slide && wrappers.len() == 4) {
         return Err(unsupported());
     }
-    let ids0 = wrapper_ax_ids(wrappers[0]);
-    let ids1 = wrapper_ax_ids(wrappers[1]);
-    if ids0.len() != 2 || ids1.len() != 2 {
+    let ids: Vec<Vec<_>> = wrappers.iter().map(|wrap| wrapper_ax_ids(wrap)).collect();
+    // Official PowerPoint exports a clustered-col + pieChart combo whose pie
+    // wrapper has no axId. Slide-only; Excel leftover gates stay closed.
+    if official_like_col_pie_combo(wrappers, slide) {
+        return Ok(());
+    }
+    if ids.iter().any(|pair| pair.len() != 2) {
         return Err(unsupported());
     }
-    let same_axes = ids0.iter().all(|id| ids1.contains(id)) && ids1.iter().all(|id| ids0.contains(id));
+    let same_axes = ids.iter().all(|pair| {
+        pair.iter().all(|id| ids[0].contains(id)) && ids[0].iter().all(|id| pair.contains(id))
+    });
     if !same_axes {
         return Err(unsupported());
     }
-    for wrap in wrappers {
-        data_labels_hidden(wrap.child_by_local("dLbls"))?;
+    // A slide may paint wrapper showVal on already-locked combo types.
+    // Excel leftover thresholds still require hidden labels.
+    if !slide {
+        for wrap in wrappers {
+            data_labels_hidden(wrap.child_by_local("dLbls"))?;
+        }
+    }
+    if wrappers.len() == 4 {
+        if official_like_four_wrapper_combo(wrappers, slide) {
+            return Ok(());
+        }
+        return Err(unsupported());
+    }
+    if wrappers.len() == 3 {
+        if official_like_three_wrapper_combo(wrappers, slide) {
+            return Ok(());
+        }
+        return Err(unsupported());
     }
     let n0 = wrapper_ser_count(wrappers[0]);
     let n1 = wrapper_ser_count(wrappers[1]);
-    let col_line = clustered_col_wrapper(wrappers[0])
-        && standard_line_combo_wrapper(wrappers[1])
-        && (n0 == 1 || n0 == 2)
+    // Excel keeps official F26 marker=none on the line wrapper. A slide may
+    // also paint auto or shaped markers with the existing line path.
+    let line_ok = line_combo_wrapper(wrappers[1], slide);
+    let n0_col_ok = n0 == 1 || n0 == 2 || (slide && n0 == 3);
+    let col_line = col_combo_wrapper(wrappers[0], slide)
+        && line_ok
+        && n0_col_ok
         && n1 == 1;
     let area_col = standard_area_combo_wrapper(wrappers[0])
         && clustered_col_wrapper(wrappers[1])
@@ -2627,11 +4276,110 @@ fn official_like_shared_primary_combo(wrappers: &[&Element]) -> Result<(), Error
         && standard_area_combo_wrapper(wrappers[1])
         && n0 == 1
         && n1 == 1;
-    if col_line || area_col || col_area {
+    // Close-enough composition of already-locked bar and line paths on a
+    // shared primary axis pair; not a general F26 combo lock.
+    let bar_line = slide
+        && clustered_bar_wrapper(wrappers[0])
+        && line_ok
+        && n0 == 1
+        && n1 == 1;
+    let line_area = slide
+        && line_combo_wrapper(wrappers[0], slide)
+        && standard_area_combo_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
+    let bar_area = slide
+        && clustered_bar_wrapper(wrappers[0])
+        && standard_area_combo_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
+    // Reversed wrapper order: official PowerPoint exports these on a
+    // shared primary pair. Slide-only; Excel leftover gates stay closed.
+    let line_bar = slide
+        && line_combo_wrapper(wrappers[0], slide)
+        && clustered_bar_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
+    let area_bar = slide
+        && standard_area_combo_wrapper(wrappers[0])
+        && clustered_bar_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
+    let line_col = slide
+        && line_combo_wrapper(wrappers[0], slide)
+        && clustered_col_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
+    let area_line = slide
+        && standard_area_combo_wrapper(wrappers[0])
+        && line_combo_wrapper(wrappers[1], slide)
+        && n0 == 1
+        && n1 == 1;
+    let bar_col = slide
+        && clustered_bar_wrapper(wrappers[0])
+        && clustered_col_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
+    let col_bar = slide
+        && clustered_col_wrapper(wrappers[0])
+        && clustered_bar_wrapper(wrappers[1])
+        && n0 == 1
+        && n1 == 1;
+    let volume_stock = slide && official_like_volume_stock_combo(wrappers);
+    let col_scatter = official_like_col_scatter_combo(wrappers, slide);
+    if col_line
+        || area_col
+        || col_area
+        || bar_line
+        || line_area
+        || bar_area
+        || line_bar
+        || area_bar
+        || line_col
+        || area_line
+        || bar_col
+        || col_bar
+        || volume_stock
+        || col_scatter
+    {
         Ok(())
     } else {
         Err(unsupported())
     }
+}
+
+
+fn official_like_col_scatter_combo(wrappers: &[&Element], slide: bool) -> bool {
+    if !slide || wrappers.len() != 2 {
+        return false;
+    }
+    if !clustered_col_wrapper(wrappers[0]) || wrappers[1].local_name() != "scatterChart" {
+        return false;
+    }
+    if wrapper_ser_count(wrappers[0]) != 1 || wrapper_ser_count(wrappers[1]) != 1 {
+        return false;
+    }
+    if flag(wrappers[1], "varyColors").unwrap_or(false) {
+        return false;
+    }
+    let style = wrappers[1]
+        .child_by_local("scatterStyle")
+        .and_then(|el| el.attr_local("val"))
+        .unwrap_or("lineMarker");
+    matches!(style, "lineMarker" | "marker" | "line")
+}
+
+fn official_like_col_pie_combo(wrappers: &[&Element], slide: bool) -> bool {
+    if !slide || wrappers.len() != 2 {
+        return false;
+    }
+    if !clustered_col_wrapper(wrappers[0]) || wrappers[1].local_name() != "pieChart" {
+        return false;
+    }
+    if wrapper_ser_count(wrappers[0]) != 1 || wrapper_ser_count(wrappers[1]) != 1 {
+        return false;
+    }
+    wrapper_ax_ids(wrappers[0]).len() == 2 && wrapper_ax_ids(wrappers[1]).is_empty()
 }
 
 
@@ -2755,6 +4503,7 @@ pub(super) fn read_line_series(
     dpi: RenderDpi,
     slot: usize,
     explicit_pens: bool,
+    slide: bool,
 ) -> Result<LineSeriesStyle, Error> {
     // Official-like standard line series may set c:smooth=1. The
     // StandardLine arm still rejects combo / radar / stacked / 3D /
@@ -2768,7 +4517,7 @@ pub(super) fn read_line_series(
     let mut width = excel_chart_line_width_px(dpi.pt_to_px_font(2.25));
     let mut color = None;
     if let Some(sp) = ser.child_by_local("spPr") {
-        let style = read_line_sp_pr(sp, accents, dpi, explicit_pens)?;
+        let style = read_line_sp_pr(sp, accents, dpi, explicit_pens, slide)?;
         dash = style.dash;
         cap = style.cap;
         join = style.join;
@@ -2779,7 +4528,8 @@ pub(super) fn read_line_series(
     if color.is_none() {
         color = series_color(ser, accents);
     }
-    let (marker, marker_color) = read_line_marker(ser, accents, dpi, slot)?;
+    let (marker, marker_color, marker_hollow, marker_line) =
+        read_line_marker(ser, accents, dpi, slot, slide)?;
     Ok(LineSeriesStyle {
         dash,
         cap,
@@ -2789,6 +4539,8 @@ pub(super) fn read_line_series(
         width,
         marker,
         marker_color,
+        marker_hollow,
+        marker_line,
         smooth: flag(ser, "smooth").unwrap_or(false),
     })
 }
@@ -2798,6 +4550,7 @@ pub(super) fn read_line_sp_pr(
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
     explicit_pens: bool,
+    allow_slide_preset_dash: bool,
 ) -> Result<LineSeriesStyle, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let mut dash = None;
@@ -2815,7 +4568,7 @@ pub(super) fn read_line_sp_pr(
                 }
             }
             "ln" => {
-                let line = read_ln_with_caps(child, accents, width, dpi, explicit_pens)?;
+                let line = read_ln_ex(child, accents, width, dpi, explicit_pens, allow_slide_preset_dash)?;
                 dash = line.dash;
                 cap = line.cap;
                 join = line.join;
@@ -2842,6 +4595,8 @@ pub(super) fn read_line_sp_pr(
         width,
         marker: MarkerKind::None,
         marker_color: None,
+        marker_hollow: false,
+        marker_line: None,
         smooth: false,
     })
 }
@@ -2856,6 +4611,10 @@ pub(super) fn read_solid_ln(
 }
 
 pub(super) fn read_ln_with_caps(ln: &Element, accents: [[u8;3];6], default_width: f64, dpi: RenderDpi, explicit_caps: bool) -> Result<LineSeriesStyle, Error> {
+    read_ln_ex(ln, accents, default_width, dpi, explicit_caps, false)
+}
+
+fn read_ln_ex(ln: &Element, accents: [[u8;3];6], default_width: f64, dpi: RenderDpi, explicit_caps: bool, allow_slide_preset_dash: bool) -> Result<LineSeriesStyle, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     // Omitted cap deliberately retains the accepted chart baseline, not a new
     // guessed global default. Only explicit cap values are expanded here.
@@ -2957,7 +4716,12 @@ pub(super) fn read_ln_with_caps(ln: &Element, accents: [[u8;3];6], default_width
                     // widths, other hosts, and inferred COM weights stay out.
                     let explicit_w = ln.attr_local("w");
                     let parsed_w = explicit_w.and_then(|v| v.parse::<f64>().ok());
-                    if !explicit_caps
+                    // Official PowerPoint 16 paints a slide scatter series
+                    // with official-like a:prstDash. Reuse the existing
+                    // preset dash sampler without opening the explicit-pen
+                    // width, compound, cap, or line-end path. Excel leftover
+                    // still rejects a dashed scatter pen.
+                    if !(explicit_caps || allow_slide_preset_dash)
                         || (explicit_w.is_some()
                             && parsed_w.is_none_or(|w| !w.is_finite() || w <= 0.0))
                         || child.element_children().next().is_some()
@@ -3053,6 +4817,8 @@ pub(super) fn read_ln_with_caps(ln: &Element, accents: [[u8;3];6], default_width
         width,
         marker: MarkerKind::None,
         marker_color: None,
+        marker_hollow: false,
+        marker_line: None,
         smooth: false,
     })
 }
@@ -3062,11 +4828,14 @@ pub(super) fn read_line_marker(
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
     slot: usize,
-) -> Result<(MarkerKind, Option<[u8; 3]>), Error> {
+    slide: bool,
+) -> Result<(MarkerKind, Option<[u8; 3]>, bool, Option<MarkerLine>), Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let Some(marker) = ser.child_by_local("marker") else {
         return Ok((
             shaped_marker(default_marker_symbol(slot), OMITTED_MARKER_SIZE_PT, dpi),
+            None,
+            false,
             None,
         ));
     };
@@ -3075,7 +4844,7 @@ pub(super) fn read_line_marker(
         .and_then(|el| el.attr_local("val"))
         .unwrap_or("auto");
     if symbol == "none" {
-        return Ok((MarkerKind::None, None));
+        return Ok((MarkerKind::None, None, false, None));
     }
     let symbol = if symbol == "auto" {
         default_marker_symbol(slot)
@@ -3087,15 +4856,30 @@ pub(super) fn read_line_marker(
         return Err(unsupported());
     }
     let mut marker_color = None;
+    let mut marker_hollow = false;
+    let mut marker_line = None;
     if let Some(sp) = marker.child_by_local("spPr") {
         for child in sp.element_children() {
             match child.local_name() {
                 "solidFill" => {
                     marker_color = Some(color_of_slot(child, &accents).ok_or_else(unsupported)?);
                 }
-                "noFill" => return Err(unsupported()),
+                "noFill" => {
+                    if !slide {
+                        return Err(unsupported());
+                    }
+                    marker_hollow = true;
+                }
                 "ln" => {
-                    let _ = read_solid_ln(child, accents, 1.0, dpi)?;
+                    let style = read_solid_ln(child, accents, 1.0, dpi)?;
+                    if let Some(color) = style.color {
+                        if style.visible && style.width > 0.0 {
+                            marker_line = Some(MarkerLine {
+                                color,
+                                width: style.width,
+                            });
+                        }
+                    }
                 }
                 "effectLst" => {
                     if child.element_children().next().is_some() {
@@ -3106,7 +4890,12 @@ pub(super) fn read_line_marker(
             }
         }
     }
-    Ok((shaped_marker(symbol, size_pt, dpi), marker_color))
+    Ok((
+        shaped_marker(symbol, size_pt, dpi),
+        marker_color,
+        marker_hollow,
+        marker_line,
+    ))
 }
 
 pub(super) fn pie_first_slice_ang(wrapper: &Element) -> Result<f64, Error> {
@@ -3137,7 +4926,7 @@ pub(super) fn pie_first_slice_ang(wrapper: &Element) -> Result<f64, Error> {
 /// official F38 0° / 90° `a:lin` encodings (flip none, rotWithShape 1,
 /// scaled 1, opaque or straight-alpha sRGB stops, empty tileRect, no path
 /// shade) are accepted. Close-enough, not a unique official-matrix lock.
-fn read_pie_sector_linear(grad: &Element) -> Result<LinearFrameGrad, Error> {
+fn read_pie_sector_linear(grad: &Element, slide: bool) -> Result<LinearFrameGrad, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let flip = grad.attr_local("flip").unwrap_or("none");
     if flip != "none" {
@@ -3157,17 +4946,24 @@ fn read_pie_sector_linear(grad: &Element) -> Result<LinearFrameGrad, Error> {
             _ => return Err(unsupported()),
         }
     }
-    let lin = lin.ok_or_else(unsupported)?;
     let gs_lst = gs_lst.ok_or_else(unsupported)?;
-    let scaled = lin.attr_local("scaled").unwrap_or("1");
-    if scaled != "1" {
+    // Official PowerPoint 16 of omitted a:lin, or a:lin ang=0 scaled=0, is
+    // the same horizontal field as the F38 0° / scaled=1 encoding. A slide
+    // accepts those official-same forms. Excel leftover F38 stays NI.
+    let ang: i64 = if let Some(lin) = lin {
+        let scaled = lin.attr_local("scaled").unwrap_or("1");
+        if scaled != "1" && !(slide && scaled == "0") {
+            return Err(unsupported());
+        }
+        lin.attr_local("ang")
+            .ok_or_else(unsupported)?
+            .parse()
+            .map_err(|_| unsupported())?
+    } else if slide {
+        LINEAR_ANG_HORIZONTAL
+    } else {
         return Err(unsupported());
-    }
-    let ang: i64 = lin
-        .attr_local("ang")
-        .ok_or_else(unsupported)?
-        .parse()
-        .map_err(|_| unsupported())?;
+    };
     if ang != LINEAR_ANG_HORIZONTAL && ang != LINEAR_ANG_VERTICAL {
         return Err(unsupported());
     }
@@ -3244,6 +5040,7 @@ pub(super) fn read_pie_series_style(
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
     allow_sector_grad: bool,
+    slide: bool,
 ) -> Result<LineSeriesStyle, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     data_labels_hidden(ser.child_by_local("dLbls"))?;
@@ -3261,7 +5058,7 @@ pub(super) fn read_pie_series_style(
         }
     }
     if let Some(sp) = ser.child_by_local("spPr") {
-        let _ = read_pie_sp_pr(sp, accents, dpi, allow_sector_grad)?;
+        let _ = read_pie_sp_pr(sp, accents, dpi, allow_sector_grad, slide)?;
     }
     Ok(LineSeriesStyle {
         join: stroke::Join::Round,
@@ -3272,6 +5069,8 @@ pub(super) fn read_pie_series_style(
         width: 0.0,
         marker: MarkerKind::None,
         marker_color: None,
+        marker_hollow: false,
+        marker_line: None,
         smooth: false,
     })
 }
@@ -3357,6 +5156,7 @@ pub(super) fn read_pie_sp_pr(
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
     allow_sector_grad: bool,
+    slide: bool,
 ) -> Result<Option<SliceFill>, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let mut fill = None;
@@ -3380,9 +5180,19 @@ pub(super) fn read_pie_sp_pr(
                 if !allow_sector_grad || no_fill || fill.is_some() {
                     return Err(unsupported());
                 }
-                fill = Some(SliceFill::from_linear(read_pie_sector_linear(child)?));
+                fill = Some(SliceFill::from_linear(read_pie_sector_linear(child, slide)?));
             }
-            "pattFill" | "blipFill" => return Err(unsupported()),
+            "pattFill" => {
+                // Excel leftover F38 pie pattFill stays NI. Slide-only
+                // official-like opaque pattern reuses the area parser.
+                if !slide || !allow_sector_grad || no_fill || fill.is_some() {
+                    return Err(unsupported());
+                }
+                fill = Some(SliceFill::from_pattern(read_official_like_area_pattern(
+                    child, accents,
+                )?));
+            }
+            "blipFill" => return Err(unsupported()),
             "ln" => {
                 let line = read_solid_ln(child, accents, 0.0, dpi)?;
                 if line.visible {
@@ -3411,6 +5221,7 @@ pub(super) fn read_pie_point_colors(
     n: usize,
     dpi: RenderDpi,
     allow_sector_grad: bool,
+    slide: bool,
 ) -> Result<
     (
         Vec<Option<[u8; 3]>>,
@@ -3428,7 +5239,7 @@ pub(super) fn read_pie_point_colors(
         _ => return Err(unsupported()),
     };
     let series_fill = match ser.child_by_local("spPr") {
-        Some(sp) => read_pie_sp_pr(sp, accents, dpi, allow_sector_grad)?,
+        Some(sp) => read_pie_sp_pr(sp, accents, dpi, allow_sector_grad, slide)?,
         None => None,
     };
     let mut colors = vec![None; n];
@@ -3478,7 +5289,7 @@ pub(super) fn read_pie_point_colors(
             }
         }
         if let Some(sp) = dpt.child_by_local("spPr") {
-            if let Some(fill) = read_pie_sp_pr(sp, accents, dpi, allow_sector_grad)? {
+            if let Some(fill) = read_pie_sp_pr(sp, accents, dpi, allow_sector_grad, slide)? {
                 if fill.alpha > 0 {
                     colors[idx] = Some(fill.color);
                 }
@@ -3494,6 +5305,7 @@ pub(super) fn read_area_series(
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
     allow_complex_fills: bool,
+    slide: bool,
 ) -> Result<AreaSeriesStyle, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     if flag(ser, "smooth").unwrap_or(false) {
@@ -3515,9 +5327,11 @@ pub(super) fn read_area_series(
     let mut fill_alpha = 255u8;
     let mut no_fill = false;
     let mut pattern = None;
+    let mut linear = None;
     let mut line_visible = false;
     let mut line_width = dpi.pt_to_px_font(2.25);
     let mut line_color = None;
+    let mut dash = None;
     let mut saw_fill = false;
     let mut saw_hidden_ext = false;
     if let Some(sp) = ser.child_by_local("spPr") {
@@ -3547,16 +5361,36 @@ pub(super) fn read_area_series(
                     pattern = Some(read_official_like_area_pattern(child, accents)?);
                     fill = Some(pattern.as_ref().unwrap().fg);
                 }
+                "gradFill" => {
+                    // Excel leftover F33 still rejects a series gradFill.
+                    if !slide || !allow_complex_fills || saw_fill {
+                        return Err(unsupported());
+                    }
+                    saw_fill = true;
+                    let grad = read_slide_area_grad(child)?;
+                    fill = Some(grad.sample(0.0));
+                    linear = Some(grad);
+                }
                 "ln" => {
                     if let Some(solid) = child.child_by_local("solidFill") {
                         if color_has_non_opaque_alpha(solid) {
                             return Err(unsupported());
                         }
                     }
-                    let line = read_solid_ln(child, accents, line_width, dpi)?;
+                    // Official PowerPoint 16 paints an area series with an
+                    // official-like a:prstDash. A slide reuses the existing
+                    // dashed stroke on the area outline. Non-round caps and
+                    // the explicit-pen path stay NI. Excel leftover still
+                    // rejects a dashed area pen.
+                    let line = if slide {
+                        read_ln_ex(child, accents, line_width, dpi, false, true)?
+                    } else {
+                        read_solid_ln(child, accents, line_width, dpi)?
+                    };
                     line_visible = line.visible;
                     line_width = line.width;
                     line_color = line.color;
+                    dash = line.dash;
                 }
                 "effectLst" => {
                     if child.element_children().next().is_some() {
@@ -3578,9 +5412,11 @@ pub(super) fn read_area_series(
         fill_alpha,
         no_fill,
         pattern,
+        linear,
         line_visible,
         line_width,
         line_color,
+        dash,
     })
 }
 
@@ -3622,6 +5458,223 @@ fn read_official_like_area_solid(
         }
     }
     Ok((color, alpha))
+}
+
+
+fn merge_point_label_visibility(
+    wrapper: PointLabelVisibility,
+    series: PointLabelVisibility,
+) -> PointLabelVisibility {
+    let mut deleted = wrapper.deleted;
+    let mut shown = wrapper.shown;
+    for idx in series.deleted {
+        shown.retain(|item| *item != idx);
+        if !deleted.contains(&idx) {
+            deleted.push(idx);
+        }
+    }
+    for idx in series.shown {
+        deleted.retain(|item| *item != idx);
+        if !shown.contains(&idx) {
+            shown.push(idx);
+        }
+    }
+    deleted.sort_unstable();
+    shown.sort_unstable();
+    PointLabelVisibility { deleted, shown }
+}
+
+/// Slide-only official-like area series gradFill: srgb stops, optional
+/// `a:lin` (omitted defaults to horizontal, same as the frame parser).
+/// A path shade stays skipped. Close-enough plot-rect sampling; not a
+/// unique official-matrix lock. Excel leftover F33 stays NI.
+/// Slide-only official-like column/bar series fill: a:noFill, a:pattFill,
+/// or a:gradFill (srgb stops; omitted a:lin uses the horizontal default).
+/// Path shade and other fills are not invented; the caller keeps the
+/// existing default solid. Excel leftover still ignores these fills.
+/// Slide-only official-like column/bar `a:ln`: opaque srgb solid with an
+/// explicit width. Fancy dash, compound, cap, or line ends are ignored
+/// (no outline), not invented, and do not skip the chart. Excel leftover
+/// does not paint this series outline.
+fn read_slide_official_like_bar_outline(
+    sp: &Element,
+    accents: [[u8; 3]; 6],
+) -> Option<FrameLine> {
+    let ln = sp.child_by_local("ln")?;
+    if let Some(cap) = ln.attr_local("cap") {
+        if cap != "rnd" {
+            return None;
+        }
+    }
+    if let Some(cmpd) = ln.attr_local("cmpd") {
+        if cmpd != "sng" {
+            return None;
+        }
+    }
+    if let Some(algn) = ln.attr_local("algn") {
+        if algn != "ctr" {
+            return None;
+        }
+    }
+    let width_emu: f64 = ln
+        .attr_local("w")?
+        .parse()
+        .ok()
+        .filter(|v: &f64| v.is_finite() && *v > 0.0)?;
+    let mut color = None;
+    for child in ln.element_children() {
+        match child.local_name() {
+            "solidFill" if color.is_none() => {
+                if color_has_non_opaque_alpha(child) {
+                    return None;
+                }
+                let node = pie_color_node(child)?;
+                if node.local_name() != "srgbClr" || node.element_children().next().is_some() {
+                    return None;
+                }
+                color = Some(color_of_slot(child, &accents)?);
+            }
+            "prstDash" => {
+                let val = child.attr_local("val").unwrap_or("solid");
+                if val != "solid" {
+                    return None;
+                }
+            }
+            "extLst" => {}
+            _ => return None,
+        }
+    }
+    Some(FrameLine {
+        color: color?,
+        alpha: 255,
+        width_emu,
+    })
+}
+
+fn read_slide_col_bar_complex_fill(
+    sp: &Element,
+    accents: [[u8; 3]; 6],
+) -> Option<SlideColBarFill> {
+    let mut fill = None;
+    for child in sp.element_children() {
+        match child.local_name() {
+            "noFill" if fill.is_none() && official_like_empty_chart_decor(child) => {
+                fill = Some(SlideColBarFill::NoFill);
+            }
+            "pattFill" if fill.is_none() => {
+                fill = Some(SlideColBarFill::Pattern(
+                    read_official_like_area_pattern(child, accents).ok()?,
+                ));
+            }
+            "gradFill" if fill.is_none() => {
+                fill = Some(SlideColBarFill::Linear(read_slide_area_grad(child).ok()?));
+            }
+            "solidFill" if fill.is_none() => {
+                if color_has_non_opaque_alpha(child) {
+                    return None;
+                }
+                fill = Some(SlideColBarFill::Solid(color_of_slot(child, &accents)?));
+            }
+            "ln" | "effectLst" | "extLst" => {}
+            _ => return None,
+        }
+    }
+    fill
+}
+
+fn read_slide_area_grad(grad: &Element) -> Result<LinearFrameGrad, Error> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    let flip = grad.attr_local("flip").unwrap_or("none");
+    if flip != "none" {
+        return Err(unsupported());
+    }
+    let rot = grad.attr_local("rotWithShape").unwrap_or("1");
+    if rot != "1" {
+        return Err(unsupported());
+    }
+    let mut gs_lst = None;
+    let mut lin = None;
+    for child in grad.element_children() {
+        match child.local_name() {
+            "gsLst" if gs_lst.is_none() => gs_lst = Some(child),
+            "lin" if lin.is_none() => lin = Some(child),
+            "tileRect" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    let gs_lst = gs_lst.ok_or_else(unsupported)?;
+    let mut ang = LINEAR_ANG_HORIZONTAL;
+    if let Some(lin) = lin {
+        if let Some(raw) = lin.attr_local("ang") {
+            ang = raw.parse().map_err(|_| unsupported())?;
+        }
+    }
+    let mut raw_stops = Vec::new();
+    let mut any_alpha = false;
+    for gs in gs_lst.element_children() {
+        if gs.local_name() != "gs" {
+            return Err(unsupported());
+        }
+        let pos: u32 = gs
+            .attr_local("pos")
+            .ok_or_else(unsupported)?
+            .parse()
+            .map_err(|_| unsupported())?;
+        let mut colors = gs.element_children();
+        let color = colors.next().ok_or_else(unsupported)?;
+        if colors.next().is_some() {
+            return Err(unsupported());
+        }
+        if color.local_name() != "srgbClr" {
+            return Err(unsupported());
+        }
+        let rgb = parse_hex(color.attr_local("val").ok_or_else(unsupported)?)
+            .ok_or_else(unsupported)?;
+        let mut alpha = 255u8;
+        let mut saw_alpha = false;
+        for child in color.element_children() {
+            match child.local_name() {
+                "alpha" => {
+                    if saw_alpha {
+                        return Err(unsupported());
+                    }
+                    saw_alpha = true;
+                    let raw = child.attr_local("val").ok_or_else(unsupported)?;
+                    let val = raw
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite() && *v >= 0.0 && *v <= 100_000.0)
+                        .ok_or_else(unsupported)?;
+                    alpha = ooxml_alpha_to_u8(val.round() as u32);
+                }
+                _ => return Err(unsupported()),
+            }
+        }
+        if alpha != 255 {
+            any_alpha = true;
+        }
+        raw_stops.push((pos, rgb, alpha));
+    }
+    let use_close = any_alpha
+        || raw_stops.len() < 2
+        || raw_stops.first().is_some_and(|s| s.0 != 0)
+        || raw_stops.last().is_some_and(|s| s.0 != 100_000)
+        || {
+            let mut ordered = raw_stops.clone();
+            ordered.sort_by_key(|s| s.0);
+            ordered.windows(2).any(|pair| pair[0].0 == pair[1].0)
+        };
+    let stops = if use_close {
+        gradient::StopTable::close_enough(raw_stops).ok_or_else(unsupported)?
+    } else {
+        gradient::StopTable::new(raw_stops.into_iter().map(|(p, c, _)| (p, c)).collect())
+            .ok_or_else(unsupported)?
+    };
+    Ok(LinearFrameGrad {
+        stops,
+        ang,
+        path: None,
+    })
 }
 
 fn read_official_like_area_pattern(
@@ -3774,6 +5827,83 @@ pub(super) fn value_label_text(value: f64) -> Option<String> {
     Some(text)
 }
 
+/// Slide-only close-enough dLbl numFmt. Official PowerPoint 16
+/// formatCode=0.00 keeps two fraction digits and formatCode=0.0 keeps
+/// one, including trailing zeros. This is not a unique official
+/// format-engine lock. Other codes stay NI.
+pub(super) fn value_label_text_formatted(value: f64, format: LabelNumFormat) -> Option<String> {
+    match format {
+        LabelNumFormat::General => value_label_text(value),
+        LabelNumFormat::FixedOne => {
+            if !value.is_finite() || value.abs() >= 100_000_000_000.0 {
+                None
+            } else {
+                Some(format!("{value:.1}"))
+            }
+        }
+        LabelNumFormat::FixedTwo => {
+            if !value.is_finite() || value.abs() >= 100_000_000_000.0 {
+                None
+            } else {
+                Some(format!("{value:.2}"))
+            }
+        }
+        LabelNumFormat::FixedThree => {
+            if !value.is_finite() || value.abs() >= 100_000_000_000.0 {
+                None
+            } else {
+                Some(format!("{value:.3}"))
+            }
+        }
+    }
+}
+
+/// Slide-only close-enough label text. Official pie percent uses half-up
+/// rounding of value/sum (4/9 -> 45%). Category + percent is "A, 22%".
+/// This is not a unique official format lock.
+pub(super) fn point_label_text(
+    chart: &ColumnChart,
+    ser: &Series,
+    index: usize,
+    value: f64,
+    percent_sum: Option<f64>,
+) -> Option<String> {
+    if ser.value_label.is_none() {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if ser.label_show_ser {
+        if !ser.name.is_empty() {
+            parts.push(ser.name.clone());
+        }
+    }
+    if ser.label_show_cat {
+        if let Some(cat) = chart.categories.get(index) {
+            if !cat.is_empty() {
+                parts.push(cat.clone());
+            }
+        }
+    }
+    if ser.label_show_val {
+        if let Some(text) = value_label_text_formatted(value, ser.label_num_format) {
+            parts.push(text);
+        }
+    }
+    if ser.label_show_percent {
+        if let Some(sum) = percent_sum.filter(|sum| *sum > 0.0 && value.is_finite()) {
+            let pct = (value.abs() / sum * 100.0).round();
+            if pct.is_finite() {
+                parts.push(format!("{pct:.0}%"));
+            }
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(", "))
+    }
+}
+
 /// Series-level point visibility is a general rule, not a unique pixel lock.
 /// `delete=true` or `showVal=false` hides that label; `delete=false` or
 /// `showVal=true` keeps it. Known Excel editing identity extensions stay
@@ -3908,10 +6038,27 @@ pub(super) fn read_value_label(
     ser: &Element,
     kind: PlotKind,
 ) -> Result<Option<ValueLabel>, Error> {
+    Ok(read_value_label_spec(wrapper, ser, kind, false)?.map(|spec| spec.position))
+}
+
+pub(super) fn read_value_label_spec(
+    wrapper: &Element,
+    ser: &Element,
+    kind: PlotKind,
+    slide: bool,
+) -> Result<Option<ValueLabelSpec>, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let mut visible = false;
-    let mut position = if kind == PlotKind::StandardLine {
+    let mut show_val = false;
+    let mut show_cat = false;
+    let mut show_percent = false;
+    let mut show_ser = false;
+    let mut show_legend_key = false;
+    let mut num_format = LabelNumFormat::General;
+    let mut position = if matches!(kind, PlotKind::StandardLine | PlotKind::Scatter { .. }) {
         "r"
+    } else if matches!(kind, PlotKind::StandardArea | PlotKind::Pie) {
+        "ctr"
     } else {
         "outEnd"
     };
@@ -3928,29 +6075,46 @@ pub(super) fn read_value_label(
             continue;
         }
         if labels.element_children().any(|e| e.local_name() == "dLbl") {
-            if !series_level {
+            // Excel leftover still rejects a wrapper-level dLbl. A slide
+            // may paint official-like per-point showVal from either level.
+            if !series_level && !slide {
                 return Err(unsupported());
             }
             // Shape is checked here even for this parser's direct callers;
             // read_chart additionally checks indices against real values.
             read_deleted_label_points(Some(labels), usize::MAX)?;
         }
-        for name in [
-            "showLegendKey",
-            "showCatName",
-            "showSerName",
-            "showPercent",
-        ] {
-            if flag(labels, name).unwrap_or(false) {
+        if let Some(v) = flag(labels, "showSerName") {
+            if v && !slide {
                 return Err(unsupported());
             }
+            show_ser = v;
+        }
+        if let Some(v) = flag(labels, "showLegendKey") {
+            if v && !slide {
+                return Err(unsupported());
+            }
+            show_legend_key = v;
+        }
+        if let Some(v) = flag(labels, "showCatName") {
+            if v && !slide {
+                return Err(unsupported());
+            }
+            show_cat = v;
+        }
+        if let Some(v) = flag(labels, "showPercent") {
+            if v && (!slide || !matches!(kind, PlotKind::Pie)) {
+                return Err(unsupported());
+            }
+            show_percent = v;
         }
         // showLeaderLines is not a content flag: official F24 pie3D and F25
         // radar/stock write it on hidden dLbls. Reject only when labels are
         // visible (leader geometry is not locked).
         if let Some(v) = flag(labels, "showVal") {
-            visible = v;
+            show_val = v;
         }
+        visible = show_val || show_cat || show_percent || show_ser || show_legend_key;
         if let Some(p) = labels
             .child_by_local("dLblPos")
             .and_then(|e| e.attr_local("val"))
@@ -3961,9 +6125,13 @@ pub(super) fn read_value_label(
     if !visible {
         return Ok(None);
     }
-    if configs
-        .iter()
-        .any(|(_, labels)| flag(labels, "showLeaderLines").unwrap_or(false))
+    // showLeaderLines is often written on official packages. Default pie or
+    // doughnut leaders are inert. Leader geometry is not locked — a slide
+    // still paints the labels and does not invent leader paths. Excel stays NI.
+    if !slide
+        && configs
+            .iter()
+            .any(|(_, labels)| flag(labels, "showLeaderLines").unwrap_or(false))
     {
         return Err(unsupported());
     }
@@ -3985,8 +6153,28 @@ pub(super) fn read_value_label(
                         }
                     }
                 }
-                "numFmt" if child.attr_local("formatCode").unwrap_or("General") != "General" => {
-                    return Err(unsupported())
+                "numFmt" => {
+                    let code = child.attr_local("formatCode").unwrap_or("General");
+                    if code == "General" {
+                    } else if slide && code == "0.00" {
+                        // Official PowerPoint 16 paints clustered and stacked
+                        // column showVal labels with formatCode=0.00 as two
+                        // fixed decimals. Other codes stay unsupported.
+                        num_format = LabelNumFormat::FixedTwo;
+                    } else if slide && code == "0.0" {
+                        // Official PowerPoint 16 paints clustered and stacked
+                        // column showVal labels with formatCode=0.0 as one
+                        // fixed decimal. Other codes stay unsupported.
+                        num_format = LabelNumFormat::FixedOne;
+                    } else if slide && code == "0.000" {
+                        // Official PowerPoint 16 paints clustered-column
+                        // showVal labels with formatCode=0.000 as three
+                        // fixed decimals. A third locked literal, not a
+                        // general format engine. Other codes stay unsupported.
+                        num_format = LabelNumFormat::FixedThree;
+                    } else {
+                        return Err(unsupported());
+                    }
                 }
                 "txPr" | "layout" => return Err(unsupported()),
                 "extLst" => {
@@ -4015,16 +6203,36 @@ pub(super) fn read_value_label(
             return Err(unsupported());
         }
     }
-    match (kind, position) {
-        (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "outEnd") => {
-            Ok(Some(ValueLabel::OutsideEnd))
+    let position = match (kind, position) {
+        (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "outEnd") => ValueLabel::OutsideEnd,
+        (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "inEnd") => ValueLabel::InsideEnd,
+        (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "inBase") if slide => {
+            ValueLabel::InsideBase
         }
-        (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "inEnd") => {
-            Ok(Some(ValueLabel::InsideEnd))
-        }
-        (PlotKind::StandardLine, "r") => Ok(Some(ValueLabel::Right)),
-        _ => Err(unsupported()),
-    }
+        (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "ctr") if slide => ValueLabel::Center,
+        (PlotKind::StandardLine, "r") => ValueLabel::Right,
+        (PlotKind::StandardLine, "t") if slide => ValueLabel::Top,
+        (PlotKind::StandardLine, "l") if slide => ValueLabel::Left,
+        (PlotKind::StandardLine, "b") if slide => ValueLabel::Bottom,
+        (PlotKind::StandardLine, "ctr") if slide => ValueLabel::Center,
+        (PlotKind::Scatter { .. }, "t") if slide => ValueLabel::Top,
+        (PlotKind::Scatter { .. }, "l") if slide => ValueLabel::Left,
+        (PlotKind::Scatter { .. }, "b") if slide => ValueLabel::Bottom,
+        (PlotKind::Scatter { .. }, "ctr") if slide => ValueLabel::Center,
+        (PlotKind::StandardArea, "ctr" | "t" | "outEnd") => ValueLabel::Center,
+        (PlotKind::Pie, "ctr" | "inEnd" | "bestFit" | "outEnd") => ValueLabel::Center,
+        (PlotKind::Scatter { .. }, "r") => ValueLabel::Right,
+        _ => return Err(unsupported()),
+    };
+    Ok(Some(ValueLabelSpec {
+        position,
+        show_val,
+        show_cat,
+        show_percent,
+        show_ser,
+        show_legend_key,
+        num_format,
+    }))
 }
 
 /// Excel16 public probes show #N/A is not a zero point and the line connects

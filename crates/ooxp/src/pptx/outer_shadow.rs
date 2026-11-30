@@ -1,4 +1,4 @@
-//! 幻灯片形状和图片上可稳定落地的 `a:effectLst` 子集。
+//! 幻灯片形状和图片上可稳定落地的 `a:effectLst` 子集（含 `blur` 与 `fillOverlay`），以及只含这些已覆盖效果的 `a:effectDag`（含已命名容器）。
 //!
 //! 外阴影画偏移、模糊、颜色、不透明度和缩放或倾斜。发光画轮廓外的色晕。映像按局部框
 //! 对齐点做缩放或倾斜（常见垂直映像是底边翻转），并沿竖直方向淡出。常见柔化边缘按半径
@@ -9,6 +9,8 @@
 //! `shdw17` / `shdw18` 另画一层方向相反的浅色外阴影）。可同时存在的简单组合会一起画。
 //! 连接符上已覆盖的效果同样会画。接近 Office，不是官方核或像素的唯一锁定；残差留待审页，
 //! 不自动标通过。
+
+use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, ErrorKind};
 use crate::render_dpi::RenderDpi;
@@ -98,6 +100,10 @@ pub(crate) struct ShapeEffects {
     pub reflection: Option<Reflection>,
     pub soft_edge: Option<SoftEdge>,
     pub inner_shadow: Option<InnerShadow>,
+    /// `effectLst` / `effectDag` 里已收集到 `a:blur`。
+    pub blur: bool,
+    /// `effectLst` / `effectDag` 里已收集到 `a:fillOverlay`。
+    pub fill_overlay: bool,
 }
 
 impl ShapeEffects {
@@ -108,6 +114,12 @@ impl ShapeEffects {
             && self.reflection.is_none()
             && self.soft_edge.is_none()
             && self.inner_shadow.is_none()
+            && !self.blur
+            && !self.fill_overlay
+    }
+
+    pub(crate) fn has_raster_fx(&self) -> bool {
+        self.blur || self.fill_overlay
     }
 }
 
@@ -115,7 +127,7 @@ fn unsupported() -> Error {
     Error::with_path(ErrorKind::SlideImageUnsupported, "id")
 }
 
-/// `spPr` 上没有效果、空的 `effectLst`，或只含已覆盖的外阴影（含缩放或倾斜）/ 发光 / 映像（含缩放或倾斜）/ 常见柔化边缘 / 常见内阴影 / 预设阴影时返回 true。
+/// `spPr` 上没有效果、空的 `effectLst`，或只含已覆盖的外阴影（含缩放或倾斜）/ 发光 / 映像（含缩放或倾斜）/ 常见柔化边缘 / 常见内阴影 / 预设阴影 / `blur` / `fillOverlay` 时返回 true。
 /// 颜色要在出图时再解析；解不出则整页失败。连接符走同一套解析，再按描边覆盖率画已覆盖的效果。
 pub(crate) fn effect_lst_is_supported_or_empty(sp_pr: &Element) -> bool {
     effect_lst_structure_ok(sp_pr.child_by_local("effectLst"))
@@ -125,14 +137,46 @@ fn effect_lst_structure_ok(list: Option<&Element>) -> bool {
     parse_effect_children(list).is_ok()
 }
 
-/// 解析 `spPr` / `pic` 上的 `a:effectLst`。没有或空列表返回空的 `ShapeEffects`。
-/// 可同时包含一条可画的 `outerShdw`（含缩放或倾斜）、`glow`、`reflection`（含缩放或倾斜）、常见 `softEdge`、常见 `innerShdw` 和 `prstShdw`（`shdw1`–`shdw20`）。其它效果或未覆盖的属性返回错误。
+
+/// 取出 `effectLst` 或已展开 `effectDag` 里第一个已覆盖的命名子节点（`blur` / `fillOverlay`）。
+pub(crate) fn shape_effect_child<'a>(props: &'a Element, local: &str) -> Option<&'a Element> {
+    if let Some(list) = props.child_by_local("effectLst") {
+        if let Some(node) = list.child_by_local(local) {
+            return Some(node);
+        }
+    }
+    if let Some(dag) = props.child_by_local("effectDag") {
+        if let Ok(nodes) = parse_dag_effect_nodes(dag) {
+            return match local {
+                "blur" => nodes.blur,
+                "fillOverlay" => nodes.fill_overlay,
+                "outerShdw" => nodes.shadow,
+                "prstShdw" => nodes.preset_shadow,
+                "glow" => nodes.glow,
+                "reflection" => nodes.reflection,
+                "softEdge" => nodes.soft_edge,
+                "innerShdw" => nodes.inner_shadow,
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
+/// 解析 `spPr` / `pic` 上的 `a:effectLst`，或只含已覆盖效果的 `a:effectDag`（含已命名容器）。没有或空列表返回空的 `ShapeEffects`。
+/// 可同时包含一条可画的 `outerShdw`（含缩放或倾斜）、`glow`、`reflection`（含缩放或倾斜）、常见 `softEdge`、常见 `innerShdw`、`prstShdw`（`shdw1`–`shdw20`）、`blur` 和 `fillOverlay`。其它未知或不覆盖的子项会跳过，已覆盖的效果仍解析；无法落地的内阴影缩放或倾斜同样跳过。
 pub(crate) fn parse_shape_effects(
     props: &Element,
     resolve_shadow: impl Fn(&Element) -> Option<([u8; 3], u8)>,
     resolve_effect: impl Fn(&Element) -> Option<([u8; 3], u8)>,
 ) -> Result<ShapeEffects, Error> {
-    let nodes = parse_effect_children(props.child_by_local("effectLst"))?;
+    let nodes = if let Some(list) = props.child_by_local("effectLst") {
+        parse_effect_children(Some(list))?
+    } else if let Some(dag) = props.child_by_local("effectDag") {
+        parse_dag_effect_nodes(dag)?
+    } else {
+        parse_effect_children(None)?
+    };
     let mut effects = ShapeEffects::default();
     if let Some(node) = nodes.shadow {
         effects.shadow = Some(read_outer_shadow(node, &resolve_shadow)?);
@@ -154,6 +198,8 @@ pub(crate) fn parse_shape_effects(
     if let Some(node) = nodes.inner_shadow {
         effects.inner_shadow = Some(read_inner_shadow(node, &resolve_shadow)?);
     }
+    effects.blur = nodes.blur.is_some();
+    effects.fill_overlay = nodes.fill_overlay.is_some();
     Ok(effects)
 }
 
@@ -172,6 +218,148 @@ struct EffectNodes<'a> {
     reflection: Option<&'a Element>,
     soft_edge: Option<&'a Element>,
     inner_shadow: Option<&'a Element>,
+    blur: Option<&'a Element>,
+    fill_overlay: Option<&'a Element>,
+}
+
+// inserted into outer_shadow.rs before parse_shape_effects is fine as new fns after parse_effect_children
+
+fn parse_dag_effect_nodes(dag: &Element) -> Result<EffectNodes<'_>, Error> {
+    let mut names = HashMap::new();
+    let mut referenced = HashSet::new();
+    collect_dag_refs(dag, &mut names, &mut referenced);
+    let mut nodes = empty_effect_nodes();
+    let mut resolving = HashSet::new();
+    walk_dag_node(dag, &mut nodes, &names, &referenced, &mut resolving, true);
+    Ok(nodes)
+}
+
+fn empty_effect_nodes<'a>() -> EffectNodes<'a> {
+    EffectNodes {
+        shadow: None,
+        preset_shadow: None,
+        glow: None,
+        reflection: None,
+        soft_edge: None,
+        inner_shadow: None,
+        blur: None,
+        fill_overlay: None,
+    }
+}
+
+fn collect_dag_refs<'a>(
+    node: &'a Element,
+    names: &mut HashMap<String, &'a Element>,
+    referenced: &mut HashSet<String>,
+) {
+    let local = node.local_name();
+    if local == "cont" || local == "effectDag" {
+        if let Some(name) = node.attr("name").map(str::trim).filter(|s| !s.is_empty()) {
+            names.entry(name.to_string()).or_insert(node);
+        }
+    }
+    if local == "effect" {
+        if let Some(r) = node.attr("ref").map(str::trim).filter(|s| !s.is_empty()) {
+            if !matches!(r, "fill" | "line" | "fillLine" | "children") {
+                referenced.insert(r.to_string());
+            }
+        }
+    }
+    for child in node.element_children() {
+        collect_dag_refs(child, names, referenced);
+    }
+}
+
+fn is_dag_definition(node: &Element, referenced: &HashSet<String>) -> bool {
+    if !matches!(node.local_name(), "cont" | "effectDag") {
+        return false;
+    }
+    match node.attr("name").map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => referenced.contains(name),
+        None => false,
+    }
+}
+
+fn walk_dag_node<'a>(
+    node: &'a Element,
+    nodes: &mut EffectNodes<'a>,
+    names: &HashMap<String, &'a Element>,
+    referenced: &HashSet<String>,
+    resolving: &mut HashSet<String>,
+    apply_even_if_named: bool,
+) {
+    let local = node.local_name();
+    if local == "cont" || local == "effectDag" {
+        if !apply_even_if_named && is_dag_definition(node, referenced) {
+            return;
+        }
+        for child in node.element_children() {
+            walk_dag_node(child, nodes, names, referenced, resolving, false);
+        }
+        return;
+    }
+    if local == "effect" {
+        let Some(r) = node.attr("ref").map(str::trim).filter(|s| !s.is_empty()) else {
+            return;
+        };
+        if matches!(r, "fill" | "line" | "fillLine" | "children") {
+            return;
+        }
+        if !resolving.insert(r.to_string()) {
+            return;
+        }
+        if let Some(target) = names.get(r).copied() {
+            walk_dag_node(target, nodes, names, referenced, resolving, true);
+        }
+        resolving.remove(r);
+        return;
+    }
+    match local {
+        "outerShdw" => {
+            if nodes.shadow.is_none() && nodes.preset_shadow.is_none() {
+                nodes.shadow = Some(node);
+            }
+        }
+        "glow" => {
+            if nodes.glow.is_none() {
+                nodes.glow = Some(node);
+            }
+        }
+        "reflection" => {
+            if nodes.reflection.is_none() {
+                nodes.reflection = Some(node);
+            }
+        }
+        "softEdge" => {
+            if nodes.soft_edge.is_none() {
+                nodes.soft_edge = Some(node);
+            }
+        }
+        "innerShdw" => {
+            if nodes.inner_shadow.is_none() && scale_is_identity(node) && !has_skew(node) {
+                nodes.inner_shadow = Some(node);
+            }
+        }
+        "prstShdw" => {
+            if nodes.shadow.is_none()
+                && nodes.preset_shadow.is_none()
+                && preset_shadow_is_supported(node)
+            {
+                nodes.preset_shadow = Some(node);
+            }
+        }
+        "blur" => {
+            if nodes.blur.is_none() {
+                nodes.blur = Some(node);
+            }
+        }
+        "fillOverlay" => {
+            if nodes.fill_overlay.is_none() {
+                nodes.fill_overlay = Some(node);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Error> {
@@ -183,6 +371,8 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
             reflection: None,
             soft_edge: None,
             inner_shadow: None,
+            blur: None,
+            fill_overlay: None,
         });
     };
     let mut nodes = EffectNodes {
@@ -192,49 +382,56 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
         reflection: None,
         soft_edge: None,
         inner_shadow: None,
+        blur: None,
+        fill_overlay: None,
     };
     for child in list.element_children() {
         match child.local_name() {
             "outerShdw" => {
-                if nodes.shadow.is_some() || nodes.preset_shadow.is_some() {
-                    return Err(unsupported());
+                if nodes.shadow.is_none() && nodes.preset_shadow.is_none() {
+                    nodes.shadow = Some(child);
                 }
-                nodes.shadow = Some(child);
             }
             "glow" => {
-                if nodes.glow.is_some() {
-                    return Err(unsupported());
+                if nodes.glow.is_none() {
+                    nodes.glow = Some(child);
                 }
-                nodes.glow = Some(child);
             }
             "reflection" => {
-                if nodes.reflection.is_some() {
-                    return Err(unsupported());
+                if nodes.reflection.is_none() {
+                    nodes.reflection = Some(child);
                 }
-                nodes.reflection = Some(child);
             }
             "softEdge" => {
-                if nodes.soft_edge.is_some() {
-                    return Err(unsupported());
+                if nodes.soft_edge.is_none() {
+                    nodes.soft_edge = Some(child);
                 }
-                nodes.soft_edge = Some(child);
             }
             "innerShdw" => {
-                if nodes.inner_shadow.is_some() || !scale_is_identity(child) || has_skew(child) {
-                    return Err(unsupported());
+                if nodes.inner_shadow.is_none() && scale_is_identity(child) && !has_skew(child) {
+                    nodes.inner_shadow = Some(child);
                 }
-                nodes.inner_shadow = Some(child);
             }
             "prstShdw" => {
-                if nodes.shadow.is_some()
-                    || nodes.preset_shadow.is_some()
-                    || !preset_shadow_is_supported(child)
+                if nodes.shadow.is_none()
+                    && nodes.preset_shadow.is_none()
+                    && preset_shadow_is_supported(child)
                 {
-                    return Err(unsupported());
+                    nodes.preset_shadow = Some(child);
                 }
-                nodes.preset_shadow = Some(child);
             }
-            _ => return Err(unsupported()),
+            "blur" => {
+                if nodes.blur.is_none() {
+                    nodes.blur = Some(child);
+                }
+            }
+            "fillOverlay" => {
+                if nodes.fill_overlay.is_none() {
+                    nodes.fill_overlay = Some(child);
+                }
+            }
+            // 未知子项、extLst，或暂不能画的变体：跳过该效果，继续解析已覆盖的项。
+            _ => {}
         }
     }
     Ok(nodes)
@@ -275,11 +472,13 @@ fn read_outer_shadow(
     let mut color = [0_u8, 0, 0];
     let mut alpha = 255_u8;
     for child in shadow.element_children() {
-        let Some((rgb, a)) = resolve_color(child) else {
-            return Err(unsupported());
-        };
-        color = rgb;
-        alpha = a;
+        if child.local_name() == "extLst" {
+            continue;
+        }
+        if let Some((rgb, a)) = resolve_color(child) {
+            color = rgb;
+            alpha = a;
+        }
     }
     let dir = shadow
         .attr("dir")
@@ -307,11 +506,13 @@ fn read_inner_shadow(
     let mut color = [0_u8, 0, 0];
     let mut alpha = 255_u8;
     for child in shadow.element_children() {
-        let Some((rgb, a)) = resolve_color(child) else {
-            return Err(unsupported());
-        };
-        color = rgb;
-        alpha = a;
+        if child.local_name() == "extLst" {
+            continue;
+        }
+        if let Some((rgb, a)) = resolve_color(child) {
+            color = rgb;
+            alpha = a;
+        }
     }
     let dir = shadow
         .attr("dir")
@@ -362,10 +563,12 @@ fn read_preset_shadow(
     };
     let mut color = None;
     for child in shadow.element_children() {
-        let Some(pair) = resolve_color(child) else {
-            return Err(unsupported());
-        };
-        color = Some(pair);
+        if child.local_name() == "extLst" {
+            continue;
+        }
+        if let Some(pair) = resolve_color(child) {
+            color = Some(pair);
+        }
     }
     let Some((color, alpha)) = color else {
         return Err(unsupported());
@@ -451,10 +654,12 @@ fn read_glow(
 ) -> Result<Glow, Error> {
     let mut color = None;
     for child in glow.element_children() {
-        let Some(pair) = resolve_color(child) else {
-            return Err(unsupported());
-        };
-        color = Some(pair);
+        if child.local_name() == "extLst" {
+            continue;
+        }
+        if let Some(pair) = resolve_color(child) {
+            color = Some(pair);
+        }
     }
     let Some((color, alpha)) = color else {
         return Err(unsupported());
@@ -766,9 +971,7 @@ fn blend_over(
 }
 
 fn read_soft_edge(node: &Element) -> Result<SoftEdge, Error> {
-    if node.element_children().next().is_some() {
-        return Err(unsupported());
-    }
+    // 子节点（如 extLst）忽略；缺 rad 或无法解析仍失败（官方对此类夹具会打不开）。
     let raw = node.attr("rad").ok_or_else(unsupported)?;
     let rad_emu: f64 = raw.parse().map_err(|_| unsupported())?;
     if !rad_emu.is_finite() || rad_emu < 0.0 {

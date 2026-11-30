@@ -124,10 +124,38 @@ pub(crate) fn render_chart_with_media(
     } else {
         None
     };
-    let chart = read_chart(root, accents, cells, sheet, dpi)?;
+    let chart = read_chart_hosted(root, accents, cells, sheet, dpi, host)?;
     let font = font_bytes.and_then(|bytes| Font::from_bytes(bytes, FontSettings::default()).ok());
     let mut canvas = Canvas::with_dpi(width, height, dpi);
     canvas.excel_layout = matches!(host, ChartHost::Excel);
+    if matches!(host, ChartHost::Slide) {
+        // Default Office chart/plot area on a slide is transparent, so the
+        // slide background shows through. Do not fill an opaque white frame
+        // and do not draw the Excel rounded border. Only an official-like
+        // opaque srgb solid (no color transforms), official-like pattFill,
+        // or official-like linear gradFill is painted, matching official
+        // PowerPoint 16 Export of those encodings. Other frame fills stay
+        // unused so Excel leftover color-transform and sysClr thresholds
+        // and `read_frame_with` are unchanged. Path shade is not invented.
+        canvas.clear_to_transparent();
+        if let Some(fill) = read_slide_explicit_frame_fill(root) {
+            apply_slide_frame_fill(&mut canvas, fill, 0, 0, width as i32, height as i32);
+        }
+        if let Some(line) = read_slide_explicit_frame_line(root) {
+            canvas.chart_line = Some(line);
+        }
+        if let Some(plot) = root
+            .child_by_local("chart")
+            .and_then(|c| c.child_by_local("plotArea"))
+        {
+            if let Some(fill) = read_slide_explicit_frame_fill(plot) {
+                canvas.plot_fill = Some(slide_frame_plot_paint(fill));
+            }
+            if let Some(line) = read_slide_explicit_frame_line(plot) {
+                canvas.plot_line = Some(line);
+            }
+        }
+    }
     if let Some(map) = blips {
         canvas.blips = map.clone();
     }
@@ -186,6 +214,29 @@ pub(crate) fn render_chart_with_media(
     canvas.encode_png()
 }
 
+
+fn apply_slide_frame_fill(
+    canvas: &mut Canvas,
+    fill: SlideFrameFill,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+) {
+    match fill {
+        SlideFrameFill::Solid(color) => canvas.fill_rect(x0, y0, x1, y1, color),
+        SlideFrameFill::Linear(grad) => canvas.fill_linear_rect(x0, y0, x1, y1, &grad),
+        SlideFrameFill::Pattern(patt) => canvas.fill_pattern_rect(x0, y0, x1, y1, &patt),
+    }
+}
+
+fn slide_frame_plot_paint(fill: SlideFrameFill) -> PlotPaint {
+    match fill {
+        SlideFrameFill::Solid(color) => PlotPaint::Solid(color, 255),
+        SlideFrameFill::Linear(grad) => PlotPaint::Linear(grad),
+        SlideFrameFill::Pattern(patt) => PlotPaint::Pattern(patt),
+    }
+}
 
 fn plot_paint(fill: FrameFill) -> Result<PlotPaint, Error> {
     Ok(match fill {

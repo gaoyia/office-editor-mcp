@@ -252,14 +252,16 @@ pub(super) struct PatternFill {
     pub(super) prst: PatternPreset,
     pub(super) fg: [u8; 3],
     pub(super) bg: [u8; 3],
+    pub(super) fg_a: u8,
+    pub(super) bg_a: u8,
 }
 
 impl PatternFill {
-    pub(super) fn color_at(&self, x: i32, y: i32, dpi: f64) -> [u8; 3] {
+    pub(super) fn color_alpha_at(&self, x: i32, y: i32, dpi: f64) -> ([u8; 3], u8) {
         if self.prst.is_foreground(x, y, dpi) {
-            self.fg
+            (self.fg, self.fg_a)
         } else {
-            self.bg
+            (self.bg, self.bg_a)
         }
     }
 }

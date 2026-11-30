@@ -565,6 +565,46 @@ impl Canvas {
         });
     }
 
+    /// Linear fill sampled in a caller-supplied rectangle (the plot area),
+    /// not each band's tight box, so adjacent spans share one gradient.
+    /// Close-enough, not a unique official-matrix lock.
+    pub(super) fn fill_polygon_linear(
+        &mut self,
+        pts: &[(f64, f64)],
+        grad: &LinearFrameGrad,
+        origin_x: f64,
+        origin_y: f64,
+        w: f64,
+        h: f64,
+    ) {
+        if !origin_x.is_finite()
+            || !origin_y.is_finite()
+            || !w.is_finite()
+            || !h.is_finite()
+            || w <= 0.0
+            || h <= 0.0
+        {
+            return;
+        }
+        self.for_each_polygon_pixel(pts, |canvas, x, y| {
+            let t = gradient_t(
+                f64::from(x) + 0.5,
+                f64::from(y) + 0.5,
+                origin_x,
+                origin_y,
+                w,
+                h,
+                grad,
+            );
+            if grad.stops.is_opaque() {
+                canvas.blend(x, y, grad.sample(t), 255);
+            } else {
+                let (rgb, a) = grad.sample_rgba(t);
+                canvas.blend(x, y, rgb, a);
+            }
+        });
+    }
+
     fn for_each_polygon_pixel(
         &mut self,
         pts: &[(f64, f64)],
@@ -716,6 +756,56 @@ impl Canvas {
         }
     }
 
+    /// Pattern fill clipped to a pie wedge. Sampling uses the existing
+    /// general 8x8 / DPI `color_at` RULE in canvas pixel space; the origin
+    /// is not a per-wedge or per-fixture phase. Close-enough, not a unique
+    /// official-matrix lock.
+    pub(super) fn fill_wedge_pattern(
+        &mut self,
+        cx: f64,
+        cy: f64,
+        radius: f64,
+        start_deg: f64,
+        end_deg: f64,
+        patt: &pattern::PatternFill,
+    ) {
+        if radius <= 0.0
+            || !cx.is_finite()
+            || !cy.is_finite()
+            || !radius.is_finite()
+            || !start_deg.is_finite()
+            || !end_deg.is_finite()
+        {
+            return;
+        }
+        let span = end_deg - start_deg;
+        if span <= 1e-9 {
+            return;
+        }
+        let pad = radius + 1.0;
+        let min_x = (cx - pad).floor() as i32;
+        let min_y = (cy - pad).floor() as i32;
+        let max_x = (cx + pad).ceil() as i32;
+        let max_y = (cy + pad).ceil() as i32;
+        let dpi = self.dpi.get();
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let px = f64::from(x) + 0.5;
+                let py = f64::from(y) + 0.5;
+                let dx = px - cx;
+                let dy = py - cy;
+                let dist = dx.hypot(dy);
+                let cov = coverage(dist, radius);
+                if cov == 0 {
+                    continue;
+                }
+                if span >= 360.0 - 1e-9 || angle_in_wedge(dx, dy, start_deg, end_deg) {
+                    self.blend(x, y, patt.color_at(x, y, dpi), cov);
+                }
+            }
+        }
+    }
+
     /// Clockwise ring wedge: same angle rule as fill_wedge, with an inner
     /// hole. holeSize is a percent of the outer radius (inner = outer * hole/100).
     pub(super) fn fill_ring_wedge(
@@ -830,6 +920,60 @@ impl Canvas {
                     if cov != 0 {
                         self.blend(x, y, color, cov);
                     }
+                }
+            }
+        }
+    }
+
+    /// Pattern fill clipped to a doughnut ring wedge. Same coverage and
+    /// angle rule as `fill_ring_wedge`; sampling uses the existing general
+    /// 8x8 / DPI `color_at` RULE in canvas pixel space.
+    pub(super) fn fill_ring_wedge_pattern(
+        &mut self,
+        cx: f64,
+        cy: f64,
+        inner: f64,
+        outer: f64,
+        start_deg: f64,
+        end_deg: f64,
+        patt: &pattern::PatternFill,
+    ) {
+        if outer <= 0.0
+            || !cx.is_finite()
+            || !cy.is_finite()
+            || !inner.is_finite()
+            || !outer.is_finite()
+            || !start_deg.is_finite()
+            || !end_deg.is_finite()
+        {
+            return;
+        }
+        let inner = inner.clamp(0.0, outer);
+        let span = end_deg - start_deg;
+        if span <= 1e-9 {
+            return;
+        }
+        let pad = outer + 1.0;
+        let min_x = (cx - pad).floor() as i32;
+        let min_y = (cy - pad).floor() as i32;
+        let max_x = (cx + pad).ceil() as i32;
+        let max_y = (cy + pad).ceil() as i32;
+        let dpi = self.dpi.get();
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let px = f64::from(x) + 0.5;
+                let py = f64::from(y) + 0.5;
+                let dx = px - cx;
+                let dy = py - cy;
+                let dist = dx.hypot(dy);
+                let outer_cov = coverage(dist, outer);
+                let inner_cov = if inner > 0.0 { coverage(dist, inner) } else { 0 };
+                let cov = outer_cov.saturating_sub(inner_cov);
+                if cov == 0 {
+                    continue;
+                }
+                if span >= 360.0 - 1e-9 || angle_in_wedge(dx, dy, start_deg, end_deg) {
+                    self.blend(x, y, patt.color_at(x, y, dpi), cov);
                 }
             }
         }
@@ -1000,6 +1144,17 @@ impl Canvas {
         }
     }
 
+
+    /// Slide-only official-like chartSpace / plotArea solid `a:ln`. Sharp
+    /// rectangle, no invented rounded corners, and no Excel default border.
+    pub(super) fn finish_slide_frame_lines(&mut self, plot: Option<&Rect>) {
+        if let Some(line) = self.chart_line.clone() {
+            self.stroke_frame_rect(0.0, 0.0, f64::from(self.w), f64::from(self.h), &line);
+        }
+        if let (Some(line), Some(plot)) = (self.plot_line.clone(), plot) {
+            self.stroke_frame_rect(plot.x, plot.y, plot.x + plot.w, plot.y + plot.h, &line);
+        }
+    }
 
     pub(super) fn finish_excel_frame(&mut self, plot: Option<&Rect>) {
         if self.chart_border {

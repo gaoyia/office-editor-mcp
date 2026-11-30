@@ -165,6 +165,11 @@ pub(super) struct LineSeriesStyle {
     pub(super) width: f64,
     pub(super) marker: MarkerKind,
     pub(super) marker_color: Option<[u8; 3]>,
+    /// Slide-only official-like marker `a:noFill` (hollow stroke). Excel
+    /// leftover still rejects marker noFill and skips the chart.
+    pub(super) marker_hollow: bool,
+    /// Official-like marker outline from `a:ln` (solid srgb, width in px).
+    pub(super) marker_line: Option<MarkerLine>,
     /// Official-like series `c:smooth=1` (scatter, or a standard lineChart
     /// series; scatterStyle smooth / smoothMarker when the flag is omitted).
     /// Close-enough interpolating cubic; not a unique official-matrix lock.
@@ -175,7 +180,51 @@ pub(super) struct LineSeriesStyle {
 pub(super) enum ValueLabel {
     OutsideEnd,
     InsideEnd,
+    /// Slide-only official-like dLblPos=inBase. Close-enough placement
+    /// near the value-axis origin inside the mark. Excel leftover still
+    /// rejects this position.
+    InsideBase,
     Right,
+    /// Slide-only official-like line or scatter dLblPos=l. Close-enough
+    /// placement to the left of the marker. Excel leftover still rejects
+    /// this position.
+    Left,
+    /// Slide-only official-like line dLblPos=b. Close-enough placement
+    /// below the marker. Excel leftover still rejects this position.
+    Bottom,
+    /// Slide-only official-like line dLblPos=t. Close-enough placement
+    /// above the marker. Excel leftover still rejects this position.
+    Top,
+    /// Area/pie showVal with omitted or ctr-like position. On a slide,
+    /// column/bar dLblPos=ctr is the mid-mark and line dLblPos=ctr is
+    /// on the point. Close-enough composition; not a unique official-matrix
+    /// lock. Excel leftover still rejects column/bar/line ctr.
+    Center,
+}
+
+/// Slide-only close-enough dLbl numFmt. Official PowerPoint 16 paints
+/// formatCode=0.00 as two fixed decimal places and formatCode=0.0 as one,
+/// including trailing zeros. Other formatCodes stay unsupported. Excel
+/// leftover still rejects a non-General format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LabelNumFormat {
+    General,
+    FixedOne,
+    FixedTwo,
+    FixedThree,
+}
+
+/// Slide-only label content flags. Excel leftover paths keep showCatName
+/// and showPercent rejected. Position is still `ValueLabel`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ValueLabelSpec {
+    pub(super) position: ValueLabel,
+    pub(super) show_val: bool,
+    pub(super) show_cat: bool,
+    pub(super) show_percent: bool,
+    pub(super) show_ser: bool,
+    pub(super) show_legend_key: bool,
+    pub(super) num_format: LabelNumFormat,
 }
 
 pub(super) struct Series {
@@ -190,6 +239,9 @@ pub(super) struct Series {
     pub(super) line_dash: Option<std::sync::Arc<stroke::DashPattern>>,
     pub(super) marker: MarkerKind,
     pub(super) marker_color: Option<[u8; 3]>,
+    /// Slide-only official-like marker `a:noFill`. Excel leftover unchanged.
+    pub(super) marker_hollow: bool,
+    pub(super) marker_line: Option<MarkerLine>,
     /// Area stroke color when a solid outline is present. Lines keep this unset.
     pub(super) line_color: Option<[u8; 3]>,
     pub(super) x_values: Vec<Option<f64>>,
@@ -198,7 +250,20 @@ pub(super) struct Series {
     pub(super) point_inversion: Vec<Option<bool>>,
     pub(super) negative_outline: Option<LineSeriesStyle>,
     pub(super) value_label: Option<ValueLabel>,
+    pub(super) label_show_val: bool,
+    pub(super) label_show_cat: bool,
+    pub(super) label_show_percent: bool,
+    pub(super) label_show_ser: bool,
+    pub(super) label_show_legend_key: bool,
+    /// Slide-only dLbl numFmt. Official PowerPoint 16 formatCode=0.00
+    /// uses two fixed decimals. Excel leftover still rejects it.
+    pub(super) label_num_format: LabelNumFormat,
     pub(super) deleted_label_points: Vec<usize>,
+    /// Slide-only per-point show (wrapper or series c:dLbl showVal=1)
+    /// when the series default is hidden. Empty means every non-deleted
+    /// point uses the series flags. Excel leftover still rejects that
+    /// combination.
+    pub(super) shown_label_points: Vec<usize>,
     /// Distinguish explicit errors from omitted points for dispBlanksAs.
     pub(super) error_points: Vec<bool>,
     pub(super) unavailable_points: Vec<bool>,
@@ -218,18 +283,60 @@ pub(super) struct Series {
     /// Official-like line/scatter dPt marker overrides, indexed by point.
     /// Missing slots keep the series marker. Not a unique default-color lock.
     pub(super) point_markers: Vec<Option<PointMarker>>,
-    /// Official-like linear trendline (no extension, no equation). Close-enough
-    /// least-squares stroke; not a unique official fit/style lock.
-    pub(super) trendline: Option<SeriesTrendline>,
-    /// Official-like y / fixedVal error bars. Close-enough stems and caps;
-    /// not a unique official cap/style table.
-    pub(super) err_bars: Option<SeriesErrBars>,
+    /// Official-like trendlines. A slide may have more than one. Close-enough
+    /// least-squares stroke; not a unique official fit/style lock. Excel
+    /// leftover still allows at most one, and still rejects c:name.
+    pub(super) trendline: Vec<SeriesTrendline>,
+    /// Official-like error bars. A slide may have one y-direction and one
+    /// x-direction entry. Close-enough stems and caps; not a unique official
+    /// cap/style table. Excel leftover still allows at most one y/fixedVal.
+    pub(super) err_bars: Vec<SeriesErrBars>,
     /// Straight OOXML area fill alpha. 255 for opaque / non-area series.
     pub(super) fill_alpha: u8,
-    /// Official-like area `a:noFill`.
+    /// Official-like area `a:noFill`, and slide-only official-like
+    /// column/bar `a:noFill`. Excel leftover thresholds are unchanged.
     pub(super) area_no_fill: bool,
-    /// Official-like area `a:pattFill`. None for other series.
+    /// Official-like area `a:pattFill`, and slide-only official-like
+    /// column/bar `a:pattFill`. None otherwise.
     pub(super) area_pattern: Option<super::pattern::PatternFill>,
+    /// Slide-only official-like area or column/bar series `a:gradFill`.
+    /// Excel leftover F33 still rejects a series gradient.
+    pub(super) area_linear: Option<LinearFrameGrad>,
+    /// Slide-only official-like column/bar dPt fill (solid, linear, pattern, or
+    /// noFill) sampled in that point's rectangle. Empty when the series has no
+    /// such override. Excel leftover still ignores these fills.
+    pub(super) point_bar_fill: Vec<Option<SlideColBarFill>>,
+    /// Slide-only official-like column/bar series `a:ln` (opaque srgb solid,
+    /// explicit width). Excel leftover does not paint this outline.
+    pub(super) bar_outline: Option<FrameLine>,
+    /// Per-point official-like column/bar `a:ln`. Empty when none.
+    pub(super) point_bar_outline: Vec<Option<FrameLine>>,
+}
+
+/// Slide-only official-like column/bar fill, used for a series or a dPt.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum SlideColBarFill {
+    NoFill,
+    Solid([u8; 3]),
+    Pattern(super::pattern::PatternFill),
+    Linear(LinearFrameGrad),
+}
+
+/// Slide-only official-like marker outline. Width is already in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct MarkerLine {
+    pub(super) color: [u8; 3],
+    pub(super) width: f64,
+}
+
+/// Slide-only official-like explicit chartSpace or plotArea fill: opaque srgb
+/// solid, official-like pattern, or official-like linear gradient. Color
+/// transforms, sysClr, scheme, blip, path shade, and noFill are not invented.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum SlideFrameFill {
+    Solid([u8; 3]),
+    Linear(LinearFrameGrad),
+    Pattern(super::pattern::PatternFill),
 }
 
 /// Per-point marker from an official-like line/scatter dPt.
@@ -237,17 +344,49 @@ pub(super) struct Series {
 pub(super) struct PointMarker {
     pub(super) marker: MarkerKind,
     pub(super) color: Option<[u8; 3]>,
+    pub(super) hollow: bool,
+    pub(super) line: Option<MarkerLine>,
 }
 
-/// Official-like trendline kinds currently accepted for export.
+/// Official-like trendline kinds currently accepted for a slide export.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TrendlineKind {
     Linear,
+    Log,
+    Exp,
+    Power,
+    Poly,
+    MovingAvg,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct SeriesTrendline {
     pub(super) kind: TrendlineKind,
+    /// Polynomial order (2..=6). Unused for other kinds.
+    pub(super) order: u32,
+    /// Moving-average period (>=2). Unused for other kinds.
+    pub(super) period: u32,
+    pub(super) disp_eq: bool,
+    pub(super) disp_r2: bool,
+    /// Slide-only official-like c:forward / c:backward, in the same
+    /// category or x units as the fit. Excel leftover still rejects these
+    /// children. Unused for moving-average.
+    pub(super) forward: f64,
+    pub(super) backward: f64,
+    /// Slide-only official-like c:intercept. None means the intercept is
+    /// fitted. Excel leftover still rejects this child.
+    pub(super) intercept: Option<f64>,
+    /// Slide-only package-resident c:name. When present, a close-enough
+    /// legend entry may use this text. Locale legend captions such as
+    /// Linear (series) are not invented. Excel leftover still rejects this
+    /// child.
+    pub(super) name: Option<String>,
+    /// Slide-only official-like trendline c:spPr solid line color. Excel
+    /// leftover still rejects a styled trendline.
+    pub(super) line_color: Option<[u8; 3]>,
+    /// Slide-only official-like trendline a:ln width in EMU. None keeps
+    /// the default 1px close-enough stroke. Converted at paint time.
+    pub(super) line_width: Option<f64>,
 }
 
 /// Official-like error-bar direction from the data point.
@@ -258,11 +397,39 @@ pub(super) enum ErrBarType {
     Minus,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ErrValKind {
+    Fixed,
+    StdErr,
+    StdDev,
+    Percentage,
+    Custom,
+}
+
+/// Official-like c:errDir. Omitted or val=y is Y. val=x is accepted only
+/// on a slide; Excel leftover still rejects it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ErrBarDir {
+    Y,
+    X,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct SeriesErrBars {
     pub(super) typ: ErrBarType,
+    pub(super) kind: ErrValKind,
+    /// fixedVal amount, percentage, or stdDev multiplier.
     pub(super) fixed_val: f64,
+    pub(super) plus: Vec<f64>,
+    pub(super) minus: Vec<f64>,
     pub(super) end_caps: bool,
+    pub(super) dir: ErrBarDir,
+    /// Slide-only official-like errBars c:spPr solid line color. Excel
+    /// leftover still rejects a styled error bar.
+    pub(super) line_color: Option<[u8; 3]>,
+    /// Slide-only official-like errBars a:ln width in EMU. None keeps the
+    /// default 1px stroke. Converted at paint time.
+    pub(super) line_width: Option<f64>,
 }
 
 impl Default for Series {
@@ -279,13 +446,22 @@ impl Default for Series {
             line_dash: None,
             marker: MarkerKind::None,
             marker_color: None,
+            marker_hollow: false,
+            marker_line: None,
             line_color: None,
             x_values: Vec::new(),
             invert_if_negative: true,
             point_inversion: Vec::new(),
             negative_outline: None,
             value_label: None,
+            label_show_val: false,
+            label_show_cat: false,
+            label_show_percent: false,
+            label_show_ser: false,
+            label_show_legend_key: false,
+            label_num_format: LabelNumFormat::General,
             deleted_label_points: Vec::new(),
+            shown_label_points: Vec::new(),
             error_points: Vec::new(),
             unavailable_points: Vec::new(),
             span_blanks: false,
@@ -294,11 +470,15 @@ impl Default for Series {
             bubble_sizes: Vec::new(),
             smooth: false,
             point_markers: Vec::new(),
-            trendline: None,
-            err_bars: None,
+            trendline: Vec::new(),
+            err_bars: Vec::new(),
             fill_alpha: 255,
             area_no_fill: false,
             area_pattern: None,
+            area_linear: None,
+            point_bar_fill: Vec::new(),
+            bar_outline: None,
+            point_bar_outline: Vec::new(),
         }
     }
 }
@@ -330,6 +510,11 @@ pub(super) struct ColumnChart {
     /// None means omitted defRPr/rPr, which stays on the legacy 10pt Face::open path
     /// because Excel Font.Size for that pattern is not a unique constant (10 vs 18).
     pub(super) title_typo: Option<TitleTypo>,
+    /// Close-enough category-axis title. Painted on a slide only.
+    pub(super) cat_axis_title: Option<String>,
+    /// Close-enough value-axis title. Painted on a slide only; the column-style
+    /// painter rotates it 90° (bottom to top). Not invented on Excel leftover.
+    pub(super) val_axis_title: Option<String>,
     pub(super) accents: [[u8; 3]; 6],
     pub(super) kind: PlotKind,
     /// Pie first slice angle in degrees, clockwise from up. Unused for other kinds.
@@ -366,22 +551,119 @@ pub(super) struct ColumnChart {
     /// Official-like empty c:dropLines on a standard line or area chart.
     /// Close-enough verticals to the axis crossing; not a unique style lock.
     pub(super) drop_lines: bool,
+    /// Slide-only official-like dropLines c:spPr solid color / width (EMU).
+    pub(super) drop_line_color: Option<[u8; 3]>,
+    pub(super) drop_line_width: Option<f64>,
     /// Official-like empty c:hiLowLines on a standard line chart.
     /// Close-enough min-to-max stems per category; not a unique style lock.
     pub(super) hi_low_lines: bool,
+    /// Slide-only official-like hiLowLines c:spPr solid color / width (EMU).
+    pub(super) hi_low_line_color: Option<[u8; 3]>,
+    pub(super) hi_low_line_width: Option<f64>,
     /// Official-like empty c:upDownBars on a standard line chart.
     pub(super) up_down_bars: bool,
+    /// Slide-only official-like solid srgb fill on upBars / downBars.
+    /// None keeps the official-like default white / black. Excel leftover
+    /// F31 still rejects styled up/down bars.
+    pub(super) up_bar_fill: Option<[u8; 3]>,
+    pub(super) down_bar_fill: Option<[u8; 3]>,
+    /// Slide-only close-enough wireframe for surfaceChart / surface3DChart.
+    /// Excel leftover F24/F25 gold still keeps wireframe NI.
+    pub(super) wireframe: bool,
+    /// Slide-only empty c:serLines on a stacked column or bar. Close-enough
+    /// polylines at each series' cumulative top; not a unique official lock.
+    pub(super) stacked_ser_lines: bool,
+    /// Slide-only official-like serLines c:spPr solid color / width (EMU).
+    /// None keeps the existing 1 px ink. Excel leftover is unchanged.
+    pub(super) ser_line_color: Option<[u8; 3]>,
+    pub(super) ser_line_width: Option<f64>,
+    /// Slide-only c:dispUnits built-in (or custom) multiplier applied to the
+    /// value axis. Locale unit captions are not invented. Excel leftover
+    /// still ignores this element.
+    #[allow(dead_code)]
+    pub(super) disp_unit: Option<f64>,
+    /// Slide-only: hide category tick labels (catAx tickLblPos=none).
+    pub(super) hide_cat_tick_labels: bool,
+    /// Slide-only: category labels on the far side (tickLblPos=high).
+    pub(super) cat_tick_lbl_high: bool,
+    /// Slide-only: value labels on the far side (valAx tickLblPos=high).
+    pub(super) val_tick_lbl_high: bool,
+    /// Slide-only official-like catAx tickLblSkip (show every n-th label).
+    pub(super) tick_lbl_skip: Option<u32>,
+    /// Slide-only official-like solid a:ln on valAx. Fancy dashes stay unread.
+    pub(super) val_axis_line: Option<FrameLine>,
+    /// Slide-only official-like solid a:ln on catAx. Fancy dashes stay unread.
+    pub(super) cat_axis_line: Option<FrameLine>,
+    /// Slide-only valAx crosses=min/max. AutoZero is the default side.
+    /// Excel leftover still rejects this encoding. crossesAt stays NI.
+    pub(super) val_ax_crosses: axis::CatCrosses,
+    /// Slide-only official-like solid a:ln on valAx majorGridlines.
+    /// Colors the existing 1px grid. Fancy dashes and width snapping are
+    /// not invented. Excel leftover is unchanged.
+    pub(super) val_grid_line: Option<FrameLine>,
+    /// Slide-only catAx majorGridlines: 1px vertical grids at category
+    /// centers on a clustered column, standard line, or standard area,
+    /// and 1px horizontal grids at category centers on a clustered bar.
+    /// An official-like solid a:ln only colors those existing 1px lines.
+    /// Fancy dashes and width snapping are not invented.
+    pub(super) cat_grid: bool,
+    /// Slide-only official-like solid a:ln on catAx majorGridlines.
+    pub(super) cat_grid_line: Option<FrameLine>,
+    /// Slide-only catAx scaling orientation=maxMin on a clustered column,
+    /// standard line, or standard area: reverse category order and place
+    /// the value axis at the far end. Bar charts already use cats_from_bottom
+    /// for this encoding. Excel leftover still ignores this encoding.
+    pub(super) cat_reversed: bool,
+    /// Slide-only catAx delete=1 on a clustered column, standard line,
+    /// standard area, or clustered bar: hide the category axis line and
+    /// labels. Distinct from tickLblPos=none, which keeps the axis line.
+    /// Excel leftover still ignores or rejects this encoding.
+    pub(super) cat_ax_deleted: bool,
+    /// Slide-only column or standard-line valAx crossBetween=midCat
+    /// (clustered, stacked, or percentStacked): first and last categories
+    /// sit on the plot edges (reuse the area midCat slot). Excel leftover
+    /// still rejects column midCat (and line midCat).
+    pub(super) col_midcat: bool,
+    /// Slide-only bar valAx crossBetween=midCat (clustered, stacked, or
+    /// percentStacked): first and last
+    /// categories sit on the plot edges and first/last bars clip. Excel
+    /// leftover still rejects the encoding.
+    pub(super) bar_midcat: bool,
 }
 
 /// Close-enough official-like F25 encodings. Not unique official-matrix locks.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct OtherSpec {
     pub(super) kind: OtherKind,
     pub(super) of_pie_gap: f64,
     pub(super) second_pie_size: f64,
     pub(super) ser_lines: bool,
     pub(super) split_last: usize,
+    /// Slide-only of-pie splitType=val / percent threshold, or None.
+    pub(super) split_threshold: Option<f64>,
+    /// Slide-only of-pie split kind. Pos uses split_last; Val/Percent use
+    /// split_threshold; Cust uses split_points.
+    pub(super) split_kind: OfPieSplit,
+    /// Slide-only of-pie custom second-pie category indices (and resolved
+    /// val/percent indices after series values are known).
+    pub(super) split_points: Vec<usize>,
     pub(super) bubble_scale: f64,
+    pub(super) of_pie_bar: bool,
+    pub(super) radar_style: RadarStyle,
+    /// Slide-only official-like bubble3D. Excel leftover still rejects it.
+    pub(super) bubble_3d: bool,
+    /// Slide-only official-like `c:sizeRepresents=w`: bubble width (diameter)
+    /// scales with `bubbleSize`. The default / `area` path keeps area scaling
+    /// (`r ~ sqrt(size)`). Size labels are not invented when label flags are off.
+    pub(super) bubble_size_width: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OfPieSplit {
+    Pos,
+    Val,
+    Percent,
+    Cust,
 }
 
 impl Default for OtherSpec {
@@ -392,7 +674,14 @@ impl Default for OtherSpec {
             second_pie_size: 75.0,
             ser_lines: false,
             split_last: 3,
+            split_threshold: None,
+            split_kind: OfPieSplit::Pos,
+            split_points: Vec::new(),
             bubble_scale: 100.0,
+            of_pie_bar: false,
+            radar_style: RadarStyle::Marker,
+            bubble_3d: false,
+            bubble_size_width: false,
         }
     }
 }
@@ -404,6 +693,13 @@ pub(super) enum OtherKind {
     Bubble,
     Stock,
     SurfaceTop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RadarStyle {
+    Marker,
+    Standard,
+    Filled,
 }
 
 /// Close-enough 3D view parameters. Explicit XML values win; omitted
@@ -577,6 +873,11 @@ pub(super) struct SliceFill {
     /// square, not the F06 chart-frame rectangle. Close-enough; not a
     /// unique official-matrix lock.
     pub(super) linear: Option<LinearFrameGrad>,
+    /// Slide-only official-like `a:pattFill`. Sampled with the existing
+    /// general 8x8 / DPI pattern RULE in canvas pixel space, clipped to
+    /// the wedge. Official paints one field (or one dPt slice); slice
+    /// outlines are not invented.
+    pub(super) pattern: Option<super::pattern::PatternFill>,
 }
 
 impl SliceFill {
@@ -585,6 +886,7 @@ impl SliceFill {
             color,
             alpha,
             linear: None,
+            pattern: None,
         }
     }
 
@@ -594,6 +896,16 @@ impl SliceFill {
             color,
             alpha,
             linear: Some(grad),
+            pattern: None,
+        }
+    }
+
+    pub(super) fn from_pattern(patt: super::pattern::PatternFill) -> Self {
+        Self {
+            color: patt.fg,
+            alpha: 255,
+            linear: None,
+            pattern: Some(patt),
         }
     }
 }
@@ -609,7 +921,13 @@ pub(super) struct AreaSeriesStyle {
     /// Official-like series `a:pattFill`. Sampled with the existing general
     /// 8x8 / DPI pattern RULE inside the area polygon, not as a frame rect.
     pub(super) pattern: Option<super::pattern::PatternFill>,
+    /// Slide-only official-like series `a:gradFill`. None when the fill
+    /// is solid, pattern, or omitted.
+    pub(super) linear: Option<LinearFrameGrad>,
     pub(super) line_visible: bool,
     pub(super) line_width: f64,
     pub(super) line_color: Option<[u8; 3]>,
+    /// Slide-only official-like area outline `a:prstDash`. Excel leftover
+    /// still rejects a dashed area pen.
+    pub(super) dash: Option<std::sync::Arc<stroke::DashPattern>>,
 }

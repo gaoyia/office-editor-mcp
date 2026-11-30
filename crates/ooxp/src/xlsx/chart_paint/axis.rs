@@ -51,12 +51,16 @@ pub(super) struct Scale {
 }
 /// Official Excel 16 valAx formatCode values locked from Chart.Export at
 /// window DPI 106 (decimal `.`, thousands `,`). Any other code stays NI.
+/// Official PowerPoint 16 also locks slide-only formatCode=0.000
+/// (sourceLinked=0) as three fraction digits. Excel leftover still
+/// rejects that code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum TickFormat {
     #[default]
     General,
     Integer,
     Fixed2,
+    Fixed3,
     Percent,
     PercentFixed2,
     Thousands,
@@ -104,10 +108,14 @@ fn unsupported() -> Error {
 }
 
 fn read_tick_format(axis: &Element) -> Result<TickFormat, Error> {
-    read_tick_format_kind(axis, false)
+    read_tick_format_kind(axis, false, false)
 }
 
-fn read_tick_format_kind(axis: &Element, percent_stacked: bool) -> Result<TickFormat, Error> {
+fn read_tick_format_kind(
+    axis: &Element,
+    percent_stacked: bool,
+    slide: bool,
+) -> Result<TickFormat, Error> {
     let Some(el) = axis.child_by_local("numFmt") else {
         return Ok(TickFormat::General);
     };
@@ -136,6 +144,10 @@ fn read_tick_format_kind(axis: &Element, percent_stacked: bool) -> Result<TickFo
     match code {
         "0" => Ok(TickFormat::Integer),
         "0.00" => Ok(TickFormat::Fixed2),
+        // Official PowerPoint 16 Export of clustered-column valAx
+        // formatCode=0.000 sourceLinked=0 paints three decimal places
+        // on the existing tick path. Excel leftover still rejects it.
+        "0.000" if slide => Ok(TickFormat::Fixed3),
         "0%" => Ok(TickFormat::Percent),
         "0.00%" => Ok(TickFormat::PercentFixed2),
         "#,##0" => Ok(TickFormat::Thousands),
@@ -144,7 +156,7 @@ fn read_tick_format_kind(axis: &Element, percent_stacked: bool) -> Result<TickFo
     }
 }
 
-fn read_cat_crosses(plot: &Element) -> Result<(Option<f64>, CatCrosses), Error> {
+fn read_cat_crosses(plot: &Element, slide: bool) -> Result<(Option<f64>, CatCrosses), Error> {
     let cats: Vec<_> = plot
         .element_children()
         .filter(|e| e.local_name() == "catAx")
@@ -158,8 +170,13 @@ fn read_cat_crosses(plot: &Element) -> Result<(Option<f64>, CatCrosses), Error> 
     let crosses = cat
         .child_by_local("crosses")
         .and_then(|e| e.attr_local("val"));
+    // Official PowerPoint 16 Export of catAx crosses=autoZero plus
+    // crossesAt matches a package that only writes crossesAt. Excel
+    // leftover still rejects the pair. Other crosses values stay NI.
     if cat.child_by_local("crossesAt").is_some() && crosses.is_some() {
-        return Err(unsupported());
+        if !(slide && crosses == Some("autoZero")) {
+            return Err(unsupported());
+        }
     }
     if let Some(el) = cat.child_by_local("crossesAt") {
         let value = el
@@ -229,15 +246,25 @@ fn is_integer_power(value: f64, base: f64) -> bool {
 }
 impl Spec {
     pub fn read(plot: &Element) -> Result<Self, Error> {
-        Self::read_plot(plot, false)
+        Self::read_plot(plot, false, false)
     }
 
     /// Official Excel 16 percentStacked valAx writes numFmt 0% sourceLinked=1.
     pub fn read_percent_stacked(plot: &Element) -> Result<Self, Error> {
-        Self::read_plot(plot, true)
+        Self::read_plot(plot, true, false)
     }
 
-    fn read_plot(plot: &Element, percent_stacked: bool) -> Result<Self, Error> {
+    /// Slide-only: catAx may write crosses=autoZero together with crossesAt.
+    pub fn read_slide(plot: &Element) -> Result<Self, Error> {
+        Self::read_plot(plot, false, true)
+    }
+
+    /// Slide-only percentStacked axis, including autoZero plus crossesAt.
+    pub fn read_percent_stacked_slide(plot: &Element) -> Result<Self, Error> {
+        Self::read_plot(plot, true, true)
+    }
+
+    fn read_plot(plot: &Element, percent_stacked: bool, slide: bool) -> Result<Self, Error> {
         let axes: Vec<_> = plot
             .element_children()
             .filter(|e| e.local_name() == "valAx")
@@ -248,8 +275,8 @@ impl Spec {
         let Some(axis) = axes.first() else {
             return Ok(Self::default());
         };
-        let mut spec = Self::read_axis_kind(axis, percent_stacked)?;
-        let (crosses_at, cat_crosses) = read_cat_crosses(plot)?;
+        let mut spec = Self::read_axis_kind(axis, percent_stacked, slide)?;
+        let (crosses_at, cat_crosses) = read_cat_crosses(plot, slide)?;
         spec.crosses_at = crosses_at;
         spec.cat_crosses = cat_crosses;
         // Official F19 evidence is linear autoZero only. catAx crosses are
@@ -268,10 +295,10 @@ impl Spec {
     }
 
     pub fn read_axis(axis: &Element) -> Result<Self, Error> {
-        Self::read_axis_kind(axis, false)
+        Self::read_axis_kind(axis, false, false)
     }
 
-    fn read_axis_kind(axis: &Element, percent_stacked: bool) -> Result<Self, Error> {
+    fn read_axis_kind(axis: &Element, percent_stacked: bool, slide: bool) -> Result<Self, Error> {
         let deleted = axis
             .child_by_local("delete")
             .and_then(|e| e.attr_local("val"))
@@ -299,15 +326,24 @@ impl Spec {
             }
             None => None,
         };
+        // Official PowerPoint 16 valAx crosses=min matches the default
+        // axis side; crosses=max places the value axis at the far end.
+        // Excel leftover still rejects any non-autoZero valAx crosses.
+        // valAx crossesAt stays NI (no reusable category-index placement).
+        let val_crosses = axis
+            .child_by_local("crosses")
+            .and_then(|e| e.attr_local("val"));
         if axis.child_by_local("crossesAt").is_some()
-            || axis
-                .child_by_local("crosses")
-                .and_then(|e| e.attr_local("val"))
-                .is_some_and(|v| v != "autoZero")
+            || val_crosses.is_some_and(|v| v != "autoZero")
         {
-            return Err(unsupported());
+            if !(slide
+                && axis.child_by_local("crossesAt").is_none()
+                && matches!(val_crosses, Some("min") | Some("max")))
+            {
+                return Err(unsupported());
+            }
         }
-        let tick_format = read_tick_format_kind(axis, percent_stacked)?;
+        let tick_format = read_tick_format_kind(axis, percent_stacked, slide)?;
         // Official F20-5: valAx tickLblPos=none hides labels and releases the
         // gutter but keeps the axis line. nextTo/omitted keep current labels.
         // Other positions are left unread (same as before this lock).
@@ -744,6 +780,178 @@ pub(super) fn read_locked_bar_line_mixed_secondary(plot: &Element) -> Result<Sec
     })
 }
 
+/// Slide-only: official F26-5 positions, or insertChart default column-style
+/// axes (valAx l + r, catAx b + hidden b). Official remaps barDir=bar to the
+/// bar layout and still paints the secondary series in column orientation
+/// on the right valAx. Excel keeps the strict F26-5 reader.
+pub(super) fn read_locked_bar_mixed_secondary_slide(
+    plot: &Element,
+) -> Result<SecondaryAxes, Error> {
+    if let Ok(spec) = read_locked_bar_line_mixed_secondary(plot) {
+        return Ok(spec);
+    }
+    if plot
+        .element_children()
+        .any(|e| matches!(e.local_name(), "dateAx" | "serAx"))
+    {
+        return Err(unsupported());
+    }
+    let vals: Vec<_> = plot
+        .element_children()
+        .filter(|e| e.local_name() == "valAx")
+        .collect();
+    let cats: Vec<_> = plot
+        .element_children()
+        .filter(|e| e.local_name() == "catAx")
+        .collect();
+    if vals.len() != 2 || cats.len() != 2 {
+        return Err(unsupported());
+    }
+    if vals.iter().filter(|ax| ax_pos(ax) == "l").count() != 1
+        || vals.iter().filter(|ax| ax_pos(ax) == "r").count() != 1
+        || cats
+            .iter()
+            .filter(|ax| ax_pos(ax) == "b" && !axis_deleted(ax))
+            .count()
+            != 1
+        || cats
+            .iter()
+            .filter(|ax| ax_pos(ax) == "b" && axis_deleted(ax))
+            .count()
+            != 1
+    {
+        return Err(unsupported());
+    }
+    let primary_val = vals
+        .iter()
+        .find(|ax| ax_pos(ax) == "l")
+        .ok_or_else(unsupported)?;
+    let secondary_val = vals
+        .iter()
+        .find(|ax| ax_pos(ax) == "r")
+        .ok_or_else(unsupported)?;
+    let primary_val_id = ax_id(primary_val).ok_or_else(unsupported)?.to_string();
+    let secondary_val_id = ax_id(secondary_val).ok_or_else(unsupported)?.to_string();
+    let primary_cat = cats
+        .iter()
+        .find(|cat| locked_primary_cat(cat, &primary_val_id, "b"))
+        .ok_or_else(unsupported)?;
+    let secondary_cat = cats
+        .iter()
+        .find(|cat| locked_hidden_secondary_cat(cat, &secondary_val_id, "b"))
+        .ok_or_else(unsupported)?;
+    if std::ptr::eq(*primary_cat, *secondary_cat) {
+        return Err(unsupported());
+    }
+    let primary_cat_id = ax_id(primary_cat).ok_or_else(unsupported)?;
+    let secondary_cat_id = ax_id(secondary_cat).ok_or_else(unsupported)?;
+    if primary_val
+        .child_by_local("crossAx")
+        .and_then(|e| e.attr_local("val"))
+        != Some(primary_cat_id)
+        || secondary_val
+            .child_by_local("crossAx")
+            .and_then(|e| e.attr_local("val"))
+            != Some(secondary_cat_id)
+    {
+        return Err(unsupported());
+    }
+    let primary = Spec::read_axis(primary_val)?;
+    if primary.deleted
+        || primary.reversed
+        || primary.log_base.is_some()
+        || primary.crosses_at.is_some()
+        || !matches!(primary.cat_crosses, CatCrosses::AutoZero)
+    {
+        return Err(unsupported());
+    }
+    let secondary = read_secondary_val_axis(secondary_val, "r")?;
+    Ok(SecondaryAxes {
+        primary,
+        secondary,
+        primary_val_id,
+        secondary_val_id,
+        cats_from_bottom: true,
+        line_on_right: true,
+    })
+}
+
+
+/// Slide-only: two valAx and one catAx, with no hidden secondary catAx.
+/// Official PowerPoint 16 opens this encoding and still paints a right
+/// valAx (crosses=max) against the shared primary catAx. Excel keeps the
+/// two-cat F21 / F26-5 readers.
+pub(super) fn read_locked_secondary_axes_slide_onecat(
+    plot: &Element,
+) -> Result<SecondaryAxes, Error> {
+    if plot
+        .element_children()
+        .any(|e| matches!(e.local_name(), "dateAx" | "serAx"))
+    {
+        return Err(unsupported());
+    }
+    let vals: Vec<_> = plot
+        .element_children()
+        .filter(|e| e.local_name() == "valAx")
+        .collect();
+    let cats: Vec<_> = plot
+        .element_children()
+        .filter(|e| e.local_name() == "catAx")
+        .collect();
+    if vals.len() != 2 || cats.len() != 1 {
+        return Err(unsupported());
+    }
+    if vals.iter().filter(|ax| ax_pos(ax) == "l").count() != 1
+        || vals.iter().filter(|ax| ax_pos(ax) == "r").count() != 1
+    {
+        return Err(unsupported());
+    }
+    let primary_val = vals
+        .iter()
+        .find(|ax| ax_pos(ax) == "l")
+        .ok_or_else(unsupported)?;
+    let secondary_val = vals
+        .iter()
+        .find(|ax| ax_pos(ax) == "r")
+        .ok_or_else(unsupported)?;
+    let primary_val_id = ax_id(primary_val).ok_or_else(unsupported)?.to_string();
+    let secondary_val_id = ax_id(secondary_val).ok_or_else(unsupported)?.to_string();
+    let primary_cat = cats
+        .iter()
+        .find(|cat| locked_primary_cat(cat, &primary_val_id, "b"))
+        .ok_or_else(unsupported)?;
+    let primary_cat_id = ax_id(primary_cat).ok_or_else(unsupported)?;
+    if primary_val
+        .child_by_local("crossAx")
+        .and_then(|e| e.attr_local("val"))
+        != Some(primary_cat_id)
+        || secondary_val
+            .child_by_local("crossAx")
+            .and_then(|e| e.attr_local("val"))
+            != Some(primary_cat_id)
+    {
+        return Err(unsupported());
+    }
+    let primary = Spec::read_axis(primary_val)?;
+    if primary.deleted
+        || primary.reversed
+        || primary.log_base.is_some()
+        || primary.crosses_at.is_some()
+        || !matches!(primary.cat_crosses, CatCrosses::AutoZero)
+    {
+        return Err(unsupported());
+    }
+    let secondary = read_secondary_val_axis(secondary_val, "r")?;
+    Ok(SecondaryAxes {
+        primary,
+        secondary,
+        primary_val_id,
+        secondary_val_id,
+        cats_from_bottom: true,
+        line_on_right: false,
+    })
+}
+
 pub(super) fn scatter_axes(plot: &Element) -> Result<(Spec, Spec), Error> {
     if plot
         .element_children()
@@ -789,23 +997,39 @@ pub(super) fn scatter_axes(plot: &Element) -> Result<(Spec, Spec), Error> {
 /// 类目 scaling 为 minMax 或省略时，第一类在下；maxMin 时第一类在上（Excel 默认条形图常见）。
 /// 返回 (数值轴, 第一类是否在下)。
 pub(super) fn bar_axes(plot: &Element) -> Result<(Spec, bool), Error> {
-    bar_axes_kind(plot, false)
+    bar_axes_kind(plot, false, false)
 }
 
 pub(super) fn bar_axes_percent_stacked(plot: &Element) -> Result<(Spec, bool), Error> {
-    bar_axes_kind(plot, true)
+    bar_axes_kind(plot, true, false)
 }
 
-fn bar_axes_kind(plot: &Element, percent_stacked: bool) -> Result<(Spec, bool), Error> {
+/// Slide-only percentStacked bar axes, including autoZero plus crossesAt.
+pub(super) fn bar_axes_percent_stacked_slide(plot: &Element) -> Result<(Spec, bool), Error> {
+    bar_axes_kind(plot, true, true)
+}
+
+/// Official PowerPoint 16 paints a clustered bar (including an insertChart
+/// bar+area / bar+line combo) even when the package writes column-style
+/// axes (catAx axPos=b, valAx axPos=l). The in-memory layout follows the
+/// bar convention. Excel keeps the strict F19 axPos gate.
+pub(super) fn bar_axes_slide(plot: &Element) -> Result<(Spec, bool), Error> {
+    bar_axes_kind(plot, false, true)
+}
+
+fn bar_axes_kind(plot: &Element, percent_stacked: bool, slide: bool) -> Result<(Spec, bool), Error> {
+    // Excel leftover still rejects dateAx on a clustered bar. A slide may
+    // treat a single dateAx as the category axis (evenly spaced slots, not
+    // a continuous time scale).
     if plot
         .element_children()
-        .any(|e| matches!(e.local_name(), "dateAx" | "serAx"))
+        .any(|e| e.local_name() == "serAx" || (!slide && e.local_name() == "dateAx"))
     {
         return Err(unsupported());
     }
     let cats: Vec<_> = plot
         .element_children()
-        .filter(|e| e.local_name() == "catAx")
+        .filter(|e| e.local_name() == "catAx" || (slide && e.local_name() == "dateAx"))
         .collect();
     let vals: Vec<_> = plot
         .element_children()
@@ -832,18 +1056,31 @@ fn bar_axes_kind(plot: &Element, percent_stacked: bool) -> Result<(Spec, bool), 
     // Official F19-7 writes catAx axPos=r when the value axis is maxMin, but
     // the category labels still follow the autoZero crossing (mid-plot), not
     // the right edge. axPos is not a reliable layout signal here; accept r
-    // only in that locked combination. Other positions stay NI.
-    if val_pos != "b" || (cat_pos != "l" && !(cat_pos == "r" && val_orient == "maxMin")) {
+    // only in that locked combination. Other positions stay NI on Excel.
+    // insertChart combo writes column-style axPos (cat b, val l) with
+    // barDir=bar; official Export remaps that to the bar layout. A slide
+    // may paint that encoding close enough.
+    let official_bar = val_pos == "b"
+        && (cat_pos == "l" || (cat_pos == "r" && val_orient == "maxMin"));
+    let insert_combo_column_axes = slide && cat_pos == "b" && val_pos == "l";
+    if !official_bar && !insert_combo_column_axes {
         return Err(unsupported());
     }
+    // Official PowerPoint 16 Export of clustered-bar catAx delete=1 hides
+    // the category axis line and labels. A slide may accept that encoding.
+    // Excel leftover still rejects it.
     if cat
         .child_by_local("delete")
         .and_then(|e| e.attr_local("val"))
         .is_some_and(|v| !matches!(v, "0" | "false" | "off"))
+        && !slide
     {
         return Err(unsupported());
     }
-    if cat.child_by_local("majorGridlines").is_some() {
+    // Official PowerPoint 16 paints clustered-bar catAx majorGridlines
+    // as 1px horizontal lines at category centers. A slide may accept
+    // that encoding. Excel leftover still rejects it.
+    if cat.child_by_local("majorGridlines").is_some() && !slide {
         return Err(unsupported());
     }
     let cat_orient = cat
@@ -857,21 +1094,41 @@ fn bar_axes_kind(plot: &Element, percent_stacked: bool) -> Result<(Spec, bool), 
     {
         return Err(unsupported());
     }
-    // Horizontal bar crossesAt is not in the F16 official column/line/area set.
+    // Horizontal bar crossesAt is not in the F16 official Excel set.
+    // Official PowerPoint 16 Export of catAx crosses=autoZero plus
+    // crossesAt on a clustered bar matches a package that only writes
+    // crossesAt. A slide honors crossesAt with the existing value-scale
+    // crossing. Excel leftover still rejects the encoding.
+    let crosses = cat
+        .child_by_local("crosses")
+        .and_then(|e| e.attr_local("val"));
     if cat.child_by_local("crossesAt").is_some()
-        || cat
-            .child_by_local("crosses")
-            .and_then(|e| e.attr_local("val"))
-            .is_some_and(|v| v != "autoZero")
+        || crosses.is_some_and(|v| v != "autoZero")
     {
-        return Err(unsupported());
+        if !(slide
+            && cat.child_by_local("crossesAt").is_some()
+            && (crosses.is_none() || crosses == Some("autoZero")))
+        {
+            return Err(unsupported());
+        }
     }
     let from_bottom = match cat_orient {
         "minMax" => true,
         "maxMin" => false,
         _ => return Err(unsupported()),
     };
-    Ok((Spec::read_axis_kind(val, percent_stacked)?, from_bottom))
+    let mut spec = Spec::read_axis_kind(val, percent_stacked, slide)?;
+    if slide {
+        let (crosses_at, cat_crosses) = read_cat_crosses(plot, true)?;
+        spec.crosses_at = crosses_at;
+        spec.cat_crosses = cat_crosses;
+        if spec.reversed
+            && (spec.crosses_at.is_some() || !matches!(spec.cat_crosses, CatCrosses::AutoZero))
+        {
+            return Err(unsupported());
+        }
+    }
+    Ok((spec, from_bottom))
 }
 
 /// One 1-2-5 automatic-scale candidate after the already-locked 0.95 extra-major
@@ -1542,6 +1799,25 @@ mod tests {
             )
             .unwrap();
             assert_eq!(got.tick_format, want);
+        }
+        {
+            let xml = format!(
+                "<plotArea><valAx><scaling><min val='-8'/><max val='8'/></scaling><majorUnit val='2'/><numFmt formatCode='0.000' sourceLinked='0'/></valAx></plotArea>"
+            );
+            let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+            assert!(
+                Spec::read(&doc.root).is_err(),
+                "Excel leftover still rejects valAx formatCode=0.000"
+            );
+            let s = Spec::read_slide(&doc.root).unwrap();
+            assert_eq!(s.tick_format, TickFormat::Fixed3);
+            let got = scale_values(
+                [Some(-4.0), Some(-1.0), Some(3.0), Some(6.0)].into_iter(),
+                s,
+                10,
+            )
+            .unwrap();
+            assert_eq!(got.tick_format, TickFormat::Fixed3);
         }
         for bad in [
             "<numFmt formatCode='0.00' sourceLinked='1'/>",

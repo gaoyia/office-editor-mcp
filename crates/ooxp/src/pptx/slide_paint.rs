@@ -6,6 +6,8 @@
 //! 组合可按任意角度绕中心旋转：90 度倍数仍走整数换算；其它角度把组内已覆盖对象绕中心旋转后贴回。
 //! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。已覆盖的外阴影、发光、映像、柔化边缘、内阴影和预设阴影也会画在连接符上，残差不自动标通过。连接符上的形状填充会忽略，不再整页失败。连接符线条上的两停点线性渐变会画。形状上的 `scene3d` / `sp3d` 不再整页失败：正交正面相机下的顶棱台会画，常见挤出会画侧壁近似，残差不自动标通过。
 
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
 use crate::error::{Error, ErrorKind, IdReason};
@@ -22,7 +24,7 @@ use crate::xlsx::{
     fill_device_round_rect, fill_device_stroked_rect, Face,
 };
 #[cfg(windows)]
-use crate::xlsx::{scale_device_rgba, scale_device_rgba_window};
+use crate::xlsx::{scale_device_rgba, scale_device_rgba_window, scale_device_rgba_window_f};
 
 const MAX_PX: u32 = 4096;
 
@@ -51,8 +53,9 @@ pub fn export_slide_image_at(
     let height = emu_span(cy, dpi)?;
     let mut rgb = vec![0u8; (width as usize) * (height as usize) * 3];
     paint_page_background(&pkg, &slide.part, &doc.root, &mut rgb, width, height, dpi)?;
-    paint_inherited(&pkg, &slide.part, &doc.root, &mut rgb, width, height, dpi)?;
-    paint_tree(&pkg, &slide.part, &doc.root, &mut rgb, width, height, dpi)?;
+    let bg = rgb.clone();
+    paint_inherited(&pkg, &slide.part, &doc.root, &mut rgb, &bg, width, height, dpi)?;
+    paint_tree(&pkg, &slide.part, &doc.root, &mut rgb, &bg, width, height, dpi)?;
     let png = encode_png(width, height, &rgb, dpi)?;
     Ok(ExportedMedia {
         bytes: png,
@@ -167,7 +170,7 @@ fn paint_page_background(
                     return Ok(());
                 }
             }
-            if let Some(grad) = page_linear_gradient(pr) {
+            if let Some(grad) = page_linear_gradient(pkg, part, pr) {
                 fill_gradient(rgb, width, height, 0, 0, width as i32, height as i32, grad);
                 return Ok(());
             }
@@ -196,7 +199,7 @@ fn paint_page_background(
     Ok(())
 }
 
-fn page_linear_gradient(pr: &Element) -> Option<LinearGrad> {
+fn page_linear_gradient(pkg: &Package, part: &str, pr: &Element) -> Option<LinearGrad> {
     if pr
         .attr("shadeToTitle")
         .is_some_and(|val| val == "1" || val.eq_ignore_ascii_case("true"))
@@ -212,7 +215,7 @@ fn page_linear_gradient(pr: &Element) -> Option<LinearGrad> {
         }
     }
     let _ = fill?;
-    let grad = linear_gradient(pr)?;
+    let grad = linear_gradient(pkg, part, pr)?;
     if grad_is_translucent(&grad) {
         return None;
     }
@@ -261,7 +264,7 @@ fn paint_opaque_page_blip(
         }
     }
     if let Ok(Some(tile)) = parse_tile(fill, dpi) {
-        let Ok(image) = load_blip_png(pkg, part, fill) else {
+        let Ok(Some(image)) = load_blip_png(pkg, part, fill, dpi) else {
             return false;
         };
         if !image_is_opaque(&image) {
@@ -285,7 +288,7 @@ fn paint_opaque_page_blip(
     if fill.child_by_local("tile").is_some() {
         return false;
     }
-    let Ok(image) = load_blip_png(pkg, part, fill) else {
+    let Ok(Some(image)) = load_blip_png(pkg, part, fill, dpi) else {
         return false;
     };
     if !image_is_opaque(&image) {
@@ -410,15 +413,129 @@ fn is_plain_ph(fill: &Element) -> bool {
     clr.local_name() == "schemeClr" && clr.attr("val") == Some("phClr") && color_is_plain(clr)
 }
 
-fn plain_color(clr: &Element, map: Option<&Element>, theme: Option<&Element>) -> Option<[u8; 3]> {
-    if !color_is_plain(clr) {
+/// 未写 spPr 填充且没有 noFill 时，p:style/fillRef 指向主题 fillStyleLst 的纯色 phClr，
+/// 则用 fillRef 上已有配色。渐变等其它主题填充不走这条门。
+
+/// Official PowerPoint 16 Slide.Export: p:sp useBgFill=1 with no spPr fill and no noFill
+/// samples the already-painted slide background at the shape cover (punches through mid-layer
+/// objects). Explicit solidFill/noFill wins; useBgFill wins over p:style fillRef.
+fn uses_bg_fill(sp: &Element) -> bool {
+    if !crate::xml::attr_is_true(sp, "useBgFill") {
+        return false;
+    }
+    let Some(sp_pr) = sp.child_by_local("spPr") else {
+        return true;
+    };
+    !(sp_pr.child_by_local("solidFill").is_some()
+        || sp_pr.child_by_local("gradFill").is_some()
+        || sp_pr.child_by_local("pattFill").is_some()
+        || sp_pr.child_by_local("blipFill").is_some()
+        || sp_pr.child_by_local("noFill").is_some())
+}
+
+fn paint_bg_fill(
+    rgb: &mut [u8],
+    bg: &[u8],
+    width: u32,
+    height: u32,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+) {
+    if bg.len() != rgb.len() {
+        return;
+    }
+    let w = width as i32;
+    let h = height as i32;
+    let x0 = x0.max(0);
+    let y0 = y0.max(0);
+    let x1 = x1.min(w);
+    let y1 = y1.min(h);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cov = cover(x, y);
+            if cov == 0 {
+                continue;
+            }
+            let i = ((y as u32 * width + x as u32) * 3) as usize;
+            let src = [bg[i], bg[i + 1], bg[i + 2]];
+            if cov == 255 {
+                rgb[i] = src[0];
+                rgb[i + 1] = src[1];
+                rgb[i + 2] = src[2];
+            } else {
+                let dst = [rgb[i], rgb[i + 1], rgb[i + 2]];
+                let out = blend_over(dst, src, cov);
+                rgb[i] = out[0];
+                rgb[i + 1] = out[1];
+                rgb[i + 2] = out[2];
+            }
+        }
+    }
+}
+
+fn style_plain_fill(pkg: &Package, part: &str, sp: &Element) -> Option<[u8; 3]> {
+    if uses_bg_fill(sp) {
         return None;
     }
-    match clr.local_name() {
-        "srgbClr" => parse_rgb(clr.attr("val")?),
-        "schemeClr" => theme_color(theme?, &mapped_name(map, clr.attr("val")?)),
-        _ => None,
+    if let Some(sp_pr) = sp.child_by_local("spPr") {
+        if sp_pr.child_by_local("solidFill").is_some()
+            || sp_pr.child_by_local("gradFill").is_some()
+            || sp_pr.child_by_local("pattFill").is_some()
+            || sp_pr.child_by_local("blipFill").is_some()
+            || sp_pr.child_by_local("noFill").is_some()
+        {
+            return None;
+        }
     }
+    let reference = sp.child_by_local("style")?.child_by_local("fillRef")?;
+    let idx: u32 = reference.attr("idx")?.parse().ok()?;
+    if idx == 0 {
+        return None;
+    }
+    let theme = part_theme(pkg, part)?;
+    let style = fill_style(&theme.root, idx)?;
+    if !is_plain_ph(style) {
+        return None;
+    }
+    let (rgb, alpha) = color_rgba(pkg, part, only_child(reference)?)?;
+    (alpha == 255).then_some(rgb)
+}
+
+/// 未写 run 填色时，p:style/fontRef 上已有配色作为缺省字色。
+fn style_font_rgba(pkg: &Package, part: &str, sp: &Element) -> Option<([u8; 3], u8)> {
+    let font = sp.child_by_local("style")?.child_by_local("fontRef")?;
+    color_rgba(pkg, part, only_child(font)?)
+}
+
+fn part_theme(pkg: &Package, part: &str) -> Option<crate::xml::Document> {
+    if part.contains("/slideMasters/") {
+        return theme_doc(pkg, part);
+    }
+    if part.contains("/slideLayouts/") {
+        let master_part = linked_part(pkg, part, "/slideMaster").ok().flatten()?;
+        return theme_doc(pkg, &master_part);
+    }
+    let layout_part = linked_part(pkg, part, "/slideLayout").ok().flatten()?;
+    let master_part = linked_part(pkg, &layout_part, "/slideMaster").ok().flatten()?;
+    theme_doc(pkg, &master_part)
+}
+
+fn plain_color(clr: &Element, map: Option<&Element>, theme: Option<&Element>) -> Option<[u8; 3]> {
+    let mut rgb = match clr.local_name() {
+        "srgbClr" => parse_rgb(clr.attr("val")?)?,
+        "schemeClr" => theme_color(theme?, &mapped_name(map, clr.attr("val")?))?,
+        "prstClr" => super::outer_shadow::preset_rgb(clr.attr("val")?)?,
+        "sysClr" => parse_rgb(clr.attr("lastClr")?)?,
+        "scrgbClr" => scrgb_rgb(clr)?,
+        "hslClr" => hsl_clr_rgb(clr)?,
+        _ => return None,
+    };
+    let mut alpha = 255u8;
+    apply_color_transforms(&mut rgb, &mut alpha, clr)?;
+    (alpha == 255).then_some(rgb)
 }
 
 fn color_is_plain(clr: &Element) -> bool {
@@ -469,6 +586,7 @@ fn paint_tree(
     slide_part: &str,
     root: &Element,
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -479,7 +597,7 @@ fn paint_tree(
     else {
         return Ok(());
     };
-    visit(pkg, slide_part, tree, &[], rgb, width, height, dpi)
+    visit(pkg, slide_part, tree, &[], rgb, bg, width, height, dpi)
 }
 
 /// 母版、版式上已经会画的对象先画。页底已经铺好，本页内容还没画。
@@ -488,6 +606,7 @@ fn paint_inherited(
     slide_part: &str,
     slide_root: &Element,
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -502,10 +621,10 @@ fn paint_inherited(
     if shows_master_shapes(&layout.root) {
         if let Some(master_part) = linked_part(pkg, &layout_part, "/slideMaster")? {
             let master = super::list_pin::parse_part(pkg, &master_part)?;
-            paint_tree(pkg, &master_part, &master.root, rgb, width, height, dpi)?;
+            paint_tree(pkg, &master_part, &master.root, rgb, bg, width, height, dpi)?;
         }
     }
-    paint_tree(pkg, &layout_part, &layout.root, rgb, width, height, dpi)
+    paint_tree(pkg, &layout_part, &layout.root, rgb, bg, width, height, dpi)
 }
 
 fn shows_master_shapes(root: &Element) -> bool {
@@ -527,32 +646,53 @@ fn linked_part(pkg: &Package, source: &str, type_suffix: &str) -> Result<Option<
     Ok(Some(opc::resolve_rel_target(source, &rel.target)?))
 }
 
+fn object_is_hidden(el: &Element) -> bool {
+    const NV: &[&str] = &[
+        "nvSpPr",
+        "nvPicPr",
+        "nvCxnSpPr",
+        "nvGraphicFramePr",
+        "nvGrpSpPr",
+    ];
+    NV.iter()
+        .find_map(|name| {
+            el.child_by_local(name)
+                .and_then(|nv| nv.child_by_local("cNvPr"))
+        })
+        .and_then(|pr| pr.attr("hidden"))
+        .is_some_and(|val| matches!(val, "1" | "true" | "True"))
+}
+
 fn visit(
     pkg: &Package,
     slide_part: &str,
     el: &Element,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     for child in el.element_children() {
+        if object_is_hidden(child) {
+            continue;
+        }
         match child.local_name() {
             "nvGrpSpPr" | "grpSpPr" | "extLst" => {}
             "pic" => {
                 blit_pic(pkg, slide_part, child, chain, rgb, width, height, dpi)?;
             }
             "cxnSp" => paint_cxn(pkg, slide_part, child, chain, rgb, width, height, dpi)?,
-            "sp" => paint_sp(pkg, slide_part, child, chain, rgb, width, height, dpi)?,
+            "sp" => paint_sp(pkg, slide_part, child, chain, rgb, bg, width, height, dpi)?,
             "graphicFrame" => paint_frame(pkg, slide_part, child, chain, rgb, width, height, dpi)?,
             "grpSp" => {
                 if group_turns(child) {
-                    paint_rotated_group(pkg, slide_part, child, chain, rgb, width, height, dpi)?;
+                    paint_rotated_group(pkg, slide_part, child, chain, rgb, bg, width, height, dpi)?;
                 } else {
                     let mut next = chain.to_vec();
                     next.push(super::layout_check::group_xfrm(child));
-                    visit(pkg, slide_part, child, &next, rgb, width, height, dpi)?;
+                    visit(pkg, slide_part, child, &next, rgb, bg, width, height, dpi)?;
                 }
             }
             "contentPart" => {
@@ -560,10 +700,11 @@ fn visit(
             }
             "AlternateContent" => {
                 if let Some(choice) = child.child_by_local("Choice") {
-                    visit(pkg, slide_part, choice, chain, rgb, width, height, dpi)?;
+                    visit(pkg, slide_part, choice, chain, rgb, bg, width, height, dpi)?;
                 }
             }
-            _ => return Err(unsupported()),
+            // 未知 spTree 子节点：跳过该对象，继续画其余页面。
+            _ => {}
         }
     }
     Ok(())
@@ -586,7 +727,8 @@ fn paint_content_part(
     let bytes = pkg.get(&ink_part)?;
     let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
     if !crate::ink::is_inkml_root(&doc.root) {
-        return Err(unsupported());
+        // 非 InkML 的 contentPart：跳过该对象，继续画其余页面。
+        return Ok(());
     }
     let Some(xfrm) = part.child_by_local("xfrm") else {
         return Ok(());
@@ -616,14 +758,17 @@ fn paint_inkml(
     box_cx: i64,
     box_cy: i64,
 ) {
-    let (max_x, max_y, unit) = ink_context_space(root, box_cx, box_cy);
-    let default_brush = ink_brush(root, None, unit, max_x, box_cx, dpi);
+    let (chan_max_x, chan_max_y, unit) = ink_context_space(root, box_cx, box_cy);
+    let (min_x, max_x, min_y, max_y) = ink_fit_space(root, chan_max_x, chan_max_y);
+    let default_brush = ink_brush(root, None, unit, chan_max_x, box_cx, dpi);
     for trace in ink_descendants(root).into_iter().filter(|el| el.local_name() == "trace") {
-        let pts = ink_trace_points(trace, box_x, box_y, box_cx, box_cy, max_x, max_y, dpi);
+        let pts = ink_trace_points(
+            trace, box_x, box_y, box_cx, box_cy, min_x, max_x, min_y, max_y, dpi,
+        );
         if pts.len() < 2 {
             continue;
         }
-        let brush = ink_brush(root, trace.attr_local("brushRef"), unit, max_x, box_cx, dpi)
+        let brush = ink_brush(root, trace.attr_local("brushRef"), unit, chan_max_x, box_cx, dpi)
             .or(default_brush);
         let Some(brush) = brush else {
             continue;
@@ -631,7 +776,7 @@ fn paint_inkml(
         if brush.width_px <= 0.0 {
             continue;
         }
-        stroke_open_polyline(rgb, width, height, &pts, brush.width_px, LineCapKind::Round, brush.color);
+        stroke_open_polyline_union(rgb, width, height, &pts, brush.width_px, LineCapKind::Round, brush.color);
     }
 }
 
@@ -773,16 +918,7 @@ fn ink_len_to_emu(val: f64, unit: &str, max_x: f64, box_cx: i64) -> i64 {
     emu.round().clamp(0.0, 100_000_000.0) as i64
 }
 
-fn ink_trace_points(
-    trace: &Element,
-    box_x: i64,
-    box_y: i64,
-    box_cx: i64,
-    box_cy: i64,
-    max_x: f64,
-    max_y: f64,
-    dpi: RenderDpi,
-) -> Vec<(f64, f64)> {
+fn ink_trace_nums(trace: &Element) -> Vec<f64> {
     let mut nums = Vec::new();
     for tok in trace.text_content().split(|c: char| c == ',' || c.is_whitespace()) {
         if tok.is_empty() {
@@ -792,23 +928,75 @@ fn ink_trace_points(
             nums.push(n);
         }
     }
+    nums
+}
+
+fn ink_fit_space(root: &Element, chan_max_x: f64, chan_max_y: f64) -> (f64, f64, f64, f64) {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut any = false;
+    for trace in ink_descendants(root)
+        .into_iter()
+        .filter(|el| el.local_name() == "trace")
+    {
+        let nums = ink_trace_nums(trace);
+        for pair in nums.chunks(2) {
+            if pair.len() < 2 {
+                break;
+            }
+            any = true;
+            min_x = min_x.min(pair[0]);
+            max_x = max_x.max(pair[0]);
+            min_y = min_y.min(pair[1]);
+            max_y = max_y.max(pair[1]);
+        }
+    }
+    let (x0, x1) = if any && max_x > min_x {
+        (min_x, max_x)
+    } else {
+        (0.0, chan_max_x)
+    };
+    let (y0, y1) = if any && max_y > min_y {
+        (min_y, max_y)
+    } else {
+        (0.0, chan_max_y)
+    };
+    (x0, x1, y0, y1)
+}
+
+fn ink_trace_points(
+    trace: &Element,
+    box_x: i64,
+    box_y: i64,
+    box_cx: i64,
+    box_cy: i64,
+    min_x: f64,
+    max_x: f64,
+    min_y: f64,
+    max_y: f64,
+    dpi: RenderDpi,
+) -> Vec<(f64, f64)> {
+    let nums = ink_trace_nums(trace);
     let mut pts = Vec::new();
     for pair in nums.chunks(2) {
         if pair.len() < 2 {
             break;
         }
-        let x = ink_map(pair[0], box_x, box_cx, max_x, dpi);
-        let y = ink_map(pair[1], box_y, box_cy, max_y, dpi);
+        let x = ink_map(pair[0], box_x, box_cx, min_x, max_x, dpi);
+        let y = ink_map(pair[1], box_y, box_cy, min_y, max_y, dpi);
         pts.push((x, y));
     }
     pts
 }
 
-fn ink_map(value: f64, origin: i64, ext: i64, max: f64, dpi: RenderDpi) -> f64 {
-    let t = if max.abs() > f64::EPSILON {
-        value / max
+fn ink_map(value: f64, origin: i64, ext: i64, min: f64, max: f64, dpi: RenderDpi) -> f64 {
+    let span = max - min;
+    let t = if span.abs() > f64::EPSILON {
+        (value - min) / span
     } else {
-        0.0
+        0.5
     };
     emu_f(origin, dpi) + t * emu_f(ext, dpi)
 }
@@ -835,6 +1023,7 @@ fn paint_rotated_group(
     grp: &Element,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -843,7 +1032,7 @@ fn paint_rotated_group(
     let mut next = chain.to_vec();
     next.push(super::layout_check::group_xfrm(grp));
     if !rot_is_on(deg) {
-        return visit(pkg, slide_part, grp, &next, rgb, width, height, dpi);
+        return visit(pkg, slide_part, grp, &next, rgb, bg, width, height, dpi);
     }
     let pix = (width as usize)
         .checked_mul(height as usize)
@@ -851,8 +1040,8 @@ fn paint_rotated_group(
         .ok_or_else(unsupported)?;
     let mut black = vec![0u8; pix];
     let mut white = vec![255u8; pix];
-    visit(pkg, slide_part, grp, &next, &mut black, width, height, dpi)?;
-    visit(pkg, slide_part, grp, &next, &mut white, width, height, dpi)?;
+    visit(pkg, slide_part, grp, &next, &mut black, bg, width, height, dpi)?;
+    visit(pkg, slide_part, grp, &next, &mut white, bg, width, height, dpi)?;
     let Some(xfrm) = grp
         .child_by_local("grpSpPr")
         .and_then(|pr| pr.child_by_local("xfrm"))
@@ -992,6 +1181,7 @@ fn paint_sp(
     sp: &Element,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -1004,10 +1194,10 @@ fn paint_sp(
         .and_then(|geom| geom.attr("prst"))
         .unwrap_or("");
     match prst {
-        "rect" => paint_rect(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi),
-        "ellipse" => paint_ellipse(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi),
-        "roundRect" => paint_round(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi),
-        "line" | "straightConnector1" => {
+        "rect" => paint_rect(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi),
+        "ellipse" => paint_ellipse(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi),
+        "roundRect" => paint_round(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi),
+        "line" | "lineInv" | "straightConnector1" => {
             paint_line(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi)
         }
         "bentConnector2" | "bentConnector3" | "bentConnector4" | "bentConnector5" => {
@@ -1016,7 +1206,7 @@ fn paint_sp(
         "curvedConnector2" | "curvedConnector3" | "curvedConnector4" | "curvedConnector5" => {
             paint_curve(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi)
         }
-        _ => paint_preset_geom(pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi),
+        _ => paint_preset_geom(pkg, part, sp, sp_pr, prst, chain, rgb, bg, width, height, dpi),
     }
 }
 
@@ -1035,6 +1225,7 @@ fn paint_preset_geom(
     prst: &str,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -1091,7 +1282,7 @@ fn paint_preset_geom(
         })
         .collect();
     paint_geom_layers(
-        pkg, part, sp, sp_pr, rgb, width, height, dpi, &effects, &layers, ang, xf, yf, wf, hf,
+        pkg, part, sp, sp_pr, rgb, bg, width, height, dpi, &effects, &layers, ang, xf, yf, wf, hf,
         flip_h, flip_v,
     )?;
     let (tx, ty, tw, th) = (
@@ -1101,18 +1292,27 @@ fn paint_preset_geom(
         emu_px(cy, dpi),
     );
     if tw > 0 && th > 0 {
-        paint_tx(sp, tx, ty, tw, th, rgb, width, height, dpi);
+        paint_tx(pkg, part, sp, tx, ty, tw, th, rgb, width, height, dpi);
     }
     Ok(())
 }
 
-fn preset_fill_color(pkg: &Package, part: &str, sp_pr: &Element) -> Result<Option<[u8; 3]>, Error> {
+fn preset_fill_color(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+) -> Result<Option<[u8; 3]>, Error> {
     if let Some(fill) = sp_pr.child_by_local("solidFill") {
         if let Some(color) = opaque_rgb(fill) {
             return Ok(Some(color));
         }
-        if let Some(color) = scheme_rect_color(pkg, part, sp_pr)? {
-            return Ok(Some(color));
+        if let Some(clr) = only_child(fill) {
+            if let Some((color, alpha)) = color_rgba(pkg, part, clr) {
+                if alpha == 255 {
+                    return Ok(Some(color));
+                }
+            }
         }
         return Err(unsupported());
     }
@@ -1122,7 +1322,7 @@ fn preset_fill_color(pkg: &Package, part: &str, sp_pr: &Element) -> Result<Optio
     {
         return Err(unsupported());
     }
-    Ok(None)
+    Ok(style_plain_fill(pkg, part, sp))
 }
 
 fn av_val(geom: Option<&Element>, name: &str, default: i64) -> i64 {
@@ -1605,6 +1805,17 @@ fn border_callout_shape(prst: &str, w: f64, h: f64, geom: Option<&Element>) -> P
 }
 
 fn fill_rings(rgb: &mut [u8], width: u32, height: u32, rings: &[Vec<(f64, f64)>], color: [u8; 3]) {
+    fill_rings_rgba(rgb, width, height, rings, color, 255);
+}
+
+fn fill_rings_rgba(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    rings: &[Vec<(f64, f64)>],
+    color: [u8; 3],
+    alpha: u8,
+) {
     let parts: Vec<&[(f64, f64)]> = rings
         .iter()
         .map(|ring| ring.as_slice())
@@ -1613,7 +1824,23 @@ fn fill_rings(rgb: &mut [u8], width: u32, height: u32, rings: &[Vec<(f64, f64)>]
     if parts.is_empty() {
         return;
     }
-    fill_poly_parts(rgb, width, height, &parts, color);
+    if alpha == 255 {
+        fill_poly_parts(rgb, width, height, &parts, color);
+        return;
+    }
+    let Some((min_x, min_y, max_x, max_y)) = rings_pixel_bounds(&parts) else {
+        return;
+    };
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            let cov = poly_cover_rings(f64::from(px) + 0.5, f64::from(py) + 0.5, &parts);
+            if cov == 0 {
+                continue;
+            }
+            let cov = ((u16::from(cov) * u16::from(alpha) + 127) / 255) as u8;
+            blend_src_over(rgb, width, height, px, py, color, cov);
+        }
+    }
 }
 
 fn fill_rings_pattern(
@@ -1660,15 +1887,8 @@ fn fill_rings_pattern(
             if cov > 0 {
                 let lx = ((px as f64 + 0.5) - origin_x).floor() as i32;
                 let ly = ((py as f64 + 0.5) - origin_y).floor() as i32;
-                blend(
-                    rgb,
-                    width,
-                    height,
-                    px,
-                    py,
-                    patt.color_at(lx, ly, dpi_f),
-                    cov,
-                );
+                let (color, alpha) = patt.color_alpha_at(lx, ly, dpi_f);
+                blend_pattern(rgb, width, height, px, py, color, alpha, cov);
             }
         }
     }
@@ -1774,7 +1994,9 @@ fn paint_rings_blip(
     let Some((min_x, min_y, max_x, max_y)) = rings_pixel_bounds(&parts) else {
         return Ok(());
     };
-    let prepared = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi)?;
+    let Some(prepared) = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi)? else {
+        return Ok(());
+    };
     let cx = box_x + box_w / 2.0;
     let cy = box_y + box_h / 2.0;
     for py in min_y..=max_y {
@@ -1840,32 +2062,47 @@ fn parse_patt_fill(
 ) -> Result<super::pattern_fill::PatternFill, Error> {
     let prst = fill.attr("prst").ok_or_else(unsupported)?;
     let prst = super::pattern_fill::PatternPreset::parse(prst).ok_or_else(unsupported)?;
-    let fg = patt_slot_color(pkg, part, fill.child_by_local("fgClr"))?.unwrap_or([0, 0, 0]);
-    let bg = patt_slot_color(pkg, part, fill.child_by_local("bgClr"))?.unwrap_or([255, 255, 255]);
-    Ok(super::pattern_fill::PatternFill { prst, fg, bg })
+    let (fg, fg_a) = patt_slot_color(pkg, part, fill.child_by_local("fgClr"))?.unwrap_or(([0, 0, 0], 255));
+    let (bg, bg_a) =
+        patt_slot_color(pkg, part, fill.child_by_local("bgClr"))?.unwrap_or(([255, 255, 255], 255));
+    Ok(super::pattern_fill::PatternFill {
+        prst,
+        fg,
+        bg,
+        fg_a,
+        bg_a,
+    })
 }
 
 fn patt_slot_color(
     pkg: &Package,
     part: &str,
     slot: Option<&Element>,
-) -> Result<Option<[u8; 3]>, Error> {
+) -> Result<Option<([u8; 3], u8)>, Error> {
     let Some(slot) = slot else {
         return Ok(None);
     };
     let Some(clr) = only_child(slot) else {
         return Err(unsupported());
     };
-    match clr.local_name() {
-        "srgbClr" => {
-            let (color, alpha) = rgba_of_color(clr).ok_or_else(unsupported)?;
-            if alpha != 255 {
-                return Err(unsupported());
-            }
-            Ok(Some(color))
-        }
-        "schemeClr" => scheme_rgb(pkg, part, clr).ok_or_else(unsupported).map(Some),
-        _ => Err(unsupported()),
+    color_rgba(pkg, part, clr).ok_or_else(unsupported).map(Some)
+}
+
+fn blend_pattern(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    color: [u8; 3],
+    alpha: u8,
+    cov: u8,
+) {
+    let cov = ((u16::from(cov) * u16::from(alpha) + 127) / 255) as u8;
+    if alpha == 255 {
+        blend(rgb, width, height, x, y, color, cov);
+    } else {
+        blend_src_over(rgb, width, height, x, y, color, cov);
     }
 }
 
@@ -1905,15 +2142,8 @@ fn paint_patt_covered(
         for px in x..x1 {
             let cov = cover(px, py);
             if cov > 0 {
-                blend(
-                    rgb,
-                    width,
-                    height,
-                    px,
-                    py,
-                    patt.color_at(px - x, py - y, dpi_f),
-                    cov,
-                );
+                let (color, alpha) = patt.color_alpha_at(px - x, py - y, dpi_f);
+                blend_pattern(rgb, width, height, px, py, color, alpha, cov);
             }
         }
     }
@@ -2339,6 +2569,9 @@ fn connector_box(x: i64, y: i64, cx: i64, cy: i64, stroke_f: f64, dpi: RenderDpi
 }
 
 fn paint_stroke_with_effects(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
     rgb: &mut [u8],
     width: u32,
     height: u32,
@@ -2381,7 +2614,10 @@ fn paint_stroke_with_effects(
             |px, py| rgb_mask_cover(&mask, width, height, px, py),
             |px, py| (stroke_color, rgb_mask_cover(&mask, width, height, px, py)),
         );
-        if paint_soft_fill_if_any(
+        if paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -2393,7 +2629,7 @@ fn paint_stroke_with_effects(
             y1,
             |px, py| rgb_mask_cover(&mask, width, height, px, py),
             |px, py| (stroke_color, rgb_mask_cover(&mask, width, height, px, py)),
-        ) {
+        )? {
             if let Some(inner) = effects.inner_shadow.as_ref() {
                 super::outer_shadow::paint_inner_shadow(
                     rgb,
@@ -2432,6 +2668,8 @@ fn paint_stroke_with_effects(
 }
 
 fn paint_connector_stroke(
+    pkg: &Package,
+    part: &str,
     rgb: &mut [u8],
     width: u32,
     height: u32,
@@ -2445,10 +2683,216 @@ fn paint_connector_stroke(
     flip_h: bool,
     flip_v: bool,
     stroke: ConnectorStroke,
+    sp_pr: &Element,
     mut paint_stroke: impl FnMut(&mut [u8], [u8; 3]) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let Some(grad) = stroke.grad else {
-        return paint_stroke_with_effects(
+    let three = super::shape3d::Shape3D::parse(sp_pr, dpi);
+    let need_3d = three.as_ref().is_some_and(|t| {
+        t.has_visible_extrusion() || t.has_bevel() || t.has_bevel_b()
+    });
+    let mut three_mask = None;
+    if need_3d {
+        let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
+        paint_stroke(&mut mask, [255, 255, 255])?;
+        if let (Some(three), Some((x0, y0, x1, y1))) =
+            (three.as_ref(), rgb_mask_bounds(&mask, width, height))
+        {
+            if three.projects_mesh() {
+                super::shape3d::paint_projected_mesh(
+                    rgb,
+                    width,
+                    height,
+                    three,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    |px, py| rgb_mask_cover(&mask, width, height, px, py),
+                    Some(stroke.color),
+                );
+                return Ok(());
+            }
+            if three.has_visible_extrusion() {
+                super::shape3d::paint_extrusion(
+                    rgb,
+                    width,
+                    height,
+                    three,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    |px, py| rgb_mask_cover(&mask, width, height, px, py),
+                    Some(stroke.color),
+                );
+            }
+        }
+        three_mask = Some(mask);
+    }
+    let ln = sp_pr.child_by_local("ln");
+    let patt = ln
+        .and_then(|ln| ln.child_by_local("pattFill"))
+        .map(|fill| parse_patt_fill(pkg, part, fill))
+        .transpose()?;
+    let blip = ln.and_then(|ln| ln.child_by_local("blipFill"));
+    if let Some(grad) = stroke.grad {
+        let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
+        paint_stroke(&mut mask, [255, 255, 255])?;
+        let bounds = rgb_mask_bounds(&mask, width, height);
+        if !effects.is_empty() {
+            if let Some((x0, y0, x1, y1)) = bounds {
+                paint_shape_effects(
+                    rgb,
+                    width,
+                    height,
+                    dpi,
+                    effects,
+                    shape_rot,
+                    box_x,
+                    box_y,
+                    box_w,
+                    box_h,
+                    flip_h,
+                    flip_v,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    |px, py| rgb_mask_cover(&mask, width, height, px, py),
+                    |px, py| (stroke.color, rgb_mask_cover(&mask, width, height, px, py)),
+                );
+            }
+        }
+        apply_gradient_stroke_mask(
+            rgb, width, height, &mask, &grad, box_x, box_y, box_w, box_h,
+        );
+        if let (Some((x0, y0, x1, y1)), Some(inner)) = (bounds, effects.inner_shadow.as_ref()) {
+            super::outer_shadow::paint_inner_shadow(
+                rgb,
+                width,
+                height,
+                dpi,
+                inner,
+                shape_rot,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| rgb_mask_cover(&mask, width, height, px, py),
+            );
+        }
+    } else if let Some(patt) = patt {
+        let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
+        paint_stroke(&mut mask, [255, 255, 255])?;
+        let bounds = rgb_mask_bounds(&mask, width, height);
+        if !effects.is_empty() {
+            if let Some((x0, y0, x1, y1)) = bounds {
+                paint_shape_effects(
+                    rgb,
+                    width,
+                    height,
+                    dpi,
+                    effects,
+                    shape_rot,
+                    box_x,
+                    box_y,
+                    box_w,
+                    box_h,
+                    flip_h,
+                    flip_v,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    |px, py| rgb_mask_cover(&mask, width, height, px, py),
+                    |px, py| (stroke.color, rgb_mask_cover(&mask, width, height, px, py)),
+                );
+            }
+        }
+        apply_patt_stroke_mask(
+            rgb, width, height, &mask, patt, dpi, box_x, box_y,
+        );
+        if let (Some((x0, y0, x1, y1)), Some(inner)) = (bounds, effects.inner_shadow.as_ref()) {
+            super::outer_shadow::paint_inner_shadow(
+                rgb,
+                width,
+                height,
+                dpi,
+                inner,
+                shape_rot,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| rgb_mask_cover(&mask, width, height, px, py),
+            );
+        }
+    } else if let Some(fill) = blip {
+        let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
+        paint_stroke(&mut mask, [255, 255, 255])?;
+        let bounds = rgb_mask_bounds(&mask, width, height);
+        if !effects.is_empty() {
+            if let Some((x0, y0, x1, y1)) = bounds {
+                paint_shape_effects(
+                    rgb,
+                    width,
+                    height,
+                    dpi,
+                    effects,
+                    shape_rot,
+                    box_x,
+                    box_y,
+                    box_w,
+                    box_h,
+                    flip_h,
+                    flip_v,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    |px, py| rgb_mask_cover(&mask, width, height, px, py),
+                    |px, py| (stroke.color, rgb_mask_cover(&mask, width, height, px, py)),
+                );
+            }
+        }
+        let dx = box_x.round() as i32;
+        let dy = box_y.round() as i32;
+        let dw = box_w.round().max(1.0) as u32;
+        let dh = box_h.round().max(1.0) as u32;
+        paint_blip_fill(
+            pkg,
+            part,
+            fill,
+            dx,
+            dy,
+            dw,
+            dh,
+            rgb,
+            width,
+            height,
+            dpi,
+            |px, py| rgb_mask_cover(&mask, width, height, px, py),
+        )?;
+        if let (Some((x0, y0, x1, y1)), Some(inner)) = (bounds, effects.inner_shadow.as_ref()) {
+            super::outer_shadow::paint_inner_shadow(
+                rgb,
+                width,
+                height,
+                dpi,
+                inner,
+                shape_rot,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| rgb_mask_cover(&mask, width, height, px, py),
+            );
+        }
+    } else {
+        paint_stroke_with_effects(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -2463,52 +2907,25 @@ fn paint_connector_stroke(
             flip_v,
             stroke.color,
             paint_stroke,
-        );
-    };
-    let mut mask = vec![0_u8; (width as usize) * (height as usize) * 3];
-    paint_stroke(&mut mask, [255, 255, 255])?;
-    let bounds = rgb_mask_bounds(&mask, width, height);
-    if !effects.is_empty() {
-        if let Some((x0, y0, x1, y1)) = bounds {
-            paint_shape_effects(
-                rgb,
-                width,
-                height,
-                dpi,
-                effects,
-                shape_rot,
-                box_x,
-                box_y,
-                box_w,
-                box_h,
-                flip_h,
-                flip_v,
-                x0,
-                y0,
-                x1,
-                y1,
-                |px, py| rgb_mask_cover(&mask, width, height, px, py),
-                |px, py| (stroke.color, rgb_mask_cover(&mask, width, height, px, py)),
-            );
-        }
+        )?;
     }
-    apply_gradient_stroke_mask(
-        rgb, width, height, &mask, &grad, box_x, box_y, box_w, box_h,
-    );
-    if let (Some((x0, y0, x1, y1)), Some(inner)) = (bounds, effects.inner_shadow.as_ref()) {
-        super::outer_shadow::paint_inner_shadow(
-            rgb,
-            width,
-            height,
-            dpi,
-            inner,
-            shape_rot,
-            x0,
-            y0,
-            x1,
-            y1,
-            |px, py| rgb_mask_cover(&mask, width, height, px, py),
-        );
+    if let (Some(three), Some(mask)) = (three.as_ref(), three_mask.as_ref()) {
+        if let Some((x0, y0, x1, y1)) = rgb_mask_bounds(mask, width, height) {
+            let cover = |px, py| rgb_mask_cover(mask, width, height, px, py);
+            super::shape3d::paint_material_face(
+                rgb, width, height, three, x0, y0, x1, y1, cover,
+            );
+            if three.has_bevel() {
+                super::shape3d::paint_bevel(
+                    rgb, width, height, three, x0, y0, x1, y1, cover,
+                );
+            }
+            if three.has_bevel_b() && three.has_visible_extrusion() {
+                super::shape3d::paint_bevel_back(
+                    rgb, width, height, three, x0, y0, x1, y1, cover,
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -2547,6 +2964,34 @@ fn apply_gradient_stroke_mask(
     }
 }
 
+fn apply_patt_stroke_mask(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    mask: &[u8],
+    patt: super::pattern_fill::PatternFill,
+    dpi: RenderDpi,
+    box_x: f64,
+    box_y: f64,
+) {
+    let Some((x0, y0, x1, y1)) = rgb_mask_bounds(mask, width, height) else {
+        return;
+    };
+    let bx = box_x.round() as i32;
+    let by = box_y.round() as i32;
+    let dpi_f = dpi.get();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cov = rgb_mask_cover(mask, width, height, x, y);
+            if cov == 0 {
+                continue;
+            }
+            let (color, alpha) = patt.color_alpha_at(x - bx, y - by, dpi_f);
+            blend_pattern(rgb, width, height, x, y, color, alpha, cov);
+        }
+    }
+}
+
 fn paint_cxn(
     pkg: &Package,
     part: &str,
@@ -2565,7 +3010,7 @@ fn paint_cxn(
         .and_then(|geom| geom.attr("prst"))
         .unwrap_or("");
     match prst {
-        "line" | "straightConnector1" => {
+        "line" | "lineInv" | "straightConnector1" => {
             paint_line(pkg, part, cxn, sp_pr, chain, rgb, width, height, dpi)
         }
         "bentConnector2" | "bentConnector3" | "bentConnector4" | "bentConnector5" => {
@@ -2596,7 +3041,12 @@ fn paint_line(
         return Err(unsupported());
     };
     let flip_h = crate::xml::attr_is_true(xfrm, "flipH");
-    let flip_v = crate::xml::attr_is_true(xfrm, "flipV");
+    // lineInv 是 line 沿竖直方向对调端点：从左下到右上。
+    let inv = sp_pr
+        .child_by_local("prstGeom")
+        .and_then(|geom| geom.attr("prst"))
+        == Some("lineInv");
+    let flip_v = crate::xml::attr_is_true(xfrm, "flipV") ^ inv;
     let (lx, ly, lcx, lcy) = xfrm_box(xfrm);
     let ang = rot_radians(xfrm.attr("rot"))?;
     let mapped = if let Some((x, y, cx, cy)) = turned_box(lx, ly, lcx, lcy, xfrm.attr("rot")) {
@@ -2654,6 +3104,8 @@ fn paint_line(
     }
     let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
     paint_connector_stroke(
+        pkg,
+        part,
         rgb,
         width,
         height,
@@ -2667,6 +3119,7 @@ fn paint_line(
         flip_h,
         flip_v,
         stroke,
+        sp_pr,
         |rgb, color| {
             if style.exact_solid() && (sw == 1 || sw == 2) && mapped.is_some() {
                 if cx == 0 || cy == 0 {
@@ -3334,6 +3787,76 @@ fn stroke_open_polyline(
     }
 }
 
+fn stroke_open_polyline_union(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    pts: &[(f64, f64)],
+    stroke_f: f64,
+    cap: LineCapKind,
+    color: [u8; 3],
+) {
+    if pts.len() < 2 || stroke_f <= 0.0 {
+        return;
+    }
+    let half = stroke_f * 0.5;
+    let pad = half
+        + if cap == LineCapKind::Square {
+            half
+        } else {
+            0.0
+        }
+        + 1.0;
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    for w in pts.windows(2) {
+        min_x = min_x.min((w[0].0.min(w[1].0) - pad).floor() as i32);
+        min_y = min_y.min((w[0].1.min(w[1].1) - pad).floor() as i32);
+        max_x = max_x.max((w[0].0.max(w[1].0) + pad).ceil() as i32);
+        max_y = max_y.max((w[0].1.max(w[1].1) + pad).ceil() as i32);
+    }
+    min_x = min_x.max(0);
+    min_y = min_y.max(0);
+    max_x = max_x.min(width as i32 - 1);
+    max_y = max_y.min(height as i32 - 1);
+    if min_x > max_x || min_y > max_y {
+        return;
+    }
+    let cov_w = (max_x - min_x + 1) as usize;
+    let mut cov = vec![0u8; cov_w * (max_y - min_y + 1) as usize];
+    for w in pts.windows(2) {
+        let p0 = w[0];
+        let p1 = w[1];
+        let len = (p1.0 - p0.0).hypot(p1.1 - p0.1);
+        let smin_x = ((p0.0.min(p1.0) - pad).floor() as i32).max(min_x);
+        let smin_y = ((p0.1.min(p1.1) - pad).floor() as i32).max(min_y);
+        let smax_x = ((p0.0.max(p1.0) + pad).ceil() as i32).min(max_x);
+        let smax_y = ((p0.1.max(p1.1) + pad).ceil() as i32).min(max_y);
+        for py in smin_y..=smax_y {
+            for px in smin_x..=smax_x {
+                let c = segment_cover(px, py, p0, p1, len, half, cap);
+                if c == 0 {
+                    continue;
+                }
+                let i = (py - min_y) as usize * cov_w + (px - min_x) as usize;
+                if c > cov[i] {
+                    cov[i] = c;
+                }
+            }
+        }
+    }
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            let c = cov[(py - min_y) as usize * cov_w + (px - min_x) as usize];
+            if c > 0 {
+                blend(rgb, width, height, px, py, color, c);
+            }
+        }
+    }
+}
+
 fn stroke_segment(
     rgb: &mut [u8],
     width: u32,
@@ -3725,6 +4248,8 @@ fn paint_elbow(
     let pts = rotate_pts(&pts, mid.0, mid.1, ang);
     let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
     paint_connector_stroke(
+        pkg,
+        part,
         rgb,
         width,
         height,
@@ -3738,6 +4263,7 @@ fn paint_elbow(
         flip_h,
         flip_v,
         stroke,
+        sp_pr,
         |rgb, color| {
             if style.exact_solid() && (sw == 1 || sw == 2) {
                 if !paint_elbow_line(rgb, width, height, &pts, sw, color) {
@@ -3892,6 +4418,8 @@ fn paint_curve(
     let pts = rotate_pts(&pts, mid.0, mid.1, ang);
     let (box_x, box_y, box_w, box_h) = connector_box(x, y, cx, cy, stroke_f, dpi);
     paint_connector_stroke(
+        pkg,
+        part,
         rgb,
         width,
         height,
@@ -3905,6 +4433,7 @@ fn paint_curve(
         flip_h,
         flip_v,
         stroke,
+        sp_pr,
         |rgb, color| {
             if style.exact_solid() && (sw == 1 || sw == 2) {
                 if !paint_curve_line(rgb, width, height, &pts, sw, color) {
@@ -4045,12 +4574,13 @@ fn paint_rect(
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     if let Some(three) = super::shape3d::Shape3D::parse(sp_pr, dpi) {
-        if three.has_visible_extrusion() {
+        if three.projects_mesh() || three.has_visible_extrusion() {
             if let Some(xfrm) = sp_pr.child_by_local("xfrm") {
                 let (x, y, cx, cy) = map_box(xfrm, chain);
                 let (x, y, w, h) = (
@@ -4063,6 +4593,25 @@ fn paint_rect(
                     let face = sp_pr
                         .child_by_local("solidFill")
                         .and_then(opaque_rgb);
+                    if three.projects_mesh() {
+                        super::shape3d::paint_projected_mesh(
+                            rgb,
+                            width,
+                            height,
+                            &three,
+                            x,
+                            y,
+                            x + w,
+                            y + h,
+                            |px, py| super::shape3d::rect_cover(px, py, x, y, w, h),
+                            face,
+                        );
+                        let effects = parse_shape_effects(pkg, part, sp_pr)?;
+                        paint_rect_inner_and_tx(pkg, part,
+                            sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+                        );
+                        return Ok(());
+                    }
                     super::shape3d::paint_extrusion(
                         rgb,
                         width,
@@ -4090,7 +4639,7 @@ fn paint_rect(
                     emu_px(cx, dpi),
                     emu_px(cy, dpi),
                 );
-                paint_rect_inner_and_tx(
+                paint_rect_inner_and_tx(pkg, part,
                     sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
                 );
             }
@@ -4112,7 +4661,7 @@ fn paint_rect(
         ) {
             return Err(unsupported());
         }
-        paint_rect_inner_and_tx(
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, stroked.x, stroked.y, stroked.w,
             stroked.h,
         );
@@ -4120,22 +4669,42 @@ fn paint_rect(
     }
     if let Some((color, x, y, w, h)) = plain_rect(sp, chain, dpi) {
         fill_rect(rgb, width, height, x, y, w, h, color);
-        paint_rect_inner_and_tx(
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
     }
     if let Some((color, alpha, x, y, w, h)) = translucent_rect(sp, chain, dpi) {
         blend_rect(rgb, width, height, x, y, w, h, color, alpha);
-        paint_rect_inner_and_tx(
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
     }
     if let Some((x, y, w, h)) = plain_box(sp, chain, dpi) {
+        if uses_bg_fill(sp) {
+            paint_bg_fill(rgb, bg, width, height, x, y, x + w, y + h, |px, py| {
+                if px >= x && px < x + w && py >= y && py < y + h {
+                    255
+                } else {
+                    0
+                }
+            });
+            paint_rect_inner_and_tx(pkg, part,
+                sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+            );
+            return Ok(());
+        }
         if let Some(color) = scheme_rect_color(pkg, part, sp_pr)? {
             fill_rect(rgb, width, height, x, y, w, h, color);
-            paint_rect_inner_and_tx(
+            paint_rect_inner_and_tx(pkg, part,
+                sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+            );
+            return Ok(());
+        }
+        if let Some(color) = style_plain_fill(pkg, part, sp) {
+            fill_rect(rgb, width, height, x, y, w, h, color);
+            paint_rect_inner_and_tx(pkg, part,
                 sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
             );
             return Ok(());
@@ -4154,7 +4723,11 @@ fn paint_rect(
         return Ok(());
     };
     if non_right_angle(sp_pr) {
-        return Err(unsupported());
+        // 先画出填充和能稳定的描边，不再因非直角旋转加任何描边就整页失败。
+        paint_turned_rect_remainder(
+            pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi, &effects,
+        )?;
+        return Ok(());
     }
     if rotated(sp_pr) {
         if let Some(fill) = sp_pr.child_by_local("pattFill") {
@@ -4174,13 +4747,16 @@ fn paint_rect(
                 rotate_about(xf, yf + hf, cxp, cyp, ang),
             ];
             fill_rings_pattern(rgb, width, height, &[ring.to_vec()], patt, dpi, xf, yf);
+            overlay_turned_rect_line(
+                pkg, part, sp_pr, rgb, width, height, dpi, &ring, xf, yf, wf, hf,
+            )?;
             let (tx, ty, tw, th) = (
                 emu_px(x, dpi),
                 emu_px(y, dpi),
                 emu_px(cx, dpi),
                 emu_px(cy, dpi),
             );
-            paint_rect_inner_and_tx(
+            paint_rect_inner_and_tx(pkg, part,
                 sp, sp_pr, chain, dpi, rgb, width, height, &effects, tx, ty, tw, th,
             );
         }
@@ -4197,26 +4773,22 @@ fn paint_rect(
         return Ok(());
     }
     if sp_pr.child_by_local("noFill").is_some() && line_is_clear(sp_pr) {
-        paint_rect_inner_and_tx(
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
     }
     if sp_pr.child_by_local("gradFill").is_some() {
-        let grad = linear_gradient(sp_pr).ok_or_else(unsupported)?;
-        if !line_is_clear(sp_pr) {
-            return Err(unsupported());
+        if let Some(grad) = shape_gradient(pkg, part, sp_pr) {
+            fill_gradient(rgb, width, height, x, y, w, h, grad);
         }
-        fill_gradient(rgb, width, height, x, y, w, h, grad);
-        paint_rect_inner_and_tx(
+        overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
-        if !line_is_clear(sp_pr) {
-            return Err(unsupported());
-        }
         paint_blip_fill(
             pkg,
             part,
@@ -4231,7 +4803,8 @@ fn paint_rect(
             dpi,
             |_, _| 255,
         )?;
-        paint_rect_inner_and_tx(
+        overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
@@ -4239,20 +4812,627 @@ fn paint_rect(
     if let Some(fill) = sp_pr.child_by_local("pattFill") {
         let patt = parse_patt_fill(pkg, part, fill)?;
         paint_patt_box(rgb, width, height, x, y, w, h, patt, dpi);
-        // 简单 1 / 2 像素实线仍可叠加；更复杂的描边不把整页卡死，图案先画出来。
-        if !line_is_clear(sp_pr) {
-            if let Ok(Some(stroke)) = stroke_color(sp_pr) {
-                let sw = stroke_px(sp_pr, dpi);
-                if sw == 1 || sw == 2 {
-                    let _ = paint_stroked_rect(rgb, width, height, x, y, w, h, None, stroke, sw);
-                }
-            }
-        }
-        paint_rect_inner_and_tx(
+        overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
     }
+    // 仅在能画出图案/渐变/半透明描边时，才补画被简单直角路径跳过的填充。
+    // 未识别线型仍保持原样：不把整页卡死，也不把原先故意不画的描边或框硬画出来。
+    if parse_shape_line_fill(pkg, part, sp_pr)?.is_some() {
+        if let Some((color, alpha)) = leftover_axis_rect_fill(pkg, part, sp_pr)? {
+            if alpha == 255 {
+                fill_rect(rgb, width, height, x, y, w, h, color);
+            } else {
+                blend_rect(rgb, width, height, x, y, w, h, color, alpha);
+            }
+        }
+        overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
+        paint_rect_inner_and_tx(pkg, part,
+            sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+        );
+    }
+    Ok(())
+}
+
+
+enum ShapeLineFill {
+    Patt(super::pattern_fill::PatternFill),
+    Grad(LinearGrad),
+    Solid { color: [u8; 3], alpha: u8 },
+    Blip,
+}
+
+fn parse_shape_line_fill(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+) -> Result<Option<ShapeLineFill>, Error> {
+    if line_is_clear(sp_pr) {
+        return Ok(None);
+    }
+    if reject_fancy_line(sp_pr).is_err() {
+        return Ok(None);
+    }
+    let Some(ln) = sp_pr.child_by_local("ln") else {
+        return Ok(None);
+    };
+    if let Some(el) = ln.child_by_local("pattFill") {
+        return Ok(Some(ShapeLineFill::Patt(parse_patt_fill(pkg, part, el)?)));
+    }
+    if let Some(el) = ln.child_by_local("gradFill") {
+        return Ok(shape_gradient_el(pkg, part, el).map(ShapeLineFill::Grad));
+    }
+    if ln.child_by_local("blipFill").is_some() {
+        return Ok(Some(ShapeLineFill::Blip));
+    }
+    if ln.child_by_local("grpFill").is_some() {
+        return Ok(None);
+    }
+    if let Some(fill) = ln.child_by_local("solidFill") {
+        if stroke_color(sp_pr)?.is_some() {
+            return Ok(None);
+        }
+        if let Some(clr) = only_child(fill) {
+            if let Some((color, alpha)) = color_rgba(pkg, part, clr) {
+                if alpha == 0 {
+                    return Ok(None);
+                }
+                return Ok(Some(ShapeLineFill::Solid { color, alpha }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn apply_shape_line_fill(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    mask: &[u8],
+    fill: &ShapeLineFill,
+    dpi: RenderDpi,
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+) -> Result<(), Error> {
+    match fill {
+        ShapeLineFill::Patt(patt) => {
+            apply_patt_stroke_mask(rgb, width, height, mask, *patt, dpi, box_x, box_y);
+        }
+        ShapeLineFill::Grad(grad) => {
+            apply_gradient_stroke_mask(
+                rgb, width, height, mask, grad, box_x, box_y, box_w, box_h,
+            );
+        }
+        ShapeLineFill::Solid { color, alpha } => {
+            apply_solid_stroke_mask(rgb, width, height, mask, *color, *alpha);
+        }
+        ShapeLineFill::Blip => {
+            if let Some(el) = sp_pr
+                .child_by_local("ln")
+                .and_then(|ln| ln.child_by_local("blipFill"))
+            {
+                let dx = box_x.round() as i32;
+                let dy = box_y.round() as i32;
+                let dw = box_w.round().max(1.0) as u32;
+                let dh = box_h.round().max(1.0) as u32;
+                paint_blip_fill(
+                    pkg,
+                    part,
+                    el,
+                    dx,
+                    dy,
+                    dw,
+                    dh,
+                    rgb,
+                    width,
+                    height,
+                    dpi,
+                    |px, py| rgb_mask_cover(mask, width, height, px, py),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn apply_solid_stroke_mask(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    mask: &[u8],
+    color: [u8; 3],
+    alpha: u8,
+) {
+    let Some((x0, y0, x1, y1)) = rgb_mask_bounds(mask, width, height) else {
+        return;
+    };
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cov = rgb_mask_cover(mask, width, height, x, y);
+            if cov == 0 {
+                continue;
+            }
+            if alpha == 255 {
+                blend(rgb, width, height, x, y, color, cov);
+            } else {
+                let cov = ((u16::from(cov) * u16::from(alpha) + 127) / 255) as u8;
+                blend_src_over(rgb, width, height, x, y, color, cov);
+            }
+        }
+    }
+}
+
+fn write_mask_cover(mask: &mut [u8], width: u32, height: u32, x: i32, y: i32, cov: u8) {
+    if cov == 0 || x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
+        return;
+    }
+    let i = (y as usize * width as usize + x as usize) * 3;
+    mask[i] = mask[i].max(cov);
+    mask[i + 1] = mask[i + 1].max(cov);
+    mask[i + 2] = mask[i + 2].max(cov);
+}
+
+fn blank_rgb_mask(width: u32, height: u32) -> Vec<u8> {
+    vec![0u8; width as usize * height as usize * 3]
+}
+
+fn paint_rect_outline_mask(
+    mask: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    stroke_f: f64,
+) {
+    if w <= 0 || h <= 0 || stroke_f <= 0.0 {
+        return;
+    }
+    let x0 = f64::from(x);
+    let y0 = f64::from(y);
+    let x1 = f64::from(x + w);
+    let y1 = f64::from(y + h);
+    let pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)];
+    stroke_open_polyline(
+        mask,
+        width,
+        height,
+        &pts,
+        stroke_f,
+        LineCapKind::Flat,
+        [255, 255, 255],
+    );
+}
+
+fn leftover_axis_rect_fill(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+) -> Result<Option<([u8; 3], u8)>, Error> {
+    if let Some(fill) = sp_pr.child_by_local("solidFill") {
+        if let Some(clr) = only_child(fill) {
+            if let Some(pair) = color_rgba(pkg, part, clr) {
+                return Ok(Some(pair));
+            }
+        }
+        if let Some(color) = opaque_rgb(fill) {
+            return Ok(Some((color, 255)));
+        }
+    }
+    if let Some(color) = scheme_rect_color(pkg, part, sp_pr)? {
+        return Ok(Some((color, 255)));
+    }
+    Ok(None)
+}
+
+fn overlay_rect_line(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if line_is_clear(sp_pr) {
+        return Ok(());
+    }
+    if let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? {
+        let stroke_f = stroke_width_f(sp_pr, dpi);
+        if stroke_f > 0.0 && w > 0 && h > 0 {
+            let mut mask = blank_rgb_mask(width, height);
+            paint_rect_outline_mask(&mut mask, width, height, x, y, w, h, stroke_f);
+            apply_shape_line_fill(
+                pkg,
+                part,
+                sp_pr,
+                rgb,
+                width,
+                height,
+                &mask,
+                &fill,
+                dpi,
+                f64::from(x),
+                f64::from(y),
+                f64::from(w),
+                f64::from(h),
+            )?;
+        }
+        return Ok(());
+    }
+    if let Ok(Some(stroke)) = stroke_color(sp_pr) {
+        let sw = stroke_px(sp_pr, dpi);
+        if sw == 1 || sw == 2 {
+            let _ = paint_stroked_rect(rgb, width, height, x, y, w, h, None, stroke, sw);
+        }
+    }
+    Ok(())
+}
+
+fn overlay_ellipse_line(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    oval: &Oval,
+    turned: bool,
+) -> Result<(), Error> {
+    let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? else {
+        return Ok(());
+    };
+    if oval.stroke_f <= 0.0 || oval.w <= 0.0 || oval.h <= 0.0 {
+        return Ok(());
+    }
+    let mut mask = blank_rgb_mask(width, height);
+    if turned {
+        paint_ellipse_turned_outline_mask(&mut mask, width, height, oval);
+    } else {
+        paint_ellipse_outline_mask(&mut mask, width, height, oval);
+    }
+    apply_shape_line_fill(
+        pkg, part, sp_pr, rgb, width, height, &mask, &fill, dpi, oval.x, oval.y, oval.w, oval.h,
+    )?;
+    Ok(())
+}
+
+fn paint_ellipse_outline_mask(mask: &mut [u8], width: u32, height: u32, oval: &Oval) {
+    let cx = oval.x + oval.w / 2.0;
+    let cy = oval.y + oval.h / 2.0;
+    let rx = oval.w / 2.0;
+    let ry = oval.h / 2.0;
+    let half = oval.stroke_f / 2.0;
+    let outer_rx = rx + half;
+    let outer_ry = ry + half;
+    let inner_rx = (rx - half).max(0.0);
+    let inner_ry = (ry - half).max(0.0);
+    let x0 = (oval.x - half).floor() as i32 - 1;
+    let y0 = (oval.y - half).floor() as i32 - 1;
+    let x1 = (oval.x + oval.w + half).ceil() as i32 + 1;
+    let y1 = (oval.y + oval.h + half).ceil() as i32 + 1;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let outer = ellipse_cover(px, py, cx, cy, outer_rx, outer_ry);
+            let inner = if inner_rx > 0.0 && inner_ry > 0.0 {
+                ellipse_cover(px, py, cx, cy, inner_rx, inner_ry)
+            } else {
+                0.0
+            };
+            let cov = cover_byte((outer - inner).clamp(0.0, 1.0), 255);
+            write_mask_cover(mask, width, height, px, py, cov);
+        }
+    }
+}
+
+fn paint_ellipse_turned_outline_mask(mask: &mut [u8], width: u32, height: u32, oval: &Oval) {
+    let cx = oval.x + oval.w / 2.0;
+    let cy = oval.y + oval.h / 2.0;
+    let rx = oval.w / 2.0;
+    let ry = oval.h / 2.0;
+    let half = oval.stroke_f / 2.0;
+    let outer_rx = rx + half;
+    let outer_ry = ry + half;
+    let inner_rx = (rx - half).max(0.0);
+    let inner_ry = (ry - half).max(0.0);
+    let pad = oval.stroke_f.max(0.0) + 2.0;
+    let (x0, y0, x1, y1) = turned_aabb(oval.x, oval.y, oval.w, oval.h, oval.ang, pad);
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (lx, ly) = world_to_local(
+                f64::from(px) + 0.5,
+                f64::from(py) + 0.5,
+                cx,
+                cy,
+                oval.ang,
+                oval.flip_h,
+                oval.flip_v,
+            );
+            let outer = ellipse_cover_at(lx, ly, cx, cy, outer_rx, outer_ry);
+            let inner = if inner_rx > 0.0 && inner_ry > 0.0 {
+                ellipse_cover_at(lx, ly, cx, cy, inner_rx, inner_ry)
+            } else {
+                0.0
+            };
+            let cov = cover_byte((outer - inner).clamp(0.0, 1.0), 255);
+            write_mask_cover(mask, width, height, px, py, cov);
+        }
+    }
+}
+
+fn overlay_round_line(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    round: &Round,
+    turned: bool,
+) -> Result<(), Error> {
+    let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? else {
+        return Ok(());
+    };
+    if round.stroke_f <= 0.0 || round.wf <= 0.0 || round.hf <= 0.0 {
+        return Ok(());
+    }
+    let mut mask = blank_rgb_mask(width, height);
+    paint_round_outline_mask(&mut mask, width, height, round, turned);
+    apply_shape_line_fill(
+        pkg, part, sp_pr, rgb, width, height, &mask, &fill, dpi, round.xf, round.yf, round.wf, round.hf,
+    )?;
+    Ok(())
+}
+
+fn paint_round_outline_mask(mask: &mut [u8], width: u32, height: u32, round: &Round, turned: bool) {
+    let half = round.stroke_f / 2.0;
+    let x = round.xf;
+    let y = round.yf;
+    let w = round.wf;
+    let h = round.hf;
+    let r = round.radius_f;
+    let pad = round.stroke_f.max(0.0) + 2.0;
+    let (x0, y0, x1, y1) = if turned {
+        turned_aabb(x, y, w, h, round.ang, pad)
+    } else {
+        (
+            (x - half).floor() as i32 - 1,
+            (y - half).floor() as i32 - 1,
+            (x + w + half).ceil() as i32 + 1,
+            (y + h + half).ceil() as i32 + 1,
+        )
+    };
+    let cx = x + w / 2.0;
+    let cy = y + h / 2.0;
+    let iw = (w - round.stroke_f).max(0.0);
+    let ih = (h - round.stroke_f).max(0.0);
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (lx, ly) = if turned {
+                world_to_local(
+                    f64::from(px) + 0.5,
+                    f64::from(py) + 0.5,
+                    cx,
+                    cy,
+                    round.ang,
+                    round.flip_h,
+                    round.flip_v,
+                )
+            } else {
+                (f64::from(px) + 0.5, f64::from(py) + 0.5)
+            };
+            let outer = inside_round_at(
+                lx,
+                ly,
+                x - half,
+                y - half,
+                w + round.stroke_f,
+                h + round.stroke_f,
+                r + half,
+            );
+            let inner = iw > 0.0
+                && ih > 0.0
+                && inside_round_at(lx, ly, x + half, y + half, iw, ih, (r - half).max(0.0));
+            if outer && !inner {
+                write_mask_cover(mask, width, height, px, py, 255);
+            }
+        }
+    }
+}
+
+fn overlay_geom_lines(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    lines: &[&[(f64, f64)]],
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+) -> Result<(), Error> {
+    let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? else {
+        return Ok(());
+    };
+    let stroke_f = stroke_width_f(sp_pr, dpi);
+    if stroke_f <= 0.0 || lines.is_empty() {
+        return Ok(());
+    }
+    let mut mask = blank_rgb_mask(width, height);
+    for line in lines {
+        stroke_open_polyline(
+            &mut mask,
+            width,
+            height,
+            line,
+            stroke_f,
+            LineCapKind::Round,
+            [255, 255, 255],
+        );
+    }
+    apply_shape_line_fill(pkg, part, sp_pr, rgb, width, height, &mask, &fill, dpi, box_x, box_y, box_w, box_h)?;
+    Ok(())
+}
+
+
+
+
+fn turned_rect_ring(
+    xf: f64,
+    yf: f64,
+    wf: f64,
+    hf: f64,
+    ang: f64,
+    flip_h: bool,
+    flip_v: bool,
+) -> Vec<(f64, f64)> {
+    let cxp = xf + wf / 2.0;
+    let cyp = yf + hf / 2.0;
+    let map = |px: f64, py: f64| {
+        let mut qx = px;
+        let mut qy = py;
+        if flip_h {
+            qx = 2.0 * cxp - qx;
+        }
+        if flip_v {
+            qy = 2.0 * cyp - qy;
+        }
+        rotate_about(qx, qy, cxp, cyp, ang)
+    };
+    vec![
+        map(xf, yf),
+        map(xf + wf, yf),
+        map(xf + wf, yf + hf),
+        map(xf, yf + hf),
+    ]
+}
+
+fn overlay_turned_rect_line(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    ring: &[(f64, f64)],
+    box_x: f64,
+    box_y: f64,
+    box_w: f64,
+    box_h: f64,
+) -> Result<(), Error> {
+    if line_is_clear(sp_pr) || ring.len() < 4 {
+        return Ok(());
+    }
+    if reject_fancy_line(sp_pr).is_err() {
+        return Ok(());
+    }
+    let stroke_f = stroke_width_f(sp_pr, dpi);
+    if stroke_f <= 0.0 {
+        return Ok(());
+    }
+    let mut pts = ring.to_vec();
+    pts.push(ring[0]);
+    let mut mask = blank_rgb_mask(width, height);
+    stroke_open_polyline(
+        &mut mask,
+        width,
+        height,
+        &pts,
+        stroke_f,
+        LineCapKind::Flat,
+        [255, 255, 255],
+    );
+    if let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? {
+        apply_shape_line_fill(
+            pkg, part, sp_pr, rgb, width, height, &mask, &fill, dpi, box_x, box_y, box_w, box_h,
+        )?;
+        return Ok(());
+    }
+    if let Ok(Some(color)) = stroke_color(sp_pr) {
+        apply_solid_stroke_mask(rgb, width, height, &mask, color, 255);
+    }
+    Ok(())
+}
+
+fn paint_turned_rect_remainder(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    rgb: &mut [u8],
+    bg: &[u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+) -> Result<(), Error> {
+    let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
+        return Ok(());
+    };
+    let (x, y, cx, cy) = map_box(xfrm, chain);
+    let (xf, yf, wf, hf) = (emu_f(x, dpi), emu_f(y, dpi), emu_f(cx, dpi), emu_f(cy, dpi));
+    if wf <= 0.0 || hf <= 0.0 {
+        return Ok(());
+    }
+    let ang = rot_radians(xfrm.attr("rot"))?;
+    let flip_h = crate::xml::attr_is_true(xfrm, "flipH");
+    let flip_v = crate::xml::attr_is_true(xfrm, "flipV");
+    let ring = turned_rect_ring(xf, yf, wf, hf, ang, flip_h, flip_v);
+    let rings = [ring.clone()];
+    if uses_bg_fill(sp) {
+        let parts: [&[(f64, f64)]; 1] = [ring.as_slice()];
+        if let Some((x0, y0, x1, y1)) = rings_pixel_bounds(&parts) {
+            paint_bg_fill(rgb, bg, width, height, x0, y0, x1 + 1, y1 + 1, |px, py| {
+                poly_cover_rings(f64::from(px) + 0.5, f64::from(py) + 0.5, &parts)
+            });
+        }
+    } else if let Some((color, alpha)) = leftover_axis_rect_fill(pkg, part, sp_pr)? {
+        fill_rings_rgba(rgb, width, height, &rings, color, alpha);
+    } else if let Some(fill) = sp_pr.child_by_local("pattFill") {
+        let patt = parse_patt_fill(pkg, part, fill)?;
+        fill_rings_pattern(rgb, width, height, &rings, patt, dpi, xf, yf);
+    } else if sp_pr.child_by_local("gradFill").is_some() {
+        if let Some(grad) = shape_gradient(pkg, part, sp_pr) {
+            fill_rings_gradient(
+                rgb, width, height, &rings, &grad, xf, yf, wf, hf, ang, flip_h, flip_v,
+            );
+        }
+    } else if let Some(fill) = sp_pr.child_by_local("blipFill") {
+        let _ = paint_rings_blip(
+            pkg, part, fill, rgb, width, height, dpi, &rings, xf, yf, wf, hf, ang, flip_h, flip_v,
+        );
+    }
+    overlay_turned_rect_line(
+        pkg, part, sp_pr, rgb, width, height, dpi, &ring, xf, yf, wf, hf,
+    )?;
+    let (tx, ty, tw, th) = (
+        emu_px(x, dpi),
+        emu_px(y, dpi),
+        emu_px(cx, dpi),
+        emu_px(cy, dpi),
+    );
+    paint_rect_inner_and_tx(pkg, part,
+        sp, sp_pr, chain, dpi, rgb, width, height, effects, tx, ty, tw, th,
+    );
     Ok(())
 }
 
@@ -4263,17 +5443,18 @@ fn paint_ellipse(
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    let Some(oval) = oval_box(sp_pr, chain, dpi)? else {
+    let Some(oval) = oval_box(pkg, part, sp, sp_pr, chain, dpi)? else {
         return Ok(());
     };
     if oval_is_turned(&oval) {
         return paint_ellipse_turned(
-            pkg, part, sp, sp_pr, rgb, width, height, dpi, &oval, &effects,
+            pkg, part, sp, sp_pr, rgb, bg, width, height, dpi, &oval, &effects,
         );
     }
     if !effects.is_empty() {
@@ -4309,7 +5490,10 @@ fn paint_ellipse(
             |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
             |px, py| sampler.color_at(px, py),
         );
-        if paint_soft_fill_if_any(
+        if paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -4321,7 +5505,7 @@ fn paint_ellipse(
             y1,
             |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
             |px, py| sampler.color_at(px, py),
-        ) {
+        )? {
             paint_inner_shadow_if_any(
                 rgb,
                 width,
@@ -4335,7 +5519,7 @@ fn paint_ellipse(
                 y1,
                 |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
             );
-            paint_tx(
+            paint_tx(pkg, part,
                 sp,
                 oval.x.round() as i32,
                 oval.y.round() as i32,
@@ -4395,7 +5579,22 @@ fn paint_ellipse(
             });
         }
     }
-    fill_ellipse(rgb, width, height, &oval);
+    if uses_bg_fill(sp) {
+        let cx = oval.x + oval.w / 2.0;
+        let cy = oval.y + oval.h / 2.0;
+        let rx = oval.w / 2.0;
+        let ry = oval.h / 2.0;
+        let x0 = oval.x.floor() as i32 - 1;
+        let y0 = oval.y.floor() as i32 - 1;
+        let x1 = (oval.x + oval.w).ceil() as i32 + 1;
+        let y1 = (oval.y + oval.h).ceil() as i32 + 1;
+        paint_bg_fill(rgb, bg, width, height, x0, y0, x1, y1, |px, py| {
+            cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255)
+        });
+    } else {
+        fill_ellipse(rgb, width, height, &oval);
+    }
+    overlay_ellipse_line(pkg, part, sp_pr, rgb, width, height, dpi, &oval, false)?;
     let cx = oval.x + oval.w / 2.0;
     let cy = oval.y + oval.h / 2.0;
     let rx = oval.w / 2.0;
@@ -4417,7 +5616,7 @@ fn paint_ellipse(
         y1,
         |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
     );
-    paint_tx(
+    paint_tx(pkg, part,
         sp,
         oval.x.round() as i32,
         oval.y.round() as i32,
@@ -4438,17 +5637,18 @@ fn paint_round(
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    let Some(round) = round_box(sp_pr, chain, dpi)? else {
+    let Some(round) = round_box(pkg, part, sp, sp_pr, chain, dpi)? else {
         return Ok(());
     };
     if round_is_turned(&round) {
         return paint_round_turned(
-            pkg, part, sp, sp_pr, rgb, width, height, dpi, &round, &effects,
+            pkg, part, sp, sp_pr, rgb, bg, width, height, dpi, &round, &effects,
         );
     }
     if !effects.is_empty() {
@@ -4492,7 +5692,10 @@ fn paint_round(
             },
             |px, py| sampler.color_at(px, py),
         );
-        if paint_soft_fill_if_any(
+        if paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -4510,7 +5713,7 @@ fn paint_round(
                 }
             },
             |px, py| sampler.color_at(px, py),
-        ) {
+        )? {
             paint_inner_shadow_if_any(
                 rgb,
                 width,
@@ -4530,7 +5733,7 @@ fn paint_round(
                     }
                 },
             );
-            paint_tx(
+            paint_tx(pkg, part,
                 sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
             );
             return Ok(());
@@ -4603,12 +5806,30 @@ fn paint_round(
                 round.radius_f,
                 round.stroke_f,
                 round.fill,
-                round.grad,
+                round.grad.as_ref(),
                 color,
             );
         }
     }
-    if inset == 0
+    if uses_bg_fill(sp) {
+        paint_bg_fill(
+            rgb,
+            bg,
+            width,
+            height,
+            round.x,
+            round.y,
+            round.x + round.w,
+            round.y + round.h,
+            |px, py| {
+                if inside_round(px, py, round.x, round.y, round.w, round.h, round.radius) {
+                    255
+                } else {
+                    0
+                }
+            },
+        );
+    } else if inset == 0
         && fill_round_device(
             rgb,
             width,
@@ -4619,7 +5840,7 @@ fn paint_round(
             round.h,
             round.radius_f,
             round.fill,
-            round.grad,
+            round.grad.as_ref(),
         )
     {
         // 无描边时用 GDI+ 圆角覆盖率铺渐变或纯色。
@@ -4637,7 +5858,7 @@ fn paint_round(
             round.radius,
             inset,
             round.fill,
-            round.grad,
+            round.grad.as_ref(),
         );
     }
     if let Some(color) = round.stroke {
@@ -4656,6 +5877,7 @@ fn paint_round(
             color,
         );
     }
+    overlay_round_line(pkg, part, sp_pr, rgb, width, height, dpi, &round, false)?;
     paint_inner_shadow_if_any(
         rgb,
         width,
@@ -4675,7 +5897,7 @@ fn paint_round(
             }
         },
     );
-    paint_tx(
+    paint_tx(pkg, part,
         sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
     );
     Ok(())
@@ -4687,6 +5909,7 @@ fn paint_ellipse_turned(
     sp: &Element,
     sp_pr: &Element,
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -4746,7 +5969,10 @@ fn paint_ellipse_turned(
             &cover,
             |px, py| sampler.color_at(px, py),
         );
-        if paint_soft_fill_if_any(
+        if paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -4758,11 +5984,11 @@ fn paint_ellipse_turned(
             y1,
             &cover,
             |px, py| sampler.color_at(px, py),
-        ) {
+        )? {
             paint_inner_shadow_if_any(
                 rgb, width, height, dpi, effects, oval.ang, x0, y0, x1, y1, &cover,
             );
-            paint_tx(
+            paint_tx(pkg, part,
                 sp,
                 oval.x.round() as i32,
                 oval.y.round() as i32,
@@ -4821,11 +6047,16 @@ fn paint_ellipse_turned(
             |lx, ly| cover_byte(ellipse_cover_at(lx, ly, cx, cy, rx, ry), 255),
         );
     }
-    fill_ellipse_turned(rgb, width, height, oval);
+    if uses_bg_fill(sp) {
+        paint_bg_fill(rgb, bg, width, height, x0, y0, x1, y1, &cover);
+    } else {
+        fill_ellipse_turned(rgb, width, height, oval);
+    }
+    overlay_ellipse_line(pkg, part, sp_pr, rgb, width, height, dpi, oval, true)?;
     paint_inner_shadow_if_any(
         rgb, width, height, dpi, effects, oval.ang, x0, y0, x1, y1, &cover,
     );
-    paint_tx(
+    paint_tx(pkg, part,
         sp,
         oval.x.round() as i32,
         oval.y.round() as i32,
@@ -4845,6 +6076,7 @@ fn paint_round_turned(
     sp: &Element,
     sp_pr: &Element,
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -4914,7 +6146,10 @@ fn paint_round_turned(
             &cover,
             |px, py| sampler.color_at(px, py),
         );
-        if paint_soft_fill_if_any(
+        if paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -4926,11 +6161,11 @@ fn paint_round_turned(
             y1,
             &cover,
             |px, py| sampler.color_at(px, py),
-        ) {
+        )? {
             paint_inner_shadow_if_any(
                 rgb, width, height, dpi, effects, round.ang, x0, y0, x1, y1, &cover,
             );
-            paint_tx(
+            paint_tx(pkg, part,
                 sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
             );
             return Ok(());
@@ -5009,11 +6244,16 @@ fn paint_round_turned(
             },
         );
     }
-    fill_round_turned(rgb, width, height, round);
+    if uses_bg_fill(sp) {
+        paint_bg_fill(rgb, bg, width, height, x0, y0, x1, y1, &cover);
+    } else {
+        fill_round_turned(rgb, width, height, round);
+    }
+    overlay_round_line(pkg, part, sp_pr, rgb, width, height, dpi, round, true)?;
     paint_inner_shadow_if_any(
         rgb, width, height, dpi, effects, round.ang, x0, y0, x1, y1, &cover,
     );
-    paint_tx(
+    paint_tx(pkg, part,
         sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
     );
     Ok(())
@@ -5056,15 +6296,8 @@ fn paint_turned_patt(
             }
             let dx = (lx - origin_x).floor() as i32;
             let dy = (ly - origin_y).floor() as i32;
-            blend(
-                rgb,
-                width,
-                height,
-                px,
-                py,
-                patt.color_at(dx, dy, dpi_f),
-                cov,
-            );
+            let (color, alpha) = patt.color_alpha_at(dx, dy, dpi_f);
+            blend_pattern(rgb, width, height, px, py, color, alpha, cov);
         }
     }
 }
@@ -5093,7 +6326,9 @@ fn paint_turned_blip(
     if box_w <= 0.0 || box_h <= 0.0 {
         return Ok(());
     }
-    let prepared = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi)?;
+    let Some(prepared) = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi)? else {
+        return Ok(());
+    };
     let cx = box_x + box_w / 2.0;
     let cy = box_y + box_h / 2.0;
     for py in y0..y1 {
@@ -5169,6 +6404,9 @@ struct Round {
 }
 
 fn oval_box(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     dpi: RenderDpi,
@@ -5181,7 +6419,7 @@ fn oval_box(
     if w <= 0.0 || h <= 0.0 || emu_px(ecx, dpi) <= 0 || emu_px(ecy, dpi) <= 0 {
         return Ok(None);
     }
-    let (fill, grad) = shape_paint(sp_pr)?;
+    let (fill, grad) = shape_paint(pkg, part, sp_pr, Some(sp))?;
     Ok(Some(Oval {
         x: emu_f(ex, dpi),
         y: emu_f(ey, dpi),
@@ -5198,6 +6436,9 @@ fn oval_box(
 }
 
 fn round_box(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     dpi: RenderDpi,
@@ -5215,7 +6456,7 @@ fn round_box(
     if w <= 0 || h <= 0 {
         return Ok(None);
     }
-    let (fill, grad) = shape_paint(sp_pr)?;
+    let (fill, grad) = shape_paint(pkg, part, sp_pr, Some(sp))?;
     Ok(Some(Round {
         x,
         y,
@@ -5263,12 +6504,18 @@ fn empty_fill() -> RgbaFill {
 }
 
 /// 纯色、两色直线渐变，或两停点 `circle`/`rect`/`shape` 路径渐变。图片填充由调用方另画。解析不了的渐变让整页失败。
-fn shape_paint(sp_pr: &Element) -> Result<(RgbaFill, Option<LinearGrad>), Error> {
+fn shape_paint(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    sp: Option<&Element>,
+) -> Result<(RgbaFill, Option<LinearGrad>), Error> {
     if sp_pr.child_by_local("noFill").is_some() {
         return Ok((empty_fill(), None));
     }
     if let Some(fill) = sp_pr.child_by_local("solidFill") {
-        let (color, alpha) = rgba_of(fill).ok_or_else(unsupported)?;
+        let clr = only_child(fill).ok_or_else(unsupported)?;
+        let (color, alpha) = color_rgba(pkg, part, clr).ok_or_else(unsupported)?;
         return Ok((
             RgbaFill {
                 color,
@@ -5278,7 +6525,7 @@ fn shape_paint(sp_pr: &Element) -> Result<(RgbaFill, Option<LinearGrad>), Error>
             None,
         ));
     }
-    if let Some(grad) = linear_gradient(sp_pr) {
+    if let Some(grad) = shape_gradient(pkg, part, sp_pr) {
         return Ok((
             RgbaFill {
                 color: grad.start.color,
@@ -5289,7 +6536,18 @@ fn shape_paint(sp_pr: &Element) -> Result<(RgbaFill, Option<LinearGrad>), Error>
         ));
     }
     if sp_pr.child_by_local("gradFill").is_some() {
-        return Err(unsupported());
+        // 无法解析时跳过填充，不再整页失败。页底仍走原来的铺白路径。
+        return Ok((empty_fill(), None));
+    }
+    if let Some(color) = sp.and_then(|sp| style_plain_fill(pkg, part, sp)) {
+        return Ok((
+            RgbaFill {
+                color,
+                alpha: 255,
+                on: true,
+            },
+            None,
+        ));
     }
     // blipFill 由 paint_* 另画；这里不当成纯色，避免盖住图片。
     Ok((empty_fill(), None))
@@ -5312,7 +6570,7 @@ fn stroke_width_f(sp_pr: &Element, dpi: RenderDpi) -> f64 {
 
 /// 直线描边色：显式 `a:ln/a:solidFill`，或 `p:style` 的 `lnRef` 主题色。宽度缺省按 1 像素。
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ConnectorStroke {
     color: [u8; 3],
     width: f64,
@@ -5328,15 +6586,20 @@ fn connector_stroke(
 ) -> Result<ConnectorStroke, Error> {
     if let Some(ln) = sp_pr.child_by_local("ln") {
         if ln.child_by_local("pattFill").is_some() || ln.child_by_local("blipFill").is_some() {
-            return Err(unsupported());
+            return Ok(ConnectorStroke {
+                color: [0, 0, 0],
+                width: stroke_width_f(sp_pr, dpi),
+                grad: None,
+            });
         }
         if ln.child_by_local("gradFill").is_some() {
-            let grad = line_linear_gradient(sp_pr).ok_or_else(unsupported)?;
-            return Ok(ConnectorStroke {
-                color: grad.start.color,
-                width: stroke_width_f(sp_pr, dpi),
-                grad: Some(grad),
-            });
+            if let Some(grad) = line_linear_gradient(pkg, part, sp_pr) {
+                return Ok(ConnectorStroke {
+                    color: grad.start.color,
+                    width: stroke_width_f(sp_pr, dpi),
+                    grad: Some(grad),
+                });
+            }
         }
     }
     let (color, width) = line_stroke(pkg, part, sp, sp_pr, dpi)?;
@@ -5347,10 +6610,11 @@ fn connector_stroke(
     })
 }
 
-fn line_linear_gradient(sp_pr: &Element) -> Option<LinearGrad> {
-    let grad = linear_gradient_el(sp_pr.child_by_local("ln")?.child_by_local("gradFill")?)?;
+fn line_linear_gradient(pkg: &Package, part: &str, sp_pr: &Element) -> Option<LinearGrad> {
+    let mut grad = shape_gradient_el(pkg, part, sp_pr.child_by_local("ln")?.child_by_local("gradFill")?)?;
     if grad.path.is_some() {
-        return None;
+        grad.path = None;
+        grad.ang = 0;
     }
     Some(grad)
 }
@@ -5431,11 +6695,13 @@ fn stroke_color(sp_pr: &Element) -> Result<Option<[u8; 3]>, Error> {
         .child_by_local("ln")
         .and_then(|ln| ln.child_by_local("solidFill"))
     else {
-        return Err(unsupported());
+        return Ok(None);
     };
-    let (color, alpha) = rgba_of(fill).ok_or_else(unsupported)?;
+    let Some((color, alpha)) = rgba_of(fill) else {
+        return Ok(None);
+    };
     if alpha != 255 {
-        return Err(unsupported());
+        return Ok(None);
     }
     Ok(Some(color))
 }
@@ -5475,52 +6741,62 @@ struct PathGrad {
     b: i64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct LinearGrad {
     start: GradStop,
     end: GradStop,
     ang: i64,
     path: Option<PathGrad>,
+    stops: Vec<(i64, GradStop)>,
 }
 
-fn linear_gradient(sp_pr: &Element) -> Option<LinearGrad> {
-    linear_gradient_el(sp_pr.child_by_local("gradFill")?)
+impl LinearGrad {
+    fn ends(start: GradStop, end: GradStop, ang: i64, path: Option<PathGrad>) -> Self {
+        Self {
+            start,
+            end,
+            ang,
+            path,
+            stops: vec![(0, start), (100_000, end)],
+        }
+    }
 }
 
-fn linear_gradient_el(grad: &Element) -> Option<LinearGrad> {
-    let stops: Vec<&Element> = grad
+fn linear_gradient(pkg: &Package, part: &str, sp_pr: &Element) -> Option<LinearGrad> {
+    linear_gradient_el(pkg, part, sp_pr.child_by_local("gradFill")?)
+}
+
+fn linear_gradient_el(pkg: &Package, part: &str, grad: &Element) -> Option<LinearGrad> {
+    let raw: Vec<&Element> = grad
         .child_by_local("gsLst")?
         .element_children()
         .filter(|el| el.local_name() == "gs")
         .collect();
-    if stops.len() != 2 {
+    if raw.len() < 2 {
         return None;
     }
-    let pos = |el: &Element| el.attr("pos").unwrap_or("0").parse::<i64>().ok();
-    if pos(stops[0]) != Some(0) || pos(stops[1]) != Some(100_000) {
-        return None;
+    let mut parsed: Vec<(i64, GradStop)> = Vec::with_capacity(raw.len());
+    for el in raw {
+        let pos = el.attr("pos").unwrap_or("0").parse::<i64>().ok()?;
+        let (color, alpha) = gs_rgba(pkg, part, el)?;
+        parsed.push((pos, GradStop { color, alpha }));
     }
-    let (c0, a0) = rgba_of(stops[0])?;
-    let (c1, a1) = rgba_of(stops[1])?;
-    let start = GradStop {
-        color: c0,
-        alpha: a0,
-    };
-    let end = GradStop {
-        color: c1,
-        alpha: a1,
+    parsed.sort_by_key(|item| item.0);
+    let start = parsed[0].1;
+    let end = parsed[parsed.len() - 1].1;
+    let built = LinearGrad {
+        start,
+        end,
+        ang: 0,
+        path: None,
+        stops: parsed,
     };
     if let Some(lin) = grad.child_by_local("lin") {
         if grad.child_by_local("path").is_some() {
             return None;
         }
         let ang: i64 = lin.attr("ang").unwrap_or("0").parse().ok()?;
-        return Some(LinearGrad {
-            start,
-            end,
-            ang,
-            path: None,
-        });
+        return Some(LinearGrad { ang, ..built });
     }
     let path = grad.child_by_local("path")?;
     let kind = match path.attr("path")? {
@@ -5535,9 +6811,6 @@ fn linear_gradient_el(grad: &Element) -> Option<LinearGrad> {
         Some(raw) => raw.parse().ok(),
     };
     Some(LinearGrad {
-        start,
-        end,
-        ang: 0,
         path: Some(PathGrad {
             kind,
             l: coord("l")?,
@@ -5545,7 +6818,352 @@ fn linear_gradient_el(grad: &Element) -> Option<LinearGrad> {
             r: coord("r")?,
             b: coord("b")?,
         }),
+        ..built
     })
+}
+
+/// 形状上的渐变：缺 fillToRect、缺 lin/path、或同时写了 lin 与 path 时尽量画出来，不再因此整页失败。
+/// 页底仍走 linear_gradient，未覆盖的路径渐变继续铺白。
+fn shape_gradient(pkg: &Package, part: &str, sp_pr: &Element) -> Option<LinearGrad> {
+    shape_gradient_el(pkg, part, sp_pr.child_by_local("gradFill")?)
+}
+
+fn shape_gradient_el(pkg: &Package, part: &str, grad: &Element) -> Option<LinearGrad> {
+    let raw: Vec<&Element> = grad
+        .child_by_local("gsLst")?
+        .element_children()
+        .filter(|el| el.local_name() == "gs")
+        .collect();
+    let mut parsed: Vec<(i64, GradStop)> = Vec::new();
+    for el in raw {
+        let Some(pos) = el.attr("pos").unwrap_or("0").parse::<i64>().ok() else {
+            continue;
+        };
+        let Some((color, alpha)) = gs_rgba(pkg, part, el) else {
+            continue;
+        };
+        parsed.push((pos, GradStop { color, alpha }));
+    }
+    if parsed.is_empty() {
+        return None;
+    }
+    parsed.sort_by_key(|item| item.0);
+    if parsed.len() == 1 {
+        let stop = parsed[0].1;
+        parsed = vec![(0, stop), (100_000, stop)];
+    }
+    let start = parsed[0].1;
+    let end = parsed[parsed.len() - 1].1;
+    let built = LinearGrad {
+        start,
+        end,
+        ang: 0,
+        path: None,
+        stops: parsed,
+    };
+    let lin = grad.child_by_local("lin");
+    let path_el = grad.child_by_local("path");
+    if let Some(path_el) = path_el {
+        if let Some(path) = parse_shape_path_grad(path_el) {
+            return Some(LinearGrad {
+                path: Some(path),
+                ..built
+            });
+        }
+        if lin.is_none() {
+            return Some(built);
+        }
+    }
+    if let Some(lin) = lin {
+        let ang: i64 = lin.attr("ang").unwrap_or("0").parse().unwrap_or(0);
+        return Some(LinearGrad { ang, ..built });
+    }
+    Some(built)
+}
+
+fn parse_shape_path_grad(path: &Element) -> Option<PathGrad> {
+    let kind = match path.attr("path")? {
+        "circle" => PathKind::Circle,
+        "rect" => PathKind::Rect,
+        "shape" => PathKind::Shape,
+        _ => return None,
+    };
+    let Some(fill_to) = path.child_by_local("fillToRect") else {
+        // Office 省略 fillToRect 时按中心焦点画，不是全 0。
+        return Some(PathGrad {
+            kind,
+            l: 50_000,
+            t: 50_000,
+            r: 50_000,
+            b: 50_000,
+        });
+    };
+    let coord = |name: &str| match fill_to.attr(name) {
+        None => Some(0),
+        Some(raw) => raw.parse().ok().or(Some(0)),
+    };
+    Some(PathGrad {
+        kind,
+        l: coord("l")?,
+        t: coord("t")?,
+        r: coord("r")?,
+        b: coord("b")?,
+    })
+}
+
+fn gs_rgba(pkg: &Package, part: &str, gs: &Element) -> Option<([u8; 3], u8)> {
+    for child in gs.element_children() {
+        if let Some(rgba) = color_rgba(pkg, part, child) {
+            return Some(rgba);
+        }
+    }
+    None
+}
+
+fn color_rgba(pkg: &Package, part: &str, clr: &Element) -> Option<([u8; 3], u8)> {
+    let mut rgb = match clr.local_name() {
+        "srgbClr" => parse_rgb(clr.attr("val")?)?,
+        "schemeClr" => scheme_rgb_val(pkg, part, clr.attr("val")?)?,
+        "prstClr" => super::outer_shadow::preset_rgb(clr.attr("val")?)?,
+        "sysClr" => parse_rgb(clr.attr("lastClr")?)?,
+        "scrgbClr" => scrgb_rgb(clr)?,
+        "hslClr" => hsl_clr_rgb(clr)?,
+        _ => return None,
+    };
+    let mut alpha = 255u8;
+    apply_color_transforms(&mut rgb, &mut alpha, clr)?;
+    Some((rgb, alpha))
+}
+
+fn scrgb_rgb(clr: &Element) -> Option<[u8; 3]> {
+    let ch = |name: &str| -> Option<u8> {
+        let v: i64 = clr.attr(name)?.parse().ok()?;
+        let v = v.clamp(0, 100_000);
+        Some(((v * 255 + 50_000) / 100_000) as u8)
+    };
+    Some([ch("r")?, ch("g")?, ch("b")?])
+}
+
+fn hsl_clr_rgb(clr: &Element) -> Option<[u8; 3]> {
+    let hue: i64 = clr.attr("hue").unwrap_or("0").parse().ok()?;
+    let sat: i64 = clr.attr("sat").unwrap_or("0").parse().ok()?;
+    let lum: i64 = clr.attr("lum").unwrap_or("0").parse().ok()?;
+    let h = (hue as f64 / 21_600_000.0).rem_euclid(1.0);
+    let s = (sat as f64 / 100_000.0).clamp(0.0, 1.0);
+    let l = (lum as f64 / 100_000.0).clamp(0.0, 1.0);
+    Some(dml_hsl_rgb(h, s, l))
+}
+
+fn percent_val(el: &Element) -> Option<i64> {
+    el.attr("val")?.parse().ok()
+}
+
+fn apply_color_transforms(rgb: &mut [u8; 3], alpha: &mut u8, clr: &Element) -> Option<()> {
+    for child in clr.element_children() {
+        match child.local_name() {
+            "alpha" => {
+                let val = percent_val(child)?.clamp(0, 100_000);
+                *alpha = ((val * 255 + 50_000) / 100_000) as u8;
+            }
+            "alphaMod" => {
+                let val = percent_val(child)?.max(0);
+                let next = i64::from(*alpha) * val / 100_000;
+                *alpha = next.clamp(0, 255) as u8;
+            }
+            "alphaOff" => {
+                let val = percent_val(child)?;
+                let next = i64::from(*alpha) + (val * 255 + if val >= 0 { 50_000 } else { -50_000 }) / 100_000;
+                *alpha = next.clamp(0, 255) as u8;
+            }
+            "lumMod" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                *rgb = dml_lum_mod(*rgb, f);
+            }
+            "lumOff" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                *rgb = dml_lum_off(*rgb, f);
+            }
+            "satMod" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                *rgb = dml_sat_mod(*rgb, f);
+            }
+            "satOff" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                *rgb = dml_sat_off(*rgb, f);
+            }
+            "hueMod" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                *rgb = dml_hue_mod(*rgb, f);
+            }
+            "hueOff" => {
+                let val = percent_val(child)?;
+                *rgb = dml_hue_off(*rgb, val);
+            }
+            "tint" => {
+                let f = (percent_val(child)? as f64 / 100_000.0).clamp(0.0, 1.0);
+                *rgb = dml_tint(*rgb, f);
+            }
+            "shade" => {
+                let f = (percent_val(child)? as f64 / 100_000.0).clamp(0.0, 1.0);
+                *rgb = dml_shade(*rgb, f);
+            }
+            "lum" => {
+                let f = (percent_val(child)?.clamp(0, 100_000) as f64) / 100_000.0;
+                let (h, s, _) = dml_rgb_hsl(*rgb);
+                *rgb = dml_hsl_rgb(h, s, f);
+            }
+            "sat" => {
+                let f = (percent_val(child)?.clamp(0, 100_000) as f64) / 100_000.0;
+                let (h, _, l) = dml_rgb_hsl(*rgb);
+                *rgb = dml_hsl_rgb(h, f, l);
+            }
+            "hue" => {
+                let val = percent_val(child)?;
+                let h = (val as f64 / 21_600_000.0).rem_euclid(1.0);
+                let (_, s, l) = dml_rgb_hsl(*rgb);
+                *rgb = dml_hsl_rgb(h, s, l);
+            }
+            "redMod" | "greenMod" | "blueMod" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                let i = match child.local_name() {
+                    "redMod" => 0,
+                    "greenMod" => 1,
+                    _ => 2,
+                };
+                let v = (f64::from(rgb[i]) * f).round().clamp(0.0, 255.0) as u8;
+                rgb[i] = v;
+            }
+            "redOff" | "greenOff" | "blueOff" => {
+                let f = percent_val(child)? as f64 / 100_000.0;
+                let i = match child.local_name() {
+                    "redOff" => 0,
+                    "greenOff" => 1,
+                    _ => 2,
+                };
+                let v = (f64::from(rgb[i]) + 255.0 * f).round().clamp(0.0, 255.0) as u8;
+                rgb[i] = v;
+            }
+            "gray" => {
+                let ( _, _, l) = dml_rgb_hsl(*rgb);
+                let y = (l * 255.0).round().clamp(0.0, 255.0) as u8;
+                *rgb = [y, y, y];
+            }
+            "comp" => {
+                let (h, s, l) = dml_rgb_hsl(*rgb);
+                *rgb = dml_hsl_rgb((h + 0.5).rem_euclid(1.0), s, l);
+            }
+            "inv" => {
+                *rgb = [255 - rgb[0], 255 - rgb[1], 255 - rgb[2]];
+            }
+            // 其余少见变换先忽略，不把整页卡死。
+            _ => {}
+        }
+    }
+    Some(())
+}
+
+fn dml_lum_mod(rgb: [u8; 3], factor: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb(h, s, (l * factor).clamp(0.0, 1.0))
+}
+
+fn dml_lum_off(rgb: [u8; 3], offset: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb(h, s, (l + offset).clamp(0.0, 1.0))
+}
+
+fn dml_sat_mod(rgb: [u8; 3], factor: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb(h, (s * factor).clamp(0.0, 1.0), l)
+}
+
+fn dml_sat_off(rgb: [u8; 3], offset: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb(h, (s + offset).clamp(0.0, 1.0), l)
+}
+
+fn dml_hue_mod(rgb: [u8; 3], factor: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb((h * factor).rem_euclid(1.0), s, l)
+}
+
+fn dml_hue_off(rgb: [u8; 3], offset: i64) -> [u8; 3] {
+    // DrawingML hueOff 用 ST_Angle：60_000 = 1 度。
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb((h + offset as f64 / 21_600_000.0).rem_euclid(1.0), s, l)
+}
+
+fn dml_tint(rgb: [u8; 3], t: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb(h, s, (l * (1.0 - t) + t).clamp(0.0, 1.0))
+}
+
+fn dml_shade(rgb: [u8; 3], t: f64) -> [u8; 3] {
+    let (h, s, l) = dml_rgb_hsl(rgb);
+    dml_hsl_rgb(h, s, (l * t).clamp(0.0, 1.0))
+}
+
+fn dml_rgb_hsl(rgb: [u8; 3]) -> (f64, f64, f64) {
+    let r = f64::from(rgb[0]) / 255.0;
+    let g = f64::from(rgb[1]) / 255.0;
+    let b = f64::from(rgb[2]) / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    if (max - min).abs() < 1e-8 {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let h = if (max - r).abs() < 1e-8 {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if (max - g).abs() < 1e-8 {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    (h / 6.0, s, l)
+}
+
+fn dml_hsl_rgb(h: f64, s: f64, l: f64) -> [u8; 3] {
+    if s <= 1e-8 {
+        let v = (l * 255.0).round().clamp(0.0, 255.0) as u8;
+        return [v, v, v];
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    [
+        dml_hue_channel(p, q, h + 1.0 / 3.0),
+        dml_hue_channel(p, q, h),
+        dml_hue_channel(p, q, h - 1.0 / 3.0),
+    ]
+}
+
+fn dml_hue_channel(p: f64, q: f64, mut t: f64) -> u8 {
+    if t < 0.0 {
+        t += 1.0;
+    }
+    if t > 1.0 {
+        t -= 1.0;
+    }
+    let v = if t < 1.0 / 6.0 {
+        p + (q - p) * 6.0 * t
+    } else if t < 0.5 {
+        q
+    } else if t < 2.0 / 3.0 {
+        p + (q - p) * (2.0 / 3.0 - t) * 6.0
+    } else {
+        p
+    };
+    (v * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 fn round_adj(sp_pr: &Element) -> i64 {
@@ -5610,6 +7228,13 @@ fn paint_frame(
     else {
         return Err(unsupported());
     };
+    let uri = data.attr("uri").or_else(|| data.attr_local("uri"));
+    if uri.is_some_and(|u| u.trim_end_matches('/') == crate::chart::CHARTEX_NS) {
+        if let Some(chart) = data.child_by_local("chart") {
+            paint_chartex(pkg, slide_part, chart, rgb, width, height, x, y, w, h, dpi);
+        }
+        return Ok(());
+    }
     if let Some(chart) = data.child_by_local("chart") {
         return paint_chart(pkg, slide_part, chart, rgb, width, height, x, y, w, h, dpi);
     }
@@ -5651,27 +7276,364 @@ fn paint_smartart(
     let Ok(data_part) = crate::opc::resolve_id(pkg, slide_part, &dm) else {
         return;
     };
+    if paint_smartart_cache(pkg, slide_part, &data_part, rgb, width, height, dpi, x, y, w, h) {
+        return;
+    }
     let Ok(bytes) = pkg.get(&data_part) else {
         return;
     };
     let Ok(doc) = crate::xml::parse(bytes) else {
         return;
     };
-    let texts = smartart_node_texts(&doc.root);
-    if texts.is_empty() || w <= 0 || h <= 0 {
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
         return;
-    }
-    let fill = RgbaFill {
-        color: theme_accent1(pkg).unwrap_or([0x4F, 0x81, 0xBD]),
-        alpha: 255,
-        on: true,
     };
-    let boxes = smartart_snake_boxes(texts.len(), x, y, w, h);
-    for (text, (bx, by, bw, bh)) in texts.iter().zip(boxes) {
+    let fill = theme_accent1(pkg).unwrap_or([0x4F, 0x81, 0xBD]);
+    let stroke = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let fonts = minor_fonts(pkg);
+    let layout = ids
+        .lo
+        .as_deref()
+        .and_then(|lo| crate::smartart::unique_id_of(pkg, slide_part, lo))
+        .as_deref()
+        .and_then(crate::smartart::family_of)
+        .unwrap_or(crate::smartart::LayoutKind::List);
+    let boxes = match layout {
+        crate::smartart::LayoutKind::Org => smartart_org_boxes(&nodes, x, y, w, h),
+        crate::smartart::LayoutKind::Cycle => smartart_cycle_boxes(nodes.len(), x, y, w, h),
+        crate::smartart::LayoutKind::List => smartart_snake_boxes(nodes.len(), x, y, w, h),
+    };
+    if matches!(layout, crate::smartart::LayoutKind::Org) {
+        paint_smartart_org_links(rgb, width, height, &nodes, &boxes, fill);
+    }
+    if matches!(layout, crate::smartart::LayoutKind::Cycle) {
+        paint_smartart_cycle_arrows(rgb, width, height, &boxes, fill);
+    }
+    let ellipse = matches!(layout, crate::smartart::LayoutKind::Cycle);
+    for (node, (bx, by, bw, bh)) in nodes.iter().zip(boxes) {
+        paint_smartart_node(
+            rgb,
+            width,
+            height,
+            dpi,
+            bx,
+            by,
+            bw,
+            bh,
+            fill,
+            stroke,
+            3,
+            ellipse,
+            &node.text,
+            &fonts,
+        );
+    }
+}
+
+fn theme_scheme(pkg: &Package, name: &str) -> Option<[u8; 3]> {
+    let bytes = pkg.get("/ppt/theme/theme1.xml").ok()?;
+    let doc = crate::xml::parse(bytes).ok()?;
+    theme_color(&doc.root, name)
+}
+
+fn paint_smartart_cache(
+    pkg: &Package,
+    slide_part: &str,
+    data_part: &str,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    frame_x: i32,
+    frame_y: i32,
+    frame_w: i32,
+    frame_h: i32,
+) -> bool {
+    let Ok(caches) = crate::smartart::collect_drawing_caches(pkg, slide_part, data_part) else {
+        return false;
+    };
+    let mut painted = false;
+    for part in caches {
+        let Ok(bytes) = pkg.get(&part) else {
+            continue;
+        };
+        let Ok(doc) = crate::xml::parse(bytes) else {
+            continue;
+        };
+        if paint_smartart_sp_tree(
+            pkg,
+            &doc.root,
+            rgb,
+            width,
+            height,
+            dpi,
+            frame_x,
+            frame_y,
+            frame_w,
+            frame_h,
+        ) {
+            painted = true;
+        }
+    }
+    painted
+}
+
+fn paint_smartart_sp_tree(
+    pkg: &Package,
+    root: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    frame_x: i32,
+    frame_y: i32,
+    frame_w: i32,
+    frame_h: i32,
+) -> bool {
+    let Some(tree) = find_local_named(root, "spTree") else {
+        return false;
+    };
+    let group = tree
+        .child_by_local("grpSpPr")
+        .and_then(|el| el.child_by_local("xfrm"));
+    let (ch_off_x, ch_off_y, ch_ext_cx, ch_ext_cy) = group
+        .map(xfrm_child_space)
+        .unwrap_or((0, 0, 0, 0));
+    let fonts = minor_fonts(pkg);
+    let mut painted = false;
+    for el in tree.element_children() {
+        let name = el.local_name();
+        if name != "sp" && name != "cxnSp" {
+            continue;
+        }
+        let Some(sp_pr) = el.child_by_local("spPr") else {
+            continue;
+        };
+        let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
+            continue;
+        };
+        let (bx, by, bw, bh) = map_dsp_box(
+            xfrm,
+            ch_off_x,
+            ch_off_y,
+            ch_ext_cx,
+            ch_ext_cy,
+            frame_x,
+            frame_y,
+            frame_w,
+            frame_h,
+            dpi,
+        );
         if bw <= 0 || bh <= 0 {
             continue;
         }
-        let radius = ((bw.min(bh) as f64) * 16667.0 / 100_000.0).round() as i32;
+        if name == "cxnSp" {
+            let color = sp_pr
+                .child_by_local("ln")
+                .and_then(|ln| solid_or_scheme(pkg, ln))
+                .unwrap_or([0x59, 0x59, 0x59]);
+            paint_smartart_line(
+                rgb,
+                width,
+                height,
+                bx + bw / 2,
+                by,
+                bx + bw / 2,
+                by + bh,
+                color,
+            );
+            painted = true;
+            continue;
+        }
+        let fill = sp_pr
+            .child_by_local("solidFill")
+            .and_then(|el| solid_or_scheme(pkg, el))
+            .or_else(|| theme_accent1(pkg))
+            .unwrap_or([0x4F, 0x81, 0xBD]);
+        let (stroke, stroke_px) = match sp_pr.child_by_local("ln") {
+            Some(ln) => {
+                let color = solid_or_scheme(pkg, ln).unwrap_or([255, 255, 255]);
+                let w = ln
+                    .attr("w")
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .map(|emu| emu_px(emu, dpi).max(1))
+                    .unwrap_or(3);
+                (color, w)
+            }
+            None => ([255, 255, 255], 0),
+        };
+        let prst = sp_pr
+            .child_by_local("prstGeom")
+            .and_then(|el| el.attr("prst"))
+            .unwrap_or("roundRect");
+        let ellipse = prst == "ellipse" || prst == "oval";
+        let square = prst == "rect";
+        let text = dsp_shape_text(el);
+        paint_smartart_node_ex(
+            rgb,
+            width,
+            height,
+            dpi,
+            bx,
+            by,
+            bw,
+            bh,
+            fill,
+            stroke,
+            stroke_px,
+            ellipse,
+            square,
+            &text,
+            &fonts,
+        );
+        painted = true;
+    }
+    painted
+}
+
+fn find_local_named<'a>(root: &'a Element, local: &str) -> Option<&'a Element> {
+    if root.local_name() == local {
+        return Some(root);
+    }
+    ink_descendants(root).into_iter().find(|el| el.local_name() == local)
+}
+
+fn xfrm_child_space(xfrm: &Element) -> (i64, i64, i64, i64) {
+    let ch_off = xfrm.child_by_local("chOff");
+    let ch_ext = xfrm.child_by_local("chExt");
+    (
+        attr_i64(ch_off, "x").unwrap_or(0),
+        attr_i64(ch_off, "y").unwrap_or(0),
+        attr_i64(ch_ext, "cx").unwrap_or(0),
+        attr_i64(ch_ext, "cy").unwrap_or(0),
+    )
+}
+
+fn attr_i64(el: Option<&Element>, name: &str) -> Option<i64> {
+    el.and_then(|e| e.attr(name))?.parse().ok()
+}
+
+fn map_dsp_box(
+    xfrm: &Element,
+    ch_off_x: i64,
+    ch_off_y: i64,
+    ch_ext_cx: i64,
+    ch_ext_cy: i64,
+    frame_x: i32,
+    frame_y: i32,
+    frame_w: i32,
+    frame_h: i32,
+    dpi: RenderDpi,
+) -> (i32, i32, i32, i32) {
+    let off = xfrm.child_by_local("off");
+    let ext = xfrm.child_by_local("ext");
+    let ox = attr_i64(off, "x").unwrap_or(0);
+    let oy = attr_i64(off, "y").unwrap_or(0);
+    let cx = attr_i64(ext, "cx").unwrap_or(0);
+    let cy = attr_i64(ext, "cy").unwrap_or(0);
+    if ch_ext_cx > 0 && ch_ext_cy > 0 {
+        let x = frame_x
+            + ((ox - ch_off_x) as f64 * f64::from(frame_w) / ch_ext_cx as f64).round() as i32;
+        let y = frame_y
+            + ((oy - ch_off_y) as f64 * f64::from(frame_h) / ch_ext_cy as f64).round() as i32;
+        let w = (cx as f64 * f64::from(frame_w) / ch_ext_cx as f64).round() as i32;
+        let h = (cy as f64 * f64::from(frame_h) / ch_ext_cy as f64).round() as i32;
+        (x, y, w.max(1), h.max(1))
+    } else {
+        (
+            frame_x + emu_px(ox, dpi),
+            frame_y + emu_px(oy, dpi),
+            emu_px(cx, dpi).max(1),
+            emu_px(cy, dpi).max(1),
+        )
+    }
+}
+
+fn solid_or_scheme(pkg: &Package, el: &Element) -> Option<[u8; 3]> {
+    if let Some(color) = opaque_rgb(el) {
+        return Some(color);
+    }
+    let solid = if el.local_name() == "solidFill" {
+        Some(el)
+    } else {
+        el.child_by_local("solidFill")
+    };
+    let fill = solid.or(Some(el))?;
+    if let Some(color) = opaque_rgb(fill) {
+        return Some(color);
+    }
+    let scheme = fill
+        .child_by_local("schemeClr")
+        .and_then(|c| c.attr("val"))?;
+    theme_scheme(pkg, scheme)
+}
+
+fn dsp_shape_text(sp: &Element) -> String {
+    let Some(tx) = sp.child_by_local("txBody") else {
+        return String::new();
+    };
+    let mut text = String::new();
+    for el in ink_descendants(tx) {
+        if el.local_name() == "t" {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&el.text_content());
+        }
+    }
+    text
+}
+
+fn paint_smartart_node(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    fill: [u8; 3],
+    stroke: [u8; 3],
+    stroke_px: i32,
+    ellipse: bool,
+    text: &str,
+    fonts: &MinorFonts,
+) {
+    paint_smartart_node_ex(
+        rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, stroke_px, ellipse, false, text, fonts,
+    );
+}
+
+fn paint_smartart_node_ex(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    fill: [u8; 3],
+    stroke: [u8; 3],
+    stroke_px: i32,
+    ellipse: bool,
+    square: bool,
+    text: &str,
+    fonts: &MinorFonts,
+) {
+    if bw <= 0 || bh <= 0 {
+        return;
+    }
+    if ellipse {
+        fill_smartart_ellipse(rgb, width, height, bx, by, bw, bh, fill, stroke, stroke_px);
+    } else {
+        let radius = if square {
+            0
+        } else {
+            ((bw.min(bh) as f64) * 16667.0 / 100_000.0).round() as i32
+        };
         fill_round(
             rgb,
             width,
@@ -5684,29 +7646,180 @@ fn paint_smartart(
             by + bh,
             radius.max(0),
             0,
-            fill,
+            RgbaFill {
+                color: fill,
+                alpha: 255,
+                on: true,
+            },
             None,
         );
-        if text.is_empty() {
-            continue;
+        if stroke_px > 0 {
+            stroke_smartart_round(rgb, width, height, bx, by, bw, bh, radius.max(0), stroke_px, stroke);
         }
-        let line = TextLine {
-            text: text.clone(),
-            px: dpi.pt_to_px_font(11.0) as f32,
-            bold: false,
-            color: [255, 255, 255],
-            latin: "Calibri".to_string(),
-            ea: String::new(),
-            cs: String::new(),
-            sym: String::new(),
-            lang: "zh-CN".to_string(),
-            align: "ctr".to_string(),
-        };
-        paint_text_block(&[line], bx, by, bx + bw, by + bh, "ctr", rgb, width, height);
+    }
+    if text.is_empty() {
+        return;
+    }
+    // Official body text occupies about 40% of the node height, not the full inner box.
+    let pad = ((bh.min(bw) as f64) * 0.28).round() as i32;
+    let pad = pad.max(stroke_px.max(2) + 2);
+    let inner_w = (bw - pad * 2).max(1);
+    let inner_h = (bh - pad * 2).max(1);
+    let mut pt = 65.0_f64;
+    let mut line = smartart_text_line(text, pt, dpi, fonts);
+    while pt > 8.0 {
+        if piece_width(&line, text) <= f64::from(inner_w) && line_em(&line) <= f64::from(inner_h) {
+            break;
+        }
+        pt -= 1.0;
+        line = smartart_text_line(text, pt, dpi, fonts);
+    }
+    paint_text_block(
+        &[line],
+        bx + pad,
+        by + pad,
+        bx + bw - pad,
+        by + bh - pad,
+        "ctr",
+        false,
+        rgb,
+        width,
+        height,
+    );
+}
+
+fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -> TextLine {
+    TextLine {
+        text: text.to_string(),
+        px: dpi.pt_to_px_font(pt) as f32,
+        bold: false,
+        italic: false,
+        color: [255, 255, 255],
+        latin: fonts.latin.clone(),
+        ea: fonts.ea.clone(),
+        cs: String::new(),
+        sym: String::new(),
+        lang: "zh-CN".to_string(),
+        align: "ctr".to_string(),
+        space_before: 0.0,
+        space_after: 0.0,
+        margin_left: 0.0,
+        first_indent: 0.0,
+        alpha: 255,
     }
 }
 
-fn smartart_node_texts(root: &Element) -> Vec<String> {
+fn stroke_smartart_round(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    radius: i32,
+    stroke_px: i32,
+    color: [u8; 3],
+) {
+    let inset = stroke_px.max(1);
+    if w <= inset * 2 || h <= inset * 2 {
+        return;
+    }
+    let inner_r = (radius - inset).max(0);
+    for py in y..y + h {
+        for px in x..x + w {
+            if !inside_round(px, py, x, y, w, h, radius) {
+                continue;
+            }
+            if inside_round(px, py, x + inset, y + inset, w - inset * 2, h - inset * 2, inner_r) {
+                continue;
+            }
+            blend(rgb, width, height, px, py, color, 255);
+        }
+    }
+}
+
+fn fill_smartart_ellipse(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    fill: [u8; 3],
+    stroke: [u8; 3],
+    stroke_px: i32,
+) {
+    let cx = f64::from(x) + f64::from(w) * 0.5;
+    let cy = f64::from(y) + f64::from(h) * 0.5;
+    let rx = f64::from(w) * 0.5;
+    let ry = f64::from(h) * 0.5;
+    if rx <= 0.0 || ry <= 0.0 {
+        return;
+    }
+    let inner_rx = (rx - f64::from(stroke_px.max(0))).max(0.0);
+    let inner_ry = (ry - f64::from(stroke_px.max(0))).max(0.0);
+    for py in y..y + h {
+        for px in x..x + w {
+            let dx = (f64::from(px) + 0.5 - cx) / rx;
+            let dy = (f64::from(py) + 0.5 - cy) / ry;
+            if dx * dx + dy * dy > 1.0 {
+                continue;
+            }
+            let color = if stroke_px > 0 && inner_rx > 0.0 && inner_ry > 0.0 {
+                let ix = (f64::from(px) + 0.5 - cx) / inner_rx;
+                let iy = (f64::from(py) + 0.5 - cy) / inner_ry;
+                if ix * ix + iy * iy > 1.0 {
+                    stroke
+                } else {
+                    fill
+                }
+            } else {
+                fill
+            };
+            blend(rgb, width, height, px, py, color, 255);
+        }
+    }
+}
+
+fn paint_smartart_line(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    color: [u8; 3],
+) {
+    if x0 == x1 {
+        let (ya, yb) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+        for y in ya..=yb {
+            for dx in -1..=1 {
+                blend(rgb, width, height, x0 + dx, y, color, 255);
+            }
+        }
+        return;
+    }
+    if y0 == y1 {
+        let (xa, xb) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
+        for x in xa..=xb {
+            for dy in -1..=1 {
+                blend(rgb, width, height, x, y0 + dy, color, 255);
+            }
+        }
+    }
+}
+
+struct SmartArtNode {
+    model_id: String,
+    parent: Option<String>,
+    text: String,
+    asst: bool,
+}
+
+fn smartart_nodes(root: &Element) -> Vec<SmartArtNode> {
     let mut out = Vec::new();
     for pt in ink_descendants(root) {
         if pt.local_name() != "pt" {
@@ -5716,13 +7829,39 @@ fn smartart_node_texts(root: &Element) -> Vec<String> {
         if typ == "doc" || typ == "pres" || typ == "parTrans" || typ == "sibTrans" {
             continue;
         }
+        let Some(model_id) = pt.attr("modelId") else {
+            continue;
+        };
         let mut text = String::new();
         for el in ink_descendants(pt) {
             if el.local_name() == "t" {
                 text.push_str(&el.text_content());
             }
         }
-        out.push(text);
+        out.push(SmartArtNode {
+            model_id: model_id.to_string(),
+            parent: None,
+            text,
+            asst: typ == "asst",
+        });
+    }
+    let mut parent_of = std::collections::HashMap::<String, String>::new();
+    for cxn in ink_descendants(root) {
+        if cxn.local_name() != "cxn" {
+            continue;
+        }
+        let Some(src) = cxn.attr("srcId") else {
+            continue;
+        };
+        let Some(dest) = cxn.attr("destId") else {
+            continue;
+        };
+        if out.iter().any(|n| n.model_id == src) {
+            parent_of.insert(dest.to_string(), src.to_string());
+        }
+    }
+    for node in &mut out {
+        node.parent = parent_of.get(&node.model_id).cloned();
     }
     out
 }
@@ -5762,6 +7901,322 @@ fn smartart_snake_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i
     out
 }
 
+fn smartart_has_child(nodes: &[SmartArtNode], i: usize) -> bool {
+    nodes
+        .iter()
+        .any(|c| c.parent.as_deref() == Some(nodes[i].model_id.as_str()))
+}
+
+fn smartart_asst_leaf(nodes: &[SmartArtNode], i: usize) -> bool {
+    nodes[i].asst && !smartart_has_child(nodes, i)
+}
+
+fn smartart_org_boxes(
+    nodes: &[SmartArtNode],
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Vec<(i32, i32, i32, i32)> {
+    let n = nodes.len();
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let id_at: std::collections::HashMap<&str, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.model_id.as_str(), i))
+        .collect();
+    let mut depth = vec![0usize; n];
+    for i in 0..n {
+        if smartart_asst_leaf(nodes, i) {
+            continue;
+        }
+        let mut d = 0;
+        let mut cur = nodes[i].parent.as_deref();
+        let mut guard = 0;
+        while let Some(p) = cur {
+            if let Some(&pi) = id_at.get(p) {
+                if !smartart_asst_leaf(nodes, pi) {
+                    d += 1;
+                }
+                cur = nodes[pi].parent.as_deref();
+            } else {
+                break;
+            }
+            guard += 1;
+            if guard > n {
+                break;
+            }
+        }
+        depth[i] = d;
+    }
+    let regular: Vec<usize> = (0..n).filter(|&i| !smartart_asst_leaf(nodes, i)).collect();
+    let max_depth = regular.iter().map(|&i| depth[i]).max().unwrap_or(0);
+    let mut band_after = vec![false; max_depth + 1];
+    for i in 0..n {
+        if !smartart_asst_leaf(nodes, i) {
+            continue;
+        }
+        let pd = nodes[i]
+            .parent
+            .as_deref()
+            .and_then(|p| id_at.get(p).copied())
+            .map(|pi| depth[pi])
+            .unwrap_or(0);
+        if pd < band_after.len() {
+            band_after[pd] = true;
+        }
+    }
+    let mut row_of_depth = vec![0usize; max_depth + 1];
+    let mut row = 0usize;
+    for d in 0..=max_depth {
+        row_of_depth[d] = row;
+        row += 1;
+        if band_after[d] {
+            row += 1;
+        }
+    }
+    let rows = row.max(1);
+    let mut row_counts = vec![0i32; rows];
+    for &i in &regular {
+        row_counts[row_of_depth[depth[i]]] += 1;
+    }
+    let max_cols = row_counts.iter().copied().max().unwrap_or(1).max(1);
+    let pad_y = ((h as f64) * 25.0 / 300.0).round() as i32;
+    let gap = ((w.min(h) as f64) * 17.0 / 300.0).round() as i32;
+    let inner_h = (h - pad_y * 2).max(1);
+    let box_h = (((inner_h - gap * (rows as i32 - 1).max(0)) as f64) / rows as f64).round() as i32;
+    let box_w = (((w - gap * (max_cols - 1).max(0)) as f64) / max_cols as f64).round() as i32;
+    let box_h = box_h.max(1);
+    let box_w = box_w.max(1);
+    let mut row_index = vec![0i32; rows];
+    let mut out = vec![(0, 0, 0, 0); n];
+    for &i in &regular {
+        let r = row_of_depth[depth[i]];
+        let c = row_index[r];
+        row_index[r] += 1;
+        let row_count = row_counts[r];
+        let row_w = row_count * box_w + (row_count - 1) * gap;
+        let ox = x + (w - row_w) / 2;
+        out[i] = (
+            ox + c * (box_w + gap),
+            y + pad_y + r as i32 * (box_h + gap),
+            box_w,
+            box_h,
+        );
+    }
+    let mut asst_counts: std::collections::HashMap<usize, i32> = std::collections::HashMap::new();
+    let mut asst_index: std::collections::HashMap<usize, i32> = std::collections::HashMap::new();
+    for i in 0..n {
+        if !smartart_asst_leaf(nodes, i) {
+            continue;
+        }
+        let pi = nodes[i]
+            .parent
+            .as_deref()
+            .and_then(|p| id_at.get(p).copied())
+            .unwrap_or(0);
+        *asst_counts.entry(pi).or_insert(0) += 1;
+    }
+    for i in 0..n {
+        if !smartart_asst_leaf(nodes, i) {
+            continue;
+        }
+        let pi = nodes[i]
+            .parent
+            .as_deref()
+            .and_then(|p| id_at.get(p).copied())
+            .unwrap_or(0);
+        let k = *asst_counts.get(&pi).unwrap_or(&1);
+        let j = asst_index.entry(pi).or_insert(0);
+        let idx = *j;
+        *j += 1;
+        let (px, _py, pw, _ph) = out[pi];
+        let parent_cx = px + pw / 2;
+        let pd = depth.get(pi).copied().unwrap_or(0);
+        let band_row = row_of_depth.get(pd).copied().unwrap_or(0) + 1;
+        let band_y = y + pad_y + band_row as i32 * (box_h + gap);
+        let total_w = k * box_w + (k - 1) * gap;
+        let mut start_x = parent_cx - gap - total_w;
+        if start_x < x {
+            start_x = x;
+        }
+        out[i] = (
+            start_x + idx * (box_w + gap),
+            band_y,
+            box_w,
+            box_h,
+        );
+    }
+    out
+}
+
+fn smartart_cycle_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let pad = ((w.min(h) as f64) * 12.0 / 300.0).round() as i32;
+    let size = (((w.min(h) as f64) * 0.28).round() as i32).max(8);
+    let cx = f64::from(x) + f64::from(w) * 0.5;
+    let cy = f64::from(y) + f64::from(h) * 0.5;
+    let radius = (f64::from(w.min(h)) * 0.5 - f64::from(size) * 0.5 - f64::from(pad)).max(0.0);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        // stAng=0 in DrawingML starts at 3 o'clock; first official cycle node is at the top.
+        let ang = -std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU * (i as f64) / (n as f64);
+        let bx = (cx + radius * ang.cos() - f64::from(size) * 0.5).round() as i32;
+        let by = (cy + radius * ang.sin() - f64::from(size) * 0.5).round() as i32;
+        out.push((bx, by, size, size));
+    }
+    out
+}
+
+fn paint_smartart_cycle_arrows(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    boxes: &[(i32, i32, i32, i32)],
+    color: [u8; 3],
+) {
+    let n = boxes.len();
+    if n < 2 {
+        return;
+    }
+    let mut cx = 0.0;
+    let mut cy = 0.0;
+    for &(x, y, w, h) in boxes {
+        cx += f64::from(x) + f64::from(w) * 0.5;
+        cy += f64::from(y) + f64::from(h) * 0.5;
+    }
+    cx /= n as f64;
+    cy /= n as f64;
+    for i in 0..n {
+        let (x0, y0, w0, h0) = boxes[i];
+        let (x1, y1, w1, h1) = boxes[(i + 1) % n];
+        let ax = f64::from(x0) + f64::from(w0) * 0.5;
+        let ay = f64::from(y0) + f64::from(h0) * 0.5;
+        let bx = f64::from(x1) + f64::from(w1) * 0.5;
+        let by = f64::from(y1) + f64::from(h1) * 0.5;
+        let r0 = f64::from(w0.min(h0)) * 0.5;
+        let r1 = f64::from(w1.min(h1)) * 0.5;
+        let a0 = (ay - cy).atan2(ax - cx);
+        let a1 = (by - cy).atan2(bx - cx);
+        let radius = (((ax - cx).hypot(ay - cy) + (bx - cx).hypot(by - cy)) * 0.5).max(1.0);
+        let half0 = (r0 / radius).clamp(0.0, 0.95).asin();
+        let half1 = (r1 / radius).clamp(0.0, 0.95).asin();
+        let pad = 0.12;
+        let start = a0 + half0 + pad;
+        let mut end = a1 - half1 - pad;
+        while end <= start {
+            end += std::f64::consts::TAU;
+        }
+        if end - start < 0.15 {
+            continue;
+        }
+        let shaft = (radius * 0.16).clamp(5.0, 16.0);
+        let outer = radius + shaft * 0.5;
+        let inner = (radius - shaft * 0.5).max(1.0);
+        let head_len = (end - start) * 0.35;
+        let head_len = head_len.clamp(0.18, 0.45);
+        let head_ang = end - head_len;
+        if head_ang <= start {
+            continue;
+        }
+        let flare = shaft * 1.25;
+        let steps = (((head_ang - start) * 10.0).ceil() as i32).clamp(6, 24);
+        let mut pts = Vec::with_capacity((steps as usize + 1) * 2 + 4);
+        for s in 0..=steps {
+            let t = start + (head_ang - start) * (f64::from(s) / f64::from(steps));
+            pts.push((cx + outer * t.cos(), cy + outer * t.sin()));
+        }
+        pts.push((
+            cx + (radius + flare) * head_ang.cos(),
+            cy + (radius + flare) * head_ang.sin(),
+        ));
+        pts.push((cx + radius * end.cos(), cy + radius * end.sin()));
+        pts.push((
+            cx + (radius - flare) * head_ang.cos(),
+            cy + (radius - flare) * head_ang.sin(),
+        ));
+        for s in 0..=steps {
+            let t = head_ang - (head_ang - start) * (f64::from(s) / f64::from(steps));
+            pts.push((cx + inner * t.cos(), cy + inner * t.sin()));
+        }
+        fill_poly(rgb, width, height, &pts, color);
+    }
+}
+
+fn paint_smartart_org_links(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    nodes: &[SmartArtNode],
+    boxes: &[(i32, i32, i32, i32)],
+    color: [u8; 3],
+) {
+    let id_at: std::collections::HashMap<&str, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.model_id.as_str(), i))
+        .collect();
+    for (i, node) in nodes.iter().enumerate() {
+        let Some(parent) = node.parent.as_deref() else {
+            continue;
+        };
+        let Some(&pi) = id_at.get(parent) else {
+            continue;
+        };
+        let (cx, cy, cw, _ch) = boxes[i];
+        let (px, py, pw, ph) = boxes[pi];
+        let child_x = cx + cw / 2;
+        let child_y = cy;
+        let parent_x = px + pw / 2;
+        let parent_y = py + ph;
+        let mid_y = (parent_y + child_y) / 2;
+        paint_smartart_line(rgb, width, height, parent_x, parent_y, parent_x, mid_y, color);
+        paint_smartart_line(rgb, width, height, parent_x, mid_y, child_x, mid_y, color);
+        paint_smartart_line(rgb, width, height, child_x, mid_y, child_x, child_y, color);
+    }
+}
+
+
+fn paint_chartex(
+    pkg: &Package,
+    slide_part: &str,
+    chart: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    dpi: RenderDpi,
+) {
+    let Some(rid) = chart.attr_local("id").filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let Ok(part) = opc::resolve_id(pkg, slide_part, rid) else {
+        return;
+    };
+    let Ok(bytes) = pkg.get(&part) else {
+        return;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return;
+    };
+    let theme = pkg.get("/ppt/theme/theme1.xml").ok();
+    // Official-like insertChart funnel is painted close enough. Any other
+    // ChartEx layout is skipped and does not fail the slide.
+    let Ok(png) = crate::xlsx::render_chartex_at(&doc.root, w as u32, h as u32, theme, dpi) else {
+        return;
+    };
+    let Ok(image) = decode_png(&png) else {
+        return;
+    };
+    let _ = paint_image(rgb, width, height, x, y, w as u32, h as u32, &image, None);
+}
 
 fn paint_chart(
     pkg: &Package,
@@ -5783,8 +8238,12 @@ fn paint_chart(
     let bytes = pkg.get(&part).map_err(|_| unsupported())?;
     let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
     let theme = pkg.get("/ppt/theme/theme1.xml").ok();
-    let png = crate::xlsx::render_clustered_chart_at(&doc.root, w as u32, h as u32, theme, dpi)
-        .map_err(|_| unsupported())?;
+    // 还不能画的不完整或未列出图表变体：跳过该图表，继续画其余页面。不改 Excel 合同。
+    let png = match crate::xlsx::render_clustered_chart_at(&doc.root, w as u32, h as u32, theme, dpi)
+    {
+        Ok(png) => png,
+        Err(_) => return Ok(()),
+    };
     let image = decode_png(&png)?;
     paint_image(rgb, width, height, x, y, w as u32, h as u32, &image, None)?;
     Ok(())
@@ -5811,9 +8270,14 @@ fn paint_table(
         })
         .unwrap_or_default();
     let fonts = minor_fonts(pkg);
-    let header_style = header_is_bold_light(tbl);
     let style = medium_style2_look(tbl);
-    let accent1 = style.and_then(|_| theme_accent1(pkg));
+    let accent1 = style.and_then(|_| medium_style2_accent_color(pkg, tbl));
+    let style1 = medium_style1_look(tbl);
+    let accent_s1 = style1.and_then(|_| medium_style1_accent_color(pkg, tbl));
+    let style4 = medium_style4_look(tbl);
+    let accent_s4 = style4.and_then(|_| medium_style4_accent_color(pkg, tbl));
+    let style_dk2 = dark_style2_look(tbl);
+    let accent_dk2 = style_dk2.and_then(|_| dark_style2_accent_color(pkg, tbl));
     let rows: Vec<&Element> = tbl
         .element_children()
         .filter(|el| el.local_name() == "tr")
@@ -5826,6 +8290,7 @@ fn paint_table(
     let ys = table_grid_edges(y, &row_emus, dpi);
     // 横向合并：锚格 `gridSpan`，后续格 `hMerge`。纵向合并：锚格 `rowSpan`，后续格 `vMerge`。
     // 填色和文字铺满合并框；默认灰边在合并内部不画内线。同时有两种合并的矩形块也可以画。
+    // 缺锚格、缺继续标记、或合并重叠时仍尽量画，不再因此整页失败。
     if xs.len() < 2 {
         return Err(unsupported());
     }
@@ -5840,19 +8305,64 @@ fn paint_table(
         if let Some(fill) = pr.and_then(|pr| pr.child_by_local("pattFill")) {
             let patt = parse_patt_fill(pkg, part, fill)?;
             paint_patt_box(rgb, width, height, px, py, cw, ch, patt, dpi);
-        } else {
-            let fill = pr
-                .and_then(|pr| pr.child_by_local("solidFill"))
-                .and_then(opaque_rgb)
-                .or_else(|| medium_style2_cell_fill(style, accent1, span.row));
-            if let Some(color) = fill {
+        } else if let Some(el) = pr.and_then(|pr| pr.child_by_local("gradFill")) {
+            let Some(grad) = shape_gradient_el(pkg, part, el) else {
+                return Err(unsupported());
+            };
+            fill_gradient(rgb, width, height, px, py, cw, ch, grad);
+        } else if let Some((color, alpha)) = pr
+            .and_then(|pr| pr.child_by_local("solidFill"))
+            .and_then(|fill| solid_fill_rgba(pkg, part, fill))
+        {
+            if alpha == 255 {
                 fill_rect(rgb, width, height, px, py, cw, ch, color);
+            } else {
+                blend_rect(rgb, width, height, px, py, cw, ch, color, alpha);
             }
+        } else if let Some(color) = medium_style2_cell_fill(
+            style,
+            accent1,
+            span.row,
+            span.col,
+            grid.cells.len(),
+            xs.len().saturating_sub(1),
+        ) {
+            fill_rect(rgb, width, height, px, py, cw, ch, color);
+        } else if let Some(color) = medium_style1_cell_fill(
+            style1,
+            accent_s1,
+            span.row,
+            span.col,
+            grid.cells.len(),
+            xs.len().saturating_sub(1),
+        ) {
+            fill_rect(rgb, width, height, px, py, cw, ch, color);
+        } else if let Some(color) = medium_style4_cell_fill(
+            style4,
+            accent_s4,
+            span.row,
+            span.col,
+            grid.cells.len(),
+            xs.len().saturating_sub(1),
+        ) {
+            fill_rect(rgb, width, height, px, py, cw, ch, color);
+        } else if let Some(color) = dark_style2_cell_fill(
+            style_dk2,
+            accent_dk2,
+            span.row,
+            span.col,
+            grid.cells.len(),
+            xs.len().saturating_sub(1),
+        ) {
+            fill_rect(rgb, width, height, px, py, cw, ch, color);
         }
     }
     if let Some(look) = style {
         if look.first_row {
             paint_medium_style2_header_bottom_bar(rgb, width, height, &xs, &ys, dpi, &grid);
+        }
+        if look.last_row {
+            paint_medium_style2_last_row_top_bar(rgb, width, height, &xs, &ys, dpi, &grid);
         }
     }
     if should_paint_default_table_grid(tbl) {
@@ -5868,6 +8378,8 @@ fn paint_table(
             &vertical_runs,
             &horizontal_runs,
         );
+    } else {
+        paint_explicit_table_borders(pkg, part, &grid, &xs, &ys, dpi, rgb, width, height);
     }
     for span in &grid.spans {
         let px = xs[span.col];
@@ -5875,9 +8387,31 @@ fn paint_table(
         let cw = xs[span.col + span.col_span] - px;
         let ch = ys[span.row + span.row_span] - py;
         paint_cell_text(
+            pkg,
+            part,
             grid.cells[span.row][span.col],
             &fonts,
-            header_style && span.row == 0,
+            medium_style2_accent_text(
+                style,
+                span.row,
+                span.col,
+                grid.cells.len(),
+                xs.len().saturating_sub(1),
+            ) || medium_style1_header_text(style1, span.row)
+                || dark_style2_header_text(style_dk2, span.row),
+            medium_style1_emphasis_bold(
+                style1,
+                span.row,
+                span.col,
+                grid.cells.len(),
+                xs.len().saturating_sub(1),
+            ) || dark_style2_emphasis_bold(
+                style_dk2,
+                span.row,
+                span.col,
+                grid.cells.len(),
+                xs.len().saturating_sub(1),
+            ),
             px,
             py,
             cw,
@@ -5953,18 +8487,22 @@ fn read_table_grid<'a>(rows: &[&'a Element], cols: usize) -> Result<TableGrid<'a
     for r in 0..nrows {
         let mut c = 0usize;
         while c < cols {
+            if owner[r][c].is_some() {
+                c += 1;
+                continue;
+            }
             let tc = cells[r][c];
+            // 只有继续标记、还没有锚格认领的格子稍后按独立 1x1 画。
             if attr_on_true(tc, "hMerge") || attr_on_true(tc, "vMerge") {
                 c += 1;
                 continue;
             }
-            if owner[r][c].is_some() {
-                return Err(unsupported());
-            }
-            let col_span = cell_grid_span(tc)?;
-            let row_span = cell_row_span(tc)?;
-            if c + col_span > cols || r + row_span > nrows {
-                return Err(unsupported());
+            let want_col = cell_grid_span(tc)?;
+            let want_row = cell_row_span(tc)?;
+            let (row_span, col_span) = free_span_size(&owner, r, c, want_row, want_col);
+            if row_span == 0 || col_span == 0 {
+                c += 1;
+                continue;
             }
             let idx = spans.len();
             spans.push(MergeSpan {
@@ -5975,37 +8513,64 @@ fn read_table_grid<'a>(rows: &[&'a Element], cols: usize) -> Result<TableGrid<'a
             });
             for dr in 0..row_span {
                 for dc in 0..col_span {
-                    if owner[r + dr][c + dc].is_some() {
-                        return Err(unsupported());
-                    }
-                    let other = cells[r + dr][c + dc];
-                    if dr == 0 && dc == 0 {
-                        if attr_on_true(other, "hMerge") || attr_on_true(other, "vMerge") {
-                            return Err(unsupported());
-                        }
-                    } else {
-                        if dr > 0 && !attr_on_true(other, "vMerge") {
-                            return Err(unsupported());
-                        }
-                        if dc > 0 && !attr_on_true(other, "hMerge") {
-                            return Err(unsupported());
-                        }
-                        if cell_grid_span(other)? != 1 || cell_row_span(other)? != 1 {
-                            return Err(unsupported());
-                        }
-                    }
                     owner[r + dr][c + dc] = Some(idx);
                 }
             }
             c += col_span;
         }
     }
-    for row_owners in &owner {
-        if row_owners.iter().any(Option::is_none) {
-            return Err(unsupported());
+    // 缺锚格的继续格按自己的填色画成 1x1，不整页失败。
+    for r in 0..nrows {
+        for c in 0..cols {
+            if owner[r][c].is_none() {
+                let idx = spans.len();
+                spans.push(MergeSpan {
+                    row: r,
+                    col: c,
+                    row_span: 1,
+                    col_span: 1,
+                });
+                owner[r][c] = Some(idx);
+            }
         }
     }
     Ok(TableGrid { cells, spans })
+}
+
+/// 从锚格起取不被已有合并占用的最大前缀矩形；越出网格的跨度直接截断。
+fn free_span_size(
+    owner: &[Vec<Option<usize>>],
+    row: usize,
+    col: usize,
+    mut row_span: usize,
+    mut col_span: usize,
+) -> (usize, usize) {
+    let nrows = owner.len();
+    let ncols = owner.first().map(|r| r.len()).unwrap_or(0);
+    row_span = row_span.min(nrows.saturating_sub(row));
+    col_span = col_span.min(ncols.saturating_sub(col));
+    if row_span == 0 || col_span == 0 {
+        return (0, 0);
+    }
+    let rect_free = |rs: usize, cs: usize| {
+        (0..rs).all(|dr| (0..cs).all(|dc| owner[row + dr][col + dc].is_none()))
+    };
+    if rect_free(row_span, col_span) {
+        return (row_span, col_span);
+    }
+    let mut best_rs = 0usize;
+    let mut best_cs = 0usize;
+    for rs in 1..=row_span {
+        let mut cs = col_span;
+        while cs > 0 && !rect_free(rs, cs) {
+            cs -= 1;
+        }
+        if cs > 0 && rs * cs >= best_rs * best_cs {
+            best_rs = rs;
+            best_cs = cs;
+        }
+    }
+    (best_rs, best_cs)
 }
 
 fn merge_covers_vertical_edge(grid: &TableGrid<'_>, row: usize, edge: usize) -> bool {
@@ -6029,12 +8594,99 @@ fn merge_covers_horizontal_edge(grid: &TableGrid<'_>, col: usize, edge: usize) -
 const TABLE_GRID_LN: &[&str] = &["lnL", "lnR", "lnT", "lnB", "lnTlToBr", "lnBlToTr"];
 /// 去掉表样式且单元格没有显式边线时，PowerPoint 16.0 用 2 像素、50% 黑叠在已有像素上画网格。
 const DEFAULT_TABLE_GRID_PX: i32 = 2;
+/// MS-OE376「No Style, Table Grid」。官方与去掉 tableStyleId 的默认 2px 50% 黑网格相同。
+const TABLE_GRID_STYLE_ID: &str = "{5940675A-B579-460E-94D1-54222C63F5DA}";
+
+fn is_builtin_table_grid_style(id: &str) -> bool {
+    id.trim().eq_ignore_ascii_case(TABLE_GRID_STYLE_ID)
+}
+
+/// 单元格显式正交实线边框：不透明纯色或已有配色，线宽按 EMU。虚线和对角线不在这里发明。
+fn paint_explicit_table_borders(
+    pkg: &Package,
+    part: &str,
+    grid: &TableGrid<'_>,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+) {
+    for span in &grid.spans {
+        let Some(pr) = grid.cells[span.row][span.col].child_by_local("tcPr") else {
+            continue;
+        };
+        let x0 = xs[span.col];
+        let y0 = ys[span.row];
+        let x1 = xs[span.col + span.col_span];
+        let y1 = ys[span.row + span.row_span];
+        paint_explicit_cell_edge(pkg, part, pr, "lnL", true, x0, y0, y1, dpi, rgb, width, height);
+        paint_explicit_cell_edge(pkg, part, pr, "lnR", true, x1, y0, y1, dpi, rgb, width, height);
+        paint_explicit_cell_edge(pkg, part, pr, "lnT", false, y0, x0, x1, dpi, rgb, width, height);
+        paint_explicit_cell_edge(pkg, part, pr, "lnB", false, y1, x0, x1, dpi, rgb, width, height);
+    }
+}
+
+fn paint_explicit_cell_edge(
+    pkg: &Package,
+    part: &str,
+    pr: &Element,
+    name: &str,
+    vertical: bool,
+    pos: i32,
+    a0: i32,
+    a1: i32,
+    dpi: RenderDpi,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+) {
+    let Some(ln) = pr.child_by_local(name) else {
+        return;
+    };
+    if ln.child_by_local("noFill").is_some() {
+        return;
+    }
+    if let Some(dash) = ln
+        .child_by_local("prstDash")
+        .and_then(|el| el.attr("val"))
+    {
+        if dash != "solid" {
+            return;
+        }
+    }
+    let Some(fill) = ln.child_by_local("solidFill") else {
+        return;
+    };
+    let Some(color) = solid_fill_rgb(pkg, part, fill) else {
+        return;
+    };
+    let w_emu: i64 = ln
+        .attr("w")
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(9525);
+    let sw = emu_px(w_emu, dpi).max(1);
+    let half = sw / 2;
+    let lo = a0.min(a1);
+    let span = (a0 - a1).abs();
+    if vertical {
+        fill_rect(rgb, width, height, pos - half, lo - half, sw, span + sw, color);
+    } else {
+        fill_rect(rgb, width, height, lo - half, pos - half, span + sw, sw, color);
+    }
+}
 
 fn should_paint_default_table_grid(tbl: &Element) -> bool {
     if let Some(pr) = tbl.child_by_local("tblPr") {
-        if pr.child_by_local("tableStyleId").is_some() || pr.child_by_local("tableStyle").is_some()
-        {
+        if pr.child_by_local("tableStyle").is_some() {
             return false;
+        }
+        if let Some(id) = pr.child_by_local("tableStyleId") {
+            // 内置 No Style, Table Grid 仍走已有默认灰边；其它 tableStyleId 不加这套网格。
+            if !is_builtin_table_grid_style(&id.text_content()) {
+                return false;
+            }
         }
     }
     !tbl.element_children()
@@ -6285,7 +8937,80 @@ fn blend_half_black(rgb: &mut [u8], width: u32, height: u32, x: i32, y: i32, cov
 }
 
 /// PowerPoint 中等样式 2 - 强调 1。包里通常只有这个 GUID，样式正文不在部件里。
-const MEDIUM_STYLE_2_ACCENT_1: &str = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
+/// MS-OE376 内置 Medium Style 2 家族：底样式用 dk1，Accent 1–6 把 dk1 换成对应 accent。
+const MEDIUM_STYLE_2_SCHEMES: &[(&str, &str)] = &[
+    ("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}", "accent1"),
+    ("{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}", "accent2"),
+    ("{F5AB1C69-6EDB-4FF4-983F-18BD219EF322}", "accent3"),
+    ("{00A15C55-8517-42AA-B614-E9B94910E393}", "accent4"),
+    ("{7DF18680-E054-41AD-8BC1-D1AEF772440D}", "accent5"),
+    ("{93296810-A885-4BE3-A3E7-6D5BEEA58F35}", "accent6"),
+    ("{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}", "dk1"),
+];
+
+fn medium_style2_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    MEDIUM_STYLE_2_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
+
+/// MS-OE376 Medium Style 1：底样式用 dk1，Accent 1–6 把 dk1 换成对应 accent。
+/// 官方锁定：表头等于主题槽本色；正文带是 80% 线性 sRGB tint 与白；无表头/末行白条。
+/// firstCol / lastRow / lastCol 不改填色。
+const MEDIUM_STYLE_1_SCHEMES: &[(&str, &str)] = &[
+    ("{B301B821-A1FF-4177-AEE7-76D212191A09}", "accent1"),
+    ("{9DCAF9ED-07DC-4A11-8D7F-57B35C25682E}", "accent2"),
+    ("{1FECB4D8-DB02-4DC6-A0A2-4F2EBAE1DC90}", "accent3"),
+    ("{1E171933-4619-4E11-9A3F-F7608DF75F80}", "accent4"),
+    ("{FABFCF23-3B69-468F-B69F-88F6DE6A72F2}", "accent5"),
+    ("{10A1B5D5-9B99-4C35-A422-299274C87663}", "accent6"),
+    ("{793D81CF-94F2-401A-BA57-92F5A7B2D0C5}", "dk1"),
+];
+
+fn medium_style1_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    MEDIUM_STYLE_1_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
+
+/// MS-OE376 Medium Style 4：底样式用 dk1，Accent 1–6 把 dk1 换成对应 accent。
+/// 官方锁定（firstRow+bandRow）：表头是 80% tint，正文带是 60% / 80%；无白条。
+/// firstCol / lastRow / lastCol 不改填色。未导出的 firstRow=0 或 bandRow=0 不发明。
+const MEDIUM_STYLE_4_SCHEMES: &[(&str, &str)] = &[
+    ("{69CF1AB2-1976-4502-BF36-3FF5EA218861}", "accent1"),
+    ("{8A107856-5554-42FB-B03E-39F5DBC370BA}", "accent2"),
+    ("{0505E3EF-67EA-436B-97B2-0124C06EBD24}", "accent3"),
+    ("{C4B1156A-380E-4F78-BDF5-A606A8083BF9}", "accent4"),
+    ("{22838BEF-8BB2-4498-84A7-C5851F593DF1}", "accent5"),
+    ("{16D9F66E-5EB9-4882-86FB-DCBF35E3C3E4}", "accent6"),
+    ("{D7AC3CCA-C797-4891-BE02-D94E43425B78}", "dk1"),
+];
+
+fn medium_style4_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    MEDIUM_STYLE_4_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
+
+/// MS-OE376 Dark Style 2 底样式。官方锁定：表头等于 dk1 本色，正文带是已有 60%/80% 线性 sRGB tint，无白条。
+/// firstCol / lastRow / lastCol 不改填色。双槽 Accent 变体不发明。
+const DARK_STYLE_2_SCHEMES: &[(&str, &str)] = &[
+    ("{5202B0CA-FC54-4496-8BCA-5EF66A818D29}", "dk1"),
+];
+
+fn dark_style2_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    DARK_STYLE_2_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
 
 struct MinorFonts {
     latin: String,
@@ -6337,25 +9062,86 @@ fn named_typeface(parent: &Element, slot: &str) -> Option<String> {
 struct MediumStyle2Look {
     first_row: bool,
     band_row: bool,
+    first_col: bool,
+    last_row: bool,
+    last_col: bool,
+    band_col: bool,
 }
 
 fn medium_style2_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, medium_style2_scheme)
+}
+
+fn medium_style1_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, medium_style1_scheme)
+}
+
+fn medium_style4_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, medium_style4_scheme)
+}
+
+fn dark_style2_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, dark_style2_scheme)
+}
+
+fn table_style_look(
+    tbl: &Element,
+    scheme: fn(&str) -> Option<&'static str>,
+) -> Option<MediumStyle2Look> {
     let pr = tbl.child_by_local("tblPr")?;
     let id = pr.child_by_local("tableStyleId")?.text_content();
-    if !id.trim().eq_ignore_ascii_case(MEDIUM_STYLE_2_ACCENT_1) {
-        return None;
-    }
+    let _ = scheme(&id)?;
     Some(MediumStyle2Look {
         first_row: matches!(pr.attr("firstRow"), Some("1" | "true")),
         band_row: matches!(pr.attr("bandRow"), Some("1" | "true")),
+        first_col: matches!(pr.attr("firstCol"), Some("1" | "true")),
+        last_row: matches!(pr.attr("lastRow"), Some("1" | "true")),
+        last_col: matches!(pr.attr("lastCol"), Some("1" | "true")),
+        band_col: matches!(pr.attr("bandCol"), Some("1" | "true")),
     })
 }
 
-fn theme_accent1(pkg: &Package) -> Option<[u8; 3]> {
+fn theme_scheme_color(pkg: &Package, name: &str) -> Option<[u8; 3]> {
     let bytes = pkg.get("/ppt/theme/theme1.xml").ok()?;
     let doc = crate::xml::parse(bytes).ok()?;
-    theme_color(&doc.root, "accent1")
+    theme_color(&doc.root, name)
 }
+
+fn theme_accent1(pkg: &Package) -> Option<[u8; 3]> {
+    theme_scheme_color(pkg, "accent1")
+}
+
+fn medium_style2_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let id = tbl
+        .child_by_local("tblPr")?
+        .child_by_local("tableStyleId")?
+        .text_content();
+    theme_scheme_color(pkg, medium_style2_scheme(&id)?)
+}
+fn medium_style1_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let id = tbl
+        .child_by_local("tblPr")?
+        .child_by_local("tableStyleId")?
+        .text_content();
+    theme_scheme_color(pkg, medium_style1_scheme(&id)?)
+}
+
+fn medium_style4_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let id = tbl
+        .child_by_local("tblPr")?
+        .child_by_local("tableStyleId")?
+        .text_content();
+    theme_scheme_color(pkg, medium_style4_scheme(&id)?)
+}
+
+fn dark_style2_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let id = tbl
+        .child_by_local("tblPr")?
+        .child_by_local("tableStyleId")?
+        .text_content();
+    theme_scheme_color(pkg, dark_style2_scheme(&id)?)
+}
+
 
 fn srgb8_to_linear(c: u8) -> f64 {
     let u = f64::from(c) / 255.0;
@@ -6390,26 +9176,199 @@ fn medium_style2_cell_fill(
     style: Option<MediumStyle2Look>,
     accent1: Option<[u8; 3]>,
     row_index: usize,
+    col_index: usize,
+    row_count: usize,
+    col_count: usize,
 ) -> Option<[u8; 3]> {
     let look = style?;
     let accent = accent1?;
     if look.first_row && row_index == 0 {
         return Some(accent);
     }
-    if !look.band_row {
+    if look.last_row && row_count > 0 && row_index + 1 == row_count {
+        return Some(accent);
+    }
+    if look.first_col && col_index == 0 {
+        return Some(accent);
+    }
+    if look.last_col && col_count > 0 && col_index + 1 == col_count {
+        return Some(accent);
+    }
+    if look.band_row {
+        let body = if look.first_row {
+            row_index.checked_sub(1)?
+        } else {
+            row_index
+        };
+        let t = if body % 2 == 0 {
+            MEDIUM_STYLE2_BAND1_TINT
+        } else {
+            MEDIUM_STYLE2_BAND2_TINT
+        };
+        return Some(tint_toward_white_linear_srgb(accent, t));
+    }
+    if look.band_col {
+        let t = if col_index % 2 == 0 {
+            MEDIUM_STYLE2_BAND1_TINT
+        } else {
+            MEDIUM_STYLE2_BAND2_TINT
+        };
+        return Some(tint_toward_white_linear_srgb(accent, t));
+    }
+    None
+}
+
+const MEDIUM_STYLE1_BAND_TINT: f64 = 0.80;
+
+fn medium_style1_band_color(accent: [u8; 3], even: bool) -> [u8; 3] {
+    if even {
+        tint_toward_white_linear_srgb(accent, MEDIUM_STYLE1_BAND_TINT)
+    } else {
+        [255, 255, 255]
+    }
+}
+
+fn medium_style1_cell_fill(
+    style: Option<MediumStyle2Look>,
+    accent: Option<[u8; 3]>,
+    row_index: usize,
+    col_index: usize,
+    _row_count: usize,
+    _col_count: usize,
+) -> Option<[u8; 3]> {
+    let look = style?;
+    let accent = accent?;
+    if look.first_row && row_index == 0 {
+        return Some(accent);
+    }
+    // 官方 firstCol / lastRow / lastCol 不把格子改成主题色。
+    if look.band_row {
+        let body = if look.first_row {
+            row_index.checked_sub(1)?
+        } else {
+            row_index
+        };
+        return Some(medium_style1_band_color(accent, body % 2 == 0));
+    }
+    if look.band_col {
+        return Some(medium_style1_band_color(accent, col_index % 2 == 0));
+    }
+    if look.first_row {
+        // firstRow 开、带色关：正文为白。
+        return Some([255, 255, 255]);
+    }
+    None
+}
+
+fn medium_style1_header_text(style: Option<MediumStyle2Look>, row_index: usize) -> bool {
+    style.is_some_and(|look| look.first_row && row_index == 0)
+}
+
+fn medium_style1_emphasis_bold(
+    style: Option<MediumStyle2Look>,
+    row_index: usize,
+    col_index: usize,
+    row_count: usize,
+    col_count: usize,
+) -> bool {
+    let Some(look) = style else {
+        return false;
+    };
+    // 表头已经走浅色加粗，这里只给 firstCol / lastCol / lastRow 的非表头格子加粗、不改字色。
+    if look.first_row && row_index == 0 {
+        return false;
+    }
+    if look.last_row && row_count > 0 && row_index + 1 == row_count {
+        return true;
+    }
+    if look.first_col && col_index == 0 {
+        return true;
+    }
+    if look.last_col && col_count > 0 && col_index + 1 == col_count {
+        return true;
+    }
+    false
+}
+
+fn medium_style4_cell_fill(
+    style: Option<MediumStyle2Look>,
+    accent: Option<[u8; 3]>,
+    row_index: usize,
+    _col_index: usize,
+    _row_count: usize,
+    _col_count: usize,
+) -> Option<[u8; 3]> {
+    let look = style?;
+    let accent = accent?;
+    // 只锁定官方已导出的 firstRow + bandRow。firstRow=0 或 bandRow=0 不发明。
+    if !look.first_row || !look.band_row {
         return None;
     }
-    let body = if look.first_row {
-        row_index.checked_sub(1)?
-    } else {
-        row_index
-    };
+    if row_index == 0 {
+        return Some(tint_toward_white_linear_srgb(accent, MEDIUM_STYLE2_BAND2_TINT));
+    }
+    let body = row_index.checked_sub(1)?;
     let t = if body % 2 == 0 {
         MEDIUM_STYLE2_BAND1_TINT
     } else {
         MEDIUM_STYLE2_BAND2_TINT
     };
     Some(tint_toward_white_linear_srgb(accent, t))
+}
+
+fn dark_style2_band_color(accent: [u8; 3], even: bool) -> [u8; 3] {
+    let t = if even {
+        MEDIUM_STYLE2_BAND1_TINT
+    } else {
+        MEDIUM_STYLE2_BAND2_TINT
+    };
+    tint_toward_white_linear_srgb(accent, t)
+}
+
+fn dark_style2_cell_fill(
+    style: Option<MediumStyle2Look>,
+    accent: Option<[u8; 3]>,
+    row_index: usize,
+    col_index: usize,
+    _row_count: usize,
+    _col_count: usize,
+) -> Option<[u8; 3]> {
+    let look = style?;
+    let accent = accent?;
+    if look.first_row && row_index == 0 {
+        return Some(accent);
+    }
+    // 官方 firstCol / lastRow / lastCol 不把格子改成主题色。lastRow 顶边黑条不发明。
+    if look.band_row {
+        let body = if look.first_row {
+            row_index.checked_sub(1)?
+        } else {
+            row_index
+        };
+        return Some(dark_style2_band_color(accent, body % 2 == 0));
+    }
+    if look.band_col {
+        return Some(dark_style2_band_color(accent, col_index % 2 == 0));
+    }
+    if look.first_row {
+        // firstRow 开、带色关：正文为 80% tint。
+        return Some(tint_toward_white_linear_srgb(accent, MEDIUM_STYLE2_BAND2_TINT));
+    }
+    None
+}
+
+fn dark_style2_header_text(style: Option<MediumStyle2Look>, row_index: usize) -> bool {
+    style.is_some_and(|look| look.first_row && row_index == 0)
+}
+
+fn dark_style2_emphasis_bold(
+    style: Option<MediumStyle2Look>,
+    row_index: usize,
+    col_index: usize,
+    row_count: usize,
+    col_count: usize,
+) -> bool {
+    medium_style1_emphasis_bold(style, row_index, col_index, row_count, col_count)
 }
 
 fn paint_medium_style2_header_bottom_bar(
@@ -6421,21 +9380,53 @@ fn paint_medium_style2_header_bottom_bar(
     dpi: RenderDpi,
     grid: &TableGrid<'_>,
 ) {
-    if xs.len() < 2 || ys.len() < 2 {
+    if ys.len() < 2 {
         return;
     }
-    let edge = ys[1];
+    paint_medium_style2_h_bar(rgb, width, height, xs, ys[1], 1, dpi, grid);
+}
+
+fn paint_medium_style2_last_row_top_bar(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+) {
+    // 至少两行才有“末行顶边”（与表头顶边不是同一条线）。
+    if ys.len() < 3 {
+        return;
+    }
+    let edge_index = ys.len() - 2;
+    paint_medium_style2_h_bar(rgb, width, height, xs, ys[edge_index], edge_index, dpi, grid);
+}
+
+fn paint_medium_style2_h_bar(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    edge: i32,
+    edge_index: usize,
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+) {
+    if xs.len() < 2 {
+        return;
+    }
     let bar = dpi.px96_to_px_native(MEDIUM_STYLE2_HEADER_BAR_PX);
     let cols = xs.len() - 1;
     let mut i = 0usize;
     while i < cols {
-        if merge_covers_horizontal_edge(grid, i, 1) {
+        if merge_covers_horizontal_edge(grid, i, edge_index) {
             i += 1;
             continue;
         }
         let start = i;
         i += 1;
-        while i < cols && !merge_covers_horizontal_edge(grid, i, 1) {
+        while i < cols && !merge_covers_horizontal_edge(grid, i, edge_index) {
             i += 1;
         }
         let x0 = xs[start];
@@ -6444,6 +9435,32 @@ fn paint_medium_style2_header_bottom_bar(
     }
 }
 
+fn medium_style2_accent_text(
+    style: Option<MediumStyle2Look>,
+    row_index: usize,
+    col_index: usize,
+    row_count: usize,
+    col_count: usize,
+) -> bool {
+    let Some(look) = style else {
+        return false;
+    };
+    if look.first_row && row_index == 0 {
+        return true;
+    }
+    if look.last_row && row_count > 0 && row_index + 1 == row_count {
+        return true;
+    }
+    if look.first_col && col_index == 0 {
+        return true;
+    }
+    if look.last_col && col_count > 0 && col_index + 1 == col_count {
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
 fn header_is_bold_light(tbl: &Element) -> bool {
     let Some(pr) = tbl.child_by_local("tblPr") else {
         return false;
@@ -6454,13 +9471,16 @@ fn header_is_bold_light(tbl: &Element) -> bool {
     }
     pr.child_by_local("tableStyleId")
         .map(|el| el.text_content())
-        .is_some_and(|id| id.trim().eq_ignore_ascii_case(MEDIUM_STYLE_2_ACCENT_1))
+        .is_some_and(|id| medium_style2_scheme(&id) == Some("accent1"))
 }
 
 fn paint_cell_text(
+    pkg: &Package,
+    part: &str,
     tc: &Element,
     fonts: &MinorFonts,
     header: bool,
+    emphasis_bold: bool,
     x: i32,
     y: i32,
     w: i32,
@@ -6487,14 +9507,33 @@ fn paint_cell_text(
     let anchor = pr.and_then(|el| el.attr("anchor")).unwrap_or("t");
     let mut lines = Vec::new();
     for para in tx.element_children().filter(|el| el.local_name() == "p") {
-        lines.extend(cell_lines(para, fonts, header, dpi));
+        lines.extend(cell_lines(pkg, part, para, fonts, header, emphasis_bold, dpi));
     }
-    paint_text_block(&lines, left, top, right, bottom, anchor, rgb, width, height);
+    paint_text_block(
+        &lines,
+        left,
+        top,
+        right,
+        bottom,
+        anchor,
+        false,
+        rgb,
+        width,
+        height,
+    );
 }
 
-fn cell_lines(para: &Element, fonts: &MinorFonts, header: bool, dpi: RenderDpi) -> Vec<TextLine> {
+fn cell_lines(
+    pkg: &Package,
+    part: &str,
+    para: &Element,
+    fonts: &MinorFonts,
+    header: bool,
+    emphasis_bold: bool,
+    dpi: RenderDpi,
+) -> Vec<TextLine> {
     let rpr = run_rpr(para);
-    para_lines(para, dpi)
+    para_lines(pkg, part, para, dpi, None)
         .into_iter()
         .map(|mut line| {
             if line.latin.is_empty() {
@@ -6503,7 +9542,7 @@ fn cell_lines(para: &Element, fonts: &MinorFonts, header: bool, dpi: RenderDpi) 
             if line.ea.is_empty() {
                 line.ea.clone_from(&fonts.ea);
             }
-            if header && rpr.and_then(|el| el.attr("b")).is_none() {
+            if (header || emphasis_bold) && rpr.and_then(|el| el.attr("b")).is_none() {
                 line.bold = true;
             }
             if header && rpr.and_then(|el| el.child_by_local("solidFill")).is_none() {
@@ -6515,8 +9554,17 @@ fn cell_lines(para: &Element, fonts: &MinorFonts, header: bool, dpi: RenderDpi) 
 }
 
 #[cfg(test)]
-fn cell_line(para: &Element, fonts: &MinorFonts, header: bool, dpi: RenderDpi) -> Option<TextLine> {
-    cell_lines(para, fonts, header, dpi).into_iter().next()
+fn cell_line(
+    pkg: &Package,
+    part: &str,
+    para: &Element,
+    fonts: &MinorFonts,
+    header: bool,
+    dpi: RenderDpi,
+) -> Option<TextLine> {
+    cell_lines(pkg, part, para, fonts, header, false, dpi)
+        .into_iter()
+        .next()
 }
 
 fn run_rpr(para: &Element) -> Option<&Element> {
@@ -6526,6 +9574,8 @@ fn run_rpr(para: &Element) -> Option<&Element> {
 }
 
 fn paint_tx(
+    pkg: &Package,
+    part: &str,
     sp: &Element,
     x: i32,
     y: i32,
@@ -6556,11 +9606,24 @@ fn paint_tx(
         return;
     }
     let anchor = body.and_then(|el| el.attr("anchor")).unwrap_or("t");
+    let wrap_none = body.and_then(|el| el.attr("wrap")) == Some("none");
+    let default_color = style_font_rgba(pkg, part, sp);
     let mut lines: Vec<TextLine> = Vec::new();
     for para in tx.element_children().filter(|el| el.local_name() == "p") {
-        lines.extend(para_lines(para, dpi));
+        lines.extend(para_lines(pkg, part, para, dpi, default_color));
     }
-    paint_text_block(&lines, left, top, right, bottom, anchor, rgb, width, height);
+    paint_text_block(
+        &lines,
+        left,
+        top,
+        right,
+        bottom,
+        anchor,
+        wrap_none,
+        rgb,
+        width,
+        height,
+    );
 }
 
 fn paint_text_block(
@@ -6570,6 +9633,7 @@ fn paint_text_block(
     right: i32,
     bottom: i32,
     anchor: &str,
+    wrap_none: bool,
     rgb: &mut [u8],
     width: u32,
     height: u32,
@@ -6590,42 +9654,56 @@ fn paint_text_block(
         _ => f64::from(top),
     };
     for (line, em) in lines.iter().zip(heights) {
-        if em <= 0.0 {
+        if em <= 0.0 && line.space_before <= 0.0 && line.space_after <= 0.0 {
             continue;
         }
-        let wrapped = wrap_text(&line.text, f64::from(inner_w), |piece| {
-            piece_width(line, piece)
-        });
+        cursor_y += line.space_before;
+        let line_left = f64::from(left) + line.margin_left;
+        let line_w = (f64::from(right) - line_left).max(0.0);
+        let wrapped = if wrap_none {
+            vec![line.text.clone()]
+        } else {
+            wrap_text(&line.text, line_w.max(1.0), |piece| {
+                piece_width(line, piece)
+            })
+        };
         for (index, piece) in wrapped.iter().enumerate() {
             if index > 0 {
                 cursor_y += em;
             }
             let tw = piece_width(line, piece);
+            let indent = if index == 0 { line.first_indent } else { 0.0 };
             let mut cursor_x = match line.align.as_str() {
-                "ctr" => f64::from(left) + (f64::from(inner_w) - tw) / 2.0,
+                "ctr" => line_left + indent + (line_w - indent - tw) / 2.0,
                 "r" => f64::from(right) - tw,
-                _ => f64::from(left),
+                _ => line_left + indent,
             };
             let spans = face_spans(line, piece);
             let line_ascent = spans
                 .iter()
                 .filter_map(|(name, _)| {
-                    Face::open_named(line.px, line.bold, name).map(|face| face.line_height())
+                    open_slide_face(line, name).map(|face| face.line_height())
                 })
                 .fold(0.0f64, f64::max);
             for (name, span) in spans {
-                let Some(face) = Face::open_named(line.px, line.bold, &name) else {
+                let Some(face) = open_slide_face(line, &name) else {
                     continue;
                 };
                 let draw_top = cursor_y + (line_ascent - face.line_height());
                 // 幻灯片独立路径：Windows 单元格基线，不改图表共用的 typographic draw。
                 face.draw_slide(&span, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
+                    let cov = if line.alpha == 255 {
+                        cov
+                    } else {
+                        ((u16::from(cov) * u16::from(line.alpha) + 127) / 255) as u8
+                    };
                     blend(rgb, width, height, cx, cy, ink, cov);
                 });
                 cursor_x += face.width(&span);
             }
         }
         cursor_y += em;
+        cursor_y += line.space_after;
     }
 }
 
@@ -6633,6 +9711,7 @@ struct TextLine {
     text: String,
     px: f32,
     bold: bool,
+    italic: bool,
     color: [u8; 3],
     latin: String,
     ea: String,
@@ -6640,14 +9719,37 @@ struct TextLine {
     sym: String,
     lang: String,
     align: String,
+    space_before: f64,
+    space_after: f64,
+    margin_left: f64,
+    first_indent: f64,
+    alpha: u8,
 }
 
-fn para_lines(para: &Element, dpi: RenderDpi) -> Vec<TextLine> {
-    let align = para
-        .child_by_local("pPr")
+fn para_lines(
+    pkg: &Package,
+    part: &str,
+    para: &Element,
+    dpi: RenderDpi,
+    default_color: Option<([u8; 3], u8)>,
+) -> Vec<TextLine> {
+    let ppr = para.child_by_local("pPr");
+    let align = ppr
         .and_then(|el| el.attr("algn"))
         .unwrap_or("l")
         .to_string();
+    let space_before = para_spc_px(ppr, "spcBef", dpi);
+    let space_after = para_spc_px(ppr, "spcAft", dpi);
+    let margin_left = ppr
+        .and_then(|el| el.attr("marL"))
+        .and_then(|raw| raw.parse().ok())
+        .map(|emu| emu_f(emu, dpi))
+        .unwrap_or(0.0);
+    let first_indent = ppr
+        .and_then(|el| el.attr("indent"))
+        .and_then(|raw| raw.parse().ok())
+        .map(|emu| emu_f(emu, dpi))
+        .unwrap_or(0.0);
     let mut lines = Vec::new();
     let mut text = String::new();
     let mut rpr: Option<&Element> = None;
@@ -6662,11 +9764,14 @@ fn para_lines(para: &Element, dpi: RenderDpi) -> Vec<TextLine> {
             rpr.take(),
             align.clone(),
             dpi,
+            pkg,
+            part,
+            default_color,
         ));
     };
     for child in para.element_children() {
         match child.local_name() {
-            "r" => {
+            "r" | "fld" => {
                 if let Some(t) = child.child_by_local("t") {
                     if rpr.is_none() {
                         rpr = child.child_by_local("rPr");
@@ -6679,15 +9784,36 @@ fn para_lines(para: &Element, dpi: RenderDpi) -> Vec<TextLine> {
         }
     }
     flush(&mut text, &mut rpr);
+    if let Some(first) = lines.first_mut() {
+        first.space_before = space_before;
+        first.margin_left = margin_left;
+        first.first_indent = first_indent;
+    }
+    if let Some(last) = lines.last_mut() {
+        last.space_after = space_after;
+        last.margin_left = margin_left;
+    }
+    for line in lines.iter_mut().skip(1) {
+        line.margin_left = margin_left;
+        line.first_indent = 0.0;
+    }
     lines
 }
 
 #[cfg(test)]
-fn para_line(para: &Element, dpi: RenderDpi) -> Option<TextLine> {
-    para_lines(para, dpi).into_iter().next()
+fn para_line(pkg: &Package, part: &str, para: &Element, dpi: RenderDpi) -> Option<TextLine> {
+    para_lines(pkg, part, para, dpi, None).into_iter().next()
 }
 
-fn text_line(text: String, rpr: Option<&Element>, align: String, dpi: RenderDpi) -> TextLine {
+fn text_line(
+    text: String,
+    rpr: Option<&Element>,
+    align: String,
+    dpi: RenderDpi,
+    pkg: &Package,
+    part: &str,
+    default_color: Option<([u8; 3], u8)>,
+) -> TextLine {
     let sz = rpr
         .and_then(|el| el.attr("sz"))
         .and_then(|raw| raw.parse::<f32>().ok())
@@ -6695,14 +9821,25 @@ fn text_line(text: String, rpr: Option<&Element>, align: String, dpi: RenderDpi)
     let bold = rpr
         .and_then(|el| el.attr("b"))
         .is_some_and(|v| v == "1" || v == "true");
-    let color = rpr
+    let italic = rpr
+        .and_then(|el| el.attr("i"))
+        .is_some_and(|v| v == "1" || v == "true");
+    let cap = rpr.and_then(|el| el.attr("cap")).unwrap_or("");
+    let text = if cap == "all" {
+        text.to_uppercase()
+    } else {
+        text
+    };
+    let (color, alpha) = rpr
         .and_then(|el| el.child_by_local("solidFill"))
-        .and_then(opaque_rgb)
-        .unwrap_or([0, 0, 0]);
+        .and_then(|fill| solid_fill_rgba(pkg, part, fill))
+        .or(default_color)
+        .unwrap_or(([0, 0, 0], 255));
     TextLine {
         text,
         px: dpi.pt_to_px_font((sz / 100.0) as f64) as f32,
         bold,
+        italic,
         color,
         latin: typeface(rpr, "latin"),
         ea: typeface(rpr, "ea"),
@@ -6710,7 +9847,38 @@ fn text_line(text: String, rpr: Option<&Element>, align: String, dpi: RenderDpi)
         sym: typeface(rpr, "sym"),
         lang: rpr.and_then(|el| el.attr("lang")).unwrap_or("").to_string(),
         align,
+        space_before: 0.0,
+        space_after: 0.0,
+        margin_left: 0.0,
+        first_indent: 0.0,
+        alpha,
     }
+}
+
+/// 斜体只走已有的单元格字体路径，普通字形仍走原来的 `open_named`，以免改掉已画出的非斜体文字。
+fn open_slide_face(line: &TextLine, name: &str) -> Option<Face> {
+    if line.italic {
+        Face::open_cell(line.px, line.bold, true, name)
+    } else {
+        Face::open_named(line.px, line.bold, name)
+    }
+}
+
+fn para_spc_px(ppr: Option<&Element>, name: &str, dpi: RenderDpi) -> f64 {
+    let Some(ppr) = ppr else {
+        return 0.0;
+    };
+    let Some(spc) = ppr.child_by_local(name) else {
+        return 0.0;
+    };
+    let Some(pts) = spc.child_by_local("spcPts") else {
+        return 0.0;
+    };
+    let Ok(val) = pts.attr("val").unwrap_or("").parse::<f64>() else {
+        return 0.0;
+    };
+    // spcPts 是百分之一磅；24 磅 = 2400。
+    dpi.pt_to_px_font(val / 100.0)
 }
 
 fn typeface(rpr: Option<&Element>, slot: &str) -> String {
@@ -6830,7 +9998,7 @@ fn piece_width(line: &TextLine, text: &str) -> f64 {
     face_spans(line, text)
         .into_iter()
         .map(|(name, span)| {
-            Face::open_named(line.px, line.bold, &name)
+            open_slide_face(line, &name)
                 .map(|face| face.width(&span))
                 .unwrap_or(0.0)
         })
@@ -7045,7 +10213,7 @@ fn edge_path_t(point: f64, focus: f64, outer: f64) -> f64 {
     }
 }
 
-fn path_is_shape(grad: Option<LinearGrad>) -> bool {
+fn path_is_shape(grad: Option<&LinearGrad>) -> bool {
     matches!(
         grad.and_then(|grad| grad.path).map(|path| path.kind),
         Some(PathKind::Shape)
@@ -7224,7 +10392,38 @@ fn ray_segment_s(
 }
 
 fn grad_is_translucent(grad: &LinearGrad) -> bool {
+    if grad.stops.len() >= 2 {
+        return grad.stops.iter().any(|(_, stop)| stop.alpha < 255);
+    }
     grad.start.alpha < 255 || grad.end.alpha < 255
+}
+
+fn stop_along(grad: &LinearGrad, along: f64) -> (GradStop, GradStop, f64) {
+    if grad.stops.len() < 2 {
+        return (grad.start, grad.end, along.clamp(0.0, 1.0));
+    }
+    let pos = along * 100_000.0;
+    let n = grad.stops.len();
+    if pos <= grad.stops[0].0 as f64 {
+        return (grad.stops[0].1, grad.stops[0].1, 0.0);
+    }
+    if pos >= grad.stops[n - 1].0 as f64 {
+        return (grad.stops[n - 1].1, grad.stops[n - 1].1, 0.0);
+    }
+    for i in 0..n - 1 {
+        let a = grad.stops[i].0 as f64;
+        let b = grad.stops[i + 1].0 as f64;
+        if pos <= b {
+            let span = b - a;
+            let t = if span <= 0.0 {
+                0.0
+            } else {
+                ((pos - a) / span).clamp(0.0, 1.0)
+            };
+            return (grad.stops[i].1, grad.stops[i + 1].1, t);
+        }
+    }
+    (grad.stops[n - 1].1, grad.stops[n - 1].1, 0.0)
 }
 
 fn grad_at(grad: &LinearGrad, col: i32, row: i32, w: i32, h: i32) -> ([u8; 3], u8) {
@@ -7243,22 +10442,23 @@ fn grad_at_ex(
         return (grad.start.color, grad.start.alpha);
     }
     let along = grad_along_ex(grad, col, row, w, h, outline);
+    let (a, b, t) = stop_along(grad, along);
     if grad_is_translucent(grad) {
         let color = [
-            srgb_mix(grad.start.color[0], grad.end.color[0], along),
-            srgb_mix(grad.start.color[1], grad.end.color[1], along),
-            srgb_mix(grad.start.color[2], grad.end.color[2], along),
+            srgb_mix(a.color[0], b.color[0], t),
+            srgb_mix(a.color[1], b.color[1], t),
+            srgb_mix(a.color[2], b.color[2], t),
         ];
-        let alpha = mix_alpha(grad.start.alpha, grad.end.alpha, along);
+        let alpha = mix_alpha(a.alpha, b.alpha, t);
         return (color, alpha);
     }
-    let share = grad_weight(along);
+    let share = grad_weight(t);
     let color = [
-        gamma_mix(grad.start.color[0], grad.end.color[0], share),
-        gamma_mix(grad.start.color[1], grad.end.color[1], share),
-        gamma_mix(grad.start.color[2], grad.end.color[2], share),
+        gamma_mix(a.color[0], b.color[0], share),
+        gamma_mix(a.color[1], b.color[1], share),
+        gamma_mix(a.color[2], b.color[2], share),
     ];
-    let alpha = mix_alpha(grad.start.alpha, grad.end.alpha, share);
+    let alpha = mix_alpha(a.alpha, b.alpha, share);
     (color, alpha)
 }
 
@@ -7286,14 +10486,13 @@ fn grad_at_f_ex(
         );
     }
     let along = grad_along_ex(grad, col, row, w, h, outline);
+    let (a, b, t) = stop_along(grad, along);
     let color = [
-        srgb_mix_f(grad.start.color[0], grad.end.color[0], along),
-        srgb_mix_f(grad.start.color[1], grad.end.color[1], along),
-        srgb_mix_f(grad.start.color[2], grad.end.color[2], along),
+        srgb_mix_f(a.color[0], b.color[0], t),
+        srgb_mix_f(a.color[1], b.color[1], t),
+        srgb_mix_f(a.color[2], b.color[2], t),
     ];
-    let alpha = (f64::from(grad.start.alpha)
-        + (f64::from(grad.end.alpha) - f64::from(grad.start.alpha)) * along)
-        / 255.0;
+    let alpha = (f64::from(a.alpha) + (f64::from(b.alpha) - f64::from(a.alpha)) * t) / 255.0;
     (color, alpha)
 }
 
@@ -7328,7 +10527,7 @@ fn mix_alpha(start: u8, end: u8, share: f64) -> u8 {
 }
 
 fn paint_color(oval: &Oval, px: i32, py: i32) -> ([u8; 3], u8) {
-    if let Some(grad) = oval.grad {
+    if let Some(grad) = oval.grad.as_ref() {
         let (x, y, w, h) = (
             oval.x.round() as i32,
             oval.y.round() as i32,
@@ -7371,7 +10570,7 @@ fn fill_ellipse(rgb: &mut [u8], width: u32, height: u32, oval: &Oval) {
         return;
     }
     if oval.grad.is_some()
-        && !path_is_shape(oval.grad)
+        && !path_is_shape(oval.grad.as_ref())
         && oval.stroke.is_none()
         && fill_ellipse_device_grad(rgb, width, height, oval)
     {
@@ -7388,7 +10587,7 @@ fn oval_is_turned(oval: &Oval) -> bool {
 }
 
 fn oval_paint_color(oval: &Oval, lx: f64, ly: f64) -> ([u8; 3], u8) {
-    if let Some(grad) = oval.grad {
+    if let Some(grad) = oval.grad.as_ref() {
         let w = oval.w.round().clamp(1.0, 100_000.0) as i32;
         let h = oval.h.round().clamp(1.0, 100_000.0) as i32;
         let outline = shape_ellipse_outline(&grad, w, h);
@@ -7495,7 +10694,7 @@ fn round_is_turned(round: &Round) -> bool {
 }
 
 fn round_paint_color(round: &Round, lx: f64, ly: f64) -> ([u8; 3], u8) {
-    if let Some(grad) = round.grad {
+    if let Some(grad) = round.grad.as_ref() {
         let w = round.wf.round().clamp(1.0, 100_000.0) as i32;
         let h = round.hf.round().clamp(1.0, 100_000.0) as i32;
         let outline = shape_round_outline(&grad, w, h, round.radius_f);
@@ -7579,31 +10778,37 @@ fn sample_rgba(
     image: &Rgba,
     u: f64,
     v: f64,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
 ) -> Option<([u8; 3], u8)> {
     if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
         return None;
     }
-    let (sx, sy, sw, sh) = match crop {
-        Some((x, y, w, h)) => (x, y, w, h),
-        None => (0, 0, image.w, image.h),
-    };
-    if sw == 0 || sh == 0 {
+    let win = crop_window(crop, image);
+    if let Some((sx, sy, sw, sh)) = win.whole() {
+        if sw == 0 || sh == 0 {
+            return None;
+        }
+        let x = sx.saturating_add(((u * f64::from(sw)).floor() as u32).min(sw.saturating_sub(1)));
+        let y = sy.saturating_add(((v * f64::from(sh)).floor() as u32).min(sh.saturating_sub(1)));
+        if x >= image.w || y >= image.h {
+            return None;
+        }
+        let i = ((y * image.w + x) * 4) as usize;
+        if i + 3 >= image.px.len() {
+            return None;
+        }
+        return Some((
+            [image.px[i], image.px[i + 1], image.px[i + 2]],
+            image.px[i + 3],
+        ));
+    }
+    if win.w <= 0.0 || win.h <= 0.0 {
         return None;
     }
-    let x = sx.saturating_add(((u * f64::from(sw)).floor() as u32).min(sw.saturating_sub(1)));
-    let y = sy.saturating_add(((v * f64::from(sh)).floor() as u32).min(sh.saturating_sub(1)));
-    if x >= image.w || y >= image.h {
-        return None;
-    }
-    let i = ((y * image.w + x) * 4) as usize;
-    if i + 3 >= image.px.len() {
-        return None;
-    }
-    Some((
-        [image.px[i], image.px[i + 1], image.px[i + 2]],
-        image.px[i + 3],
-    ))
+    let sx = win.x + u * win.w - 0.5;
+    let sy = win.y + v * win.h - 0.5;
+    let pix = sample_rgba_at(&image.px, image.w, image.h, sx, sy);
+    Some(([pix[0], pix[1], pix[2]], pix[3]))
 }
 
 /// 渐变椭圆用 GDI+ 覆盖率，再按像素取渐变色。软件斜坡对不上 Office 16.0 的抗锯齿边。
@@ -7626,7 +10831,7 @@ fn fill_ellipse_device_grad(rgb: &mut [u8], width: u32, height: u32, oval: &Oval
             let px = map.x + lx;
             let py = map.y + ly;
             paint_grad_cover(
-                rgb, width, height, px, py, oval.grad, oval.fill, x, y, w, h, cov,
+                rgb, width, height, px, py, oval.grad.as_ref(), oval.fill, x, y, w, h, cov,
             );
         }
     }
@@ -7903,7 +11108,7 @@ fn paint_grad_cover(
     height: u32,
     px: i32,
     py: i32,
-    grad: Option<LinearGrad>,
+    grad: Option<&LinearGrad>,
     fill: RgbaFill,
     x: i32,
     y: i32,
@@ -7947,7 +11152,7 @@ fn fill_round_device(
     h: i32,
     radius_f: f64,
     fill: RgbaFill,
-    grad: Option<LinearGrad>,
+    grad: Option<&LinearGrad>,
 ) -> bool {
     if !fill.on {
         return true;
@@ -7976,7 +11181,7 @@ fn fill_round(
     radius: i32,
     inset: i32,
     fill: RgbaFill,
-    grad: Option<LinearGrad>,
+    grad: Option<&LinearGrad>,
 ) {
     if !fill.on {
         return;
@@ -8032,7 +11237,7 @@ fn paint_round_corners(
     radius_f: f64,
     stroke_f: f64,
     fill: RgbaFill,
-    grad: Option<LinearGrad>,
+    grad: Option<&LinearGrad>,
     stroke: [u8; 3],
 ) {
     if radius_f <= 0.0 || stroke_f <= 0.0 || inset <= 0 {
@@ -8449,7 +11654,7 @@ fn plain_box(
     Some((emu_px(x, dpi), emu_px(y, dpi), w, h))
 }
 
-/// 实心矩形上没有颜色变换的 `schemeClr`。不是这种填充时返回 `None`，解析不了则整页失败。
+/// 实心矩形上的 `schemeClr`（可带 lumMod / tint / shade 等常见变换）。不是这种填充时返回 `None`，解析不了则整页失败。
 fn scheme_rect_color(pkg: &Package, part: &str, sp_pr: &Element) -> Result<Option<[u8; 3]>, Error> {
     let Some(fill) = sp_pr.child_by_local("solidFill") else {
         return Ok(None);
@@ -8465,10 +11670,8 @@ fn scheme_rect_color(pkg: &Package, part: &str, sp_pr: &Element) -> Result<Optio
 
 /// 按这块所在部件的配色表和母版主题取色。规则与页底的 `plain_color` 相同。
 fn scheme_rgb(pkg: &Package, part: &str, clr: &Element) -> Option<[u8; 3]> {
-    if !color_is_plain(clr) {
-        return None;
-    }
-    scheme_rgb_val(pkg, part, clr.attr("val")?)
+    let (rgb, alpha) = color_rgba(pkg, part, clr)?;
+    (alpha == 255).then_some(rgb)
 }
 
 fn scheme_rgb_val(pkg: &Package, part: &str, name: &str) -> Option<[u8; 3]> {
@@ -8530,39 +11733,11 @@ fn parse_shape_effects(
 }
 
 fn resolve_effect_color(pkg: &Package, part: &str, clr: &Element) -> Option<([u8; 3], u8)> {
-    let mut alpha = 255u8;
-    for child in clr.element_children() {
-        if child.local_name() != "alpha" {
-            continue;
-        }
-        let val: u32 = child.attr("val")?.parse().ok()?;
-        alpha = ((u64::from(val.min(100_000)) * 255 + 50_000) / 100_000) as u8;
-    }
-    let rgb = match clr.local_name() {
-        "srgbClr" => parse_rgb(clr.attr("val")?)?,
-        "schemeClr" => scheme_rgb_val(pkg, part, clr.attr("val")?)?,
-        "prstClr" => super::outer_shadow::preset_rgb(clr.attr("val")?)?,
-        _ => return None,
-    };
-    Some((rgb, alpha))
+    color_rgba(pkg, part, clr)
 }
 
 fn resolve_shadow_color(pkg: &Package, part: &str, clr: &Element) -> Option<([u8; 3], u8)> {
-    let mut alpha = 255u8;
-    for child in clr.element_children() {
-        if child.local_name() != "alpha" {
-            return None;
-        }
-        let val: u32 = child.attr("val")?.parse().ok()?;
-        alpha = ((u64::from(val.min(100_000)) * 255 + 50_000) / 100_000) as u8;
-    }
-    let rgb = match clr.local_name() {
-        "srgbClr" => parse_rgb(clr.attr("val")?)?,
-        "schemeClr" => scheme_rgb_val(pkg, part, clr.attr("val")?)?,
-        "prstClr" => super::outer_shadow::preset_rgb(clr.attr("val")?)?,
-        _ => return None,
-    };
-    Some((rgb, alpha))
+    color_rgba(pkg, part, clr)
 }
 
 fn paint_parsed_outer_shadow(
@@ -8581,6 +11756,95 @@ fn paint_parsed_outer_shadow(
     super::outer_shadow::paint_outer_shadow(
         rgb, width, height, dpi, shadow, shape_rot, x0, y0, x1, y1, cover,
     );
+}
+
+
+fn rasterize_covered_fill(
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+    color_at: impl Fn(i32, i32) -> ([u8; 3], u8),
+) -> Rgba {
+    let w = (x1 - x0).max(0) as u32;
+    let h = (y1 - y0).max(0) as u32;
+    let mut px = vec![0_u8; (w as usize) * (h as usize) * 4];
+    if w == 0 || h == 0 {
+        return Rgba { w, h, px };
+    }
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cov = cover(x, y);
+            if cov == 0 {
+                continue;
+            }
+            let (rgb, a) = color_at(x, y);
+            let a = ((u16::from(a) * u16::from(cov) + 127) / 255) as u8;
+            if a == 0 {
+                continue;
+            }
+            let i = (((y - y0) as u32 * w + (x - x0) as u32) * 4) as usize;
+            px[i] = rgb[0];
+            px[i + 1] = rgb[1];
+            px[i + 2] = rgb[2];
+            px[i + 3] = a;
+        }
+    }
+    Rgba { w, h, px }
+}
+
+fn paint_fill_effects_if_any(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    effects: &super::outer_shadow::ShapeEffects,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+    color_at: impl Fn(i32, i32) -> ([u8; 3], u8),
+) -> Result<bool, Error> {
+    if !effects.has_raster_fx() {
+        return Ok(paint_soft_fill_if_any(
+            rgb, width, height, dpi, effects, x0, y0, x1, y1, cover, color_at,
+        ));
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return Ok(false);
+    }
+    let mut image = rasterize_covered_fill(x0, y0, x1, y1, cover, color_at);
+    let mut pad_x = 0_i32;
+    let mut pad_y = 0_i32;
+    if let Some(overlay) = super::outer_shadow::shape_effect_child(sp_pr, "fillOverlay") {
+        apply_fill_overlay(pkg, part, &mut image, overlay, dpi)?;
+    }
+    if let Some(blur) = super::outer_shadow::shape_effect_child(sp_pr, "blur") {
+        let before_w = image.w;
+        let before_h = image.h;
+        apply_blip_blur(&mut image, blur, dpi)?;
+        pad_x = (image.w as i32 - before_w as i32) / 2;
+        pad_y = (image.h as i32 - before_h as i32) / 2;
+    }
+    blit_image_window(
+        rgb,
+        width,
+        height,
+        x0 - pad_x,
+        y0 - pad_y,
+        image.w,
+        image.h,
+        &image,
+        0,
+        0,
+        |_, _| 255,
+    );
+    Ok(true)
 }
 
 fn paint_soft_fill_if_any(
@@ -8709,6 +11973,8 @@ fn paint_rect_inner_shadow(
 }
 
 fn paint_rect_inner_and_tx(
+    pkg: &Package,
+    part: &str,
     sp: &Element,
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
@@ -8724,9 +11990,24 @@ fn paint_rect_inner_and_tx(
 ) {
     if w > 0 && h > 0 {
         if let Some(three) = super::shape3d::Shape3D::parse(sp_pr, dpi) {
+            if three.projects_mesh() {
+                paint_rect_inner_shadow(sp_pr, chain, dpi, rgb, width, height, effects);
+                if w > 0 && h > 0 {
+                    paint_tx(pkg, part, sp, x, y, w, h, rgb, width, height, dpi);
+                }
+                return;
+            }
             let cover = |px, py| super::shape3d::rect_cover(px, py, x, y, w, h);
+            super::shape3d::paint_material_face(
+                rgb, width, height, &three, x, y, x + w, y + h, cover,
+            );
             if three.has_bevel() {
                 super::shape3d::paint_bevel(
+                    rgb, width, height, &three, x, y, x + w, y + h, cover,
+                );
+            }
+            if three.has_bevel_b() && three.has_visible_extrusion() {
+                super::shape3d::paint_bevel_back(
                     rgb, width, height, &three, x, y, x + w, y + h, cover,
                 );
             }
@@ -8740,7 +12021,7 @@ fn paint_rect_inner_and_tx(
     }
     paint_rect_inner_shadow(sp_pr, chain, dpi, rgb, width, height, effects);
     if w > 0 && h > 0 {
-        paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+        paint_tx(pkg, part, sp, x, y, w, h, rgb, width, height, dpi);
     }
 }
 
@@ -8849,6 +12130,7 @@ fn paint_geom_layers(
     sp: &Element,
     sp_pr: &Element,
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -8885,9 +12167,25 @@ fn paint_geom_layers(
         }
     }
     let three = super::shape3d::Shape3D::parse(sp_pr, dpi);
+    let mut projected_mesh = false;
     if let (Some(three), Some((x0, y0, x1, y1))) = (three.as_ref(), fill_bounds) {
-        if three.has_visible_extrusion() {
-            let face = preset_fill_color(pkg, part, sp_pr).ok().flatten();
+        if three.projects_mesh() {
+            let face = preset_fill_color(pkg, part, sp, sp_pr).ok().flatten();
+            super::shape3d::paint_projected_mesh(
+                rgb,
+                width,
+                height,
+                three,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| layers_cover(px, py, &fill_parts),
+                face,
+            );
+            projected_mesh = true;
+        } else if three.has_visible_extrusion() {
+            let face = preset_fill_color(pkg, part, sp, sp_pr).ok().flatten();
             super::shape3d::paint_extrusion(
                 rgb,
                 width,
@@ -8902,6 +12200,7 @@ fn paint_geom_layers(
             );
         }
     }
+    if !projected_mesh {
     if !effects.is_empty() && !fill_parts.is_empty() {
         let mut bounds: Option<(i32, i32, i32, i32)> = None;
         for parts in &fill_parts {
@@ -8950,7 +12249,10 @@ fn paint_geom_layers(
                 |px, py| layers_cover(px, py, &fill_parts),
                 |px, py| sampler.color_at(px, py),
             );
-            if paint_soft_fill_if_any(
+            if paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
                 rgb,
                 width,
                 height,
@@ -8962,7 +12264,7 @@ fn paint_geom_layers(
                 y1,
                 |px, py| layers_cover(px, py, &fill_parts),
                 |px, py| sampler.color_at(px, py),
-            ) {
+            )? {
                 paint_inner_shadow_if_any(
                     rgb,
                     width,
@@ -8989,25 +12291,26 @@ fn paint_geom_layers(
             fill_rings_pattern(rgb, width, height, &layer.rings, patt, dpi, box_x, box_y);
         }
     } else if sp_pr.child_by_local("gradFill").is_some() {
-        let grad = linear_gradient(sp_pr).ok_or_else(unsupported)?;
-        for layer in layers {
-            if layer.fill == super::geom_path::FillShade::None {
-                continue;
+        if let Some(grad) = shape_gradient(pkg, part, sp_pr) {
+            for layer in layers {
+                if layer.fill == super::geom_path::FillShade::None {
+                    continue;
+                }
+                fill_rings_gradient(
+                    rgb,
+                    width,
+                    height,
+                    &layer.rings,
+                    &grad,
+                    box_x,
+                    box_y,
+                    box_w,
+                    box_h,
+                    shape_rot,
+                    flip_h,
+                    flip_v,
+                );
             }
-            fill_rings_gradient(
-                rgb,
-                width,
-                height,
-                &layer.rings,
-                &grad,
-                box_x,
-                box_y,
-                box_w,
-                box_h,
-                shape_rot,
-                flip_h,
-                flip_v,
-            );
         }
     } else if let Some(fill) = sp_pr.child_by_local("blipFill") {
         for layer in layers {
@@ -9032,7 +12335,13 @@ fn paint_geom_layers(
                 flip_v,
             )?;
         }
-    } else if let Some(color) = preset_fill_color(pkg, part, sp_pr)? {
+    } else if uses_bg_fill(sp) {
+        if let Some((x0, y0, x1, y1)) = fill_bounds {
+            paint_bg_fill(rgb, bg, width, height, x0, y0, x1, y1, |px, py| {
+                layers_cover(px, py, &fill_parts)
+            });
+        }
+    } else if let Some(color) = preset_fill_color(pkg, part, sp, sp_pr)? {
         for layer in layers {
             if layer.fill == super::geom_path::FillShade::None {
                 continue;
@@ -9047,6 +12356,17 @@ fn paint_geom_layers(
         }
     }
     if let (Some(three), Some((x0, y0, x1, y1))) = (three.as_ref(), fill_bounds) {
+        super::shape3d::paint_material_face(
+            rgb,
+            width,
+            height,
+            three,
+            x0,
+            y0,
+            x1,
+            y1,
+            |px, py| layers_cover(px, py, &fill_parts),
+        );
         if three.has_bevel() {
             super::shape3d::paint_bevel(
                 rgb,
@@ -9060,8 +12380,21 @@ fn paint_geom_layers(
                 |px, py| layers_cover(px, py, &fill_parts),
             );
         }
+        if three.has_bevel_b() && three.has_visible_extrusion() {
+            super::shape3d::paint_bevel_back(
+                rgb,
+                width,
+                height,
+                three,
+                x0,
+                y0,
+                x1,
+                y1,
+                |px, py| layers_cover(px, py, &fill_parts),
+            );
+        }
         if three.has_contour() {
-            let face = preset_fill_color(pkg, part, sp_pr).ok().flatten();
+            let face = preset_fill_color(pkg, part, sp, sp_pr).ok().flatten();
             super::shape3d::paint_contour(
                 rgb,
                 width,
@@ -9076,10 +12409,28 @@ fn paint_geom_layers(
             );
         }
     }
+    }
+    let mut stroke_owned: Vec<Vec<(f64, f64)>> = Vec::new();
+    for layer in layers {
+        if !layer.strokes.is_empty() {
+            continue;
+        }
+        for ring in &layer.rings {
+            if ring.len() < 2 {
+                continue;
+            }
+            let mut pts = ring.clone();
+            if pts.first() != pts.last() {
+                pts.push(ring[0]);
+            }
+            stroke_owned.push(pts);
+        }
+    }
     let stroke_lines: Vec<&[(f64, f64)]> = layers
         .iter()
         .flat_map(|layer| layer.strokes.iter().map(|line| line.as_slice()))
         .filter(|line| line.len() >= 2)
+        .chain(stroke_owned.iter().map(|line| line.as_slice()))
         .collect();
     if !stroke_lines.is_empty() {
         if let Some((color, stroke_f)) = simple_preset_stroke(pkg, part, sp, sp_pr, dpi) {
@@ -9094,6 +12445,21 @@ fn paint_geom_layers(
                     color,
                 );
             }
+        } else {
+            overlay_geom_lines(
+                pkg,
+                part,
+                sp_pr,
+                rgb,
+                width,
+                height,
+                dpi,
+                &stroke_lines,
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+            )?;
         }
     }
     if !fill_parts.is_empty() {
@@ -9196,7 +12562,10 @@ fn paint_rect_effects(
             },
             |px, py| sampler.color_at(px, py),
         );
-        let painted = paint_soft_fill_if_any(
+        let painted = paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -9214,7 +12583,7 @@ fn paint_rect_effects(
                 }
             },
             |px, py| sampler.color_at(px, py),
-        );
+        )?;
         return Ok(painted);
     }
     let cxp = xf + wf / 2.0;
@@ -9248,7 +12617,10 @@ fn paint_rect_effects(
         let sampler =
             shape_fill_sampler(pkg, part, sp_pr, xf, yf, wf, hf, ang, flip_h, flip_v, dpi)
                 .with_local_outline(vec![rect_local_ring(wf, hf)]);
-        paint_soft_fill_if_any(
+        paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
             rgb,
             width,
             height,
@@ -9260,7 +12632,7 @@ fn paint_rect_effects(
             y1,
             |px, py| poly_cover_rings(f64::from(px) + 0.5, f64::from(py) + 0.5, &[&ring]),
             |px, py| sampler.color_at(px, py),
-        )
+        )?
     } else {
         false
     };
@@ -9330,13 +12702,16 @@ fn paint_pic_inner_shadow(
 }
 
 fn paint_pic_effects(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
     rgb: &mut [u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
     effects: &super::outer_shadow::ShapeEffects,
     image: &Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     dest_x: i32,
     dest_y: i32,
     dest_w: u32,
@@ -9344,7 +12719,7 @@ fn paint_pic_effects(
     flip_h: bool,
     flip_v: bool,
     rot: f64,
-) -> bool {
+) -> Result<bool, Error> {
     let xf = f64::from(dest_x);
     let yf = f64::from(dest_y);
     let wf = f64::from(dest_w);
@@ -9405,9 +12780,12 @@ fn paint_pic_effects(
         rgb, width, height, dpi, effects, rot, xf, yf, wf, hf, flip_h, flip_v, x0, y0, x1, y1,
         &cover, &color_at,
     );
-    paint_soft_fill_if_any(
+    Ok(paint_fill_effects_if_any(
+            pkg,
+            part,
+            sp_pr,
         rgb, width, height, dpi, effects, x0, y0, x1, y1, &cover, &color_at,
-    )
+    )?)
 }
 
 enum FillSampler {
@@ -9440,7 +12818,7 @@ enum FillSampler {
     },
     Blip {
         image: Rgba,
-        crop: Option<(u32, u32, u32, u32)>,
+        crop: Option<CropBox>,
         box_x: f64,
         box_y: f64,
         box_w: f64,
@@ -9515,13 +12893,10 @@ impl FillSampler {
                     *flip_h,
                     *flip_v,
                 );
-                (
-                    patt.color_at(
-                        (lx - box_x).floor() as i32,
-                        (ly - box_y).floor() as i32,
-                        *dpi,
-                    ),
-                    255,
+                patt.color_alpha_at(
+                    (lx - box_x).floor() as i32,
+                    (ly - box_y).floor() as i32,
+                    *dpi,
                 )
             }
             FillSampler::Blip {
@@ -9629,15 +13004,14 @@ fn shape_fill_sampler(
     dpi: RenderDpi,
 ) -> FillSampler {
     if let Some(fill) = sp_pr.child_by_local("solidFill") {
-        if let Some((color, alpha)) = rgba_of(fill) {
-            return FillSampler::Solid { color, alpha };
-        }
-        if let Ok(Some(color)) = scheme_rect_color(pkg, part, sp_pr) {
-            return FillSampler::Solid { color, alpha: 255 };
+        if let Some(clr) = only_child(fill) {
+            if let Some((color, alpha)) = color_rgba(pkg, part, clr) {
+                return FillSampler::Solid { color, alpha };
+            }
         }
         return FillSampler::None;
     }
-    if let Some(grad) = linear_gradient(sp_pr) {
+    if let Some(grad) = shape_gradient(pkg, part, sp_pr) {
         return FillSampler::Grad {
             grad,
             box_x,
@@ -9666,7 +13040,7 @@ fn shape_fill_sampler(
         }
     }
     if let Some(fill) = sp_pr.child_by_local("blipFill") {
-        if let Ok(prepared) = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi) {
+        if let Ok(Some(prepared)) = prepare_blip_fill(pkg, part, fill, box_x, box_y, box_w, box_h, dpi) {
             return FillSampler::Blip {
                 image: prepared.image,
                 crop: prepared.crop,
@@ -9705,6 +13079,18 @@ fn line_is_clear(sp_pr: &Element) -> bool {
                 "solidFill" | "gradFill" | "pattFill" | "blipFill"
             )
         })
+}
+
+fn solid_fill_rgba(pkg: &Package, part: &str, fill: &Element) -> Option<([u8; 3], u8)> {
+    if let Some(color) = opaque_rgb(fill) {
+        return Some((color, 255));
+    }
+    color_rgba(pkg, part, only_child(fill)?)
+}
+
+fn solid_fill_rgb(pkg: &Package, part: &str, fill: &Element) -> Option<[u8; 3]> {
+    let (color, alpha) = solid_fill_rgba(pkg, part, fill)?;
+    (alpha == 255).then_some(color)
 }
 
 fn opaque_rgb(fill: &Element) -> Option<[u8; 3]> {
@@ -9809,12 +13195,13 @@ fn paint_turned_rect_grad_or_blip(
         map(xf + wf, yf + hf),
         map(xf, yf + hf),
     ];
-    let rings = [ring];
+    let rings = [ring.clone()];
     if has_grad {
-        let grad = linear_gradient(sp_pr).ok_or_else(unsupported)?;
-        fill_rings_gradient(
-            rgb, width, height, &rings, &grad, xf, yf, wf, hf, ang, flip_h, flip_v,
-        );
+        if let Some(grad) = shape_gradient(pkg, part, sp_pr) {
+            fill_rings_gradient(
+                rgb, width, height, &rings, &grad, xf, yf, wf, hf, ang, flip_h, flip_v,
+            );
+        }
     } else if let Some(fill) = sp_pr.child_by_local("blipFill") {
         paint_rings_blip(
             pkg, part, fill, rgb, width, height, dpi, &rings, xf, yf, wf, hf, ang, flip_h, flip_v,
@@ -9826,7 +13213,10 @@ fn paint_turned_rect_grad_or_blip(
         emu_px(cx, dpi),
         emu_px(cy, dpi),
     );
-    paint_rect_inner_and_tx(
+    overlay_turned_rect_line(
+        pkg, part, sp_pr, rgb, width, height, dpi, &ring, xf, yf, wf, hf,
+    )?;
+    paint_rect_inner_and_tx(pkg, part,
         sp, sp_pr, chain, dpi, rgb, width, height, effects, tx, ty, tw, th,
     );
     Ok(true)
@@ -9947,12 +13337,25 @@ fn paint_blip_fill(
     if dest_w == 0 || dest_h == 0 {
         return Ok(());
     }
-    let image = load_blip_png(pkg, slide_part, fill)?;
+    let Some(image) = load_blip_png(pkg, slide_part, fill, dpi)? else {
+        return Ok(());
+    };
     let crop = source_window(fill, image.w, image.h)?;
+    let clip_x = dest_x;
+    let clip_y = dest_y;
+    let clip_x1 = dest_x.saturating_add_unsigned(dest_w);
+    let clip_y1 = dest_y.saturating_add_unsigned(dest_h);
     let (dest_x, dest_y, dest_w, dest_h) = fill_rect_dest(fill, dest_x, dest_y, dest_w, dest_h)?;
     if dest_w == 0 || dest_h == 0 {
         return Ok(());
     }
+    let cover = |px: i32, py: i32| -> u8 {
+        if px < clip_x || py < clip_y || px >= clip_x1 || py >= clip_y1 {
+            0
+        } else {
+            cover(px, py)
+        }
+    };
     if let Some(tile) = parse_tile(fill, dpi)? {
         paint_tiled_image(
             rgb, width, height, dest_x, dest_y, dest_w, dest_h, &image, crop, tile, cover,
@@ -9965,7 +13368,7 @@ fn paint_blip_fill(
     Ok(())
 }
 
-fn load_blip_png(pkg: &Package, slide_part: &str, fill: &Element) -> Result<Rgba, Error> {
+fn load_blip_png(pkg: &Package, slide_part: &str, fill: &Element, dpi: RenderDpi) -> Result<Option<Rgba>, Error> {
     let Some(blip) = fill.child_by_local("blip") else {
         return Err(unsupported());
     };
@@ -9974,9 +13377,13 @@ fn load_blip_png(pkg: &Package, slide_part: &str, fill: &Element) -> Result<Rgba
     };
     let part = opc::resolve_id(pkg, slide_part, rid)?;
     let bytes = pkg.get(&part)?;
-    let mut image = decode_raster(bytes)?;
-    apply_blip_effects(&mut image, blip)?;
-    Ok(image)
+    // 无法解码的媒体跳过该图，不因此整页失败。未知 blip 色变换仍由 apply_blip_effects 整页失败。
+    let mut image = match decode_raster(bytes) {
+        Ok(image) => image,
+        Err(_) => return Ok(None),
+    };
+    apply_blip_effects(pkg, slide_part, &mut image, blip, dpi)?;
+    Ok(Some(image))
 }
 
 fn blit_pic(
@@ -9992,7 +13399,9 @@ fn blit_pic(
     let Some(fill) = pic.child_by_local("blipFill") else {
         return Err(unsupported());
     };
-    let image = load_blip_png(pkg, slide_part, fill)?;
+    let Some(image) = load_blip_png(pkg, slide_part, fill, dpi)? else {
+        return Ok(());
+    };
     let (x, y, cx, cy) = pic_box(pic, chain);
     let dest_w = emu_px(cx, dpi);
     let dest_h = emu_px(cy, dpi);
@@ -10008,7 +13417,10 @@ fn blit_pic(
     let tiled = parse_tile(fill, dpi)?;
     let moved = fill_rect_moves(fill);
     if (tiled.is_some() || moved) && (flip_h || flip_v || rot_is_on(rot)) {
-        return Err(unsupported());
+        return paint_pic_tile_or_inset_turned(
+            pkg, slide_part, pic, fill, rgb, width, height, dpi, dest_x, dest_y, dest_w, dest_h,
+            flip_h, flip_v, rot,
+        );
     }
     let (dest_x, dest_y, dest_w, dest_h) = fill_rect_dest(fill, dest_x, dest_y, dest_w, dest_h)?;
     if dest_w == 0 || dest_h == 0 {
@@ -10018,9 +13430,9 @@ fn blit_pic(
         let effects = parse_shape_effects(pkg, slide_part, sp_pr)?;
         if !effects.is_empty() {
             if paint_pic_effects(
-                rgb, width, height, dpi, &effects, &image, crop, dest_x, dest_y, dest_w, dest_h,
+                pkg, slide_part, sp_pr, rgb, width, height, dpi, &effects, &image, crop, dest_x, dest_y, dest_w, dest_h,
                 flip_h, flip_v, rot,
-            ) {
+            )? {
                 paint_pic_inner_shadow(
                     rgb, width, height, dpi, &effects, dest_x, dest_y, dest_w, dest_h, flip_h,
                     flip_v, rot,
@@ -10106,6 +13518,101 @@ fn blit_pic(
     Ok(())
 }
 
+fn paint_pic_tile_or_inset_turned(
+    pkg: &Package,
+    slide_part: &str,
+    pic: &Element,
+    fill: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+    flip_h: bool,
+    flip_v: bool,
+    rot: f64,
+) -> Result<(), Error> {
+    let box_x = f64::from(dest_x);
+    let box_y = f64::from(dest_y);
+    let box_w = f64::from(dest_w);
+    let box_h = f64::from(dest_h);
+    if box_w <= 0.0 || box_h <= 0.0 {
+        return Ok(());
+    }
+    let ang = rot.to_radians();
+    let cx = box_x + box_w / 2.0;
+    let cy = box_y + box_h / 2.0;
+    let map = |px: f64, py: f64| {
+        let mut qx = px;
+        let mut qy = py;
+        if flip_h {
+            qx = 2.0 * cx - qx;
+        }
+        if flip_v {
+            qy = 2.0 * cy - qy;
+        }
+        rotate_about(qx, qy, cx, cy, ang)
+    };
+    let ring = vec![
+        map(box_x, box_y),
+        map(box_x + box_w, box_y),
+        map(box_x + box_w, box_y + box_h),
+        map(box_x, box_y + box_h),
+    ];
+    if let Some(sp_pr) = pic.child_by_local("spPr") {
+        let effects = parse_shape_effects(pkg, slide_part, sp_pr)?;
+        if !effects.is_empty() {
+            paint_rings_effects(
+                pkg,
+                slide_part,
+                sp_pr,
+                rgb,
+                width,
+                height,
+                dpi,
+                &effects,
+                ang,
+                std::slice::from_ref(&ring),
+                box_x,
+                box_y,
+                box_w,
+                box_h,
+                flip_h,
+                flip_v,
+            );
+        }
+    }
+    paint_rings_blip(
+        pkg,
+        slide_part,
+        fill,
+        rgb,
+        width,
+        height,
+        dpi,
+        std::slice::from_ref(&ring),
+        box_x,
+        box_y,
+        box_w,
+        box_h,
+        ang,
+        flip_h,
+        flip_v,
+    )?;
+    if let Some(sp_pr) = pic.child_by_local("spPr") {
+        if let Ok(effects) = parse_shape_effects(pkg, slide_part, sp_pr) {
+            paint_pic_inner_shadow(
+                rgb, width, height, dpi, &effects, dest_x, dest_y, dest_w, dest_h, flip_h, flip_v,
+                rot,
+            );
+        }
+    }
+    Ok(())
+}
+
 /// 裁剪四边落到整像素时，返回原图上的这块。没有裁剪时返回 `None`。
 /// 半像素百分比或空窗口让整页失败。目标尺寸是否等于裁完尺寸由绘制路径决定。
 fn pic_xfrm(pic: &Element) -> Result<(bool, bool, f64), Error> {
@@ -10137,15 +13644,15 @@ fn rot_is_on(deg: f64) -> bool {
 
 fn raster_image(
     image: &Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     dest_x: i32,
     dest_y: i32,
     dest_w: u32,
     dest_h: u32,
 ) -> Result<Rgba, Error> {
-    let (sx0, sy0, src_w, src_h) = match crop {
-        Some((x, y, w, h)) => (x, y, w, h),
-        None => (0, 0, image.w, image.h),
+    let win = crop_window(crop, image);
+    let Some((sx0, sy0, src_w, src_h)) = win.whole() else {
+        return raster_frac_window(image, win, dest_x, dest_y, dest_w, dest_h);
     };
     if src_w == dest_w && src_h == dest_h {
         return extract_rgba(image, sx0, sy0, src_w, src_h);
@@ -10163,7 +13670,9 @@ fn raster_image(
             )
         };
         let Some(px) = scaled else {
-            return Err(unsupported());
+            // 1x1 海报等源在部分 GDI+ 缩放路径上会失败，退回最近邻放大。
+            let source = extract_rgba(image, sx0, sy0, src_w, src_h)?;
+            return Ok(raster_nearest(&source, dest_w, dest_h));
         };
         Ok(Rgba {
             w: dest_w,
@@ -10202,7 +13711,6 @@ fn extract_rgba(image: &Rgba, sx: u32, sy: u32, sw: u32, sh: u32) -> Result<Rgba
     Ok(Rgba { w: sw, h: sh, px })
 }
 
-#[cfg(not(windows))]
 fn raster_nearest(image: &Rgba, dest_w: u32, dest_h: u32) -> Rgba {
     let mut px = vec![0u8; dest_w as usize * dest_h as usize * 4];
     for row in 0..dest_h {
@@ -10219,6 +13727,16 @@ fn raster_nearest(image: &Rgba, dest_w: u32, dest_h: u32) -> Rgba {
         h: dest_h,
         px,
     }
+}
+
+fn flipped_rgba(image: &Rgba, flip_h: bool, flip_v: bool) -> Rgba {
+    let mut out = Rgba {
+        w: image.w,
+        h: image.h,
+        px: image.px.clone(),
+    };
+    flip_rgba(&mut out, flip_h, flip_v);
+    out
 }
 
 fn flip_rgba(image: &mut Rgba, flip_h: bool, flip_v: bool) {
@@ -10345,11 +13863,105 @@ fn sample_rgba_clamp(src: &[u8], width: u32, height: u32, x: i64, y: i64) -> [u8
     [src[i], src[i + 1], src[i + 2], src[i + 3]]
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CropBox {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+impl CropBox {
+    fn from_whole(x: u32, y: u32, w: u32, h: u32) -> Self {
+        Self {
+            x: f64::from(x),
+            y: f64::from(y),
+            w: f64::from(w),
+            h: f64::from(h),
+        }
+    }
+
+    fn whole(self) -> Option<(u32, u32, u32, u32)> {
+        let u = |v: f64| -> Option<u32> {
+            if v.is_finite() && v >= 0.0 && v <= f64::from(u32::MAX) && v.fract() == 0.0 {
+                Some(v as u32)
+            } else {
+                None
+            }
+        };
+        Some((u(self.x)?, u(self.y)?, u(self.w)?, u(self.h)?))
+    }
+}
+
+fn crop_window(crop: Option<CropBox>, image: &Rgba) -> CropBox {
+    crop.unwrap_or(CropBox::from_whole(0, 0, image.w, image.h))
+}
+
+fn percent_f(pct: i64, extent: u32) -> f64 {
+    (pct as f64) * f64::from(extent) / 100_000.0
+}
+
+fn scale_bilinear_window(image: &Rgba, win: CropBox, dest_w: u32, dest_h: u32) -> Rgba {
+    let mut px = vec![0u8; dest_w as usize * dest_h as usize * 4];
+    if dest_w == 0 || dest_h == 0 || win.w <= 0.0 || win.h <= 0.0 {
+        return Rgba {
+            w: dest_w,
+            h: dest_h,
+            px,
+        };
+    }
+    for row in 0..dest_h {
+        let sy = win.y + (f64::from(row) + 0.5) * win.h / f64::from(dest_h) - 0.5;
+        for col in 0..dest_w {
+            let sx = win.x + (f64::from(col) + 0.5) * win.w / f64::from(dest_w) - 0.5;
+            let pix = sample_rgba_at(&image.px, image.w, image.h, sx, sy);
+            let di = (row as usize * dest_w as usize + col as usize) * 4;
+            px[di..di + 4].copy_from_slice(&pix);
+        }
+    }
+    Rgba {
+        w: dest_w,
+        h: dest_h,
+        px,
+    }
+}
+
+fn raster_frac_window(
+    image: &Rgba,
+    win: CropBox,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+) -> Result<Rgba, Error> {
+    if dest_w == 0 || dest_h == 0 {
+        return Ok(Rgba {
+            w: dest_w,
+            h: dest_h,
+            px: Vec::new(),
+        });
+    }
+    if dest_w > MAX_PX || dest_h > MAX_PX || win.w <= 0.0 || win.h <= 0.0 {
+        return Err(unsupported());
+    }
+    #[cfg(windows)]
+    if let Some(px) = scale_device_rgba_window_f(
+        &image.px, image.w, image.h, win.x, win.y, win.w, win.h, dest_x, dest_y, dest_w, dest_h,
+    ) {
+        return Ok(Rgba {
+            w: dest_w,
+            h: dest_h,
+            px,
+        });
+    }
+    Ok(scale_bilinear_window(image, win, dest_w, dest_h))
+}
+
 fn source_window(
     el: &Element,
     image_w: u32,
     image_h: u32,
-) -> Result<Option<(u32, u32, u32, u32)>, Error> {
+) -> Result<Option<CropBox>, Error> {
     let fill = if el.local_name() == "blipFill" {
         el
     } else if let Some(fill) = el.child_by_local("blipFill") {
@@ -10369,20 +13981,37 @@ fn source_window(
     if l == 0 && t == 0 && r == 0 && b == 0 {
         return Ok(None);
     }
-    let left = percent_px(l, image_w).ok_or_else(unsupported)?;
-    let top = percent_px(t, image_h).ok_or_else(unsupported)?;
-    let right = percent_px(r, image_w).ok_or_else(unsupported)?;
-    let bottom = percent_px(b, image_h).ok_or_else(unsupported)?;
-    let Some(src_w) = image_w.checked_sub(left).and_then(|w| w.checked_sub(right)) else {
-        return Err(unsupported());
-    };
-    let Some(src_h) = image_h.checked_sub(top).and_then(|h| h.checked_sub(bottom)) else {
-        return Err(unsupported());
-    };
-    if src_w == 0 || src_h == 0 {
+    if let (Some(left), Some(top), Some(right), Some(bottom)) = (
+        percent_px(l, image_w),
+        percent_px(t, image_h),
+        percent_px(r, image_w),
+        percent_px(b, image_h),
+    ) {
+        if let (Some(src_w), Some(src_h)) = (
+            image_w.checked_sub(left).and_then(|w| w.checked_sub(right)),
+            image_h.checked_sub(top).and_then(|h| h.checked_sub(bottom)),
+        ) {
+            if src_w > 0 && src_h > 0 {
+                return Ok(Some(CropBox::from_whole(left, top, src_w, src_h)));
+            }
+        }
+    }
+    // 对不齐或向外的 srcRect 仍画，用浮点源窗口交给 GDI+ / 双线性，不再整页失败。
+    let left = percent_f(l, image_w);
+    let top = percent_f(t, image_h);
+    let right = percent_f(r, image_w);
+    let bottom = percent_f(b, image_h);
+    let src_w = f64::from(image_w) - left - right;
+    let src_h = f64::from(image_h) - top - bottom;
+    if !src_w.is_finite() || !src_h.is_finite() || src_w <= 0.0 || src_h <= 0.0 {
         return Err(unsupported());
     }
-    Ok(Some((left, top, src_w, src_h)))
+    Ok(Some(CropBox {
+        x: left,
+        y: top,
+        w: src_w,
+        h: src_h,
+    }))
 }
 
 fn percent_attr(el: &Element, name: &str) -> Result<i64, Error> {
@@ -10436,7 +14065,7 @@ fn percent_round(pct: i64, extent: u32) -> i32 {
     n.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
 }
 
-/// 非负 `fillRect` 把图画进内缩后的目标框。负偏移仍整页失败。
+/// `fillRect` 把图画进偏移后的目标框。负偏移会把目标框扩出形状，由调用方裁到形状内。
 fn fill_rect_dest(
     fill: &Element,
     dest_x: i32,
@@ -10454,28 +14083,23 @@ fn fill_rect_dest(
     let t = parse_i64_attr(rect, "t")?.unwrap_or(0);
     let r = parse_i64_attr(rect, "r")?.unwrap_or(0);
     let b = parse_i64_attr(rect, "b")?.unwrap_or(0);
-    if l < 0 || t < 0 || r < 0 || b < 0 {
-        return Err(unsupported());
-    }
     let left = percent_round(l, dest_w);
     let top = percent_round(t, dest_h);
     let right = percent_round(r, dest_w);
     let bottom = percent_round(b, dest_h);
-    if left < 0 || top < 0 || right < 0 || bottom < 0 {
-        return Err(unsupported());
-    }
-    let left = left as u32;
-    let top = top as u32;
-    let right = right as u32;
-    let bottom = bottom as u32;
-    if left.saturating_add(right) >= dest_w || top.saturating_add(bottom) >= dest_h {
+    let out_w = i64::from(dest_w) - i64::from(left) - i64::from(right);
+    let out_h = i64::from(dest_h) - i64::from(top) - i64::from(bottom);
+    if out_w <= 0 || out_h <= 0 {
         return Ok((dest_x, dest_y, 0, 0));
     }
+    if out_w > i64::from(u32::MAX) || out_h > i64::from(u32::MAX) {
+        return Err(unsupported());
+    }
     Ok((
-        dest_x.saturating_add_unsigned(left),
-        dest_y.saturating_add_unsigned(top),
-        dest_w - left - right,
-        dest_h - top - bottom,
+        dest_x.saturating_add(left),
+        dest_y.saturating_add(top),
+        out_w as u32,
+        out_h as u32,
     ))
 }
 
@@ -10498,18 +14122,21 @@ struct TileSpec {
     sx: i64,
     sy: i64,
     algn: TileAlign,
+    flip_x: bool,
+    flip_y: bool,
 }
 
 fn parse_tile(fill: &Element, dpi: RenderDpi) -> Result<Option<TileSpec>, Error> {
     let Some(tile) = fill.child_by_local("tile") else {
         return Ok(None);
     };
-    if let Some(flip) = tile.attr("flip") {
-        let flip = flip.trim();
-        if !flip.is_empty() && !flip.eq_ignore_ascii_case("none") {
-            return Err(unsupported());
-        }
-    }
+    let (flip_x, flip_y) = match tile.attr("flip").map(str::trim) {
+        None | Some("") | Some("none") => (false, false),
+        Some("x") => (true, false),
+        Some("y") => (false, true),
+        Some("xy") => (true, true),
+        Some(_) => return Err(unsupported()),
+    };
     let sx = parse_i64_attr(tile, "sx")?.unwrap_or(100_000);
     let sy = parse_i64_attr(tile, "sy")?.unwrap_or(100_000);
     if !(1..=10_000_000).contains(&sx) || !(1..=10_000_000).contains(&sy) {
@@ -10535,6 +14162,8 @@ fn parse_tile(fill: &Element, dpi: RenderDpi) -> Result<Option<TileSpec>, Error>
         sx,
         sy,
         algn,
+        flip_x,
+        flip_y,
     }))
 }
 
@@ -10578,17 +14207,20 @@ fn tile_origin(
     (ox + tile.tx, oy + tile.ty)
 }
 
+#[derive(Clone)]
 struct PreparedTile {
     img: Rgba,
     ox: i32,
     oy: i32,
     tw: i32,
     th: i32,
+    flip_x: bool,
+    flip_y: bool,
 }
 
 struct PreparedBlip {
     image: Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     box_x: f64,
     box_y: f64,
     box_w: f64,
@@ -10603,7 +14235,7 @@ struct PreparedBlip {
 
 struct PreparedBlipRef<'a> {
     image: &'a Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     box_x: f64,
     box_y: f64,
     box_w: f64,
@@ -10633,8 +14265,10 @@ fn prepare_blip_fill(
     box_w: f64,
     box_h: f64,
     dpi: RenderDpi,
-) -> Result<PreparedBlip, Error> {
-    let image = load_blip_png(pkg, part, fill)?;
+) -> Result<Option<PreparedBlip>, Error> {
+    let Some(image) = load_blip_png(pkg, part, fill, dpi)? else {
+        return Ok(None);
+    };
     let crop = source_window(fill, image.w, image.h)?;
     let (dest_x, dest_y, dest_w, dest_h) = box_dest(box_x, box_y, box_w, box_h);
     let (dest_x, dest_y, dest_w, dest_h) = fill_rect_dest(fill, dest_x, dest_y, dest_w, dest_h)?;
@@ -10644,7 +14278,7 @@ fn prepare_blip_fill(
         )?),
         None => None,
     };
-    Ok(PreparedBlip {
+    Ok(Some(PreparedBlip {
         image,
         crop,
         box_x,
@@ -10657,33 +14291,42 @@ fn prepare_blip_fill(
         dest_h,
         inset: fill_rect_moves(fill),
         tile,
-    })
+    }))
 }
 
 fn prepare_tile(
     image: &Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     dest_x: i32,
     dest_y: i32,
     dest_w: u32,
     dest_h: u32,
     tile: TileSpec,
 ) -> Result<PreparedTile, Error> {
-    let (sx0, sy0, src_w, src_h) = match crop {
-        Some((x, y, w, h)) => (x, y, w, h),
-        None => (0, 0, image.w, image.h),
-    };
-    let tile_w = ((i128::from(src_w) * i128::from(tile.sx) + 50_000) / 100_000) as i64;
-    let tile_h = ((i128::from(src_h) * i128::from(tile.sy) + 50_000) / 100_000) as i64;
-    if tile_w < 1 || tile_h < 1 || tile_w as u32 > MAX_PX || tile_h as u32 > MAX_PX {
-        return Err(unsupported());
-    }
-    let tile_w = tile_w as u32;
-    let tile_h = tile_h as u32;
-    let tile_img = if tile_w == src_w && tile_h == src_h {
-        extract_rgba(image, sx0, sy0, src_w, src_h)?
+    let win = crop_window(crop, image);
+    let (tile_w, tile_h, tile_img) = if let Some((sx0, sy0, src_w, src_h)) = win.whole() {
+        let tile_w = ((i128::from(src_w) * i128::from(tile.sx) + 50_000) / 100_000) as i64;
+        let tile_h = ((i128::from(src_h) * i128::from(tile.sy) + 50_000) / 100_000) as i64;
+        if tile_w < 1 || tile_h < 1 || tile_w as u32 > MAX_PX || tile_h as u32 > MAX_PX {
+            return Err(unsupported());
+        }
+        let tile_w = tile_w as u32;
+        let tile_h = tile_h as u32;
+        let tile_img = if tile_w == src_w && tile_h == src_h {
+            extract_rgba(image, sx0, sy0, src_w, src_h)?
+        } else {
+            raster_image(image, crop, dest_x, dest_y, tile_w, tile_h)?
+        };
+        (tile_w, tile_h, tile_img)
     } else {
-        raster_image(image, crop, dest_x, dest_y, tile_w, tile_h)?
+        let tile_w = ((win.w * (tile.sx as f64) + 50_000.0) / 100_000.0).round() as i64;
+        let tile_h = ((win.h * (tile.sy as f64) + 50_000.0) / 100_000.0).round() as i64;
+        if tile_w < 1 || tile_h < 1 || tile_w as u32 > MAX_PX || tile_h as u32 > MAX_PX {
+            return Err(unsupported());
+        }
+        let tile_w = tile_w as u32;
+        let tile_h = tile_h as u32;
+        (tile_w, tile_h, raster_frac_window(image, win, dest_x, dest_y, tile_w, tile_h)?)
     };
     let (ox, oy) = tile_origin(dest_x, dest_y, dest_w, dest_h, tile_w, tile_h, &tile);
     Ok(PreparedTile {
@@ -10692,6 +14335,8 @@ fn prepare_tile(
         oy,
         tw: tile_w as i32,
         th: tile_h as i32,
+        flip_x: tile.flip_x,
+        flip_y: tile.flip_y,
     })
 }
 
@@ -10736,8 +14381,18 @@ fn sample_prepared_blip_ref(
         if ly_i >= prepared.dest_y.saturating_add_unsigned(prepared.dest_h) {
             return None;
         }
-        let sx = (lx_i - tile.ox).rem_euclid(tile.tw) as u32;
-        let sy = (ly_i - tile.oy).rem_euclid(tile.th) as u32;
+        let sx0 = (lx_i - tile.ox).rem_euclid(tile.tw);
+        let sy0 = (ly_i - tile.oy).rem_euclid(tile.th);
+        let col = div_floor(lx_i - tile.ox, tile.tw);
+        let row = div_floor(ly_i - tile.oy, tile.th);
+        let mut sx = sx0 as u32;
+        let mut sy = sy0 as u32;
+        if tile.flip_x && col.rem_euclid(2) != 0 {
+            sx = (tile.tw as u32).saturating_sub(1).saturating_sub(sx);
+        }
+        if tile.flip_y && row.rem_euclid(2) != 0 {
+            sy = (tile.th as u32).saturating_sub(1).saturating_sub(sy);
+        }
         return rgba_pixel(&tile.img, sx, sy);
     }
     if prepared.inset {
@@ -10779,7 +14434,7 @@ fn paint_tiled_image(
     dest_w: u32,
     dest_h: u32,
     image: &Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     tile: TileSpec,
     cover: impl Fn(i32, i32) -> u8,
 ) -> Result<(), Error> {
@@ -10794,6 +14449,9 @@ fn paint_tiled_image(
     let tile_w = tw as u32;
     let tile_h = th as u32;
     let tile_img = &prepared.img;
+    let tile_x = flipped_rgba(tile_img, true, false);
+    let tile_y = flipped_rgba(tile_img, false, true);
+    let tile_xy = flipped_rgba(tile_img, true, true);
     let col0 = div_floor(dest_x - ox, tw);
     let row0 = div_floor(dest_y - oy, th);
     let col1 = div_floor(
@@ -10812,9 +14470,17 @@ fn paint_tiled_image(
             let Some(ty) = oy.checked_add(row.checked_mul(th).ok_or_else(unsupported)?) else {
                 continue;
             };
+            let fx = prepared.flip_x && col.rem_euclid(2) != 0;
+            let fy = prepared.flip_y && row.rem_euclid(2) != 0;
+            let src = match (fx, fy) {
+                (false, false) => tile_img,
+                (true, false) => &tile_x,
+                (false, true) => &tile_y,
+                (true, true) => &tile_xy,
+            };
             blit_tile_clipped(
                 rgb, width, height, dest_x, dest_y, dest_w, dest_h, tx, ty, tile_w, tile_h,
-                &tile_img, &cover,
+                src, &cover,
             );
         }
     }
@@ -10864,8 +14530,13 @@ fn blit_tile_clipped(
     );
 }
 
-fn apply_blip_effects(image: &mut Rgba, blip: &Element) -> Result<(), Error> {
+fn apply_blip_effects(pkg: &Package, part: &str, image: &mut Rgba, blip: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let fill = image.clone();
+    let ctx = EffectRefCtx::from_root(blip, &fill);
     for child in blip.element_children() {
+        if is_named_definition(child, &ctx) {
+            continue;
+        }
         match child.local_name() {
             "extLst" => {}
             "grayscl" => grayscale_image(image),
@@ -10881,7 +14552,1332 @@ fn apply_blip_effects(image: &mut Rgba, blip: &Element) -> Result<(), Error> {
                 let amt = parse_i64_attr(child, "amt")?.unwrap_or(100_000);
                 apply_alpha_mod(image, amt);
             }
-            _ => return Err(unsupported()),
+            "duotone" => apply_duotone(pkg, part, image, child)?,
+            "biLevel" => {
+                let thresh = parse_i64_attr(child, "thresh")?.unwrap_or(50_000);
+                apply_bilevel(image, thresh);
+            }
+            "clrRepl" => apply_clr_repl(pkg, part, image, child)?,
+            "blur" => apply_blip_blur(image, child, dpi)?,
+            "clrChange" => apply_clr_change(pkg, part, image, child)?,
+            "fillOverlay" => apply_fill_overlay(pkg, part, image, child, dpi)?,
+            "alphaBiLevel" => {
+                let thresh = parse_i64_attr(child, "thresh")?.unwrap_or(50_000);
+                apply_alpha_bilevel(image, thresh);
+            }
+            "alphaMod" => apply_alpha_modulate(pkg, part, image, child, dpi, &ctx)?,
+            "alphaOutset" => apply_alpha_outset(image, child, dpi)?,
+            "lum" => apply_blip_lum(image, child),
+            "tint" => apply_blip_tint(image, child)?,
+            "hsl" => apply_blip_hsl(image, child)?,
+            "alphaCeiling" => apply_alpha_ceiling(image),
+            "alphaFloor" => apply_alpha_floor(image),
+            "alphaInv" => apply_alpha_inv(image),
+            "alphaRepl" => apply_alpha_repl(image, child)?,
+            "effect" | "cont" | "effectDag" | "softEdge" | "glow" | "outerShdw"
+            | "innerShdw" | "prstShdw" | "reflection" | "relOff" | "xfrm" | "blend" => {
+                apply_alpha_mod_step(pkg, part, image, child, dpi, &ctx)?;
+            }
+            // 未知 blip 色变换或效果：跳过该子项，继续画这张图和其余页面。
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn apply_duotone(pkg: &Package, part: &str, image: &mut Rgba, duo: &Element) -> Result<(), Error> {
+    let colors: Vec<&Element> = duo.element_children().collect();
+    if colors.len() != 2 {
+        return Err(unsupported());
+    }
+    let c0 = duotone_color(pkg, part, colors[0])?;
+    let c1 = duotone_color(pkg, part, colors[1])?;
+    for px in image.px.chunks_exact_mut(4) {
+        let y = (u32::from(px[0]) * 77 + u32::from(px[1]) * 150 + u32::from(px[2]) * 29 + 128) / 256;
+        let y = y.min(255);
+        px[0] = mix_channel(c0[0], c1[0], y);
+        px[1] = mix_channel(c0[1], c1[1], y);
+        px[2] = mix_channel(c0[2], c1[2], y);
+    }
+    Ok(())
+}
+
+fn mix_channel(a: u8, b: u8, t: u32) -> u8 {
+    ((u32::from(a) * (255 - t) + u32::from(b) * t + 127) / 255) as u8
+}
+
+fn duotone_color(pkg: &Package, part: &str, clr: &Element) -> Result<[u8; 3], Error> {
+    color_rgba(pkg, part, clr)
+        .map(|(rgb, _)| rgb)
+        .ok_or_else(unsupported)
+}
+
+fn apply_bilevel(image: &mut Rgba, thresh: i64) {
+    let cut = ((thresh.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u32;
+    for px in image.px.chunks_exact_mut(4) {
+        let y = (u32::from(px[0]) * 77 + u32::from(px[1]) * 150 + u32::from(px[2]) * 29 + 128) / 256;
+        let v = if y >= cut { 255 } else { 0 };
+        px[0] = v;
+        px[1] = v;
+        px[2] = v;
+    }
+}
+
+fn apply_clr_repl(pkg: &Package, part: &str, image: &mut Rgba, repl: &Element) -> Result<(), Error> {
+    let mut color = None;
+    for child in repl.element_children() {
+        if let Some((rgb, _)) = color_rgba(pkg, part, child) {
+            color = Some(rgb);
+            break;
+        }
+    }
+    let color = color.ok_or_else(unsupported)?;
+    for px in image.px.chunks_exact_mut(4) {
+        px[0] = color[0];
+        px[1] = color[1];
+        px[2] = color[2];
+    }
+    Ok(())
+}
+
+fn first_rgba(pkg: &Package, part: &str, el: &Element) -> Option<([u8; 3], u8)> {
+    if let Some(rgba) = color_rgba(pkg, part, el) {
+        return Some(rgba);
+    }
+    for child in el.element_children() {
+        if let Some(rgba) = color_rgba(pkg, part, child) {
+            return Some(rgba);
+        }
+    }
+    None
+}
+
+fn attr_on(el: &Element, name: &str, default: bool) -> bool {
+    match el.attr(name) {
+        None => default,
+        Some(val) => crate::xml::attr_is_true(el, name) || val == "1",
+    }
+}
+
+fn apply_blip_blur(image: &mut Rgba, node: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let rad_emu = parse_i64_attr(node, "rad")?.unwrap_or(0).max(0);
+    let grow = attr_on(node, "grow", false);
+    let rad = dpi.emu_to_px_f(rad_emu as f64).round() as i32;
+    let rad = rad.clamp(0, 128);
+    if grow && rad > 0 {
+        pad_rgba(image, rad as u32);
+    }
+    if rad > 0 {
+        box_blur_rgba(image, rad);
+    }
+    Ok(())
+}
+
+fn pad_rgba(image: &mut Rgba, pad: u32) {
+    let (w, h) = (image.w, image.h);
+    let nw = w + pad * 2;
+    let nh = h + pad * 2;
+    let mut out = vec![0u8; (nw as usize) * (nh as usize) * 4];
+    for y in 0..h {
+        let src = (y as usize) * (w as usize) * 4;
+        let dst = ((y + pad) as usize * nw as usize + pad as usize) * 4;
+        out[dst..dst + (w as usize) * 4].copy_from_slice(&image.px[src..src + (w as usize) * 4]);
+    }
+    image.w = nw;
+    image.h = nh;
+    image.px = out;
+}
+
+fn box_blur_rgba(image: &mut Rgba, radius: i32) {
+    let w = image.w;
+    let h = image.h;
+    if w == 0 || h == 0 || radius <= 0 {
+        return;
+    }
+    let src = image.px.clone();
+    let pass = box_blur_rgba_pass(w, h, &src, radius);
+    image.px = box_blur_rgba_pass(w, h, &pass, radius);
+}
+
+fn box_blur_rgba_pass(w: u32, h: u32, src: &[u8], radius: i32) -> Vec<u8> {
+    let (wi, hi) = (w as i32, h as i32);
+    let denom = (2 * radius + 1) as i32;
+    let sample = |buf: &[u8], x: i32, y: i32, c: usize| -> i32 {
+        if x < 0 || y < 0 || x >= wi || y >= hi {
+            return 0;
+        }
+        buf[((y as u32 * w + x as u32) as usize) * 4 + c] as i32
+    };
+    let mut tmp = vec![0u8; src.len()];
+    for y in 0..hi {
+        for x in 0..wi {
+            let mut acc = [0i32; 4];
+            for k in -radius..=radius {
+                for c in 0..4 {
+                    acc[c] += sample(src, x + k, y, c);
+                }
+            }
+            let o = ((y as u32 * w + x as u32) as usize) * 4;
+            for c in 0..4 {
+                tmp[o + c] = (acc[c] / denom).clamp(0, 255) as u8;
+            }
+        }
+    }
+    let mut out = vec![0u8; src.len()];
+    for y in 0..hi {
+        for x in 0..wi {
+            let mut acc = [0i32; 4];
+            for k in -radius..=radius {
+                for c in 0..4 {
+                    acc[c] += sample(&tmp, x, y + k, c);
+                }
+            }
+            let o = ((y as u32 * w + x as u32) as usize) * 4;
+            for c in 0..4 {
+                out[o + c] = (acc[c] / denom).clamp(0, 255) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn apply_clr_change(pkg: &Package, part: &str, image: &mut Rgba, node: &Element) -> Result<(), Error> {
+    let use_a = attr_on(node, "useA", true);
+    let from_el = node.child_by_local("clrFrom").ok_or_else(unsupported)?;
+    let to_el = node.child_by_local("clrTo").ok_or_else(unsupported)?;
+    let (from_rgb, from_a) = first_rgba(pkg, part, from_el).ok_or_else(unsupported)?;
+    let (to_rgb, to_a) = first_rgba(pkg, part, to_el).ok_or_else(unsupported)?;
+    for px in image.px.chunks_exact_mut(4) {
+        let rgb_hit = px[0] == from_rgb[0] && px[1] == from_rgb[1] && px[2] == from_rgb[2];
+        let hit = if use_a {
+            rgb_hit && px[3] == from_a
+        } else {
+            rgb_hit
+        };
+        if hit {
+            px[0] = to_rgb[0];
+            px[1] = to_rgb[1];
+            px[2] = to_rgb[2];
+            if use_a {
+                px[3] = to_a;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn apply_fill_overlay(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if node.child_by_local("noFill").is_some() {
+        return Ok(());
+    }
+    let blend = node.attr("blend").unwrap_or("over");
+    if !matches!(blend, "over" | "mult" | "screen" | "darken" | "lighten") {
+        return Err(unsupported());
+    }
+    if node.child_by_local("grpFill").is_some() {
+        // 官方对本批未分组和带纯色 grpSpPr 的组合包导出结果相同，都不叠组色。先按无填充处理，避免整页失败。
+        return Ok(());
+    }
+    let overlay = overlay_fill(pkg, part, node, dpi)?;
+    let (w, h) = (image.w as i32, image.h as i32);
+    for y in 0..h {
+        for x in 0..w {
+            let (src, src_a) = overlay_color_at(&overlay, x, y, w, h, dpi);
+            let i = ((y as u32 * image.w + x as u32) * 4) as usize;
+            let d = [image.px[i], image.px[i + 1], image.px[i + 2]];
+            let mixed = match blend {
+                "over" => blend_over(d, src, src_a),
+                "mult" => blend_mult(d, src, src_a),
+                "screen" => blend_screen(d, src, src_a),
+                "darken" => blend_darken(d, src, src_a),
+                "lighten" => blend_lighten(d, src, src_a),
+                _ => unreachable!(),
+            };
+            image.px[i] = mixed[0];
+            image.px[i + 1] = mixed[1];
+            image.px[i + 2] = mixed[2];
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+enum OverlayFill {
+    Solid(([u8; 3], u8)),
+    Grad(LinearGrad),
+    Patt(super::pattern_fill::PatternFill),
+    Blip { image: Rgba, crop: Option<CropBox> },
+    TiledBlip(PreparedTile),
+}
+
+fn overlay_fill(
+    pkg: &Package,
+    part: &str,
+    node: &Element,
+    dpi: RenderDpi,
+) -> Result<OverlayFill, Error> {
+    if let Some(fill) = node.child_by_local("solidFill") {
+        let clr = only_child(fill).ok_or_else(unsupported)?;
+        let rgba = color_rgba(pkg, part, clr).ok_or_else(unsupported)?;
+        return Ok(OverlayFill::Solid(rgba));
+    }
+    if let Some(fill) = node.child_by_local("gradFill") {
+        if let Some(grad) = shape_gradient_el(pkg, part, fill) {
+            return Ok(OverlayFill::Grad(grad));
+        }
+        return Ok(OverlayFill::Solid(([0, 0, 0], 0)));
+    }
+    if let Some(patt) = node.child_by_local("pattFill") {
+        return Ok(OverlayFill::Patt(parse_patt_fill(pkg, part, patt)?));
+    }
+    if let Some(fill) = node.child_by_local("blipFill") {
+        let Some(image) = load_blip_png(pkg, part, fill, dpi)? else {
+            return Ok(OverlayFill::Solid(([0, 0, 0], 0)));
+        };
+        let crop = source_window(fill, image.w, image.h)?;
+        if let Some(spec) = parse_tile(fill, dpi)? {
+            let dest_w = image.w;
+            let dest_h = image.h;
+            let prepared = prepare_tile(&image, crop, 0, 0, dest_w, dest_h, spec)?;
+            return Ok(OverlayFill::TiledBlip(prepared));
+        }
+        return Ok(OverlayFill::Blip { image, crop });
+    }
+    Err(unsupported())
+}
+
+fn overlay_color_at(overlay: &OverlayFill, x: i32, y: i32, w: i32, h: i32, dpi: RenderDpi) -> ([u8; 3], u8) {
+    match overlay {
+        OverlayFill::Solid(rgba) => *rgba,
+        OverlayFill::Grad(grad) => grad_at(grad, x, y, w, h),
+        OverlayFill::Patt(patt) => patt.color_alpha_at(x, y, dpi.get()),
+        OverlayFill::Blip { image, crop } => sample_stretched_blip(image, *crop, x, y, w, h),
+        OverlayFill::TiledBlip(tile) => sample_tiled_blip(tile, x, y),
+    }
+}
+
+fn sample_stretched_blip(
+    image: &Rgba,
+    crop: Option<CropBox>,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> ([u8; 3], u8) {
+    if w <= 0 || h <= 0 {
+        return ([0, 0, 0], 0);
+    }
+    let u = (f64::from(x) + 0.5) / f64::from(w);
+    let v = (f64::from(y) + 0.5) / f64::from(h);
+    sample_rgba(image, u, v, crop).unwrap_or(([0, 0, 0], 0))
+}
+
+fn sample_tiled_blip(tile: &PreparedTile, x: i32, y: i32) -> ([u8; 3], u8) {
+    if tile.tw <= 0 || tile.th <= 0 || tile.img.w == 0 || tile.img.h == 0 {
+        return ([0, 0, 0], 0);
+    }
+    let col = div_floor(x - tile.ox, tile.tw);
+    let row = div_floor(y - tile.oy, tile.th);
+    let mut lx = x - tile.ox - col * tile.tw;
+    let mut ly = y - tile.oy - row * tile.th;
+    if tile.flip_x && col.rem_euclid(2) != 0 {
+        lx = tile.tw - 1 - lx;
+    }
+    if tile.flip_y && row.rem_euclid(2) != 0 {
+        ly = tile.th - 1 - ly;
+    }
+    if lx < 0 || ly < 0 || (lx as u32) >= tile.img.w || (ly as u32) >= tile.img.h {
+        return ([0, 0, 0], 0);
+    }
+    let i = ((ly as u32 * tile.img.w + lx as u32) * 4) as usize;
+    (
+        [tile.img.px[i], tile.img.px[i + 1], tile.img.px[i + 2]],
+        tile.img.px[i + 3],
+    )
+}
+
+fn apply_alpha_bilevel(image: &mut Rgba, thresh: i64) {
+    let cut = ((thresh.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u8;
+    for px in image.px.chunks_exact_mut(4) {
+        px[3] = if px[3] >= cut { 255 } else { 0 };
+    }
+}
+
+// helpers inserted before apply_alpha_modulate
+
+struct EffectRefCtx<'a> {
+    fill: &'a Rgba,
+    names: HashMap<String, &'a Element>,
+    referenced: HashSet<String>,
+    resolving: RefCell<Vec<String>>,
+}
+
+impl<'a> EffectRefCtx<'a> {
+    fn from_root(root: &'a Element, fill: &'a Rgba) -> Self {
+        let mut names = HashMap::new();
+        let mut referenced = HashSet::new();
+        collect_effect_refs(root, &mut names, &mut referenced);
+        Self {
+            fill,
+            names,
+            referenced,
+            resolving: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+fn collect_effect_refs<'a>(
+    node: &'a Element,
+    names: &mut HashMap<String, &'a Element>,
+    referenced: &mut HashSet<String>,
+) {
+    let local = node.local_name();
+    if local == "cont" || local == "effectDag" {
+        if let Some(name) = node.attr("name").map(str::trim).filter(|s| !s.is_empty()) {
+            names.entry(name.to_string()).or_insert(node);
+        }
+    }
+    if local == "effect" {
+        if let Some(r) = node.attr("ref").map(str::trim).filter(|s| !s.is_empty()) {
+            if !matches!(r, "fill" | "line" | "fillLine" | "children") {
+                referenced.insert(r.to_string());
+            }
+        }
+    }
+    for child in node.element_children() {
+        collect_effect_refs(child, names, referenced);
+    }
+}
+
+fn is_named_definition(node: &Element, ctx: &EffectRefCtx<'_>) -> bool {
+    if !matches!(node.local_name(), "cont" | "effectDag") {
+        return false;
+    }
+    match node.attr("name").map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => ctx.referenced.contains(name),
+        None => false,
+    }
+}
+
+fn empty_rgba_like(image: &Rgba) -> Rgba {
+    Rgba {
+        w: image.w,
+        h: image.h,
+        px: vec![0u8; (image.w as usize) * (image.h as usize) * 4],
+    }
+}
+
+fn clone_fill_to(fill: &Rgba, w: u32, h: u32) -> Rgba {
+    if fill.w == w && fill.h == h {
+        return fill.clone();
+    }
+    let mut out = Rgba {
+        w,
+        h,
+        px: vec![0u8; (w as usize) * (h as usize) * 4],
+    };
+    let cw = fill.w.min(w) as usize;
+    let ch = fill.h.min(h) as usize;
+    for y in 0..ch {
+        let src = y * (fill.w as usize) * 4;
+        let dst = y * (w as usize) * 4;
+        let n = cw * 4;
+        out.px[dst..dst + n].copy_from_slice(&fill.px[src..src + n]);
+    }
+    out
+}
+
+fn apply_effect_reference(
+    pkg: &Package,
+    part: &str,
+    work: &mut Rgba,
+    effect: &Element,
+    dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
+) -> Result<(), Error> {
+    let ref_name = effect
+        .attr("ref")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(unsupported)?;
+    match ref_name {
+        "fill" => {
+            *work = clone_fill_to(ctx.fill, work.w, work.h);
+            Ok(())
+        }
+        "line" | "children" => {
+            // 本批 blip 路径没有描边或子形状栅格，按空图层处理，避免整页失败。
+            *work = empty_rgba_like(work);
+            Ok(())
+        }
+        "fillLine" => {
+            // 没有线条时 fillLine 与 fill 相同。
+            *work = clone_fill_to(ctx.fill, work.w, work.h);
+            Ok(())
+        }
+        name => apply_named_effect_container(pkg, part, work, name, dpi, ctx),
+    }
+}
+
+fn apply_named_effect_container(
+    pkg: &Package,
+    part: &str,
+    work: &mut Rgba,
+    name: &str,
+    dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
+) -> Result<(), Error> {
+    let Some(cont) = ctx.names.get(name).copied() else {
+        // 找不到的名字不整页失败，保持当前图。
+        return Ok(());
+    };
+    {
+        let mut stack = ctx.resolving.borrow_mut();
+        if stack.iter().any(|s| s == name) {
+            return Ok(());
+        }
+        stack.push(name.to_string());
+    }
+    let mut layer = clone_fill_to(ctx.fill, work.w, work.h);
+    let result = apply_effect_container(pkg, part, &mut layer, cont, dpi, ctx);
+    ctx.resolving.borrow_mut().pop();
+    result?;
+    *work = layer;
+    Ok(())
+}
+
+fn apply_alpha_modulate(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
+) -> Result<(), Error> {
+    let cont = node.child_by_local("cont").ok_or_else(unsupported)?;
+    apply_effect_container(pkg, part, image, cont, dpi, ctx)
+}
+
+fn alpha_mod_container(
+    pkg: &Package,
+    part: &str,
+    image: &Rgba,
+    cont: &Element,
+    dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
+) -> Result<Vec<u8>, Error> {
+    let kind = cont.attr("type").map(str::trim).unwrap_or("sib");
+    let kids: Vec<&Element> = cont
+        .element_children()
+        .filter(|kid| !is_named_definition(kid, ctx))
+        .collect();
+    let n = (image.w as usize) * (image.h as usize);
+    if kids.is_empty() {
+        return Ok(vec![255; n]);
+    }
+    if kind == "tree" {
+        let mut work = image.clone();
+        for kid in kids {
+            apply_alpha_mod_step(pkg, part, &mut work, kid, dpi, ctx)?;
+        }
+        return Ok(work.px.chunks_exact(4).map(|px| px[3]).collect());
+    }
+    if kind != "sib" {
+        return Err(unsupported());
+    }
+    let mut acc = vec![255u8; n];
+    for kid in kids {
+        let map = alpha_mod_map(pkg, part, image, kid, dpi, ctx)?;
+        if map.len() != n {
+            return Err(unsupported());
+        }
+        for (a, b) in acc.iter_mut().zip(map) {
+            *a = ((u32::from(*a) * u32::from(b) + 127) / 255) as u8;
+        }
+    }
+    Ok(acc)
+}
+
+fn apply_alpha_mod_step(
+    pkg: &Package,
+    part: &str,
+    work: &mut Rgba,
+    effect: &Element,
+    dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
+) -> Result<(), Error> {
+    match effect.local_name() {
+        "cont" | "effectDag" | "alphaMod" => {
+            let cont = if effect.local_name() == "alphaMod" {
+                effect.child_by_local("cont").ok_or_else(unsupported)?
+            } else {
+                effect
+            };
+            apply_effect_container(pkg, part, work, cont, dpi, ctx)
+        }
+        "effect" => apply_effect_reference(pkg, part, work, effect, dpi, ctx),
+        "alphaModFix" => {
+            let amt = parse_i64_attr(effect, "amt")?.unwrap_or(100_000);
+            apply_alpha_mod(work, amt);
+            Ok(())
+        }
+        "alphaRepl" => apply_alpha_repl(work, effect),
+        "alphaInv" => {
+            apply_alpha_inv(work);
+            Ok(())
+        }
+        "alphaCeiling" => {
+            apply_alpha_ceiling(work);
+            Ok(())
+        }
+        "alphaFloor" => {
+            apply_alpha_floor(work);
+            Ok(())
+        }
+        "alphaBiLevel" => {
+            let thresh = parse_i64_attr(effect, "thresh")?.unwrap_or(50_000);
+            apply_alpha_bilevel(work, thresh);
+            Ok(())
+        }
+        "alphaOutset" => apply_alpha_outset(work, effect, dpi),
+        "blur" => apply_blip_blur(work, effect, dpi),
+        "softEdge" => apply_alpha_soft_edge(work, effect, dpi),
+        "fill" => apply_fill_as_alpha_source(pkg, part, work, effect, dpi),
+        "fillOverlay" => apply_fill_overlay(pkg, part, work, effect, dpi),
+        "glow" => apply_glow_alpha(work, effect, dpi),
+        "outerShdw" => apply_outer_shdw_effect(pkg, part, work, effect, dpi),
+        "innerShdw" => apply_inner_shdw_effect(pkg, part, work, effect, dpi),
+        "prstShdw" => apply_prst_shdw_effect(pkg, part, work, effect, dpi),
+        "reflection" => apply_reflection_effect(work, effect, dpi),
+        "relOff" => apply_rel_off(work, effect),
+        "xfrm" => apply_xfrm_effect(work, effect, dpi),
+        "blend" => apply_blend_effect(pkg, part, work, effect, dpi, ctx),
+        "grayscl" => {
+            grayscale_image(work);
+            Ok(())
+        }
+        "lum" => {
+            apply_blip_lum(work, effect);
+            Ok(())
+        }
+        "tint" => apply_blip_tint(work, effect),
+        "hsl" => apply_blip_hsl(work, effect),
+        // 未知效果：跳过该步，保留已应用的变换。
+        _ => Ok(()),
+    }
+}
+
+fn apply_fill_as_alpha_source(
+    pkg: &Package,
+    part: &str,
+    work: &mut Rgba,
+    effect: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if effect.child_by_local("noFill").is_some() || effect.child_by_local("grpFill").is_some() {
+        for px in work.px.chunks_exact_mut(4) {
+            px[3] = 0;
+        }
+        return Ok(());
+    }
+    let overlay = overlay_fill(pkg, part, effect, dpi)?;
+    let (w, h) = (work.w as i32, work.h as i32);
+    for y in 0..h {
+        for x in 0..w {
+            let (rgb, a) = overlay_color_at(&overlay, x, y, w, h, dpi);
+            let i = ((y as u32 * work.w + x as u32) * 4) as usize;
+            work.px[i] = rgb[0];
+            work.px[i + 1] = rgb[1];
+            work.px[i + 2] = rgb[2];
+            work.px[i + 3] = a;
+        }
+    }
+    Ok(())
+}
+
+fn alpha_mod_map(
+    pkg: &Package,
+    part: &str,
+    image: &Rgba,
+    effect: &Element,
+    dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
+) -> Result<Vec<u8>, Error> {
+    let n = (image.w as usize) * (image.h as usize);
+    match effect.local_name() {
+        "alphaModFix" => {
+            let amt = parse_i64_attr(effect, "amt")?.unwrap_or(100_000);
+            let a = ((amt.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u8;
+            Ok(vec![a; n])
+        }
+        "alphaRepl" => {
+            let val: i64 = effect
+                .attr("a")
+                .ok_or_else(unsupported)?
+                .parse()
+                .map_err(|_| unsupported())?;
+            let a = ((val.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u8;
+            Ok(vec![a; n])
+        }
+        "fill" => {
+            let overlay = overlay_fill(pkg, part, effect, dpi)?;
+            let (w, h) = (image.w as i32, image.h as i32);
+            let mut map = Vec::with_capacity(n);
+            for y in 0..h {
+                for x in 0..w {
+                    let (_, a) = overlay_color_at(&overlay, x, y, w, h, dpi);
+                    map.push(a);
+                }
+            }
+            Ok(map)
+        }
+        "cont" | "effectDag" => alpha_mod_container(pkg, part, image, effect, dpi, ctx),
+        "alphaMod" => {
+            let cont = effect.child_by_local("cont").ok_or_else(unsupported)?;
+            alpha_mod_container(pkg, part, image, cont, dpi, ctx)
+        }
+        "effect" | "alphaInv" | "alphaCeiling" | "alphaFloor" | "alphaBiLevel" | "alphaOutset"
+        | "blur" | "softEdge" | "glow" | "fillOverlay"
+        | "outerShdw" | "innerShdw" | "prstShdw" | "reflection" | "relOff" | "xfrm" | "blend" => {
+            let mut work = image.clone();
+            apply_alpha_mod_step(pkg, part, &mut work, effect, dpi, ctx)?;
+            Ok(work.px.chunks_exact(4).map(|px| px[3]).collect())
+        }
+        "grayscl" | "lum" | "tint" | "hsl" | "lumMod" | "lumOff" | "biLevel" | "clrRepl"
+        | "clrChange" | "duotone" => Ok(vec![255; n]),
+        // 未知子项不改变 alpha。
+        _ => Ok(vec![255; n]),
+    }
+}
+
+
+fn mix_u8(dst: u8, src: u8, src_a: u8) -> u8 {
+    let a = u32::from(src_a);
+    ((u32::from(src) * a + u32::from(dst) * (255 - a) + 127) / 255) as u8
+}
+
+fn blend_over(dst: [u8; 3], src: [u8; 3], src_a: u8) -> [u8; 3] {
+    [
+        mix_u8(dst[0], src[0], src_a),
+        mix_u8(dst[1], src[1], src_a),
+        mix_u8(dst[2], src[2], src_a),
+    ]
+}
+
+fn ch_mult(d: u8, s: u8) -> u8 {
+    ((u32::from(d) * u32::from(s) + 127) / 255) as u8
+}
+
+fn ch_screen(d: u8, s: u8) -> u8 {
+    (255 - ((255 - u32::from(d)) * (255 - u32::from(s)) + 127) / 255) as u8
+}
+
+fn blend_mult(dst: [u8; 3], src: [u8; 3], src_a: u8) -> [u8; 3] {
+    blend_over(
+        dst,
+        [ch_mult(dst[0], src[0]), ch_mult(dst[1], src[1]), ch_mult(dst[2], src[2])],
+        src_a,
+    )
+}
+
+fn blend_screen(dst: [u8; 3], src: [u8; 3], src_a: u8) -> [u8; 3] {
+    blend_over(
+        dst,
+        [ch_screen(dst[0], src[0]), ch_screen(dst[1], src[1]), ch_screen(dst[2], src[2])],
+        src_a,
+    )
+}
+
+fn blend_darken(dst: [u8; 3], src: [u8; 3], src_a: u8) -> [u8; 3] {
+    blend_over(
+        dst,
+        [dst[0].min(src[0]), dst[1].min(src[1]), dst[2].min(src[2])],
+        src_a,
+    )
+}
+
+fn blend_lighten(dst: [u8; 3], src: [u8; 3], src_a: u8) -> [u8; 3] {
+    blend_over(
+        dst,
+        [dst[0].max(src[0]), dst[1].max(src[1]), dst[2].max(src[2])],
+        src_a,
+    )
+}
+
+fn apply_blip_lum(image: &mut Rgba, node: &Element) {
+    let bright = node
+        .attr("bright")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    let contrast = node
+        .attr("contrast")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    let b = (bright as f64 / 100_000.0).clamp(-1.0, 1.0);
+    let c = (contrast as f64 / 100_000.0).clamp(-0.9999, 1.0);
+    let cf = if c >= 0.0 {
+        1.0 + c
+    } else {
+        1.0 / (1.0 - c)
+    };
+    for px in image.px.chunks_exact_mut(4) {
+        for ch in &mut px[..3] {
+            let mut v = f64::from(*ch) / 255.0;
+            if b < 0.0 {
+                v *= 1.0 + b;
+            } else {
+                v = v * (1.0 - b) + b;
+            }
+            v = (v - 0.5) * cf + 0.5;
+            *ch = (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+fn apply_blip_tint(image: &mut Rgba, node: &Element) -> Result<(), Error> {
+    let hue: i64 = node.attr("hue").unwrap_or("0").parse().map_err(|_| unsupported())?;
+    let amt: i64 = node.attr("amt").unwrap_or("0").parse().map_err(|_| unsupported())?;
+    let h = (hue as f64 / 21_600_000.0).rem_euclid(1.0);
+    let t = (amt as f64 / 100_000.0).clamp(0.0, 1.0);
+    for px in image.px.chunks_exact_mut(4) {
+        let rgb = [px[0], px[1], px[2]];
+        let (_, _, l) = dml_rgb_hsl(rgb);
+        let tinted = dml_hsl_rgb(h, 1.0, l);
+        px[0] = mix_u8(rgb[0], tinted[0], (t * 255.0).round() as u8);
+        px[1] = mix_u8(rgb[1], tinted[1], (t * 255.0).round() as u8);
+        px[2] = mix_u8(rgb[2], tinted[2], (t * 255.0).round() as u8);
+    }
+    Ok(())
+}
+
+fn apply_blip_hsl(image: &mut Rgba, node: &Element) -> Result<(), Error> {
+    let hue: i64 = node.attr("hue").unwrap_or("0").parse().map_err(|_| unsupported())?;
+    let sat: i64 = node.attr("sat").unwrap_or("0").parse().map_err(|_| unsupported())?;
+    let lum: i64 = node.attr("lum").unwrap_or("0").parse().map_err(|_| unsupported())?;
+    let dh = (hue as f64 / 21_600_000.0).rem_euclid(1.0);
+    let ds = sat as f64 / 100_000.0;
+    let dl = lum as f64 / 100_000.0;
+    for px in image.px.chunks_exact_mut(4) {
+        let (h, s, l) = dml_rgb_hsl([px[0], px[1], px[2]]);
+        let out = dml_hsl_rgb((h + dh).rem_euclid(1.0), (s + ds).clamp(0.0, 1.0), (l + dl).clamp(0.0, 1.0));
+        px[0] = out[0];
+        px[1] = out[1];
+        px[2] = out[2];
+    }
+    Ok(())
+}
+
+fn apply_alpha_ceiling(image: &mut Rgba) {
+    for px in image.px.chunks_exact_mut(4) {
+        if px[3] > 0 {
+            px[3] = 255;
+        }
+    }
+}
+
+fn apply_alpha_floor(image: &mut Rgba) {
+    for px in image.px.chunks_exact_mut(4) {
+        if px[3] < 255 {
+            px[3] = 0;
+        }
+    }
+}
+
+fn apply_alpha_inv(image: &mut Rgba) {
+    for px in image.px.chunks_exact_mut(4) {
+        px[3] = 255 - px[3];
+    }
+}
+
+fn apply_alpha_repl(image: &mut Rgba, node: &Element) -> Result<(), Error> {
+    let val: i64 = node
+        .attr("a")
+        .ok_or_else(unsupported)?
+        .parse()
+        .map_err(|_| unsupported())?;
+    let a = ((val.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u8;
+    for px in image.px.chunks_exact_mut(4) {
+        px[3] = a;
+    }
+    Ok(())
+}
+
+fn apply_alpha_outset(image: &mut Rgba, node: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let rad_emu = parse_i64_attr(node, "rad")?.unwrap_or(0);
+    apply_alpha_ceiling(image);
+    let rad_px = dpi
+        .emu_to_px_f(rad_emu.unsigned_abs() as f64)
+        .round() as i32;
+    let rad_px = rad_px.clamp(0, 128);
+    if rad_px > 0 {
+        box_blur_rgba(image, rad_px);
+    }
+    if rad_emu >= 0 {
+        apply_alpha_ceiling(image);
+    } else {
+        apply_alpha_floor(image);
+    }
+    Ok(())
+}
+
+fn apply_alpha_soft_edge(image: &mut Rgba, node: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let rad_emu = parse_i64_attr(node, "rad")?.unwrap_or(0);
+    let rad_px = dpi.emu_to_px_f(rad_emu.max(0) as f64).round() as i32;
+    let rad_px = rad_px.clamp(0, 128);
+    if rad_px > 0 {
+        box_blur_rgba(image, rad_px);
+    }
+    Ok(())
+}
+
+fn apply_glow_alpha(image: &mut Rgba, node: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let rad_emu = parse_i64_attr(node, "rad")?.unwrap_or(0);
+    apply_alpha_ceiling(image);
+    let rad_px = dpi.emu_to_px_f(rad_emu.max(0) as f64).round() as i32;
+    let rad_px = rad_px.clamp(0, 128);
+    if rad_px > 0 {
+        box_blur_rgba(image, rad_px);
+    }
+    Ok(())
+}
+
+fn is_spatial_alpha_effect(name: &str) -> bool {
+    matches!(
+        name,
+        "outerShdw" | "innerShdw" | "prstShdw" | "reflection" | "relOff" | "xfrm" | "blend"
+            | "effect"
+    )
+}
+
+fn parse_pct_100000(node: &Element, name: &str, default: i64) -> Result<i64, Error> {
+    let Some(raw) = node.attr(name) else {
+        return Ok(default);
+    };
+    if let Some(trimmed) = raw.strip_suffix('%') {
+        let v: f64 = trimmed.parse().map_err(|_| unsupported())?;
+        return Ok((v * 1_000.0).round() as i64);
+    }
+    raw.parse().map_err(|_| unsupported())
+}
+
+fn parse_angle_rad(node: &Element, name: &str, default: f64) -> Result<f64, Error> {
+    let Some(raw) = node.attr(name) else {
+        return Ok(default);
+    };
+    if raw == "0" || raw == "0%" {
+        return Ok(0.0);
+    }
+    let n: f64 = raw.parse().map_err(|_| unsupported())?;
+    if !n.is_finite() {
+        return Err(unsupported());
+    }
+    Ok(n / 60_000.0 * std::f64::consts::PI / 180.0)
+}
+
+fn effect_dir_delta(dir: i64, dist_px: f64) -> (i32, i32) {
+    let theta = dir as f64 / 60_000.0 * std::f64::consts::PI / 180.0;
+    (
+        (dist_px * theta.cos()).round() as i32,
+        (dist_px * theta.sin()).round() as i32,
+    )
+}
+
+fn effect_color(pkg: &Package, part: &str, node: &Element) -> ([u8; 3], u8) {
+    for child in node.element_children() {
+        if let Some(rgba) = color_rgba(pkg, part, child) {
+            return rgba;
+        }
+    }
+    ([0, 0, 0], 255)
+}
+
+fn rgba_at(image: &Rgba, x: i32, y: i32) -> [u8; 4] {
+    if x < 0 || y < 0 || (x as u32) >= image.w || (y as u32) >= image.h {
+        return [0, 0, 0, 0];
+    }
+    let i = ((y as u32 * image.w + x as u32) * 4) as usize;
+    [image.px[i], image.px[i + 1], image.px[i + 2], image.px[i + 3]]
+}
+
+fn shift_rgba(image: &Rgba, dx: i32, dy: i32) -> Rgba {
+    let mut out = Rgba {
+        w: image.w,
+        h: image.h,
+        px: vec![0; image.px.len()],
+    };
+    if dx == 0 && dy == 0 {
+        out.px.copy_from_slice(&image.px);
+        return out;
+    }
+    for y in 0..image.h as i32 {
+        for x in 0..image.w as i32 {
+            let src = rgba_at(image, x - dx, y - dy);
+            let i = ((y as u32 * image.w + x as u32) * 4) as usize;
+            out.px[i..i + 4].copy_from_slice(&src);
+        }
+    }
+    out
+}
+
+fn affine_sample(image: &Rgba, sx: f64, sy: f64, kx: f64, ky: f64, tx: f64, ty: f64, around_center: bool) -> Result<Rgba, Error> {
+    let tan_kx = kx.tan();
+    let tan_ky = ky.tan();
+    let det = sx * sy - tan_kx * tan_ky;
+    if !det.is_finite() || det.abs() < 1e-8 {
+        return Err(unsupported());
+    }
+    let cx = if around_center { f64::from(image.w) * 0.5 } else { 0.0 };
+    let cy = if around_center { f64::from(image.h) * 0.5 } else { 0.0 };
+    let mut out = Rgba {
+        w: image.w,
+        h: image.h,
+        px: vec![0; image.px.len()],
+    };
+    for y in 0..image.h as i32 {
+        for x in 0..image.w as i32 {
+            let vx = f64::from(x) + 0.5 - tx - cx;
+            let vy = f64::from(y) + 0.5 - ty - cy;
+            let sx0 = (sy * vx - tan_kx * vy) / det + cx;
+            let sy0 = (-tan_ky * vx + sx * vy) / det + cy;
+            let px = rgba_at(image, sx0.floor() as i32, sy0.floor() as i32);
+            let i = ((y as u32 * image.w + x as u32) * 4) as usize;
+            out.px[i..i + 4].copy_from_slice(&px);
+        }
+    }
+    Ok(out)
+}
+
+fn composite_under(image: &mut Rgba, under: &Rgba) {
+    let n = image.px.len().min(under.px.len());
+    let mut i = 0;
+    while i + 3 < n {
+        let src = [image.px[i], image.px[i + 1], image.px[i + 2]];
+        let src_a = image.px[i + 3];
+        let dst = [under.px[i], under.px[i + 1], under.px[i + 2]];
+        let mixed = blend_over(dst, src, src_a);
+        let dst_a = under.px[i + 3];
+        let out_a = (u32::from(src_a) + (u32::from(dst_a) * (255 - u32::from(src_a)) + 127) / 255)
+            .min(255) as u8;
+        image.px[i] = mixed[0];
+        image.px[i + 1] = mixed[1];
+        image.px[i + 2] = mixed[2];
+        image.px[i + 3] = out_a;
+        i += 4;
+    }
+}
+
+fn recolor_keep_alpha(image: &mut Rgba, color: [u8; 3], alpha: u8) {
+    for px in image.px.chunks_exact_mut(4) {
+        px[0] = color[0];
+        px[1] = color[1];
+        px[2] = color[2];
+        px[3] = ((u32::from(px[3]) * u32::from(alpha) + 127) / 255) as u8;
+    }
+}
+
+fn apply_rel_off(image: &mut Rgba, node: &Element) -> Result<(), Error> {
+    let tx = parse_pct_100000(node, "tx", 0)?;
+    let ty = parse_pct_100000(node, "ty", 0)?;
+    let dx = (i64::from(image.w) * tx / 100_000) as i32;
+    let dy = (i64::from(image.h) * ty / 100_000) as i32;
+    // 官方对本批 relOff 只移动不透明度、不移动 RGB：左半露出页底，右半仍是原来的蓝色。
+    let shifted = shift_rgba(image, dx, dy);
+    for (dst, src) in image.px.chunks_exact_mut(4).zip(shifted.px.chunks_exact(4)) {
+        dst[3] = src[3];
+    }
+    Ok(())
+}
+
+fn apply_xfrm_effect(image: &mut Rgba, node: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let sx = parse_pct_100000(node, "sx", 100_000)? as f64 / 100_000.0;
+    let sy = parse_pct_100000(node, "sy", 100_000)? as f64 / 100_000.0;
+    let kx = parse_angle_rad(node, "kx", 0.0)?;
+    let ky = parse_angle_rad(node, "ky", 0.0)?;
+    let tx = dpi.emu_to_px_f(parse_i64_attr(node, "tx")?.unwrap_or(0) as f64);
+    let ty = dpi.emu_to_px_f(parse_i64_attr(node, "ty")?.unwrap_or(0) as f64);
+    if (sx - 1.0).abs() < 1e-9
+        && (sy - 1.0).abs() < 1e-9
+        && kx.abs() < 1e-12
+        && ky.abs() < 1e-12
+    {
+        *image = shift_rgba(image, tx.round() as i32, ty.round() as i32);
+        return Ok(());
+    }
+    *image = affine_sample(image, sx, sy, kx, ky, tx, ty, false)?;
+    Ok(())
+}
+
+fn apply_outer_shadow_to_image(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+    sx: f64,
+    sy: f64,
+    kx: f64,
+    ky: f64,
+) -> Result<(), Error> {
+    let (color, alpha) = effect_color(pkg, part, node);
+    let blur_emu = parse_i64_attr(node, "blurRad")?.unwrap_or(0).max(0);
+    let dist_emu = parse_i64_attr(node, "dist")?.unwrap_or(0).max(0);
+    let dir = parse_i64_attr(node, "dir")?.unwrap_or(0);
+    let mut shadow = image.clone();
+    if (sx - 1.0).abs() > 1e-9 || (sy - 1.0).abs() > 1e-9 || kx.abs() > 1e-9 || ky.abs() > 1e-9 {
+        shadow = affine_sample(&shadow, sx, sy, kx, ky, 0.0, 0.0, true)?;
+    }
+    let dist_px = dpi.emu_to_px_f(dist_emu as f64);
+    let (dx, dy) = effect_dir_delta(dir, dist_px);
+    shadow = shift_rgba(&shadow, dx, dy);
+    let blur_px = dpi.emu_to_px_f(blur_emu as f64).round() as i32;
+    let blur_px = blur_px.clamp(0, 128);
+    if blur_px > 0 {
+        box_blur_rgba(&mut shadow, blur_px);
+    }
+    recolor_keep_alpha(&mut shadow, color, alpha);
+    composite_under(image, &shadow);
+    Ok(())
+}
+
+fn apply_outer_shdw_effect(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let sx = parse_pct_100000(node, "sx", 100_000)? as f64 / 100_000.0;
+    let sy = parse_pct_100000(node, "sy", 100_000)? as f64 / 100_000.0;
+    let kx = parse_angle_rad(node, "kx", 0.0)?;
+    let ky = parse_angle_rad(node, "ky", 0.0)?;
+    apply_outer_shadow_to_image(pkg, part, image, node, dpi, sx, sy, kx, ky)
+}
+
+fn preset_shadow_scale(prst: &str) -> Option<(f64, f64, f64, f64)> {
+    const SKEW: f64 = 40.89 * std::f64::consts::PI / 180.0;
+    Some(match prst {
+        "shdw1" | "shdw2" | "shdw5" | "shdw6" | "shdw13" | "shdw14" | "shdw17" | "shdw18" => {
+            (1.0, 1.0, 0.0, 0.0)
+        }
+        "shdw3" | "shdw11" => (1.0, 0.5, SKEW, 0.0),
+        "shdw4" | "shdw12" => (1.0, 0.5, -SKEW, 0.0),
+        "shdw7" | "shdw15" => (1.0, -0.5, SKEW, 0.0),
+        "shdw8" | "shdw16" => (1.0, -0.5, -SKEW, 0.0),
+        "shdw9" => (0.75, 0.75, 0.0, 0.0),
+        "shdw10" => (1.25, 1.25, 0.0, 0.0),
+        "shdw19" => (1.0, 0.5, 0.0, 0.0),
+        "shdw20" => (1.0, -1.0, 0.0, 0.0),
+        _ => return None,
+    })
+}
+
+fn apply_prst_shdw_effect(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let prst = node.attr("prst").ok_or_else(unsupported)?;
+    let (sx, sy, kx, ky) = preset_shadow_scale(prst).ok_or_else(unsupported)?;
+    apply_outer_shadow_to_image(pkg, part, image, node, dpi, sx, sy, kx, ky)
+}
+
+fn apply_inner_shdw_effect(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let (color, alpha) = effect_color(pkg, part, node);
+    let blur_emu = parse_i64_attr(node, "blurRad")?.unwrap_or(0).max(0);
+    let dist_emu = parse_i64_attr(node, "dist")?.unwrap_or(0).max(0);
+    let dir = parse_i64_attr(node, "dir")?.unwrap_or(0);
+    let mut shadow = image.clone();
+    apply_alpha_ceiling(&mut shadow);
+    apply_alpha_inv(&mut shadow);
+    let dist_px = dpi.emu_to_px_f(dist_emu as f64);
+    let (dx, dy) = effect_dir_delta(dir, dist_px);
+    shadow = shift_rgba(&shadow, dx, dy);
+    let blur_px = dpi.emu_to_px_f(blur_emu as f64).round() as i32;
+    let blur_px = blur_px.clamp(0, 128);
+    if blur_px > 0 {
+        box_blur_rgba(&mut shadow, blur_px);
+    }
+    recolor_keep_alpha(&mut shadow, color, alpha);
+    // 只叠在原图不透明区域内。
+    for (dst, sh) in image.px.chunks_exact_mut(4).zip(shadow.px.chunks_exact(4)) {
+        let cover = dst[3];
+        let sh_a = ((u32::from(sh[3]) * u32::from(cover) + 127) / 255) as u8;
+        let mixed = blend_over([dst[0], dst[1], dst[2]], [sh[0], sh[1], sh[2]], sh_a);
+        dst[0] = mixed[0];
+        dst[1] = mixed[1];
+        dst[2] = mixed[2];
+    }
+    Ok(())
+}
+
+fn apply_reflection_effect(image: &mut Rgba, node: &Element, dpi: RenderDpi) -> Result<(), Error> {
+    let blur_emu = parse_i64_attr(node, "blurRad")?.unwrap_or(0).max(0);
+    let dist_emu = parse_i64_attr(node, "dist")?.unwrap_or(0).max(0);
+    let fade_dir = parse_i64_attr(node, "fadeDir")?.unwrap_or(5_400_000);
+    let sx = parse_pct_100000(node, "sx", 100_000)? as f64 / 100_000.0;
+    let sy = parse_pct_100000(node, "sy", 100_000)? as f64 / 100_000.0;
+    let kx = parse_angle_rad(node, "kx", 0.0)?;
+    let ky = parse_angle_rad(node, "ky", 0.0)?;
+    let st_a = parse_pct_100000(node, "stA", 100_000)?.clamp(0, 100_000) as f64 / 100_000.0;
+    let st_pos = parse_pct_100000(node, "stPos", 0)?.clamp(0, 100_000) as f64 / 100_000.0;
+    let end_a = parse_pct_100000(node, "endA", 0)?.clamp(0, 100_000) as f64 / 100_000.0;
+    let end_pos = parse_pct_100000(node, "endPos", 100_000)?.clamp(0, 100_000) as f64 / 100_000.0;
+    let mut y_max = -1i32;
+    'rows: for y in (0..image.h as i32).rev() {
+        for x in 0..image.w as i32 {
+            if rgba_at(image, x, y)[3] > 0 {
+                y_max = y;
+                break 'rows;
+            }
+        }
+    }
+    let mut refl = Rgba {
+        w: image.w,
+        h: image.h,
+        px: vec![0; image.px.len()],
+    };
+    if y_max >= 0 {
+        for y in 0..image.h as i32 {
+            for x in 0..image.w as i32 {
+                let src = rgba_at(image, x, 2 * y_max - y);
+                let i = ((y as u32 * image.w + x as u32) * 4) as usize;
+                refl.px[i..i + 4].copy_from_slice(&src);
+            }
+        }
+        let use_sy = sy.abs();
+        if (sx - 1.0).abs() > 1e-9 || (use_sy - 1.0).abs() > 1e-9 || kx.abs() > 1e-9 || ky.abs() > 1e-9 {
+            refl = affine_sample(&refl, sx, use_sy, kx, ky, 0.0, 0.0, true)?;
+        }
+        let dist_px = dpi.emu_to_px_f(dist_emu as f64);
+        let (dx, dy) = effect_dir_delta(fade_dir, dist_px);
+        refl = shift_rgba(&refl, dx, dy);
+        let span = f64::from((image.h as i32 - y_max).max(1));
+        for y in 0..refl.h as i32 {
+            let t = ((f64::from(y - y_max) + 0.5) / span).clamp(0.0, 1.0);
+            let fade = if t <= st_pos {
+                st_a
+            } else if t >= end_pos || end_pos <= st_pos {
+                end_a
+            } else {
+                let u = (t - st_pos) / (end_pos - st_pos);
+                st_a * (1.0 - u) + end_a * u
+            };
+            let fade_u = (fade.clamp(0.0, 1.0) * 255.0).round() as u32;
+            for x in 0..refl.w as u32 {
+                let i = ((y as u32 * refl.w + x) * 4) as usize;
+                refl.px[i + 3] = ((u32::from(refl.px[i + 3]) * fade_u + 127) / 255) as u8;
+            }
+        }
+        let blur_px = dpi.emu_to_px_f(blur_emu as f64).round() as i32;
+        let blur_px = blur_px.clamp(0, 128);
+        if blur_px > 0 {
+            box_blur_rgba(&mut refl, blur_px);
+        }
+        composite_under(image, &refl);
+    }
+    Ok(())
+}
+
+fn apply_blend_effect(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    node: &Element,
+    dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
+) -> Result<(), Error> {
+    let blend = node.attr("blend").ok_or_else(unsupported)?;
+    if !matches!(blend, "over" | "mult" | "screen" | "darken" | "lighten") {
+        return Err(unsupported());
+    }
+    let cont = node.child_by_local("cont").ok_or_else(unsupported)?;
+    let mut layer = image.clone();
+    // blend 的子容器要产出图层（含 fill 的颜色），不能只取 alpha 图。
+    for kid in cont.element_children() {
+        apply_alpha_mod_step(pkg, part, &mut layer, kid, dpi, ctx)?;
+    }
+    let n = image.px.len().min(layer.px.len());
+    let mut i = 0;
+    while i + 3 < n {
+        let d = [image.px[i], image.px[i + 1], image.px[i + 2]];
+        let s = [layer.px[i], layer.px[i + 1], layer.px[i + 2]];
+        let sa = layer.px[i + 3];
+        let mixed = match blend {
+            "over" => blend_over(d, s, sa),
+            "mult" => blend_mult(d, s, sa),
+            "screen" => blend_screen(d, s, sa),
+            "darken" => blend_darken(d, s, sa),
+            "lighten" => blend_lighten(d, s, sa),
+            _ => unreachable!(),
+        };
+        image.px[i] = mixed[0];
+        image.px[i + 1] = mixed[1];
+        image.px[i + 2] = mixed[2];
+        i += 4;
+    }
+    Ok(())
+}
+
+fn apply_effect_container(
+    pkg: &Package,
+    part: &str,
+    image: &mut Rgba,
+    cont: &Element,
+    dpi: RenderDpi,
+    ctx: &EffectRefCtx<'_>,
+) -> Result<(), Error> {
+    let kind = cont.attr("type").map(str::trim).unwrap_or("sib");
+    let kids: Vec<&Element> = cont
+        .element_children()
+        .filter(|kid| !is_named_definition(kid, ctx))
+        .collect();
+    if kids.is_empty() {
+        return Ok(());
+    }
+    if kind == "tree" {
+        for kid in kids {
+            apply_alpha_mod_step(pkg, part, image, kid, dpi, ctx)?;
+        }
+        return Ok(());
+    }
+    if kind != "sib" {
+        return Err(unsupported());
+    }
+    let src = image.clone();
+    let n = (image.w as usize) * (image.h as usize);
+    let mut acc = vec![255u8; n];
+    let mut had_map = false;
+    for kid in kids {
+        if is_spatial_alpha_effect(kid.local_name()) {
+            apply_alpha_mod_step(pkg, part, image, kid, dpi, ctx)?;
+        } else {
+            let map = alpha_mod_map(pkg, part, &src, kid, dpi, ctx)?;
+            if map.len() != n {
+                return Err(unsupported());
+            }
+            for (a, b) in acc.iter_mut().zip(map) {
+                *a = ((u32::from(*a) * u32::from(b) + 127) / 255) as u8;
+            }
+            had_map = true;
+        }
+    }
+    if had_map {
+        for (px, a) in image.px.chunks_exact_mut(4).zip(acc) {
+            px[3] = ((u32::from(px[3]) * u32::from(a) + 127) / 255) as u8;
         }
     }
     Ok(())
@@ -10921,6 +15917,7 @@ fn pic_box(pic: &Element, chain: &[super::layout_check::GroupXfrm]) -> (i64, i64
         .unwrap_or((0, 0, 0, 0))
 }
 
+#[derive(Clone)]
 struct Rgba {
     w: u32,
     h: u32,
@@ -11007,7 +16004,7 @@ fn paint_image(
     dest_w: u32,
     dest_h: u32,
     image: &Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
 ) -> Result<(), Error> {
     paint_image_covered(
         rgb,
@@ -11032,63 +16029,67 @@ fn paint_image_covered(
     dest_w: u32,
     dest_h: u32,
     image: &Rgba,
-    crop: Option<(u32, u32, u32, u32)>,
+    crop: Option<CropBox>,
     cover: impl Fn(i32, i32) -> u8,
 ) -> Result<(), Error> {
     if dest_w == 0 || dest_h == 0 {
         return Ok(());
     }
-    let (sx0, sy0, src_w, src_h) = match crop {
-        Some((x, y, w, h)) => (x, y, w, h),
-        None => (0, 0, image.w, image.h),
-    };
-    if src_w == dest_w && src_h == dest_h {
-        blit_image_window(
-            rgb, width, height, dest_x, dest_y, dest_w, dest_h, image, sx0, sy0, cover,
-        );
-        return Ok(());
-    }
-    // 放大、缩小或单轴缩放走同一套路径。位置和尺寸靠近 Office，残差不自动标通过。
-    if dest_w > MAX_PX || dest_h > MAX_PX {
-        return Err(unsupported());
-    }
-    #[cfg(windows)]
-    {
-        // 未裁的放大仍走原来的紧凑目标位图，避免改动已验收的纯放大路径。
-        // 裁后再放要把源矩形画在原图上，并按页面上的真实 dest_x/dest_y 取相位。
-        let scaled = if sx0 == 0 && sy0 == 0 && src_w == image.w && src_h == image.h {
-            scale_device_rgba(&image.px, image.w, image.h, dest_w, dest_h)
-        } else {
-            scale_device_rgba_window(
-                &image.px, image.w, image.h, sx0, sy0, src_w, src_h, dest_x, dest_y, dest_w, dest_h,
-            )
-        };
-        let Some(scaled) = scaled else {
-            return Err(unsupported());
-        };
-        let scaled = Rgba {
-            w: dest_w,
-            h: dest_h,
-            px: scaled,
-        };
-        blit_image_window(
-            rgb, width, height, dest_x, dest_y, dest_w, dest_h, &scaled, 0, 0, cover,
-        );
-    }
-    #[cfg(not(windows))]
-    {
-        // 非 Windows 没有 GDI+ 对照路径。不透明图沿用原来的最近邻，不声称与 Office 差 0。
-        // 带透明像素的放大不能静默用最近邻冒充成功。
-        let Some(source) = crop_rgba(image, sx0, sy0, src_w, src_h) else {
-            return Err(unsupported());
-        };
-        if !image_is_opaque(&source) {
+    let win = crop_window(crop, image);
+    if let Some((sx0, sy0, src_w, src_h)) = win.whole() {
+        if src_w == dest_w && src_h == dest_h {
+            blit_image_window(
+                rgb, width, height, dest_x, dest_y, dest_w, dest_h, image, sx0, sy0, cover,
+            );
+            return Ok(());
+        }
+        // 放大、缩小或单轴缩放走同一套路径。位置和尺寸靠近 Office，残差不自动标通过。
+        if dest_w > MAX_PX || dest_h > MAX_PX {
             return Err(unsupported());
         }
-        blit_image_nearest(
-            rgb, width, height, dest_x, dest_y, dest_w, dest_h, &source, cover,
-        );
+        #[cfg(windows)]
+        {
+            // 未裁的放大仍走原来的紧凑目标位图，避免改动已验收的纯放大路径。
+            // 裁后再放要把源矩形画在原图上，并按页面上的真实 dest_x/dest_y 取相位。
+            let scaled = if sx0 == 0 && sy0 == 0 && src_w == image.w && src_h == image.h {
+                scale_device_rgba(&image.px, image.w, image.h, dest_w, dest_h)
+            } else {
+                scale_device_rgba_window(
+                    &image.px, image.w, image.h, sx0, sy0, src_w, src_h, dest_x, dest_y, dest_w, dest_h,
+                )
+            };
+            let Some(scaled) = scaled else {
+                return Err(unsupported());
+            };
+            let scaled = Rgba {
+                w: dest_w,
+                h: dest_h,
+                px: scaled,
+            };
+            blit_image_window(
+                rgb, width, height, dest_x, dest_y, dest_w, dest_h, &scaled, 0, 0, cover,
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            // 非 Windows 没有 GDI+ 对照路径。不透明图沿用原来的最近邻，不声称与 Office 差 0。
+            // 带透明像素的放大不能静默用最近邻冒充成功。
+            let Some(source) = crop_rgba(image, sx0, sy0, src_w, src_h) else {
+                return Err(unsupported());
+            };
+            if !image_is_opaque(&source) {
+                return Err(unsupported());
+            }
+            blit_image_nearest(
+                rgb, width, height, dest_x, dest_y, dest_w, dest_h, &source, cover,
+            );
+        }
+        return Ok(());
     }
+    let scaled = raster_frac_window(image, win, dest_x, dest_y, dest_w, dest_h)?;
+    blit_image_window(
+        rgb, width, height, dest_x, dest_y, dest_w, dest_h, &scaled, 0, 0, cover,
+    );
     Ok(())
 }
 
@@ -11573,7 +16574,23 @@ mod tests {
     fn one_to_one_crop_keeps_the_source_pixels() {
         let xml = r#"<p:pic xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:blipFill><a:blip r:embed="rId2"/><a:srcRect l="25000" t="25000" r="25000" b="25000"/><a:stretch><a:fillRect/></a:stretch></p:blipFill></p:pic>"#;
         let doc = crate::xml::parse(xml.as_bytes()).unwrap();
-        assert_eq!(source_window(&doc.root, 4, 4).unwrap(), Some((1, 1, 2, 2)));
+        assert_eq!(
+            source_window(&doc.root, 4, 4).unwrap().and_then(CropBox::whole),
+            Some((1, 1, 2, 2))
+        );
+        let frac = concat!(
+            r#"<p:pic xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<p:blipFill><a:blip r:embed="rId2"/><a:srcRect l="12500"/>"#,
+            r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill></p:pic>"#,
+        );
+        let frac_doc = crate::xml::parse(frac.as_bytes()).unwrap();
+        let frac_win = source_window(&frac_doc.root, 4, 4).unwrap().expect("frac crop");
+        assert!(frac_win.whole().is_none(), "12.5% of 4px is not whole");
+        assert!((frac_win.x - 0.5).abs() < 1e-9);
+        assert!(frac_win.y.abs() < 1e-9);
+        assert!((frac_win.w - 3.5).abs() < 1e-9);
+        assert!((frac_win.h - 4.0).abs() < 1e-9);
     }
 
     #[test]
@@ -11587,18 +16604,18 @@ mod tests {
             0,
             1,
             720,
-            LinearGrad {
-                start: GradStop {
+            LinearGrad::ends(
+                GradStop {
                     color: [0, 0, 0],
                     alpha: 255,
                 },
-                end: GradStop {
+                GradStop {
                     color: [255, 255, 255],
                     alpha: 255,
                 },
-                ang: RIGHT_ANGLE,
-                path: None,
-            },
+                RIGHT_ANGLE,
+                None,
+            ),
         );
         let at = |y: usize| rgb[y * 3];
         assert_eq!(at(180), 105);
@@ -11614,18 +16631,18 @@ mod tests {
             0,
             1,
             720,
-            LinearGrad {
-                start: GradStop {
+            LinearGrad::ends(
+                GradStop {
                     color: [0x0B, 0x25, 0x45],
                     alpha: 255,
                 },
-                end: GradStop {
+                GradStop {
                     color: [0x1B, 0x6C, 0xA8],
                     alpha: 255,
                 },
-                ang: RIGHT_ANGLE,
-                path: None,
-            },
+                RIGHT_ANGLE,
+                None,
+            ),
         );
         assert_eq!(&navy[360 * 3..360 * 3 + 3], &[21, 82, 130]);
     }
@@ -11751,14 +16768,16 @@ mod tests {
             latin: "Calibri".to_string(),
             ea: "微软雅黑".to_string(),
         };
-        let line = cell_line(&doc.root, &fonts, true, RenderDpi::DEFAULT).unwrap();
+        let pkg = Package::create();
+        let part = "ppt/slides/slide1.xml";
+        let line = cell_line(&pkg, part, &doc.root, &fonts, true, RenderDpi::DEFAULT).unwrap();
         assert_eq!(line.latin, "Calibri");
         assert_eq!(line.ea, "微软雅黑");
         assert!(line.bold);
         assert_eq!(line.color, [255, 255, 255]);
         assert!((line.px - 24.0).abs() < 0.01, "{}", line.px);
         assert_eq!(line.align, "l");
-        let body = cell_line(&doc.root, &fonts, false, RenderDpi::DEFAULT).unwrap();
+        let body = cell_line(&pkg, part, &doc.root, &fonts, false, RenderDpi::DEFAULT).unwrap();
         assert!(!body.bold);
         assert_eq!(body.color, [0, 0, 0]);
     }
@@ -11771,7 +16790,8 @@ mod tests {
             latin: "Calibri".to_string(),
             ea: "微软雅黑".to_string(),
         };
-        let line = cell_line(&doc.root, &fonts, true, RenderDpi::DEFAULT).unwrap();
+        let pkg = Package::create();
+        let line = cell_line(&pkg, "ppt/slides/slide1.xml", &doc.root, &fonts, true, RenderDpi::DEFAULT).unwrap();
         assert_eq!(line.latin, "Arial");
         assert_eq!(line.ea, "宋体");
         assert!(!line.bold);
@@ -11901,7 +16921,9 @@ mod tests {
     fn para_lines_keep_text_after_a_break() {
         let xml = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1800"><a:solidFill><a:srgbClr val="112233"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>AAAA</a:t></a:r><a:br/><a:r><a:rPr sz="1800"><a:solidFill><a:srgbClr val="112233"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>BBBB</a:t></a:r></a:p>"#;
         let doc = crate::xml::parse(xml.as_bytes()).unwrap();
-        let lines = para_lines(&doc.root, RenderDpi::DEFAULT);
+        let pkg = Package::create();
+        let part = "ppt/slides/slide1.xml";
+        let lines = para_lines(&pkg, part, &doc.root, RenderDpi::DEFAULT, None);
         assert_eq!(
             lines
                 .iter()
@@ -11912,9 +16934,45 @@ mod tests {
         assert_eq!(lines[1].color, [0x11, 0x22, 0x33]);
         assert_eq!(lines[1].latin, "Calibri");
         assert_eq!(
-            para_line(&doc.root, RenderDpi::DEFAULT).unwrap().text,
+            para_line(&pkg, part, &doc.root, RenderDpi::DEFAULT).unwrap().text,
             "AAAA"
         );
+    }
+
+    #[test]
+    fn text_line_italic_and_cap_all_and_field_text() {
+        let italic = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1800" i="1"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>HHHHHH</a:t></a:r></a:p>"#;
+        let cap = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1800" cap="all"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>hhhhhh</a:t></a:r></a:p>"#;
+        let field = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:fld id="{00000000-0000-0000-0000-000000000001}" type="slidenum"><a:rPr sz="1800"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>HHHHHH</a:t></a:fld></a:p>"#;
+        let pkg = Package::create();
+        let part = "ppt/slides/slide1.xml";
+        let italic_line = para_line(&pkg, part, &crate::xml::parse(italic.as_bytes()).unwrap().root, RenderDpi::DEFAULT).unwrap();
+        assert!(italic_line.italic, "rPr i=1 should set italic");
+        assert_eq!(italic_line.text, "HHHHHH");
+        let cap_line = para_line(&pkg, part, &crate::xml::parse(cap.as_bytes()).unwrap().root, RenderDpi::DEFAULT).unwrap();
+        assert_eq!(cap_line.text, "HHHHHH");
+        assert!(!cap_line.italic);
+        let field_line = para_line(&pkg, part, &crate::xml::parse(field.as_bytes()).unwrap().root, RenderDpi::DEFAULT).unwrap();
+        assert_eq!(field_line.text, "HHHHHH");
+        assert_eq!(field_line.latin, "Calibri");
+    }
+
+    #[test]
+    fn para_lines_read_spcpts_and_indent() {
+        let xml = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:pPr algn="l" marL="457200" indent="91440"><a:spcBef><a:spcPts val="2400"/></a:spcBef><a:spcAft><a:spcPts val="1200"/></a:spcAft></a:pPr><a:r><a:rPr sz="1800"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>AAAA</a:t></a:r></a:p>"#;
+        let pkg = Package::create();
+        let line = para_line(
+            &pkg,
+            "ppt/slides/slide1.xml",
+            &crate::xml::parse(xml.as_bytes()).unwrap().root,
+            RenderDpi::DEFAULT,
+        )
+        .unwrap();
+        assert!((line.space_before - 32.0).abs() < 0.01, "{}", line.space_before);
+        assert!((line.space_after - 16.0).abs() < 0.01, "{}", line.space_after);
+        assert!((line.margin_left - 48.0).abs() < 0.01, "{}", line.margin_left);
+        assert!((line.first_indent - 9.6).abs() < 0.01, "{}", line.first_indent);
+        assert_eq!(line.align, "l");
     }
 
     #[test]
@@ -11931,18 +16989,18 @@ mod tests {
             0,
             10,
             1,
-            LinearGrad {
-                start: GradStop {
+            LinearGrad::ends(
+                GradStop {
                     color: [255, 0, 0],
                     alpha: 128,
                 },
-                end: GradStop {
+                GradStop {
                     color: [255, 0, 0],
                     alpha: 128,
                 },
-                ang: 0,
-                path: None,
-            },
+                0,
+                None,
+            ),
         );
         let over =
             |dst: u8, src: u8| ((u16::from(src) * 128 + u16::from(dst) * 127 + 127) / 255) as u8;
@@ -11966,18 +17024,18 @@ mod tests {
             0,
             96,
             1,
-            LinearGrad {
-                start: GradStop {
+            LinearGrad::ends(
+                GradStop {
                     color: [255, 0, 0],
                     alpha: 128,
                 },
-                end: GradStop {
+                GradStop {
                     color: [0, 0, 255],
                     alpha: 128,
                 },
-                ang: 0,
-                path: None,
-            },
+                0,
+                None,
+            ),
         );
         let at = |x: usize| [rgb[x * 3], rgb[x * 3 + 1], rgb[x * 3 + 2]];
         // 与 Office 16.0 96x48 半透明红到蓝金样的端点和中点一致。
@@ -11994,6 +17052,7 @@ mod tests {
             text: "AAAA".to_string(),
             px,
             bold: false,
+            italic: false,
             color: [0, 0, 0],
             latin: "Calibri".to_string(),
             ea: String::new(),
@@ -12001,6 +17060,11 @@ mod tests {
             sym: String::new(),
             lang: String::new(),
             align: "l".to_string(),
+            space_before: 0.0,
+            space_after: 0.0,
+            margin_left: 0.0,
+            first_indent: 0.0,
+            alpha: 255,
         };
         assert!((line_em(&line(24.0)) - 28.8).abs() < 1e-9);
         assert!((line_em(&line(48.0)) - 57.6).abs() < 1e-9);
@@ -12885,6 +17949,7 @@ mod tests {
             text: "AAAA".to_string(),
             px: (pt * 96.0 / 72.0) as f32,
             bold: false,
+            italic: false,
             color: [0, 0, 0],
             latin: "Calibri".to_string(),
             ea: String::new(),
@@ -12892,6 +17957,11 @@ mod tests {
             sym: String::new(),
             lang: String::new(),
             align: "l".to_string(),
+            space_before: 0.0,
+            space_after: 0.0,
+            margin_left: 0.0,
+            first_indent: 0.0,
+            alpha: 255,
         };
         let office_first = [
             (12.0, 5),
@@ -12911,7 +17981,7 @@ mod tests {
                 text: "BBBB".to_string(),
                 ..line(pt)
             };
-            paint_text_block(&[row, second], 0, 0, 400, 400, "t", &mut rgb, width, height);
+            paint_text_block(&[row, second], 0, 0, 400, 400, "t", false, &mut rgb, width, height);
             let ink_rows: Vec<i32> = (0..height as i32)
                 .filter(|&y| {
                     (0..width as i32).any(|x| {
@@ -13021,33 +18091,327 @@ mod tests {
         let on = Some(MediumStyle2Look {
             first_row: true,
             band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
         });
-        assert_eq!(medium_style2_cell_fill(on, Some(accent), 0), Some(accent));
+        assert_eq!(medium_style2_cell_fill(on, Some(accent), 0, 1, 3, 3), Some(accent));
         assert_eq!(
-            medium_style2_cell_fill(on, Some(accent), 1),
+            medium_style2_cell_fill(on, Some(accent), 1, 1, 3, 3),
             Some([208, 216, 232])
         );
         assert_eq!(
-            medium_style2_cell_fill(on, Some(accent), 2),
+            medium_style2_cell_fill(on, Some(accent), 2, 1, 3, 3),
             Some([233, 237, 244])
         );
         let off = Some(MediumStyle2Look {
             first_row: false,
             band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
         });
         assert_eq!(
-            medium_style2_cell_fill(off, Some(accent), 0),
+            medium_style2_cell_fill(off, Some(accent), 0, 1, 3, 3),
             Some([208, 216, 232])
         );
         assert_eq!(
-            medium_style2_cell_fill(off, Some(accent), 1),
+            medium_style2_cell_fill(off, Some(accent), 1, 1, 3, 3),
             Some([233, 237, 244])
         );
         let no_band = Some(MediumStyle2Look {
             first_row: false,
             band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
         });
-        assert_eq!(medium_style2_cell_fill(no_band, Some(accent), 0), None);
-        assert_eq!(medium_style2_cell_fill(None, Some(accent), 0), None);
+        assert_eq!(medium_style2_cell_fill(no_band, Some(accent), 0, 1, 3, 3), None);
+        assert_eq!(medium_style2_cell_fill(None, Some(accent), 0, 1, 3, 3), None);
+        let first_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: true,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(medium_style2_cell_fill(first_col, Some(accent), 1, 0, 3, 3), Some(accent));
+        assert_eq!(
+            medium_style2_cell_fill(first_col, Some(accent), 1, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        let last_row = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: true,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(medium_style2_cell_fill(last_row, Some(accent), 2, 1, 3, 3), Some(accent));
+        let last_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: true,
+            band_col: false,
+        });
+        assert_eq!(medium_style2_cell_fill(last_col, Some(accent), 1, 2, 3, 3), Some(accent));
+        assert_eq!(
+            medium_style2_cell_fill(last_col, Some(accent), 1, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        let band_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            medium_style2_cell_fill(band_col, Some(accent), 1, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(band_col, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(band_col, Some(accent), 2, 2, 3, 3),
+            Some([208, 216, 232])
+        );
+    }
+
+    #[test]
+    fn medium_style1_cell_fill_uses_slot_header_and_80_white_bands() {
+        let accent = [79, 129, 189];
+        let on = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(medium_style1_cell_fill(on, Some(accent), 0, 1, 3, 3), Some(accent));
+        assert_eq!(
+            medium_style1_cell_fill(on, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(on, Some(accent), 2, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+        let first_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: true,
+            last_row: true,
+            last_col: true,
+            band_col: false,
+        });
+        // firstCol / lastRow / lastCol do not recolor cells.
+        assert_eq!(
+            medium_style1_cell_fill(first_col, Some(accent), 1, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(first_col, Some(accent), 2, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+        let no_first = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style1_cell_fill(no_first, Some(accent), 0, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(no_first, Some(accent), 1, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+        let band_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(medium_style1_cell_fill(band_col, Some(accent), 0, 1, 3, 3), Some(accent));
+        assert_eq!(
+            medium_style1_cell_fill(band_col, Some(accent), 1, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(band_col, Some(accent), 1, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+        let no_band = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style1_cell_fill(no_band, Some(accent), 1, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+    }
+
+    #[test]
+    fn medium_style4_cell_fill_uses_80_header_and_60_80_bands_only_when_first_and_band() {
+        let accent = [79, 129, 189];
+        let on = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: true,
+            last_row: true,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(on, Some(accent), 0, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(on, Some(accent), 1, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(on, Some(accent), 2, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        let no_band = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(medium_style4_cell_fill(no_band, Some(accent), 0, 1, 3, 3), None);
+        let no_first = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(medium_style4_cell_fill(no_first, Some(accent), 0, 1, 3, 3), None);
+    }
+
+    #[test]
+    fn builtin_table_grid_style_id_is_the_ms_oe376_guid() {
+        assert!(is_builtin_table_grid_style(
+            "{5940675A-B579-460E-94D1-54222C63F5DA}"
+        ));
+        assert!(is_builtin_table_grid_style(
+            "{5940675a-b579-460e-94d1-54222c63f5da}"
+        ));
+        assert!(!is_builtin_table_grid_style(
+            "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"
+        ));
+        assert!(!is_builtin_table_grid_style(
+            "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"
+        ));
+    }
+
+    #[test]
+    fn dark_style2_base_cell_fill_uses_dk1_header_and_60_80_bands() {
+        let accent = [0, 0, 0];
+        let on = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: true,
+            last_row: true,
+            last_col: true,
+            band_col: false,
+        });
+        assert_eq!(dark_style2_cell_fill(on, Some(accent), 0, 1, 3, 3), Some(accent));
+        assert_eq!(
+            dark_style2_cell_fill(on, Some(accent), 1, 0, 3, 3),
+            Some([203, 203, 203])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(on, Some(accent), 2, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+        let band_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(dark_style2_cell_fill(band_col, Some(accent), 0, 1, 3, 3), Some(accent));
+        assert_eq!(
+            dark_style2_cell_fill(band_col, Some(accent), 1, 0, 3, 3),
+            Some([203, 203, 203])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(band_col, Some(accent), 1, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+        let no_band = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            dark_style2_cell_fill(no_band, Some(accent), 1, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+        let no_first = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            dark_style2_cell_fill(no_first, Some(accent), 0, 1, 3, 3),
+            Some([203, 203, 203])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(no_first, Some(accent), 1, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+    }
+
+    #[test]
+    fn dark_style2_scheme_is_only_the_base_guid() {
+        assert_eq!(
+            dark_style2_scheme("{5202B0CA-FC54-4496-8BCA-5EF66A818D29}"),
+            Some("dk1")
+        );
+        // 双槽 Accent 变体不发明。
+        assert_eq!(
+            dark_style2_scheme("{0660B408-B3CF-4A94-85FC-2B1E0A45F4A2}"),
+            None
+        );
+        assert_eq!(
+            dark_style2_scheme("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"),
+            None
+        );
     }
 }
