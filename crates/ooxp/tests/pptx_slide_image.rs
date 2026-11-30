@@ -4238,6 +4238,309 @@ fn shape_field_text_matches_the_stored_run() {
     assert_eq!((w, field), (w2, plain), "a:fld should paint its stored a:t");
 }
 
+fn with_rpr_solid_fill(xml: String, fill: &str) -> String {
+    let start = xml
+        .find("<a:rPr")
+        .unwrap_or_else(|| panic!("missing a:rPr {xml}"));
+    let rel = xml[start..]
+        .find("<a:solidFill>")
+        .unwrap_or_else(|| panic!("missing rPr solidFill {xml}"));
+    let fill_start = start + rel;
+    let rel_end = xml[fill_start..]
+        .find("</a:solidFill>")
+        .unwrap_or_else(|| panic!("unterminated rPr solidFill {xml}"));
+    let fill_end = fill_start + rel_end + "</a:solidFill>".len();
+    format!("{}{}{}", &xml[..fill_start], fill, &xml[fill_end..])
+}
+
+fn export_text_run_fill(tag: &str, text: &str, fill: &str) -> (u32, Vec<u8>) {
+    let src = text_shape_deck(tag, text);
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        let xml = with_run_rpr(xml, "");
+        with_rpr_solid_fill(xml, fill)
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+fn with_first_ppr(xml: String, attrs: &str, children: &str) -> String {
+    let ppr = if children.is_empty() {
+        format!(r#"<a:pPr {attrs}/>"#)
+    } else {
+        format!(r#"<a:pPr {attrs}>{children}</a:pPr>"#)
+    };
+    if let Some(start) = xml.find("<a:pPr") {
+        let rel_end = xml[start..]
+            .find('>')
+            .unwrap_or_else(|| panic!("unterminated a:pPr {xml}"));
+        let end = start + rel_end;
+        let old = xml[start..=end].to_string();
+        if old.ends_with("/>") {
+            return xml.replacen(&old, &ppr, 1);
+        }
+        let mut tag = old.trim_end_matches('>').to_string();
+        if !attrs.is_empty() {
+            tag.push(' ');
+            tag.push_str(attrs);
+        }
+        tag.push('>');
+        tag.push_str(children);
+        xml.replacen(&old, &tag, 1)
+    } else {
+        let start = xml
+            .find("<a:p>")
+            .or_else(|| xml.find("<a:p "))
+            .unwrap_or_else(|| panic!("missing a:p {xml}"));
+        let rel_end = xml[start..]
+            .find('>')
+            .unwrap_or_else(|| panic!("unterminated a:p {xml}"));
+        let at = start + rel_end + 1;
+        format!("{}{}{}", &xml[..at], ppr, &xml[at..])
+    }
+}
+
+fn insert_after_first_para(xml: String, second: &str) -> String {
+    let start = xml
+        .find("<a:p>")
+        .or_else(|| xml.find("<a:p "))
+        .unwrap_or_else(|| panic!("missing a:p {xml}"));
+    let rel_end = xml[start..]
+        .find("</a:p>")
+        .unwrap_or_else(|| panic!("unterminated a:p {xml}"));
+    let at = start + rel_end + "</a:p>".len();
+    format!("{}{}{}", &xml[..at], second, &xml[at..])
+}
+
+fn export_two_para(tag: &str, first_spc: &str, second_spc: &str) -> (u32, Vec<u8>) {
+    let src = text_shape_deck(tag, "AAAA");
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        let xml = with_run_rpr(xml, "");
+        let xml = with_first_ppr(xml, r#"algn="l""#, first_spc);
+        let second = format!(
+            r#"<a:p><a:pPr algn="l">{second_spc}</a:pPr><a:r><a:rPr lang="en-US" sz="4400" dirty="0"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>BBBB</a:t></a:r></a:p>"#
+        );
+        insert_after_first_para(xml, &second)
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+fn export_text_ppr(tag: &str, text: &str, attrs: &str) -> (u32, Vec<u8>) {
+    let src = text_shape_deck(tag, text);
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        let xml = with_run_rpr(xml, "");
+        with_first_ppr(xml, attrs, "")
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+fn text_box_has_ink(rgb: &[u8], w: u32) -> bool {
+    (100..360).any(|x| (110..170).any(|y| pixel(rgb, w, x, y) != [0xAA, 0xBB, 0xCC]))
+}
+
+fn strip_table_style(xml: String) -> String {
+    let Some(start) = xml.find("<a:tableStyleId>") else {
+        return xml;
+    };
+    let rel = xml[start..]
+        .find("</a:tableStyleId>")
+        .unwrap_or_else(|| panic!("unterminated tableStyleId {xml}"));
+    let end = start + rel + "</a:tableStyleId>".len();
+    format!("{}{}", &xml[..start], &xml[end..])
+}
+
+fn with_first_tcpr_inner(xml: String, inner: &str) -> String {
+    let start = xml
+        .find("<a:tcPr")
+        .unwrap_or_else(|| panic!("missing a:tcPr {xml}"));
+    let rel_end = xml[start..]
+        .find('>')
+        .unwrap_or_else(|| panic!("unterminated a:tcPr {xml}"));
+    let end = start + rel_end;
+    let old = xml[start..=end].to_string();
+    let replaced = if old.ends_with("/>") {
+        format!("<a:tcPr>{inner}</a:tcPr>")
+    } else {
+        format!("{}{}", old, inner)
+    };
+    xml.replacen(&old, &replaced, 1)
+}
+
+fn export_plain_table(tag: &str, edit: impl FnOnce(String) -> String) -> (u32, Vec<u8>) {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "tables": [{
+                    "rows": 1,
+                    "cols": 1,
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 3657600,
+                    "cy": 1828800,
+                    "cells": [[{ "text": "" }]]
+                }]
+            }]
+        }
+    }));
+    let mid = tmp(&format!("{tag}-bg"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [{ "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" }]
+    }));
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&mid, &painted, |xml| edit(strip_table_style(xml)));
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+#[test]
+fn shape_text_scheme_accent1_differs_from_black() {
+    let (w, black) = export_text_run("tx-clr-black", "HHHHHH", "");
+    let (w2, scheme) = export_text_run_fill(
+        "tx-clr-scheme",
+        "HHHHHH",
+        r#"<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>"#,
+    );
+    assert_eq!(w, w2);
+    assert_ne!(black, scheme, "schemeClr accent1 should not paint as black");
+    assert!(text_box_has_ink(&scheme, w), "scheme text should leave ink");
+    let bg = [0xAA, 0xBB, 0xCC];
+    let ink = (100..360).find_map(|x| {
+        (110..170).find_map(|y| {
+            let p = pixel(&scheme, w, x, y);
+            (p != bg && p != [0, 0, 0]).then_some(p)
+        })
+    });
+    let ink = ink.expect("scheme text should leave non-black ink");
+    assert!(
+        ink[2] > ink[0] && ink[1] > 40,
+        "scheme accent1 ink should be bluish, got {ink:?}"
+    );
+}
+
+#[test]
+fn shape_text_prst_red_matches_srgb_red() {
+    let (w, srgb) = export_text_run_fill(
+        "tx-clr-srgb-red",
+        "HHHHHH",
+        r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#,
+    );
+    let (w2, prst) = export_text_run_fill(
+        "tx-clr-prst-red",
+        "HHHHHH",
+        r#"<a:solidFill><a:prstClr val="red"/></a:solidFill>"#,
+    );
+    assert_eq!(
+        (w, srgb),
+        (w2, prst),
+        "prstClr red should match srgb FF0000"
+    );
+}
+
+#[test]
+fn shape_text_lummod_differs_from_plain_red() {
+    let (w, red) = export_text_run_fill(
+        "tx-clr-red",
+        "HHHHHH",
+        r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#,
+    );
+    let (w2, dim) = export_text_run_fill(
+        "tx-clr-lummod",
+        "HHHHHH",
+        r#"<a:solidFill><a:srgbClr val="FF0000"><a:lumMod val="50000"/></a:srgbClr></a:solidFill>"#,
+    );
+    let (w3, black) = export_text_run("tx-clr-lummod-black", "HHHHHH", "");
+    assert_eq!(w, w2);
+    assert_eq!(w, w3);
+    assert_ne!(dim, red, "lumMod should change the red fill");
+    assert_ne!(dim, black, "lumMod should not fall back to black");
+    assert!(text_box_has_ink(&dim, w), "lumMod text should leave ink");
+}
+
+#[test]
+fn shape_text_spc_bef_matches_spc_aft_and_differs_from_tight() {
+    let (w, tight) = export_two_para("tx-spc-tight", "", "");
+    let (w2, before) = export_two_para(
+        "tx-spc-bef",
+        "",
+        r#"<a:spcBef><a:spcPts val="2400"/></a:spcBef>"#,
+    );
+    let (w3, after) = export_two_para(
+        "tx-spc-aft",
+        r#"<a:spcAft><a:spcPts val="2400"/></a:spcAft>"#,
+        "",
+    );
+    assert_eq!(w, w2);
+    assert_eq!(w, w3);
+    assert_ne!(before, tight, "spcBef 24pt should move the second paragraph");
+    assert_eq!(
+        (w2, before),
+        (w3, after),
+        "spcBef on the second para should match spcAft on the first"
+    );
+}
+
+#[test]
+fn shape_text_marl_matches_indent_and_differs_from_flush() {
+    let (w, flush) = export_text_ppr("tx-marl-flush", "HHHHHH", r#"algn="l""#);
+    let (w2, marl) = export_text_ppr("tx-marl", "HHHHHH", r#"algn="l" marL="457200""#);
+    let (w3, indent) = export_text_ppr("tx-indent", "HHHHHH", r#"algn="l" indent="457200""#);
+    assert_eq!(w, w2);
+    assert_eq!(w, w3);
+    assert_ne!(marl, flush, "marL should shift a single left-aligned line");
+    assert_eq!(
+        (w2, marl),
+        (w3, indent),
+        "single-line marL should match first-line indent"
+    );
+}
+
+const EXPLICIT_CELL_BORDERS: &str = concat!(
+    r#"<a:lnL w="25400" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnL>"#,
+    r#"<a:lnR w="25400" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnR>"#,
+    r#"<a:lnT w="25400" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnT>"#,
+    r#"<a:lnB w="25400" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnB>"#,
+);
+
+fn is_redish(p: [u8; 3]) -> bool {
+    p[0] > 150 && p[1] < 40 && p[2] < 40
+}
+
+#[test]
+fn table_scheme_cell_fill_uses_accent1() {
+    let (w, ctrl) = export_plain_table("tbl-scheme-ctrl", |xml| xml);
+    let (w2, filled) = export_plain_table("tbl-scheme-fill", |xml| {
+        with_first_tcpr_inner(
+            xml,
+            r#"<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>"#,
+        )
+    });
+    assert_eq!(w, w2);
+    assert_eq!(pixel(&ctrl, w, 136, 136), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&filled, w, 136, 136), [0x4F, 0x81, 0xBD]);
+}
+
+#[test]
+fn table_explicit_solid_borders_paint_red() {
+    let (w, ctrl) = export_plain_table("tbl-border-ctrl", |xml| xml);
+    let (w2, bordered) = export_plain_table("tbl-border-red", |xml| {
+        with_first_tcpr_inner(xml, EXPLICIT_CELL_BORDERS)
+    });
+    assert_eq!(w, w2);
+    let has_red = (94..99).any(|x| (140..180).any(|y| is_redish(pixel(&bordered, w, x, y))));
+    assert!(has_red, "explicit solid left edge should paint red");
+    let ctrl_red = (94..99).any(|x| (140..180).any(|y| is_redish(pixel(&ctrl, w, x, y))));
+    assert!(!ctrl_red, "control table should not have a red edge");
+}
+
+
 fn assert_page(path: &Path, color: [u8; 3]) {
     let out = tmp("theme-png").with_extension("png");
     run_ok(json!({

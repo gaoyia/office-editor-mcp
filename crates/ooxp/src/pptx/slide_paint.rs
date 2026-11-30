@@ -1155,7 +1155,7 @@ fn paint_preset_geom(
         emu_px(cy, dpi),
     );
     if tw > 0 && th > 0 {
-        paint_tx(sp, tx, ty, tw, th, rgb, width, height, dpi);
+        paint_tx(pkg, part, sp, tx, ty, tw, th, rgb, width, height, dpi);
     }
     Ok(())
 }
@@ -4464,7 +4464,7 @@ fn paint_rect(
                             face,
                         );
                         let effects = parse_shape_effects(pkg, part, sp_pr)?;
-                        paint_rect_inner_and_tx(
+                        paint_rect_inner_and_tx(pkg, part,
                             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
                         );
                         return Ok(());
@@ -4496,7 +4496,7 @@ fn paint_rect(
                     emu_px(cx, dpi),
                     emu_px(cy, dpi),
                 );
-                paint_rect_inner_and_tx(
+                paint_rect_inner_and_tx(pkg, part,
                     sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
                 );
             }
@@ -4518,7 +4518,7 @@ fn paint_rect(
         ) {
             return Err(unsupported());
         }
-        paint_rect_inner_and_tx(
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, stroked.x, stroked.y, stroked.w,
             stroked.h,
         );
@@ -4526,14 +4526,14 @@ fn paint_rect(
     }
     if let Some((color, x, y, w, h)) = plain_rect(sp, chain, dpi) {
         fill_rect(rgb, width, height, x, y, w, h, color);
-        paint_rect_inner_and_tx(
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
     }
     if let Some((color, alpha, x, y, w, h)) = translucent_rect(sp, chain, dpi) {
         blend_rect(rgb, width, height, x, y, w, h, color, alpha);
-        paint_rect_inner_and_tx(
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
@@ -4541,7 +4541,7 @@ fn paint_rect(
     if let Some((x, y, w, h)) = plain_box(sp, chain, dpi) {
         if let Some(color) = scheme_rect_color(pkg, part, sp_pr)? {
             fill_rect(rgb, width, height, x, y, w, h, color);
-            paint_rect_inner_and_tx(
+            paint_rect_inner_and_tx(pkg, part,
                 sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
             );
             return Ok(());
@@ -4593,7 +4593,7 @@ fn paint_rect(
                 emu_px(cx, dpi),
                 emu_px(cy, dpi),
             );
-            paint_rect_inner_and_tx(
+            paint_rect_inner_and_tx(pkg, part,
                 sp, sp_pr, chain, dpi, rgb, width, height, &effects, tx, ty, tw, th,
             );
         }
@@ -4610,7 +4610,7 @@ fn paint_rect(
         return Ok(());
     }
     if sp_pr.child_by_local("noFill").is_some() && line_is_clear(sp_pr) {
-        paint_rect_inner_and_tx(
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
@@ -4620,7 +4620,7 @@ fn paint_rect(
             fill_gradient(rgb, width, height, x, y, w, h, grad);
         }
         overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
-        paint_rect_inner_and_tx(
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
@@ -4641,7 +4641,7 @@ fn paint_rect(
             |_, _| 255,
         )?;
         overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
-        paint_rect_inner_and_tx(
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
@@ -4650,7 +4650,7 @@ fn paint_rect(
         let patt = parse_patt_fill(pkg, part, fill)?;
         paint_patt_box(rgb, width, height, x, y, w, h, patt, dpi);
         overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
-        paint_rect_inner_and_tx(
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
         return Ok(());
@@ -4666,7 +4666,7 @@ fn paint_rect(
             }
         }
         overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
-        paint_rect_inner_and_tx(
+        paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
     }
@@ -5259,7 +5259,7 @@ fn paint_turned_rect_remainder(
         emu_px(cx, dpi),
         emu_px(cy, dpi),
     );
-    paint_rect_inner_and_tx(
+    paint_rect_inner_and_tx(pkg, part,
         sp, sp_pr, chain, dpi, rgb, width, height, effects, tx, ty, tw, th,
     );
     Ok(())
@@ -5347,7 +5347,7 @@ fn paint_ellipse(
                 y1,
                 |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
             );
-            paint_tx(
+            paint_tx(pkg, part,
                 sp,
                 oval.x.round() as i32,
                 oval.y.round() as i32,
@@ -5430,7 +5430,7 @@ fn paint_ellipse(
         y1,
         |px, py| cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255),
     );
-    paint_tx(
+    paint_tx(pkg, part,
         sp,
         oval.x.round() as i32,
         oval.y.round() as i32,
@@ -5546,7 +5546,7 @@ fn paint_round(
                     }
                 },
             );
-            paint_tx(
+            paint_tx(pkg, part,
                 sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
             );
             return Ok(());
@@ -5692,7 +5692,7 @@ fn paint_round(
             }
         },
     );
-    paint_tx(
+    paint_tx(pkg, part,
         sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
     );
     Ok(())
@@ -5782,7 +5782,7 @@ fn paint_ellipse_turned(
             paint_inner_shadow_if_any(
                 rgb, width, height, dpi, effects, oval.ang, x0, y0, x1, y1, &cover,
             );
-            paint_tx(
+            paint_tx(pkg, part,
                 sp,
                 oval.x.round() as i32,
                 oval.y.round() as i32,
@@ -5846,7 +5846,7 @@ fn paint_ellipse_turned(
     paint_inner_shadow_if_any(
         rgb, width, height, dpi, effects, oval.ang, x0, y0, x1, y1, &cover,
     );
-    paint_tx(
+    paint_tx(pkg, part,
         sp,
         oval.x.round() as i32,
         oval.y.round() as i32,
@@ -5954,7 +5954,7 @@ fn paint_round_turned(
             paint_inner_shadow_if_any(
                 rgb, width, height, dpi, effects, round.ang, x0, y0, x1, y1, &cover,
             );
-            paint_tx(
+            paint_tx(pkg, part,
                 sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
             );
             return Ok(());
@@ -6038,7 +6038,7 @@ fn paint_round_turned(
     paint_inner_shadow_if_any(
         rgb, width, height, dpi, effects, round.ang, x0, y0, x1, y1, &cover,
     );
-    paint_tx(
+    paint_tx(pkg, part,
         sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
     );
     Ok(())
@@ -7468,6 +7468,10 @@ fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -
         sym: String::new(),
         lang: "zh-CN".to_string(),
         align: "ctr".to_string(),
+        space_before: 0.0,
+        space_after: 0.0,
+        margin_left: 0.0,
+        first_indent: 0.0,
     }
 }
 
@@ -8065,7 +8069,7 @@ fn paint_table(
         } else {
             let fill = pr
                 .and_then(|pr| pr.child_by_local("solidFill"))
-                .and_then(opaque_rgb)
+                .and_then(|fill| solid_fill_rgb(pkg, part, fill))
                 .or_else(|| medium_style2_cell_fill(style, accent1, span.row));
             if let Some(color) = fill {
                 fill_rect(rgb, width, height, px, py, cw, ch, color);
@@ -8090,6 +8094,8 @@ fn paint_table(
             &vertical_runs,
             &horizontal_runs,
         );
+    } else {
+        paint_explicit_table_borders(pkg, part, &grid, &xs, &ys, dpi, rgb, width, height);
     }
     for span in &grid.spans {
         let px = xs[span.col];
@@ -8097,6 +8103,8 @@ fn paint_table(
         let cw = xs[span.col + span.col_span] - px;
         let ch = ys[span.row + span.row_span] - py;
         paint_cell_text(
+            pkg,
+            part,
             grid.cells[span.row][span.col],
             &fonts,
             header_style && span.row == 0,
@@ -8282,6 +8290,82 @@ fn merge_covers_horizontal_edge(grid: &TableGrid<'_>, col: usize, edge: usize) -
 const TABLE_GRID_LN: &[&str] = &["lnL", "lnR", "lnT", "lnB", "lnTlToBr", "lnBlToTr"];
 /// 去掉表样式且单元格没有显式边线时，PowerPoint 16.0 用 2 像素、50% 黑叠在已有像素上画网格。
 const DEFAULT_TABLE_GRID_PX: i32 = 2;
+
+/// 单元格显式正交实线边框：不透明纯色或已有配色，线宽按 EMU。虚线和对角线不在这里发明。
+fn paint_explicit_table_borders(
+    pkg: &Package,
+    part: &str,
+    grid: &TableGrid<'_>,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+) {
+    for span in &grid.spans {
+        let Some(pr) = grid.cells[span.row][span.col].child_by_local("tcPr") else {
+            continue;
+        };
+        let x0 = xs[span.col];
+        let y0 = ys[span.row];
+        let x1 = xs[span.col + span.col_span];
+        let y1 = ys[span.row + span.row_span];
+        paint_explicit_cell_edge(pkg, part, pr, "lnL", true, x0, y0, y1, dpi, rgb, width, height);
+        paint_explicit_cell_edge(pkg, part, pr, "lnR", true, x1, y0, y1, dpi, rgb, width, height);
+        paint_explicit_cell_edge(pkg, part, pr, "lnT", false, y0, x0, x1, dpi, rgb, width, height);
+        paint_explicit_cell_edge(pkg, part, pr, "lnB", false, y1, x0, x1, dpi, rgb, width, height);
+    }
+}
+
+fn paint_explicit_cell_edge(
+    pkg: &Package,
+    part: &str,
+    pr: &Element,
+    name: &str,
+    vertical: bool,
+    pos: i32,
+    a0: i32,
+    a1: i32,
+    dpi: RenderDpi,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+) {
+    let Some(ln) = pr.child_by_local(name) else {
+        return;
+    };
+    if ln.child_by_local("noFill").is_some() {
+        return;
+    }
+    if let Some(dash) = ln
+        .child_by_local("prstDash")
+        .and_then(|el| el.attr("val"))
+    {
+        if dash != "solid" {
+            return;
+        }
+    }
+    let Some(fill) = ln.child_by_local("solidFill") else {
+        return;
+    };
+    let Some(color) = solid_fill_rgb(pkg, part, fill) else {
+        return;
+    };
+    let w_emu: i64 = ln
+        .attr("w")
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(9525);
+    let sw = emu_px(w_emu, dpi).max(1);
+    let half = sw / 2;
+    let lo = a0.min(a1);
+    let span = (a0 - a1).abs();
+    if vertical {
+        fill_rect(rgb, width, height, pos - half, lo - half, sw, span + sw, color);
+    } else {
+        fill_rect(rgb, width, height, lo - half, pos - half, span + sw, sw, color);
+    }
+}
 
 fn should_paint_default_table_grid(tbl: &Element) -> bool {
     if let Some(pr) = tbl.child_by_local("tblPr") {
@@ -8711,6 +8795,8 @@ fn header_is_bold_light(tbl: &Element) -> bool {
 }
 
 fn paint_cell_text(
+    pkg: &Package,
+    part: &str,
     tc: &Element,
     fonts: &MinorFonts,
     header: bool,
@@ -8740,14 +8826,21 @@ fn paint_cell_text(
     let anchor = pr.and_then(|el| el.attr("anchor")).unwrap_or("t");
     let mut lines = Vec::new();
     for para in tx.element_children().filter(|el| el.local_name() == "p") {
-        lines.extend(cell_lines(para, fonts, header, dpi));
+        lines.extend(cell_lines(pkg, part, para, fonts, header, dpi));
     }
     paint_text_block(&lines, left, top, right, bottom, anchor, rgb, width, height);
 }
 
-fn cell_lines(para: &Element, fonts: &MinorFonts, header: bool, dpi: RenderDpi) -> Vec<TextLine> {
+fn cell_lines(
+    pkg: &Package,
+    part: &str,
+    para: &Element,
+    fonts: &MinorFonts,
+    header: bool,
+    dpi: RenderDpi,
+) -> Vec<TextLine> {
     let rpr = run_rpr(para);
-    para_lines(para, dpi)
+    para_lines(pkg, part, para, dpi)
         .into_iter()
         .map(|mut line| {
             if line.latin.is_empty() {
@@ -8768,8 +8861,17 @@ fn cell_lines(para: &Element, fonts: &MinorFonts, header: bool, dpi: RenderDpi) 
 }
 
 #[cfg(test)]
-fn cell_line(para: &Element, fonts: &MinorFonts, header: bool, dpi: RenderDpi) -> Option<TextLine> {
-    cell_lines(para, fonts, header, dpi).into_iter().next()
+fn cell_line(
+    pkg: &Package,
+    part: &str,
+    para: &Element,
+    fonts: &MinorFonts,
+    header: bool,
+    dpi: RenderDpi,
+) -> Option<TextLine> {
+    cell_lines(pkg, part, para, fonts, header, dpi)
+        .into_iter()
+        .next()
 }
 
 fn run_rpr(para: &Element) -> Option<&Element> {
@@ -8779,6 +8881,8 @@ fn run_rpr(para: &Element) -> Option<&Element> {
 }
 
 fn paint_tx(
+    pkg: &Package,
+    part: &str,
     sp: &Element,
     x: i32,
     y: i32,
@@ -8811,7 +8915,7 @@ fn paint_tx(
     let anchor = body.and_then(|el| el.attr("anchor")).unwrap_or("t");
     let mut lines: Vec<TextLine> = Vec::new();
     for para in tx.element_children().filter(|el| el.local_name() == "p") {
-        lines.extend(para_lines(para, dpi));
+        lines.extend(para_lines(pkg, part, para, dpi));
     }
     paint_text_block(&lines, left, top, right, bottom, anchor, rgb, width, height);
 }
@@ -8843,10 +8947,13 @@ fn paint_text_block(
         _ => f64::from(top),
     };
     for (line, em) in lines.iter().zip(heights) {
-        if em <= 0.0 {
+        if em <= 0.0 && line.space_before <= 0.0 && line.space_after <= 0.0 {
             continue;
         }
-        let wrapped = wrap_text(&line.text, f64::from(inner_w), |piece| {
+        cursor_y += line.space_before;
+        let line_left = f64::from(left) + line.margin_left;
+        let line_w = (f64::from(right) - line_left).max(0.0);
+        let wrapped = wrap_text(&line.text, line_w.max(1.0), |piece| {
             piece_width(line, piece)
         });
         for (index, piece) in wrapped.iter().enumerate() {
@@ -8854,10 +8961,11 @@ fn paint_text_block(
                 cursor_y += em;
             }
             let tw = piece_width(line, piece);
+            let indent = if index == 0 { line.first_indent } else { 0.0 };
             let mut cursor_x = match line.align.as_str() {
-                "ctr" => f64::from(left) + (f64::from(inner_w) - tw) / 2.0,
+                "ctr" => line_left + indent + (line_w - indent - tw) / 2.0,
                 "r" => f64::from(right) - tw,
-                _ => f64::from(left),
+                _ => line_left + indent,
             };
             let spans = face_spans(line, piece);
             let line_ascent = spans
@@ -8879,6 +8987,7 @@ fn paint_text_block(
             }
         }
         cursor_y += em;
+        cursor_y += line.space_after;
     }
 }
 
@@ -8894,14 +9003,30 @@ struct TextLine {
     sym: String,
     lang: String,
     align: String,
+    space_before: f64,
+    space_after: f64,
+    margin_left: f64,
+    first_indent: f64,
 }
 
-fn para_lines(para: &Element, dpi: RenderDpi) -> Vec<TextLine> {
-    let align = para
-        .child_by_local("pPr")
+fn para_lines(pkg: &Package, part: &str, para: &Element, dpi: RenderDpi) -> Vec<TextLine> {
+    let ppr = para.child_by_local("pPr");
+    let align = ppr
         .and_then(|el| el.attr("algn"))
         .unwrap_or("l")
         .to_string();
+    let space_before = para_spc_px(ppr, "spcBef", dpi);
+    let space_after = para_spc_px(ppr, "spcAft", dpi);
+    let margin_left = ppr
+        .and_then(|el| el.attr("marL"))
+        .and_then(|raw| raw.parse().ok())
+        .map(|emu| emu_f(emu, dpi))
+        .unwrap_or(0.0);
+    let first_indent = ppr
+        .and_then(|el| el.attr("indent"))
+        .and_then(|raw| raw.parse().ok())
+        .map(|emu| emu_f(emu, dpi))
+        .unwrap_or(0.0);
     let mut lines = Vec::new();
     let mut text = String::new();
     let mut rpr: Option<&Element> = None;
@@ -8916,6 +9041,8 @@ fn para_lines(para: &Element, dpi: RenderDpi) -> Vec<TextLine> {
             rpr.take(),
             align.clone(),
             dpi,
+            pkg,
+            part,
         ));
     };
     for child in para.element_children() {
@@ -8933,15 +9060,35 @@ fn para_lines(para: &Element, dpi: RenderDpi) -> Vec<TextLine> {
         }
     }
     flush(&mut text, &mut rpr);
+    if let Some(first) = lines.first_mut() {
+        first.space_before = space_before;
+        first.margin_left = margin_left;
+        first.first_indent = first_indent;
+    }
+    if let Some(last) = lines.last_mut() {
+        last.space_after = space_after;
+        last.margin_left = margin_left;
+    }
+    for line in lines.iter_mut().skip(1) {
+        line.margin_left = margin_left;
+        line.first_indent = 0.0;
+    }
     lines
 }
 
 #[cfg(test)]
-fn para_line(para: &Element, dpi: RenderDpi) -> Option<TextLine> {
-    para_lines(para, dpi).into_iter().next()
+fn para_line(pkg: &Package, part: &str, para: &Element, dpi: RenderDpi) -> Option<TextLine> {
+    para_lines(pkg, part, para, dpi).into_iter().next()
 }
 
-fn text_line(text: String, rpr: Option<&Element>, align: String, dpi: RenderDpi) -> TextLine {
+fn text_line(
+    text: String,
+    rpr: Option<&Element>,
+    align: String,
+    dpi: RenderDpi,
+    pkg: &Package,
+    part: &str,
+) -> TextLine {
     let sz = rpr
         .and_then(|el| el.attr("sz"))
         .and_then(|raw| raw.parse::<f32>().ok())
@@ -8960,7 +9107,7 @@ fn text_line(text: String, rpr: Option<&Element>, align: String, dpi: RenderDpi)
     };
     let color = rpr
         .and_then(|el| el.child_by_local("solidFill"))
-        .and_then(opaque_rgb)
+        .and_then(|fill| solid_fill_rgb(pkg, part, fill))
         .unwrap_or([0, 0, 0]);
     TextLine {
         text,
@@ -8974,6 +9121,10 @@ fn text_line(text: String, rpr: Option<&Element>, align: String, dpi: RenderDpi)
         sym: typeface(rpr, "sym"),
         lang: rpr.and_then(|el| el.attr("lang")).unwrap_or("").to_string(),
         align,
+        space_before: 0.0,
+        space_after: 0.0,
+        margin_left: 0.0,
+        first_indent: 0.0,
     }
 }
 
@@ -8984,6 +9135,23 @@ fn open_slide_face(line: &TextLine, name: &str) -> Option<Face> {
     } else {
         Face::open_named(line.px, line.bold, name)
     }
+}
+
+fn para_spc_px(ppr: Option<&Element>, name: &str, dpi: RenderDpi) -> f64 {
+    let Some(ppr) = ppr else {
+        return 0.0;
+    };
+    let Some(spc) = ppr.child_by_local(name) else {
+        return 0.0;
+    };
+    let Some(pts) = spc.child_by_local("spcPts") else {
+        return 0.0;
+    };
+    let Ok(val) = pts.attr("val").unwrap_or("").parse::<f64>() else {
+        return 0.0;
+    };
+    // spcPts 是百分之一磅；24 磅 = 2400。
+    dpi.pt_to_px_font(val / 100.0)
 }
 
 fn typeface(rpr: Option<&Element>, slot: &str) -> String {
@@ -11078,6 +11246,8 @@ fn paint_rect_inner_shadow(
 }
 
 fn paint_rect_inner_and_tx(
+    pkg: &Package,
+    part: &str,
     sp: &Element,
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
@@ -11096,7 +11266,7 @@ fn paint_rect_inner_and_tx(
             if three.projects_mesh() {
                 paint_rect_inner_shadow(sp_pr, chain, dpi, rgb, width, height, effects);
                 if w > 0 && h > 0 {
-                    paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+                    paint_tx(pkg, part, sp, x, y, w, h, rgb, width, height, dpi);
                 }
                 return;
             }
@@ -11124,7 +11294,7 @@ fn paint_rect_inner_and_tx(
     }
     paint_rect_inner_shadow(sp_pr, chain, dpi, rgb, width, height, effects);
     if w > 0 && h > 0 {
-        paint_tx(sp, x, y, w, h, rgb, width, height, dpi);
+        paint_tx(pkg, part, sp, x, y, w, h, rgb, width, height, dpi);
     }
 }
 
@@ -12177,6 +12347,15 @@ fn line_is_clear(sp_pr: &Element) -> bool {
         })
 }
 
+fn solid_fill_rgb(pkg: &Package, part: &str, fill: &Element) -> Option<[u8; 3]> {
+    if let Some(color) = opaque_rgb(fill) {
+        return Some(color);
+    }
+    let clr = only_child(fill)?;
+    let (color, alpha) = color_rgba(pkg, part, clr)?;
+    (alpha == 255).then_some(color)
+}
+
 fn opaque_rgb(fill: &Element) -> Option<[u8; 3]> {
     let clr = fill.child_by_local("srgbClr")?;
     for child in clr.element_children() {
@@ -12300,7 +12479,7 @@ fn paint_turned_rect_grad_or_blip(
     overlay_turned_rect_line(
         pkg, part, sp_pr, rgb, width, height, dpi, &ring, xf, yf, wf, hf,
     )?;
-    paint_rect_inner_and_tx(
+    paint_rect_inner_and_tx(pkg, part,
         sp, sp_pr, chain, dpi, rgb, width, height, effects, tx, ty, tw, th,
     );
     Ok(true)
@@ -15852,14 +16031,16 @@ mod tests {
             latin: "Calibri".to_string(),
             ea: "微软雅黑".to_string(),
         };
-        let line = cell_line(&doc.root, &fonts, true, RenderDpi::DEFAULT).unwrap();
+        let pkg = Package::create();
+        let part = "ppt/slides/slide1.xml";
+        let line = cell_line(&pkg, part, &doc.root, &fonts, true, RenderDpi::DEFAULT).unwrap();
         assert_eq!(line.latin, "Calibri");
         assert_eq!(line.ea, "微软雅黑");
         assert!(line.bold);
         assert_eq!(line.color, [255, 255, 255]);
         assert!((line.px - 24.0).abs() < 0.01, "{}", line.px);
         assert_eq!(line.align, "l");
-        let body = cell_line(&doc.root, &fonts, false, RenderDpi::DEFAULT).unwrap();
+        let body = cell_line(&pkg, part, &doc.root, &fonts, false, RenderDpi::DEFAULT).unwrap();
         assert!(!body.bold);
         assert_eq!(body.color, [0, 0, 0]);
     }
@@ -15872,7 +16053,8 @@ mod tests {
             latin: "Calibri".to_string(),
             ea: "微软雅黑".to_string(),
         };
-        let line = cell_line(&doc.root, &fonts, true, RenderDpi::DEFAULT).unwrap();
+        let pkg = Package::create();
+        let line = cell_line(&pkg, "ppt/slides/slide1.xml", &doc.root, &fonts, true, RenderDpi::DEFAULT).unwrap();
         assert_eq!(line.latin, "Arial");
         assert_eq!(line.ea, "宋体");
         assert!(!line.bold);
@@ -16002,7 +16184,9 @@ mod tests {
     fn para_lines_keep_text_after_a_break() {
         let xml = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1800"><a:solidFill><a:srgbClr val="112233"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>AAAA</a:t></a:r><a:br/><a:r><a:rPr sz="1800"><a:solidFill><a:srgbClr val="112233"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>BBBB</a:t></a:r></a:p>"#;
         let doc = crate::xml::parse(xml.as_bytes()).unwrap();
-        let lines = para_lines(&doc.root, RenderDpi::DEFAULT);
+        let pkg = Package::create();
+        let part = "ppt/slides/slide1.xml";
+        let lines = para_lines(&pkg, part, &doc.root, RenderDpi::DEFAULT);
         assert_eq!(
             lines
                 .iter()
@@ -16013,7 +16197,7 @@ mod tests {
         assert_eq!(lines[1].color, [0x11, 0x22, 0x33]);
         assert_eq!(lines[1].latin, "Calibri");
         assert_eq!(
-            para_line(&doc.root, RenderDpi::DEFAULT).unwrap().text,
+            para_line(&pkg, part, &doc.root, RenderDpi::DEFAULT).unwrap().text,
             "AAAA"
         );
     }
@@ -16023,15 +16207,35 @@ mod tests {
         let italic = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1800" i="1"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>HHHHHH</a:t></a:r></a:p>"#;
         let cap = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1800" cap="all"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>hhhhhh</a:t></a:r></a:p>"#;
         let field = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:fld id="{00000000-0000-0000-0000-000000000001}" type="slidenum"><a:rPr sz="1800"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>HHHHHH</a:t></a:fld></a:p>"#;
-        let italic_line = para_line(&crate::xml::parse(italic.as_bytes()).unwrap().root, RenderDpi::DEFAULT).unwrap();
+        let pkg = Package::create();
+        let part = "ppt/slides/slide1.xml";
+        let italic_line = para_line(&pkg, part, &crate::xml::parse(italic.as_bytes()).unwrap().root, RenderDpi::DEFAULT).unwrap();
         assert!(italic_line.italic, "rPr i=1 should set italic");
         assert_eq!(italic_line.text, "HHHHHH");
-        let cap_line = para_line(&crate::xml::parse(cap.as_bytes()).unwrap().root, RenderDpi::DEFAULT).unwrap();
+        let cap_line = para_line(&pkg, part, &crate::xml::parse(cap.as_bytes()).unwrap().root, RenderDpi::DEFAULT).unwrap();
         assert_eq!(cap_line.text, "HHHHHH");
         assert!(!cap_line.italic);
-        let field_line = para_line(&crate::xml::parse(field.as_bytes()).unwrap().root, RenderDpi::DEFAULT).unwrap();
+        let field_line = para_line(&pkg, part, &crate::xml::parse(field.as_bytes()).unwrap().root, RenderDpi::DEFAULT).unwrap();
         assert_eq!(field_line.text, "HHHHHH");
         assert_eq!(field_line.latin, "Calibri");
+    }
+
+    #[test]
+    fn para_lines_read_spcpts_and_indent() {
+        let xml = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:pPr algn="l" marL="457200" indent="91440"><a:spcBef><a:spcPts val="2400"/></a:spcBef><a:spcAft><a:spcPts val="1200"/></a:spcAft></a:pPr><a:r><a:rPr sz="1800"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>AAAA</a:t></a:r></a:p>"#;
+        let pkg = Package::create();
+        let line = para_line(
+            &pkg,
+            "ppt/slides/slide1.xml",
+            &crate::xml::parse(xml.as_bytes()).unwrap().root,
+            RenderDpi::DEFAULT,
+        )
+        .unwrap();
+        assert!((line.space_before - 32.0).abs() < 0.01, "{}", line.space_before);
+        assert!((line.space_after - 16.0).abs() < 0.01, "{}", line.space_after);
+        assert!((line.margin_left - 48.0).abs() < 0.01, "{}", line.margin_left);
+        assert!((line.first_indent - 9.6).abs() < 0.01, "{}", line.first_indent);
+        assert_eq!(line.align, "l");
     }
 
     #[test]
@@ -16119,6 +16323,10 @@ mod tests {
             sym: String::new(),
             lang: String::new(),
             align: "l".to_string(),
+            space_before: 0.0,
+            space_after: 0.0,
+            margin_left: 0.0,
+            first_indent: 0.0,
         };
         assert!((line_em(&line(24.0)) - 28.8).abs() < 1e-9);
         assert!((line_em(&line(48.0)) - 57.6).abs() < 1e-9);
@@ -17011,6 +17219,10 @@ mod tests {
             sym: String::new(),
             lang: String::new(),
             align: "l".to_string(),
+            space_before: 0.0,
+            space_after: 0.0,
+            margin_left: 0.0,
+            first_indent: 0.0,
         };
         let office_first = [
             (12.0, 5),
