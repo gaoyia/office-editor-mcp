@@ -999,7 +999,7 @@ pub(super) fn paint_bar(
                     sec.crossing(),
                     sec.reversed,
                     Some(true),
-                );
+                )?;
             }
             if chart
                 .series
@@ -1060,7 +1060,7 @@ pub(super) fn paint_bar(
                 scale.crossing(),
                 scale.reversed,
                 None,
-            );
+            )?;
         }
         draw_clustered_bars(canvas, chart, &plot, axis_min, axis_max, scale.crossing(), scale.reversed, None);
         // bar+col: official keeps bar-axis display (cats on the left, values
@@ -2209,7 +2209,7 @@ pub(super) fn paint(
                         sec.crossing(),
                         sec.reversed,
                         Some(true),
-                    );
+                    )?;
                 }
                 if chart
                     .series
@@ -2324,7 +2324,7 @@ pub(super) fn paint(
                         sec.crossing(),
                         sec.reversed,
                         Some(true),
-                    );
+                    )?;
                 }
                 if chart
                     .series
@@ -2405,7 +2405,7 @@ pub(super) fn paint(
                     scale.crossing(),
                     scale.reversed,
                     Some(false),
-                );
+                )?;
                 let sec_kind = chart
                     .series
                     .iter()
@@ -2457,7 +2457,7 @@ pub(super) fn paint(
                         sec.crossing(),
                         sec.reversed,
                         Some(true),
-                    );
+                    )?;
                 }
             } else {
                 paint_combo_layers(
@@ -3911,7 +3911,7 @@ fn paint_combo_layers(
             origin,
             reversed,
             group_secondary,
-        );
+        )?;
     }
     if chart
         .series
@@ -4233,6 +4233,37 @@ pub(super) fn stroke_run_style(canvas: &mut Canvas, points: &[(f64, f64)], style
     }
 }
 
+
+fn stroke_area_outline(
+    canvas: &mut Canvas,
+    run: &[(f64, f64)],
+    ser: &Series,
+    color: [u8; 3],
+) -> Result<(), Error> {
+    // Official PowerPoint 16 paints official-like a:prstDash on an area
+    // outline. Reuse the existing dashed stroke on the same top run that
+    // a solid area outline already uses. Solid outlines stay on stroke_run
+    // so already-painted area strokes are unchanged.
+    if !ser.line_visible || ser.line_width <= 0.0 {
+        return Ok(());
+    }
+    if ser.line_dash.is_some() {
+        if let Some(style) = stroke::Style::new(ser.line_width, ser.line_cap) {
+            stroke_run_pattern_join(
+                canvas,
+                run,
+                style,
+                ser.line_dash.as_deref(),
+                ser.line_join,
+                color,
+            )?;
+        }
+    } else {
+        stroke_run(canvas, run, ser.line_width, color);
+    }
+    Ok(())
+}
+
 pub(super) fn draw_areas(
     canvas: &mut Canvas,
     chart: &ColumnChart,
@@ -4242,16 +4273,16 @@ pub(super) fn draw_areas(
     origin: f64,
     reversed: bool,
     group_secondary: Option<bool>,
-) {
+) -> Result<(), Error> {
     let cats = chart.categories.len().max(1) as f64;
     let slot = (plot.w + 1.0) / cats;
     if slot <= 0.0 {
-        return;
+        return Ok(());
     }
     let zero_y = y_map(origin.clamp(axis_min, axis_max), axis_min, axis_max, plot, None, reversed);
     if chart.stacking != Stacking::Clustered {
-        draw_stacked_areas(canvas, chart, plot, axis_min, axis_max, reversed);
-        return;
+        draw_stacked_areas(canvas, chart, plot, axis_min, axis_max, reversed)?;
+        return Ok(());
     }
     for ser in &chart.series {
         if ser.plot_kind != PlotKind::StandardArea {
@@ -4281,17 +4312,13 @@ pub(super) fn draw_areas(
                 }
                 _ => {
                     fill_area_run_paint(canvas, &run, zero_y, paint);
-                    if ser.line_visible && ser.line_width > 0.0 {
-                        stroke_run(canvas, &run, ser.line_width, stroke);
-                    }
+                    stroke_area_outline(canvas, &run, ser, stroke)?;
                     run.clear();
                 }
             }
         }
         fill_area_run_paint(canvas, &run, zero_y, paint);
-        if ser.line_visible && ser.line_width > 0.0 {
-            stroke_run(canvas, &run, ser.line_width, stroke);
-        }
+        stroke_area_outline(canvas, &run, ser, stroke)?;
         let mut samples = Vec::new();
         for (ci, value) in ser.values.iter().enumerate() {
             let Some(v) = value.filter(|n| n.is_finite()) else {
@@ -4314,6 +4341,7 @@ pub(super) fn draw_areas(
         };
         draw_official_like_trendline_err_bars(canvas, ser, &samples, y_at);
     }
+    Ok(())
 }
 
 pub(super) fn draw_stacked_areas(
@@ -4323,7 +4351,7 @@ pub(super) fn draw_stacked_areas(
     axis_min: f64,
     axis_max: f64,
     reversed: bool,
-) {
+) -> Result<(), Error> {
     let cats = chart.categories.len().max(1) as f64;
     let percent = chart.stacking == Stacking::PercentStacked;
     let group: Vec<&Series> = chart
@@ -4339,9 +4367,7 @@ pub(super) fn draw_stacked_areas(
         for ci in 0..ser.values.len() {
             let Some((base, end)) = stack_cumulative(&group, ci, si, percent) else {
                 fill_area_bands(canvas, &tops, &bases, fill);
-                if ser.line_visible && ser.line_width > 0.0 {
-                    stroke_run(canvas, &tops, ser.line_width, stroke);
-                }
+                stroke_area_outline(canvas, &tops, ser, stroke)?;
                 tops.clear();
                 bases.clear();
                 continue;
@@ -4367,10 +4393,9 @@ pub(super) fn draw_stacked_areas(
             bases.push((x, y_base));
         }
         fill_area_bands(canvas, &tops, &bases, fill);
-        if ser.line_visible && ser.line_width > 0.0 {
-            stroke_run(canvas, &tops, ser.line_width, stroke);
-        }
+        stroke_area_outline(canvas, &tops, ser, stroke)?;
     }
+    Ok(())
 }
 
 pub(super) fn category_x_midcat(plot: &Rect, ci: usize, cats: f64) -> f64 {
@@ -5209,7 +5234,7 @@ fn draw_areas_horizontal(
     origin: f64,
     reversed: bool,
     group_secondary: Option<bool>,
-) {
+) -> Result<(), Error> {
     let _cats = chart.categories.len().max(1);
     let x_zero = x_of_dir(
         origin.clamp(axis_min, axis_max),
@@ -5245,18 +5270,15 @@ fn draw_areas_horizontal(
                 }
                 _ => {
                     fill_horizontal_area_run(canvas, &run, x_zero, paint);
-                    if ser.line_visible && ser.line_width > 0.0 {
-                        stroke_run(canvas, &run, ser.line_width, stroke);
-                    }
+                    stroke_area_outline(canvas, &run, ser, stroke)?;
                     run.clear();
                 }
             }
         }
         fill_horizontal_area_run(canvas, &run, x_zero, paint);
-        if ser.line_visible && ser.line_width > 0.0 {
-            stroke_run(canvas, &run, ser.line_width, stroke);
-        }
+        stroke_area_outline(canvas, &run, ser, stroke)?;
     }
+    Ok(())
 }
 
 fn fill_horizontal_area_run(

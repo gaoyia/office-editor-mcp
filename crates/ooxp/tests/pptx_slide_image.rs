@@ -16857,6 +16857,79 @@ fn percent_line_smooth_export() {
     );
 }
 
+fn area_dash_xml(xml: String) -> String {
+    first_ser_prst_dash_xml(xml)
+}
+
+fn stacked_area_dash_xml(xml: String) -> String {
+    first_ser_prst_dash_xml(stacked_area_xml(xml))
+}
+
+fn percent_area_dash_xml(xml: String) -> String {
+    first_ser_prst_dash_xml(percent_area_xml(xml))
+}
+
+fn col_dlbl_numfmt_0_000_xml(xml: String) -> String {
+    show_val_numfmt_code_xml(xml, "0.000")
+}
+
+#[test]
+fn area_dash_export() {
+    // Official PowerPoint 16 Export of a clustered-area series with
+    // official-like a:prstDash=dash reuses the existing dashed stroke on
+    // the area outline. Residuals stay under review. Excel leftover still
+    // rejects a dashed area pen.
+    export_chart_ok(
+        "cht-area-dash",
+        "area",
+        series_ser_two(),
+        Some(area_dash_xml),
+    );
+}
+
+#[test]
+fn stacked_area_dash_export() {
+    // Official PowerPoint 16 Export of a stacked-area series with
+    // official-like a:prstDash=dash reuses the existing dashed stroke on
+    // the area outline. Residuals stay under review. Excel leftover still
+    // rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-area-dash",
+        "area",
+        series_ser_two(),
+        Some(stacked_area_dash_xml),
+    );
+}
+
+#[test]
+fn percent_area_dash_export() {
+    // Official PowerPoint 16 Export of a percentStacked-area series with
+    // official-like a:prstDash=dash reuses the existing dashed stroke on
+    // the area outline. Residuals stay under review. Excel leftover still
+    // rejects the encoding.
+    export_chart_ok(
+        "cht-percent-area-dash",
+        "area",
+        series_ser_two(),
+        Some(percent_area_dash_xml),
+    );
+}
+
+#[test]
+fn col_dlbl_numfmt_0_000_export() {
+    // Official PowerPoint 16 Export of clustered-column showVal with
+    // dLbl numFmt formatCode=0.000 paints three decimal places. Residuals
+    // stay under review. This is a third locked literal, not a general
+    // format engine. Excel leftover still rejects a non-General format.
+    export_chart_ok(
+        "cht-col-dlbl-numfmt-0-000",
+        "col",
+        series_ser_two(),
+        Some(col_dlbl_numfmt_0_000_xml),
+    );
+}
+
+
 
 
 

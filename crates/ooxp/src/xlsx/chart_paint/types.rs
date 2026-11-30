@@ -211,6 +211,7 @@ pub(super) enum LabelNumFormat {
     General,
     FixedOne,
     FixedTwo,
+    FixedThree,
 }
 
 /// Slide-only label content flags. Excel leftover paths keep showCatName
@@ -926,4 +927,7 @@ pub(super) struct AreaSeriesStyle {
     pub(super) line_visible: bool,
     pub(super) line_width: f64,
     pub(super) line_color: Option<[u8; 3]>,
+    /// Slide-only official-like area outline `a:prstDash`. Excel leftover
+    /// still rejects a dashed area pen.
+    pub(super) dash: Option<std::sync::Arc<stroke::DashPattern>>,
 }

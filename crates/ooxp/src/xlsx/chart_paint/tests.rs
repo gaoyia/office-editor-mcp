@@ -5799,6 +5799,14 @@
             value_label_text_formatted(1.25, LabelNumFormat::General),
             Some("1.25".to_owned())
         );
+        assert_eq!(
+            value_label_text_formatted(2.0, LabelNumFormat::FixedThree),
+            Some("2.000".to_owned())
+        );
+        assert_eq!(
+            value_label_text_formatted(1.234, LabelNumFormat::FixedThree),
+            Some("1.234".to_owned())
+        );
         let xml = standard_line_xml(
             &line_ser(
                 0,

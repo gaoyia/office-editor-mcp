@@ -1911,7 +1911,7 @@ pub(super) fn read_chart_hosted(
                 area_linear = area.linear;
                 LineSeriesStyle {
         join: stroke::Join::Round,
-        dash: None,
+        dash: area.dash,
                 cap: stroke::Cap::Round,
                     color: area.fill,
                     visible: area.line_visible,
@@ -5331,6 +5331,7 @@ pub(super) fn read_area_series(
     let mut line_visible = false;
     let mut line_width = dpi.pt_to_px_font(2.25);
     let mut line_color = None;
+    let mut dash = None;
     let mut saw_fill = false;
     let mut saw_hidden_ext = false;
     if let Some(sp) = ser.child_by_local("spPr") {
@@ -5376,10 +5377,20 @@ pub(super) fn read_area_series(
                             return Err(unsupported());
                         }
                     }
-                    let line = read_solid_ln(child, accents, line_width, dpi)?;
+                    // Official PowerPoint 16 paints an area series with an
+                    // official-like a:prstDash. A slide reuses the existing
+                    // dashed stroke on the area outline. Non-round caps and
+                    // the explicit-pen path stay NI. Excel leftover still
+                    // rejects a dashed area pen.
+                    let line = if slide {
+                        read_ln_ex(child, accents, line_width, dpi, false, true)?
+                    } else {
+                        read_solid_ln(child, accents, line_width, dpi)?
+                    };
                     line_visible = line.visible;
                     line_width = line.width;
                     line_color = line.color;
+                    dash = line.dash;
                 }
                 "effectLst" => {
                     if child.element_children().next().is_some() {
@@ -5405,6 +5416,7 @@ pub(super) fn read_area_series(
         line_visible,
         line_width,
         line_color,
+        dash,
     })
 }
 
@@ -5836,6 +5848,13 @@ pub(super) fn value_label_text_formatted(value: f64, format: LabelNumFormat) -> 
                 Some(format!("{value:.2}"))
             }
         }
+        LabelNumFormat::FixedThree => {
+            if !value.is_finite() || value.abs() >= 100_000_000_000.0 {
+                None
+            } else {
+                Some(format!("{value:.3}"))
+            }
+        }
     }
 }
 
@@ -6147,6 +6166,12 @@ pub(super) fn read_value_label_spec(
                         // column showVal labels with formatCode=0.0 as one
                         // fixed decimal. Other codes stay unsupported.
                         num_format = LabelNumFormat::FixedOne;
+                    } else if slide && code == "0.000" {
+                        // Official PowerPoint 16 paints clustered-column
+                        // showVal labels with formatCode=0.000 as three
+                        // fixed decimals. A third locked literal, not a
+                        // general format engine. Other codes stay unsupported.
+                        num_format = LabelNumFormat::FixedThree;
                     } else {
                         return Err(unsupported());
                     }
