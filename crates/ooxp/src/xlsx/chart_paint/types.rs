@@ -165,6 +165,11 @@ pub(super) struct LineSeriesStyle {
     pub(super) width: f64,
     pub(super) marker: MarkerKind,
     pub(super) marker_color: Option<[u8; 3]>,
+    /// Slide-only official-like marker `a:noFill` (hollow stroke). Excel
+    /// leftover still rejects marker noFill and skips the chart.
+    pub(super) marker_hollow: bool,
+    /// Official-like marker outline from `a:ln` (solid srgb, width in px).
+    pub(super) marker_line: Option<MarkerLine>,
     /// Official-like series `c:smooth=1` (scatter, or a standard lineChart
     /// series; scatterStyle smooth / smoothMarker when the flag is omitted).
     /// Close-enough interpolating cubic; not a unique official-matrix lock.
@@ -205,6 +210,9 @@ pub(super) struct Series {
     pub(super) line_dash: Option<std::sync::Arc<stroke::DashPattern>>,
     pub(super) marker: MarkerKind,
     pub(super) marker_color: Option<[u8; 3]>,
+    /// Slide-only official-like marker `a:noFill`. Excel leftover unchanged.
+    pub(super) marker_hollow: bool,
+    pub(super) marker_line: Option<MarkerLine>,
     /// Area stroke color when a solid outline is present. Lines keep this unset.
     pub(super) line_color: Option<[u8; 3]>,
     pub(super) x_values: Vec<Option<f64>>,
@@ -266,6 +274,11 @@ pub(super) struct Series {
     /// noFill) sampled in that point's rectangle. Empty when the series has no
     /// such override. Excel leftover still ignores these fills.
     pub(super) point_bar_fill: Vec<Option<SlideColBarFill>>,
+    /// Slide-only official-like column/bar series `a:ln` (opaque srgb solid,
+    /// explicit width). Excel leftover does not paint this outline.
+    pub(super) bar_outline: Option<FrameLine>,
+    /// Per-point official-like column/bar `a:ln`. Empty when none.
+    pub(super) point_bar_outline: Vec<Option<FrameLine>>,
 }
 
 /// Slide-only official-like column/bar fill, used for a series or a dPt.
@@ -277,11 +290,30 @@ pub(super) enum SlideColBarFill {
     Linear(LinearFrameGrad),
 }
 
+/// Slide-only official-like marker outline. Width is already in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct MarkerLine {
+    pub(super) color: [u8; 3],
+    pub(super) width: f64,
+}
+
+/// Slide-only official-like explicit chartSpace or plotArea fill: opaque srgb
+/// solid, official-like pattern, or official-like linear gradient. Color
+/// transforms, sysClr, scheme, blip, path shade, and noFill are not invented.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum SlideFrameFill {
+    Solid([u8; 3]),
+    Linear(LinearFrameGrad),
+    Pattern(super::pattern::PatternFill),
+}
+
 /// Per-point marker from an official-like line/scatter dPt.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct PointMarker {
     pub(super) marker: MarkerKind,
     pub(super) color: Option<[u8; 3]>,
+    pub(super) hollow: bool,
+    pub(super) line: Option<MarkerLine>,
 }
 
 /// Official-like trendline kinds currently accepted for a slide export.
@@ -382,6 +414,8 @@ impl Default for Series {
             line_dash: None,
             marker: MarkerKind::None,
             marker_color: None,
+            marker_hollow: false,
+            marker_line: None,
             line_color: None,
             x_values: Vec::new(),
             invert_if_negative: true,
@@ -410,6 +444,8 @@ impl Default for Series {
             area_pattern: None,
             area_linear: None,
             point_bar_fill: Vec::new(),
+            bar_outline: None,
+            point_bar_outline: Vec::new(),
         }
     }
 }

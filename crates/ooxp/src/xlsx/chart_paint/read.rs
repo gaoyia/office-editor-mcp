@@ -39,10 +39,13 @@ pub(super) fn read_frame_with(root: &Element, scheme: &ThemeScheme) -> Result<Fr
 }
 
 /// Slide-only official-like explicit chartSpace or plotArea fill: a single
-/// opaque `a:srgbClr` solid with no color transforms. Other fills, alpha,
-/// sysClr, or scheme colors are not invented; the caller keeps the default
-/// transparent slide chart area. Excel leftover frame parsing is unchanged.
-pub(super) fn read_slide_explicit_srgb_solid(node: &Element) -> Option<[u8; 3]> {
+/// opaque `a:srgbClr` solid with no color transforms, an official-like
+/// `a:pattFill`, or an official-like linear `a:gradFill` (srgb stops;
+/// omitted `a:lin` is horizontal). Other fills, alpha on a solid, sysClr,
+/// scheme colors, blip, and path shade are not invented; the caller keeps
+/// the default transparent slide chart area. Excel leftover frame parsing
+/// (`read_frame_with`) is unchanged.
+pub(super) fn read_slide_explicit_frame_fill(node: &Element) -> Option<SlideFrameFill> {
     let props = node.child_by_local("spPr")?;
     let mut fill = None;
     for prop in props.element_children() {
@@ -55,7 +58,18 @@ pub(super) fn read_slide_explicit_srgb_solid(node: &Element) -> Option<[u8; 3]> 
                 if color.local_name() != "srgbClr" || color.element_children().next().is_some() {
                     return None;
                 }
-                fill = Some(color_of_slot(prop, &FALLBACK_ACCENTS)?);
+                fill = Some(SlideFrameFill::Solid(color_of_slot(
+                    prop,
+                    &FALLBACK_ACCENTS,
+                )?));
+            }
+            "pattFill" if fill.is_none() => {
+                fill = Some(SlideFrameFill::Pattern(
+                    read_official_like_area_pattern(prop, FALLBACK_ACCENTS).ok()?,
+                ));
+            }
+            "gradFill" if fill.is_none() => {
+                fill = Some(SlideFrameFill::Linear(read_slide_area_grad(prop).ok()?));
             }
             "ln" | "effectLst" | "extLst" => {}
             _ => return None,
@@ -1803,10 +1817,12 @@ pub(super) fn read_chart_hosted(
                 width: 0.0,
                 marker: MarkerKind::None,
                 marker_color: None,
+                marker_hollow: false,
+                marker_line: None,
                 smooth: false,
             },
             PlotKind::StandardLine => {
-                let mut style = read_line_series(ser, accents, dpi, order, true)?;
+                let mut style = read_line_series(ser, accents, dpi, order, true, slide)?;
                 // Official F28 gold is a single standard lineChart
                 // (wrapper smooth=0) with per-series c:smooth. Combo,
                 // radar, stacked, 3D, and dashed pens stay NI on Excel.
@@ -1862,6 +1878,8 @@ pub(super) fn read_chart_hosted(
                     width: area.line_width,
                     marker: MarkerKind::None,
                     marker_color: None,
+                    marker_hollow: false,
+                    marker_line: None,
                     smooth: false,
                 }
             }
@@ -1875,7 +1893,7 @@ pub(super) fn read_chart_hosted(
                 slide,
             )?,
             PlotKind::Scatter { connect } => {
-                let mut style = read_line_series(ser, accents, dpi, order, false)?;
+                let mut style = read_line_series(ser, accents, dpi, order, false, slide)?;
                 if style.cap != stroke::Cap::Round || style.dash.is_some() { return Err(unsupported()); }
                 if !connect {
                     style.visible = false;
@@ -1917,6 +1935,8 @@ pub(super) fn read_chart_hosted(
         };
         let values_len = values.len();
         let mut series_color = style.color;
+        let mut bar_outline = None;
+        let mut point_bar_outline = vec![None; values_len];
         if slide && is_bar {
             let allow_complex_fills = matches!(
                 stacking,
@@ -1926,6 +1946,7 @@ pub(super) fn read_chart_hosted(
                 && !on_secondary;
             if allow_complex_fills {
                 if let Some(sp) = ser.child_by_local("spPr") {
+                    bar_outline = read_slide_official_like_bar_outline(sp, accents);
                     if let Some(fill) = read_slide_col_bar_complex_fill(sp, accents) {
                         match fill {
                             SlideColBarFill::NoFill => area_no_fill = true,
@@ -1964,6 +1985,8 @@ pub(super) fn read_chart_hosted(
                         continue;
                     }
                     if let Some(sp) = point.child_by_local("spPr") {
+                        point_bar_outline[index] =
+                            read_slide_official_like_bar_outline(sp, accents);
                         if let Some(fill) = read_slide_col_bar_complex_fill(sp, accents) {
                             point_bar_fill[index] = Some(fill);
                         }
@@ -2073,6 +2096,8 @@ pub(super) fn read_chart_hosted(
             line_dash: style.dash,
             marker: style.marker,
             marker_color: style.marker_color,
+            marker_hollow: style.marker_hollow,
+            marker_line: style.marker_line,
             line_color,
             x_values,
             // OOXML default invertIfNegative is true, but official stacked
@@ -2114,6 +2139,8 @@ pub(super) fn read_chart_hosted(
             area_pattern,
             area_linear,
             point_bar_fill,
+            bar_outline,
+            point_bar_outline,
         };
     }
     }
@@ -3174,7 +3201,7 @@ fn read_official_like_series_decor(
                         return Err(unsupported());
                     }
                     point_markers[index] =
-                        Some(read_official_like_line_scatter_dpt(child, accents, dpi)?);
+                        Some(read_official_like_line_scatter_dpt(child, accents, dpi, slide)?);
                 }
             }
             "trendline" => {
@@ -3203,6 +3230,7 @@ fn read_official_like_line_scatter_dpt(
     dpt: &Element,
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
+    slide: bool,
 ) -> Result<PointMarker, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     if !official_like_flag_off(dpt, "bubble3D") {
@@ -3216,7 +3244,7 @@ fn read_official_like_line_scatter_dpt(
                 if marker.is_some() {
                     return Err(unsupported());
                 }
-                marker = Some(read_official_like_dpt_marker(child, accents, dpi)?);
+                marker = Some(read_official_like_dpt_marker(child, accents, dpi, slide)?);
             }
             "extLst" => {
                 if !official_like_inert_unique_id_ext_lst(child) {
@@ -3228,10 +3256,12 @@ fn read_official_like_line_scatter_dpt(
     }
     // Require an explicit marker symbol and size. An omitted dPt marker
     // would need an invented default color/symbol, which stays NI.
-    let (kind, color) = marker.ok_or_else(unsupported)?;
+    let (kind, color, hollow, line) = marker.ok_or_else(unsupported)?;
     Ok(PointMarker {
         marker: kind,
         color,
+        hollow,
+        line,
     })
 }
 
@@ -3239,7 +3269,8 @@ fn read_official_like_dpt_marker(
     marker: &Element,
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
-) -> Result<(MarkerKind, Option<[u8; 3]>), Error> {
+    slide: bool,
+) -> Result<(MarkerKind, Option<[u8; 3]>, bool, Option<MarkerLine>), Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let symbol = marker
         .child_by_local("symbol")
@@ -3254,6 +3285,8 @@ fn read_official_like_dpt_marker(
         return Err(unsupported());
     }
     let mut marker_color = None;
+    let mut hollow = false;
+    let mut line = None;
     for child in marker.element_children() {
         match child.local_name() {
             "symbol" | "size" => {}
@@ -3264,9 +3297,22 @@ fn read_official_like_dpt_marker(
                             marker_color =
                                 Some(color_of_slot(sp, &accents).ok_or_else(unsupported)?);
                         }
-                        "noFill" => return Err(unsupported()),
+                        "noFill" => {
+                            if !slide {
+                                return Err(unsupported());
+                            }
+                            hollow = true;
+                        }
                         "ln" => {
-                            let _ = read_solid_ln(sp, accents, 1.0, dpi)?;
+                            let style = read_solid_ln(sp, accents, 1.0, dpi)?;
+                            if let Some(color) = style.color {
+                                if style.visible && style.width > 0.0 {
+                                    line = Some(MarkerLine {
+                                        color,
+                                        width: style.width,
+                                    });
+                                }
+                            }
                         }
                         "effectLst" => {
                             if sp.element_children().next().is_some() {
@@ -3280,7 +3326,7 @@ fn read_official_like_dpt_marker(
             _ => return Err(unsupported()),
         }
     }
-    Ok((shaped_marker(symbol, size_pt, dpi), marker_color))
+    Ok((shaped_marker(symbol, size_pt, dpi), marker_color, hollow, line))
 }
 
 fn read_official_like_area_dpt(dpt: &Element, accents: [[u8; 3]; 6]) -> Result<(), Error> {
@@ -4164,6 +4210,7 @@ pub(super) fn read_line_series(
     dpi: RenderDpi,
     slot: usize,
     explicit_pens: bool,
+    slide: bool,
 ) -> Result<LineSeriesStyle, Error> {
     // Official-like standard line series may set c:smooth=1. The
     // StandardLine arm still rejects combo / radar / stacked / 3D /
@@ -4188,7 +4235,8 @@ pub(super) fn read_line_series(
     if color.is_none() {
         color = series_color(ser, accents);
     }
-    let (marker, marker_color) = read_line_marker(ser, accents, dpi, slot)?;
+    let (marker, marker_color, marker_hollow, marker_line) =
+        read_line_marker(ser, accents, dpi, slot, slide)?;
     Ok(LineSeriesStyle {
         dash,
         cap,
@@ -4198,6 +4246,8 @@ pub(super) fn read_line_series(
         width,
         marker,
         marker_color,
+        marker_hollow,
+        marker_line,
         smooth: flag(ser, "smooth").unwrap_or(false),
     })
 }
@@ -4251,6 +4301,8 @@ pub(super) fn read_line_sp_pr(
         width,
         marker: MarkerKind::None,
         marker_color: None,
+        marker_hollow: false,
+        marker_line: None,
         smooth: false,
     })
 }
@@ -4462,6 +4514,8 @@ pub(super) fn read_ln_with_caps(ln: &Element, accents: [[u8;3];6], default_width
         width,
         marker: MarkerKind::None,
         marker_color: None,
+        marker_hollow: false,
+        marker_line: None,
         smooth: false,
     })
 }
@@ -4471,11 +4525,14 @@ pub(super) fn read_line_marker(
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
     slot: usize,
-) -> Result<(MarkerKind, Option<[u8; 3]>), Error> {
+    slide: bool,
+) -> Result<(MarkerKind, Option<[u8; 3]>, bool, Option<MarkerLine>), Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let Some(marker) = ser.child_by_local("marker") else {
         return Ok((
             shaped_marker(default_marker_symbol(slot), OMITTED_MARKER_SIZE_PT, dpi),
+            None,
+            false,
             None,
         ));
     };
@@ -4484,7 +4541,7 @@ pub(super) fn read_line_marker(
         .and_then(|el| el.attr_local("val"))
         .unwrap_or("auto");
     if symbol == "none" {
-        return Ok((MarkerKind::None, None));
+        return Ok((MarkerKind::None, None, false, None));
     }
     let symbol = if symbol == "auto" {
         default_marker_symbol(slot)
@@ -4496,15 +4553,30 @@ pub(super) fn read_line_marker(
         return Err(unsupported());
     }
     let mut marker_color = None;
+    let mut marker_hollow = false;
+    let mut marker_line = None;
     if let Some(sp) = marker.child_by_local("spPr") {
         for child in sp.element_children() {
             match child.local_name() {
                 "solidFill" => {
                     marker_color = Some(color_of_slot(child, &accents).ok_or_else(unsupported)?);
                 }
-                "noFill" => return Err(unsupported()),
+                "noFill" => {
+                    if !slide {
+                        return Err(unsupported());
+                    }
+                    marker_hollow = true;
+                }
                 "ln" => {
-                    let _ = read_solid_ln(child, accents, 1.0, dpi)?;
+                    let style = read_solid_ln(child, accents, 1.0, dpi)?;
+                    if let Some(color) = style.color {
+                        if style.visible && style.width > 0.0 {
+                            marker_line = Some(MarkerLine {
+                                color,
+                                width: style.width,
+                            });
+                        }
+                    }
                 }
                 "effectLst" => {
                     if child.element_children().next().is_some() {
@@ -4515,7 +4587,12 @@ pub(super) fn read_line_marker(
             }
         }
     }
-    Ok((shaped_marker(symbol, size_pt, dpi), marker_color))
+    Ok((
+        shaped_marker(symbol, size_pt, dpi),
+        marker_color,
+        marker_hollow,
+        marker_line,
+    ))
 }
 
 pub(super) fn pie_first_slice_ang(wrapper: &Element) -> Result<f64, Error> {
@@ -4689,6 +4766,8 @@ pub(super) fn read_pie_series_style(
         width: 0.0,
         marker: MarkerKind::None,
         marker_color: None,
+        marker_hollow: false,
+        marker_line: None,
         smooth: false,
     })
 }
@@ -5098,6 +5177,65 @@ fn merge_point_label_visibility(
 /// or a:gradFill (srgb stops; omitted a:lin uses the horizontal default).
 /// Path shade and other fills are not invented; the caller keeps the
 /// existing default solid. Excel leftover still ignores these fills.
+/// Slide-only official-like column/bar `a:ln`: opaque srgb solid with an
+/// explicit width. Fancy dash, compound, cap, or line ends are ignored
+/// (no outline), not invented, and do not skip the chart. Excel leftover
+/// does not paint this series outline.
+fn read_slide_official_like_bar_outline(
+    sp: &Element,
+    accents: [[u8; 3]; 6],
+) -> Option<FrameLine> {
+    let ln = sp.child_by_local("ln")?;
+    if let Some(cap) = ln.attr_local("cap") {
+        if cap != "rnd" {
+            return None;
+        }
+    }
+    if let Some(cmpd) = ln.attr_local("cmpd") {
+        if cmpd != "sng" {
+            return None;
+        }
+    }
+    if let Some(algn) = ln.attr_local("algn") {
+        if algn != "ctr" {
+            return None;
+        }
+    }
+    let width_emu: f64 = ln
+        .attr_local("w")?
+        .parse()
+        .ok()
+        .filter(|v: &f64| v.is_finite() && *v > 0.0)?;
+    let mut color = None;
+    for child in ln.element_children() {
+        match child.local_name() {
+            "solidFill" if color.is_none() => {
+                if color_has_non_opaque_alpha(child) {
+                    return None;
+                }
+                let node = pie_color_node(child)?;
+                if node.local_name() != "srgbClr" || node.element_children().next().is_some() {
+                    return None;
+                }
+                color = Some(color_of_slot(child, &accents)?);
+            }
+            "prstDash" => {
+                let val = child.attr_local("val").unwrap_or("solid");
+                if val != "solid" {
+                    return None;
+                }
+            }
+            "extLst" => {}
+            _ => return None,
+        }
+    }
+    Some(FrameLine {
+        color: color?,
+        alpha: 255,
+        width_emu,
+    })
+}
+
 fn read_slide_col_bar_complex_fill(
     sp: &Element,
     accents: [[u8; 3]; 6],

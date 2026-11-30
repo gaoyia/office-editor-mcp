@@ -570,14 +570,16 @@ pub(super) fn draw_scatter(
                     (Some(x), Some(y)) if x.is_finite() && y.is_finite() => {
                         let (px, py) = points[pi];
                         pi += 1;
-                        let (marker, marker_color) = series_point_marker(ser, i);
+                        let (marker, marker_color, hollow, line) = series_point_marker(ser, i);
                         if !matches!(marker, MarkerKind::None) {
-                            paint_marker(
+                            paint_marker_styled(
                                 canvas,
                                 marker,
                                 px,
                                 py,
                                 marker_color.unwrap_or(color),
+                                hollow,
+                                line,
                             );
                         }
                     }
@@ -3288,11 +3290,14 @@ fn fmt_trend_add(v: f64) -> String {
     }
 }
 
-fn series_point_marker(ser: &Series, index: usize) -> (MarkerKind, Option<[u8; 3]>) {
+fn series_point_marker(
+    ser: &Series,
+    index: usize,
+) -> (MarkerKind, Option<[u8; 3]>, bool, Option<MarkerLine>) {
     if let Some(Some(point)) = ser.point_markers.get(index) {
-        (point.marker, point.color)
+        (point.marker, point.color, point.hollow, point.line)
     } else {
-        (ser.marker, ser.marker_color)
+        (ser.marker, ser.marker_color, ser.marker_hollow, ser.marker_line)
     }
 }
 
@@ -3862,12 +3867,20 @@ pub(super) fn draw_lines(
                 let Some(v) = plotted else {
                     continue;
                 };
-                let (marker, marker_color) = series_point_marker(ser, ci);
+                let (marker, marker_color, hollow, line) = series_point_marker(ser, ci);
                 if matches!(marker, MarkerKind::None) {
                     continue;
                 }
                 let (x, y) = line_point(v, ci, slot, plot, axis_min, axis_max, log_base, reversed);
-                paint_marker(canvas, marker, x, y, marker_color.unwrap_or(color));
+                paint_marker_styled(
+                    canvas,
+                    marker,
+                    x,
+                    y,
+                    marker_color.unwrap_or(color),
+                    hollow,
+                    line,
+                );
             }
         }
         if !stacked {
@@ -4306,6 +4319,32 @@ fn fill_area_polygon(canvas: &mut Canvas, pts: &[(f64, f64)], paint: AreaBandPai
 }
 
 pub(super) fn paint_marker(canvas: &mut Canvas, marker: MarkerKind, x: f64, y: f64, color: [u8; 3]) {
+    paint_marker_styled(canvas, marker, x, y, color, false, None);
+}
+
+fn stroke_closed_poly(canvas: &mut Canvas, pts: &[(f64, f64)], width: f64, color: [u8; 3]) {
+    if pts.len() < 2 || !(width > 0.0) {
+        return;
+    }
+    for i in 0..pts.len() {
+        let (x0, y0) = pts[i];
+        let (x1, y1) = pts[(i + 1) % pts.len()];
+        canvas.stroke_segment(x0, y0, x1, y1, width, color);
+    }
+}
+
+/// Slide-only official-like hollow markers (`a:noFill`) stroke the existing
+/// marker path. Filled markers keep the current fill. Legend keys stay filled;
+/// hollow legend swatches are a residual, not invented here.
+pub(super) fn paint_marker_styled(
+    canvas: &mut Canvas,
+    marker: MarkerKind,
+    x: f64,
+    y: f64,
+    color: [u8; 3],
+    hollow: bool,
+    line: Option<MarkerLine>,
+) {
     let MarkerKind::Shaped { symbol, size } = marker else {
         return;
     };
@@ -4313,6 +4352,77 @@ pub(super) fn paint_marker(canvas: &mut Canvas, marker: MarkerKind, x: f64, y: f
         return;
     }
     let half = size / 2.0;
+    let stroke_color = line.map(|l| l.color).unwrap_or(color);
+    let stroke_w = line
+        .map(|l| l.width)
+        .unwrap_or_else(|| canvas.dpi.scale_f(1.0));
+    if hollow {
+        match symbol {
+            MarkerSymbol::Circle => {
+                let inner = (half - stroke_w / 2.0).max(0.0);
+                let outer = half + stroke_w / 2.0;
+                canvas.fill_ring_wedge(x, y, inner, outer, 0.0, 360.0, stroke_color, 255);
+            }
+            MarkerSymbol::Square => stroke_closed_poly(
+                canvas,
+                &[
+                    (x - half, y - half),
+                    (x + half, y - half),
+                    (x + half, y + half),
+                    (x - half, y + half),
+                ],
+                stroke_w,
+                stroke_color,
+            ),
+            MarkerSymbol::Diamond => stroke_closed_poly(
+                canvas,
+                &[(x, y - half), (x + half, y), (x, y + half), (x - half, y)],
+                stroke_w,
+                stroke_color,
+            ),
+            MarkerSymbol::Triangle => stroke_closed_poly(
+                canvas,
+                &[(x, y - half), (x + half, y + half), (x - half, y + half)],
+                stroke_w,
+                stroke_color,
+            ),
+            MarkerSymbol::X | MarkerSymbol::Plus | MarkerSymbol::Star => {
+                paint_marker(canvas, marker, x, y, stroke_color);
+            }
+            MarkerSymbol::Dash => {
+                let h = canvas.dpi.pt_to_px_font(2.0);
+                let hh = h / 2.0;
+                stroke_closed_poly(
+                    canvas,
+                    &[
+                        (x - half, y - hh),
+                        (x + half, y - hh),
+                        (x + half, y + hh),
+                        (x - half, y + hh),
+                    ],
+                    stroke_w,
+                    stroke_color,
+                );
+            }
+            MarkerSymbol::Dot => {
+                let h = canvas.dpi.pt_to_px_font(2.0);
+                let hh = h / 2.0;
+                let hw = size / 4.0;
+                stroke_closed_poly(
+                    canvas,
+                    &[
+                        (x - hw, y - hh),
+                        (x + hw, y - hh),
+                        (x + hw, y + hh),
+                        (x - hw, y + hh),
+                    ],
+                    stroke_w,
+                    stroke_color,
+                );
+            }
+        }
+        return;
+    }
     match symbol {
         MarkerSymbol::Circle => canvas.fill_circle(x, y, half, color),
         MarkerSymbol::Square => canvas.fill_polygon(
@@ -4509,39 +4619,65 @@ pub(super) fn draw_bar_value(
         .point_bar_fill
         .get(index)
         .and_then(|fill| fill.as_ref());
+    let outline = series
+        .point_bar_outline
+        .get(index)
+        .and_then(|line| line.as_ref())
+        .or(series.bar_outline.as_ref());
     if matches!(point_fill, Some(SlideColBarFill::NoFill)) {
+        if let Some(line) = outline {
+            canvas.stroke_frame_rect(
+                f64::from(x0),
+                f64::from(y0),
+                f64::from(x1),
+                f64::from(y1),
+                line,
+            );
+        }
         return;
     }
     if series.area_no_fill && point_fill.is_none() {
+        if let Some(line) = outline {
+            canvas.stroke_frame_rect(
+                f64::from(x0),
+                f64::from(y0),
+                f64::from(x1),
+                f64::from(y1),
+                line,
+            );
+        }
         return;
     }
     if value >= 0.0 || !invert {
         if let Some(fill) = point_fill {
             match fill {
-                SlideColBarFill::NoFill => return,
+                SlideColBarFill::NoFill => {}
                 SlideColBarFill::Solid(solid) => {
                     canvas.fill_rect(x0, y0, x1, y1, *solid);
-                    return;
                 }
                 SlideColBarFill::Linear(grad) => {
                     canvas.fill_linear_rect(x0, y0, x1, y1, grad);
-                    return;
                 }
                 SlideColBarFill::Pattern(patt) => {
                     canvas.fill_pattern_rect(x0, y0, x1, y1, patt);
-                    return;
                 }
             }
-        }
-        if let Some(grad) = series.area_linear.as_ref() {
+        } else if let Some(grad) = series.area_linear.as_ref() {
             canvas.fill_linear_rect(x0, y0, x1, y1, grad);
-            return;
-        }
-        if let Some(patt) = series.area_pattern.as_ref() {
+        } else if let Some(patt) = series.area_pattern.as_ref() {
             canvas.fill_pattern_rect(x0, y0, x1, y1, patt);
-            return;
+        } else {
+            canvas.fill_rect(x0, y0, x1, y1, color);
         }
-        canvas.fill_rect(x0, y0, x1, y1, color);
+        if let Some(line) = outline {
+            canvas.stroke_frame_rect(
+                f64::from(x0),
+                f64::from(y0),
+                f64::from(x1),
+                f64::from(y1),
+                line,
+            );
+        }
         return;
     }
     canvas.fill_rect(x0, y0, x1, y1, [255; 3]);
@@ -4815,12 +4951,20 @@ fn draw_lines_horizontal(
                 let Some(v) = value.filter(|n| n.is_finite()) else {
                     continue;
                 };
-                let (marker, marker_color) = series_point_marker(ser, ci);
+                let (marker, marker_color, hollow, line) = series_point_marker(ser, ci);
                 if matches!(marker, MarkerKind::None) {
                     continue;
                 }
                 let (x, y) = point_at(ci, v);
-                paint_marker(canvas, marker, x, y, marker_color.unwrap_or(color));
+                paint_marker_styled(
+                    canvas,
+                    marker,
+                    x,
+                    y,
+                    marker_color.unwrap_or(color),
+                    hollow,
+                    line,
+                );
             }
         }
     }

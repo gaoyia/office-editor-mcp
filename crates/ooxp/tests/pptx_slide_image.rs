@@ -14869,6 +14869,121 @@ fn pie_dpt_patt_xml(xml: String) -> String {
     )
 }
 
+fn official_like_pct10_sppr() -> &'static str {
+    concat!(
+        r#"<c:spPr><a:pattFill prst="pct10">"#,
+        r#"<a:fgClr><a:srgbClr val="156082"/></a:fgClr>"#,
+        r#"<a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr>"#,
+        r#"</a:pattFill></c:spPr>"#,
+    )
+}
+
+fn official_like_linear_sppr() -> &'static str {
+    concat!(
+        r#"<c:spPr><a:gradFill><a:gsLst>"#,
+        r#"<a:gs pos="0"><a:srgbClr val="156082"/></a:gs>"#,
+        r#"<a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs>"#,
+        r#"</a:gsLst></a:gradFill></c:spPr>"#,
+    )
+}
+
+fn plotarea_pattfill_xml(xml: String) -> String {
+    let xml = xml.replacen("<c:plotArea>", &format!("<c:plotArea>{}", official_like_pct10_sppr()), 1);
+    assert!(xml.contains(r#"prst="pct10""#), "missing plotArea pattFill");
+    xml
+}
+
+fn plotarea_gradfill_xml(xml: String) -> String {
+    let xml = xml.replacen("<c:plotArea>", &format!("<c:plotArea>{}", official_like_linear_sppr()), 1);
+    assert!(xml.contains(r#"gradFill"#), "missing plotArea gradFill");
+    xml
+}
+
+fn chartspace_pattfill_xml(xml: String) -> String {
+    let xml = xml.replacen("<c:chart>", &format!("{}<c:chart>", official_like_pct10_sppr()), 1);
+    assert!(xml.contains(r#"prst="pct10""#), "missing chartSpace pattFill");
+    xml
+}
+
+fn chartspace_gradfill_xml(xml: String) -> String {
+    let xml = xml.replacen("<c:chart>", &format!("{}<c:chart>", official_like_linear_sppr()), 1);
+    assert!(xml.contains(r#"gradFill"#), "missing chartSpace gradFill");
+    xml
+}
+
+fn line_marker_nofill_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:marker><c:symbol val="circle"/><c:size val="10"/>"#,
+            r#"<c:spPr><a:noFill/><a:ln w="12700"><a:solidFill>"#,
+            r#"<a:srgbClr val="156082"/></a:solidFill></a:ln></c:spPr></c:marker>"#,
+        ),
+        r#"<a:noFill/>"#,
+        "missing marker noFill",
+    )
+}
+
+fn col_ser_ln_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:spPr><a:solidFill><a:srgbClr val="156082"/></a:solidFill>"#,
+            r#"<a:ln w="25400"><a:solidFill>"#,
+            r#"<a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr>"#,
+        ),
+        r#"srgbClr val="FF0000""#,
+        "missing series ln",
+    )
+}
+
+#[test]
+fn frame_patt_grad_marker_nofill_bar_ln_export() {
+    // Official PowerPoint 16 Export paints: explicit official-like plotArea
+    // or chartSpace pattFill and linear gradFill (narrow srgb parser, not
+    // full read_frame_with); series marker a:noFill as a hollow stroke; and
+    // official-like column series a:ln as a solid outline. Residuals stay
+    // under review and are not auto-marked pass. Excel leftover frame
+    // color-transform / sysClr thresholds, leftover_3d, and pie
+    // invertIfNegative stay not implemented.
+    export_chart_ok(
+        "cht-plotarea-pattfill",
+        "col",
+        series_ser_two(),
+        Some(plotarea_pattfill_xml),
+    );
+    export_chart_ok(
+        "cht-plotarea-gradfill",
+        "col",
+        series_ser_two(),
+        Some(plotarea_gradfill_xml),
+    );
+    export_chart_ok(
+        "cht-chartspace-pattfill",
+        "col",
+        series_ser_two(),
+        Some(chartspace_pattfill_xml),
+    );
+    export_chart_ok(
+        "cht-chartspace-gradfill",
+        "col",
+        series_ser_two(),
+        Some(chartspace_gradfill_xml),
+    );
+    export_chart_ok(
+        "cht-line-marker-nofill",
+        "line",
+        series_ser_two(),
+        Some(line_marker_nofill_xml),
+    );
+    export_chart_ok(
+        "cht-col-ser-ln",
+        "col",
+        series_ser_two(),
+        Some(col_ser_ln_xml),
+    );
+}
+
 #[test]
 fn ole_preview_picture_is_painted() {
     let deck = ole_preview_deck("ole-preview");
