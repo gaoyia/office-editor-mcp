@@ -294,6 +294,7 @@ pub(super) fn paint_scatter(
         }
     }
     draw_scatter(canvas, chart, &plot, &x_scale, &y_scale);
+    draw_scatter_value_labels(canvas, chart, &plot, &x_scale, &y_scale, font, gdi.as_ref(), label_px)?;
     let axis_line_x = x_of(x_scale.crossing(), x_scale.min, x_scale.max, &plot).round() as i32;
     let axis_line_y = y_of(y_scale.crossing(), y_scale.min, y_scale.max, &plot).round() as i32;
     canvas.vline_i(axis_line_x, plot_y, plot_b, INK);
@@ -1190,6 +1191,7 @@ pub(super) fn paint_pie(
         canvas.paint_fractional_plot(&plot, fill)?;
     }
     draw_pie_slices(canvas, chart, &plot);
+    draw_pie_value_labels(canvas, chart, &plot, font, gdi.as_ref(), label_px)?;
     if !title_lines.is_empty() {
         let face = title_face.as_ref().or(gdi.as_ref());
         draw_chart_title(canvas, font, face, &title_lines, title_px, title_top);
@@ -2693,6 +2695,147 @@ fn draw_official_like_drop_hi_low_up_down(
 /// official back-to-front order: area, then columns, then lines. Cluster
 /// width follows only the column series. Close-enough; not a general
 /// heterogeneous-combo lock. Plain single-kind charts take the same path.
+
+fn draw_combo_pie_in_plot(canvas: &mut Canvas, chart: &ColumnChart, plot: &Rect) {
+    let Some(ser) = chart.series.iter().find(|s| s.plot_kind == PlotKind::Pie) else {
+        return;
+    };
+    let sum: f64 = ser
+        .values
+        .iter()
+        .flatten()
+        .filter(|value| value.is_finite() && value.abs() > 0.0)
+        .map(|value| value.abs())
+        .sum();
+    if !sum.is_finite() || sum <= 0.0 {
+        return;
+    }
+    let cx = plot.x + plot.w / 2.0;
+    let cy = plot.y + plot.h / 2.0;
+    let radius = plot.w.min(plot.h) / 2.0;
+    if radius <= 0.5 {
+        return;
+    }
+    let mut start = chart.first_slice_ang.rem_euclid(360.0);
+    for (index, value) in ser.values.iter().enumerate() {
+        let Some(value) = *value else {
+            continue;
+        };
+        if !value.is_finite() || value.abs() <= 0.0 {
+            continue;
+        }
+        let end = start + 360.0 * (value.abs() / sum);
+        let color = chart.accents[index % 6];
+        canvas.fill_wedge(cx, cy, radius, start, end, color, 255);
+        start = end;
+    }
+}
+
+fn draw_pie_value_labels(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    plot: &Rect,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    px: f32,
+) -> Result<(), Error> {
+    let Some(ser) = chart.series.first() else {
+        return Ok(());
+    };
+    if ser.value_label.is_none() {
+        return Ok(());
+    }
+    let sum: f64 = ser
+        .values
+        .iter()
+        .flatten()
+        .filter(|value| value.is_finite() && value.abs() > 0.0)
+        .map(|value| value.abs())
+        .sum();
+    if !sum.is_finite() || sum <= 0.0 {
+        return Ok(());
+    }
+    let cx = plot.x + plot.w / 2.0;
+    let cy = plot.y + plot.h / 2.0;
+    let radius = plot.w.min(plot.h) / 2.0;
+    if radius <= 0.5 {
+        return Ok(());
+    }
+    let mut start = chart.first_slice_ang.rem_euclid(360.0);
+    for value in ser.values.iter() {
+        let Some(value) = *value else {
+            continue;
+        };
+        if !value.is_finite() || value.abs() <= 0.0 {
+            continue;
+        }
+        let end = start + 360.0 * (value.abs() / sum);
+        let mid = (start + end) / 2.0;
+        let mid_rad = mid.to_radians();
+        let Some(text) = value_label_text(value) else {
+            start = end;
+            continue;
+        };
+        let w = text_width(font, gdi, &text, px);
+        let h = value_label_height(font, gdi, px);
+        let x = cx + mid_rad.sin() * radius * 0.55;
+        let y = cy - mid_rad.cos() * radius * 0.55;
+        draw_text(canvas, font, gdi, &text, x - w / 2.0, y - h / 2.0, px, INK);
+        start = end;
+    }
+    Ok(())
+}
+
+fn draw_scatter_value_labels(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    plot: &Rect,
+    x_scale: &axis::Scale,
+    y_scale: &axis::Scale,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    px: f32,
+) -> Result<(), Error> {
+    let pad = canvas.dpi.pt_to_px_font(6.0);
+    for ser in &chart.series {
+        if ser.value_label.is_none() {
+            continue;
+        }
+        for (i, value) in ser.values.iter().enumerate() {
+            let Some(value) = value.filter(|n| n.is_finite()) else {
+                continue;
+            };
+            let Some(x_value) = ser.x_values.get(i).copied().flatten() else {
+                continue;
+            };
+            if !x_value.is_finite() {
+                continue;
+            }
+            let Some(text) = value_label_text(value) else {
+                continue;
+            };
+            let h = value_label_height(font, gdi, px);
+            let x = x_of(x_value, x_scale.min, x_scale.max, plot);
+            let y = y_of(value, y_scale.min, y_scale.max, plot);
+            let marker_r = match ser.marker {
+                MarkerKind::None => 0.0,
+                MarkerKind::Shaped { size, .. } => size / 2.0,
+            };
+            draw_text(
+                canvas,
+                font,
+                gdi,
+                &text,
+                x + pad + marker_r,
+                y - h / 2.0,
+                px,
+                INK,
+            );
+        }
+    }
+    Ok(())
+}
+
 fn paint_combo_layers(
     canvas: &mut Canvas,
     chart: &ColumnChart,
@@ -2789,6 +2932,16 @@ fn paint_combo_layers(
             reversed,
             group_secondary,
         )?;
+    }
+    // Official PowerPoint paints a pie wrapper in the same plot as the
+    // columns. Close-enough composition; residuals stay under review.
+    if group_secondary.is_none()
+        && chart
+            .series
+            .iter()
+            .any(|ser| ser.plot_kind == PlotKind::Pie && in_group(ser))
+    {
+        draw_combo_pie_in_plot(canvas, chart, plot);
     }
     Ok(())
 }
@@ -4163,6 +4316,10 @@ pub(super) fn draw_value_labels(
                         },
                     y - h / 2.0,
                 ),
+                ValueLabel::Center => {
+                    let x = plot.x + slot * (ci as f64 + 0.5);
+                    (x - w / 2.0, y - h / 2.0)
+                }
             };
             if position == ValueLabel::InsideEnd
                 && value != 0.0

@@ -694,7 +694,11 @@ pub(super) fn read_chart_hosted(
             if flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Slide may paint wrapper showVal via read_value_label. Excel
+            // leftover thresholds stay hidden-only.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             let blanks = chart
                 .child_by_local("dispBlanksAs")
                 .and_then(|el| el.attr_local("val"))
@@ -754,7 +758,9 @@ pub(super) fn read_chart_hosted(
                     }
                 }
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             let blanks_el = chart.child_by_local("dispBlanksAs");
             let blanks = blanks_el
                 .and_then(|el| el.attr_local("val"))
@@ -784,7 +790,9 @@ pub(super) fn read_chart_hosted(
             {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             let blanks = chart
                 .child_by_local("dispBlanksAs")
                 .and_then(|el| el.attr_local("val"))
@@ -1367,6 +1375,7 @@ pub(super) fn read_chart_hosted(
     } else {
         vec![wrapper]
     };
+    let chart_kind = kind;
     for wrap in &ser_wrappers {
     let kind = match wrap.local_name() {
         "barChart" => {
@@ -1382,6 +1391,15 @@ pub(super) fn read_chart_hosted(
         }
         "lineChart" | "stockChart" => PlotKind::StandardLine,
         "areaChart" => PlotKind::StandardArea,
+        // Official insertChart col+scatter on shared cat/val axes writes
+        // category strings in xVal. Paint as a standard line+marker on the
+        // category slots. Standalone scatter keeps PlotKind::Scatter.
+        "scatterChart"
+            if slide && !matches!(chart_kind, PlotKind::Scatter { .. }) =>
+        {
+            PlotKind::StandardLine
+        }
+        "pieChart" if slide && !matches!(chart_kind, PlotKind::Pie) => PlotKind::Pie,
         _ => kind,
     };
     let on_secondary = locked_secondary.as_ref().is_some_and(|sec| {
@@ -1396,7 +1414,16 @@ pub(super) fn read_chart_hosted(
         .filter(|el| el.local_name() == "ser")
     {
         let order = number_val(ser, "order").unwrap_or(series.len() as f64) as usize;
-        let (values, x_values) = if matches!(kind, PlotKind::Scatter { .. }) {
+        let (values, x_values) = if wrap.local_name() == "scatterChart"
+            && matches!(kind, PlotKind::StandardLine)
+        {
+            // Shared-primary combo: yVal on the category axis, same as a line.
+            let values = series_numbers(ser.child_by_local("yVal"), sheet, cells);
+            if values.is_empty() {
+                continue;
+            }
+            (values, Vec::new())
+        } else if matches!(kind, PlotKind::Scatter { .. }) {
             let ys = series_numbers(ser.child_by_local("yVal"), sheet, cells);
             let mut xs = series_numbers(ser.child_by_local("xVal"), sheet, cells);
             // Official F25 bubble xVal is a strRef of numeric strings (plus a
@@ -1428,7 +1455,12 @@ pub(super) fn read_chart_hosted(
         let value_label = if matches!(
             kind,
             PlotKind::ClusteredColumn | PlotKind::ClusteredBar | PlotKind::StandardLine
-        ) {
+        ) || (slide
+            && matches!(
+                kind,
+                PlotKind::StandardArea | PlotKind::Pie | PlotKind::Scatter { .. }
+            ))
+        {
             read_value_label(wrap, ser, kind)?
         } else {
             data_labels_hidden(ser.child_by_local("dLbls"))?;
@@ -2956,6 +2988,11 @@ fn official_like_shared_primary_combo(
         return Err(unsupported());
     }
     let ids: Vec<Vec<_>> = wrappers.iter().map(|wrap| wrapper_ax_ids(wrap)).collect();
+    // Official PowerPoint exports a clustered-col + pieChart combo whose pie
+    // wrapper has no axId. Slide-only; Excel leftover gates stay closed.
+    if official_like_col_pie_combo(wrappers, slide) {
+        return Ok(());
+    }
     if ids.iter().any(|pair| pair.len() != 2) {
         return Err(unsupported());
     }
@@ -2965,8 +3002,12 @@ fn official_like_shared_primary_combo(
     if !same_axes {
         return Err(unsupported());
     }
-    for wrap in wrappers {
-        data_labels_hidden(wrap.child_by_local("dLbls"))?;
+    // A slide may paint wrapper showVal on already-locked combo types.
+    // Excel leftover thresholds still require hidden labels.
+    if !slide {
+        for wrap in wrappers {
+            data_labels_hidden(wrap.child_by_local("dLbls"))?;
+        }
     }
     if wrappers.len() == 4 {
         if official_like_four_wrapper_combo(wrappers, slide) {
@@ -3048,6 +3089,7 @@ fn official_like_shared_primary_combo(
         && n0 == 1
         && n1 == 1;
     let volume_stock = slide && official_like_volume_stock_combo(wrappers);
+    let col_scatter = official_like_col_scatter_combo(wrappers, slide);
     if col_line
         || area_col
         || col_area
@@ -3061,11 +3103,46 @@ fn official_like_shared_primary_combo(
         || bar_col
         || col_bar
         || volume_stock
+        || col_scatter
     {
         Ok(())
     } else {
         Err(unsupported())
     }
+}
+
+
+fn official_like_col_scatter_combo(wrappers: &[&Element], slide: bool) -> bool {
+    if !slide || wrappers.len() != 2 {
+        return false;
+    }
+    if !clustered_col_wrapper(wrappers[0]) || wrappers[1].local_name() != "scatterChart" {
+        return false;
+    }
+    if wrapper_ser_count(wrappers[0]) != 1 || wrapper_ser_count(wrappers[1]) != 1 {
+        return false;
+    }
+    if flag(wrappers[1], "varyColors").unwrap_or(false) {
+        return false;
+    }
+    let style = wrappers[1]
+        .child_by_local("scatterStyle")
+        .and_then(|el| el.attr_local("val"))
+        .unwrap_or("lineMarker");
+    matches!(style, "lineMarker" | "marker" | "line")
+}
+
+fn official_like_col_pie_combo(wrappers: &[&Element], slide: bool) -> bool {
+    if !slide || wrappers.len() != 2 {
+        return false;
+    }
+    if !clustered_col_wrapper(wrappers[0]) || wrappers[1].local_name() != "pieChart" {
+        return false;
+    }
+    if wrapper_ser_count(wrappers[0]) != 1 || wrapper_ser_count(wrappers[1]) != 1 {
+        return false;
+    }
+    wrapper_ax_ids(wrappers[0]).len() == 2 && wrapper_ax_ids(wrappers[1]).is_empty()
 }
 
 
@@ -4344,8 +4421,10 @@ pub(super) fn read_value_label(
 ) -> Result<Option<ValueLabel>, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let mut visible = false;
-    let mut position = if kind == PlotKind::StandardLine {
+    let mut position = if matches!(kind, PlotKind::StandardLine | PlotKind::Scatter { .. }) {
         "r"
+    } else if matches!(kind, PlotKind::StandardArea | PlotKind::Pie) {
+        "ctr"
     } else {
         "outEnd"
     };
@@ -4457,6 +4536,11 @@ pub(super) fn read_value_label(
             Ok(Some(ValueLabel::InsideEnd))
         }
         (PlotKind::StandardLine, "r") => Ok(Some(ValueLabel::Right)),
+        (PlotKind::StandardArea, "ctr" | "t" | "outEnd") => Ok(Some(ValueLabel::Center)),
+        (PlotKind::Pie, "ctr" | "inEnd" | "bestFit" | "outEnd") => {
+            Ok(Some(ValueLabel::Center))
+        }
+        (PlotKind::Scatter { .. }, "r") => Ok(Some(ValueLabel::Right)),
         _ => Err(unsupported()),
     }
 }

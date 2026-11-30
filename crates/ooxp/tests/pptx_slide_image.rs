@@ -13011,6 +13011,163 @@ fn ole_preview_deck(tag: &str) -> PathBuf {
     deck
 }
 
+fn show_val_xml(xml: String) -> String {
+    let xml = xml.replace(r#"showVal val="0""#, r#"showVal val="1""#);
+    assert!(
+        xml.contains(r#"showVal val="1""#),
+        "missing showVal=1"
+    );
+    xml
+}
+
+fn show_val_combo_xml(xml: String) -> String {
+    let dlbls = concat!(
+        r#"<c:dLbls><c:showLegendKey val="0"/><c:showVal val="1"/>"#,
+        r#"<c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/></c:dLbls>"#
+    );
+    let xml = xml.replace(
+        r#"<c:axId val="1"/><c:axId val="2"/>"#,
+        &format!("{dlbls}<c:axId val=\"1\"/><c:axId val=\"2\"/>"),
+    );
+    assert!(xml.contains(r#"showVal val="1""#), "missing combo showVal");
+    xml
+}
+
+fn col_pie_combo_xml(xml: String) -> String {
+    let start = xml.find("<c:lineChart>").expect("lineChart");
+    let end = xml
+        .find("</c:lineChart>")
+        .expect("lineChart end")
+        + "</c:lineChart>".len();
+    let block = &xml[start..end];
+    let s0 = block.find("<c:ser>").expect("pie ser");
+    let s1 = block.rfind("</c:ser>").expect("pie ser end") + "</c:ser>".len();
+    let ser = &block[s0..s1];
+    let mut out = String::new();
+    out.push_str(&xml[..start]);
+    out.push_str("<c:pieChart><c:varyColors val=\"1\"/>");
+    out.push_str(ser);
+    out.push_str("</c:pieChart>");
+    out.push_str(&xml[end..]);
+    out
+}
+
+fn to_3d_cartesian(kind: &str, xml: &str) -> String {
+    let (old, new) = match kind {
+        "bar3DChart" => ("barChart", "bar3DChart"),
+        "line3DChart" => ("lineChart", "line3DChart"),
+        "area3DChart" => ("areaChart", "area3DChart"),
+        _ => panic!("kind"),
+    };
+    let mut xml = xml.replace(&format!("<c:{old}>"), &format!("<c:{new}>"));
+    xml = xml.replace(&format!("</c:{old}>"), &format!("</c:{new}>"));
+    if kind == "bar3DChart" && !xml.contains(r#"<c:shape "#) {
+        xml = xml.replace(
+            r#"<c:grouping val="clustered"/>"#,
+            r#"<c:grouping val="clustered"/><c:shape val="box"/>"#,
+        );
+    }
+    if !xml.contains("<c:view3D>") {
+        xml = xml.replace(
+            "<c:plotArea>",
+            r#"<c:view3D><c:rotX val="15"/><c:rotY val="20"/><c:rAngAx val="0"/></c:view3D><c:plotArea>"#,
+        );
+    }
+    if !xml.contains(r#"<c:axId val="3"/>"#) {
+        xml = xml.replace(
+            r#"<c:axId val="1"/><c:axId val="2"/>"#,
+            r#"<c:axId val="1"/><c:axId val="2"/><c:axId val="3"/>"#,
+        );
+        xml = xml.replace(
+            "</c:plotArea>",
+            concat!(
+                r#"<c:serAx><c:axId val="3"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+                r#"<c:delete val="0"/><c:axPos val="b"/><c:majorTickMark val="out"/>"#,
+                r#"<c:tickLblPos val="nextTo"/><c:crossAx val="2"/></c:serAx>"#,
+                "</c:plotArea>"
+            ),
+        );
+    }
+    xml
+}
+
+fn col_3d_xml(xml: String) -> String {
+    to_3d_cartesian("bar3DChart", &xml)
+}
+
+fn line_3d_xml(xml: String) -> String {
+    to_3d_cartesian("line3DChart", &xml)
+}
+
+fn area_3d_xml(xml: String) -> String {
+    to_3d_cartesian("area3DChart", &xml)
+}
+
+fn pie_3d_xml(xml: String) -> String {
+    let mut xml = xml.replace("<c:pieChart>", "<c:pie3DChart>");
+    xml = xml.replace("</c:pieChart>", "</c:pie3DChart>");
+    if !xml.contains("<c:view3D>") {
+        xml = xml.replace(
+            "<c:plotArea>",
+            r#"<c:view3D><c:rotX val="15"/><c:rotY val="0"/><c:rAngAx val="0"/></c:view3D><c:plotArea>"#,
+        );
+    }
+    xml
+}
+
+#[test]
+fn labels_scatter_pie_combo_3d_and_chartex_funnel_export() {
+    // Visible showVal on kinds that used to skip the whole chart. Residuals
+    // stay under review and are not auto-marked pass. Excel leftover
+    // thresholds are unchanged.
+    export_chart_ok("cht-labels-area-showval", "area", series_one(), Some(show_val_xml));
+    export_chart_ok("cht-labels-pie-showval", "pie", series_one(), Some(show_val_xml));
+    export_chart_ok(
+        "cht-labels-scatter-showval",
+        "scatter",
+        json!([{"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3]}]),
+        Some(show_val_xml),
+    );
+    export_chart_ok(
+        "cht-labels-combo-col-line-showval",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [5, 1, 4], "type": "line"}
+        ]),
+        Some(show_val_combo_xml),
+    );
+    export_chart_ok(
+        "cht-combo-col-scatter",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": [1, 2, 3], "values": [5, 1, 4], "type": "scatter"}
+        ]),
+        None,
+    );
+    export_chart_ok(
+        "cht-combo-col-pie",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [5, 1, 4], "type": "line"}
+        ]),
+        Some(col_pie_combo_xml),
+    );
+    export_chart_ok("cht-3d-col", "col", series_two(), Some(col_3d_xml));
+    export_chart_ok("cht-3d-line", "line", series_two(), Some(line_3d_xml));
+    export_chart_ok("cht-3d-area", "area", series_two(), Some(area_3d_xml));
+    export_chart_ok("cht-3d-pie", "pie", series_one(), Some(pie_3d_xml));
+    export_chart_ok_ex(
+        "cht-chartex-funnel",
+        "chartex",
+        json!([{"name": "S1", "categories": ["A", "B", "C", "D"], "values": [40, 30, 20, 10]}]),
+        Some(json!({ "layoutId": "funnel" })),
+        None,
+    );
+}
+
 #[test]
 fn ole_preview_picture_is_painted() {
     let deck = ole_preview_deck("ole-preview");

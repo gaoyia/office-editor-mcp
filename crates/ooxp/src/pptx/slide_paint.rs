@@ -6996,6 +6996,13 @@ fn paint_frame(
     else {
         return Err(unsupported());
     };
+    let uri = data.attr("uri").or_else(|| data.attr_local("uri"));
+    if uri.is_some_and(|u| u.trim_end_matches('/') == crate::chart::CHARTEX_NS) {
+        if let Some(chart) = data.child_by_local("chart") {
+            paint_chartex(pkg, slide_part, chart, rgb, width, height, x, y, w, h, dpi);
+        }
+        return Ok(());
+    }
     if let Some(chart) = data.child_by_local("chart") {
         return paint_chart(pkg, slide_part, chart, rgb, width, height, x, y, w, h, dpi);
     }
@@ -7932,6 +7939,44 @@ fn paint_smartart_org_links(
         paint_smartart_line(rgb, width, height, parent_x, mid_y, child_x, mid_y, color);
         paint_smartart_line(rgb, width, height, child_x, mid_y, child_x, child_y, color);
     }
+}
+
+
+fn paint_chartex(
+    pkg: &Package,
+    slide_part: &str,
+    chart: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    dpi: RenderDpi,
+) {
+    let Some(rid) = chart.attr_local("id").filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let Ok(part) = opc::resolve_id(pkg, slide_part, rid) else {
+        return;
+    };
+    let Ok(bytes) = pkg.get(&part) else {
+        return;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return;
+    };
+    let theme = pkg.get("/ppt/theme/theme1.xml").ok();
+    // Official-like insertChart funnel is painted close enough. Any other
+    // ChartEx layout is skipped and does not fail the slide.
+    let Ok(png) = crate::xlsx::render_chartex_at(&doc.root, w as u32, h as u32, theme, dpi) else {
+        return;
+    };
+    let Ok(image) = decode_png(&png) else {
+        return;
+    };
+    let _ = paint_image(rgb, width, height, x, y, w as u32, h as u32, &image, None);
 }
 
 fn paint_chart(

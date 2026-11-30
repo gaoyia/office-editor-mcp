@@ -32,6 +32,7 @@ mod typography;
 mod types;
 mod other;
 mod view3d;
+mod funnel;
 
 #[cfg(test)]
 mod tests;
@@ -65,3 +66,4 @@ pub(crate) use render::{
     render_chart, render_chart_at, render_chart_with_media, render_chart_with_sys_palette,
     render_chart_with_theme, ChartHost,
 };
+pub(crate) use funnel::render_funnel_at;

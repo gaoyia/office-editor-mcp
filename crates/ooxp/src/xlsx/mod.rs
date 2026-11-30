@@ -118,6 +118,16 @@ pub(crate) fn render_clustered_chart_at(
     )
 }
 
+pub(crate) fn render_chartex_at(
+    root: &crate::xml::Element,
+    width: u32,
+    height: u32,
+    theme_xml: Option<&[u8]>,
+    dpi: RenderDpi,
+) -> Result<Vec<u8>, crate::error::Error> {
+    chart_paint::render_funnel_at(root, width, height, theme_xml, dpi)
+}
+
 pub struct ExportedMedia {
     pub bytes: Vec<u8>,
     pub content_type: Option<String>,

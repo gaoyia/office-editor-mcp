@@ -176,6 +176,9 @@ pub(super) enum ValueLabel {
     OutsideEnd,
     InsideEnd,
     Right,
+    /// Area/pie showVal with omitted or ctr-like position. Close-enough
+    /// composition on a slide; not a unique official-matrix lock.
+    Center,
 }
 
 pub(super) struct Series {
