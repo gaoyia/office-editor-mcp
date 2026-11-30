@@ -5581,6 +5581,91 @@ fn usebgfill_rect_samples_page_gradient_at_the_same_pixels() {
 }
 
 
+
+fn with_front_rot(xml: String, rot: &str) -> String {
+    let blocks = find_sp_blocks(&xml);
+    let idx = if blocks.len() >= 2 { 1 } else { 0 };
+    let (start, end) = blocks[idx];
+    let mut block = xml[start..end].to_string();
+    if let Some(at) = block.find("<a:xfrm") {
+        if block[at..].starts_with("<a:xfrm rot=") {
+            let val_at = at + "<a:xfrm rot=\"".len();
+            if let Some(q) = block[val_at..].find('"') {
+                block.replace_range(val_at..val_at + q, rot);
+            }
+        } else {
+            block = block.replacen("<a:xfrm", &format!("<a:xfrm rot=\"{rot}\""), 1);
+        }
+    }
+    format!("{}{}{}", &xml[..start], block, &xml[end..])
+}
+
+fn export_usebgfill_rot(
+    tag: &str,
+    prst: &str,
+    use_bg: bool,
+    rot: &str,
+) -> (u32, Vec<u8>) {
+    let src = two_shape_src(tag);
+    let mid = tmp(&format!("{tag}-bg"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [solid_page_bg()]
+    }));
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&mid, &painted, |xml| {
+        with_front_rot(set_front_usebg(xml, prst, use_bg, "", false), rot)
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+#[test]
+fn usebgfill_rotated_rect_samples_solid_page_background() {
+    let (w, rgb) = export_usebgfill_rot("usebgfill-rot30-rect", "rect", true, "1800000");
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [0, 170, 102]);
+    assert_eq!(pixel(&rgb, w, 240, 140), [0, 170, 102]);
+}
+
+#[test]
+fn usebgfill_right_angle_rect_samples_solid_page_background() {
+    let (w, rgb) = export_usebgfill_rot("usebgfill-rot90-rect", "rect", true, "5400000");
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [0, 170, 102]);
+    assert_eq!(pixel(&rgb, w, 120, 120), [255, 0, 0]);
+}
+
+#[test]
+fn usebgfill_rotated_ellipse_samples_solid_page_background() {
+    let (w, rgb) = export_usebgfill_rot("usebgfill-rot30-ellipse", "ellipse", true, "1800000");
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [0, 170, 102]);
+}
+
+#[test]
+fn usebgfill_rotated_round_rect_samples_solid_page_background() {
+    let (w, rgb) = export_usebgfill_rot("usebgfill-rot30-roundRect", "roundRect", true, "1800000");
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [0, 170, 102]);
+}
+
+#[test]
+fn usebgfill_rotated_diamond_samples_solid_page_background() {
+    let (w, rgb) = export_usebgfill_rot("usebgfill-rot30-diamond", "diamond", true, "1800000");
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [0, 170, 102]);
+}
+
+#[test]
+fn usebgfill_rotated_without_flag_does_not_punch_the_underlay() {
+    let (w, rgb) = export_usebgfill_rot("ctrl-empty-rot30-rect", "rect", false, "1800000");
+    assert_eq!(pixel(&rgb, w, 288, 192), [255, 0, 0]);
+}
+
+
 fn hide_shape_cnvpr(xml: String) -> String {
     let key = "<p:nvSpPr>";
     let start = xml

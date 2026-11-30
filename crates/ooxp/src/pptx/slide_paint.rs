@@ -4725,7 +4725,7 @@ fn paint_rect(
     if non_right_angle(sp_pr) {
         // 先画出填充和能稳定的描边，不再因非直角旋转加任何描边就整页失败。
         paint_turned_rect_remainder(
-            pkg, part, sp, sp_pr, chain, rgb, width, height, dpi, &effects,
+            pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi, &effects,
         )?;
         return Ok(());
     }
@@ -5379,6 +5379,7 @@ fn paint_turned_rect_remainder(
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -5397,7 +5398,14 @@ fn paint_turned_rect_remainder(
     let flip_v = crate::xml::attr_is_true(xfrm, "flipV");
     let ring = turned_rect_ring(xf, yf, wf, hf, ang, flip_h, flip_v);
     let rings = [ring.clone()];
-    if let Some((color, alpha)) = leftover_axis_rect_fill(pkg, part, sp_pr)? {
+    if uses_bg_fill(sp) {
+        let parts: [&[(f64, f64)]; 1] = [ring.as_slice()];
+        if let Some((x0, y0, x1, y1)) = rings_pixel_bounds(&parts) {
+            paint_bg_fill(rgb, bg, width, height, x0, y0, x1 + 1, y1 + 1, |px, py| {
+                poly_cover_rings(f64::from(px) + 0.5, f64::from(py) + 0.5, &parts)
+            });
+        }
+    } else if let Some((color, alpha)) = leftover_axis_rect_fill(pkg, part, sp_pr)? {
         fill_rings_rgba(rgb, width, height, &rings, color, alpha);
     } else if let Some(fill) = sp_pr.child_by_local("pattFill") {
         let patt = parse_patt_fill(pkg, part, fill)?;
@@ -5446,7 +5454,7 @@ fn paint_ellipse(
     };
     if oval_is_turned(&oval) {
         return paint_ellipse_turned(
-            pkg, part, sp, sp_pr, rgb, width, height, dpi, &oval, &effects,
+            pkg, part, sp, sp_pr, rgb, bg, width, height, dpi, &oval, &effects,
         );
     }
     if !effects.is_empty() {
@@ -5640,7 +5648,7 @@ fn paint_round(
     };
     if round_is_turned(&round) {
         return paint_round_turned(
-            pkg, part, sp, sp_pr, rgb, width, height, dpi, &round, &effects,
+            pkg, part, sp, sp_pr, rgb, bg, width, height, dpi, &round, &effects,
         );
     }
     if !effects.is_empty() {
@@ -5901,6 +5909,7 @@ fn paint_ellipse_turned(
     sp: &Element,
     sp_pr: &Element,
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -6038,7 +6047,11 @@ fn paint_ellipse_turned(
             |lx, ly| cover_byte(ellipse_cover_at(lx, ly, cx, cy, rx, ry), 255),
         );
     }
-    fill_ellipse_turned(rgb, width, height, oval);
+    if uses_bg_fill(sp) {
+        paint_bg_fill(rgb, bg, width, height, x0, y0, x1, y1, &cover);
+    } else {
+        fill_ellipse_turned(rgb, width, height, oval);
+    }
     overlay_ellipse_line(pkg, part, sp_pr, rgb, width, height, dpi, oval, true)?;
     paint_inner_shadow_if_any(
         rgb, width, height, dpi, effects, oval.ang, x0, y0, x1, y1, &cover,
@@ -6063,6 +6076,7 @@ fn paint_round_turned(
     sp: &Element,
     sp_pr: &Element,
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -6230,7 +6244,11 @@ fn paint_round_turned(
             },
         );
     }
-    fill_round_turned(rgb, width, height, round);
+    if uses_bg_fill(sp) {
+        paint_bg_fill(rgb, bg, width, height, x0, y0, x1, y1, &cover);
+    } else {
+        fill_round_turned(rgb, width, height, round);
+    }
     overlay_round_line(pkg, part, sp_pr, rgb, width, height, dpi, round, true)?;
     paint_inner_shadow_if_any(
         rgb, width, height, dpi, effects, round.ang, x0, y0, x1, y1, &cover,
