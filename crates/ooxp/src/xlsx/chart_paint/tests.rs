@@ -5410,7 +5410,7 @@
                         )
                         .unwrap();
                     } else {
-                        draw_value_labels(canvas, chart, &plot, 0.0, 10.0, None, Some(&face), 14.0)
+                        draw_value_labels(canvas, chart, &plot, 0.0, 10.0, None, None, Some(&face), 14.0)
                             .unwrap();
                     }
                 }
@@ -5527,7 +5527,7 @@
                     (0.0, 10.0)
                 };
                 let mut canvas = Canvas::with_dpi(576, 336, dpi);
-                draw_value_labels(&mut canvas, &chart, &plot, lo, hi, None, Some(&face), 14.0)
+                draw_value_labels(&mut canvas, &chart, &plot, lo, hi, None, None, Some(&face), 14.0)
                     .unwrap();
                 let slot = (plot.w + 1.0) / 3.0;
                 let mark_width = slot / (1.0 + chart.gap_width / 100.0);
@@ -5580,6 +5580,7 @@
                             &small,
                             lo,
                             hi,
+                            None,
                             None,
                             Some(&face),
                             14.0

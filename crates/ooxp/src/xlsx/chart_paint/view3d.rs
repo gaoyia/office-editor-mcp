@@ -99,7 +99,16 @@ pub(super) fn paint_3d(
     };
 
     match kind {
-        Chart3DKind::Pie => draw_pie_3d(canvas, chart, view, &viewport, &scale)?,
+        Chart3DKind::Pie => draw_pie_3d(
+            canvas,
+            chart,
+            view,
+            &viewport,
+            &scale,
+            font,
+            gdi.as_ref(),
+            label_px,
+        )?,
         Chart3DKind::Surface => {
             draw_cartesian_3d(canvas, chart, view, kind, &viewport, &scale, font, gdi.as_ref(), label_px)?
         }
@@ -194,6 +203,21 @@ fn draw_cartesian_3d(
         n_ser,
         scale,
         map_y,
+        font,
+        gdi,
+        label_px,
+    );
+    draw_3d_value_labels(
+        canvas,
+        chart,
+        kind,
+        &proj,
+        x_max,
+        z_max,
+        n_cat,
+        n_ser,
+        map_y,
+        y_min,
         font,
         gdi,
         label_px,
@@ -717,6 +741,9 @@ fn draw_pie_3d(
     view: &View3D,
     viewport: &Rect,
     _scale: &axis::Scale,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    label_px: f32,
 ) -> Result<(), Error> {
     let Some(ser) = chart.series.first() else {
         return Ok(());
@@ -791,7 +818,136 @@ fn draw_pie_3d(
         let last = *poly.last().unwrap();
         canvas.stroke_segment(cx, cy, last.0, last.1, 1.0, shade(*color, 0.6));
     }
+    draw_pie_3d_value_labels(canvas, chart, cx, cy, rx, ry, font, gdi, label_px);
     Ok(())
+}
+
+
+fn draw_3d_value_labels(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    kind: Chart3DKind,
+    proj: &Projector,
+    x_max: f64,
+    z_max: f64,
+    n_cat: usize,
+    n_ser: usize,
+    map_y: impl Fn(f64) -> f64,
+    y_min: f64,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    label_px: f32,
+) {
+    if !chart.series.iter().any(|ser| ser.value_label.is_some()) {
+        return;
+    }
+    let gap = (chart.gap_width / 100.0).clamp(0.0, 5.0);
+    let slot = x_max / n_cat as f64;
+    let inner = slot / (1.0 + gap / 1.5);
+    let bar_w = inner / n_ser as f64;
+    let pad = (slot - inner) * 0.5;
+    let z0 = z_max * 0.18;
+    let z1 = z_max * 0.82;
+    for (si, ser) in chart.series.iter().enumerate() {
+        if ser.value_label.is_none() {
+            continue;
+        }
+        for (ci, value) in ser.values.iter().enumerate() {
+            if ser.deleted_label_points.binary_search(&ci).is_ok() {
+                continue;
+            }
+            let Some(value) = value.filter(|n| n.is_finite()) else {
+                continue;
+            };
+            let Some(text) = point_label_text(chart, ser, ci, value, None) else {
+                continue;
+            };
+            let (wx, wy, wz) = match kind {
+                Chart3DKind::ColumnClustered => {
+                    let x0 = ci as f64 * slot + pad + si as f64 * bar_w;
+                    let x1 = x0 + bar_w * 0.92;
+                    let y_top = if value >= 0.0 {
+                        map_y(value)
+                    } else {
+                        map_y(value)
+                    };
+                    let _ = y_min;
+                    ((x0 + x1) * 0.5, y_top, (z0 + z1) * 0.5)
+                }
+                Chart3DKind::Line | Chart3DKind::Area => {
+                    let (sz0, sz1) = series_z(si, n_ser, z_max);
+                    (
+                        cat_x(ci, n_cat, x_max, matches!(kind, Chart3DKind::Area)),
+                        map_y(value),
+                        (sz0 + sz1) * 0.5,
+                    )
+                }
+                Chart3DKind::Surface | Chart3DKind::Pie => continue,
+            };
+            let (x, y) = proj.project(wx, wy, wz);
+            let w = text_width(font, gdi, &text, label_px);
+            let h = value_label_height(font, gdi, label_px);
+            draw_text(
+                canvas,
+                font,
+                gdi,
+                &text,
+                x - w * 0.5,
+                y - h - 2.0,
+                label_px,
+                INK,
+            );
+        }
+    }
+}
+
+fn draw_pie_3d_value_labels(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    cx: f64,
+    cy: f64,
+    rx: f64,
+    ry: f64,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    label_px: f32,
+) {
+    let Some(ser) = chart.series.first() else {
+        return;
+    };
+    if ser.value_label.is_none() {
+        return;
+    }
+    let sum: f64 = ser
+        .values
+        .iter()
+        .flatten()
+        .filter(|value| value.is_finite() && value.abs() > 0.0)
+        .map(|value| value.abs())
+        .sum();
+    if !sum.is_finite() || sum <= 0.0 {
+        return;
+    }
+    let mut start = chart.first_slice_ang.rem_euclid(360.0);
+    for (ci, value) in ser.values.iter().enumerate() {
+        let Some(value) = *value else {
+            continue;
+        };
+        if !value.is_finite() || value.abs() <= 0.0 {
+            continue;
+        }
+        let end = start + 360.0 * (value.abs() / sum);
+        let mid = (start + end) / 2.0;
+        let Some(text) = point_label_text(chart, ser, ci, value, Some(sum)) else {
+            start = end;
+            continue;
+        };
+        let (x, y) = pie_ellipse(cx, cy, rx * 0.55, ry * 0.55, mid);
+        let w = text_width(font, gdi, &text, label_px);
+        let h = value_label_height(font, gdi, label_px);
+        draw_text(canvas, font, gdi, &text, x - w * 0.5, y - h * 0.5, label_px, INK);
+        start = end;
+    }
 }
 
 fn pie_ellipse(cx: f64, cy: f64, rx: f64, ry: f64, deg_cw_from_up: f64) -> (f64, f64) {

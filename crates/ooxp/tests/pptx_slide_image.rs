@@ -13011,6 +13011,58 @@ fn ole_preview_deck(tag: &str) -> PathBuf {
     deck
 }
 
+
+fn show_cat_xml(xml: String) -> String {
+    let xml = xml.replace(r#"showCatName val="0""#, r#"showCatName val="1""#);
+    assert!(
+        xml.contains(r#"showCatName val="1""#),
+        "missing showCatName=1"
+    );
+    xml
+}
+
+fn show_percent_xml(xml: String) -> String {
+    let xml = xml.replace(r#"showPercent val="0""#, r#"showPercent val="1""#);
+    assert!(
+        xml.contains(r#"showPercent val="1""#),
+        "missing showPercent=1"
+    );
+    xml
+}
+
+fn show_cat_percent_xml(xml: String) -> String {
+    show_percent_xml(show_cat_xml(xml))
+}
+
+fn col_3d_showval_xml(xml: String) -> String {
+    show_val_xml(col_3d_xml(xml))
+}
+
+fn pie_3d_showval_xml(xml: String) -> String {
+    show_val_xml(pie_3d_xml(xml))
+}
+
+fn f21_secondary_showval_xml(xml: String) -> String {
+    let xml = f21_secondary_axes_xml(xml);
+    let dlbls = concat!(
+        r#"<c:dLbls><c:showLegendKey val="0"/><c:showVal val="1"/>"#,
+        r#"<c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/></c:dLbls>"#
+    );
+    let xml = xml.replace(
+        r#"<c:axId val="1"/><c:axId val="2"/>"#,
+        &format!("{dlbls}<c:axId val=\"1\"/><c:axId val=\"2\"/>"),
+    );
+    let xml = xml.replace(
+        r#"<c:axId val="3"/><c:axId val="4"/>"#,
+        &format!("{dlbls}<c:axId val=\"3\"/><c:axId val=\"4\"/>"),
+    );
+    assert!(
+        xml.matches(r#"showVal val="1""#).count() >= 2,
+        "missing secondary combo showVal"
+    );
+    xml
+}
+
 fn show_val_xml(xml: String) -> String {
     let xml = xml.replace(r#"showVal val="0""#, r#"showVal val="1""#);
     assert!(
@@ -13164,6 +13216,98 @@ fn labels_scatter_pie_combo_3d_and_chartex_funnel_export() {
         "chartex",
         json!([{"name": "S1", "categories": ["A", "B", "C", "D"], "values": [40, 30, 20, 10]}]),
         Some(json!({ "layoutId": "funnel" })),
+        None,
+    );
+}
+
+#[test]
+fn labels_cat_percent_secondary_3d_and_chartex_layouts_export() {
+    // Official PowerPoint 16 can export these still-skipped basics.
+    // Residuals stay under review and are not auto-marked pass. Excel
+    // leftover and leftover_3d thresholds are unchanged.
+    export_chart_ok(
+        "cht-labels-pie-showpercent",
+        "pie",
+        series_one(),
+        Some(show_percent_xml),
+    );
+    export_chart_ok("cht-labels-pie-showcat", "pie", series_one(), Some(show_cat_xml));
+    export_chart_ok(
+        "cht-labels-pie-cat-percent",
+        "pie",
+        series_one(),
+        Some(show_cat_percent_xml),
+    );
+    export_chart_ok("cht-labels-col-showcat", "col", series_one(), Some(show_cat_xml));
+    export_chart_ok("cht-labels-line-showcat", "line", series_one(), Some(show_cat_xml));
+    export_chart_ok(
+        "cht-labels-col-line-secondary-showval",
+        "combo",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3], "type": "col"},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [20, 8, 40], "type": "line"}
+        ]),
+        Some(f21_secondary_showval_xml),
+    );
+    export_chart_ok(
+        "cht-3d-col-showval",
+        "col",
+        series_two(),
+        Some(col_3d_showval_xml),
+    );
+    export_chart_ok(
+        "cht-3d-pie-showval",
+        "pie",
+        json!([{"name": "S1", "categories": ["A", "B", "C", "D"], "values": [40, 10, 20, 30]}]),
+        Some(pie_3d_showval_xml),
+    );
+    export_chart_ok_ex(
+        "cht-chartex-waterfall",
+        "chartex",
+        json!([{"name": "S1", "categories": ["A", "B", "C", "D"], "values": [20, 10, -5, 25]}]),
+        Some(json!({ "layoutId": "waterfall" })),
+        None,
+    );
+    export_chart_ok_ex(
+        "cht-chartex-treemap",
+        "chartex",
+        json!([{"name": "S1", "categories": ["A", "B", "C", "D"], "values": [40, 30, 20, 10]}]),
+        Some(json!({ "layoutId": "treemap" })),
+        None,
+    );
+    export_chart_ok_ex(
+        "cht-chartex-sunburst",
+        "chartex",
+        json!([{"name": "S1", "categories": ["A", "B", "C", "D"], "values": [40, 30, 20, 10]}]),
+        Some(json!({ "layoutId": "sunburst" })),
+        None,
+    );
+    export_chart_ok_ex(
+        "cht-chartex-clusteredColumn",
+        "chartex",
+        json!([{"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3]}]),
+        Some(json!({ "layoutId": "clusteredColumn" })),
+        None,
+    );
+    export_chart_ok_ex(
+        "cht-chartex-pareto",
+        "chartex",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C", "D"], "values": [40, 30, 20, 10]},
+            {"name": "S2", "categories": ["A", "B", "C", "D"], "values": [40, 70, 90, 100]}
+        ]),
+        Some(json!({ "layoutId": "pareto" })),
+        None,
+    );
+    export_chart_ok_ex(
+        "cht-chartex-boxWhisker",
+        "chartex",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3]},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [5, 6, 7]},
+            {"name": "S3", "categories": ["A", "B", "C"], "values": [8, 9, 10]}
+        ]),
+        Some(json!({ "layoutId": "boxWhisker" })),
         None,
     );
 }

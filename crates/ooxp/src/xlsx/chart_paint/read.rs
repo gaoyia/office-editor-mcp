@@ -1016,7 +1016,11 @@ pub(super) fn read_chart_hosted(
             if flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover_3d stays hidden-only. A slide may paint
+            // official-like visible labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             PlotKind::ClusteredColumn
         }
         "line3DChart" => {
@@ -1027,7 +1031,11 @@ pub(super) fn read_chart_hosted(
             if grouping != "standard" || flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover_3d stays hidden-only. A slide may paint
+            // official-like visible labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             PlotKind::StandardLine
         }
         "area3DChart" => {
@@ -1038,7 +1046,11 @@ pub(super) fn read_chart_hosted(
             if grouping != "standard" || flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover_3d stays hidden-only. A slide may paint
+            // official-like visible labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             let blanks_el = chart.child_by_local("dispBlanksAs");
             let blanks = blanks_el
                 .and_then(|el| el.attr_local("val"))
@@ -1058,7 +1070,11 @@ pub(super) fn read_chart_hosted(
             {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover_3d stays hidden-only. A slide may paint
+            // official-like visible labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             if plot
                 .element_children()
                 .any(|el| matches!(el.local_name(), "valAx" | "catAx" | "dateAx" | "serAx"))
@@ -1452,7 +1468,7 @@ pub(super) fn read_chart_hosted(
             }
             (values, Vec::new())
         };
-        let value_label = if matches!(
+        let label_spec = if matches!(
             kind,
             PlotKind::ClusteredColumn | PlotKind::ClusteredBar | PlotKind::StandardLine
         ) || (slide
@@ -1461,14 +1477,20 @@ pub(super) fn read_chart_hosted(
                 PlotKind::StandardArea | PlotKind::Pie | PlotKind::Scatter { .. }
             ))
         {
-            read_value_label(wrap, ser, kind)?
+            read_value_label_spec(wrap, ser, kind, slide)?
         } else {
             data_labels_hidden(ser.child_by_local("dLbls"))?;
             None
         };
-        if on_secondary && value_label.is_some() {
+        // Excel leftover thresholds still reject a labelled secondary series.
+        // A slide may place official-like secondary labels on the secondary scale.
+        if on_secondary && label_spec.is_some() && !slide {
             return Err(unsupported());
         }
+        let value_label = label_spec.map(|spec| spec.position);
+        let label_show_val = label_spec.map(|spec| spec.show_val).unwrap_or(false);
+        let label_show_cat = label_spec.map(|spec| spec.show_cat).unwrap_or(false);
+        let label_show_percent = label_spec.map(|spec| spec.show_percent).unwrap_or(false);
         if value_label.is_some()
             && values
                 .iter()
@@ -1703,6 +1725,9 @@ pub(super) fn read_chart_hosted(
             point_inversion,
             negative_outline,
             value_label,
+            label_show_val,
+            label_show_cat,
+            label_show_percent,
             deleted_label_points: if matches!(
                 kind,
                 PlotKind::ClusteredColumn | PlotKind::ClusteredBar | PlotKind::StandardLine
@@ -2074,7 +2099,9 @@ pub(super) fn read_chart_hosted(
     };
     let axis_secondary = locked_secondary.as_ref().map(|sec| sec.secondary);
     if axis_secondary.is_some() {
-        if series.iter().any(|ser| ser.value_label.is_some())
+        // Excel leftover thresholds still reject any labels on a secondary-axis
+        // chart. A slide may paint official-like primary or secondary labels.
+        if (!slide && series.iter().any(|ser| ser.value_label.is_some()))
             || !series.iter().any(|ser| ser.on_secondary)
             || !series.iter().any(|ser| !ser.on_secondary)
         {
@@ -2191,7 +2218,9 @@ pub(super) fn read_chart_hosted(
             return Err(unsupported());
         }
     }
-    if chart3d.is_some() && series.iter().any(|ser| ser.value_label.is_some()) {
+    // Excel leftover_3d stays NI when a 3D chart has visible labels.
+    // A slide may place official-like labels on the projected geometry.
+    if !slide && chart3d.is_some() && series.iter().any(|ser| ser.value_label.is_some()) {
         return Err(unsupported());
     }
     Ok(ColumnChart {
@@ -4285,6 +4314,47 @@ pub(super) fn value_label_text(value: f64) -> Option<String> {
     Some(text)
 }
 
+/// Slide-only close-enough label text. Official pie percent uses half-up
+/// rounding of value/sum (4/9 -> 45%). Category + percent is "A, 22%".
+/// This is not a unique official format lock.
+pub(super) fn point_label_text(
+    chart: &ColumnChart,
+    ser: &Series,
+    index: usize,
+    value: f64,
+    percent_sum: Option<f64>,
+) -> Option<String> {
+    if ser.value_label.is_none() {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if ser.label_show_cat {
+        if let Some(cat) = chart.categories.get(index) {
+            if !cat.is_empty() {
+                parts.push(cat.clone());
+            }
+        }
+    }
+    if ser.label_show_val {
+        if let Some(text) = value_label_text(value) {
+            parts.push(text);
+        }
+    }
+    if ser.label_show_percent {
+        if let Some(sum) = percent_sum.filter(|sum| *sum > 0.0 && value.is_finite()) {
+            let pct = (value.abs() / sum * 100.0).round();
+            if pct.is_finite() {
+                parts.push(format!("{pct:.0}%"));
+            }
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(", "))
+    }
+}
+
 /// Series-level point visibility is a general rule, not a unique pixel lock.
 /// `delete=true` or `showVal=false` hides that label; `delete=false` or
 /// `showVal=true` keeps it. Known Excel editing identity extensions stay
@@ -4419,8 +4489,20 @@ pub(super) fn read_value_label(
     ser: &Element,
     kind: PlotKind,
 ) -> Result<Option<ValueLabel>, Error> {
+    Ok(read_value_label_spec(wrapper, ser, kind, false)?.map(|spec| spec.position))
+}
+
+pub(super) fn read_value_label_spec(
+    wrapper: &Element,
+    ser: &Element,
+    kind: PlotKind,
+    slide: bool,
+) -> Result<Option<ValueLabelSpec>, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let mut visible = false;
+    let mut show_val = false;
+    let mut show_cat = false;
+    let mut show_percent = false;
     let mut position = if matches!(kind, PlotKind::StandardLine | PlotKind::Scatter { .. }) {
         "r"
     } else if matches!(kind, PlotKind::StandardArea | PlotKind::Pie) {
@@ -4448,22 +4530,30 @@ pub(super) fn read_value_label(
             // read_chart additionally checks indices against real values.
             read_deleted_label_points(Some(labels), usize::MAX)?;
         }
-        for name in [
-            "showLegendKey",
-            "showCatName",
-            "showSerName",
-            "showPercent",
-        ] {
+        for name in ["showLegendKey", "showSerName"] {
             if flag(labels, name).unwrap_or(false) {
                 return Err(unsupported());
             }
+        }
+        if let Some(v) = flag(labels, "showCatName") {
+            if v && !slide {
+                return Err(unsupported());
+            }
+            show_cat = v;
+        }
+        if let Some(v) = flag(labels, "showPercent") {
+            if v && (!slide || !matches!(kind, PlotKind::Pie)) {
+                return Err(unsupported());
+            }
+            show_percent = v;
         }
         // showLeaderLines is not a content flag: official F24 pie3D and F25
         // radar/stock write it on hidden dLbls. Reject only when labels are
         // visible (leader geometry is not locked).
         if let Some(v) = flag(labels, "showVal") {
-            visible = v;
+            show_val = v;
         }
+        visible = show_val || show_cat || show_percent;
         if let Some(p) = labels
             .child_by_local("dLblPos")
             .and_then(|e| e.attr_local("val"))
@@ -4528,21 +4618,21 @@ pub(super) fn read_value_label(
             return Err(unsupported());
         }
     }
-    match (kind, position) {
-        (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "outEnd") => {
-            Ok(Some(ValueLabel::OutsideEnd))
-        }
-        (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "inEnd") => {
-            Ok(Some(ValueLabel::InsideEnd))
-        }
-        (PlotKind::StandardLine, "r") => Ok(Some(ValueLabel::Right)),
-        (PlotKind::StandardArea, "ctr" | "t" | "outEnd") => Ok(Some(ValueLabel::Center)),
-        (PlotKind::Pie, "ctr" | "inEnd" | "bestFit" | "outEnd") => {
-            Ok(Some(ValueLabel::Center))
-        }
-        (PlotKind::Scatter { .. }, "r") => Ok(Some(ValueLabel::Right)),
-        _ => Err(unsupported()),
-    }
+    let position = match (kind, position) {
+        (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "outEnd") => ValueLabel::OutsideEnd,
+        (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "inEnd") => ValueLabel::InsideEnd,
+        (PlotKind::StandardLine, "r") => ValueLabel::Right,
+        (PlotKind::StandardArea, "ctr" | "t" | "outEnd") => ValueLabel::Center,
+        (PlotKind::Pie, "ctr" | "inEnd" | "bestFit" | "outEnd") => ValueLabel::Center,
+        (PlotKind::Scatter { .. }, "r") => ValueLabel::Right,
+        _ => return Err(unsupported()),
+    };
+    Ok(Some(ValueLabelSpec {
+        position,
+        show_val,
+        show_cat,
+        show_percent,
+    }))
 }
 
 /// Excel16 public probes show #N/A is not a zero point and the line connects

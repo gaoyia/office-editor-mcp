@@ -181,6 +181,16 @@ pub(super) enum ValueLabel {
     Center,
 }
 
+/// Slide-only label content flags. Excel leftover paths keep showCatName
+/// and showPercent rejected. Position is still `ValueLabel`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ValueLabelSpec {
+    pub(super) position: ValueLabel,
+    pub(super) show_val: bool,
+    pub(super) show_cat: bool,
+    pub(super) show_percent: bool,
+}
+
 pub(super) struct Series {
     pub(super) name: String,
     pub(super) values: Vec<Option<f64>>,
@@ -201,6 +211,9 @@ pub(super) struct Series {
     pub(super) point_inversion: Vec<Option<bool>>,
     pub(super) negative_outline: Option<LineSeriesStyle>,
     pub(super) value_label: Option<ValueLabel>,
+    pub(super) label_show_val: bool,
+    pub(super) label_show_cat: bool,
+    pub(super) label_show_percent: bool,
     pub(super) deleted_label_points: Vec<usize>,
     /// Distinguish explicit errors from omitted points for dispBlanksAs.
     pub(super) error_points: Vec<bool>,
@@ -288,6 +301,9 @@ impl Default for Series {
             point_inversion: Vec::new(),
             negative_outline: None,
             value_label: None,
+            label_show_val: false,
+            label_show_cat: false,
+            label_show_percent: false,
             deleted_label_points: Vec::new(),
             error_points: Vec::new(),
             unavailable_points: Vec::new(),

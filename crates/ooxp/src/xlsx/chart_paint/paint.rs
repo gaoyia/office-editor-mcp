@@ -2220,6 +2220,7 @@ pub(super) fn paint(
         &plot,
         axis_min,
         axis_max,
+        secondary_scale.as_ref().map(|sec| (sec.min, sec.max)),
         font,
         gdi.as_ref(),
         label_px,
@@ -2762,7 +2763,7 @@ fn draw_pie_value_labels(
         return Ok(());
     }
     let mut start = chart.first_slice_ang.rem_euclid(360.0);
-    for value in ser.values.iter() {
+    for (ci, value) in ser.values.iter().enumerate() {
         let Some(value) = *value else {
             continue;
         };
@@ -2772,7 +2773,7 @@ fn draw_pie_value_labels(
         let end = start + 360.0 * (value.abs() / sum);
         let mid = (start + end) / 2.0;
         let mid_rad = mid.to_radians();
-        let Some(text) = value_label_text(value) else {
+        let Some(text) = point_label_text(chart, ser, ci, value, Some(sum)) else {
             start = end;
             continue;
         };
@@ -2811,7 +2812,7 @@ fn draw_scatter_value_labels(
             if !x_value.is_finite() {
                 continue;
             }
-            let Some(text) = value_label_text(value) else {
+            let Some(text) = point_label_text(chart, ser, i, value, None) else {
                 continue;
             };
             let h = value_label_height(font, gdi, px);
@@ -4244,6 +4245,7 @@ pub(super) fn draw_value_labels(
     plot: &Rect,
     axis_min: f64,
     axis_max: f64,
+    secondary: Option<(f64, f64)>,
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
     px: f32,
@@ -4267,12 +4269,29 @@ pub(super) fn draw_value_labels(
             let Some(value) = value.filter(|n| n.is_finite()) else {
                 continue;
             };
-            let Some(text) = value_label_text(value) else {
+            let (amin, amax) = if ser.on_secondary {
+                secondary.unwrap_or((axis_min, axis_max))
+            } else {
+                (axis_min, axis_max)
+            };
+            let percent_sum = if ser.label_show_percent {
+                let sum: f64 = ser
+                    .values
+                    .iter()
+                    .flatten()
+                    .filter(|n| n.is_finite() && n.abs() > 0.0)
+                    .map(|n| n.abs())
+                    .sum();
+                Some(sum)
+            } else {
+                None
+            };
+            let Some(text) = point_label_text(chart, ser, ci, value, percent_sum) else {
                 continue;
             };
             let w = text_width(font, gdi, &text, px);
             let h = value_label_height(font, gdi, px);
-            let y = y_of(value.clamp(axis_min, axis_max), axis_min, axis_max, plot);
+            let y = y_of(value.clamp(amin, amax), amin, amax, plot);
             let (x, top) = match position {
                 ValueLabel::OutsideEnd | ValueLabel::InsideEnd => {
                     let x = plot.x
@@ -4288,7 +4307,7 @@ pub(super) fn draw_value_labels(
                         // Public inEnd box is 3pt from the mark end; its text
                         // has the same 3pt inset as the locked outEnd labels.
                         let zero =
-                            y_of(0.0_f64.clamp(axis_min, axis_max), axis_min, axis_max, plot);
+                            y_of(0.0_f64.clamp(amin, amax), amin, amax, plot);
                         // Short/narrow marks that cannot hold the box stay NI
                         // rather than auto-fit, clip, or stretch.
                         if (zero - y).abs() < h + 2.0 * pad || width < w + pad {
