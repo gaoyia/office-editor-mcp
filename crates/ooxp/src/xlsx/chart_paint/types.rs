@@ -549,6 +549,21 @@ pub(super) struct ColumnChart {
     /// still ignores this element.
     #[allow(dead_code)]
     pub(super) disp_unit: Option<f64>,
+    /// Slide-only: hide category tick labels (catAx tickLblPos=none).
+    pub(super) hide_cat_tick_labels: bool,
+    /// Slide-only: category labels on the far side (tickLblPos=high).
+    pub(super) cat_tick_lbl_high: bool,
+    /// Slide-only: value labels on the far side (valAx tickLblPos=high).
+    pub(super) val_tick_lbl_high: bool,
+    /// Slide-only official-like catAx tickLblSkip (show every n-th label).
+    pub(super) tick_lbl_skip: Option<u32>,
+    /// Slide-only official-like solid a:ln on valAx. Fancy dashes stay unread.
+    pub(super) val_axis_line: Option<FrameLine>,
+    /// Slide-only official-like solid a:ln on catAx. Fancy dashes stay unread.
+    pub(super) cat_axis_line: Option<FrameLine>,
+    /// Slide-only valAx crosses=min/max. AutoZero is the default side.
+    /// Excel leftover still rejects this encoding. crossesAt stays NI.
+    pub(super) val_ax_crosses: axis::CatCrosses,
 }
 
 /// Close-enough official-like F25 encodings. Not unique official-matrix locks.

@@ -263,7 +263,7 @@ impl Spec {
         let Some(axis) = axes.first() else {
             return Ok(Self::default());
         };
-        let mut spec = Self::read_axis_kind(axis, percent_stacked)?;
+        let mut spec = Self::read_axis_kind(axis, percent_stacked, slide)?;
         let (crosses_at, cat_crosses) = read_cat_crosses(plot, slide)?;
         spec.crosses_at = crosses_at;
         spec.cat_crosses = cat_crosses;
@@ -283,10 +283,10 @@ impl Spec {
     }
 
     pub fn read_axis(axis: &Element) -> Result<Self, Error> {
-        Self::read_axis_kind(axis, false)
+        Self::read_axis_kind(axis, false, false)
     }
 
-    fn read_axis_kind(axis: &Element, percent_stacked: bool) -> Result<Self, Error> {
+    fn read_axis_kind(axis: &Element, percent_stacked: bool, slide: bool) -> Result<Self, Error> {
         let deleted = axis
             .child_by_local("delete")
             .and_then(|e| e.attr_local("val"))
@@ -314,13 +314,22 @@ impl Spec {
             }
             None => None,
         };
+        // Official PowerPoint 16 valAx crosses=min matches the default
+        // axis side; crosses=max places the value axis at the far end.
+        // Excel leftover still rejects any non-autoZero valAx crosses.
+        // valAx crossesAt stays NI (no reusable category-index placement).
+        let val_crosses = axis
+            .child_by_local("crosses")
+            .and_then(|e| e.attr_local("val"));
         if axis.child_by_local("crossesAt").is_some()
-            || axis
-                .child_by_local("crosses")
-                .and_then(|e| e.attr_local("val"))
-                .is_some_and(|v| v != "autoZero")
+            || val_crosses.is_some_and(|v| v != "autoZero")
         {
-            return Err(unsupported());
+            if !(slide
+                && axis.child_by_local("crossesAt").is_none()
+                && matches!(val_crosses, Some("min") | Some("max")))
+            {
+                return Err(unsupported());
+            }
         }
         let tick_format = read_tick_format_kind(axis, percent_stacked)?;
         // Official F20-5: valAx tickLblPos=none hides labels and releases the
@@ -1089,7 +1098,7 @@ fn bar_axes_kind(plot: &Element, percent_stacked: bool, slide: bool) -> Result<(
         "maxMin" => false,
         _ => return Err(unsupported()),
     };
-    let mut spec = Spec::read_axis_kind(val, percent_stacked)?;
+    let mut spec = Spec::read_axis_kind(val, percent_stacked, slide)?;
     if slide {
         let (crosses_at, cat_crosses) = read_cat_crosses(plot, true)?;
         spec.crosses_at = crosses_at;

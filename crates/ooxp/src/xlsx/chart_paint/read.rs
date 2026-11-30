@@ -2731,6 +2731,22 @@ pub(super) fn read_chart_hosted(
             }
         }
     }
+    let (
+        hide_cat_tick_labels,
+        cat_tick_lbl_high,
+        val_tick_lbl_high,
+        tick_lbl_skip,
+        val_axis_line,
+        cat_axis_line,
+        val_ax_crosses,
+    ) = read_slide_axis_view(plot, slide);
+    // Official evidence for valAx crosses=max is a column (vertical value
+    // axis). A horizontal bar keeps that encoding NI for now.
+    if matches!(kind, PlotKind::ClusteredBar)
+        && matches!(val_ax_crosses, axis::CatCrosses::Max)
+    {
+        return Err(unsupported());
+    }
     Ok(ColumnChart {
         categories,
         series,
@@ -2781,9 +2797,77 @@ pub(super) fn read_chart_hosted(
         ser_line_color,
         ser_line_width,
         disp_unit,
+        hide_cat_tick_labels,
+        cat_tick_lbl_high,
+        val_tick_lbl_high,
+        tick_lbl_skip,
+        val_axis_line,
+        cat_axis_line,
+        val_ax_crosses,
     })
 }
 
+
+
+fn read_slide_axis_view(
+    plot: &Element,
+    slide: bool,
+) -> (
+    bool,
+    bool,
+    bool,
+    Option<u32>,
+    Option<FrameLine>,
+    Option<FrameLine>,
+    axis::CatCrosses,
+) {
+    if !slide {
+        return (
+            false,
+            false,
+            false,
+            None,
+            None,
+            None,
+            axis::CatCrosses::AutoZero,
+        );
+    }
+    let cat = plot.child_by_local("catAx");
+    let val = plot.child_by_local("valAx");
+    let cat_pos = cat
+        .and_then(|e| e.child_by_local("tickLblPos"))
+        .and_then(|e| e.attr_local("val"));
+    let val_pos = val
+        .and_then(|e| e.child_by_local("tickLblPos"))
+        .and_then(|e| e.attr_local("val"));
+    let hide_cat = matches!(cat_pos, Some("none"));
+    let cat_high = matches!(cat_pos, Some("high"));
+    let val_high = matches!(val_pos, Some("high"));
+    let tick_lbl_skip = cat
+        .and_then(|e| e.child_by_local("tickLblSkip"))
+        .and_then(|e| e.attr_local("val"))
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|n| *n >= 2);
+    let val_axis_line = val.and_then(read_slide_explicit_frame_line);
+    let cat_axis_line = cat.and_then(read_slide_explicit_frame_line);
+    let val_ax_crosses = match val
+        .and_then(|e| e.child_by_local("crosses"))
+        .and_then(|e| e.attr_local("val"))
+    {
+        Some("min") => axis::CatCrosses::Min,
+        Some("max") => axis::CatCrosses::Max,
+        _ => axis::CatCrosses::AutoZero,
+    };
+    (
+        hide_cat,
+        cat_high,
+        val_high,
+        tick_lbl_skip,
+        val_axis_line,
+        cat_axis_line,
+        val_ax_crosses,
+    )
+}
 
 fn read_disp_unit(plot: &Element, kind: PlotKind) -> Option<f64> {
     if matches!(kind, PlotKind::Scatter { .. }) {

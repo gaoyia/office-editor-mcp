@@ -1033,9 +1033,9 @@ pub(super) fn paint_bar(
         scale.reversed,
     )?;
     let zero_x = x_map(scale.crossing(), axis_min, axis_max, &plot, scale.log_base, scale.reversed).round() as i32;
-    canvas.vline_i(zero_x, plot_y, plot_b, INK);
+    canvas.vline_i(zero_x, plot_y, plot_b, axis_ink(chart.cat_axis_line.as_ref()));
     if !scale.deleted {
-        canvas.hline_i(plot_x, plot_r, axis_y, INK);
+        canvas.hline_i(plot_x, plot_r, axis_y, axis_ink(chart.val_axis_line.as_ref()));
     }
     draw_cat_ticks_y(
         canvas,
@@ -1055,6 +1055,9 @@ pub(super) fn paint_bar(
     };
     // 数值标签在顶轴上方或底轴下方，跟随官方 maxMin/minMax。
     for (i, label) in chart.categories.iter().enumerate() {
+        if !cat_label_visible(chart, i) {
+            continue;
+        }
         let mid = category_mid_y(&plot, i, chart.categories.len(), chart.cats_from_bottom);
         let w = text_width(font, gdi.as_ref(), label, label_px);
         let h = text_height(font, label_px);
@@ -1834,10 +1837,15 @@ pub(super) fn paint(
     };
     let tick_labels: Vec<String> = ticks.iter().copied().map(|v| fmt_tick_with(v, scale.tick_format)).collect();
     let intervals = ticks.len().saturating_sub(1).max(1) as i32;
-    let widest_tick = if !scale.value_labels_visible() {
+    let labels_on_right = chart.axis_secondary.is_none()
+        && (chart.val_tick_lbl_high
+            || matches!(chart.val_ax_crosses, axis::CatCrosses::Max));
+    let widest_tick = if !scale.value_labels_visible() || labels_on_right {
         // Official valAx delete=true and tickLblPos=none both release the
         // value-label gutter. delete=true also omits the axis line;
         // tickLblPos=none keeps it. This is not a 1px fudge.
+        // Official tickLblPos=high / valAx crosses=max move labels to the
+        // far side and also release the left gutter (close-enough).
         0
     } else {
         tick_labels
@@ -2377,13 +2385,20 @@ pub(super) fn paint(
         gdi.as_ref(),
         label_px,
     )?;
+    let val_axis_x = if chart.axis_secondary.is_none()
+        && matches!(chart.val_ax_crosses, axis::CatCrosses::Max)
+    {
+        plot_r
+    } else {
+        axis_x
+    };
     if !scale.deleted {
-        canvas.vline_i(axis_x, plot_y, plot_b, INK);
+        canvas.vline_i(val_axis_x, plot_y, plot_b, axis_ink(chart.val_axis_line.as_ref()));
     }
     // 次刻度在类目正中，会穿过柱底。先画柱再画刻度，向上的那一截才留得住。
     let category_y =
         crossing_axis_y_mode(&plot, axis_min, axis_max, step, scale.crossing(), log_base, scale.reversed);
-    canvas.hline_i(axis_x, plot_r, category_y, INK);
+    canvas.hline_i(axis_x, plot_r, category_y, axis_ink(chart.cat_axis_line.as_ref()));
     draw_cat_ticks(
         canvas,
         chart.categories.len(),
@@ -2402,13 +2417,37 @@ pub(super) fn paint(
         &tick_labels,
         axis_min,
         axis_max,
-        &chart.categories,
+        chart,
         category_y,
         log_base,
         scale.category_labels_above(),
         scale.reversed,
-        scale.value_labels_visible(),
+        scale.value_labels_visible()
+            && !chart.val_tick_lbl_high
+            && !matches!(chart.val_ax_crosses, axis::CatCrosses::Max),
     );
+    if scale.value_labels_visible()
+        && chart.axis_secondary.is_none()
+        && (chart.val_tick_lbl_high
+            || matches!(chart.val_ax_crosses, axis::CatCrosses::Max))
+    {
+        // Official PowerPoint 16 places these labels on the far side.
+        // Close-enough reuse of the secondary-axis right label path.
+        draw_right_tick_labels(
+            canvas,
+            font,
+            gdi.as_ref(),
+            label_px,
+            &plot,
+            val_axis_x,
+            &ticks,
+            &tick_labels,
+            axis_min,
+            axis_max,
+            log_base,
+            scale.reversed,
+        );
+    }
     if let Some(sec) = secondary_scale.as_ref() {
         if secondary_bars_on_top {
             // Official F21 bar-on-secondary: values run along X, axis at the
@@ -5975,6 +6014,20 @@ pub(super) fn axis_x_of(widest_tick: i32, dpi: RenderDpi) -> i32 {
     dpi.scale_px(LABEL_EDGE) + widest_tick + dpi.scale_px(TICK_GAP)
 }
 
+fn cat_label_visible(chart: &ColumnChart, index: usize) -> bool {
+    if chart.hide_cat_tick_labels {
+        return false;
+    }
+    match chart.tick_lbl_skip {
+        Some(n) if n >= 2 => index % n as usize == 0,
+        _ => true,
+    }
+}
+
+fn axis_ink(line: Option<&FrameLine>) -> [u8; 3] {
+    line.map(|l| l.color).unwrap_or(INK)
+}
+
 pub(super) fn draw_tick_labels(
     canvas: &mut Canvas,
     font: Option<&Font>,
@@ -5986,7 +6039,7 @@ pub(super) fn draw_tick_labels(
     labels: &[String],
     axis_min: f64,
     axis_max: f64,
-    categories: &[String],
+    chart: &ColumnChart,
     category_y: i32,
     log_base: Option<f64>,
     labels_above: bool,
@@ -6010,15 +6063,23 @@ pub(super) fn draw_tick_labels(
         );
     }
     }
+    let categories = &chart.categories;
     let cats = categories.len().max(1) as f64;
     let slot = (plot.w + 1.0) / cats;
     let gap = canvas.dpi.scale_f(10.0);
-    let baseline = if labels_above {
+    // Official tickLblPos=high places category labels at the far (top)
+    // side of the plot. Close-enough; gutter residuals stay under review.
+    let baseline = if chart.cat_tick_lbl_high {
+        f64::from(plot.y) - gap - text_height(font, px)
+    } else if labels_above {
         f64::from(category_y) - gap - text_height(font, px)
     } else {
         f64::from(category_y) + gap
     };
     for (i, label) in categories.iter().enumerate() {
+        if !cat_label_visible(chart, i) {
+            continue;
+        }
         let w = text_width(font, gdi, label, px);
         let x = plot.x + slot * (i as f64 + 0.5) - w / 2.0;
         draw_text(canvas, font, gdi, label, x, baseline, px, INK);

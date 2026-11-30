@@ -15158,6 +15158,205 @@ fn scatter_style_line_export() {
     );
 }
 
+fn axis_block_push(xml: String, tag: &str, piece: &str) -> String {
+    let start = xml.find(&format!("<c:{tag}>")).expect("axis start");
+    let end = xml.find(&format!("</c:{tag}>")).expect("axis end");
+    let mut block = xml[start..end].to_string();
+    if !block.contains(piece) {
+        block.push_str(piece);
+    }
+    format!("{}{}{}", &xml[..start], block, &xml[end..])
+}
+
+fn set_tick_lbl_pos(xml: String, axis: &str, val: &str) -> String {
+    let start = xml.find(&format!("<c:{axis}>")).expect("axis start");
+    let end = xml.find(&format!("</c:{axis}>")).expect("axis end");
+    let mut block = xml[start..end].to_string();
+    if block.contains("tickLblPos") {
+        for old in ["nextTo", "low", "high", "none"] {
+            block = block.replacen(
+                &format!(r#"tickLblPos val="{old}""#),
+                &format!(r#"tickLblPos val="{val}""#),
+                1,
+            );
+        }
+    } else {
+        block.push_str(&format!(r#"<c:tickLblPos val="{val}"/>"#));
+    }
+    let xml = format!("{}{}{}", &xml[..start], block, &xml[end..]);
+    assert!(
+        xml.contains(&format!(r#"tickLblPos val="{val}""#)),
+        "missing tickLblPos"
+    );
+    xml
+}
+
+fn tick_lbl_pos_cat_none_xml(xml: String) -> String {
+    set_tick_lbl_pos(xml, "catAx", "none")
+}
+
+fn tick_lbl_pos_val_high_xml(xml: String) -> String {
+    set_tick_lbl_pos(xml, "valAx", "high")
+}
+
+fn tick_lbl_pos_cat_high_xml(xml: String) -> String {
+    set_tick_lbl_pos(xml, "catAx", "high")
+}
+
+fn tick_lbl_skip_xml(xml: String) -> String {
+    let xml = axis_block_push(xml, "catAx", r#"<c:tickLblSkip val="2"/>"#);
+    assert!(xml.contains(r#"tickLblSkip val="2""#));
+    xml
+}
+
+fn set_val_ax_crosses(xml: String, val: &str) -> String {
+    let start = xml.find("<c:valAx>").expect("valAx start");
+    let end = xml.find("</c:valAx>").expect("valAx end");
+    let mut block = xml[start..end].to_string();
+    if block.contains("crosses val=") {
+        for old in ["autoZero", "min", "max"] {
+            block = block.replacen(
+                &format!(r#"crosses val="{old}""#),
+                &format!(r#"crosses val="{val}""#),
+                1,
+            );
+        }
+    } else {
+        block.push_str(&format!(r#"<c:crosses val="{val}"/>"#));
+    }
+    let xml = format!("{}{}{}", &xml[..start], block, &xml[end..]);
+    assert!(
+        xml.contains(&format!(r#"crosses val="{val}""#)),
+        "missing valAx crosses"
+    );
+    xml
+}
+
+fn val_ax_crosses_min_xml(xml: String) -> String {
+    set_val_ax_crosses(xml, "min")
+}
+
+fn val_ax_crosses_max_xml(xml: String) -> String {
+    set_val_ax_crosses(xml, "max")
+}
+
+fn axis_solid_ln_piece() -> &'static str {
+    concat!(
+        r#"<c:spPr><a:ln w="38100"><a:solidFill>"#,
+        r#"<a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr>"#,
+    )
+}
+
+fn val_axis_solid_ln_xml(xml: String) -> String {
+    let xml = axis_block_push(xml, "valAx", axis_solid_ln_piece());
+    assert!(xml.contains(r#"srgbClr val="FF0000""#), "missing axis ln");
+    xml
+}
+
+fn cat_axis_solid_ln_xml(xml: String) -> String {
+    let xml = axis_block_push(xml, "catAx", axis_solid_ln_piece());
+    assert!(xml.contains(r#"srgbClr val="FF0000""#), "missing axis ln");
+    xml
+}
+
+#[test]
+fn cat_tick_lbl_pos_none_export() {
+    // Official PowerPoint 16 Export of catAx tickLblPos=none hides
+    // category labels and keeps the axis line. Residuals stay under review.
+    export_chart_ok(
+        "cht-ticklbl-cat-none",
+        "col",
+        series_ser_two(),
+        Some(tick_lbl_pos_cat_none_xml),
+    );
+}
+
+#[test]
+fn tick_lbl_skip_export() {
+    // Official PowerPoint 16 Export of catAx tickLblSkip=2 hides the
+    // middle category label (A and C remain). Residuals stay under review.
+    export_chart_ok(
+        "cht-ticklblskip",
+        "col",
+        series_ser_two(),
+        Some(tick_lbl_skip_xml),
+    );
+}
+
+#[test]
+fn val_tick_lbl_pos_high_export() {
+    // Official PowerPoint 16 Export of valAx tickLblPos=high places
+    // value labels on the far side. Close-enough; residuals stay under review.
+    export_chart_ok(
+        "cht-ticklbl-val-high",
+        "col",
+        series_ser_two(),
+        Some(tick_lbl_pos_val_high_xml),
+    );
+}
+
+#[test]
+fn cat_tick_lbl_pos_high_export() {
+    // Official PowerPoint 16 Export of catAx tickLblPos=high places
+    // category labels at the top of the plot. Residuals stay under review.
+    export_chart_ok(
+        "cht-ticklbl-cat-high",
+        "col",
+        series_ser_two(),
+        Some(tick_lbl_pos_cat_high_xml),
+    );
+}
+
+#[test]
+fn val_ax_crosses_min_export() {
+    // Official PowerPoint 16 Export of valAx crosses=min matches the
+    // default axis side. A slide no longer skips the chart. Excel leftover
+    // still rejects the encoding.
+    export_chart_ok(
+        "cht-valax-crosses-min",
+        "col",
+        series_ser_two(),
+        Some(val_ax_crosses_min_xml),
+    );
+}
+
+#[test]
+fn val_ax_crosses_max_export() {
+    // Official PowerPoint 16 Export of valAx crosses=max places the
+    // value axis at the far end. Close-enough; residuals stay under review.
+    // Excel leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-valax-crosses-max",
+        "col",
+        series_ser_two(),
+        Some(val_ax_crosses_max_xml),
+    );
+}
+
+#[test]
+fn val_axis_solid_ln_export() {
+    // Official PowerPoint 16 paints an official-like solid a:ln on valAx.
+    // Fancy dashes are not invented. Residuals stay under review.
+    export_chart_ok(
+        "cht-valax-ln",
+        "col",
+        series_ser_two(),
+        Some(val_axis_solid_ln_xml),
+    );
+}
+
+#[test]
+fn cat_axis_solid_ln_export() {
+    // Official PowerPoint 16 paints an official-like solid a:ln on catAx.
+    // Residuals stay under review.
+    export_chart_ok(
+        "cht-catax-ln",
+        "col",
+        series_ser_two(),
+        Some(cat_axis_solid_ln_xml),
+    );
+}
+
 #[test]
 fn ole_preview_picture_is_painted() {
     let deck = ole_preview_deck("ole-preview");
