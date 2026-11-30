@@ -4800,7 +4800,17 @@ pub(super) fn read_pie_sp_pr(
                 }
                 fill = Some(SliceFill::from_linear(read_pie_sector_linear(child, slide)?));
             }
-            "pattFill" | "blipFill" => return Err(unsupported()),
+            "pattFill" => {
+                // Excel leftover F38 pie pattFill stays NI. Slide-only
+                // official-like opaque pattern reuses the area parser.
+                if !slide || !allow_sector_grad || no_fill || fill.is_some() {
+                    return Err(unsupported());
+                }
+                fill = Some(SliceFill::from_pattern(read_official_like_area_pattern(
+                    child, accents,
+                )?));
+            }
+            "blipFill" => return Err(unsupported()),
             "ln" => {
                 let line = read_solid_ln(child, accents, 0.0, dpi)?;
                 if line.visible {

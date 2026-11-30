@@ -752,6 +752,11 @@ pub(super) struct SliceFill {
     /// square, not the F06 chart-frame rectangle. Close-enough; not a
     /// unique official-matrix lock.
     pub(super) linear: Option<LinearFrameGrad>,
+    /// Slide-only official-like `a:pattFill`. Sampled with the existing
+    /// general 8x8 / DPI pattern RULE in canvas pixel space, clipped to
+    /// the wedge. Official paints one field (or one dPt slice); slice
+    /// outlines are not invented.
+    pub(super) pattern: Option<super::pattern::PatternFill>,
 }
 
 impl SliceFill {
@@ -760,6 +765,7 @@ impl SliceFill {
             color,
             alpha,
             linear: None,
+            pattern: None,
         }
     }
 
@@ -769,6 +775,16 @@ impl SliceFill {
             color,
             alpha,
             linear: Some(grad),
+            pattern: None,
+        }
+    }
+
+    pub(super) fn from_pattern(patt: super::pattern::PatternFill) -> Self {
+        Self {
+            color: patt.fg,
+            alpha: 255,
+            linear: None,
+            pattern: Some(patt),
         }
     }
 }

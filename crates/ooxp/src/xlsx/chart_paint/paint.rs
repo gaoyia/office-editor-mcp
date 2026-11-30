@@ -1529,7 +1529,9 @@ fn paint_pie_legend_entry(
     fill: &SliceFill,
 ) {
     let swatch = canvas.dpi.scale_px(LEGEND_SWATCH);
-    if let Some(grad) = fill.linear.as_ref() {
+    if let Some(patt) = fill.pattern.as_ref() {
+        canvas.fill_pattern_rect(x, y, x + swatch, y + swatch, patt);
+    } else if let Some(grad) = fill.linear.as_ref() {
         canvas.fill_linear_rect(x, y, x + swatch, y + swatch, grad);
     } else if fill.alpha > 0 {
         canvas.fill_rect_cov(x, y, x + swatch, y + swatch, fill.color, fill.alpha);
@@ -1675,7 +1677,18 @@ pub(super) fn draw_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, plot: &R
         let ox = cx + mid_rad.sin() * offset;
         let oy = cy - mid_rad.cos() * offset;
         let fill = pie_slice_fill(chart, index);
-        if let Some(grad) = fill.linear.as_ref() {
+        if let Some(patt) = fill.pattern.as_ref() {
+            // Official series pattFill is one pattern field over the pie
+            // or ring; a dPt pattFill covers only that slice. Sampling
+            // stays in canvas pixel space (existing pattern RULE). Slice
+            // outlines are not invented.
+            if let Some(hole) = chart.hole_size {
+                let inner = r_draw * (hole / 100.0).clamp(0.05, 0.95);
+                canvas.fill_ring_wedge_pattern(ox, oy, inner, r_draw, start, end, patt);
+            } else {
+                canvas.fill_wedge_pattern(ox, oy, r_draw, start, end, patt);
+            }
+        } else if let Some(grad) = fill.linear.as_ref() {
             // Sample in the existing pie plot square (the diameter box after
             // title/legend reserve), not the F06 chart-frame rectangle and
             // not a per-wedge rotated local box. Official F38 gold is one

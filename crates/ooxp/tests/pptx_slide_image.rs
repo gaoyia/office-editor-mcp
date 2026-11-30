@@ -14835,6 +14835,41 @@ fn colbar_dpt_stacked_fill_frame_piegrad_bubble_nofill_export() {
 }
 
 #[test]
+fn pie_doughnut_pattfill_export() {
+    // Official PowerPoint 16 can export official-like series a:pattFill on
+    // a pie or doughnut as one pattern field, and a dPt pattFill on a single
+    // slice. Sampling reuses the existing 8x8 / DPI pattern RULE in canvas
+    // pixel space. Slice outlines are not invented. Residuals stay under
+    // review and are not auto-marked pass. Excel leftover F38 pie pattFill
+    // and leftover_3d stay not implemented.
+    export_chart_ok("cht-pie-pattfill", "pie", series_one(), Some(first_ser_pattfill_xml));
+    export_chart_ok(
+        "cht-doughnut-pattfill",
+        "doughnut",
+        series_one(),
+        Some(first_ser_pattfill_xml),
+    );
+    export_chart_ok("cht-pie-dpt-patt", "pie", series_one(), Some(pie_dpt_patt_xml));
+    export_chart_ok("cht-doughnut-dpt-patt", "doughnut", series_one(), Some(pie_dpt_patt_xml));
+}
+
+fn pie_dpt_patt_xml(xml: String) -> String {
+    // Pie dPt does not carry invertIfNegative (that child stays rejected).
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:dPt><c:idx val="1"/>"#,
+            r#"<c:spPr><a:pattFill prst="pct10">"#,
+            r#"<a:fgClr><a:srgbClr val="156082"/></a:fgClr>"#,
+            r#"<a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr>"#,
+            r#"</a:pattFill></c:spPr></c:dPt>"#,
+        ),
+        r#"prst="pct10""#,
+        "missing pie dPt pattFill",
+    )
+}
+
+#[test]
 fn ole_preview_picture_is_painted() {
     let deck = ole_preview_deck("ole-preview");
     let (w, rgb) = export_slide_png(&deck, "ole-preview-out");
