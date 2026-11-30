@@ -1627,12 +1627,13 @@ pub(super) fn read_chart_hosted(
         if on_secondary && label_spec.is_some() && !slide {
             return Err(unsupported());
         }
-        let value_label = label_spec.map(|spec| spec.position);
-        let label_show_val = label_spec.map(|spec| spec.show_val).unwrap_or(false);
+        let mut value_label = label_spec.map(|spec| spec.position);
+        let mut label_show_val = label_spec.map(|spec| spec.show_val).unwrap_or(false);
         let label_show_cat = label_spec.map(|spec| spec.show_cat).unwrap_or(false);
         let label_show_percent = label_spec.map(|spec| spec.show_percent).unwrap_or(false);
         let label_show_ser = label_spec.map(|spec| spec.show_ser).unwrap_or(false);
         let label_show_legend_key = label_spec.map(|spec| spec.show_legend_key).unwrap_or(false);
+        let mut shown_label_points = Vec::new();
         if value_label.is_some()
             && values
                 .iter()
@@ -1714,6 +1715,7 @@ pub(super) fn read_chart_hosted(
         let mut fill_alpha = 255u8;
         let mut area_no_fill = false;
         let mut area_pattern = None;
+        let mut area_linear = None;
         let style = match kind {
             PlotKind::ClusteredColumn | PlotKind::ClusteredBar => LineSeriesStyle {
         join: stroke::Join::Round,
@@ -1768,11 +1770,12 @@ pub(super) fn read_chart_hosted(
                     && wrappers.len() == 1
                     && chart3d.is_none()
                     && !on_secondary;
-                let area = read_area_series(ser, accents, dpi, allow_complex_fills)?;
+                let area = read_area_series(ser, accents, dpi, allow_complex_fills, slide)?;
                 line_color = area.line_color;
                 fill_alpha = area.fill_alpha;
                 area_no_fill = area.no_fill;
                 area_pattern = area.pattern;
+                area_linear = area.linear;
                 LineSeriesStyle {
         join: stroke::Join::Round,
         dash: None,
@@ -1869,6 +1872,50 @@ pub(super) fn read_chart_hosted(
         } else {
             (Vec::new(), Vec::new(), Vec::new())
         };
+        let deleted_label_points = {
+            let kinds = matches!(
+                kind,
+                PlotKind::ClusteredColumn | PlotKind::ClusteredBar | PlotKind::StandardLine
+            );
+            let mut visibility = if kinds {
+                read_deleted_label_points(ser.child_by_local("dLbls"), values_len)?
+            } else {
+                PointLabelVisibility {
+                    deleted: Vec::new(),
+                    shown: Vec::new(),
+                }
+            };
+            if slide && kinds {
+                let wrapper_vis =
+                    read_deleted_label_points(wrap.child_by_local("dLbls"), values_len)?;
+                visibility = merge_point_label_visibility(wrapper_vis, visibility);
+            }
+            if value_label.is_none() && !visibility.shown.is_empty() {
+                // Excel leftover still rejects per-point showVal when the
+                // series default is hidden. A slide paints those points
+                // with the kind's default position and showVal only; it
+                // does not invent series or category caption flags.
+                if !slide {
+                    return Err(unsupported());
+                }
+                value_label = Some(match kind {
+                    PlotKind::ClusteredColumn | PlotKind::ClusteredBar => ValueLabel::OutsideEnd,
+                    PlotKind::StandardLine => ValueLabel::Right,
+                    _ => return Err(unsupported()),
+                });
+                label_show_val = true;
+                shown_label_points = visibility.shown.clone();
+                if shown_label_points.iter().any(|&idx| {
+                    values
+                        .get(idx)
+                        .and_then(|v| *v)
+                        .is_some_and(|v| value_label_text(v).is_none())
+                }) {
+                    return Err(unsupported());
+                }
+            }
+            visibility.deleted
+        };
         series[order] = Series {
             name,
             values,
@@ -1897,22 +1944,8 @@ pub(super) fn read_chart_hosted(
             label_show_percent,
             label_show_ser,
             label_show_legend_key,
-            deleted_label_points: if matches!(
-                kind,
-                PlotKind::ClusteredColumn | PlotKind::ClusteredBar | PlotKind::StandardLine
-            ) {
-                let visibility =
-                    read_deleted_label_points(ser.child_by_local("dLbls"), values_len)?;
-                if value_label.is_none() && !visibility.shown.is_empty() {
-                    // Point showVal=1 cannot silently omit labels when the
-                    // series itself is hidden; that combination stays NI
-                    // until per-point show is painted.
-                    return Err(unsupported());
-                }
-                visibility.deleted
-            } else {
-                Vec::new()
-            },
+            deleted_label_points,
+            shown_label_points,
             error_points,
             unavailable_points,
             span_blanks: kind == PlotKind::StandardLine
@@ -1934,6 +1967,7 @@ pub(super) fn read_chart_hosted(
             fill_alpha,
             area_no_fill,
             area_pattern,
+            area_linear,
         };
     }
     }
@@ -4592,6 +4626,7 @@ pub(super) fn read_area_series(
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
     allow_complex_fills: bool,
+    slide: bool,
 ) -> Result<AreaSeriesStyle, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     if flag(ser, "smooth").unwrap_or(false) {
@@ -4613,6 +4648,7 @@ pub(super) fn read_area_series(
     let mut fill_alpha = 255u8;
     let mut no_fill = false;
     let mut pattern = None;
+    let mut linear = None;
     let mut line_visible = false;
     let mut line_width = dpi.pt_to_px_font(2.25);
     let mut line_color = None;
@@ -4645,6 +4681,16 @@ pub(super) fn read_area_series(
                     pattern = Some(read_official_like_area_pattern(child, accents)?);
                     fill = Some(pattern.as_ref().unwrap().fg);
                 }
+                "gradFill" => {
+                    // Excel leftover F33 still rejects a series gradFill.
+                    if !slide || !allow_complex_fills || saw_fill {
+                        return Err(unsupported());
+                    }
+                    saw_fill = true;
+                    let grad = read_slide_area_grad(child)?;
+                    fill = Some(grad.sample(0.0));
+                    linear = Some(grad);
+                }
                 "ln" => {
                     if let Some(solid) = child.child_by_local("solidFill") {
                         if color_has_non_opaque_alpha(solid) {
@@ -4676,6 +4722,7 @@ pub(super) fn read_area_series(
         fill_alpha,
         no_fill,
         pattern,
+        linear,
         line_visible,
         line_width,
         line_color,
@@ -4720,6 +4767,129 @@ fn read_official_like_area_solid(
         }
     }
     Ok((color, alpha))
+}
+
+
+fn merge_point_label_visibility(
+    wrapper: PointLabelVisibility,
+    series: PointLabelVisibility,
+) -> PointLabelVisibility {
+    let mut deleted = wrapper.deleted;
+    let mut shown = wrapper.shown;
+    for idx in series.deleted {
+        shown.retain(|item| *item != idx);
+        if !deleted.contains(&idx) {
+            deleted.push(idx);
+        }
+    }
+    for idx in series.shown {
+        deleted.retain(|item| *item != idx);
+        if !shown.contains(&idx) {
+            shown.push(idx);
+        }
+    }
+    deleted.sort_unstable();
+    shown.sort_unstable();
+    PointLabelVisibility { deleted, shown }
+}
+
+/// Slide-only official-like area series gradFill: srgb stops, optional
+/// `a:lin` (omitted defaults to horizontal, same as the frame parser).
+/// A path shade stays skipped. Close-enough plot-rect sampling; not a
+/// unique official-matrix lock. Excel leftover F33 stays NI.
+fn read_slide_area_grad(grad: &Element) -> Result<LinearFrameGrad, Error> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    let flip = grad.attr_local("flip").unwrap_or("none");
+    if flip != "none" {
+        return Err(unsupported());
+    }
+    let rot = grad.attr_local("rotWithShape").unwrap_or("1");
+    if rot != "1" {
+        return Err(unsupported());
+    }
+    let mut gs_lst = None;
+    let mut lin = None;
+    for child in grad.element_children() {
+        match child.local_name() {
+            "gsLst" if gs_lst.is_none() => gs_lst = Some(child),
+            "lin" if lin.is_none() => lin = Some(child),
+            "tileRect" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    let gs_lst = gs_lst.ok_or_else(unsupported)?;
+    let mut ang = LINEAR_ANG_HORIZONTAL;
+    if let Some(lin) = lin {
+        if let Some(raw) = lin.attr_local("ang") {
+            ang = raw.parse().map_err(|_| unsupported())?;
+        }
+    }
+    let mut raw_stops = Vec::new();
+    let mut any_alpha = false;
+    for gs in gs_lst.element_children() {
+        if gs.local_name() != "gs" {
+            return Err(unsupported());
+        }
+        let pos: u32 = gs
+            .attr_local("pos")
+            .ok_or_else(unsupported)?
+            .parse()
+            .map_err(|_| unsupported())?;
+        let mut colors = gs.element_children();
+        let color = colors.next().ok_or_else(unsupported)?;
+        if colors.next().is_some() {
+            return Err(unsupported());
+        }
+        if color.local_name() != "srgbClr" {
+            return Err(unsupported());
+        }
+        let rgb = parse_hex(color.attr_local("val").ok_or_else(unsupported)?)
+            .ok_or_else(unsupported)?;
+        let mut alpha = 255u8;
+        let mut saw_alpha = false;
+        for child in color.element_children() {
+            match child.local_name() {
+                "alpha" => {
+                    if saw_alpha {
+                        return Err(unsupported());
+                    }
+                    saw_alpha = true;
+                    let raw = child.attr_local("val").ok_or_else(unsupported)?;
+                    let val = raw
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite() && *v >= 0.0 && *v <= 100_000.0)
+                        .ok_or_else(unsupported)?;
+                    alpha = ooxml_alpha_to_u8(val.round() as u32);
+                }
+                _ => return Err(unsupported()),
+            }
+        }
+        if alpha != 255 {
+            any_alpha = true;
+        }
+        raw_stops.push((pos, rgb, alpha));
+    }
+    let use_close = any_alpha
+        || raw_stops.len() < 2
+        || raw_stops.first().is_some_and(|s| s.0 != 0)
+        || raw_stops.last().is_some_and(|s| s.0 != 100_000)
+        || {
+            let mut ordered = raw_stops.clone();
+            ordered.sort_by_key(|s| s.0);
+            ordered.windows(2).any(|pair| pair[0].0 == pair[1].0)
+        };
+    let stops = if use_close {
+        gradient::StopTable::close_enough(raw_stops).ok_or_else(unsupported)?
+    } else {
+        gradient::StopTable::new(raw_stops.into_iter().map(|(p, c, _)| (p, c)).collect())
+            .ok_or_else(unsupported)?
+    };
+    Ok(LinearFrameGrad {
+        stops,
+        ang,
+        path: None,
+    })
 }
 
 fn read_official_like_area_pattern(
@@ -5088,7 +5258,9 @@ pub(super) fn read_value_label_spec(
             continue;
         }
         if labels.element_children().any(|e| e.local_name() == "dLbl") {
-            if !series_level {
+            // Excel leftover still rejects a wrapper-level dLbl. A slide
+            // may paint official-like per-point showVal from either level.
+            if !series_level && !slide {
                 return Err(unsupported());
             }
             // Shape is checked here even for this parser's direct callers;

@@ -219,6 +219,11 @@ pub(super) struct Series {
     pub(super) label_show_ser: bool,
     pub(super) label_show_legend_key: bool,
     pub(super) deleted_label_points: Vec<usize>,
+    /// Slide-only per-point show (wrapper or series c:dLbl showVal=1)
+    /// when the series default is hidden. Empty means every non-deleted
+    /// point uses the series flags. Excel leftover still rejects that
+    /// combination.
+    pub(super) shown_label_points: Vec<usize>,
     /// Distinguish explicit errors from omitted points for dispBlanksAs.
     pub(super) error_points: Vec<bool>,
     pub(super) unavailable_points: Vec<bool>,
@@ -252,6 +257,9 @@ pub(super) struct Series {
     pub(super) area_no_fill: bool,
     /// Official-like area `a:pattFill`. None for other series.
     pub(super) area_pattern: Option<super::pattern::PatternFill>,
+    /// Slide-only official-like area series `a:gradFill`. Excel leftover
+    /// F33 still rejects a series gradient.
+    pub(super) area_linear: Option<LinearFrameGrad>,
 }
 
 /// Per-point marker from an official-like line/scatter dPt.
@@ -371,6 +379,7 @@ impl Default for Series {
             label_show_ser: false,
             label_show_legend_key: false,
             deleted_label_points: Vec::new(),
+            shown_label_points: Vec::new(),
             error_points: Vec::new(),
             unavailable_points: Vec::new(),
             span_blanks: false,
@@ -384,6 +393,7 @@ impl Default for Series {
             fill_alpha: 255,
             area_no_fill: false,
             area_pattern: None,
+            area_linear: None,
         }
     }
 }
@@ -749,6 +759,9 @@ pub(super) struct AreaSeriesStyle {
     /// Official-like series `a:pattFill`. Sampled with the existing general
     /// 8x8 / DPI pattern RULE inside the area polygon, not as a frame rect.
     pub(super) pattern: Option<super::pattern::PatternFill>,
+    /// Slide-only official-like series `a:gradFill`. None when the fill
+    /// is solid, pattern, or omitted.
+    pub(super) linear: Option<LinearFrameGrad>,
     pub(super) line_visible: bool,
     pub(super) line_width: f64,
     pub(super) line_color: Option<[u8; 3]>,

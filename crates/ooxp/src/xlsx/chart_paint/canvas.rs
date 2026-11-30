@@ -565,6 +565,46 @@ impl Canvas {
         });
     }
 
+    /// Linear fill sampled in a caller-supplied rectangle (the plot area),
+    /// not each band's tight box, so adjacent spans share one gradient.
+    /// Close-enough, not a unique official-matrix lock.
+    pub(super) fn fill_polygon_linear(
+        &mut self,
+        pts: &[(f64, f64)],
+        grad: &LinearFrameGrad,
+        origin_x: f64,
+        origin_y: f64,
+        w: f64,
+        h: f64,
+    ) {
+        if !origin_x.is_finite()
+            || !origin_y.is_finite()
+            || !w.is_finite()
+            || !h.is_finite()
+            || w <= 0.0
+            || h <= 0.0
+        {
+            return;
+        }
+        self.for_each_polygon_pixel(pts, |canvas, x, y| {
+            let t = gradient_t(
+                f64::from(x) + 0.5,
+                f64::from(y) + 0.5,
+                origin_x,
+                origin_y,
+                w,
+                h,
+                grad,
+            );
+            if grad.stops.is_opaque() {
+                canvas.blend(x, y, grad.sample(t), 255);
+            } else {
+                let (rgb, a) = grad.sample_rgba(t);
+                canvas.blend(x, y, rgb, a);
+            }
+        });
+    }
+
     fn for_each_polygon_pixel(
         &mut self,
         pts: &[(f64, f64)],

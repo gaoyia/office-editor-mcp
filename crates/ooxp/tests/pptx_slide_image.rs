@@ -14408,6 +14408,60 @@ fn errbars_droplines_hilow_sppr_negbubble_widthonly_trend_export() {
 }
 
 
+fn first_ser_area_grad_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:spPr><a:gradFill><a:gsLst>"#,
+            r#"<a:gs pos="0"><a:srgbClr val="156082"/></a:gs>"#,
+            r#"<a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs>"#,
+            r#"</a:gsLst></a:gradFill></c:spPr>"#,
+        ),
+        r#"<a:gradFill>"#,
+        "missing area series gradFill",
+    )
+}
+
+fn wrapper_dlbl_one_xml(xml: String) -> String {
+    let xml = xml.replacen(
+        "<c:dLbls>",
+        r#"<c:dLbls><c:dLbl><c:idx val="1"/><c:showVal val="1"/></c:dLbl>"#,
+        1,
+    );
+    assert!(
+        xml.contains(r#"<c:dLbl><c:idx val="1"/>"#),
+        "missing wrapper dLbl"
+    );
+    xml
+}
+
+#[test]
+fn area_gradfill_and_wrapper_dlbl_one_export() {
+    // Official PowerPoint 16 can export an area series a:gradFill and a
+    // wrapper-level individual dLbl with showVal=1 while series defaults
+    // stay off. Residuals stay under review and are not auto-marked pass.
+    // Locale trendline or dispUnits captions are not invented. The dLbl
+    // paints showVal only; series and category captions are not invented
+    // when those flags are off. Excel leftover F33 still rejects a series
+    // gradient, and leftover thresholds still reject per-point show when
+    // the series is hidden. 3D bar projection stays skipped this round
+    // so leftover_3d is unchanged.
+    export_chart_ok(
+        "cht-area-gradfill",
+        "area",
+        series_ser_two(),
+        Some(first_ser_area_grad_xml),
+    );
+    export_chart_ok(
+        "cht-col-dlbl-one",
+        "col",
+        series_ser_two(),
+        Some(wrapper_dlbl_one_xml),
+    );
+}
+
+
+
 
 
 

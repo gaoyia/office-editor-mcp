@@ -3510,6 +3510,16 @@ fn draw_combo_pie_in_plot(canvas: &mut Canvas, chart: &ColumnChart, plot: &Rect)
     }
 }
 
+fn label_point_is_shown(ser: &Series, ci: usize) -> bool {
+    if ser.deleted_label_points.binary_search(&ci).is_ok() {
+        return false;
+    }
+    if !ser.shown_label_points.is_empty() {
+        return ser.shown_label_points.binary_search(&ci).is_ok();
+    }
+    true
+}
+
 fn draw_pie_value_labels(
     canvas: &mut Canvas,
     chart: &ColumnChart,
@@ -3549,6 +3559,10 @@ fn draw_pie_value_labels(
             continue;
         }
         let end = start + 360.0 * (value.abs() / sum);
+        if !label_point_is_shown(ser, ci) {
+            start = end;
+            continue;
+        }
         let mid = (start + end) / 2.0;
         let mid_rad = mid.to_radians();
         let Some(text) = point_label_text(chart, ser, ci, value, Some(sum)) else {
@@ -3593,6 +3607,9 @@ fn draw_scatter_value_labels(
             let Some(value) = value.filter(|n| n.is_finite()) else {
                 continue;
             };
+            if !label_point_is_shown(ser, i) {
+                continue;
+            }
             let Some(x_value) = ser.x_values.get(i).copied().flatten() else {
                 continue;
             };
@@ -4002,7 +4019,7 @@ pub(super) fn draw_areas(
         }
         let fill = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
         let stroke = ser.line_color.unwrap_or(fill);
-        let paint = area_band_paint(ser, fill);
+        let paint = area_band_paint(ser, fill, plot);
         let mut run = Vec::new();
         for (ci, value) in ser.values.iter().enumerate() {
             match value {
@@ -4176,12 +4193,27 @@ pub(super) fn fill_area_band(
 enum AreaBandPaint<'a> {
     Solid([u8; 3], u8),
     Pattern(&'a super::pattern::PatternFill),
+    Linear {
+        grad: &'a LinearFrameGrad,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+    },
     Skip,
 }
 
-fn area_band_paint(ser: &Series, fallback: [u8; 3]) -> AreaBandPaint<'_> {
+fn area_band_paint<'a>(ser: &'a Series, fallback: [u8; 3], plot: &Rect) -> AreaBandPaint<'a> {
     if ser.area_no_fill {
         AreaBandPaint::Skip
+    } else if let Some(grad) = ser.area_linear.as_ref() {
+        AreaBandPaint::Linear {
+            grad,
+            x: plot.x,
+            y: plot.y,
+            w: plot.w,
+            h: plot.h,
+        }
     } else if let Some(pattern) = ser.area_pattern.as_ref() {
         AreaBandPaint::Pattern(pattern)
     } else {
@@ -4228,6 +4260,9 @@ fn fill_area_polygon(canvas: &mut Canvas, pts: &[(f64, f64)], paint: AreaBandPai
         AreaBandPaint::Skip => {}
         AreaBandPaint::Solid(color, alpha) => canvas.fill_polygon_alpha(pts, color, alpha),
         AreaBandPaint::Pattern(patt) => canvas.fill_polygon_pattern(pts, patt),
+        AreaBandPaint::Linear { grad, x, y, w, h } => {
+            canvas.fill_polygon_linear(pts, grad, x, y, w, h)
+        }
     }
 }
 
@@ -4750,7 +4785,7 @@ fn draw_areas_horizontal(
         }
         let fill = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
         let stroke = ser.line_color.unwrap_or(fill);
-        let paint = area_band_paint(ser, fill);
+        let paint = area_band_paint(ser, fill, plot);
         let mut run = Vec::new();
         for (ci, value) in ser.values.iter().enumerate() {
             match value {
@@ -4983,7 +5018,7 @@ pub(super) fn draw_horizontal_value_labels(
             si
         };
         for (ci, value) in ser.values.iter().enumerate() {
-            if ser.deleted_label_points.binary_search(&ci).is_ok() {
+            if !label_point_is_shown(ser, ci) {
                 continue;
             }
             let Some(value) = value else {
@@ -5171,7 +5206,7 @@ pub(super) fn draw_value_labels(
             continue;
         };
         for (ci, value) in ser.values.iter().enumerate() {
-            if ser.deleted_label_points.binary_search(&ci).is_ok() {
+            if !label_point_is_shown(ser, ci) {
                 continue;
             }
             let Some(value) = value.filter(|n| n.is_finite()) else {
