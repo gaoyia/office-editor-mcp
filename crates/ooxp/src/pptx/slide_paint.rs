@@ -1226,7 +1226,12 @@ fn paint_preset_geom(
     Ok(())
 }
 
-fn preset_fill_color(pkg: &Package, part: &str, sp_pr: &Element) -> Result<Option<[u8; 3]>, Error> {
+fn preset_fill_color(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+) -> Result<Option<[u8; 3]>, Error> {
     if let Some(fill) = sp_pr.child_by_local("solidFill") {
         if let Some(color) = opaque_rgb(fill) {
             return Ok(Some(color));
@@ -1246,7 +1251,7 @@ fn preset_fill_color(pkg: &Package, part: &str, sp_pr: &Element) -> Result<Optio
     {
         return Err(unsupported());
     }
-    Ok(None)
+    Ok(style_plain_fill(pkg, part, sp))
 }
 
 fn av_val(geom: Option<&Element>, name: &str, default: i64) -> i64 {
@@ -5350,7 +5355,7 @@ fn paint_ellipse(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    let Some(oval) = oval_box(pkg, part, sp_pr, chain, dpi)? else {
+    let Some(oval) = oval_box(pkg, part, sp, sp_pr, chain, dpi)? else {
         return Ok(());
     };
     if oval_is_turned(&oval) {
@@ -5529,7 +5534,7 @@ fn paint_round(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    let Some(round) = round_box(pkg, part, sp_pr, chain, dpi)? else {
+    let Some(round) = round_box(pkg, part, sp, sp_pr, chain, dpi)? else {
         return Ok(());
     };
     if round_is_turned(&round) {
@@ -6264,6 +6269,7 @@ struct Round {
 fn oval_box(
     pkg: &Package,
     part: &str,
+    sp: &Element,
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     dpi: RenderDpi,
@@ -6276,7 +6282,7 @@ fn oval_box(
     if w <= 0.0 || h <= 0.0 || emu_px(ecx, dpi) <= 0 || emu_px(ecy, dpi) <= 0 {
         return Ok(None);
     }
-    let (fill, grad) = shape_paint(pkg, part, sp_pr)?;
+    let (fill, grad) = shape_paint(pkg, part, sp_pr, Some(sp))?;
     Ok(Some(Oval {
         x: emu_f(ex, dpi),
         y: emu_f(ey, dpi),
@@ -6295,6 +6301,7 @@ fn oval_box(
 fn round_box(
     pkg: &Package,
     part: &str,
+    sp: &Element,
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     dpi: RenderDpi,
@@ -6312,7 +6319,7 @@ fn round_box(
     if w <= 0 || h <= 0 {
         return Ok(None);
     }
-    let (fill, grad) = shape_paint(pkg, part, sp_pr)?;
+    let (fill, grad) = shape_paint(pkg, part, sp_pr, Some(sp))?;
     Ok(Some(Round {
         x,
         y,
@@ -6360,7 +6367,12 @@ fn empty_fill() -> RgbaFill {
 }
 
 /// 纯色、两色直线渐变，或两停点 `circle`/`rect`/`shape` 路径渐变。图片填充由调用方另画。解析不了的渐变让整页失败。
-fn shape_paint(pkg: &Package, part: &str, sp_pr: &Element) -> Result<(RgbaFill, Option<LinearGrad>), Error> {
+fn shape_paint(
+    pkg: &Package,
+    part: &str,
+    sp_pr: &Element,
+    sp: Option<&Element>,
+) -> Result<(RgbaFill, Option<LinearGrad>), Error> {
     if sp_pr.child_by_local("noFill").is_some() {
         return Ok((empty_fill(), None));
     }
@@ -6389,6 +6401,16 @@ fn shape_paint(pkg: &Package, part: &str, sp_pr: &Element) -> Result<(RgbaFill, 
     if sp_pr.child_by_local("gradFill").is_some() {
         // 无法解析时跳过填充，不再整页失败。页底仍走原来的铺白路径。
         return Ok((empty_fill(), None));
+    }
+    if let Some(color) = sp.and_then(|sp| style_plain_fill(pkg, part, sp)) {
+        return Ok((
+            RgbaFill {
+                color,
+                alpha: 255,
+                on: true,
+            },
+            None,
+        ));
     }
     // blipFill 由 paint_* 另画；这里不当成纯色，避免盖住图片。
     Ok((empty_fill(), None))
@@ -12010,7 +12032,7 @@ fn paint_geom_layers(
     let mut projected_mesh = false;
     if let (Some(three), Some((x0, y0, x1, y1))) = (three.as_ref(), fill_bounds) {
         if three.projects_mesh() {
-            let face = preset_fill_color(pkg, part, sp_pr).ok().flatten();
+            let face = preset_fill_color(pkg, part, sp, sp_pr).ok().flatten();
             super::shape3d::paint_projected_mesh(
                 rgb,
                 width,
@@ -12025,7 +12047,7 @@ fn paint_geom_layers(
             );
             projected_mesh = true;
         } else if three.has_visible_extrusion() {
-            let face = preset_fill_color(pkg, part, sp_pr).ok().flatten();
+            let face = preset_fill_color(pkg, part, sp, sp_pr).ok().flatten();
             super::shape3d::paint_extrusion(
                 rgb,
                 width,
@@ -12175,7 +12197,7 @@ fn paint_geom_layers(
                 flip_v,
             )?;
         }
-    } else if let Some(color) = preset_fill_color(pkg, part, sp_pr)? {
+    } else if let Some(color) = preset_fill_color(pkg, part, sp, sp_pr)? {
         for layer in layers {
             if layer.fill == super::geom_path::FillShade::None {
                 continue;
@@ -12228,7 +12250,7 @@ fn paint_geom_layers(
             );
         }
         if three.has_contour() {
-            let face = preset_fill_color(pkg, part, sp_pr).ok().flatten();
+            let face = preset_fill_color(pkg, part, sp, sp_pr).ok().flatten();
             super::shape3d::paint_contour(
                 rgb,
                 width,

@@ -5216,6 +5216,59 @@ fn style_fontref_dk1_paints_black_text() {
     assert!(black > 20, "fontRef dk1 should paint black text, black={black}");
 }
 
+fn export_style_prst(tag: &str, prst: &str) -> (u32, Vec<u8>) {
+    let src = style_rect_deck(tag, None);
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        let xml = xml.replacen("prst=\"rect\"", &format!("prst=\"{prst}\""), 1);
+        with_style_refs(xml, "1", "lt1", false, true)
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+#[test]
+fn style_fillref_ellipse_uses_theme_accent() {
+    let (w, rgb) = export_style_prst("style-fillref-ellipse", "ellipse");
+    assert_eq!(pixel(&rgb, w, 50, 50), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [79, 129, 189]);
+}
+
+#[test]
+fn style_fillref_round_rect_uses_theme_accent() {
+    let (w, rgb) = export_style_prst("style-fillref-roundRect", "roundRect");
+    assert_eq!(pixel(&rgb, w, 50, 50), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 120, 120), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [79, 129, 189]);
+}
+
+#[test]
+fn style_fillref_diamond_uses_theme_accent() {
+    let (w, rgb) = export_style_prst("style-fillref-diamond", "diamond");
+    assert_eq!(pixel(&rgb, w, 50, 50), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [79, 129, 189]);
+}
+
+#[test]
+fn style_fontref_major_matches_minor_on_this_fixture() {
+    let (w, minor) = export_style_refs(
+        "style-fontref-minor-lock",
+        "1",
+        "dk1",
+        Some("HHHHHH"),
+        true,
+        false,
+    );
+    let src = style_rect_deck("style-fontref-major-lock", Some("HHHHHH"));
+    let painted = tmp("style-fontref-major-lock-painted");
+    rewrite_slide(&src, &painted, |xml| {
+        let xml = with_style_refs(xml, "1", "dk1", true, false);
+        xml.replacen("idx=\"minor\"", "idx=\"major\"", 1)
+    });
+    let (w2, major) = export_slide_png(&painted, "style-fontref-major-lock-out");
+    assert_eq!(w, w2);
+    assert_eq!(minor, major, "official fontRef major was SHA-identical to minor; do not invent a typeface switch");
+}
+
 fn hide_shape_cnvpr(xml: String) -> String {
     let key = "<p:nvSpPr>";
     let start = xml
