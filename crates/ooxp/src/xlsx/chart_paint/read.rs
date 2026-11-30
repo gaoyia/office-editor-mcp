@@ -900,14 +900,31 @@ pub(super) fn read_chart_hosted(
             }
             // Official F25 gold omits splitType/splitPos/custSplit (Excel auto =
             // last three points, keeping at least one on the main pie).
-            // barOfPie and explicit splits stay NI; this is close-enough, not a
-            // unique official-matrix lock.
-            if wrapper.child_by_local("splitType").is_some()
-                || wrapper.child_by_local("splitPos").is_some()
-                || wrapper.child_by_local("custSplit").is_some()
-            {
+            // Excel leftover still rejects explicit splits. A slide may paint
+            // official-like splitType=pos (splitPos is the number of last
+            // category points on the second pie or bar). Other split types
+            // stay unsupported. Close-enough, not a unique official-matrix lock.
+            if wrapper.child_by_local("custSplit").is_some() {
                 return Err(unsupported());
             }
+            let split_type = wrapper
+                .child_by_local("splitType")
+                .and_then(|el| el.attr_local("val"));
+            let split_pos = number_val(wrapper, "splitPos");
+            let split_last = if split_type.is_some() || split_pos.is_some() {
+                if !slide || split_type != Some("pos") {
+                    return Err(unsupported());
+                }
+                let Some(pos) = split_pos else {
+                    return Err(unsupported());
+                };
+                if !pos.is_finite() || pos < 1.0 || pos.fract() != 0.0 {
+                    return Err(unsupported());
+                }
+                pos as usize
+            } else {
+                3
+            };
             let gap = number_val(wrapper, "gapWidth").unwrap_or(150.0);
             let second = number_val(wrapper, "secondPieSize").unwrap_or(75.0);
             if !gap.is_finite() || gap < 0.0 || !second.is_finite() || second <= 0.0 {
@@ -918,7 +935,7 @@ pub(super) fn read_chart_hosted(
                 of_pie_gap: gap,
                 second_pie_size: second,
                 ser_lines: wrapper.child_by_local("serLines").is_some(),
-                split_last: 3,
+                split_last,
                 bubble_scale: 100.0,
                 of_pie_bar: typ == "bar",
                 radar_style: RadarStyle::Marker,
@@ -1733,7 +1750,7 @@ pub(super) fn read_chart_hosted(
                         return Err(unsupported());
                     }
                 }
-                (vec![None; values_len], None, Vec::new())
+                (vec![None; values_len], Vec::new(), Vec::new())
             }
         } else if slide
             && matches!(kind, PlotKind::ClusteredColumn | PlotKind::ClusteredBar)
@@ -1748,10 +1765,10 @@ pub(super) fn read_chart_hosted(
             if decorations_ok {
                 read_official_like_col_bar_decor(ser)?
             } else {
-                (Vec::new(), None, Vec::new())
+                (Vec::new(), Vec::new(), Vec::new())
             }
         } else {
-            (Vec::new(), None, Vec::new())
+            (Vec::new(), Vec::new(), Vec::new())
         };
         series[order] = Series {
             name,
@@ -1908,7 +1925,7 @@ pub(super) fn read_chart_hosted(
                         .count()
                 })
                 .unwrap_or(0);
-            spec.split_last = 3.min(n_pts.saturating_sub(1));
+            spec.split_last = spec.split_last.min(n_pts.saturating_sub(1));
         }
         if spec.kind == OtherKind::Bubble {
             let any_size = series.iter().any(|ser| {
@@ -2619,21 +2636,18 @@ fn read_official_like_col_bar_decor(
 ) -> Result<
     (
         Vec<Option<PointMarker>>,
-        Option<SeriesTrendline>,
+        Vec<SeriesTrendline>,
         Vec<SeriesErrBars>,
     ),
     Error,
 > {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
-    let mut trendline = None;
+    let mut trendline: Vec<SeriesTrendline> = Vec::new();
     let mut err_bars: Vec<SeriesErrBars> = Vec::new();
     for child in ser.element_children() {
         match child.local_name() {
             "trendline" => {
-                if trendline.is_some() {
-                    return Err(unsupported());
-                }
-                trendline = Some(read_official_like_trendline_kind(child, true)?);
+                trendline.push(read_official_like_trendline_kind(child, true)?);
             }
             "errBars" => {
                 let bars = read_official_like_err_bars_kind(child, true)?;
@@ -2660,7 +2674,7 @@ fn read_official_like_series_decor(
 ) -> Result<
     (
         Vec<Option<PointMarker>>,
-        Option<SeriesTrendline>,
+        Vec<SeriesTrendline>,
         Vec<SeriesErrBars>,
     ),
     Error,
@@ -2669,7 +2683,7 @@ fn read_official_like_series_decor(
     let is_area = kind == PlotKind::StandardArea;
     let mut point_markers = vec![None; n];
     let mut area_used = vec![false; n];
-    let mut trendline = None;
+    let mut trendline: Vec<SeriesTrendline> = Vec::new();
     let mut err_bars: Vec<SeriesErrBars> = Vec::new();
     for child in ser.element_children() {
         match child.local_name() {
@@ -2698,10 +2712,10 @@ fn read_official_like_series_decor(
                 }
             }
             "trendline" => {
-                if trendline.is_some() {
+                if !slide && !trendline.is_empty() {
                     return Err(unsupported());
                 }
-                trendline = Some(read_official_like_trendline_kind(child, slide)?);
+                trendline.push(read_official_like_trendline_kind(child, slide)?);
             }
             "errBars" => {
                 let bars = read_official_like_err_bars_kind(child, slide)?;
@@ -2879,6 +2893,7 @@ fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<Series
     let mut forward = 0.0;
     let mut backward = 0.0;
     let mut intercept = None;
+    let mut name = None;
     for child in el.element_children() {
         if child.element_children().next().is_some() {
             return Err(unsupported());
@@ -2947,6 +2962,14 @@ fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<Series
                         .ok_or_else(unsupported)?,
                 );
             }
+            "name" if slide => {
+                // Write contract uses <c:name>text</c:name> (direct text, not a:t).
+                let trimmed = child.text_content().trim().to_string();
+                if trimmed.is_empty() {
+                    return Err(unsupported());
+                }
+                name = Some(trimmed);
+            }
             _ => return Err(unsupported()),
         }
     }
@@ -2960,6 +2983,7 @@ fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<Series
         forward,
         backward,
         intercept,
+        name,
     })
 }
 

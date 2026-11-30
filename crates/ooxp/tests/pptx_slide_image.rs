@@ -14073,6 +14073,49 @@ fn forecast_xerr_log_dispunit_and_serlines_export() {
     );
 }
 
+
+fn first_ser_two_trendlines_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:trendline><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#,
+            r#"<c:trendline><c:trendlineType val="movingAvg"/><c:period val="2"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#,
+        ),
+        r#"trendlineType val="movingAvg""#,
+        "missing second movingAvg trendline",
+    )
+}
+
+fn first_ser_named_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:name>CustomTL</c:name><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#,
+        r#"<c:name>CustomTL</c:name>"#,
+        "missing named trendline",
+    )
+}
+
+fn ofpie_split_pos_xml(xml: String, pos: &str) -> String {
+    let needle = r#"<c:ofPieType val="pie"/>"#;
+    assert!(xml.contains(needle), "missing ofPieType");
+    let xml = xml.replacen(
+        needle,
+        &format!(r#"{needle}<c:splitType val="pos"/><c:splitPos val="{pos}"/>"#),
+        1,
+    );
+    assert!(xml.contains(r#"splitPos val=""#) , "missing splitPos");
+    xml
+}
+
+fn ofpie_split_pos2_xml(xml: String) -> String {
+    ofpie_split_pos_xml(xml, "2")
+}
+
+fn ofpie_split_pos1_xml(xml: String) -> String {
+    ofpie_split_pos_xml(xml, "1")
+}
+
+
 #[test]
 fn intercept_and_xy_errbars_export() {
     // Official PowerPoint 16 can export a linear trendline with a forced
@@ -14100,6 +14143,42 @@ fn intercept_and_xy_errbars_export() {
         Some(first_ser_xy_errbars_xml),
     );
 }
+
+#[test]
+fn two_trendlines_named_trendline_and_ofpie_split_export() {
+    // Official PowerPoint 16 can export more than one trendline on a series,
+    // a package-resident c:name legend entry, and an of-pie splitType=pos
+    // split. Residuals stay under review and are not auto-marked pass. A
+    // locale trendline legend caption is not invented. Excel leftover
+    // thresholds are unchanged. Explicit val/percent/cust of-pie splits
+    // stay unsupported. Of-pie geometry residuals are not overfit.
+    export_chart_ok(
+        "cht-trendline-line-two",
+        "line",
+        series_ser_two(),
+        Some(first_ser_two_trendlines_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-line-name",
+        "line",
+        series_ser_two(),
+        Some(first_ser_named_trendline_xml),
+    );
+    let ofpie = serde_json::json!([{"name": "S1", "categories": ["A", "B", "C", "D", "E"], "values": [5, 4, 3, 2, 1]}]);
+    export_chart_ok(
+        "cht-ofpie-split-pos2",
+        "ofPie",
+        ofpie.clone(),
+        Some(ofpie_split_pos2_xml),
+    );
+    export_chart_ok(
+        "cht-ofpie-split-pos1",
+        "ofPie",
+        ofpie,
+        Some(ofpie_split_pos1_xml),
+    );
+}
+
 
 
 

@@ -2566,7 +2566,7 @@ fn draw_official_like_trendline_err_bars(
 ) {
     const STROKE_W: f64 = 1.0;
     const CAP_HALF: f64 = 2.0;
-    if let Some(trend) = ser.trendline {
+    for trend in &ser.trendline {
         draw_official_like_trendline(canvas, ser, trend, samples, &y_at, STROKE_W, false);
     }
     for bars in &ser.err_bars {
@@ -2638,7 +2638,7 @@ fn draw_official_like_trendline_err_bars_h(
 ) {
     const STROKE_W: f64 = 1.0;
     const CAP_HALF: f64 = 2.0;
-    if let Some(trend) = ser.trendline {
+    for trend in &ser.trendline {
         draw_official_like_trendline(canvas, ser, trend, samples, &x_at, STROKE_W, true);
     }
     for bars in &ser.err_bars {
@@ -2764,7 +2764,7 @@ fn sample_stdev(values: &[f64]) -> f64 {
     var.max(0.0).sqrt()
 }
 
-fn trend_span(min_x: f64, max_x: f64, trend: SeriesTrendline, positive: bool) -> (f64, f64) {
+fn trend_span(min_x: f64, max_x: f64, trend: &SeriesTrendline, positive: bool) -> (f64, f64) {
     let mut x0 = min_x - trend.backward;
     let mut x1 = max_x + trend.forward;
     if positive {
@@ -2868,7 +2868,7 @@ fn fmt_trend_add_eq(v: f64) -> String {
 fn draw_official_like_trendline(
     canvas: &mut Canvas,
     ser: &Series,
-    trend: SeriesTrendline,
+    trend: &SeriesTrendline,
     samples: &[(f64, f64, f64)],
     map: &impl Fn(f64) -> f64,
     stroke_w: f64,
@@ -3055,7 +3055,7 @@ fn draw_trendline_eq_r2(
     c_at: &impl Fn(f64) -> f64,
     map: &impl Fn(f64) -> f64,
     horizontal: bool,
-    trend: SeriesTrendline,
+    trend: &SeriesTrendline,
     eq: &str,
     r2: &str,
 ) {
@@ -4882,7 +4882,7 @@ pub(super) fn draw_clustered_bars(
         }
     }
     for (si, ser) in group.iter().enumerate() {
-        if ser.trendline.is_none() && ser.err_bars.is_empty() {
+        if ser.trendline.is_empty() && ser.err_bars.is_empty() {
             continue;
         }
         let mut samples = Vec::new();
@@ -5387,7 +5387,7 @@ pub(super) fn draw_bars(
         }
     }
     for (si, ser) in group.iter().enumerate() {
-        if ser.trendline.is_none() && ser.err_bars.is_empty() {
+        if ser.trendline.is_empty() && ser.err_bars.is_empty() {
             continue;
         }
         let mut samples = Vec::new();
@@ -5748,7 +5748,8 @@ pub(super) fn draw_legend(
         canvas.filled_key_gap()
     };
     let pitch = canvas.dpi.scale_px(24);
-    let n = chart.series.len() as i32;
+    let named_trends = named_trendline_legend_names(chart);
+    let n = (chart.series.len() + named_trends.len()) as i32;
     if n == 0 {
         return Ok(());
     }
@@ -5800,7 +5801,46 @@ pub(super) fn draw_legend(
         );
         y += pitch;
     }
+    // Package-resident c:name only. Locale captions such as Linear (S1)
+    // are not invented. Official PowerPoint 16 places these after the
+    // series entries.
+    for name in &named_trends {
+        let mid_y = y + canvas.dpi.scale_px(LEGEND_SWATCH) / 2;
+        canvas.stroke_segment(
+            f64::from(x),
+            f64::from(mid_y),
+            f64::from(x + key_width),
+            f64::from(mid_y),
+            1.0,
+            INK,
+        );
+        draw_text(
+            canvas,
+            font,
+            gdi,
+            name,
+            f64::from(x + key_width + key_gap),
+            legend_filled_label_top(y, canvas.dpi.scale_px(LEGEND_SWATCH), gdi, font, px),
+            px,
+            INK,
+        );
+        y += pitch;
+    }
     Ok(())
+}
+
+fn named_trendline_legend_names(chart: &ColumnChart) -> Vec<String> {
+    let mut names = Vec::new();
+    for ser in &chart.series {
+        for trend in &ser.trendline {
+            if let Some(name) = trend.name.as_deref().map(str::trim) {
+                if !name.is_empty() {
+                    names.push(name.to_string());
+                }
+            }
+        }
+    }
+    names
 }
 
 /// 短名字维持测过的 60 像素。长名字把绘图区右缘向左推，避免字被画布切掉。
@@ -5817,12 +5857,15 @@ pub(super) fn legend_right_inset(
     // Excel 和幻灯片都按 GDI+ 默认排版宽度把绘图区向左推。
     // 字形前进宽度更窄，类目槽会被撑开，右边的柱跟着偏出去。
     let from_layout = gdi.is_some();
+    let named_trends = named_trendline_legend_names(chart);
     let widest = chart
         .series
         .iter()
-        .map(|ser| match gdi {
-            Some(face) => face.layout_width(&ser.name),
-            None => text_width(font, None, &ser.name, px),
+        .map(|ser| ser.name.as_str())
+        .chain(named_trends.iter().map(String::as_str))
+        .map(|name| match gdi {
+            Some(face) => face.layout_width(name),
+            None => text_width(font, None, name, px),
         })
         .fold(0.0, f64::max);
     // 默认排版宽度已经含防裁切的边，再向上取整会把绘图区多让出 1 像素。

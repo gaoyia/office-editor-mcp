@@ -238,9 +238,10 @@ pub(super) struct Series {
     /// Official-like line/scatter dPt marker overrides, indexed by point.
     /// Missing slots keep the series marker. Not a unique default-color lock.
     pub(super) point_markers: Vec<Option<PointMarker>>,
-    /// Official-like linear trendline (no extension, no equation). Close-enough
-    /// least-squares stroke; not a unique official fit/style lock.
-    pub(super) trendline: Option<SeriesTrendline>,
+    /// Official-like trendlines. A slide may have more than one. Close-enough
+    /// least-squares stroke; not a unique official fit/style lock. Excel
+    /// leftover still allows at most one, and still rejects c:name.
+    pub(super) trendline: Vec<SeriesTrendline>,
     /// Official-like error bars. A slide may have one y-direction and one
     /// x-direction entry. Close-enough stems and caps; not a unique official
     /// cap/style table. Excel leftover still allows at most one y/fixedVal.
@@ -271,7 +272,7 @@ pub(super) enum TrendlineKind {
     MovingAvg,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct SeriesTrendline {
     pub(super) kind: TrendlineKind,
     /// Polynomial order (2..=6). Unused for other kinds.
@@ -288,6 +289,11 @@ pub(super) struct SeriesTrendline {
     /// Slide-only official-like c:intercept. None means the intercept is
     /// fitted. Excel leftover still rejects this child.
     pub(super) intercept: Option<f64>,
+    /// Slide-only package-resident c:name. When present, a close-enough
+    /// legend entry may use this text. Locale legend captions such as
+    /// Linear (series) are not invented. Excel leftover still rejects this
+    /// child.
+    pub(super) name: Option<String>,
 }
 
 /// Official-like error-bar direction from the data point.
@@ -361,7 +367,7 @@ impl Default for Series {
             bubble_sizes: Vec::new(),
             smooth: false,
             point_markers: Vec::new(),
-            trendline: None,
+            trendline: Vec::new(),
             err_bars: Vec::new(),
             fill_alpha: 255,
             area_no_fill: false,
