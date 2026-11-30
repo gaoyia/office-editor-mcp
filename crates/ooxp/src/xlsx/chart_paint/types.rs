@@ -189,6 +189,8 @@ pub(super) struct ValueLabelSpec {
     pub(super) show_val: bool,
     pub(super) show_cat: bool,
     pub(super) show_percent: bool,
+    pub(super) show_ser: bool,
+    pub(super) show_legend_key: bool,
 }
 
 pub(super) struct Series {
@@ -214,6 +216,8 @@ pub(super) struct Series {
     pub(super) label_show_val: bool,
     pub(super) label_show_cat: bool,
     pub(super) label_show_percent: bool,
+    pub(super) label_show_ser: bool,
+    pub(super) label_show_legend_key: bool,
     pub(super) deleted_label_points: Vec<usize>,
     /// Distinguish explicit errors from omitted points for dispBlanksAs.
     pub(super) error_points: Vec<bool>,
@@ -304,6 +308,8 @@ impl Default for Series {
             label_show_val: false,
             label_show_cat: false,
             label_show_percent: false,
+            label_show_ser: false,
+            label_show_legend_key: false,
             deleted_label_points: Vec::new(),
             error_points: Vec::new(),
             unavailable_points: Vec::new(),

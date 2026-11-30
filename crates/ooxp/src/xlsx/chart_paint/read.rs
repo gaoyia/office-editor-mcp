@@ -1491,6 +1491,8 @@ pub(super) fn read_chart_hosted(
         let label_show_val = label_spec.map(|spec| spec.show_val).unwrap_or(false);
         let label_show_cat = label_spec.map(|spec| spec.show_cat).unwrap_or(false);
         let label_show_percent = label_spec.map(|spec| spec.show_percent).unwrap_or(false);
+        let label_show_ser = label_spec.map(|spec| spec.show_ser).unwrap_or(false);
+        let label_show_legend_key = label_spec.map(|spec| spec.show_legend_key).unwrap_or(false);
         if value_label.is_some()
             && values
                 .iter()
@@ -1728,6 +1730,8 @@ pub(super) fn read_chart_hosted(
             label_show_val,
             label_show_cat,
             label_show_percent,
+            label_show_ser,
+            label_show_legend_key,
             deleted_label_points: if matches!(
                 kind,
                 PlotKind::ClusteredColumn | PlotKind::ClusteredBar | PlotKind::StandardLine
@@ -4328,6 +4332,11 @@ pub(super) fn point_label_text(
         return None;
     }
     let mut parts: Vec<String> = Vec::new();
+    if ser.label_show_ser {
+        if !ser.name.is_empty() {
+            parts.push(ser.name.clone());
+        }
+    }
     if ser.label_show_cat {
         if let Some(cat) = chart.categories.get(index) {
             if !cat.is_empty() {
@@ -4503,6 +4512,8 @@ pub(super) fn read_value_label_spec(
     let mut show_val = false;
     let mut show_cat = false;
     let mut show_percent = false;
+    let mut show_ser = false;
+    let mut show_legend_key = false;
     let mut position = if matches!(kind, PlotKind::StandardLine | PlotKind::Scatter { .. }) {
         "r"
     } else if matches!(kind, PlotKind::StandardArea | PlotKind::Pie) {
@@ -4530,10 +4541,17 @@ pub(super) fn read_value_label_spec(
             // read_chart additionally checks indices against real values.
             read_deleted_label_points(Some(labels), usize::MAX)?;
         }
-        for name in ["showLegendKey", "showSerName"] {
-            if flag(labels, name).unwrap_or(false) {
+        if let Some(v) = flag(labels, "showSerName") {
+            if v && !slide {
                 return Err(unsupported());
             }
+            show_ser = v;
+        }
+        if let Some(v) = flag(labels, "showLegendKey") {
+            if v && !slide {
+                return Err(unsupported());
+            }
+            show_legend_key = v;
         }
         if let Some(v) = flag(labels, "showCatName") {
             if v && !slide {
@@ -4553,7 +4571,7 @@ pub(super) fn read_value_label_spec(
         if let Some(v) = flag(labels, "showVal") {
             show_val = v;
         }
-        visible = show_val || show_cat || show_percent;
+        visible = show_val || show_cat || show_percent || show_ser || show_legend_key;
         if let Some(p) = labels
             .child_by_local("dLblPos")
             .and_then(|e| e.attr_local("val"))
@@ -4632,6 +4650,8 @@ pub(super) fn read_value_label_spec(
         show_val,
         show_cat,
         show_percent,
+        show_ser,
+        show_legend_key,
     }))
 }
 

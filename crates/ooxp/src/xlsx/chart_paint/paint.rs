@@ -2777,11 +2777,14 @@ fn draw_pie_value_labels(
             start = end;
             continue;
         };
-        let w = text_width(font, gdi, &text, px);
+        let key = ser
+            .label_show_legend_key
+            .then_some(series_label_color(chart, ser, ci));
+        let w = label_block_width(canvas, font, gdi, &text, px, key.is_some());
         let h = value_label_height(font, gdi, px);
         let x = cx + mid_rad.sin() * radius * 0.55;
         let y = cy - mid_rad.cos() * radius * 0.55;
-        draw_text(canvas, font, gdi, &text, x - w / 2.0, y - h / 2.0, px, INK);
+        draw_label_block(canvas, font, gdi, &text, x - w / 2.0, y - h / 2.0, px, key);
         start = end;
     }
     Ok(())
@@ -2815,6 +2818,9 @@ fn draw_scatter_value_labels(
             let Some(text) = point_label_text(chart, ser, i, value, None) else {
                 continue;
             };
+            let key = ser
+                .label_show_legend_key
+                .then_some(series_label_color(chart, ser, i));
             let h = value_label_height(font, gdi, px);
             let x = x_of(x_value, x_scale.min, x_scale.max, plot);
             let y = y_of(value, y_scale.min, y_scale.max, plot);
@@ -2822,7 +2828,7 @@ fn draw_scatter_value_labels(
                 MarkerKind::None => 0.0,
                 MarkerKind::Shaped { size, .. } => size / 2.0,
             };
-            draw_text(
+            draw_label_block(
                 canvas,
                 font,
                 gdi,
@@ -2830,7 +2836,7 @@ fn draw_scatter_value_labels(
                 x + pad + marker_r,
                 y - h / 2.0,
                 px,
-                INK,
+                key,
             );
         }
     }
@@ -4150,11 +4156,14 @@ pub(super) fn draw_horizontal_value_labels(
             let Some(value) = value else {
                 continue;
             };
-            let Some(text) = value_label_text(*value) else {
+            let Some(text) = point_label_text(chart, ser, ci, *value, None) else {
                 continue;
             };
+            let key = ser
+                .label_show_legend_key
+                .then_some(series_label_color(chart, ser, ci));
             let end = x_of_dir(value.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
-            let width = text_width(font, gdi, &text, px);
+            let width = label_block_width(canvas, font, gdi, &text, px, key.is_some());
             let height = value_label_height(font, gdi, px);
             let fallback_outside = position == ValueLabel::InsideEnd && *value == 0.0;
             if position == ValueLabel::InsideEnd && !fallback_outside {
@@ -4195,7 +4204,7 @@ pub(super) fn draw_horizontal_value_labels(
             {
                 return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
             }
-            draw_text(canvas, font, gdi, &text, x, top, px, INK);
+            draw_label_block(canvas, font, gdi, &text, x, top, px, key);
         }
     }
     Ok(())
@@ -4239,6 +4248,72 @@ pub(super) fn draw_cat_ticks_y(
 /// Labels share the exact category slot / clustered-bar geometry with the marks.
 /// This deliberately supports only plain General showVal: unsupported label
 /// semantics are rejected during parsing, never reported as successful omission.
+
+fn label_key_size(canvas: &Canvas) -> f64 {
+    // Official showLegendKey swatches are about 7px at 96 dpi. Close-enough,
+    // not a unique official size lock.
+    canvas.dpi.scale_f(7.0).max(5.0)
+}
+
+fn label_key_gap(canvas: &Canvas) -> f64 {
+    canvas.dpi.scale_f(3.0).max(2.0)
+}
+
+fn series_label_color(chart: &ColumnChart, ser: &Series, index: usize) -> [u8; 3] {
+    if matches!(chart.kind, PlotKind::Pie) {
+        return chart
+            .point_colors
+            .get(index)
+            .and_then(|color| *color)
+            .unwrap_or(chart.accents[index % 6]);
+    }
+    ser.color.unwrap_or(chart.accents[ser.slot % 6])
+}
+
+fn label_block_width(
+    canvas: &Canvas,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    text: &str,
+    px: f32,
+    with_key: bool,
+) -> f64 {
+    let width = text_width(font, gdi, text, px);
+    if with_key {
+        width + label_key_size(canvas) + label_key_gap(canvas)
+    } else {
+        width
+    }
+}
+
+fn draw_label_block(
+    canvas: &mut Canvas,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    text: &str,
+    x: f64,
+    top: f64,
+    px: f32,
+    key: Option<[u8; 3]>,
+) {
+    let mut tx = x;
+    if let Some(color) = key {
+        let sw = label_key_size(canvas);
+        let h = value_label_height(font, gdi, px);
+        let sy = top + (h - sw) * 0.5;
+        canvas.fill_rect_cov(
+            tx.round() as i32,
+            sy.round() as i32,
+            (tx + sw).round() as i32,
+            (sy + sw).round() as i32,
+            color,
+            255,
+        );
+        tx += sw + label_key_gap(canvas);
+    }
+    draw_text(canvas, font, gdi, text, tx, top, px, INK);
+}
+
 pub(super) fn draw_value_labels(
     canvas: &mut Canvas,
     chart: &ColumnChart,
@@ -4289,7 +4364,10 @@ pub(super) fn draw_value_labels(
             let Some(text) = point_label_text(chart, ser, ci, value, percent_sum) else {
                 continue;
             };
-            let w = text_width(font, gdi, &text, px);
+            let key = ser
+                .label_show_legend_key
+                .then_some(series_label_color(chart, ser, ci));
+            let w = label_block_width(canvas, font, gdi, &text, px, key.is_some());
             let h = value_label_height(font, gdi, px);
             let y = y_of(value.clamp(amin, amax), amin, amax, plot);
             let (x, top) = match position {
@@ -4351,7 +4429,7 @@ pub(super) fn draw_value_labels(
             {
                 return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
             }
-            draw_text(canvas, font, gdi, &text, x, top, px, INK);
+            draw_label_block(canvas, font, gdi, &text, x, top, px, key);
         }
     }
     Ok(())

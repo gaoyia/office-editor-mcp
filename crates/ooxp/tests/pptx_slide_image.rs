@@ -13012,6 +13012,52 @@ fn ole_preview_deck(tag: &str) -> PathBuf {
 }
 
 
+
+fn show_ser_xml(xml: String) -> String {
+    let xml = xml.replace(r#"showSerName val="0""#, r#"showSerName val="1""#);
+    assert!(
+        xml.contains(r#"showSerName val="1""#),
+        "missing showSerName=1"
+    );
+    xml
+}
+
+fn show_legendkey_xml(xml: String) -> String {
+    let xml = xml.replace(r#"showLegendKey val="0""#, r#"showLegendKey val="1""#);
+    assert!(
+        xml.contains(r#"showLegendKey val="1""#),
+        "missing showLegendKey=1"
+    );
+    xml
+}
+
+fn show_ser_val_xml(xml: String) -> String {
+    show_val_xml(show_ser_xml(xml))
+}
+
+fn show_legendkey_val_xml(xml: String) -> String {
+    show_val_xml(show_legendkey_xml(xml))
+}
+
+fn show_ser_percent_xml(xml: String) -> String {
+    show_percent_xml(show_ser_xml(xml))
+}
+
+fn show_ser_cat_xml(xml: String) -> String {
+    show_cat_xml(show_ser_xml(xml))
+}
+
+fn show_legendkey_ser_xml(xml: String) -> String {
+    show_ser_xml(show_legendkey_xml(xml))
+}
+
+fn series_ser_two() -> serde_json::Value {
+    json!([
+        {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3]},
+        {"name": "S2", "categories": ["A", "B", "C"], "values": [5, 1, 4]}
+    ])
+}
+
 fn show_cat_xml(xml: String) -> String {
     let xml = xml.replace(r#"showCatName val="0""#, r#"showCatName val="1""#);
     assert!(
@@ -13309,6 +13355,63 @@ fn labels_cat_percent_secondary_3d_and_chartex_layouts_export() {
         ]),
         Some(json!({ "layoutId": "boxWhisker" })),
         None,
+    );
+}
+
+
+#[test]
+fn labels_ser_name_and_legend_key_export() {
+    // Official PowerPoint 16 can export showSerName / showLegendKey.
+    // Residuals stay under review and are not auto-marked pass. Excel
+    // leftover thresholds are unchanged. A legend key alone has no
+    // official visible swatch; the chart still paints.
+    export_chart_ok("cht-labels-col-showser", "col", series_ser_two(), Some(show_ser_xml));
+    export_chart_ok("cht-labels-line-showser", "line", series_ser_two(), Some(show_ser_xml));
+    export_chart_ok("cht-labels-area-showser", "area", series_ser_two(), Some(show_ser_xml));
+    export_chart_ok("cht-labels-pie-showser", "pie", series_one(), Some(show_ser_xml));
+    export_chart_ok(
+        "cht-labels-scatter-showser",
+        "scatter",
+        json!([{"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3]}]),
+        Some(show_ser_xml),
+    );
+    export_chart_ok(
+        "cht-labels-col-showlegendkey",
+        "col",
+        series_ser_two(),
+        Some(show_legendkey_xml),
+    );
+    export_chart_ok(
+        "cht-labels-line-showlegendkey",
+        "line",
+        series_ser_two(),
+        Some(show_legendkey_xml),
+    );
+    export_chart_ok(
+        "cht-labels-pie-showlegendkey",
+        "pie",
+        series_one(),
+        Some(show_legendkey_xml),
+    );
+    export_chart_ok("cht-labels-col-ser-val", "col", series_ser_two(), Some(show_ser_val_xml));
+    export_chart_ok(
+        "cht-labels-col-legendkey-val",
+        "col",
+        series_ser_two(),
+        Some(show_legendkey_val_xml),
+    );
+    export_chart_ok(
+        "cht-labels-pie-ser-percent",
+        "pie",
+        series_one(),
+        Some(show_ser_percent_xml),
+    );
+    export_chart_ok("cht-labels-col-ser-cat", "col", series_ser_two(), Some(show_ser_cat_xml));
+    export_chart_ok(
+        "cht-labels-col-legendkey-ser",
+        "col",
+        series_ser_two(),
+        Some(show_legendkey_ser_xml),
     );
 }
 
