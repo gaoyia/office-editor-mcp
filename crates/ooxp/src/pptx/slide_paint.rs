@@ -7460,6 +7460,7 @@ fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -
         text: text.to_string(),
         px: dpi.pt_to_px_font(pt) as f32,
         bold: false,
+        italic: false,
         color: [255, 255, 255],
         latin: fonts.latin.clone(),
         ea: fonts.ea.clone(),
@@ -8862,11 +8863,11 @@ fn paint_text_block(
             let line_ascent = spans
                 .iter()
                 .filter_map(|(name, _)| {
-                    Face::open_named(line.px, line.bold, name).map(|face| face.line_height())
+                    open_slide_face(line, name).map(|face| face.line_height())
                 })
                 .fold(0.0f64, f64::max);
             for (name, span) in spans {
-                let Some(face) = Face::open_named(line.px, line.bold, &name) else {
+                let Some(face) = open_slide_face(line, &name) else {
                     continue;
                 };
                 let draw_top = cursor_y + (line_ascent - face.line_height());
@@ -8885,6 +8886,7 @@ struct TextLine {
     text: String,
     px: f32,
     bold: bool,
+    italic: bool,
     color: [u8; 3],
     latin: String,
     ea: String,
@@ -8918,7 +8920,7 @@ fn para_lines(para: &Element, dpi: RenderDpi) -> Vec<TextLine> {
     };
     for child in para.element_children() {
         match child.local_name() {
-            "r" => {
+            "r" | "fld" => {
                 if let Some(t) = child.child_by_local("t") {
                     if rpr.is_none() {
                         rpr = child.child_by_local("rPr");
@@ -8947,6 +8949,15 @@ fn text_line(text: String, rpr: Option<&Element>, align: String, dpi: RenderDpi)
     let bold = rpr
         .and_then(|el| el.attr("b"))
         .is_some_and(|v| v == "1" || v == "true");
+    let italic = rpr
+        .and_then(|el| el.attr("i"))
+        .is_some_and(|v| v == "1" || v == "true");
+    let cap = rpr.and_then(|el| el.attr("cap")).unwrap_or("");
+    let text = if cap == "all" {
+        text.to_uppercase()
+    } else {
+        text
+    };
     let color = rpr
         .and_then(|el| el.child_by_local("solidFill"))
         .and_then(opaque_rgb)
@@ -8955,6 +8966,7 @@ fn text_line(text: String, rpr: Option<&Element>, align: String, dpi: RenderDpi)
         text,
         px: dpi.pt_to_px_font((sz / 100.0) as f64) as f32,
         bold,
+        italic,
         color,
         latin: typeface(rpr, "latin"),
         ea: typeface(rpr, "ea"),
@@ -8962,6 +8974,15 @@ fn text_line(text: String, rpr: Option<&Element>, align: String, dpi: RenderDpi)
         sym: typeface(rpr, "sym"),
         lang: rpr.and_then(|el| el.attr("lang")).unwrap_or("").to_string(),
         align,
+    }
+}
+
+/// 斜体只走已有的单元格字体路径，普通字形仍走原来的 `open_named`，以免改掉已画出的非斜体文字。
+fn open_slide_face(line: &TextLine, name: &str) -> Option<Face> {
+    if line.italic {
+        Face::open_cell(line.px, line.bold, true, name)
+    } else {
+        Face::open_named(line.px, line.bold, name)
     }
 }
 
@@ -9082,7 +9103,7 @@ fn piece_width(line: &TextLine, text: &str) -> f64 {
     face_spans(line, text)
         .into_iter()
         .map(|(name, span)| {
-            Face::open_named(line.px, line.bold, &name)
+            open_slide_face(line, &name)
                 .map(|face| face.width(&span))
                 .unwrap_or(0.0)
         })
@@ -15998,6 +16019,22 @@ mod tests {
     }
 
     #[test]
+    fn text_line_italic_and_cap_all_and_field_text() {
+        let italic = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1800" i="1"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>HHHHHH</a:t></a:r></a:p>"#;
+        let cap = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1800" cap="all"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>hhhhhh</a:t></a:r></a:p>"#;
+        let field = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:fld id="{00000000-0000-0000-0000-000000000001}" type="slidenum"><a:rPr sz="1800"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>HHHHHH</a:t></a:fld></a:p>"#;
+        let italic_line = para_line(&crate::xml::parse(italic.as_bytes()).unwrap().root, RenderDpi::DEFAULT).unwrap();
+        assert!(italic_line.italic, "rPr i=1 should set italic");
+        assert_eq!(italic_line.text, "HHHHHH");
+        let cap_line = para_line(&crate::xml::parse(cap.as_bytes()).unwrap().root, RenderDpi::DEFAULT).unwrap();
+        assert_eq!(cap_line.text, "HHHHHH");
+        assert!(!cap_line.italic);
+        let field_line = para_line(&crate::xml::parse(field.as_bytes()).unwrap().root, RenderDpi::DEFAULT).unwrap();
+        assert_eq!(field_line.text, "HHHHHH");
+        assert_eq!(field_line.latin, "Calibri");
+    }
+
+    #[test]
     fn translucent_gradient_blends_over_the_page() {
         let mut rgb = vec![0u8; 10 * 3];
         for px in rgb.chunks_mut(3) {
@@ -16074,6 +16111,7 @@ mod tests {
             text: "AAAA".to_string(),
             px,
             bold: false,
+            italic: false,
             color: [0, 0, 0],
             latin: "Calibri".to_string(),
             ea: String::new(),
@@ -16965,6 +17003,7 @@ mod tests {
             text: "AAAA".to_string(),
             px: (pt * 96.0 / 72.0) as f32,
             bold: false,
+            italic: false,
             color: [0, 0, 0],
             latin: "Calibri".to_string(),
             ea: String::new(),

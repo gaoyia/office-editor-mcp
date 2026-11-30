@@ -1,4 +1,4 @@
-//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画），以及 Windows 上的 JPEG、GIF、BMP、TIFF、WebP，以及 EMF 和 WMF、不透明的两种纯色预设图案填充、实心矩形、形状图片填充、渐变、多行文本、水平或垂直的直线，以及已覆盖的幻灯片图表子集。没有本页页底时铺白。
+//! exportSlideImage：页底、PNG（可旋转或翻转；视频或音频海报同样画），以及 Windows 上的 JPEG、GIF、BMP、TIFF、WebP，以及 EMF 和 WMF、不透明的两种纯色预设图案填充、实心矩形、形状图片填充、渐变、多行文本（rPr 斜体、cap=all 大写、a:fld 按其 a:t）、水平或垂直的直线，以及已覆盖的幻灯片图表子集。没有本页页底时铺白。
 
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -4141,6 +4141,101 @@ fn shape_text_newline_keeps_the_second_line() {
     }));
     let (_w, _h, rgb) = decode_png(&std::fs::read(&out).unwrap());
     let _ = rgb;
+}
+
+fn text_shape_deck(tag: &str, text: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": text,
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 7315200,
+                    "cy": 2743200
+                }]
+            }]
+        }
+    }));
+    let mid = tmp(&format!("{tag}-bg"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [{ "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" }]
+    }));
+    mid
+}
+
+fn with_run_rpr(xml: String, attrs: &str) -> String {
+    let start = xml
+        .find("<a:rPr")
+        .unwrap_or_else(|| panic!("missing a:rPr {xml}"));
+    let rel_end = xml[start..]
+        .find('>')
+        .unwrap_or_else(|| panic!("unterminated a:rPr {xml}"));
+    let end = start + rel_end;
+    let old = xml[start..=end].to_string();
+    let replaced = if old.ends_with("/>") {
+        format!(r#"<a:rPr lang="en-US" sz="4400" dirty="0" {attrs}/>"#)
+    } else {
+        format!(r#"<a:rPr lang="en-US" sz="4400" dirty="0" {attrs}>"#)
+    };
+    xml.replacen(&old, &replaced, 1)
+}
+
+fn export_text_run(tag: &str, text: &str, rpr_attrs: &str) -> (u32, Vec<u8>) {
+    let src = text_shape_deck(tag, text);
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| with_run_rpr(xml, rpr_attrs));
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+fn export_text_field(tag: &str, text: &str) -> (u32, Vec<u8>) {
+    let src = text_shape_deck(tag, text);
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        let xml = with_run_rpr(xml, "");
+        let xml = xml.replacen(
+            "<a:r>",
+            r#"<a:fld id="{00000000-0000-0000-0000-000000000001}" type="slidenum">"#,
+            1,
+        );
+        let xml = xml.replacen("</a:r>", "</a:fld>", 1);
+        assert!(xml.contains("<a:fld "), "field rewrite failed {xml}");
+        xml
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+#[test]
+fn shape_text_italic_differs_from_roman() {
+    let (w, roman) = export_text_run("tx-roman", "HHHHHH", "");
+    let (w2, italic) = export_text_run("tx-italic", "HHHHHH", r#"i="1""#);
+    assert_eq!(w, w2);
+    assert_ne!(roman, italic, "italic glyphs should differ from roman");
+    let bg = [0xAA, 0xBB, 0xCC];
+    let ink = (100..360).any(|x| (110..170).any(|y| pixel(&italic, w, x, y) != bg));
+    assert!(ink, "italic text should leave ink in the text box");
+}
+
+#[test]
+fn shape_text_cap_all_matches_uppercase() {
+    let (w, caps) = export_text_run("tx-cap-all", "hhhhhh", r#"cap="all""#);
+    let (w2, upper) = export_text_run("tx-cap-upper", "HHHHHH", "");
+    assert_eq!((w, caps), (w2, upper), "cap=all should paint the run in uppercase");
+}
+
+#[test]
+fn shape_field_text_matches_the_stored_run() {
+    let (w, field) = export_text_field("tx-fld", "HHHHHH");
+    let (w2, plain) = export_text_run("tx-fld-plain", "HHHHHH", "");
+    assert_eq!((w, field), (w2, plain), "a:fld should paint its stored a:t");
 }
 
 fn assert_page(path: &Path, color: [u8; 3]) {
