@@ -595,6 +595,8 @@ pub(super) fn read_chart_hosted(
     let mut hi_low_line_width = None;
     let mut up_down_bars = false;
     let mut up_down_gap: Option<f64> = None;
+    let mut up_bar_fill = None;
+    let mut down_bar_fill = None;
     let mut wireframe = false;
     let mut stacked_ser_lines = false;
     let kind = match wrapper.local_name() {
@@ -671,7 +673,10 @@ pub(super) fn read_chart_hosted(
             }
             for child in wrapper.element_children() {
                 match child.local_name() {
-                    "dropLines" if stacking == Stacking::Clustered => {
+                    "dropLines"
+                        if stacking == Stacking::Clustered
+                            || (slide && stacking == Stacking::Stacked) =>
+                    {
                         if official_like_empty_chart_decor(child) {
                             drop_lines = true;
                         } else if slide {
@@ -699,6 +704,12 @@ pub(super) fn read_chart_hosted(
                         if let Some(gap) = official_like_up_down_bars(child) {
                             up_down_bars = true;
                             up_down_gap = Some(gap);
+                        } else if slide {
+                            let (gap, up, down) = read_slide_up_down_bars(child)?;
+                            up_down_bars = true;
+                            up_down_gap = Some(gap);
+                            up_bar_fill = up;
+                            down_bar_fill = down;
                         } else {
                             return Err(unsupported());
                         }
@@ -735,6 +746,15 @@ pub(super) fn read_chart_hosted(
                 return Err(unsupported());
             }
             for child in wrapper.element_children() {
+                if child.local_name() == "dropLines"
+                    && slide
+                    && official_like_empty_chart_decor(child)
+                {
+                    // Official PowerPoint 16 Export opens this encoding but
+                    // paints no stems. Accept the element and do not invent
+                    // drop geometry. Excel leftover F31 stays NI.
+                    continue;
+                }
                 if matches!(
                     child.local_name(),
                     "dropLines" | "hiLowLines" | "upDownBars"
@@ -779,9 +799,11 @@ pub(super) fn read_chart_hosted(
             }
             for child in wrapper.element_children() {
                 if child.local_name() == "dropLines" {
-                    if stacking == Stacking::Clustered && official_like_empty_chart_decor(child) {
+                    let drop_ok = stacking == Stacking::Clustered
+                        || (slide && stacking == Stacking::Stacked);
+                    if drop_ok && official_like_empty_chart_decor(child) {
                         drop_lines = true;
-                    } else if slide && stacking == Stacking::Clustered {
+                    } else if slide && drop_ok {
                         let (color, width) = read_slide_decor_sppr(child)?;
                         drop_lines = true;
                         drop_line_color = color;
@@ -2537,6 +2559,8 @@ pub(super) fn read_chart_hosted(
         hi_low_line_color,
         hi_low_line_width,
         up_down_bars,
+        up_bar_fill,
+        down_bar_fill,
         wireframe,
         stacked_ser_lines,
         disp_unit,
@@ -2774,6 +2798,109 @@ fn official_like_up_down_bars(el: &Element) -> Option<f64> {
     } else {
         None
     }
+}
+
+/// Slide-only official-like c:upDownBars: gapWidth (default 150) plus
+/// upBars and downBars that are empty or carry a single official-like
+/// solid srgb fill. Missing bars, gradients, or unknown children stay
+/// NI. Excel leftover F31 still uses official_like_up_down_bars.
+fn read_slide_up_down_bars(
+    el: &Element,
+) -> Result<(f64, Option<[u8; 3]>, Option<[u8; 3]>), Error> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    if !el
+        .attrs
+        .iter()
+        .all(|(k, _)| k == "xmlns" || k.starts_with("xmlns:"))
+    {
+        return Err(unsupported());
+    }
+    let mut gap = 150.0;
+    let mut saw_up = false;
+    let mut saw_down = false;
+    let mut up_fill = None;
+    let mut down_fill = None;
+    for child in el.element_children() {
+        match child.local_name() {
+            "gapWidth" => {
+                let Some(raw) = child.attr_local("val") else {
+                    return Err(unsupported());
+                };
+                let v = raw.parse::<f64>().map_err(|_| unsupported())?;
+                if !v.is_finite() || v < 0.0 {
+                    return Err(unsupported());
+                }
+                if child
+                    .attrs
+                    .iter()
+                    .any(|(k, _)| {
+                        k != "val"
+                            && k.rsplit(':').next() != Some("val")
+                            && k != "xmlns"
+                            && !k.starts_with("xmlns:")
+                    })
+                {
+                    return Err(unsupported());
+                }
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                gap = v;
+            }
+            "upBars" if !saw_up => {
+                up_fill = read_slide_up_down_bar_fill(child)?;
+                saw_up = true;
+            }
+            "downBars" if !saw_down => {
+                down_fill = read_slide_up_down_bar_fill(child)?;
+                saw_down = true;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if saw_up && saw_down {
+        Ok((gap, up_fill, down_fill))
+    } else {
+        Err(unsupported())
+    }
+}
+
+fn read_slide_up_down_bar_fill(el: &Element) -> Result<Option<[u8; 3]>, Error> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    if official_like_empty_chart_decor(el) {
+        return Ok(None);
+    }
+    let mut sppr = None;
+    for child in el.element_children() {
+        if child.local_name() == "spPr" && sppr.is_none() {
+            sppr = Some(child);
+        } else {
+            return Err(unsupported());
+        }
+    }
+    let sppr = sppr.ok_or_else(unsupported)?;
+    let mut fill = None;
+    for child in sppr.element_children() {
+        if child.local_name() == "solidFill" && fill.is_none() {
+            let mut colors = child.element_children();
+            let color = colors.next().ok_or_else(unsupported)?;
+            if colors.next().is_some() {
+                return Err(unsupported());
+            }
+            if color.local_name() != "srgbClr" {
+                return Err(unsupported());
+            }
+            let rgb = parse_hex(color.attr_local("val").ok_or_else(unsupported)?)
+                .ok_or_else(unsupported)?;
+            if color.element_children().next().is_some() {
+                return Err(unsupported());
+            }
+            fill = Some(rgb);
+        } else {
+            return Err(unsupported());
+        }
+    }
+    fill.ok_or_else(unsupported).map(Some)
 }
 
 /// Official-like inert metadata: an extLst that only carries uniqueId

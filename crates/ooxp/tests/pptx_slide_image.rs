@@ -14460,6 +14460,95 @@ fn area_gradfill_and_wrapper_dlbl_one_export() {
     );
 }
 
+fn line_updown_sppr_xml(xml: String) -> String {
+    line_wrapper_inject(
+        xml,
+        concat!(
+            r#"<c:upDownBars><c:gapWidth val="150"/>"#,
+            r#"<c:upBars><c:spPr><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></c:spPr></c:upBars>"#,
+            r#"<c:downBars><c:spPr><a:solidFill><a:srgbClr val="00B050"/></a:solidFill></c:spPr></c:downBars>"#,
+            r#"</c:upDownBars>"#,
+        ),
+        r#"srgbClr val="FF0000""#,
+        "missing styled upDownBars",
+    )
+}
+
+fn line_drop_stacked_xml(xml: String) -> String {
+    let xml = xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#);
+    let xml = line_wrapper_inject(
+        xml,
+        r#"<c:dropLines/>"#,
+        r#"<c:dropLines/>"#,
+        "missing stacked dropLines",
+    );
+    assert!(
+        xml.contains(r#"grouping val="stacked""#),
+        "missing stacked grouping"
+    );
+    xml
+}
+
+fn area_drop_stacked_xml(xml: String) -> String {
+    let xml = xml.replace(r#"grouping val="standard""#, r#"grouping val="stacked""#);
+    let xml = line_wrapper_inject(
+        xml,
+        r#"<c:dropLines/>"#,
+        r#"<c:dropLines/>"#,
+        "missing stacked area dropLines",
+    );
+    assert!(
+        xml.contains(r#"grouping val="stacked""#),
+        "missing stacked grouping"
+    );
+    xml
+}
+
+fn scatter_drop_xml(xml: String) -> String {
+    line_wrapper_inject(
+        xml,
+        r#"<c:dropLines/>"#,
+        r#"<c:dropLines/>"#,
+        "missing scatter dropLines",
+    )
+}
+
+#[test]
+fn updown_sppr_stacked_drop_scatter_drop_export() {
+    // Official PowerPoint 16 can export official-like solid fills on line
+    // upBars/downBars, empty dropLines on a stacked line or area (stems
+    // from the stack top down to the axis), and a scatter chart that
+    // carries dropLines (official Export paints no stems; none are
+    // invented). Residuals stay under review and are not auto-marked
+    // pass. Excel leftover F31 still rejects styled up/down bars, stacked
+    // dropLines, and scatter dropLines. 3D bar projection stays skipped
+    // so leftover_3d is unchanged.
+    export_chart_ok(
+        "cht-updown-line-sppr",
+        "line",
+        series_ser_two(),
+        Some(line_updown_sppr_xml),
+    );
+    export_chart_ok(
+        "cht-line-drop-stacked",
+        "line",
+        series_ser_two(),
+        Some(line_drop_stacked_xml),
+    );
+    export_chart_ok(
+        "cht-area-drop-stacked",
+        "area",
+        series_ser_two(),
+        Some(area_drop_stacked_xml),
+    );
+    export_chart_ok(
+        "cht-scatter-drop",
+        "scatter",
+        series_scatter_two(),
+        Some(scatter_drop_xml),
+    );
+}
+
 
 
 

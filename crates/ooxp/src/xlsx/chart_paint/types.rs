@@ -477,6 +477,11 @@ pub(super) struct ColumnChart {
     pub(super) hi_low_line_width: Option<f64>,
     /// Official-like empty c:upDownBars on a standard line chart.
     pub(super) up_down_bars: bool,
+    /// Slide-only official-like solid srgb fill on upBars / downBars.
+    /// None keeps the official-like default white / black. Excel leftover
+    /// F31 still rejects styled up/down bars.
+    pub(super) up_bar_fill: Option<[u8; 3]>,
+    pub(super) down_bar_fill: Option<[u8; 3]>,
     /// Slide-only close-enough wireframe for surfaceChart / surface3DChart.
     /// Excel leftover F24/F25 gold still keeps wireframe NI.
     pub(super) wireframe: bool,

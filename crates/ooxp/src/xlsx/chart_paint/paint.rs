@@ -3419,7 +3419,11 @@ fn draw_official_like_drop_hi_low_up_down(
             let bot = y1.max(y2);
             let left = x - bar_w / 2.0;
             let right = left + bar_w;
-            let fill = if vb > va { UP_BAR_FILL } else { DOWN_BAR_FILL };
+            let fill = if vb > va {
+                chart.up_bar_fill.unwrap_or(UP_BAR_FILL)
+            } else {
+                chart.down_bar_fill.unwrap_or(DOWN_BAR_FILL)
+            };
             canvas.fill_rect(
                 left.round() as i32,
                 top.round() as i32,
@@ -3458,13 +3462,31 @@ fn draw_official_like_drop_hi_low_up_down(
         }
     }
     if chart.drop_lines {
-        for ser in &group {
-            for (ci, value) in ser.values.iter().enumerate() {
-                let Some(v) = value.filter(|n| n.is_finite()) else {
-                    continue;
-                };
-                let x = x_at(ci);
-                canvas.stroke_segment(x, y_at(v), x, y_axis, drop_w, drop_c);
+        if chart.stacking == Stacking::Stacked {
+            // Official stacked dropLines are a stem from the cumulative
+            // stack top down to the axis, one per category. Do not use
+            // raw series values (those sit below the stack top).
+            for ci in 0..cats {
+                let mut end = None;
+                for si in 0..group.len() {
+                    if let Some((_, e)) = stack_cumulative(&group, ci, si, false) {
+                        end = Some(e);
+                    }
+                }
+                if let Some(v) = end.filter(|n| n.is_finite()) {
+                    let x = x_at(ci);
+                    canvas.stroke_segment(x, y_at(v), x, y_axis, drop_w, drop_c);
+                }
+            }
+        } else {
+            for ser in &group {
+                for (ci, value) in ser.values.iter().enumerate() {
+                    let Some(v) = value.filter(|n| n.is_finite()) else {
+                        continue;
+                    };
+                    let x = x_at(ci);
+                    canvas.stroke_segment(x, y_at(v), x, y_axis, drop_w, drop_c);
+                }
             }
         }
     }
