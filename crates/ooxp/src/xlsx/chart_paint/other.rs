@@ -133,11 +133,28 @@ fn draw_of_pie_slices(
         return;
     }
     let n = pts.len();
-    let split = spec.split_last.min(n.saturating_sub(1));
-    let second: Vec<(usize, f64)> = if split == 0 {
-        Vec::new()
+    let second: Vec<(usize, f64)> = if !spec.split_points.is_empty() {
+        let mut sec = Vec::new();
+        let mut rest = Vec::new();
+        for pt in pts.iter().copied() {
+            if spec.split_points.contains(&pt.0) {
+                sec.push(pt);
+            } else {
+                rest.push(pt);
+            }
+        }
+        if rest.is_empty() && !sec.is_empty() {
+            rest.push(sec.remove(0));
+        }
+        pts = rest;
+        sec
     } else {
-        pts.split_off(n - split)
+        let split = spec.split_last.min(n.saturating_sub(1));
+        if split == 0 {
+            Vec::new()
+        } else {
+            pts.split_off(n - split)
+        }
     };
     let other_sum: f64 = second.iter().map(|p| p.1).sum();
     let mut main = pts;
@@ -538,6 +555,17 @@ pub(super) fn paint_bubble(
             let r = (sz / max_size).sqrt() * (max_d / 2.0);
             if r > 0.5 {
                 canvas.fill_circle(px, py, r, color);
+                // Close-enough bubble3D: same 2D position and size, plus a
+                // simple highlight. Not a view3d projection and not a unique
+                // official lighting lock.
+                if chart.other.as_ref().is_some_and(|o| o.bubble_3d) && r > 1.5 {
+                    let mix = |c: u8, amt: f64| {
+                        ((c as f64) * (1.0 - amt) + 255.0 * amt).round() as u8
+                    };
+                    let hi = [mix(color[0], 0.55), mix(color[1], 0.55), mix(color[2], 0.55)];
+                    canvas.fill_circle(px - r * 0.28, py - r * 0.30, r * 0.42, hi);
+                    canvas.fill_circle(px - r * 0.25, py - r * 0.32, r * 0.16, [255, 255, 255]);
+                }
             }
             if ser.value_label.is_some() {
                 // Official bubble showVal writes "y, size" even without

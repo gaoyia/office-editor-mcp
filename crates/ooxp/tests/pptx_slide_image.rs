@@ -14150,8 +14150,7 @@ fn two_trendlines_named_trendline_and_ofpie_split_export() {
     // a package-resident c:name legend entry, and an of-pie splitType=pos
     // split. Residuals stay under review and are not auto-marked pass. A
     // locale trendline legend caption is not invented. Excel leftover
-    // thresholds are unchanged. Explicit val/percent/cust of-pie splits
-    // stay unsupported. Of-pie geometry residuals are not overfit.
+    // thresholds are unchanged. Of-pie geometry residuals are not overfit.
     export_chart_ok(
         "cht-trendline-line-two",
         "line",
@@ -14177,6 +14176,123 @@ fn two_trendlines_named_trendline_and_ofpie_split_export() {
         ofpie,
         Some(ofpie_split_pos1_xml),
     );
+}
+
+
+fn date_cats_two() -> serde_json::Value {
+    serde_json::json!([
+        {"name": "S1", "categories": [44927, 44958, 44986], "values": [2, 4, 3]},
+        {"name": "S2", "categories": [44927, 44958, 44986], "values": [5, 1, 4]}
+    ])
+}
+
+fn ofpie_five() -> serde_json::Value {
+    serde_json::json!([{"name": "S1", "categories": ["A", "B", "C", "D", "E"], "values": [5, 4, 3, 2, 1]}])
+}
+
+fn bubble_three() -> serde_json::Value {
+    serde_json::json!([{"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3], "sizes": [10, 20, 15]}])
+}
+
+fn cat_to_date_ax_xml(xml: String) -> String {
+    let xml = xml.replace("<c:catAx>", "<c:dateAx>").replace("</c:catAx>", "</c:dateAx>");
+    let xml = xml.replace("<c:catAx ", "<c:dateAx ");
+    assert!(xml.contains("<c:dateAx"), "missing dateAx");
+    let start = xml.find("<c:dateAx").expect("dateAx start");
+    let end = xml.find("</c:dateAx>").expect("dateAx end");
+    let block = &xml[start..end];
+    let mut extras = String::new();
+    if !block.contains("<c:numFmt") {
+        extras.push_str(r#"<c:numFmt formatCode="yyyy-mm-dd" sourceLinked="0"/>"#);
+    }
+    if !block.contains("<c:baseTimeUnit") {
+        extras.push_str(r#"<c:baseTimeUnit val="days"/>"#);
+    }
+    if extras.is_empty() {
+        xml
+    } else {
+        format!("{}{}{}", &xml[..end], extras, &xml[end..])
+    }
+}
+
+fn ofpie_split_kind_xml(xml: String, typ: &str, pos: Option<&str>, cust: &[&str]) -> String {
+    let needle = r#"<c:ofPieType val="pie"/>"#;
+    assert!(xml.contains(needle), "missing ofPieType");
+    let mut piece = format!(r#"{needle}<c:splitType val="{typ}"/>"#);
+    if let Some(pos) = pos {
+        piece.push_str(&format!(r#"<c:splitPos val="{pos}"/>"#));
+    }
+    if !cust.is_empty() {
+        piece.push_str("<c:custSplit>");
+        for idx in cust {
+            piece.push_str(&format!(r#"<c:secondPiePt val="{idx}"/>"#));
+        }
+        piece.push_str("</c:custSplit>");
+    }
+    let xml = xml.replacen(needle, &piece, 1);
+    assert!(xml.contains(r#"splitType val=""#), "missing splitType");
+    xml
+}
+
+fn ofpie_split_val_xml(xml: String) -> String {
+    ofpie_split_kind_xml(xml, "val", Some("3"), &[])
+}
+
+fn ofpie_split_percent_xml(xml: String) -> String {
+    ofpie_split_kind_xml(xml, "percent", Some("15"), &[])
+}
+
+fn ofpie_split_cust_xml(xml: String) -> String {
+    ofpie_split_kind_xml(xml, "cust", None, &["0", "3"])
+}
+
+fn first_ser_sppr_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:trendline><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/>"#,
+            r#"<c:spPr><a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr>"#,
+            r#"</c:trendline>"#,
+        ),
+        r#"srgbClr val="FF0000""#,
+        "missing trendline spPr",
+    )
+}
+
+fn series_bubble3d_xml(xml: String) -> String {
+    let xml = if xml.contains(r#"<c:bubble3D val="0"/>"#) {
+        xml.replace(r#"<c:bubble3D val="0"/>"#, r#"<c:bubble3D val="1"/>"#)
+    } else if xml.contains(r#"<c:bubble3D "#) {
+        xml
+    } else {
+        xml.replacen("</c:bubbleSize>", r#"</c:bubbleSize><c:bubble3D val="1"/>"#, 1)
+    };
+    assert!(xml.contains(r#"bubble3D val="1""#), "missing bubble3D");
+    xml
+}
+
+#[test]
+fn dateax_ofpie_sppr_bubble3d_export() {
+    // Official PowerPoint 16 can export dateAx on column, line, and bar
+    // charts (yyyy-mm-dd labels in evenly spaced category slots), of-pie
+    // splitType=val / percent / cust, a solid trendline c:spPr, and
+    // bubble3D. Residuals stay under review and are not auto-marked pass.
+    // Locale trendline legend text and a continuous time scale are not
+    // invented. Excel leftover thresholds are unchanged. Of-pie geometry,
+    // sphere lighting, ticks, and typography are not overfit.
+    export_chart_ok("cht-axis-dateax-col", "col", date_cats_two(), Some(cat_to_date_ax_xml));
+    export_chart_ok("cht-axis-dateax-line", "line", date_cats_two(), Some(cat_to_date_ax_xml));
+    export_chart_ok("cht-axis-dateax-bar", "bar", date_cats_two(), Some(cat_to_date_ax_xml));
+    export_chart_ok("cht-ofpie-split-val", "ofPie", ofpie_five(), Some(ofpie_split_val_xml));
+    export_chart_ok("cht-ofpie-split-percent", "ofPie", ofpie_five(), Some(ofpie_split_percent_xml));
+    export_chart_ok("cht-ofpie-split-cust", "ofPie", ofpie_five(), Some(ofpie_split_cust_xml));
+    export_chart_ok(
+        "cht-trendline-line-sppr",
+        "line",
+        series_ser_two(),
+        Some(first_ser_sppr_trendline_xml),
+    );
+    export_chart_ok("cht-bubble-3d", "bubble", bubble_three(), Some(series_bubble3d_xml));
 }
 
 

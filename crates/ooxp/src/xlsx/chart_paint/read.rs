@@ -901,30 +901,80 @@ pub(super) fn read_chart_hosted(
             // Official F25 gold omits splitType/splitPos/custSplit (Excel auto =
             // last three points, keeping at least one on the main pie).
             // Excel leftover still rejects explicit splits. A slide may paint
-            // official-like splitType=pos (splitPos is the number of last
-            // category points on the second pie or bar). Other split types
-            // stay unsupported. Close-enough, not a unique official-matrix lock.
-            if wrapper.child_by_local("custSplit").is_some() {
-                return Err(unsupported());
-            }
+            // official-like splitType=pos (last splitPos points), val (value
+            // strictly less than splitPos), percent (share*100 strictly less
+            // than splitPos), or cust (c:secondPiePt indices). Close-enough,
+            // not a unique official-matrix lock.
             let split_type = wrapper
                 .child_by_local("splitType")
                 .and_then(|el| el.attr_local("val"));
             let split_pos = number_val(wrapper, "splitPos");
-            let split_last = if split_type.is_some() || split_pos.is_some() {
-                if !slide || split_type != Some("pos") {
-                    return Err(unsupported());
-                }
-                let Some(pos) = split_pos else {
-                    return Err(unsupported());
+            let cust = wrapper.child_by_local("custSplit");
+            let (split_last, split_kind, split_threshold, split_points) =
+                if split_type.is_some() || split_pos.is_some() || cust.is_some() {
+                    if !slide {
+                        return Err(unsupported());
+                    }
+                    match split_type {
+                        Some("pos") => {
+                            if cust.is_some() {
+                                return Err(unsupported());
+                            }
+                            let Some(pos) = split_pos else {
+                                return Err(unsupported());
+                            };
+                            if !pos.is_finite() || pos < 1.0 || pos.fract() != 0.0 {
+                                return Err(unsupported());
+                            }
+                            (pos as usize, OfPieSplit::Pos, None, Vec::new())
+                        }
+                        Some("val") | Some("percent") => {
+                            if cust.is_some() {
+                                return Err(unsupported());
+                            }
+                            let Some(pos) = split_pos else {
+                                return Err(unsupported());
+                            };
+                            if !pos.is_finite() || pos < 0.0 {
+                                return Err(unsupported());
+                            }
+                            let kind = if split_type == Some("val") {
+                                OfPieSplit::Val
+                            } else {
+                                OfPieSplit::Percent
+                            };
+                            (3, kind, Some(pos), Vec::new())
+                        }
+                        Some("cust") => {
+                            let Some(cust) = cust else {
+                                return Err(unsupported());
+                            };
+                            if split_pos.is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut points = Vec::new();
+                            for child in cust.element_children() {
+                                if child.local_name() != "secondPiePt" {
+                                    return Err(unsupported());
+                                }
+                                let idx = child
+                                    .attr_local("val")
+                                    .and_then(|s| s.parse::<usize>().ok())
+                                    .ok_or_else(unsupported)?;
+                                if !points.contains(&idx) {
+                                    points.push(idx);
+                                }
+                            }
+                            if points.is_empty() {
+                                return Err(unsupported());
+                            }
+                            (3, OfPieSplit::Cust, None, points)
+                        }
+                        _ => return Err(unsupported()),
+                    }
+                } else {
+                    (3, OfPieSplit::Pos, None, Vec::new())
                 };
-                if !pos.is_finite() || pos < 1.0 || pos.fract() != 0.0 {
-                    return Err(unsupported());
-                }
-                pos as usize
-            } else {
-                3
-            };
             let gap = number_val(wrapper, "gapWidth").unwrap_or(150.0);
             let second = number_val(wrapper, "secondPieSize").unwrap_or(75.0);
             if !gap.is_finite() || gap < 0.0 || !second.is_finite() || second <= 0.0 {
@@ -936,9 +986,13 @@ pub(super) fn read_chart_hosted(
                 second_pie_size: second,
                 ser_lines: wrapper.child_by_local("serLines").is_some(),
                 split_last,
+                split_threshold,
+                split_kind,
+                split_points,
                 bubble_scale: 100.0,
                 of_pie_bar: typ == "bar",
                 radar_style: RadarStyle::Marker,
+                bubble_3d: false,
             });
             PlotKind::Pie
         }
@@ -983,9 +1037,16 @@ pub(super) fn read_chart_hosted(
             if flag(wrapper, "showNegBubbles").unwrap_or(false) {
                 return Err(unsupported());
             }
-            if flag(wrapper, "bubble3D").unwrap_or(false) {
-                return Err(unsupported());
-            }
+            // Excel leftover still rejects bubble3D. A slide may paint a
+            // close-enough shaded sphere at the same 2D size and position.
+            let bubble_3d = if flag(wrapper, "bubble3D").unwrap_or(false) {
+                if !slide {
+                    return Err(unsupported());
+                }
+                true
+            } else {
+                false
+            };
             let scale = number_val(wrapper, "bubbleScale").unwrap_or(100.0);
             if !scale.is_finite() || scale <= 0.0 {
                 return Err(unsupported());
@@ -993,6 +1054,7 @@ pub(super) fn read_chart_hosted(
             other = Some(OtherSpec {
                 kind: OtherKind::Bubble,
                 bubble_scale: scale,
+                bubble_3d,
                 ..OtherSpec::default()
             });
             PlotKind::Scatter { connect: false }
@@ -1602,11 +1664,21 @@ pub(super) fn read_chart_hosted(
         }
         if matches!(other.as_ref().map(|o| o.kind), Some(OtherKind::Bubble)) {
             if flag(ser, "bubble3D").unwrap_or(false) {
-                return Err(unsupported());
+                if !slide {
+                    return Err(unsupported());
+                }
+                if let Some(spec) = other.as_mut() {
+                    spec.bubble_3d = true;
+                }
             }
             for point in ser.element_children().filter(|el| el.local_name() == "dPt") {
                 if flag(point, "bubble3D").unwrap_or(false) {
-                    return Err(unsupported());
+                    if !slide {
+                        return Err(unsupported());
+                    }
+                    if let Some(spec) = other.as_mut() {
+                        spec.bubble_3d = true;
+                    }
                 }
             }
         }
@@ -1900,9 +1972,14 @@ pub(super) fn read_chart_hosted(
         }
         categories.truncate(n);
     }
-    // Close-enough stock dateAx labels: format numeric Excel serials
-    // (1900 system) as yyyy-mm-dd. Not a unique official date-axis lock.
-    if matches!(other.as_ref().map(|o| o.kind), Some(OtherKind::Stock)) {
+    // Close-enough dateAx labels: format numeric Excel serials (1900
+    // system) as yyyy-mm-dd. Evenly spaced category slots, not a
+    // continuous time scale. Also used for stock. Not a unique official
+    // date-axis lock.
+    let has_date_ax = plot
+        .element_children()
+        .any(|e| e.local_name() == "dateAx");
+    if has_date_ax || matches!(other.as_ref().map(|o| o.kind), Some(OtherKind::Stock)) {
         categories = categories
             .into_iter()
             .map(|s| {
@@ -1926,6 +2003,53 @@ pub(super) fn read_chart_hosted(
                 })
                 .unwrap_or(0);
             spec.split_last = spec.split_last.min(n_pts.saturating_sub(1));
+            if matches!(spec.split_kind, OfPieSplit::Val | OfPieSplit::Percent | OfPieSplit::Cust)
+            {
+                let finite: Vec<(usize, f64)> = series
+                    .first()
+                    .map(|ser| {
+                        ser.values
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, v)| {
+                                v.filter(|n| n.is_finite() && n.abs() > 0.0)
+                                    .map(|n| (i, n.abs()))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let total: f64 = finite.iter().map(|p| p.1).sum();
+                let mut points = match spec.split_kind {
+                    OfPieSplit::Cust => spec
+                        .split_points
+                        .iter()
+                        .copied()
+                        .filter(|i| finite.iter().any(|(j, _)| j == i))
+                        .collect::<Vec<_>>(),
+                    OfPieSplit::Val => {
+                        let th = spec.split_threshold.unwrap_or(0.0);
+                        finite
+                            .iter()
+                            .filter(|(_, v)| *v < th)
+                            .map(|(i, _)| *i)
+                            .collect()
+                    }
+                    OfPieSplit::Percent => {
+                        let th = spec.split_threshold.unwrap_or(0.0);
+                        finite
+                            .iter()
+                            .filter(|(_, v)| total > 0.0 && *v / total * 100.0 < th)
+                            .map(|(i, _)| *i)
+                            .collect()
+                    }
+                    OfPieSplit::Pos => Vec::new(),
+                };
+                if !finite.is_empty() && points.len() >= finite.len() {
+                    let keep = finite[0].0;
+                    points.retain(|i| *i != keep);
+                }
+                spec.split_points = points;
+            }
         }
         if spec.kind == OtherKind::Bubble {
             let any_size = series.iter().any(|ser| {
@@ -2894,7 +3018,22 @@ fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<Series
     let mut backward = 0.0;
     let mut intercept = None;
     let mut name = None;
+    let mut line_color = None;
+    let mut line_width = None;
     for child in el.element_children() {
+        if child.local_name() == "spPr" {
+            // Excel leftover still rejects a styled trendline, including a
+            // width-only a:ln. A slide may paint official-like solid a:ln
+            // + a:solidFill (srgb). Locale trendline legend text is not
+            // invented.
+            if !slide {
+                return Err(unsupported());
+            }
+            let (color, width) = read_slide_trendline_sppr(child)?;
+            line_color = Some(color);
+            line_width = width;
+            continue;
+        }
         if child.element_children().next().is_some() {
             return Err(unsupported());
         }
@@ -2984,7 +3123,54 @@ fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<Series
         backward,
         intercept,
         name,
+        line_color,
+        line_width,
     })
+}
+
+/// Official-like solid trendline line: a single a:ln with a:solidFill and
+/// srgbClr, optional w in EMU. Other fills, dashes, or effects stay
+/// unsupported so Excel leftover width-only fixtures stay NI on Excel and
+/// do not invent a color on a slide.
+fn read_slide_trendline_sppr(sppr: &Element) -> Result<([u8; 3], Option<f64>), Error> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    let mut ln = None;
+    for child in sppr.element_children() {
+        if child.local_name() == "ln" && ln.is_none() {
+            ln = Some(child);
+        } else {
+            return Err(unsupported());
+        }
+    }
+    let ln = ln.ok_or_else(unsupported)?;
+    let width_emu = ln
+        .attr_local("w")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|w| w.is_finite() && *w > 0.0);
+    let mut color = None;
+    for child in ln.element_children() {
+        if child.local_name() != "solidFill" {
+            return Err(unsupported());
+        }
+        let Some(clr) = child.element_children().next() else {
+            return Err(unsupported());
+        };
+        if clr.local_name() != "srgbClr" {
+            return Err(unsupported());
+        }
+        let val = clr.attr_local("val").ok_or_else(unsupported)?;
+        if val.len() != 6 {
+            return Err(unsupported());
+        }
+        let parse_byte = |s: &str| u8::from_str_radix(s, 16).map_err(|_| unsupported());
+        color = Some([
+            parse_byte(&val[0..2])?,
+            parse_byte(&val[2..4])?,
+            parse_byte(&val[4..6])?,
+        ]);
+    }
+    let color = color.ok_or_else(unsupported)?;
+    Ok((color, width_emu))
 }
 
 fn read_official_like_err_bars(el: &Element) -> Result<SeriesErrBars, Error> {

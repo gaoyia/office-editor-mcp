@@ -977,15 +977,18 @@ pub(super) fn bar_axes_slide(plot: &Element) -> Result<(Spec, bool), Error> {
 }
 
 fn bar_axes_kind(plot: &Element, percent_stacked: bool, slide: bool) -> Result<(Spec, bool), Error> {
+    // Excel leftover still rejects dateAx on a clustered bar. A slide may
+    // treat a single dateAx as the category axis (evenly spaced slots, not
+    // a continuous time scale).
     if plot
         .element_children()
-        .any(|e| matches!(e.local_name(), "dateAx" | "serAx"))
+        .any(|e| e.local_name() == "serAx" || (!slide && e.local_name() == "dateAx"))
     {
         return Err(unsupported());
     }
     let cats: Vec<_> = plot
         .element_children()
-        .filter(|e| e.local_name() == "catAx")
+        .filter(|e| e.local_name() == "catAx" || (slide && e.local_name() == "dateAx"))
         .collect();
     let vals: Vec<_> = plot
         .element_children()

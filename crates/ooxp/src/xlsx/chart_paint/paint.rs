@@ -2898,11 +2898,17 @@ fn draw_official_like_trendline(
         return;
     }
     let c_at = |x: f64| left.2 + (x - left.0) / (right.0 - left.0) * (right.2 - left.2);
+    let color = trend.line_color.unwrap_or(INK);
+    let width = trend
+        .line_width
+        .map(|emu| excel_chart_line_width_px(canvas.dpi.emu_to_px_f(emu)))
+        .filter(|w| w.is_finite() && *w > 0.0)
+        .unwrap_or(stroke_w);
     let stroke = |canvas: &mut Canvas, x0: f64, v0: f64, x1: f64, v1: f64| {
         if horizontal {
-            canvas.stroke_segment(map(v0), c_at(x0), map(v1), c_at(x1), stroke_w, INK);
+            canvas.stroke_segment(map(v0), c_at(x0), map(v1), c_at(x1), width, color);
         } else {
-            canvas.stroke_segment(c_at(x0), map(v0), c_at(x1), map(v1), stroke_w, INK);
+            canvas.stroke_segment(c_at(x0), map(v0), c_at(x1), map(v1), width, color);
         }
     };
     let fitted: Option<(Vec<(f64, f64)>, Option<(String, String)>)> = match trend.kind {

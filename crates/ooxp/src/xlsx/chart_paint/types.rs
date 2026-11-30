@@ -294,6 +294,12 @@ pub(super) struct SeriesTrendline {
     /// Linear (series) are not invented. Excel leftover still rejects this
     /// child.
     pub(super) name: Option<String>,
+    /// Slide-only official-like trendline c:spPr solid line color. Excel
+    /// leftover still rejects a styled trendline.
+    pub(super) line_color: Option<[u8; 3]>,
+    /// Slide-only official-like trendline a:ln width in EMU. None keeps
+    /// the default 1px close-enough stroke. Converted at paint time.
+    pub(super) line_width: Option<f64>,
 }
 
 /// Official-like error-bar direction from the data point.
@@ -463,16 +469,34 @@ pub(super) struct ColumnChart {
 }
 
 /// Close-enough official-like F25 encodings. Not unique official-matrix locks.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct OtherSpec {
     pub(super) kind: OtherKind,
     pub(super) of_pie_gap: f64,
     pub(super) second_pie_size: f64,
     pub(super) ser_lines: bool,
     pub(super) split_last: usize,
+    /// Slide-only of-pie splitType=val / percent threshold, or None.
+    pub(super) split_threshold: Option<f64>,
+    /// Slide-only of-pie split kind. Pos uses split_last; Val/Percent use
+    /// split_threshold; Cust uses split_points.
+    pub(super) split_kind: OfPieSplit,
+    /// Slide-only of-pie custom second-pie category indices (and resolved
+    /// val/percent indices after series values are known).
+    pub(super) split_points: Vec<usize>,
     pub(super) bubble_scale: f64,
     pub(super) of_pie_bar: bool,
     pub(super) radar_style: RadarStyle,
+    /// Slide-only official-like bubble3D. Excel leftover still rejects it.
+    pub(super) bubble_3d: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OfPieSplit {
+    Pos,
+    Val,
+    Percent,
+    Cust,
 }
 
 impl Default for OtherSpec {
@@ -483,9 +507,13 @@ impl Default for OtherSpec {
             second_pie_size: 75.0,
             ser_lines: false,
             split_last: 3,
+            split_threshold: None,
+            split_kind: OfPieSplit::Pos,
+            split_points: Vec::new(),
             bubble_scale: 100.0,
             of_pie_bar: false,
             radar_style: RadarStyle::Marker,
+            bubble_3d: false,
         }
     }
 }
