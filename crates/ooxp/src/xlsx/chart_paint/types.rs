@@ -569,8 +569,10 @@ pub(super) struct ColumnChart {
     /// not invented. Excel leftover is unchanged.
     pub(super) val_grid_line: Option<FrameLine>,
     /// Slide-only catAx majorGridlines: 1px vertical grids at category
-    /// centers. An official-like solid a:ln only colors those existing
-    /// 1px lines. Fancy dashes and width snapping are not invented.
+    /// centers on a clustered column, standard line, or standard area,
+    /// and 1px horizontal grids at category centers on a clustered bar.
+    /// An official-like solid a:ln only colors those existing 1px lines.
+    /// Fancy dashes and width snapping are not invented.
     pub(super) cat_grid: bool,
     /// Slide-only official-like solid a:ln on catAx majorGridlines.
     pub(super) cat_grid_line: Option<FrameLine>,

@@ -2929,7 +2929,11 @@ fn read_slide_axis_view(
             .and_then(|e| e.attr_local("val"))
             .is_some_and(|v| !matches!(v, "0" | "false" | "off"));
     let cat_grid_el = cat.and_then(|e| e.child_by_local("majorGridlines"));
-    let cat_grid = cartesian && cat_grid_el.is_some();
+    // Official PowerPoint 16 also paints clustered-bar category grids
+    // (horizontal lines at category centers). Excel leftover still
+    // rejects that encoding in bar_axes.
+    let cat_grid = (cartesian || matches!(kind, PlotKind::ClusteredBar))
+        && cat_grid_el.is_some();
     let cat_grid_line = cat_grid_el.and_then(read_slide_explicit_frame_line);
     (
         hide_cat,

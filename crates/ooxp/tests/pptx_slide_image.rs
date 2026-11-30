@@ -15603,6 +15603,33 @@ fn bar_val_grid_solid_ln_export() {
 }
 
 #[test]
+fn bar_cat_ax_grid_export() {
+    // Official PowerPoint 16 paints clustered-bar catAx majorGridlines
+    // as 1px horizontal lines at category centers. A slide no longer
+    // skips the chart. Excel leftover still rejects the encoding.
+    // Residuals stay under review.
+    export_chart_ok(
+        "cht-bar-catax-grid",
+        "bar",
+        series_ser_two(),
+        Some(cat_grid_xml),
+    );
+}
+
+#[test]
+fn bar_cat_ax_grid_ln_export() {
+    // Official PowerPoint 16 paints an official-like solid a:ln on a
+    // clustered-bar catAx majorGridlines. Colors the existing 1px grid
+    // only. Residuals stay under review.
+    export_chart_ok(
+        "cht-bar-catax-grid-ln",
+        "bar",
+        series_ser_two(),
+        Some(cat_grid_ln_xml),
+    );
+}
+
+#[test]
 fn ole_preview_picture_is_painted() {
     let deck = ole_preview_deck("ole-preview");
     let (w, rgb) = export_slide_png(&deck, "ole-preview-out");

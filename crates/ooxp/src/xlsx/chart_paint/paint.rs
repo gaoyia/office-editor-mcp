@@ -860,6 +860,13 @@ pub(super) fn paint_bar(
             canvas.vline_i(x, plot_y, plot_b, axis_ink(chart.val_grid_line.as_ref()));
         }
     }
+    if chart.cat_grid {
+        let n = chart.categories.len().max(1);
+        for i in 0..n {
+            let y = round_half_even(category_center_y(&plot, chart, i));
+            canvas.hline_i(plot_x, plot_r, y, axis_ink(chart.cat_grid_line.as_ref()));
+        }
+    }
     if !scale.deleted {
         for value in tick_values(axis_min + scale.minor, axis_max, scale.minor) {
             let at_major = (value - axis_min) / step;

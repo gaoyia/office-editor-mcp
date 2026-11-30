@@ -1065,7 +1065,10 @@ fn bar_axes_kind(plot: &Element, percent_stacked: bool, slide: bool) -> Result<(
     {
         return Err(unsupported());
     }
-    if cat.child_by_local("majorGridlines").is_some() {
+    // Official PowerPoint 16 paints clustered-bar catAx majorGridlines
+    // as 1px horizontal lines at category centers. A slide may accept
+    // that encoding. Excel leftover still rejects it.
+    if cat.child_by_local("majorGridlines").is_some() && !slide {
         return Err(unsupported());
     }
     let cat_orient = cat
