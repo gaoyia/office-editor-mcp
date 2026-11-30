@@ -14194,6 +14194,30 @@ fn bubble_three() -> serde_json::Value {
     serde_json::json!([{"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3], "sizes": [10, 20, 15]}])
 }
 
+fn bubble_size_represents_w_xml(xml: String) -> String {
+    let xml = if xml.contains("sizeRepresents") {
+        xml.replace(r#"sizeRepresents val="area""#, r#"sizeRepresents val="w""#)
+            .replace(r#"sizeRepresents val='area'"#, r#"sizeRepresents val="w""#)
+    } else if xml.contains("showNegBubbles") {
+        xml.replacen(
+            r#"<c:showNegBubbles val="0"/>"#,
+            r#"<c:showNegBubbles val="0"/><c:sizeRepresents val="w"/>"#,
+            1,
+        )
+    } else {
+        xml.replacen(
+            "</c:bubbleChart>",
+            r#"<c:sizeRepresents val="w"/></c:bubbleChart>"#,
+            1,
+        )
+    };
+    assert!(
+        xml.contains(r#"sizeRepresents val="w""#),
+        "missing sizeRepresents=w"
+    );
+    xml
+}
+
 fn cat_to_date_ax_xml(xml: String) -> String {
     let xml = xml.replace("<c:catAx>", "<c:dateAx>").replace("</c:catAx>", "</c:dateAx>");
     let xml = xml.replace("<c:catAx ", "<c:dateAx ");
@@ -14981,6 +15005,68 @@ fn frame_patt_grad_marker_nofill_bar_ln_export() {
         "col",
         series_ser_two(),
         Some(col_ser_ln_xml),
+    );
+}
+
+fn plotarea_ln_xml(xml: String) -> String {
+    let xml = xml.replacen(
+        "<c:plotArea>",
+        concat!(
+            r#"<c:plotArea><c:spPr><a:ln w="25400"><a:solidFill>"#,
+            r#"<a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr>"#,
+        ),
+        1,
+    );
+    assert!(xml.contains(r#"srgbClr val="FF0000""#), "missing plotArea ln");
+    xml
+}
+
+fn chartspace_ln_xml(xml: String) -> String {
+    let xml = xml.replacen(
+        "<c:chart>",
+        concat!(
+            r#"<c:spPr><a:ln w="25400"><a:solidFill>"#,
+            r#"<a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr><c:chart>"#,
+        ),
+        1,
+    );
+    assert!(xml.contains(r#"srgbClr val="FF0000""#), "missing chartSpace ln");
+    xml
+}
+
+#[test]
+fn bubble_size_represents_w_export() {
+    // Official PowerPoint 16 Export of sizeRepresents=w scales bubble
+    // diameter with package bubbleSize (10/20/15). The default remains
+    // area scaling. Size labels are not invented when label flags are
+    // off. Residuals stay under review. Excel leftover stays on the
+    // existing area scale. leftover_3d is unchanged.
+    export_chart_ok(
+        "cht-bubble-size-w",
+        "bubble",
+        bubble_three(),
+        Some(bubble_size_represents_w_xml),
+    );
+}
+
+#[test]
+fn frame_solid_ln_export() {
+    // Official PowerPoint 16 Export paints an official-like opaque srgb
+    // solid a:ln on chartSpace or plotArea. A slide strokes a sharp
+    // rectangle with the existing frame-line path; rounded corners are
+    // not invented. Residuals stay under review. Excel leftover frame
+    // parsing and leftover_3d stay unchanged.
+    export_chart_ok(
+        "cht-plotarea-ln",
+        "col",
+        series_ser_two(),
+        Some(plotarea_ln_xml),
+    );
+    export_chart_ok(
+        "cht-chartspace-ln",
+        "col",
+        series_ser_two(),
+        Some(chartspace_ln_xml),
     );
 }
 

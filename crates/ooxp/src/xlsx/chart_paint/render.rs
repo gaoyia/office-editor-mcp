@@ -141,12 +141,18 @@ pub(crate) fn render_chart_with_media(
         if let Some(fill) = read_slide_explicit_frame_fill(root) {
             apply_slide_frame_fill(&mut canvas, fill, 0, 0, width as i32, height as i32);
         }
+        if let Some(line) = read_slide_explicit_frame_line(root) {
+            canvas.chart_line = Some(line);
+        }
         if let Some(plot) = root
             .child_by_local("chart")
             .and_then(|c| c.child_by_local("plotArea"))
         {
             if let Some(fill) = read_slide_explicit_frame_fill(plot) {
                 canvas.plot_fill = Some(slide_frame_plot_paint(fill));
+            }
+            if let Some(line) = read_slide_explicit_frame_line(plot) {
+                canvas.plot_line = Some(line);
             }
         }
     }

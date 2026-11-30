@@ -106,6 +106,8 @@ pub(super) fn paint_of_pie(
     }
     if matches!(host, ChartHost::Excel) {
         canvas.finish_excel_frame(Some(&plot));
+    } else {
+        canvas.finish_slide_frame_lines(Some(&plot));
     }
     Ok(())
 }
@@ -552,7 +554,20 @@ pub(super) fn paint_bubble(
             }
             let px = x_map(x, x_scale.min, x_scale.max, &plot, x_scale.reversed);
             let py = y_map(y, y_scale.min, y_scale.max, &plot, y_scale.log_base, y_scale.reversed);
-            let r = (sz / max_size).sqrt() * (max_d / 2.0);
+            // Default / sizeRepresents=area: area scales with size.
+            // Slide-only sizeRepresents=w: width (diameter) scales with size.
+            // The largest bubble still uses max_d; smaller ones stay relative
+            // to package sizes. Size labels are not invented here.
+            let width_mode = chart
+                .other
+                .as_ref()
+                .is_some_and(|o| o.bubble_size_width);
+            let ratio = if width_mode {
+                sz / max_size
+            } else {
+                (sz / max_size).sqrt()
+            };
+            let r = ratio * (max_d / 2.0);
             if r > 0.5 && !ser.area_no_fill {
                 canvas.fill_circle(px, py, r, color);
                 // Close-enough bubble3D: same 2D position and size, plus a
@@ -1095,6 +1110,8 @@ fn finish_frame(
     }
     if matches!(host, ChartHost::Excel) {
         canvas.finish_excel_frame(Some(plot));
+    } else {
+        canvas.finish_slide_frame_lines(Some(plot));
     }
     Ok(())
 }

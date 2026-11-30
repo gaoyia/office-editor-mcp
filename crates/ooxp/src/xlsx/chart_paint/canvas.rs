@@ -1145,6 +1145,17 @@ impl Canvas {
     }
 
 
+    /// Slide-only official-like chartSpace / plotArea solid `a:ln`. Sharp
+    /// rectangle, no invented rounded corners, and no Excel default border.
+    pub(super) fn finish_slide_frame_lines(&mut self, plot: Option<&Rect>) {
+        if let Some(line) = self.chart_line.clone() {
+            self.stroke_frame_rect(0.0, 0.0, f64::from(self.w), f64::from(self.h), &line);
+        }
+        if let (Some(line), Some(plot)) = (self.plot_line.clone(), plot) {
+            self.stroke_frame_rect(plot.x, plot.y, plot.x + plot.w, plot.y + plot.h, &line);
+        }
+    }
+
     pub(super) fn finish_excel_frame(&mut self, plot: Option<&Rect>) {
         if self.chart_border {
             self.stroke_border(BORDER);

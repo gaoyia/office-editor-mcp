@@ -572,6 +572,10 @@ pub(super) struct OtherSpec {
     pub(super) radar_style: RadarStyle,
     /// Slide-only official-like bubble3D. Excel leftover still rejects it.
     pub(super) bubble_3d: bool,
+    /// Slide-only official-like `c:sizeRepresents=w`: bubble width (diameter)
+    /// scales with `bubbleSize`. The default / `area` path keeps area scaling
+    /// (`r ~ sqrt(size)`). Size labels are not invented when label flags are off.
+    pub(super) bubble_size_width: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -597,6 +601,7 @@ impl Default for OtherSpec {
             of_pie_bar: false,
             radar_style: RadarStyle::Marker,
             bubble_3d: false,
+            bubble_size_width: false,
         }
     }
 }

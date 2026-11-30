@@ -427,6 +427,8 @@ pub(super) fn paint_scatter(
     }
     if matches!(host, ChartHost::Excel) {
         canvas.finish_excel_frame(Some(&plot));
+    } else {
+        canvas.finish_slide_frame_lines(Some(&plot));
     }
     Ok(())
 }
@@ -1168,6 +1170,8 @@ pub(super) fn paint_bar(
     }
     if matches!(host, ChartHost::Excel) {
         canvas.finish_excel_frame(Some(&plot));
+    } else {
+        canvas.finish_slide_frame_lines(Some(&plot));
     }
     Ok(())
 }
@@ -1318,6 +1322,8 @@ pub(super) fn paint_pie(
     }
     if matches!(host, ChartHost::Excel) {
         canvas.finish_excel_frame(Some(&plot));
+    } else {
+        canvas.finish_slide_frame_lines(Some(&plot));
     }
     Ok(())
 }
@@ -2483,6 +2489,8 @@ pub(super) fn paint(
     }
     if matches!(host, ChartHost::Excel) {
         canvas.finish_excel_frame(Some(&plot));
+    } else {
+        canvas.finish_slide_frame_lines(Some(&plot));
     }
     Ok(())
 }

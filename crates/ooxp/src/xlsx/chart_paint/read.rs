@@ -78,6 +78,14 @@ pub(super) fn read_slide_explicit_frame_fill(node: &Element) -> Option<SlideFram
     fill
 }
 
+/// Slide-only official-like chartSpace or plotArea `a:ln`: opaque srgb solid
+/// with an explicit width. Fancy dash, compound, cap, or line ends are not
+/// invented. Excel leftover frame parsing is unchanged.
+pub(super) fn read_slide_explicit_frame_line(node: &Element) -> Option<FrameLine> {
+    let sp = node.child_by_local("spPr")?;
+    read_slide_official_like_bar_outline(sp, FALLBACK_ACCENTS)
+}
+
 pub(super) fn read_frame_fill(node: &Element, scheme: &ThemeScheme) -> Result<FrameFill, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let Some(props) = node.child_by_local("spPr") else {
@@ -1107,6 +1115,7 @@ pub(super) fn read_chart_hosted(
                 of_pie_bar: typ == "bar",
                 radar_style: RadarStyle::Marker,
                 bubble_3d: false,
+                bubble_size_width: false,
             });
             PlotKind::Pie
         }
@@ -1169,10 +1178,20 @@ pub(super) fn read_chart_hosted(
             if !scale.is_finite() || scale <= 0.0 {
                 return Err(unsupported());
             }
+            // Official PowerPoint 16 sizeRepresents=w makes diameter
+            // proportional to bubbleSize (area is the default). A slide
+            // honors that relative mapping from package sizes only. Excel
+            // leftover stays on the existing area scale.
+            let bubble_size_width = slide
+                && wrapper
+                    .child_by_local("sizeRepresents")
+                    .and_then(|el| el.attr_local("val"))
+                    == Some("w");
             other = Some(OtherSpec {
                 kind: OtherKind::Bubble,
                 bubble_scale: scale,
                 bubble_3d,
+                bubble_size_width,
                 ..OtherSpec::default()
             });
             PlotKind::Scatter { connect: false }
