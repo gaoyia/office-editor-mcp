@@ -16455,6 +16455,123 @@ fn percent_area_showval_export() {
     );
 }
 
+fn stacked_col_log_xml(xml: String) -> String {
+    first_val_ax_log_xml(stacked_bar_xml(xml))
+}
+
+fn stacked_bar_log_xml(xml: String) -> String {
+    first_val_ax_log_xml(stacked_bar_xml(xml))
+}
+
+fn stacked_line_log_xml(xml: String) -> String {
+    first_val_ax_log_xml(stacked_line_xml(xml))
+}
+
+fn stacked_area_log_xml(xml: String) -> String {
+    first_val_ax_log_xml(stacked_area_xml(xml))
+}
+
+fn show_val_numfmt_xml(xml: String) -> String {
+    let xml = show_val_xml(xml);
+    assert!(
+        !xml.contains(r#"formatCode="0.00""#),
+        "numFmt 0.00 already present"
+    );
+    let xml = xml.replace(
+        "<c:dLbls>",
+        r#"<c:dLbls><c:numFmt formatCode="0.00" sourceLinked="0"/>"#,
+    );
+    assert!(xml.contains(r#"formatCode="0.00""#), "missing numFmt 0.00");
+    xml
+}
+
+fn col_dlbl_numfmt_xml(xml: String) -> String {
+    show_val_numfmt_xml(xml)
+}
+
+fn stacked_col_dlbl_numfmt_xml(xml: String) -> String {
+    show_val_numfmt_xml(stacked_bar_xml(xml))
+}
+
+#[test]
+fn stacked_col_log_export() {
+    // Official PowerPoint 16 Export of stacked-column valAx logBase=10
+    // reuses the existing log scale. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-col-log",
+        "col",
+        series_ser_two(),
+        Some(stacked_col_log_xml),
+    );
+}
+
+#[test]
+fn stacked_bar_log_export() {
+    // Official PowerPoint 16 Export of stacked-bar valAx logBase=10
+    // reuses the existing log scale. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-bar-log",
+        "bar",
+        series_ser_two(),
+        Some(stacked_bar_log_xml),
+    );
+}
+
+#[test]
+fn stacked_line_log_export() {
+    // Official PowerPoint 16 Export of stacked-line valAx logBase=10
+    // reuses the existing log scale. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-line-log",
+        "line",
+        series_ser_two(),
+        Some(stacked_line_log_xml),
+    );
+}
+
+#[test]
+fn stacked_area_log_export() {
+    // Official PowerPoint 16 Export of stacked-area valAx logBase=10
+    // reuses the existing log scale. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-area-log",
+        "area",
+        series_ser_two(),
+        Some(stacked_area_log_xml),
+    );
+}
+
+#[test]
+fn col_dlbl_numfmt_export() {
+    // Official PowerPoint 16 Export of clustered-column showVal with
+    // dLbl numFmt formatCode=0.00 paints two decimal places. Residuals
+    // stay under review. Excel leftover still rejects a non-General format.
+    export_chart_ok(
+        "cht-col-dlbl-numfmt",
+        "col",
+        series_ser_two(),
+        Some(col_dlbl_numfmt_xml),
+    );
+}
+
+#[test]
+fn stacked_col_dlbl_numfmt_export() {
+    // Official PowerPoint 16 Export of stacked-column showVal with
+    // dLbl numFmt formatCode=0.00 paints two decimal places. Residuals
+    // stay under review. Excel leftover still rejects a non-General format.
+    export_chart_ok(
+        "cht-stacked-col-dlbl-numfmt",
+        "col",
+        series_ser_two(),
+        Some(stacked_col_dlbl_numfmt_xml),
+    );
+}
+
+
 
 
 #[test]

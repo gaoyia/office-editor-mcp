@@ -1749,6 +1749,9 @@ pub(super) fn read_chart_hosted(
         let label_show_percent = label_spec.map(|spec| spec.show_percent).unwrap_or(false);
         let label_show_ser = label_spec.map(|spec| spec.show_ser).unwrap_or(false);
         let label_show_legend_key = label_spec.map(|spec| spec.show_legend_key).unwrap_or(false);
+        let label_num_format = label_spec
+            .map(|spec| spec.num_format)
+            .unwrap_or(LabelNumFormat::General);
         let mut shown_label_points = Vec::new();
         if value_label.is_some()
             && values
@@ -2139,6 +2142,7 @@ pub(super) fn read_chart_hosted(
             label_show_percent,
             label_show_ser,
             label_show_legend_key,
+            label_num_format,
             deleted_label_points,
             shown_label_points,
             error_points,
@@ -2621,8 +2625,13 @@ pub(super) fn read_chart_hosted(
         }
     }
     if axis.log_base.is_some() {
+        // Official PowerPoint 16 also paints stacked-area valAx logBase=10.
+        // Clustered area log and percentStacked log stay NI.
         let allowed = matches!(kind, PlotKind::ClusteredColumn | PlotKind::StandardLine)
-            || (slide && matches!(kind, PlotKind::ClusteredBar));
+            || (slide && matches!(kind, PlotKind::ClusteredBar))
+            || (slide
+                && stacking == Stacking::Stacked
+                && kind == PlotKind::StandardArea);
         if !allowed {
             return Err(unsupported());
         }
@@ -2671,9 +2680,11 @@ pub(super) fn read_chart_hosted(
         // paint path. Official PowerPoint 16 also paints showVal on stacked
         // and percentStacked column, bar, line, and area (no explicit
         // dLblPos; area explicit ctr stays 0x80070570). A slide reuses the
-        // existing stacked label placement. Excel leftover still rejects
-        // those encodings. percentStacked auto, log, custom crosses, and
-        // invert stay NI.
+        // existing stacked label placement. Official PowerPoint 16 also
+        // paints stacked column/bar/line/area valAx logBase=10; a slide
+        // reuses the existing log scale. Excel leftover still rejects
+        // those encodings. percentStacked auto and log, custom crosses,
+        // and invert stay NI.
         if axis.min.is_none() || axis.max.is_none() {
             if stacking != Stacking::Stacked
                 || !matches!(
@@ -2687,7 +2698,16 @@ pub(super) fn read_chart_hosted(
                 return Err(unsupported());
             }
         }
-        if axis.log_base.is_some()
+        if (axis.log_base.is_some()
+            && !(slide
+                && stacking == Stacking::Stacked
+                && matches!(
+                    kind,
+                    PlotKind::ClusteredColumn
+                        | PlotKind::ClusteredBar
+                        | PlotKind::StandardLine
+                        | PlotKind::StandardArea
+                )))
             || axis.crosses_at.is_some()
             || !matches!(axis.cat_crosses, axis::CatCrosses::AutoZero)
             || (series.iter().any(|ser| ser.value_label.is_some()) && !slide)
@@ -5732,6 +5752,22 @@ pub(super) fn value_label_text(value: f64) -> Option<String> {
     Some(text)
 }
 
+/// Slide-only close-enough dLbl numFmt. Official PowerPoint 16
+/// formatCode=0.00 keeps two fraction digits, including trailing zeros.
+/// This is not a unique official format-engine lock. Other codes stay NI.
+pub(super) fn value_label_text_formatted(value: f64, format: LabelNumFormat) -> Option<String> {
+    match format {
+        LabelNumFormat::General => value_label_text(value),
+        LabelNumFormat::FixedTwo => {
+            if !value.is_finite() || value.abs() >= 100_000_000_000.0 {
+                None
+            } else {
+                Some(format!("{value:.2}"))
+            }
+        }
+    }
+}
+
 /// Slide-only close-enough label text. Official pie percent uses half-up
 /// rounding of value/sum (4/9 -> 45%). Category + percent is "A, 22%".
 /// This is not a unique official format lock.
@@ -5759,7 +5795,7 @@ pub(super) fn point_label_text(
         }
     }
     if ser.label_show_val {
-        if let Some(text) = value_label_text(value) {
+        if let Some(text) = value_label_text_formatted(value, ser.label_num_format) {
             parts.push(text);
         }
     }
@@ -5928,6 +5964,7 @@ pub(super) fn read_value_label_spec(
     let mut show_percent = false;
     let mut show_ser = false;
     let mut show_legend_key = false;
+    let mut num_format = LabelNumFormat::General;
     let mut position = if matches!(kind, PlotKind::StandardLine | PlotKind::Scatter { .. }) {
         "r"
     } else if matches!(kind, PlotKind::StandardArea | PlotKind::Pie) {
@@ -6026,8 +6063,17 @@ pub(super) fn read_value_label_spec(
                         }
                     }
                 }
-                "numFmt" if child.attr_local("formatCode").unwrap_or("General") != "General" => {
-                    return Err(unsupported())
+                "numFmt" => {
+                    let code = child.attr_local("formatCode").unwrap_or("General");
+                    if code == "General" {
+                    } else if slide && code == "0.00" {
+                        // Official PowerPoint 16 paints clustered and stacked
+                        // column showVal labels with formatCode=0.00 as two
+                        // fixed decimals. Other codes stay unsupported.
+                        num_format = LabelNumFormat::FixedTwo;
+                    } else {
+                        return Err(unsupported());
+                    }
                 }
                 "txPr" | "layout" => return Err(unsupported()),
                 "extLst" => {
@@ -6084,6 +6130,7 @@ pub(super) fn read_value_label_spec(
         show_percent,
         show_ser,
         show_legend_key,
+        num_format,
     }))
 }
 

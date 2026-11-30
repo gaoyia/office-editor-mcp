@@ -202,6 +202,16 @@ pub(super) enum ValueLabel {
     Center,
 }
 
+/// Slide-only close-enough dLbl numFmt. Official PowerPoint 16 paints
+/// formatCode=0.00 as two fixed decimal places, including trailing zeros.
+/// Other formatCodes stay unsupported. Excel leftover still rejects a
+/// non-General format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LabelNumFormat {
+    General,
+    FixedTwo,
+}
+
 /// Slide-only label content flags. Excel leftover paths keep showCatName
 /// and showPercent rejected. Position is still `ValueLabel`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,6 +222,7 @@ pub(super) struct ValueLabelSpec {
     pub(super) show_percent: bool,
     pub(super) show_ser: bool,
     pub(super) show_legend_key: bool,
+    pub(super) num_format: LabelNumFormat,
 }
 
 pub(super) struct Series {
@@ -242,6 +253,9 @@ pub(super) struct Series {
     pub(super) label_show_percent: bool,
     pub(super) label_show_ser: bool,
     pub(super) label_show_legend_key: bool,
+    /// Slide-only dLbl numFmt. Official PowerPoint 16 formatCode=0.00
+    /// uses two fixed decimals. Excel leftover still rejects it.
+    pub(super) label_num_format: LabelNumFormat,
     pub(super) deleted_label_points: Vec<usize>,
     /// Slide-only per-point show (wrapper or series c:dLbl showVal=1)
     /// when the series default is hidden. Empty means every non-deleted
@@ -443,6 +457,7 @@ impl Default for Series {
             label_show_percent: false,
             label_show_ser: false,
             label_show_legend_key: false,
+            label_num_format: LabelNumFormat::General,
             deleted_label_points: Vec::new(),
             shown_label_points: Vec::new(),
             error_points: Vec::new(),

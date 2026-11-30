@@ -5777,7 +5777,20 @@
         );
         for value in [f64::INFINITY, 100_000_000_000.0] {
             assert!(value_label_text(value).is_none());
+            assert!(value_label_text_formatted(value, LabelNumFormat::FixedTwo).is_none());
         }
+        assert_eq!(
+            value_label_text_formatted(2.0, LabelNumFormat::FixedTwo),
+            Some("2.00".to_owned())
+        );
+        assert_eq!(
+            value_label_text_formatted(1.25, LabelNumFormat::FixedTwo),
+            Some("1.25".to_owned())
+        );
+        assert_eq!(
+            value_label_text_formatted(1.25, LabelNumFormat::General),
+            Some("1.25".to_owned())
+        );
         let xml = standard_line_xml(
             &line_ser(
                 0,
