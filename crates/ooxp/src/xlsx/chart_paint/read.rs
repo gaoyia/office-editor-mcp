@@ -2665,7 +2665,12 @@ pub(super) fn read_chart_hosted(
         // F22-6 / F23-7 omit min/max/major on stacked charts; that reuses
         // scale_values on stacked or algebraic-cumulative extents
         // (close-enough, not a unique official auto-scale lock).
-        // percentStacked auto stays NI (no official gold).
+        // Official PowerPoint 16 also paints stacked column/bar/line/area
+        // valAx delete=1 and orientation=maxMin, and percentStacked column
+        // delete=1 and maxMin. A slide reuses the existing deleted / reversed
+        // paint path. Excel leftover still rejects those encodings.
+        // percentStacked auto, log, custom crosses, invert, and stacked
+        // value labels stay NI.
         if axis.min.is_none() || axis.max.is_none() {
             if stacking != Stacking::Stacked
                 || !matches!(
@@ -2680,14 +2685,14 @@ pub(super) fn read_chart_hosted(
             }
         }
         if axis.log_base.is_some()
-            || axis.reversed
-            || axis.deleted
             || axis.crosses_at.is_some()
             || !matches!(axis.cat_crosses, axis::CatCrosses::AutoZero)
             || series.iter().any(|ser| ser.value_label.is_some())
             || series.iter().any(|ser| {
                 ser.invert_if_negative || ser.point_inversion.iter().any(|p| p.is_some())
             })
+            || ((axis.reversed || axis.deleted)
+                && !slide)
         {
             return Err(unsupported());
         }
@@ -6062,6 +6067,7 @@ pub(super) fn read_value_label_spec(
         (PlotKind::StandardLine, "ctr") if slide => ValueLabel::Center,
         (PlotKind::Scatter { .. }, "t") if slide => ValueLabel::Top,
         (PlotKind::Scatter { .. }, "l") if slide => ValueLabel::Left,
+        (PlotKind::Scatter { .. }, "b") if slide => ValueLabel::Bottom,
         (PlotKind::Scatter { .. }, "ctr") if slide => ValueLabel::Center,
         (PlotKind::StandardArea, "ctr" | "t" | "outEnd") => ValueLabel::Center,
         (PlotKind::Pie, "ctr" | "inEnd" | "bestFit" | "outEnd") => ValueLabel::Center,

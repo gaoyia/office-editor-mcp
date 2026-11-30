@@ -16098,6 +16098,227 @@ fn line_dlbl_b_export() {
     );
 }
 
+fn val_ax_orient_maxmin_xml(xml: String) -> String {
+    let start = xml.find("<c:valAx>").expect("valAx start");
+    let end = xml.find("</c:valAx>").expect("valAx end");
+    let mut block = xml[start..end].to_string();
+    block = block.replacen(
+        r#"orientation val="minMax""#,
+        r#"orientation val="maxMin""#,
+        1,
+    );
+    let xml = format!("{}{}{}", &xml[..start], block, &xml[end..]);
+    assert!(
+        xml.contains(r#"orientation val="maxMin""#),
+        "missing valAx maxMin"
+    );
+    xml
+}
+
+fn stacked_col_val_ax_delete_xml(xml: String) -> String {
+    val_ax_delete_xml(stacked_bar_xml(xml))
+}
+
+fn stacked_bar_val_ax_delete_xml(xml: String) -> String {
+    val_ax_delete_xml(stacked_bar_xml(xml))
+}
+
+fn stacked_line_val_ax_delete_xml(xml: String) -> String {
+    val_ax_delete_xml(stacked_line_xml(xml))
+}
+
+fn stacked_area_val_ax_delete_xml(xml: String) -> String {
+    val_ax_delete_xml(stacked_area_xml(xml))
+}
+
+fn stacked_col_val_ax_maxmin_xml(xml: String) -> String {
+    val_ax_orient_maxmin_xml(stacked_bar_xml(xml))
+}
+
+fn stacked_bar_val_ax_maxmin_xml(xml: String) -> String {
+    val_ax_orient_maxmin_xml(stacked_bar_xml(xml))
+}
+
+fn stacked_line_val_ax_maxmin_xml(xml: String) -> String {
+    val_ax_orient_maxmin_xml(stacked_line_xml(xml))
+}
+
+fn stacked_area_val_ax_maxmin_xml(xml: String) -> String {
+    val_ax_orient_maxmin_xml(stacked_area_xml(xml))
+}
+
+fn percent_col_val_ax_delete_xml(xml: String) -> String {
+    val_ax_delete_xml(percent_col_xml(xml))
+}
+
+fn percent_col_val_ax_maxmin_xml(xml: String) -> String {
+    val_ax_orient_maxmin_xml(percent_col_xml(xml))
+}
+
+fn scatter_dlbl_b_xml(xml: String) -> String {
+    show_val_pos_xml(xml, "b")
+}
+
+fn bubble_dlbl_b_xml(xml: String) -> String {
+    show_val_pos_xml(xml, "b")
+}
+
+#[test]
+fn stacked_col_val_ax_delete_export() {
+    // Official PowerPoint 16 Export of stacked-column valAx delete=1
+    // hides that axis line and labels. Residuals stay under review.
+    // Excel leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-col-valax-delete",
+        "col",
+        series_ser_two(),
+        Some(stacked_col_val_ax_delete_xml),
+    );
+}
+
+#[test]
+fn stacked_bar_val_ax_delete_export() {
+    // Official PowerPoint 16 Export of stacked-bar valAx delete=1 hides
+    // that axis line and labels. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-bar-valax-delete",
+        "bar",
+        series_ser_two(),
+        Some(stacked_bar_val_ax_delete_xml),
+    );
+}
+
+#[test]
+fn stacked_line_val_ax_delete_export() {
+    // Official PowerPoint 16 Export of stacked-line valAx delete=1 hides
+    // that axis line and labels. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-line-valax-delete",
+        "line",
+        series_ser_two(),
+        Some(stacked_line_val_ax_delete_xml),
+    );
+}
+
+#[test]
+fn stacked_area_val_ax_delete_export() {
+    // Official PowerPoint 16 Export of stacked-area valAx delete=1 hides
+    // that axis line and labels. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-area-valax-delete",
+        "area",
+        series_ser_two(),
+        Some(stacked_area_val_ax_delete_xml),
+    );
+}
+
+#[test]
+fn stacked_col_val_ax_maxmin_export() {
+    // Official PowerPoint 16 Export of stacked-column valAx
+    // orientation=maxMin flips the existing numeric map. Residuals
+    // stay under review. Excel leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-col-valax-maxmin",
+        "col",
+        series_ser_two(),
+        Some(stacked_col_val_ax_maxmin_xml),
+    );
+}
+
+#[test]
+fn stacked_bar_val_ax_maxmin_export() {
+    // Official PowerPoint 16 Export of stacked-bar valAx orientation=maxMin
+    // flips the existing numeric map. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-bar-valax-maxmin",
+        "bar",
+        series_ser_two(),
+        Some(stacked_bar_val_ax_maxmin_xml),
+    );
+}
+
+#[test]
+fn stacked_line_val_ax_maxmin_export() {
+    // Official PowerPoint 16 Export of stacked-line valAx orientation=maxMin
+    // flips the existing numeric map. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-line-valax-maxmin",
+        "line",
+        series_ser_two(),
+        Some(stacked_line_val_ax_maxmin_xml),
+    );
+}
+
+#[test]
+fn stacked_area_val_ax_maxmin_export() {
+    // Official PowerPoint 16 Export of stacked-area valAx orientation=maxMin
+    // flips the existing numeric map. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-area-valax-maxmin",
+        "area",
+        series_ser_two(),
+        Some(stacked_area_val_ax_maxmin_xml),
+    );
+}
+
+#[test]
+fn percent_col_val_ax_delete_export() {
+    // Official PowerPoint 16 Export of percentStacked-column valAx
+    // delete=1 hides that axis line and labels. Residuals stay under
+    // review. Excel leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-percent-col-valax-delete",
+        "col",
+        series_ser_two(),
+        Some(percent_col_val_ax_delete_xml),
+    );
+}
+
+#[test]
+fn percent_col_val_ax_maxmin_export() {
+    // Official PowerPoint 16 Export of percentStacked-column valAx
+    // orientation=maxMin flips the existing numeric map. Residuals
+    // stay under review. Excel leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-percent-col-valax-maxmin",
+        "col",
+        series_ser_two(),
+        Some(percent_col_val_ax_maxmin_xml),
+    );
+}
+
+#[test]
+fn scatter_dlbl_b_export() {
+    // Official PowerPoint 16 Export of scatter dLblPos=b places value
+    // labels below the marker. Residuals stay under review. Excel
+    // leftover still rejects the position.
+    export_chart_ok(
+        "cht-scatter-dlbl-b",
+        "scatter",
+        scatter_series(),
+        Some(scatter_dlbl_b_xml),
+    );
+}
+
+#[test]
+fn bubble_dlbl_b_export() {
+    // Official PowerPoint 16 Export of bubble dLblPos=b places value
+    // labels below the bubble. Residuals stay under review. Excel
+    // leftover still rejects the position.
+    export_chart_ok(
+        "cht-bubble-dlbl-b",
+        "bubble",
+        bubble_three(),
+        Some(bubble_dlbl_b_xml),
+    );
+}
+
 
 
 #[test]
