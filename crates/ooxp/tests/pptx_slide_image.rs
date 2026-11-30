@@ -13013,6 +13013,58 @@ fn ole_preview_deck(tag: &str) -> PathBuf {
 
 
 
+
+fn show_leader_xml(xml: String) -> String {
+    if xml.contains("showLeaderLines") {
+        let xml = xml.replace(r#"showLeaderLines val="0""#, r#"showLeaderLines val="1""#);
+        assert!(
+            xml.contains(r#"showLeaderLines val="1""#),
+            "missing showLeaderLines=1"
+        );
+        xml
+    } else {
+        let xml = xml.replace("</c:dLbls>", r#"<c:showLeaderLines val="1"/></c:dLbls>"#);
+        assert!(
+            xml.contains(r#"showLeaderLines val="1""#),
+            "missing injected showLeaderLines=1"
+        );
+        xml
+    }
+}
+
+fn show_val_leader_xml(xml: String) -> String {
+    show_leader_xml(show_val_xml(xml))
+}
+
+fn pie_leader_outend_xml(xml: String) -> String {
+    let xml = show_val_leader_xml(xml);
+    if xml.contains("<c:dLblPos ") {
+        xml
+    } else {
+        xml.replace("<c:dLbls>", r#"<c:dLbls><c:dLblPos val="outEnd"/>"#)
+    }
+}
+
+fn col_3d_showser_xml(xml: String) -> String {
+    show_ser_xml(col_3d_xml(xml))
+}
+
+fn pie_3d_showser_xml(xml: String) -> String {
+    show_ser_xml(pie_3d_xml(xml))
+}
+
+fn col_3d_legendkey_xml(xml: String) -> String {
+    show_legendkey_xml(col_3d_xml(xml))
+}
+
+fn col_3d_legendkey_val_xml(xml: String) -> String {
+    show_legendkey_val_xml(col_3d_xml(xml))
+}
+
+fn pie_3d_legendkey_val_xml(xml: String) -> String {
+    show_legendkey_val_xml(pie_3d_xml(xml))
+}
+
 fn show_ser_xml(xml: String) -> String {
     let xml = xml.replace(r#"showSerName val="0""#, r#"showSerName val="1""#);
     assert!(
@@ -13412,6 +13464,92 @@ fn labels_ser_name_and_legend_key_export() {
         "col",
         series_ser_two(),
         Some(show_legendkey_ser_xml),
+    );
+}
+
+
+#[test]
+fn labels_other_types_3d_ser_and_leader_export() {
+    // Official PowerPoint 16 can export visible labels on doughnut, of-pie,
+    // bubble, radar, stock, and contour surface (surface showVal is inert),
+    // 3D showSerName / showLegendKey, and showLeaderLines with visible
+    // labels. Residuals stay under review and are not auto-marked pass.
+    // Leader geometry is not invented. 3D legend-key swatches are not
+    // invented in view3d. Excel leftover thresholds are unchanged.
+    export_chart_ok("cht-labels-doughnut-showval", "doughnut", series_one(), Some(show_val_xml));
+    export_chart_ok(
+        "cht-labels-doughnut-showpercent",
+        "doughnut",
+        series_one(),
+        Some(show_percent_xml),
+    );
+    export_chart_ok("cht-labels-doughnut-showcat", "doughnut", series_one(), Some(show_cat_xml));
+    export_chart_ok(
+        "cht-labels-ofpie-showval",
+        "ofPie",
+        json!([{"name": "S1", "categories": ["A", "B", "C", "D", "E"], "values": [5, 4, 3, 2, 1]}]),
+        Some(show_val_xml),
+    );
+    export_chart_ok(
+        "cht-labels-bubble-showval",
+        "bubble",
+        json!([{"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3], "sizes": [10, 20, 15]}]),
+        Some(show_val_xml),
+    );
+    export_chart_ok("cht-labels-radar-showval", "radar", series_ser_two(), Some(show_val_xml));
+    export_chart_ok(
+        "cht-labels-stock-showval",
+        "stock",
+        json!([
+            {"name": "High", "categories": ["A", "B", "C"], "values": [10, 12, 11]},
+            {"name": "Low", "categories": ["A", "B", "C"], "values": [4, 5, 6]},
+            {"name": "Close", "categories": ["A", "B", "C"], "values": [7, 9, 8]}
+        ]),
+        Some(show_val_xml),
+    );
+    export_chart_ok_ex(
+        "cht-labels-surface-showval",
+        "surface",
+        json!([
+            {"name": "S1", "categories": ["A", "B", "C"], "values": [2, 4, 3]},
+            {"name": "S2", "categories": ["A", "B", "C"], "values": [1, 2, 5]},
+            {"name": "S3", "categories": ["A", "B", "C"], "values": [3, 1, 2]}
+        ]),
+        Some(json!({ "surfaceKind": "contour" })),
+        Some(show_val_xml),
+    );
+    export_chart_ok("cht-3d-col-showser", "col", series_ser_two(), Some(col_3d_showser_xml));
+    export_chart_ok("cht-3d-pie-showser", "pie", series_one(), Some(pie_3d_showser_xml));
+    export_chart_ok(
+        "cht-3d-col-legendkey",
+        "col",
+        series_ser_two(),
+        Some(col_3d_legendkey_xml),
+    );
+    export_chart_ok(
+        "cht-3d-col-legendkey-val",
+        "col",
+        series_ser_two(),
+        Some(col_3d_legendkey_val_xml),
+    );
+    export_chart_ok(
+        "cht-3d-pie-legendkey-val",
+        "pie",
+        series_one(),
+        Some(pie_3d_legendkey_val_xml),
+    );
+    export_chart_ok("cht-labels-pie-leader-val", "pie", series_one(), Some(show_val_leader_xml));
+    export_chart_ok(
+        "cht-labels-pie-leader-outend",
+        "pie",
+        series_one(),
+        Some(pie_leader_outend_xml),
+    );
+    export_chart_ok(
+        "cht-labels-doughnut-leader-val",
+        "doughnut",
+        series_one(),
+        Some(show_val_leader_xml),
     );
 }
 

@@ -820,7 +820,11 @@ pub(super) fn read_chart_hosted(
             {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover stays hidden-only. A slide may paint official-like
+            // visible doughnut labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             let blanks = chart
                 .child_by_local("dispBlanksAs")
                 .and_then(|el| el.attr_local("val"))
@@ -866,7 +870,11 @@ pub(super) fn read_chart_hosted(
             {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover stays hidden-only. A slide may paint official-like
+            // visible of-pie labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             let blanks = chart
                 .child_by_local("dispBlanksAs")
                 .and_then(|el| el.attr_local("val"))
@@ -924,7 +932,11 @@ pub(super) fn read_chart_hosted(
             if flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover stays hidden-only. A slide may paint official-like
+            // visible radar labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             other = Some(OtherSpec {
                 kind: OtherKind::Radar,
                 radar_style,
@@ -936,7 +948,11 @@ pub(super) fn read_chart_hosted(
             if flag(wrapper, "varyColors").unwrap_or(false) {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover stays hidden-only. A slide may paint official-like
+            // visible bubble labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             if flag(wrapper, "showNegBubbles").unwrap_or(false) {
                 return Err(unsupported());
             }
@@ -973,7 +989,11 @@ pub(super) fn read_chart_hosted(
             if nser != 3 && !(slide_up_down && nser == 4) {
                 return Err(unsupported());
             }
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover stays hidden-only. A slide may paint official-like
+            // visible stock labels via read_value_label_spec.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             other = Some(OtherSpec {
                 kind: OtherKind::Stock,
                 ..OtherSpec::default()
@@ -988,7 +1008,11 @@ pub(super) fn read_chart_hosted(
                 return Err(unsupported());
             }
             wireframe = wf;
-            data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            // Excel leftover stays hidden-only. Official contour showVal is
+            // inert (no cell labels). A slide still accepts the chart.
+            if !slide {
+                data_labels_hidden(wrapper.child_by_local("dLbls"))?;
+            }
             other = Some(OtherSpec {
                 kind: OtherKind::SurfaceTop,
                 ..OtherSpec::default()
@@ -4582,9 +4606,13 @@ pub(super) fn read_value_label_spec(
     if !visible {
         return Ok(None);
     }
-    if configs
-        .iter()
-        .any(|(_, labels)| flag(labels, "showLeaderLines").unwrap_or(false))
+    // showLeaderLines is often written on official packages. Default pie or
+    // doughnut leaders are inert. Leader geometry is not locked — a slide
+    // still paints the labels and does not invent leader paths. Excel stays NI.
+    if !slide
+        && configs
+            .iter()
+            .any(|(_, labels)| flag(labels, "showLeaderLines").unwrap_or(false))
     {
         return Err(unsupported());
     }

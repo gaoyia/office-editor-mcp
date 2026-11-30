@@ -2782,8 +2782,14 @@ fn draw_pie_value_labels(
             .then_some(series_label_color(chart, ser, ci));
         let w = label_block_width(canvas, font, gdi, &text, px, key.is_some());
         let h = value_label_height(font, gdi, px);
-        let x = cx + mid_rad.sin() * radius * 0.55;
-        let y = cy - mid_rad.cos() * radius * 0.55;
+        // Doughnut labels sit in the ring, not in the hole. Mid-ring is
+        // close-enough; a plain pie keeps the existing mid-slice 0.55.
+        let mid_frac = chart
+            .hole_size
+            .map(|hole| ((hole / 100.0).clamp(0.05, 0.95) + 1.0) * 0.5)
+            .unwrap_or(0.55);
+        let x = cx + mid_rad.sin() * radius * mid_frac;
+        let y = cy - mid_rad.cos() * radius * mid_frac;
         draw_label_block(canvas, font, gdi, &text, x - w / 2.0, y - h / 2.0, px, key);
         start = end;
     }
@@ -4259,7 +4265,7 @@ fn label_key_gap(canvas: &Canvas) -> f64 {
     canvas.dpi.scale_f(3.0).max(2.0)
 }
 
-fn series_label_color(chart: &ColumnChart, ser: &Series, index: usize) -> [u8; 3] {
+pub(super) fn series_label_color(chart: &ColumnChart, ser: &Series, index: usize) -> [u8; 3] {
     if matches!(chart.kind, PlotKind::Pie) {
         return chart
             .point_colors
@@ -4270,7 +4276,7 @@ fn series_label_color(chart: &ColumnChart, ser: &Series, index: usize) -> [u8; 3
     ser.color.unwrap_or(chart.accents[ser.slot % 6])
 }
 
-fn label_block_width(
+pub(super) fn label_block_width(
     canvas: &Canvas,
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,
@@ -4286,7 +4292,7 @@ fn label_block_width(
     }
 }
 
-fn draw_label_block(
+pub(super) fn draw_label_block(
     canvas: &mut Canvas,
     font: Option<&Font>,
     gdi: Option<&super::super::chart_gdi::Face>,

@@ -94,7 +94,7 @@ pub(super) fn paint_of_pie(
     if let Some(fill) = canvas.plot_fill.clone() {
         canvas.paint_fractional_plot(&plot, fill)?;
     }
-    draw_of_pie_slices(canvas, chart, spec, &plot);
+    draw_of_pie_slices(canvas, chart, spec, &plot, font, gdi.as_ref(), label_px);
     if !title_lines.is_empty() {
         let face = title_face.as_ref().or(gdi.as_ref());
         draw_chart_title(canvas, font, face, &title_lines, title_px, title_top);
@@ -110,7 +110,15 @@ pub(super) fn paint_of_pie(
     Ok(())
 }
 
-fn draw_of_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, spec: &OtherSpec, plot: &Rect) {
+fn draw_of_pie_slices(
+    canvas: &mut Canvas,
+    chart: &ColumnChart,
+    spec: &OtherSpec,
+    plot: &Rect,
+    font: Option<&Font>,
+    gdi: Option<&super::super::chart_gdi::Face>,
+    label_px: f32,
+) {
     let ser = &chart.series[0];
     let mut pts: Vec<(usize, f64)> = ser
         .values
@@ -159,6 +167,7 @@ fn draw_of_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, spec: &OtherSpec
     let sec_cy = main_cy;
     let main_r = main_d / 2.0;
     let sec_r = sec_d / 2.0;
+    let mut label_pts: Vec<(f64, f64, usize, f64)> = Vec::new();
 
     let mut start = chart.first_slice_ang.rem_euclid(360.0);
     let mut other_start = 0.0;
@@ -178,6 +187,13 @@ fn draw_of_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, spec: &OtherSpec
         if fill.alpha > 0 {
             canvas.fill_wedge(main_cx, main_cy, main_r, start, end, fill.color, fill.alpha);
         }
+        let mid = ((start + end) / 2.0).to_radians();
+        label_pts.push((
+            main_cx + mid.sin() * main_r * 0.55,
+            main_cy - mid.cos() * main_r * 0.55,
+            *idx,
+            *value,
+        ));
         let _ = k;
         start = end;
     }
@@ -206,6 +222,7 @@ fn draw_of_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, spec: &OtherSpec
                         fill.color,
                         fill.alpha,
                     );
+                    label_pts.push((bar_x + bar_w / 2.0, y + h / 2.0, *idx, *value));
                 }
             }
         } else {
@@ -216,6 +233,13 @@ fn draw_of_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, spec: &OtherSpec
                 if fill.alpha > 0 {
                     canvas.fill_wedge(sec_cx, sec_cy, sec_r, s0, end, fill.color, fill.alpha);
                 }
+                let mid = ((s0 + end) / 2.0).to_radians();
+                label_pts.push((
+                    sec_cx + mid.sin() * sec_r * 0.55,
+                    sec_cy - mid.cos() * sec_r * 0.55,
+                    *idx,
+                    *value,
+                ));
                 s0 = end;
             }
         }
@@ -250,6 +274,46 @@ fn draw_of_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, spec: &OtherSpec
         canvas.stroke_segment(p0.0, p0.1, left_top.0, left_top.1, 1.0, [90, 90, 90]);
         canvas.stroke_segment(p1.0, p1.1, left_bot.0, left_bot.1, 1.0, [90, 90, 90]);
         let _ = left;
+    }
+    let ser = &chart.series[0];
+    if ser.value_label.is_some() {
+        let total: f64 = ser
+            .values
+            .iter()
+            .flatten()
+            .filter(|value| value.is_finite() && value.abs() > 0.0)
+            .map(|value| value.abs())
+            .sum();
+        for (x, y, idx, value) in label_pts {
+            let Some(text) = (if idx == usize::MAX {
+                // Composite "Other" slice: official showVal is the sum.
+                // Do not invent a category name.
+                if ser.label_show_val {
+                    value_label_text(value)
+                } else {
+                    None
+                }
+            } else {
+                point_label_text(chart, ser, idx, value, Some(total))
+            }) else {
+                continue;
+            };
+            let key = ser
+                .label_show_legend_key
+                .then_some(series_label_color(chart, ser, idx));
+            let w = label_block_width(canvas, font, gdi, &text, label_px, key.is_some());
+            let h = value_label_height(font, gdi, label_px);
+            draw_label_block(
+                canvas,
+                font,
+                gdi,
+                &text,
+                x - w / 2.0,
+                y - h / 2.0,
+                label_px,
+                key,
+            );
+        }
     }
 }
 
@@ -358,6 +422,37 @@ pub(super) fn paint_radar(
                 paint_marker(canvas, ser.marker, p.0, p.1, ser.marker_color.unwrap_or(color));
             }
         }
+        if ser.value_label.is_some() {
+            let pad = canvas.dpi.pt_to_px_font(6.0);
+            for (i, p) in pts.iter().enumerate() {
+                let Some(value) = ser.values.get(i).copied().flatten() else {
+                    continue;
+                };
+                if !value.is_finite() {
+                    continue;
+                }
+                let Some(text) = point_label_text(chart, ser, i, value, None) else {
+                    continue;
+                };
+                let key = ser
+                    .label_show_legend_key
+                    .then_some(series_label_color(chart, ser, i));
+                let h = value_label_height(font, gdi.as_ref(), label_px);
+                let dx = p.0 - cx;
+                let dy = p.1 - cy;
+                let len = (dx * dx + dy * dy).sqrt().max(1.0);
+                draw_label_block(
+                    canvas,
+                    font,
+                    gdi.as_ref(),
+                    &text,
+                    p.0 + dx / len * pad,
+                    p.1 + dy / len * pad - h / 2.0,
+                    label_px,
+                    key,
+                );
+            }
+        }
     }
     finish_frame(
         canvas,
@@ -443,6 +538,36 @@ pub(super) fn paint_bubble(
             let r = (sz / max_size).sqrt() * (max_d / 2.0);
             if r > 0.5 {
                 canvas.fill_circle(px, py, r, color);
+            }
+            if ser.value_label.is_some() {
+                // Official bubble showVal writes "y, size" even without
+                // showBubbleSize in the package.
+                let Some(mut text) = point_label_text(chart, ser, i, y, None) else {
+                    continue;
+                };
+                if ser.label_show_val {
+                    if let Some(sz_text) = value_label_text(sz) {
+                        if !text.is_empty() {
+                            text.push_str(", ");
+                        }
+                        text.push_str(&sz_text);
+                    }
+                }
+                let key = ser
+                    .label_show_legend_key
+                    .then_some(series_label_color(chart, ser, i));
+                let h = value_label_height(font, gdi.as_ref(), label_px);
+                let pad = canvas.dpi.pt_to_px_font(4.0);
+                draw_label_block(
+                    canvas,
+                    font,
+                    gdi.as_ref(),
+                    &text,
+                    px + r + pad,
+                    py - h / 2.0,
+                    label_px,
+                    key,
+                );
             }
         }
     }
@@ -564,6 +689,39 @@ pub(super) fn paint_stock(
                     close.marker_color.unwrap_or(color),
                 );
             }
+        }
+    }
+    let pad = canvas.dpi.pt_to_px_font(6.0);
+    for ser in &chart.series {
+        if ser.value_label.is_none() {
+            continue;
+        }
+        for i in 0..n {
+            let Some(value) = ser.values.get(i).copied().flatten() else {
+                continue;
+            };
+            if !value.is_finite() {
+                continue;
+            }
+            let Some(text) = point_label_text(chart, ser, i, value, None) else {
+                continue;
+            };
+            let key = ser
+                .label_show_legend_key
+                .then_some(series_label_color(chart, ser, i));
+            let h = value_label_height(font, gdi.as_ref(), label_px);
+            let x = cat_center(i, n, &plot);
+            let y = y_map(value, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
+            draw_label_block(
+                canvas,
+                font,
+                gdi.as_ref(),
+                &text,
+                x + pad,
+                y - h / 2.0,
+                label_px,
+                key,
+            );
         }
     }
     finish_frame(
