@@ -13971,6 +13971,38 @@ fn axis_titles_more_trendline_and_errbars_export() {
     );
 }
 
+
+fn first_ser_intercept0_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="linear"/><c:intercept val="0"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#,
+        r#"intercept val="0""#,
+        "missing intercept 0 trendline",
+    )
+}
+
+fn first_ser_intercept1_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="linear"/><c:intercept val="1"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#,
+        r#"intercept val="1""#,
+        "missing intercept 1 trendline",
+    )
+}
+
+fn first_ser_xy_errbars_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:errBars><c:errDir val="x"/><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:noEndCap val="0"/><c:val val="1"/></c:errBars>"#,
+            r#"<c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:noEndCap val="0"/><c:val val="1"/></c:errBars>"#,
+        ),
+        r#"errDir val="y""#,
+        "missing y error bars next to x",
+    )
+}
+
+
 #[test]
 fn forecast_xerr_log_dispunit_and_serlines_export() {
     // Official PowerPoint 16 can export x-direction error bars, linear
@@ -14040,6 +14072,35 @@ fn forecast_xerr_log_dispunit_and_serlines_export() {
         Some(stacked_col_serlines_xml),
     );
 }
+
+#[test]
+fn intercept_and_xy_errbars_export() {
+    // Official PowerPoint 16 can export a linear trendline with a forced
+    // c:intercept and a scatter series with both x- and y-direction error
+    // bars. Residuals stay under review and are not auto-marked pass. A
+    // locale trendline legend entry is not invented. Excel leftover
+    // thresholds are unchanged. Auto-scale is not expanded to error-bar
+    // endpoints, and cap width is not increased to match official.
+    export_chart_ok(
+        "cht-trendline-line-intercept0",
+        "line",
+        series_ser_two(),
+        Some(first_ser_intercept0_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-line-intercept1",
+        "line",
+        series_ser_two(),
+        Some(first_ser_intercept1_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-errbars-scatter-xy",
+        "scatter",
+        series_scatter_two(),
+        Some(first_ser_xy_errbars_xml),
+    );
+}
+
 
 
 #[test]

@@ -1733,7 +1733,7 @@ pub(super) fn read_chart_hosted(
                         return Err(unsupported());
                     }
                 }
-                (vec![None; values_len], None, None)
+                (vec![None; values_len], None, Vec::new())
             }
         } else if slide
             && matches!(kind, PlotKind::ClusteredColumn | PlotKind::ClusteredBar)
@@ -1748,10 +1748,10 @@ pub(super) fn read_chart_hosted(
             if decorations_ok {
                 read_official_like_col_bar_decor(ser)?
             } else {
-                (Vec::new(), None, None)
+                (Vec::new(), None, Vec::new())
             }
         } else {
-            (Vec::new(), None, None)
+            (Vec::new(), None, Vec::new())
         };
         series[order] = Series {
             name,
@@ -2620,13 +2620,13 @@ fn read_official_like_col_bar_decor(
     (
         Vec<Option<PointMarker>>,
         Option<SeriesTrendline>,
-        Option<SeriesErrBars>,
+        Vec<SeriesErrBars>,
     ),
     Error,
 > {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let mut trendline = None;
-    let mut err_bars = None;
+    let mut err_bars: Vec<SeriesErrBars> = Vec::new();
     for child in ser.element_children() {
         match child.local_name() {
             "trendline" => {
@@ -2636,10 +2636,11 @@ fn read_official_like_col_bar_decor(
                 trendline = Some(read_official_like_trendline_kind(child, true)?);
             }
             "errBars" => {
-                if err_bars.is_some() {
+                let bars = read_official_like_err_bars_kind(child, true)?;
+                if err_bars.iter().any(|e| e.dir == bars.dir) {
                     return Err(unsupported());
                 }
-                err_bars = Some(read_official_like_err_bars_kind(child, true)?);
+                err_bars.push(bars);
             }
             _ => {}
         }
@@ -2660,7 +2661,7 @@ fn read_official_like_series_decor(
     (
         Vec<Option<PointMarker>>,
         Option<SeriesTrendline>,
-        Option<SeriesErrBars>,
+        Vec<SeriesErrBars>,
     ),
     Error,
 > {
@@ -2669,7 +2670,7 @@ fn read_official_like_series_decor(
     let mut point_markers = vec![None; n];
     let mut area_used = vec![false; n];
     let mut trendline = None;
-    let mut err_bars = None;
+    let mut err_bars: Vec<SeriesErrBars> = Vec::new();
     for child in ser.element_children() {
         match child.local_name() {
             "dPt" => {
@@ -2703,10 +2704,14 @@ fn read_official_like_series_decor(
                 trendline = Some(read_official_like_trendline_kind(child, slide)?);
             }
             "errBars" => {
-                if err_bars.is_some() {
+                let bars = read_official_like_err_bars_kind(child, slide)?;
+                if !slide && !err_bars.is_empty() {
                     return Err(unsupported());
                 }
-                err_bars = Some(read_official_like_err_bars_kind(child, slide)?);
+                if err_bars.iter().any(|e| e.dir == bars.dir) {
+                    return Err(unsupported());
+                }
+                err_bars.push(bars);
             }
             _ => {}
         }
@@ -2873,6 +2878,7 @@ fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<Series
     let mut disp_r2 = false;
     let mut forward = 0.0;
     let mut backward = 0.0;
+    let mut intercept = None;
     for child in el.element_children() {
         if child.element_children().next().is_some() {
             return Err(unsupported());
@@ -2932,6 +2938,15 @@ fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<Series
                     .filter(|n| n.is_finite() && *n >= 0.0)
                     .ok_or_else(unsupported)?;
             }
+            "intercept" if slide => {
+                intercept = Some(
+                    child
+                        .attr_local("val")
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .filter(|n| n.is_finite())
+                        .ok_or_else(unsupported)?,
+                );
+            }
             _ => return Err(unsupported()),
         }
     }
@@ -2944,6 +2959,7 @@ fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<Series
         disp_r2,
         forward,
         backward,
+        intercept,
     })
 }
 

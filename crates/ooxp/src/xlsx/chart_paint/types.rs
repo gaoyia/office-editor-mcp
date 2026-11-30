@@ -241,9 +241,10 @@ pub(super) struct Series {
     /// Official-like linear trendline (no extension, no equation). Close-enough
     /// least-squares stroke; not a unique official fit/style lock.
     pub(super) trendline: Option<SeriesTrendline>,
-    /// Official-like y / fixedVal error bars. Close-enough stems and caps;
-    /// not a unique official cap/style table.
-    pub(super) err_bars: Option<SeriesErrBars>,
+    /// Official-like error bars. A slide may have one y-direction and one
+    /// x-direction entry. Close-enough stems and caps; not a unique official
+    /// cap/style table. Excel leftover still allows at most one y/fixedVal.
+    pub(super) err_bars: Vec<SeriesErrBars>,
     /// Straight OOXML area fill alpha. 255 for opaque / non-area series.
     pub(super) fill_alpha: u8,
     /// Official-like area `a:noFill`.
@@ -284,6 +285,9 @@ pub(super) struct SeriesTrendline {
     /// children. Unused for moving-average.
     pub(super) forward: f64,
     pub(super) backward: f64,
+    /// Slide-only official-like c:intercept. None means the intercept is
+    /// fitted. Excel leftover still rejects this child.
+    pub(super) intercept: Option<f64>,
 }
 
 /// Official-like error-bar direction from the data point.
@@ -358,7 +362,7 @@ impl Default for Series {
             smooth: false,
             point_markers: Vec::new(),
             trendline: None,
-            err_bars: None,
+            err_bars: Vec::new(),
             fill_alpha: 255,
             area_no_fill: false,
             area_pattern: None,

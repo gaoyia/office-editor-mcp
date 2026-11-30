@@ -2569,7 +2569,7 @@ fn draw_official_like_trendline_err_bars(
     if let Some(trend) = ser.trendline {
         draw_official_like_trendline(canvas, ser, trend, samples, &y_at, STROKE_W, false);
     }
-    if let Some(bars) = ser.err_bars.as_ref() {
+    for bars in &ser.err_bars {
         let finite: Vec<f64> = ser
             .values
             .iter()
@@ -2641,7 +2641,7 @@ fn draw_official_like_trendline_err_bars_h(
     if let Some(trend) = ser.trendline {
         draw_official_like_trendline(canvas, ser, trend, samples, &x_at, STROKE_W, true);
     }
-    if let Some(bars) = ser.err_bars.as_ref() {
+    for bars in &ser.err_bars {
         let finite: Vec<f64> = ser
             .values
             .iter()
@@ -2907,7 +2907,7 @@ fn draw_official_like_trendline(
     };
     let fitted: Option<(Vec<(f64, f64)>, Option<(String, String)>)> = match trend.kind {
         TrendlineKind::Linear => {
-            linear_xy(&pts).map(|(slope, intercept)| {
+            linear_xy_maybe_intercept(&pts, trend.intercept).map(|(slope, intercept)| {
                 let data0 = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
                 let data1 = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
                 let (x0, x1) = trend_span(data0, data1, trend, false);
@@ -3091,6 +3091,29 @@ fn draw_trendline_eq_r2(
         draw_text(canvas, None, gdi.as_ref(), line, x, y, label_px, INK);
         y += em;
     }
+}
+
+fn linear_xy_maybe_intercept(pts: &[(f64, f64, f64)], intercept: Option<f64>) -> Option<(f64, f64)> {
+    match intercept {
+        None => linear_xy(pts),
+        Some(b) => {
+            let pairs: Vec<(f64, f64)> = pts.iter().map(|p| (p.0, p.1)).collect();
+            linear_xy_pair_fixed(&pairs, b)
+        }
+    }
+}
+
+fn linear_xy_pair_fixed(pts: &[(f64, f64)], intercept: f64) -> Option<(f64, f64)> {
+    if pts.len() < 2 {
+        return None;
+    }
+    let sum_xx: f64 = pts.iter().map(|p| p.0 * p.0).sum();
+    if sum_xx.abs() < 1e-12 {
+        return None;
+    }
+    // OLS slope with a forced intercept: Σ x (y - b) / Σ x².
+    let sum_x_yb: f64 = pts.iter().map(|p| p.0 * (p.1 - intercept)).sum();
+    Some((sum_x_yb / sum_xx, intercept))
 }
 
 fn linear_xy(pts: &[(f64, f64, f64)]) -> Option<(f64, f64)> {
@@ -4859,7 +4882,7 @@ pub(super) fn draw_clustered_bars(
         }
     }
     for (si, ser) in group.iter().enumerate() {
-        if ser.trendline.is_none() && ser.err_bars.is_none() {
+        if ser.trendline.is_none() && ser.err_bars.is_empty() {
             continue;
         }
         let mut samples = Vec::new();
@@ -5364,7 +5387,7 @@ pub(super) fn draw_bars(
         }
     }
     for (si, ser) in group.iter().enumerate() {
-        if ser.trendline.is_none() && ser.err_bars.is_none() {
+        if ser.trendline.is_none() && ser.err_bars.is_empty() {
             continue;
         }
         let mut samples = Vec::new();
