@@ -4492,10 +4492,34 @@ pub(super) fn draw_bar_value(
         .copied()
         .flatten()
         .unwrap_or(series.invert_if_negative);
-    if series.area_no_fill {
+    let point_fill = series
+        .point_bar_fill
+        .get(index)
+        .and_then(|fill| fill.as_ref());
+    if matches!(point_fill, Some(SlideColBarFill::NoFill)) {
+        return;
+    }
+    if series.area_no_fill && point_fill.is_none() {
         return;
     }
     if value >= 0.0 || !invert {
+        if let Some(fill) = point_fill {
+            match fill {
+                SlideColBarFill::NoFill => return,
+                SlideColBarFill::Solid(solid) => {
+                    canvas.fill_rect(x0, y0, x1, y1, *solid);
+                    return;
+                }
+                SlideColBarFill::Linear(grad) => {
+                    canvas.fill_linear_rect(x0, y0, x1, y1, grad);
+                    return;
+                }
+                SlideColBarFill::Pattern(patt) => {
+                    canvas.fill_pattern_rect(x0, y0, x1, y1, patt);
+                    return;
+                }
+            }
+        }
         if let Some(grad) = series.area_linear.as_ref() {
             canvas.fill_linear_rect(x0, y0, x1, y1, grad);
             return;

@@ -553,7 +553,7 @@ pub(super) fn paint_bubble(
             let px = x_map(x, x_scale.min, x_scale.max, &plot, x_scale.reversed);
             let py = y_map(y, y_scale.min, y_scale.max, &plot, y_scale.log_base, y_scale.reversed);
             let r = (sz / max_size).sqrt() * (max_d / 2.0);
-            if r > 0.5 {
+            if r > 0.5 && !ser.area_no_fill {
                 canvas.fill_circle(px, py, r, color);
                 // Close-enough bubble3D: same 2D position and size, plus a
                 // simple highlight. Not a view3d projection and not a unique

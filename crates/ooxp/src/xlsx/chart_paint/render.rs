@@ -130,8 +130,24 @@ pub(crate) fn render_chart_with_media(
     canvas.excel_layout = matches!(host, ChartHost::Excel);
     if matches!(host, ChartHost::Slide) {
         // Default Office chart/plot area on a slide is transparent, so the
-        // slide background shows through. Do not fill an opaque white frame.
+        // slide background shows through. Do not fill an opaque white frame
+        // and do not draw the Excel rounded border. Only an official-like
+        // opaque srgb solid (no color transforms) is painted, matching
+        // official PowerPoint 16 Export of that encoding. Other frame
+        // fills stay unused so Excel leftover color-transform and sysClr
+        // thresholds are unchanged.
         canvas.clear_to_transparent();
+        if let Some(color) = read_slide_explicit_srgb_solid(root) {
+            canvas.fill_rect(0, 0, width as i32, height as i32, color);
+        }
+        if let Some(plot) = root
+            .child_by_local("chart")
+            .and_then(|c| c.child_by_local("plotArea"))
+        {
+            if let Some(color) = read_slide_explicit_srgb_solid(plot) {
+                canvas.plot_fill = Some(PlotPaint::Solid(color, 255));
+            }
+        }
     }
     if let Some(map) = blips {
         canvas.blips = map.clone();

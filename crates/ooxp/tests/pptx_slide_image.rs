@@ -14691,10 +14691,148 @@ fn colbar_fill_percent_drop_scatter_accept_serlines_sppr_export() {
     );
 }
 
+fn first_ser_dpt_solid_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:dPt><c:idx val="1"/><c:invertIfNegative val="0"/>"#,
+            r#"<c:spPr><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></c:spPr></c:dPt>"#,
+        ),
+        r#"srgbClr val="FF0000""#,
+        "missing dPt solidFill",
+    )
+}
 
+fn first_ser_dpt_grad_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:dPt><c:idx val="1"/><c:invertIfNegative val="0"/>"#,
+            r#"<c:spPr><a:gradFill><a:gsLst>"#,
+            r#"<a:gs pos="0"><a:srgbClr val="156082"/></a:gs>"#,
+            r#"<a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs>"#,
+            r#"</a:gsLst></a:gradFill></c:spPr></c:dPt>"#,
+        ),
+        r#"<c:dPt>"#,
+        "missing dPt gradFill",
+    )
+}
 
+fn first_ser_dpt_nofill_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:dPt><c:idx val="1"/><c:invertIfNegative val="0"/>"#,
+            r#"<c:spPr><a:noFill/></c:spPr></c:dPt>"#,
+        ),
+        r#"<a:noFill/>"#,
+        "missing dPt noFill",
+    )
+}
 
+fn first_ser_dpt_patt_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:dPt><c:idx val="1"/><c:invertIfNegative val="0"/>"#,
+            r#"<c:spPr><a:pattFill prst="pct10">"#,
+            r#"<a:fgClr><a:srgbClr val="156082"/></a:fgClr>"#,
+            r#"<a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr>"#,
+            r#"</a:pattFill></c:spPr></c:dPt>"#,
+        ),
+        r#"prst="pct10""#,
+        "missing dPt pattFill",
+    )
+}
 
+fn stacked_then(xml: String, rewrite: fn(String) -> String, grouping: &str) -> String {
+    let xml = xml.replace(r#"grouping val="clustered""#, &format!(r#"grouping val="{grouping}""#));
+    let xml = rewrite(xml);
+    assert!(
+        xml.contains(&format!(r#"grouping val="{grouping}""#)),
+        "missing {grouping} grouping"
+    );
+    xml
+}
+
+fn stacked_col_gradfill_xml(xml: String) -> String {
+    stacked_then(xml, first_ser_gradfill_xml, "stacked")
+}
+
+fn stacked_col_nofill_xml(xml: String) -> String {
+    stacked_then(xml, first_ser_nofill_xml, "stacked")
+}
+
+fn stacked_col_pattfill_xml(xml: String) -> String {
+    stacked_then(xml, first_ser_pattfill_xml, "stacked")
+}
+
+fn percent_col_gradfill_xml(xml: String) -> String {
+    stacked_then(xml, first_ser_gradfill_xml, "percentStacked")
+}
+
+fn plotarea_solid_xml(xml: String) -> String {
+    let xml = xml.replacen(
+        "<c:plotArea>",
+        r#"<c:plotArea><c:spPr><a:solidFill><a:srgbClr val="FFFF00"/></a:solidFill></c:spPr>"#,
+        1,
+    );
+    assert!(xml.contains(r#"srgbClr val="FFFF00""#), "missing plotArea solidFill");
+    xml
+}
+
+fn chartspace_solid_xml(xml: String) -> String {
+    let xml = xml.replacen(
+        "<c:chart>",
+        r#"<c:spPr><a:solidFill><a:srgbClr val="FFFF00"/></a:solidFill></c:spPr><c:chart>"#,
+        1,
+    );
+    assert!(xml.contains(r#"srgbClr val="FFFF00""#), "missing chartSpace solidFill");
+    xml
+}
+
+fn line_wrapper_smooth_xml(xml: String) -> String {
+    line_wrapper_inject(
+        xml,
+        r#"<c:smooth val="1"/>"#,
+        r#"<c:smooth val="1"/>"#,
+        "missing wrapper smooth",
+    )
+}
+
+#[test]
+fn colbar_dpt_stacked_fill_frame_piegrad_bubble_nofill_export() {
+    // Official PowerPoint 16 can export official-like dPt fills on a clustered
+    // column or bar, official-like series fills on stacked or percentStacked
+    // columns, explicit plotArea or chartSpace solid fills, an official-like
+    // pie or doughnut series gradFill (omitted a:lin uses the horizontal
+    // default), and bubble series a:noFill. A lineChart wrapper c:smooth=1
+    // with series smooth=0 is accepted so the chart is not skipped; official
+    // paints no curve and none is invented. Residuals stay under review and
+    // are not auto-marked pass. Excel leftover and leftover_3d are unchanged.
+    // Path shade is not invented. Bubble size labels are not invented when
+    // the flags are off. 3D bar stays skipped.
+    export_chart_ok("cht-col-dpt-solid", "col", series_ser_two(), Some(first_ser_dpt_solid_xml));
+    export_chart_ok("cht-bar-dpt-solid", "bar", series_ser_two(), Some(first_ser_dpt_solid_xml));
+    export_chart_ok("cht-col-dpt-grad", "col", series_ser_two(), Some(first_ser_dpt_grad_xml));
+    export_chart_ok("cht-col-dpt-nofill", "col", series_ser_two(), Some(first_ser_dpt_nofill_xml));
+    export_chart_ok("cht-col-dpt-patt", "col", series_ser_two(), Some(first_ser_dpt_patt_xml));
+    export_chart_ok("cht-stacked-col-gradfill", "col", series_ser_two(), Some(stacked_col_gradfill_xml));
+    export_chart_ok("cht-stacked-col-nofill", "col", series_ser_two(), Some(stacked_col_nofill_xml));
+    export_chart_ok("cht-stacked-col-pattfill", "col", series_ser_two(), Some(stacked_col_pattfill_xml));
+    export_chart_ok("cht-percent-col-gradfill", "col", series_ser_two(), Some(percent_col_gradfill_xml));
+    export_chart_ok("cht-plotarea-solid", "col", series_ser_two(), Some(plotarea_solid_xml));
+    export_chart_ok("cht-chartspace-solid", "col", series_ser_two(), Some(chartspace_solid_xml));
+    export_chart_ok(
+        "cht-line-wrapper-smooth",
+        "line",
+        series_ser_two(),
+        Some(line_wrapper_smooth_xml),
+    );
+    export_chart_ok("cht-bubble-nofill", "bubble", bubble_three(), Some(first_ser_nofill_xml));
+    export_chart_ok("cht-pie-gradfill", "pie", series_one(), Some(first_ser_gradfill_xml));
+    export_chart_ok("cht-doughnut-gradfill", "doughnut", series_one(), Some(first_ser_gradfill_xml));
+}
 
 #[test]
 fn ole_preview_picture_is_painted() {

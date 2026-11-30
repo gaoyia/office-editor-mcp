@@ -38,6 +38,32 @@ pub(super) fn read_frame_with(root: &Element, scheme: &ThemeScheme) -> Result<Fr
     })
 }
 
+/// Slide-only official-like explicit chartSpace or plotArea fill: a single
+/// opaque `a:srgbClr` solid with no color transforms. Other fills, alpha,
+/// sysClr, or scheme colors are not invented; the caller keeps the default
+/// transparent slide chart area. Excel leftover frame parsing is unchanged.
+pub(super) fn read_slide_explicit_srgb_solid(node: &Element) -> Option<[u8; 3]> {
+    let props = node.child_by_local("spPr")?;
+    let mut fill = None;
+    for prop in props.element_children() {
+        match prop.local_name() {
+            "solidFill" if fill.is_none() => {
+                if color_has_non_opaque_alpha(prop) {
+                    return None;
+                }
+                let color = pie_color_node(prop)?;
+                if color.local_name() != "srgbClr" || color.element_children().next().is_some() {
+                    return None;
+                }
+                fill = Some(color_of_slot(prop, &FALLBACK_ACCENTS)?);
+            }
+            "ln" | "effectLst" | "extLst" => {}
+            _ => return None,
+        }
+    }
+    fill
+}
+
 pub(super) fn read_frame_fill(node: &Element, scheme: &ThemeScheme) -> Result<FrameFill, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let Some(props) = node.child_by_local("spPr") else {
@@ -679,7 +705,14 @@ pub(super) fn read_chart_hosted(
                 return Err(unsupported());
             }
             if flag(wrapper, "smooth").unwrap_or(false) {
-                return Err(unsupported());
+                // Official PowerPoint 16 still paints a standard line when the
+                // wrapper is smooth=1 and each series is smooth=0 (no curve).
+                // A slide accepts the wrapper so the chart is not skipped;
+                // series c:smooth still decides the curve. Excel leftover
+                // stays NI.
+                if !slide {
+                    return Err(unsupported());
+                }
             }
             for child in wrapper.element_children() {
                 match child.local_name() {
@@ -1836,7 +1869,10 @@ pub(super) fn read_chart_hosted(
                 ser,
                 accents,
                 dpi,
-                wrapper.local_name() == "pieChart" && chart3d.is_none(),
+                chart3d.is_none()
+                    && (wrapper.local_name() == "pieChart"
+                        || (slide && wrapper.local_name() == "doughnutChart")),
+                slide,
             )?,
             PlotKind::Scatter { connect } => {
                 let mut style = read_line_series(ser, accents, dpi, order, false)?;
@@ -1882,8 +1918,10 @@ pub(super) fn read_chart_hosted(
         let values_len = values.len();
         let mut series_color = style.color;
         if slide && is_bar {
-            let allow_complex_fills = stacking == Stacking::Clustered
-                && wrappers.len() == 1
+            let allow_complex_fills = matches!(
+                stacking,
+                Stacking::Clustered | Stacking::Stacked | Stacking::PercentStacked
+            ) && wrappers.len() == 1
                 && chart3d.is_none()
                 && !on_secondary;
             if allow_complex_fills {
@@ -1891,6 +1929,7 @@ pub(super) fn read_chart_hosted(
                     if let Some(fill) = read_slide_col_bar_complex_fill(sp, accents) {
                         match fill {
                             SlideColBarFill::NoFill => area_no_fill = true,
+                            SlideColBarFill::Solid(color) => series_color = Some(color),
                             SlideColBarFill::Pattern(patt) => {
                                 series_color = Some(patt.fg);
                                 area_pattern = Some(patt);
@@ -1901,6 +1940,44 @@ pub(super) fn read_chart_hosted(
                             }
                         }
                     }
+                }
+            }
+        }
+        let mut point_bar_fill = vec![None; values_len];
+        if slide && is_bar {
+            let allow_point_fills = matches!(
+                stacking,
+                Stacking::Clustered | Stacking::Stacked | Stacking::PercentStacked
+            ) && wrappers.len() == 1
+                && chart3d.is_none()
+                && !on_secondary;
+            if allow_point_fills {
+                for point in ser.element_children().filter(|el| el.local_name() == "dPt") {
+                    let Some(idx) = number_val(point, "idx") else {
+                        continue;
+                    };
+                    if !idx.is_finite() || idx < 0.0 || idx.fract() != 0.0 {
+                        continue;
+                    }
+                    let index = idx as usize;
+                    if index >= point_bar_fill.len() {
+                        continue;
+                    }
+                    if let Some(sp) = point.child_by_local("spPr") {
+                        if let Some(fill) = read_slide_col_bar_complex_fill(sp, accents) {
+                            point_bar_fill[index] = Some(fill);
+                        }
+                    }
+                }
+            }
+        }
+        if slide && matches!(other.as_ref().map(|o| o.kind), Some(OtherKind::Bubble)) {
+            if let Some(sp) = ser.child_by_local("spPr") {
+                if matches!(
+                    read_slide_col_bar_complex_fill(sp, accents),
+                    Some(SlideColBarFill::NoFill)
+                ) {
+                    area_no_fill = true;
                 }
             }
         }
@@ -2036,6 +2113,7 @@ pub(super) fn read_chart_hosted(
             area_no_fill,
             area_pattern,
             area_linear,
+            point_bar_fill,
         };
     }
     }
@@ -2366,7 +2444,10 @@ pub(super) fn read_chart_hosted(
                 accents,
                 n,
                 dpi,
-                wrapper.local_name() == "pieChart" && chart3d.is_none(),
+                chart3d.is_none()
+                    && (wrapper.local_name() == "pieChart"
+                        || (slide && wrapper.local_name() == "doughnutChart")),
+                slide,
             )?
         } else {
             (Vec::new(), 0.0, Vec::new(), None, Vec::new())
@@ -4465,7 +4546,7 @@ pub(super) fn pie_first_slice_ang(wrapper: &Element) -> Result<f64, Error> {
 /// official F38 0° / 90° `a:lin` encodings (flip none, rotWithShape 1,
 /// scaled 1, opaque or straight-alpha sRGB stops, empty tileRect, no path
 /// shade) are accepted. Close-enough, not a unique official-matrix lock.
-fn read_pie_sector_linear(grad: &Element) -> Result<LinearFrameGrad, Error> {
+fn read_pie_sector_linear(grad: &Element, slide: bool) -> Result<LinearFrameGrad, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let flip = grad.attr_local("flip").unwrap_or("none");
     if flip != "none" {
@@ -4485,17 +4566,24 @@ fn read_pie_sector_linear(grad: &Element) -> Result<LinearFrameGrad, Error> {
             _ => return Err(unsupported()),
         }
     }
-    let lin = lin.ok_or_else(unsupported)?;
     let gs_lst = gs_lst.ok_or_else(unsupported)?;
-    let scaled = lin.attr_local("scaled").unwrap_or("1");
-    if scaled != "1" {
+    // Official PowerPoint 16 of omitted a:lin, or a:lin ang=0 scaled=0, is
+    // the same horizontal field as the F38 0° / scaled=1 encoding. A slide
+    // accepts those official-same forms. Excel leftover F38 stays NI.
+    let ang: i64 = if let Some(lin) = lin {
+        let scaled = lin.attr_local("scaled").unwrap_or("1");
+        if scaled != "1" && !(slide && scaled == "0") {
+            return Err(unsupported());
+        }
+        lin.attr_local("ang")
+            .ok_or_else(unsupported)?
+            .parse()
+            .map_err(|_| unsupported())?
+    } else if slide {
+        LINEAR_ANG_HORIZONTAL
+    } else {
         return Err(unsupported());
-    }
-    let ang: i64 = lin
-        .attr_local("ang")
-        .ok_or_else(unsupported)?
-        .parse()
-        .map_err(|_| unsupported())?;
+    };
     if ang != LINEAR_ANG_HORIZONTAL && ang != LINEAR_ANG_VERTICAL {
         return Err(unsupported());
     }
@@ -4572,6 +4660,7 @@ pub(super) fn read_pie_series_style(
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
     allow_sector_grad: bool,
+    slide: bool,
 ) -> Result<LineSeriesStyle, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     data_labels_hidden(ser.child_by_local("dLbls"))?;
@@ -4589,7 +4678,7 @@ pub(super) fn read_pie_series_style(
         }
     }
     if let Some(sp) = ser.child_by_local("spPr") {
-        let _ = read_pie_sp_pr(sp, accents, dpi, allow_sector_grad)?;
+        let _ = read_pie_sp_pr(sp, accents, dpi, allow_sector_grad, slide)?;
     }
     Ok(LineSeriesStyle {
         join: stroke::Join::Round,
@@ -4685,6 +4774,7 @@ pub(super) fn read_pie_sp_pr(
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
     allow_sector_grad: bool,
+    slide: bool,
 ) -> Result<Option<SliceFill>, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let mut fill = None;
@@ -4708,7 +4798,7 @@ pub(super) fn read_pie_sp_pr(
                 if !allow_sector_grad || no_fill || fill.is_some() {
                     return Err(unsupported());
                 }
-                fill = Some(SliceFill::from_linear(read_pie_sector_linear(child)?));
+                fill = Some(SliceFill::from_linear(read_pie_sector_linear(child, slide)?));
             }
             "pattFill" | "blipFill" => return Err(unsupported()),
             "ln" => {
@@ -4739,6 +4829,7 @@ pub(super) fn read_pie_point_colors(
     n: usize,
     dpi: RenderDpi,
     allow_sector_grad: bool,
+    slide: bool,
 ) -> Result<
     (
         Vec<Option<[u8; 3]>>,
@@ -4756,7 +4847,7 @@ pub(super) fn read_pie_point_colors(
         _ => return Err(unsupported()),
     };
     let series_fill = match ser.child_by_local("spPr") {
-        Some(sp) => read_pie_sp_pr(sp, accents, dpi, allow_sector_grad)?,
+        Some(sp) => read_pie_sp_pr(sp, accents, dpi, allow_sector_grad, slide)?,
         None => None,
     };
     let mut colors = vec![None; n];
@@ -4806,7 +4897,7 @@ pub(super) fn read_pie_point_colors(
             }
         }
         if let Some(sp) = dpt.child_by_local("spPr") {
-            if let Some(fill) = read_pie_sp_pr(sp, accents, dpi, allow_sector_grad)? {
+            if let Some(fill) = read_pie_sp_pr(sp, accents, dpi, allow_sector_grad, slide)? {
                 if fill.alpha > 0 {
                     colors[idx] = Some(fill.color);
                 }
@@ -4993,12 +5084,6 @@ fn merge_point_label_visibility(
 /// `a:lin` (omitted defaults to horizontal, same as the frame parser).
 /// A path shade stays skipped. Close-enough plot-rect sampling; not a
 /// unique official-matrix lock. Excel leftover F33 stays NI.
-enum SlideColBarFill {
-    NoFill,
-    Pattern(super::pattern::PatternFill),
-    Linear(LinearFrameGrad),
-}
-
 /// Slide-only official-like column/bar series fill: a:noFill, a:pattFill,
 /// or a:gradFill (srgb stops; omitted a:lin uses the horizontal default).
 /// Path shade and other fills are not invented; the caller keeps the
@@ -5021,7 +5106,12 @@ fn read_slide_col_bar_complex_fill(
             "gradFill" if fill.is_none() => {
                 fill = Some(SlideColBarFill::Linear(read_slide_area_grad(child).ok()?));
             }
-            "solidFill" => return None,
+            "solidFill" if fill.is_none() => {
+                if color_has_non_opaque_alpha(child) {
+                    return None;
+                }
+                fill = Some(SlideColBarFill::Solid(color_of_slot(child, &accents)?));
+            }
             "ln" | "effectLst" | "extLst" => {}
             _ => return None,
         }

@@ -262,6 +262,19 @@ pub(super) struct Series {
     /// Slide-only official-like area or column/bar series `a:gradFill`.
     /// Excel leftover F33 still rejects a series gradient.
     pub(super) area_linear: Option<LinearFrameGrad>,
+    /// Slide-only official-like column/bar dPt fill (solid, linear, pattern, or
+    /// noFill) sampled in that point's rectangle. Empty when the series has no
+    /// such override. Excel leftover still ignores these fills.
+    pub(super) point_bar_fill: Vec<Option<SlideColBarFill>>,
+}
+
+/// Slide-only official-like column/bar fill, used for a series or a dPt.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum SlideColBarFill {
+    NoFill,
+    Solid([u8; 3]),
+    Pattern(super::pattern::PatternFill),
+    Linear(LinearFrameGrad),
 }
 
 /// Per-point marker from an official-like line/scatter dPt.
@@ -396,6 +409,7 @@ impl Default for Series {
             area_no_fill: false,
             area_pattern: None,
             area_linear: None,
+            point_bar_fill: Vec::new(),
         }
     }
 }
