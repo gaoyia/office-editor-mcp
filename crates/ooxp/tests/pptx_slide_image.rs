@@ -16319,6 +16319,142 @@ fn bubble_dlbl_b_export() {
     );
 }
 
+fn stacked_col_showval_xml(xml: String) -> String {
+    show_val_xml(stacked_bar_xml(xml))
+}
+
+fn stacked_bar_showval_xml(xml: String) -> String {
+    show_val_xml(stacked_bar_xml(xml))
+}
+
+fn stacked_line_showval_xml(xml: String) -> String {
+    show_val_xml(stacked_line_xml(xml))
+}
+
+fn stacked_area_showval_xml(xml: String) -> String {
+    show_val_xml(stacked_area_xml(xml))
+}
+
+fn percent_col_showval_xml(xml: String) -> String {
+    show_val_xml(percent_col_xml(xml))
+}
+
+fn percent_bar_showval_xml(xml: String) -> String {
+    show_val_xml(percent_col_xml(xml))
+}
+
+fn percent_line_showval_xml(xml: String) -> String {
+    show_val_xml(percent_line_xml(xml))
+}
+
+fn percent_area_showval_xml(xml: String) -> String {
+    show_val_xml(percent_area_xml(xml))
+}
+
+#[test]
+fn stacked_col_showval_export() {
+    // Official PowerPoint 16 Export of stacked-column showVal paints
+    // visible value labels. Residuals stay under review. Excel leftover
+    // still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-col-showval",
+        "col",
+        series_ser_two(),
+        Some(stacked_col_showval_xml),
+    );
+}
+
+#[test]
+fn stacked_bar_showval_export() {
+    // Official PowerPoint 16 Export of stacked-bar showVal paints
+    // visible value labels. Residuals stay under review. Excel leftover
+    // still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-bar-showval",
+        "bar",
+        series_ser_two(),
+        Some(stacked_bar_showval_xml),
+    );
+}
+
+#[test]
+fn stacked_line_showval_export() {
+    // Official PowerPoint 16 Export of stacked-line showVal paints
+    // visible value labels. Residuals stay under review. Excel leftover
+    // still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-line-showval",
+        "line",
+        series_ser_two(),
+        Some(stacked_line_showval_xml),
+    );
+}
+
+#[test]
+fn stacked_area_showval_export() {
+    // Official PowerPoint 16 Export of stacked-area showVal (no
+    // explicit dLblPos) paints visible value labels. Residuals stay
+    // under review. Excel leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-area-showval",
+        "area",
+        series_ser_two(),
+        Some(stacked_area_showval_xml),
+    );
+}
+
+#[test]
+fn percent_col_showval_export() {
+    // Official PowerPoint 16 Export of percentStacked-column showVal
+    // paints visible value labels. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-percent-col-showval",
+        "col",
+        series_ser_two(),
+        Some(percent_col_showval_xml),
+    );
+}
+
+#[test]
+fn percent_bar_showval_export() {
+    // Official PowerPoint 16 Export of percentStacked-bar showVal
+    // paints visible value labels. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-percent-bar-showval",
+        "bar",
+        series_ser_two(),
+        Some(percent_bar_showval_xml),
+    );
+}
+
+#[test]
+fn percent_line_showval_export() {
+    // Official PowerPoint 16 Export of percentStacked-line showVal
+    // paints visible value labels. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-percent-line-showval",
+        "line",
+        series_ser_two(),
+        Some(percent_line_showval_xml),
+    );
+}
+
+#[test]
+fn percent_area_showval_export() {
+    // Official PowerPoint 16 Export of percentStacked-area showVal (no
+    // explicit dLblPos) paints visible value labels. Residuals stay
+    // under review. Excel leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-percent-area-showval",
+        "area",
+        series_ser_two(),
+        Some(percent_area_showval_xml),
+    );
+}
+
 
 
 #[test]

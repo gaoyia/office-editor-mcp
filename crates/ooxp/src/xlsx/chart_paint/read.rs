@@ -2668,9 +2668,12 @@ pub(super) fn read_chart_hosted(
         // Official PowerPoint 16 also paints stacked column/bar/line/area
         // valAx delete=1 and orientation=maxMin, and percentStacked column
         // delete=1 and maxMin. A slide reuses the existing deleted / reversed
-        // paint path. Excel leftover still rejects those encodings.
-        // percentStacked auto, log, custom crosses, invert, and stacked
-        // value labels stay NI.
+        // paint path. Official PowerPoint 16 also paints showVal on stacked
+        // and percentStacked column, bar, line, and area (no explicit
+        // dLblPos; area explicit ctr stays 0x80070570). A slide reuses the
+        // existing stacked label placement. Excel leftover still rejects
+        // those encodings. percentStacked auto, log, custom crosses, and
+        // invert stay NI.
         if axis.min.is_none() || axis.max.is_none() {
             if stacking != Stacking::Stacked
                 || !matches!(
@@ -2687,7 +2690,7 @@ pub(super) fn read_chart_hosted(
         if axis.log_base.is_some()
             || axis.crosses_at.is_some()
             || !matches!(axis.cat_crosses, axis::CatCrosses::AutoZero)
-            || series.iter().any(|ser| ser.value_label.is_some())
+            || (series.iter().any(|ser| ser.value_label.is_some()) && !slide)
             || series.iter().any(|ser| {
                 ser.invert_if_negative || ser.point_inversion.iter().any(|p| p.is_some())
             })
