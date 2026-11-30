@@ -3462,14 +3462,18 @@ fn draw_official_like_drop_hi_low_up_down(
         }
     }
     if chart.drop_lines {
-        if chart.stacking == Stacking::Stacked {
-            // Official stacked dropLines are a stem from the cumulative
-            // stack top down to the axis, one per category. Do not use
-            // raw series values (those sit below the stack top).
+        if matches!(
+            chart.stacking,
+            Stacking::Stacked | Stacking::PercentStacked
+        ) {
+            // Official stacked / percentStacked dropLines are a stem from
+            // the cumulative stack top down to the axis, one per category.
+            // Do not use raw series values (those sit below the stack top).
+            let percent = chart.stacking == Stacking::PercentStacked;
             for ci in 0..cats {
                 let mut end = None;
                 for si in 0..group.len() {
-                    if let Some((_, e)) = stack_cumulative(&group, ci, si, false) {
+                    if let Some((_, e)) = stack_cumulative(&group, ci, si, percent) {
                         end = Some(e);
                     }
                 }
@@ -4488,7 +4492,18 @@ pub(super) fn draw_bar_value(
         .copied()
         .flatten()
         .unwrap_or(series.invert_if_negative);
+    if series.area_no_fill {
+        return;
+    }
     if value >= 0.0 || !invert {
+        if let Some(grad) = series.area_linear.as_ref() {
+            canvas.fill_linear_rect(x0, y0, x1, y1, grad);
+            return;
+        }
+        if let Some(patt) = series.area_pattern.as_ref() {
+            canvas.fill_pattern_rect(x0, y0, x1, y1, patt);
+            return;
+        }
         canvas.fill_rect(x0, y0, x1, y1, color);
         return;
     }
@@ -5557,6 +5572,12 @@ pub(super) fn draw_stacked_columns(
         }
     }
     if chart.stacked_ser_lines {
+        let (ser_w, ser_c) = decor_stroke(
+            canvas,
+            chart.ser_line_color,
+            chart.ser_line_width,
+            1.0,
+        );
         draw_stacked_ser_lines_v(
             canvas,
             group,
@@ -5571,6 +5592,8 @@ pub(super) fn draw_stacked_columns(
             slot,
             bar_w,
             percent,
+            ser_w,
+            ser_c,
         );
     }
 }
@@ -5638,6 +5661,12 @@ pub(super) fn draw_stacked_horizontal_bars(
         }
     }
     if chart.stacked_ser_lines {
+        let (ser_w, ser_c) = decor_stroke(
+            canvas,
+            chart.ser_line_color,
+            chart.ser_line_width,
+            1.0,
+        );
         draw_stacked_ser_lines_h(
             canvas,
             &group,
@@ -5652,6 +5681,8 @@ pub(super) fn draw_stacked_horizontal_bars(
             percent,
             chart.categories.len(),
             chart.cats_from_bottom,
+            ser_w,
+            ser_c,
         );
     }
 }
@@ -5670,6 +5701,8 @@ fn draw_stacked_ser_lines_v(
     slot: f64,
     bar_w: f64,
     percent: bool,
+    width: f64,
+    color: [u8; 3],
 ) {
     let n_cats = group
         .iter()
@@ -5688,7 +5721,7 @@ fn draw_stacked_ser_lines_v(
                 plot, axis_min, axis_max, step, end, log_base, reversed, axis_origin,
             ) as f64;
             if let Some((px, py)) = prev {
-                canvas.stroke_segment(px, py, x, y, 1.0, INK);
+                canvas.stroke_segment(px, py, x, y, width, color);
             }
             prev = Some((x, y));
         }
@@ -5709,6 +5742,8 @@ fn draw_stacked_ser_lines_h(
     percent: bool,
     n_cats: usize,
     cats_from_bottom: bool,
+    width: f64,
+    color: [u8; 3],
 ) {
     let n_cats = n_cats.max(group.iter().map(|ser| ser.values.len()).max().unwrap_or(0));
     for si in 0..group.len() {
@@ -5729,7 +5764,7 @@ fn draw_stacked_ser_lines_h(
                 reversed,
             );
             if let Some((px, py)) = prev {
-                canvas.stroke_segment(px, py, x, y, 1.0, INK);
+                canvas.stroke_segment(px, py, x, y, width, color);
             }
             prev = Some((x, y));
         }

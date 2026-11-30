@@ -253,12 +253,14 @@ pub(super) struct Series {
     pub(super) err_bars: Vec<SeriesErrBars>,
     /// Straight OOXML area fill alpha. 255 for opaque / non-area series.
     pub(super) fill_alpha: u8,
-    /// Official-like area `a:noFill`.
+    /// Official-like area `a:noFill`, and slide-only official-like
+    /// column/bar `a:noFill`. Excel leftover thresholds are unchanged.
     pub(super) area_no_fill: bool,
-    /// Official-like area `a:pattFill`. None for other series.
+    /// Official-like area `a:pattFill`, and slide-only official-like
+    /// column/bar `a:pattFill`. None otherwise.
     pub(super) area_pattern: Option<super::pattern::PatternFill>,
-    /// Slide-only official-like area series `a:gradFill`. Excel leftover
-    /// F33 still rejects a series gradient.
+    /// Slide-only official-like area or column/bar series `a:gradFill`.
+    /// Excel leftover F33 still rejects a series gradient.
     pub(super) area_linear: Option<LinearFrameGrad>,
 }
 
@@ -488,6 +490,10 @@ pub(super) struct ColumnChart {
     /// Slide-only empty c:serLines on a stacked column or bar. Close-enough
     /// polylines at each series' cumulative top; not a unique official lock.
     pub(super) stacked_ser_lines: bool,
+    /// Slide-only official-like serLines c:spPr solid color / width (EMU).
+    /// None keeps the existing 1 px ink. Excel leftover is unchanged.
+    pub(super) ser_line_color: Option<[u8; 3]>,
+    pub(super) ser_line_width: Option<f64>,
     /// Slide-only c:dispUnits built-in (or custom) multiplier applied to the
     /// value axis. Locale unit captions are not invented. Excel leftover
     /// still ignores this element.

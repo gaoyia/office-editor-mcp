@@ -14549,6 +14549,148 @@ fn updown_sppr_stacked_drop_scatter_drop_export() {
     );
 }
 
+fn first_ser_gradfill_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:spPr><a:gradFill><a:gsLst>"#,
+            r#"<a:gs pos="0"><a:srgbClr val="156082"/></a:gs>"#,
+            r#"<a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs>"#,
+            r#"</a:gsLst></a:gradFill></c:spPr>"#,
+        ),
+        r#"<a:gradFill>"#,
+        "missing series gradFill",
+    )
+}
+
+fn first_ser_nofill_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:spPr><a:noFill/></c:spPr>"#,
+        r#"<a:noFill/>"#,
+        "missing series noFill",
+    )
+}
+
+fn first_ser_pattfill_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:spPr><a:pattFill prst="pct10">"#,
+            r#"<a:fgClr><a:srgbClr val="156082"/></a:fgClr>"#,
+            r#"<a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr>"#,
+            r#"</a:pattFill></c:spPr>"#,
+        ),
+        r#"prst="pct10""#,
+        "missing series pattFill",
+    )
+}
+
+fn line_drop_percent_xml(xml: String) -> String {
+    let xml = xml.replace(r#"grouping val="standard""#, r#"grouping val="percentStacked""#);
+    let xml = line_wrapper_inject(
+        xml,
+        r#"<c:dropLines/>"#,
+        r#"<c:dropLines/>"#,
+        "missing percent dropLines",
+    );
+    assert!(
+        xml.contains(r#"grouping val="percentStacked""#),
+        "missing percentStacked grouping"
+    );
+    xml
+}
+
+fn area_drop_percent_xml(xml: String) -> String {
+    line_drop_percent_xml(xml)
+}
+
+fn scatter_hilow_xml(xml: String) -> String {
+    line_wrapper_inject(
+        xml,
+        r#"<c:hiLowLines/>"#,
+        r#"<c:hiLowLines/>"#,
+        "missing scatter hiLowLines",
+    )
+}
+
+fn scatter_updown_xml(xml: String) -> String {
+    line_wrapper_inject(
+        xml,
+        r#"<c:upDownBars><c:gapWidth val="150"/><c:upBars/><c:downBars/></c:upDownBars>"#,
+        r#"<c:upDownBars>"#,
+        "missing scatter upDownBars",
+    )
+}
+
+fn col_serlines_sppr_xml(xml: String) -> String {
+    let xml = xml.replace(r#"grouping val="clustered""#, r#"grouping val="stacked""#);
+    let xml = line_wrapper_inject(
+        xml,
+        concat!(
+            r#"<c:serLines><c:spPr><a:ln w="25400"><a:solidFill>"#,
+            r#"<a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr></c:serLines>"#,
+        ),
+        r#"srgbClr val="FF0000""#,
+        "missing styled serLines",
+    );
+    assert!(
+        xml.contains(r#"grouping val="stacked""#),
+        "missing stacked grouping"
+    );
+    xml
+}
+
+#[test]
+fn colbar_fill_percent_drop_scatter_accept_serlines_sppr_export() {
+    // Official PowerPoint 16 can export official-like a:gradFill, a:pattFill,
+    // and a:noFill on a clustered column or bar, empty dropLines on a
+    // percentStacked line or area (stems from the 100% stack top down to
+    // the axis), a scatter chart that carries empty hiLowLines or empty
+    // upDownBars (official Export paints none; none are invented), and
+    // official-like solid serLines spPr on a stacked column. Residuals
+    // stay under review and are not auto-marked pass. Excel leftover
+    // thresholds are unchanged. Path shade is not invented. Missing
+    // up/down children are not invented. 3D bar projection stays skipped
+    // so leftover_3d is unchanged.
+    export_chart_ok("cht-col-gradfill", "col", series_ser_two(), Some(first_ser_gradfill_xml));
+    export_chart_ok("cht-bar-gradfill", "bar", series_ser_two(), Some(first_ser_gradfill_xml));
+    export_chart_ok("cht-col-nofill", "col", series_ser_two(), Some(first_ser_nofill_xml));
+    export_chart_ok("cht-col-pattfill", "col", series_ser_two(), Some(first_ser_pattfill_xml));
+    export_chart_ok("cht-bar-nofill", "bar", series_ser_two(), Some(first_ser_nofill_xml));
+    export_chart_ok("cht-bar-pattfill", "bar", series_ser_two(), Some(first_ser_pattfill_xml));
+    export_chart_ok(
+        "cht-line-drop-percent",
+        "line",
+        series_ser_two(),
+        Some(line_drop_percent_xml),
+    );
+    export_chart_ok(
+        "cht-area-drop-percent",
+        "area",
+        series_ser_two(),
+        Some(area_drop_percent_xml),
+    );
+    export_chart_ok(
+        "cht-scatter-hilow",
+        "scatter",
+        series_scatter_two(),
+        Some(scatter_hilow_xml),
+    );
+    export_chart_ok(
+        "cht-scatter-updown",
+        "scatter",
+        series_scatter_two(),
+        Some(scatter_updown_xml),
+    );
+    export_chart_ok(
+        "cht-col-serlines-sppr",
+        "col",
+        series_ser_two(),
+        Some(col_serlines_sppr_xml),
+    );
+}
+
 
 
 

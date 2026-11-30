@@ -599,6 +599,8 @@ pub(super) fn read_chart_hosted(
     let mut down_bar_fill = None;
     let mut wireframe = false;
     let mut stacked_ser_lines = false;
+    let mut ser_line_color = None;
+    let mut ser_line_width = None;
     let kind = match wrapper.local_name() {
         "barChart" => {
             let dir = wrapper
@@ -641,10 +643,18 @@ pub(super) fn read_chart_hosted(
             }
             if slide && matches!(stacking, Stacking::Stacked | Stacking::PercentStacked) {
                 for child in wrapper.element_children() {
-                    if child.local_name() == "serLines"
-                        && official_like_empty_chart_decor(child)
-                    {
+                    if child.local_name() != "serLines" {
+                        continue;
+                    }
+                    if official_like_empty_chart_decor(child) {
                         stacked_ser_lines = true;
+                    } else if let Ok((color, width)) = read_slide_decor_sppr(child) {
+                        // Official PowerPoint 16 paints official-like solid
+                        // srgb + width on stacked serLines. Other line styles
+                        // are not invented; the chart still paints.
+                        stacked_ser_lines = true;
+                        ser_line_color = color;
+                        ser_line_width = width;
                     }
                 }
             }
@@ -675,7 +685,11 @@ pub(super) fn read_chart_hosted(
                 match child.local_name() {
                     "dropLines"
                         if stacking == Stacking::Clustered
-                            || (slide && stacking == Stacking::Stacked) =>
+                            || (slide
+                                && matches!(
+                                    stacking,
+                                    Stacking::Stacked | Stacking::PercentStacked
+                                )) =>
                     {
                         if official_like_empty_chart_decor(child) {
                             drop_lines = true;
@@ -746,13 +760,17 @@ pub(super) fn read_chart_hosted(
                 return Err(unsupported());
             }
             for child in wrapper.element_children() {
-                if child.local_name() == "dropLines"
-                    && slide
-                    && official_like_empty_chart_decor(child)
+                if slide
+                    && ((matches!(child.local_name(), "dropLines" | "hiLowLines")
+                        && official_like_empty_chart_decor(child))
+                        || (child.local_name() == "upDownBars"
+                            && official_like_up_down_bars(child).is_some()))
                 {
-                    // Official PowerPoint 16 Export opens this encoding but
-                    // paints no stems. Accept the element and do not invent
-                    // drop geometry. Excel leftover F31 stays NI.
+                    // Official PowerPoint 16 Export opens these encodings but
+                    // paints no stems, hi-low lines, or up/down bars. Accept
+                    // the official-like empty element and do not invent
+                    // geometry. Missing up/down children stay rejected.
+                    // Excel leftover F31 stays NI.
                     continue;
                 }
                 if matches!(
@@ -800,7 +818,11 @@ pub(super) fn read_chart_hosted(
             for child in wrapper.element_children() {
                 if child.local_name() == "dropLines" {
                     let drop_ok = stacking == Stacking::Clustered
-                        || (slide && stacking == Stacking::Stacked);
+                        || (slide
+                            && matches!(
+                                stacking,
+                                Stacking::Stacked | Stacking::PercentStacked
+                            ));
                     if drop_ok && official_like_empty_chart_decor(child) {
                         drop_lines = true;
                     } else if slide && drop_ok {
@@ -1858,6 +1880,30 @@ pub(super) fn read_chart_hosted(
             None
         };
         let values_len = values.len();
+        let mut series_color = style.color;
+        if slide && is_bar {
+            let allow_complex_fills = stacking == Stacking::Clustered
+                && wrappers.len() == 1
+                && chart3d.is_none()
+                && !on_secondary;
+            if allow_complex_fills {
+                if let Some(sp) = ser.child_by_local("spPr") {
+                    if let Some(fill) = read_slide_col_bar_complex_fill(sp, accents) {
+                        match fill {
+                            SlideColBarFill::NoFill => area_no_fill = true,
+                            SlideColBarFill::Pattern(patt) => {
+                                series_color = Some(patt.fg);
+                                area_pattern = Some(patt);
+                            }
+                            SlideColBarFill::Linear(grad) => {
+                                series_color = Some(grad.sample(0.0));
+                                area_linear = Some(grad);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let (point_markers, trendline, err_bars) = if matches!(
             kind,
             PlotKind::StandardLine | PlotKind::StandardArea | PlotKind::Scatter { .. }
@@ -1941,7 +1987,7 @@ pub(super) fn read_chart_hosted(
         series[order] = Series {
             name,
             values,
-            color: style.color,
+            color: series_color,
             slot: order,
             line_visible: style.visible,
             line_width: style.width,
@@ -2340,7 +2386,7 @@ pub(super) fn read_chart_hosted(
             }
         }
     }
-    let (axis, axis_x, grid_x, cats_from_bottom) = if matches!(kind, PlotKind::Pie) {
+    let (mut axis, axis_x, grid_x, cats_from_bottom) = if matches!(kind, PlotKind::Pie) {
         (axis::Spec::default(), None, false, true)
     } else if matches!(kind, PlotKind::Scatter { .. }) {
         let (x, y) = axis::scatter_axes(plot)?;
@@ -2374,6 +2420,27 @@ pub(super) fn read_chart_hosted(
     } else {
         (axis::Spec::read(plot)?, None, false, true)
     };
+    // Official PowerPoint 16 Export of percentStacked with omitted min/max
+    // and General numFmt still paints a 0..1 percent axis. Apply that
+    // default on a slide only. Excel leftover still keeps auto percent NI.
+    if slide
+        && stacking == Stacking::PercentStacked
+        && matches!(
+            kind,
+            PlotKind::ClusteredColumn
+                | PlotKind::ClusteredBar
+                | PlotKind::StandardLine
+                | PlotKind::StandardArea
+        )
+    {
+        if axis.min.is_none() && axis.max.is_none() {
+            axis.min = Some(0.0);
+            axis.max = Some(1.0);
+        }
+        if matches!(axis.tick_format, axis::TickFormat::General) {
+            axis.tick_format = axis::TickFormat::Percent;
+        }
+    }
     let axis_secondary = locked_secondary.as_ref().map(|sec| sec.secondary);
     if axis_secondary.is_some() {
         // Excel leftover thresholds still reject any labels on a secondary-axis
@@ -2563,6 +2630,8 @@ pub(super) fn read_chart_hosted(
         down_bar_fill,
         wireframe,
         stacked_ser_lines,
+        ser_line_color,
+        ser_line_width,
         disp_unit,
     })
 }
@@ -4924,6 +4993,42 @@ fn merge_point_label_visibility(
 /// `a:lin` (omitted defaults to horizontal, same as the frame parser).
 /// A path shade stays skipped. Close-enough plot-rect sampling; not a
 /// unique official-matrix lock. Excel leftover F33 stays NI.
+enum SlideColBarFill {
+    NoFill,
+    Pattern(super::pattern::PatternFill),
+    Linear(LinearFrameGrad),
+}
+
+/// Slide-only official-like column/bar series fill: a:noFill, a:pattFill,
+/// or a:gradFill (srgb stops; omitted a:lin uses the horizontal default).
+/// Path shade and other fills are not invented; the caller keeps the
+/// existing default solid. Excel leftover still ignores these fills.
+fn read_slide_col_bar_complex_fill(
+    sp: &Element,
+    accents: [[u8; 3]; 6],
+) -> Option<SlideColBarFill> {
+    let mut fill = None;
+    for child in sp.element_children() {
+        match child.local_name() {
+            "noFill" if fill.is_none() && official_like_empty_chart_decor(child) => {
+                fill = Some(SlideColBarFill::NoFill);
+            }
+            "pattFill" if fill.is_none() => {
+                fill = Some(SlideColBarFill::Pattern(
+                    read_official_like_area_pattern(child, accents).ok()?,
+                ));
+            }
+            "gradFill" if fill.is_none() => {
+                fill = Some(SlideColBarFill::Linear(read_slide_area_grad(child).ok()?));
+            }
+            "solidFill" => return None,
+            "ln" | "effectLst" | "extLst" => {}
+            _ => return None,
+        }
+    }
+    fill
+}
+
 fn read_slide_area_grad(grad: &Element) -> Result<LinearFrameGrad, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let flip = grad.attr_local("flip").unwrap_or("none");
