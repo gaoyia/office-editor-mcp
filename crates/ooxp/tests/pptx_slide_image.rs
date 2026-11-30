@@ -16782,6 +16782,82 @@ fn stacked_col_dlbl_numfmt_0_0_export() {
     );
 }
 
+fn first_ser_prst_dash_xml(xml: String) -> String {
+    let piece = concat!(
+        r#"<c:spPr><a:ln w="25400"><a:solidFill><a:srgbClr val="156082"/></a:solidFill>"#,
+        r#"<a:prstDash val="dash"/></a:ln></c:spPr>"#,
+    );
+    assert!(!xml.contains(r#"prstDash val="dash""#), "dash already present");
+    let xml = xml.replacen("</c:ser>", &format!("{piece}</c:ser>"), 1);
+    assert!(xml.contains(r#"prstDash val="dash""#), "missing prstDash");
+    xml
+}
+
+fn first_ser_smooth_xml(xml: String) -> String {
+    let xml = if xml.contains(r#"smooth val="0""#) {
+        xml.replacen(r#"smooth val="0""#, r#"smooth val="1""#, 1)
+    } else {
+        xml.replacen("</c:ser>", r#"<c:smooth val="1"/></c:ser>"#, 1)
+    };
+    assert!(xml.contains(r#"smooth val="1""#), "missing series smooth");
+    xml
+}
+
+fn scatter_dash_xml(xml: String) -> String {
+    first_ser_prst_dash_xml(xml)
+}
+
+fn stacked_line_smooth_xml(xml: String) -> String {
+    first_ser_smooth_xml(stacked_line_xml(xml))
+}
+
+fn percent_line_smooth_xml(xml: String) -> String {
+    first_ser_smooth_xml(percent_line_xml(xml))
+}
+
+#[test]
+fn scatter_dash_export() {
+    // Official PowerPoint 16 Export of a lineMarker scatter series with
+    // official-like a:prstDash=dash reuses the existing dashed stroke.
+    // Residuals stay under review. Excel leftover still rejects a dashed
+    // scatter pen.
+    export_chart_ok(
+        "cht-scatter-dash",
+        "scatter",
+        scatter_series(),
+        Some(scatter_dash_xml),
+    );
+}
+
+#[test]
+fn stacked_line_smooth_export() {
+    // Official PowerPoint 16 Export of a stacked-line series c:smooth=1
+    // reuses the existing smooth polyline on the cumulative stacked run.
+    // Residuals stay under review. Excel leftover still rejects the
+    // encoding.
+    export_chart_ok(
+        "cht-stacked-line-smooth",
+        "line",
+        series_ser_two(),
+        Some(stacked_line_smooth_xml),
+    );
+}
+
+#[test]
+fn percent_line_smooth_export() {
+    // Official PowerPoint 16 Export of a percentStacked-line series
+    // c:smooth=1 reuses the existing smooth polyline on the cumulative
+    // stacked run. Residuals stay under review. Excel leftover still
+    // rejects the encoding.
+    export_chart_ok(
+        "cht-percent-line-smooth",
+        "line",
+        series_ser_two(),
+        Some(percent_line_smooth_xml),
+    );
+}
+
+
 
 
 

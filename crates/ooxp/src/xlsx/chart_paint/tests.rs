@@ -1015,8 +1015,8 @@
         let dpi=RenderDpi::from_request(serde_json::json!({"dpi":106}).as_object().unwrap()).unwrap();
         for (attribute,ordinary,scatter) in [("",4.0,4.0),("w='28575'",3.0,4.0),("w='12700'",1.0,2.0)] {
             let doc=crate::xml::parse(format!("<spPr><ln {attribute}/></spPr>").as_bytes()).unwrap();
-            assert_eq!(read_line_sp_pr(&doc.root,FALLBACK_ACCENTS,dpi,true).unwrap().width,ordinary);
-            assert_eq!(read_line_sp_pr(&doc.root,FALLBACK_ACCENTS,dpi,false).unwrap().width,scatter);
+            assert_eq!(read_line_sp_pr(&doc.root,FALLBACK_ACCENTS,dpi,true,false).unwrap().width,ordinary);
+            assert_eq!(read_line_sp_pr(&doc.root,FALLBACK_ACCENTS,dpi,false,false).unwrap().width,scatter);
         }
     }
 

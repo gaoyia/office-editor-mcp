@@ -1856,7 +1856,10 @@ pub(super) fn read_chart_hosted(
                 // radar, stacked, 3D, and dashed pens stay NI on Excel.
                 // A slide may also paint an official-like smooth line in
                 // a shared-primary combo, inheriting wrapper c:smooth
-                // when the series flag is omitted.
+                // when the series flag is omitted. Official PowerPoint 16
+                // also paints stacked or percentStacked line series
+                // c:smooth=1; a slide reuses the existing smooth polyline
+                // on the cumulative stacked run.
                 if slide {
                     style.smooth = flag(ser, "smooth")
                         .unwrap_or(flag(wrap, "smooth").unwrap_or(style.smooth));
@@ -1880,7 +1883,16 @@ pub(super) fn read_chart_hosted(
                             Some(OtherKind::Radar)
                         )
                         && style.dash.is_none();
-                    if !slide_combo_smooth {
+                    let slide_stacked_smooth = slide
+                        && stacking != Stacking::Clustered
+                        && wrappers.len() == 1
+                        && chart3d.is_none()
+                        && !matches!(
+                            other.as_ref().map(|o| o.kind),
+                            Some(OtherKind::Radar)
+                        )
+                        && style.dash.is_none();
+                    if !slide_combo_smooth && !slide_stacked_smooth {
                         return Err(unsupported());
                     }
                 }
@@ -1922,7 +1934,15 @@ pub(super) fn read_chart_hosted(
             )?,
             PlotKind::Scatter { connect } => {
                 let mut style = read_line_series(ser, accents, dpi, order, false, slide)?;
-                if style.cap != stroke::Cap::Round || style.dash.is_some() { return Err(unsupported()); }
+                // Official PowerPoint 16 paints a scatter series with an
+                // official-like a:prstDash. A slide reuses the existing
+                // dashed stroke. Non-round caps stay NI. Excel leftover
+                // still rejects a dashed scatter pen.
+                if style.cap != stroke::Cap::Round
+                    || (style.dash.is_some() && !slide)
+                {
+                    return Err(unsupported());
+                }
                 if !connect {
                     style.visible = false;
                 }
@@ -4497,7 +4517,7 @@ pub(super) fn read_line_series(
     let mut width = excel_chart_line_width_px(dpi.pt_to_px_font(2.25));
     let mut color = None;
     if let Some(sp) = ser.child_by_local("spPr") {
-        let style = read_line_sp_pr(sp, accents, dpi, explicit_pens)?;
+        let style = read_line_sp_pr(sp, accents, dpi, explicit_pens, slide)?;
         dash = style.dash;
         cap = style.cap;
         join = style.join;
@@ -4530,6 +4550,7 @@ pub(super) fn read_line_sp_pr(
     accents: [[u8; 3]; 6],
     dpi: RenderDpi,
     explicit_pens: bool,
+    allow_slide_preset_dash: bool,
 ) -> Result<LineSeriesStyle, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let mut dash = None;
@@ -4547,7 +4568,7 @@ pub(super) fn read_line_sp_pr(
                 }
             }
             "ln" => {
-                let line = read_ln_with_caps(child, accents, width, dpi, explicit_pens)?;
+                let line = read_ln_ex(child, accents, width, dpi, explicit_pens, allow_slide_preset_dash)?;
                 dash = line.dash;
                 cap = line.cap;
                 join = line.join;
@@ -4590,6 +4611,10 @@ pub(super) fn read_solid_ln(
 }
 
 pub(super) fn read_ln_with_caps(ln: &Element, accents: [[u8;3];6], default_width: f64, dpi: RenderDpi, explicit_caps: bool) -> Result<LineSeriesStyle, Error> {
+    read_ln_ex(ln, accents, default_width, dpi, explicit_caps, false)
+}
+
+fn read_ln_ex(ln: &Element, accents: [[u8;3];6], default_width: f64, dpi: RenderDpi, explicit_caps: bool, allow_slide_preset_dash: bool) -> Result<LineSeriesStyle, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     // Omitted cap deliberately retains the accepted chart baseline, not a new
     // guessed global default. Only explicit cap values are expanded here.
@@ -4691,7 +4716,12 @@ pub(super) fn read_ln_with_caps(ln: &Element, accents: [[u8;3];6], default_width
                     // widths, other hosts, and inferred COM weights stay out.
                     let explicit_w = ln.attr_local("w");
                     let parsed_w = explicit_w.and_then(|v| v.parse::<f64>().ok());
-                    if !explicit_caps
+                    // Official PowerPoint 16 paints a slide scatter series
+                    // with official-like a:prstDash. Reuse the existing
+                    // preset dash sampler without opening the explicit-pen
+                    // width, compound, cap, or line-end path. Excel leftover
+                    // still rejects a dashed scatter pen.
+                    if !(explicit_caps || allow_slide_preset_dash)
                         || (explicit_w.is_some()
                             && parsed_w.is_none_or(|w| !w.is_finite() || w <= 0.0))
                         || child.element_children().next().is_some()
