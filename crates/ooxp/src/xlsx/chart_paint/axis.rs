@@ -1054,10 +1054,14 @@ fn bar_axes_kind(plot: &Element, percent_stacked: bool, slide: bool) -> Result<(
     if !official_bar && !insert_combo_column_axes {
         return Err(unsupported());
     }
+    // Official PowerPoint 16 Export of clustered-bar catAx delete=1 hides
+    // the category axis line and labels. A slide may accept that encoding.
+    // Excel leftover still rejects it.
     if cat
         .child_by_local("delete")
         .and_then(|e| e.attr_local("val"))
         .is_some_and(|v| !matches!(v, "0" | "false" | "off"))
+        && !slide
     {
         return Err(unsupported());
     }

@@ -2476,24 +2476,30 @@ pub(super) fn read_chart_hosted(
                 .and_then(|c| c.attr_local("val"))
                 == Some("midCat")
         });
-    // Official PowerPoint 16 Export of clustered-column midCat centers
-    // categories on the plot edges (first/last clusters clip). A slide
-    // reuses the existing area midCat slot. Excel leftover still rejects
-    // column midCat.
+    // Official PowerPoint 16 Export of clustered-column or standard-line
+    // midCat centers categories on the plot edges (first/last marks clip).
+    // A slide reuses the existing area midCat slot. Official clustered-bar
+    // midCat does the same along Y. Excel leftover still rejects column,
+    // line, and bar midCat.
     let val_axes: Vec<_> = plot
         .element_children()
         .filter(|el| el.local_name() == "valAx")
         .collect();
-    let col_midcat = slide
-        && matches!(kind, PlotKind::ClusteredColumn)
-        && stacking == Stacking::Clustered
-        && !val_axes.is_empty()
+    let midcat_axes = !val_axes.is_empty()
         && val_axes.iter().all(|el| {
             el.child_by_local("crossBetween")
                 .and_then(|c| c.attr_local("val"))
                 == Some("midCat")
         });
-    if !between && !area_midcat && !scatter_midcat && !col_midcat {
+    let col_midcat = slide
+        && matches!(kind, PlotKind::ClusteredColumn | PlotKind::StandardLine)
+        && stacking == Stacking::Clustered
+        && midcat_axes;
+    let bar_midcat = slide
+        && matches!(kind, PlotKind::ClusteredBar)
+        && stacking == Stacking::Clustered
+        && midcat_axes;
+    if !between && !area_midcat && !scatter_midcat && !col_midcat && !bar_midcat {
         return Err(unsupported());
     }
     let vary_points = (matches!(kind, PlotKind::ClusteredColumn | PlotKind::ClusteredBar)
@@ -2757,6 +2763,8 @@ pub(super) fn read_chart_hosted(
         cat_axis_line,
         val_ax_crosses,
         val_grid_line,
+        cat_grid,
+        cat_grid_line,
         cat_reversed,
         cat_ax_deleted,
     ) = read_slide_axis_view(plot, slide, kind);
@@ -2825,9 +2833,12 @@ pub(super) fn read_chart_hosted(
         cat_axis_line,
         val_ax_crosses,
         val_grid_line,
+        cat_grid,
+        cat_grid_line,
         cat_reversed,
         cat_ax_deleted,
         col_midcat,
+        bar_midcat,
     })
 }
 
@@ -2847,6 +2858,8 @@ fn read_slide_axis_view(
     axis::CatCrosses,
     Option<FrameLine>,
     bool,
+    Option<FrameLine>,
+    bool,
     bool,
 ) {
     if !slide {
@@ -2858,6 +2871,8 @@ fn read_slide_axis_view(
             None,
             None,
             axis::CatCrosses::AutoZero,
+            None,
+            false,
             None,
             false,
             false,
@@ -2892,21 +2907,30 @@ fn read_slide_axis_view(
     let val_grid_line = val
         .and_then(|e| e.child_by_local("majorGridlines"))
         .and_then(read_slide_explicit_frame_line);
-    // Official evidence for catAx orientation=maxMin and catAx delete=1
-    // is a clustered column. Other kinds keep the previous ignore/reject.
-    let column = matches!(kind, PlotKind::ClusteredColumn);
-    let cat_reversed = column
+    // Official PowerPoint 16 evidence for catAx orientation=maxMin and
+    // catAx delete=1 covers clustered columns, standard lines, and
+    // standard areas. Clustered bars already reverse via cats_from_bottom;
+    // official bar delete hides the left category axis. Excel leftover
+    // still ignores or rejects these encodings.
+    let cartesian = matches!(
+        kind,
+        PlotKind::ClusteredColumn | PlotKind::StandardLine | PlotKind::StandardArea
+    );
+    let cat_reversed = cartesian
         && matches!(
             cat.and_then(|e| e.child_by_local("scaling"))
                 .and_then(|s| s.child_by_local("orientation"))
                 .and_then(|e| e.attr_local("val")),
             Some("maxMin")
         );
-    let cat_ax_deleted = column
+    let cat_ax_deleted = (cartesian || matches!(kind, PlotKind::ClusteredBar))
         && cat
             .and_then(|e| e.child_by_local("delete"))
             .and_then(|e| e.attr_local("val"))
             .is_some_and(|v| !matches!(v, "0" | "false" | "off"));
+    let cat_grid_el = cat.and_then(|e| e.child_by_local("majorGridlines"));
+    let cat_grid = cartesian && cat_grid_el.is_some();
+    let cat_grid_line = cat_grid_el.and_then(read_slide_explicit_frame_line);
     (
         hide_cat,
         cat_high,
@@ -2916,6 +2940,8 @@ fn read_slide_axis_view(
         cat_axis_line,
         val_ax_crosses,
         val_grid_line,
+        cat_grid,
+        cat_grid_line,
         cat_reversed,
         cat_ax_deleted,
     )

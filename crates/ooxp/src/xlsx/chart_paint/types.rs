@@ -568,18 +568,30 @@ pub(super) struct ColumnChart {
     /// Colors the existing 1px grid. Fancy dashes and width snapping are
     /// not invented. Excel leftover is unchanged.
     pub(super) val_grid_line: Option<FrameLine>,
-    /// Slide-only catAx scaling orientation=maxMin on a clustered column:
-    /// reverse category order and place the value axis at the far end.
-    /// Excel leftover still ignores this encoding.
+    /// Slide-only catAx majorGridlines: 1px vertical grids at category
+    /// centers. An official-like solid a:ln only colors those existing
+    /// 1px lines. Fancy dashes and width snapping are not invented.
+    pub(super) cat_grid: bool,
+    /// Slide-only official-like solid a:ln on catAx majorGridlines.
+    pub(super) cat_grid_line: Option<FrameLine>,
+    /// Slide-only catAx scaling orientation=maxMin on a clustered column,
+    /// standard line, or standard area: reverse category order and place
+    /// the value axis at the far end. Bar charts already use cats_from_bottom
+    /// for this encoding. Excel leftover still ignores this encoding.
     pub(super) cat_reversed: bool,
-    /// Slide-only catAx delete=1 on a clustered column: hide the category
-    /// axis line and labels. Distinct from tickLblPos=none, which keeps
-    /// the axis line. Excel leftover still ignores this encoding.
+    /// Slide-only catAx delete=1 on a clustered column, standard line,
+    /// standard area, or clustered bar: hide the category axis line and
+    /// labels. Distinct from tickLblPos=none, which keeps the axis line.
+    /// Excel leftover still ignores or rejects this encoding.
     pub(super) cat_ax_deleted: bool,
-    /// Slide-only clustered-column valAx crossBetween=midCat: first and
-    /// last categories sit on the plot edges (reuse the area midCat slot).
-    /// Excel leftover still rejects this encoding for columns.
+    /// Slide-only clustered-column or standard-line valAx crossBetween=midCat:
+    /// first and last categories sit on the plot edges (reuse the area midCat
+    /// slot). Excel leftover still rejects column midCat (and line midCat).
     pub(super) col_midcat: bool,
+    /// Slide-only clustered-bar valAx crossBetween=midCat: first and last
+    /// categories sit on the plot edges and first/last bars clip. Excel
+    /// leftover still rejects the encoding.
+    pub(super) bar_midcat: bool,
 }
 
 /// Close-enough official-like F25 encodings. Not unique official-matrix locks.

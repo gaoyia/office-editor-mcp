@@ -15456,6 +15456,152 @@ fn col_crossbetween_midcat_export() {
     );
 }
 
+fn cat_grid_xml(xml: String) -> String {
+    let xml = axis_block_push(xml, "catAx", "<c:majorGridlines/>");
+    assert!(xml.contains("<c:majorGridlines"), "missing catAx grid");
+    xml
+}
+
+fn cat_grid_ln_xml(xml: String) -> String {
+    let piece = concat!(
+        r#"<c:majorGridlines><c:spPr><a:ln w="38100"><a:solidFill>"#,
+        r#"<a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>"#,
+    );
+    let xml = axis_block_push(xml, "catAx", piece);
+    assert!(xml.contains(r#"srgbClr val="FF0000""#), "missing cat grid ln");
+    xml
+}
+
+#[test]
+fn cat_ax_grid_export() {
+    // Official PowerPoint 16 paints catAx majorGridlines as 1px vertical
+    // lines at category centers. Residuals stay under review.
+    export_chart_ok(
+        "cht-catax-grid",
+        "col",
+        series_ser_two(),
+        Some(cat_grid_xml),
+    );
+}
+
+#[test]
+fn cat_ax_grid_ln_export() {
+    // Official PowerPoint 16 paints an official-like solid a:ln on
+    // catAx majorGridlines. Colors the existing 1px grid only. Residuals
+    // stay under review.
+    export_chart_ok(
+        "cht-catax-grid-ln",
+        "col",
+        series_ser_two(),
+        Some(cat_grid_ln_xml),
+    );
+}
+
+#[test]
+fn line_cat_ax_orient_maxmin_export() {
+    // Official PowerPoint 16 Export of line catAx orientation=maxMin
+    // reverses categories and places the value axis at the far end.
+    // Residuals stay under review. Excel leftover still ignores it.
+    export_chart_ok(
+        "cht-line-catax-maxmin",
+        "line",
+        series_ser_two(),
+        Some(cat_orient_maxmin_xml),
+    );
+}
+
+#[test]
+fn area_cat_ax_orient_maxmin_export() {
+    // Official PowerPoint 16 Export of area catAx orientation=maxMin
+    // reverses categories and places the value axis at the far end.
+    // Residuals stay under review. Excel leftover still ignores it.
+    export_chart_ok(
+        "cht-area-catax-maxmin",
+        "area",
+        series_ser_two(),
+        Some(cat_orient_maxmin_xml),
+    );
+}
+
+#[test]
+fn line_cat_ax_delete_export() {
+    // Official PowerPoint 16 Export of line catAx delete=1 hides the
+    // category axis line and labels. Residuals stay under review.
+    export_chart_ok(
+        "cht-line-catax-delete",
+        "line",
+        series_ser_two(),
+        Some(cat_ax_delete_xml),
+    );
+}
+
+#[test]
+fn area_cat_ax_delete_export() {
+    // Official PowerPoint 16 Export of area catAx delete=1 hides the
+    // category axis line and labels. Residuals stay under review.
+    export_chart_ok(
+        "cht-area-catax-delete",
+        "area",
+        series_ser_two(),
+        Some(cat_ax_delete_xml),
+    );
+}
+
+#[test]
+fn bar_cat_ax_delete_export() {
+    // Official PowerPoint 16 Export of clustered-bar catAx delete=1 hides
+    // the left category axis line and labels. A slide no longer skips the
+    // chart. Excel leftover still rejects the encoding. Residuals stay
+    // under review.
+    export_chart_ok(
+        "cht-bar-catax-delete",
+        "bar",
+        series_ser_two(),
+        Some(cat_ax_delete_xml),
+    );
+}
+
+#[test]
+fn line_crossbetween_midcat_export() {
+    // Official PowerPoint 16 Export of standard-line midCat places
+    // first/last categories on the plot edges. A slide no longer skips
+    // the chart. Excel leftover still rejects the encoding. Residuals
+    // stay under review.
+    export_chart_ok(
+        "cht-line-midcat",
+        "line",
+        series_ser_two(),
+        Some(col_midcat_xml),
+    );
+}
+
+#[test]
+fn bar_crossbetween_midcat_export() {
+    // Official PowerPoint 16 Export of clustered-bar midCat places
+    // first/last categories on the plot edges and clips the first/last
+    // bars. A slide no longer skips the chart. Excel leftover still
+    // rejects the encoding. Residuals stay under review.
+    export_chart_ok(
+        "cht-bar-midcat",
+        "bar",
+        series_ser_two(),
+        Some(col_midcat_xml),
+    );
+}
+
+#[test]
+fn bar_val_grid_solid_ln_export() {
+    // Official PowerPoint 16 paints an official-like solid a:ln on a
+    // clustered-bar valAx majorGridlines (vertical value grids). Colors
+    // the existing 1px grid only. Residuals stay under review.
+    export_chart_ok(
+        "cht-bar-valax-grid-ln",
+        "bar",
+        series_ser_two(),
+        Some(val_grid_ln_xml),
+    );
+}
+
 #[test]
 fn ole_preview_picture_is_painted() {
     let deck = ole_preview_deck("ole-preview");

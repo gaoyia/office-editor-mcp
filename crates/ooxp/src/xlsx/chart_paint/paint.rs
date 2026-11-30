@@ -857,7 +857,7 @@ pub(super) fn paint_bar(
     if chart.grid {
         for value in &ticks {
             let x = x_map(*value, axis_min, axis_max, &plot, scale.log_base, scale.reversed).round() as i32;
-            canvas.vline_i(x, plot_y, plot_b, INK);
+            canvas.vline_i(x, plot_y, plot_b, axis_ink(chart.val_grid_line.as_ref()));
         }
     }
     if !scale.deleted {
@@ -1033,18 +1033,38 @@ pub(super) fn paint_bar(
         scale.reversed,
     )?;
     let zero_x = x_map(scale.crossing(), axis_min, axis_max, &plot, scale.log_base, scale.reversed).round() as i32;
-    canvas.vline_i(zero_x, plot_y, plot_b, axis_ink(chart.cat_axis_line.as_ref()));
+    if !chart.cat_ax_deleted {
+        canvas.vline_i(zero_x, plot_y, plot_b, axis_ink(chart.cat_axis_line.as_ref()));
+        if chart.bar_midcat {
+            let n = chart.categories.len().max(1);
+            for i in 0..n {
+                let y = round_half_even(category_y_midcat(
+                    &plot,
+                    i,
+                    n,
+                    chart.cats_from_bottom,
+                ));
+                canvas.hline_i(
+                    zero_x - canvas.dpi.scale_px(CAT_MAJOR),
+                    zero_x + canvas.dpi.scale_px(CAT_MAJOR_IN),
+                    y,
+                    INK,
+                );
+            }
+        } else {
+            draw_cat_ticks_y(
+                canvas,
+                chart.categories.len(),
+                plot.y,
+                plot.y + plot.h + 1.0,
+                zero_x,
+                chart.cats_from_bottom,
+            );
+        }
+    }
     if !scale.deleted {
         canvas.hline_i(plot_x, plot_r, axis_y, axis_ink(chart.val_axis_line.as_ref()));
     }
-    draw_cat_ticks_y(
-        canvas,
-        chart.categories.len(),
-        plot.y,
-        plot.y + plot.h + 1.0,
-        zero_x,
-        chart.cats_from_bottom,
-    );
     // With an interior autoZero crossing, official category labels sit next
     // to that axis rather than remaining in the unused left label gutter.
     // Preserve edge-axis geometry and all plot gutters; this only moves ink.
@@ -1058,7 +1078,7 @@ pub(super) fn paint_bar(
         if !cat_label_visible(chart, i) {
             continue;
         }
-        let mid = category_mid_y(&plot, i, chart.categories.len(), chart.cats_from_bottom);
+        let mid = category_center_y(&plot, chart, i);
         let w = text_width(font, gdi.as_ref(), label, label_px);
         let h = text_height(font, label_px);
         draw_text(
@@ -2018,6 +2038,13 @@ pub(super) fn paint(
         for value in &ticks {
             let y = y_map(*value, axis_min, axis_max, &plot, log_base, scale.reversed).ceil() as i32;
             canvas.hline_i(grid_x0, grid_x1, y, axis_ink(chart.val_grid_line.as_ref()));
+        }
+    }
+    if chart.cat_grid {
+        let n = chart.categories.len().max(1);
+        for i in 0..n {
+            let x = round_half_even(category_center_x(&plot, chart, i));
+            canvas.vline_i(x, plot_y, plot_b, axis_ink(chart.cat_grid_line.as_ref()));
         }
     }
     let parts = step / scale.minor;
@@ -3426,9 +3453,9 @@ fn draw_official_like_drop_hi_low_up_down(
             .all(|ser| ser.plot_kind != PlotKind::StandardLine);
     let x_at = |ci: usize| -> f64 {
         if midcat {
-            category_x_midcat(plot, ci, cats_f)
+            category_x_midcat(plot, category_slot_index(chart, ci), cats_f)
         } else {
-            plot.x + slot * (ci as f64 + 0.5)
+            category_center_x(plot, chart, ci)
         }
     };
     let y_at = |v: f64| {
@@ -3913,7 +3940,7 @@ pub(super) fn draw_lines(
                     None
                 };
                 if let Some(v) = plotted {
-                    run.push(line_point(v, ci, slot, plot, axis_min, axis_max, log_base, reversed));
+                    run.push(line_point(v, ci, chart, plot, axis_min, axis_max, log_base, reversed));
                 }
             }
             let pts = stroke_points_for_smooth_run(&run, ser.smooth);
@@ -3933,7 +3960,7 @@ pub(super) fn draw_lines(
                 if matches!(marker, MarkerKind::None) {
                     continue;
                 }
-                let (x, y) = line_point(v, ci, slot, plot, axis_min, axis_max, log_base, reversed);
+                let (x, y) = line_point(v, ci, chart, plot, axis_min, axis_max, log_base, reversed);
                 paint_marker_styled(
                     canvas,
                     marker,
@@ -3951,7 +3978,7 @@ pub(super) fn draw_lines(
                 let Some(v) = value.filter(|n| n.is_finite()) else {
                     continue;
                 };
-                let (x, _) = line_point(v, ci, slot, plot, axis_min, axis_max, log_base, reversed);
+                let (x, _) = line_point(v, ci, chart, plot, axis_min, axis_max, log_base, reversed);
                 samples.push((ci as f64 + 1.0, v, x));
             }
             let y_at = |v: f64| {
@@ -3973,14 +4000,14 @@ pub(super) fn draw_lines(
 pub(super) fn line_point(
     value: f64,
     ci: usize,
-    slot: f64,
+    chart: &ColumnChart,
     plot: &Rect,
     axis_min: f64,
     axis_max: f64,
     log_base: Option<f64>,
     reversed: bool,
 ) -> (f64, f64) {
-    let x = plot.x + slot * (ci as f64 + 0.5);
+    let x = category_center_x(plot, chart, ci);
     let y = y_map(
         value.clamp(axis_min, axis_max),
         axis_min,
@@ -3999,16 +4026,17 @@ pub(super) fn line_point(
 fn area_vertex(
     value: f64,
     ci: usize,
-    slot: f64,
+    _slot: f64,
     plot: &Rect,
     axis_min: f64,
     axis_max: f64,
     reversed: bool,
     midcat: bool,
     cats: f64,
+    chart: &ColumnChart,
 ) -> (f64, f64) {
     if midcat {
-        let x = category_x_midcat(plot, ci, cats);
+        let x = category_x_midcat(plot, category_slot_index(chart, ci), cats);
         let y = y_map(
             value.clamp(axis_min, axis_max),
             axis_min,
@@ -4019,7 +4047,7 @@ fn area_vertex(
         );
         (x, y)
     } else {
-        line_point(value, ci, slot, plot, axis_min, axis_max, None, reversed)
+        line_point(value, ci, chart, plot, axis_min, axis_max, None, reversed)
     }
 }
 
@@ -4139,12 +4167,12 @@ pub(super) fn draw_areas(
             match value {
                 Some(v) if v.is_finite() => {
                     run.push(area_vertex(
-                        *v, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats,
+                        *v, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats, chart,
                     ));
                 }
                 None if chart.area_missing_as_zero => {
                     run.push(area_vertex(
-                        0.0, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats,
+                        0.0, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats, chart,
                     ));
                 }
                 _ => {
@@ -4166,7 +4194,7 @@ pub(super) fn draw_areas(
                 continue;
             };
             let (x, _) = area_vertex(
-                v, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats,
+                v, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats, chart,
             );
             samples.push((ci as f64 + 1.0, v, x));
         }
@@ -4214,7 +4242,7 @@ pub(super) fn draw_stacked_areas(
                 bases.clear();
                 continue;
             };
-            let x = category_x_midcat(plot, ci, cats);
+            let x = category_x_midcat(plot, category_slot_index(chart, ci), cats);
             let y_end = y_map(
                 end.clamp(axis_min, axis_max),
                 axis_min,
@@ -4657,6 +4685,39 @@ pub(super) fn category_mid_y(plot: &Rect, index: usize, cats: usize, from_bottom
     category_slot_origin(plot, index, cats as usize, from_bottom) + slot / 2.0
 }
 
+fn category_y_midcat(plot: &Rect, ci: usize, cats: usize, from_bottom: bool) -> f64 {
+    let cats = cats.max(1) as f64;
+    if cats <= 1.0 {
+        plot.y + plot.h / 2.0
+    } else if from_bottom {
+        plot.y + plot.h * (cats - 1.0 - ci as f64) / (cats - 1.0)
+    } else {
+        plot.y + plot.h * (ci as f64) / (cats - 1.0)
+    }
+}
+
+fn category_center_y(plot: &Rect, chart: &ColumnChart, index: usize) -> f64 {
+    if chart.bar_midcat {
+        category_y_midcat(plot, index, chart.categories.len(), chart.cats_from_bottom)
+    } else {
+        category_mid_y(plot, index, chart.categories.len(), chart.cats_from_bottom)
+    }
+}
+
+fn bar_cluster_origin(
+    plot: &Rect,
+    chart: &ColumnChart,
+    index: usize,
+    side: f64,
+    cluster: f64,
+) -> f64 {
+    if chart.bar_midcat {
+        category_y_midcat(plot, index, chart.categories.len(), chart.cats_from_bottom) - cluster / 2.0
+    } else {
+        category_slot_origin(plot, index, chart.categories.len(), chart.cats_from_bottom) + side
+    }
+}
+
 /// Office inversion is a white negative fill with an automatic black 0.75 pt
 /// outline, NOT a solid accent and NOT transparent. Public Point.Fill/Line
 /// properties and toggled Series.InvertIfNegative exports lock this default.
@@ -4957,7 +5018,7 @@ fn draw_lines_horizontal(
     reversed: bool,
     group_secondary: Option<bool>,
 ) -> Result<(), Error> {
-    let cats = chart.categories.len().max(1);
+    let _cats = chart.categories.len().max(1);
     for ser in &chart.series {
         if ser.plot_kind != PlotKind::StandardLine {
             continue;
@@ -4970,7 +5031,7 @@ fn draw_lines_horizontal(
         }
         let color = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
         let point_at = |ci: usize, v: f64| -> (f64, f64) {
-            let y = category_mid_y(plot, ci, cats, chart.cats_from_bottom);
+            let y = category_center_y(plot, chart, ci);
             let x = x_of_dir(v.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
             (x, y)
         };
@@ -5045,7 +5106,7 @@ fn draw_areas_horizontal(
     reversed: bool,
     group_secondary: Option<bool>,
 ) {
-    let cats = chart.categories.len().max(1);
+    let _cats = chart.categories.len().max(1);
     let x_zero = x_of_dir(
         origin.clamp(axis_min, axis_max),
         axis_min,
@@ -5070,12 +5131,12 @@ fn draw_areas_horizontal(
         for (ci, value) in ser.values.iter().enumerate() {
             match value {
                 Some(v) if v.is_finite() => {
-                    let y = category_mid_y(plot, ci, cats, chart.cats_from_bottom);
+                    let y = category_center_y(plot, chart, ci);
                     let x = x_of_dir(v.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
                     run.push((x, y));
                 }
                 None if chart.area_missing_as_zero => {
-                    let y = category_mid_y(plot, ci, cats, chart.cats_from_bottom);
+                    let y = category_center_y(plot, chart, ci);
                     run.push((x_zero, y));
                 }
                 _ => {
@@ -5185,8 +5246,7 @@ pub(super) fn draw_clustered_bars(
     }
     let n_ser = group.len();
     for (ci, _) in chart.categories.iter().enumerate() {
-        let origin =
-            category_slot_origin(plot, ci, chart.categories.len(), chart.cats_from_bottom) + side;
+        let origin = bar_cluster_origin(plot, chart, ci, side, cluster);
         for (si, ser) in group.iter().enumerate() {
             let Some(value) = ser.values[ci] else {
                 continue;
@@ -5228,8 +5288,16 @@ pub(super) fn draw_clustered_bars(
             } else {
                 (x_val_i, x_zero_i)
             };
-            let y0 = round_half_even(y);
-            let y1 = round_half_even(y + bar_h);
+            let (y0f, y1f) = if chart.bar_midcat {
+                (y.max(plot.y), (y + bar_h).min(plot.y + plot.h + 1.0))
+            } else {
+                (y, y + bar_h)
+            };
+            let y0 = round_half_even(y0f);
+            let y1 = round_half_even(y1f);
+            if y1 <= y0 {
+                continue;
+            }
             draw_bar_value(canvas, ser, ci, value, [x0, y0, x1, y1], color);
         }
     }
@@ -5242,8 +5310,7 @@ pub(super) fn draw_clustered_bars(
             let Some(v) = value.filter(|n| n.is_finite()) else {
                 continue;
             };
-            let origin =
-                category_slot_origin(plot, ci, chart.categories.len(), chart.cats_from_bottom) + side;
+            let origin = bar_cluster_origin(plot, chart, ci, side, cluster);
             let place = if chart.cats_from_bottom {
                 n_ser.saturating_sub(1).saturating_sub(si)
             } else {
@@ -5287,7 +5354,8 @@ pub(super) fn draw_horizontal_value_labels(
     let overlap = chart.overlap / 100.0;
     let slot = (plot.h + 1.0) / chart.categories.len().max(1) as f64;
     let bar_h = slot / (n as f64 - (n - 1) as f64 * overlap + chart.gap_width / 100.0);
-    let side = (slot - bar_h * (n as f64 - (n - 1) as f64 * overlap)) / 2.0;
+    let cluster = bar_h * (n as f64 - (n - 1) as f64 * overlap);
+    let side = (slot - cluster) / 2.0;
     let pad = canvas.dpi.pt_to_px_font(6.0);
     for (si, ser) in chart.series.iter().enumerate() {
         let Some(position) = ser.value_label else {
@@ -5342,11 +5410,9 @@ pub(super) fn draw_horizontal_value_labels(
                 (ValueLabel::InsideEnd, true) | (ValueLabel::OutsideEnd, false) => end + pad,
                 _ => end + pad,
             };
-            let top =
-                category_slot_origin(plot, ci, chart.categories.len(), chart.cats_from_bottom)
-                    + side
-                    + place as f64 * bar_h * (1.0 - overlap)
-                    + (bar_h - height) / 2.0;
+            let top = bar_cluster_origin(plot, chart, ci, side, cluster)
+                + place as f64 * bar_h * (1.0 - overlap)
+                + (bar_h - height) / 2.0;
             if !x.is_finite()
                 || !top.is_finite()
                 || x < 0.0
