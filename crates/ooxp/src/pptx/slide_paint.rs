@@ -53,8 +53,9 @@ pub fn export_slide_image_at(
     let height = emu_span(cy, dpi)?;
     let mut rgb = vec![0u8; (width as usize) * (height as usize) * 3];
     paint_page_background(&pkg, &slide.part, &doc.root, &mut rgb, width, height, dpi)?;
-    paint_inherited(&pkg, &slide.part, &doc.root, &mut rgb, width, height, dpi)?;
-    paint_tree(&pkg, &slide.part, &doc.root, &mut rgb, width, height, dpi)?;
+    let bg = rgb.clone();
+    paint_inherited(&pkg, &slide.part, &doc.root, &mut rgb, &bg, width, height, dpi)?;
+    paint_tree(&pkg, &slide.part, &doc.root, &mut rgb, &bg, width, height, dpi)?;
     let png = encode_png(width, height, &rgb, dpi)?;
     Ok(ExportedMedia {
         bytes: png,
@@ -414,7 +415,71 @@ fn is_plain_ph(fill: &Element) -> bool {
 
 /// 未写 spPr 填充且没有 noFill 时，p:style/fillRef 指向主题 fillStyleLst 的纯色 phClr，
 /// 则用 fillRef 上已有配色。渐变等其它主题填充不走这条门。
+
+/// Official PowerPoint 16 Slide.Export: p:sp useBgFill=1 with no spPr fill and no noFill
+/// samples the already-painted slide background at the shape cover (punches through mid-layer
+/// objects). Explicit solidFill/noFill wins; useBgFill wins over p:style fillRef.
+fn uses_bg_fill(sp: &Element) -> bool {
+    if !crate::xml::attr_is_true(sp, "useBgFill") {
+        return false;
+    }
+    let Some(sp_pr) = sp.child_by_local("spPr") else {
+        return true;
+    };
+    !(sp_pr.child_by_local("solidFill").is_some()
+        || sp_pr.child_by_local("gradFill").is_some()
+        || sp_pr.child_by_local("pattFill").is_some()
+        || sp_pr.child_by_local("blipFill").is_some()
+        || sp_pr.child_by_local("noFill").is_some())
+}
+
+fn paint_bg_fill(
+    rgb: &mut [u8],
+    bg: &[u8],
+    width: u32,
+    height: u32,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    cover: impl Fn(i32, i32) -> u8,
+) {
+    if bg.len() != rgb.len() {
+        return;
+    }
+    let w = width as i32;
+    let h = height as i32;
+    let x0 = x0.max(0);
+    let y0 = y0.max(0);
+    let x1 = x1.min(w);
+    let y1 = y1.min(h);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cov = cover(x, y);
+            if cov == 0 {
+                continue;
+            }
+            let i = ((y as u32 * width + x as u32) * 3) as usize;
+            let src = [bg[i], bg[i + 1], bg[i + 2]];
+            if cov == 255 {
+                rgb[i] = src[0];
+                rgb[i + 1] = src[1];
+                rgb[i + 2] = src[2];
+            } else {
+                let dst = [rgb[i], rgb[i + 1], rgb[i + 2]];
+                let out = blend_over(dst, src, cov);
+                rgb[i] = out[0];
+                rgb[i + 1] = out[1];
+                rgb[i + 2] = out[2];
+            }
+        }
+    }
+}
+
 fn style_plain_fill(pkg: &Package, part: &str, sp: &Element) -> Option<[u8; 3]> {
+    if uses_bg_fill(sp) {
+        return None;
+    }
     if let Some(sp_pr) = sp.child_by_local("spPr") {
         if sp_pr.child_by_local("solidFill").is_some()
             || sp_pr.child_by_local("gradFill").is_some()
@@ -521,6 +586,7 @@ fn paint_tree(
     slide_part: &str,
     root: &Element,
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -531,7 +597,7 @@ fn paint_tree(
     else {
         return Ok(());
     };
-    visit(pkg, slide_part, tree, &[], rgb, width, height, dpi)
+    visit(pkg, slide_part, tree, &[], rgb, bg, width, height, dpi)
 }
 
 /// 母版、版式上已经会画的对象先画。页底已经铺好，本页内容还没画。
@@ -540,6 +606,7 @@ fn paint_inherited(
     slide_part: &str,
     slide_root: &Element,
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -554,10 +621,10 @@ fn paint_inherited(
     if shows_master_shapes(&layout.root) {
         if let Some(master_part) = linked_part(pkg, &layout_part, "/slideMaster")? {
             let master = super::list_pin::parse_part(pkg, &master_part)?;
-            paint_tree(pkg, &master_part, &master.root, rgb, width, height, dpi)?;
+            paint_tree(pkg, &master_part, &master.root, rgb, bg, width, height, dpi)?;
         }
     }
-    paint_tree(pkg, &layout_part, &layout.root, rgb, width, height, dpi)
+    paint_tree(pkg, &layout_part, &layout.root, rgb, bg, width, height, dpi)
 }
 
 fn shows_master_shapes(root: &Element) -> bool {
@@ -602,6 +669,7 @@ fn visit(
     el: &Element,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -616,15 +684,15 @@ fn visit(
                 blit_pic(pkg, slide_part, child, chain, rgb, width, height, dpi)?;
             }
             "cxnSp" => paint_cxn(pkg, slide_part, child, chain, rgb, width, height, dpi)?,
-            "sp" => paint_sp(pkg, slide_part, child, chain, rgb, width, height, dpi)?,
+            "sp" => paint_sp(pkg, slide_part, child, chain, rgb, bg, width, height, dpi)?,
             "graphicFrame" => paint_frame(pkg, slide_part, child, chain, rgb, width, height, dpi)?,
             "grpSp" => {
                 if group_turns(child) {
-                    paint_rotated_group(pkg, slide_part, child, chain, rgb, width, height, dpi)?;
+                    paint_rotated_group(pkg, slide_part, child, chain, rgb, bg, width, height, dpi)?;
                 } else {
                     let mut next = chain.to_vec();
                     next.push(super::layout_check::group_xfrm(child));
-                    visit(pkg, slide_part, child, &next, rgb, width, height, dpi)?;
+                    visit(pkg, slide_part, child, &next, rgb, bg, width, height, dpi)?;
                 }
             }
             "contentPart" => {
@@ -632,7 +700,7 @@ fn visit(
             }
             "AlternateContent" => {
                 if let Some(choice) = child.child_by_local("Choice") {
-                    visit(pkg, slide_part, choice, chain, rgb, width, height, dpi)?;
+                    visit(pkg, slide_part, choice, chain, rgb, bg, width, height, dpi)?;
                 }
             }
             // 未知 spTree 子节点：跳过该对象，继续画其余页面。
@@ -955,6 +1023,7 @@ fn paint_rotated_group(
     grp: &Element,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -963,7 +1032,7 @@ fn paint_rotated_group(
     let mut next = chain.to_vec();
     next.push(super::layout_check::group_xfrm(grp));
     if !rot_is_on(deg) {
-        return visit(pkg, slide_part, grp, &next, rgb, width, height, dpi);
+        return visit(pkg, slide_part, grp, &next, rgb, bg, width, height, dpi);
     }
     let pix = (width as usize)
         .checked_mul(height as usize)
@@ -971,8 +1040,8 @@ fn paint_rotated_group(
         .ok_or_else(unsupported)?;
     let mut black = vec![0u8; pix];
     let mut white = vec![255u8; pix];
-    visit(pkg, slide_part, grp, &next, &mut black, width, height, dpi)?;
-    visit(pkg, slide_part, grp, &next, &mut white, width, height, dpi)?;
+    visit(pkg, slide_part, grp, &next, &mut black, bg, width, height, dpi)?;
+    visit(pkg, slide_part, grp, &next, &mut white, bg, width, height, dpi)?;
     let Some(xfrm) = grp
         .child_by_local("grpSpPr")
         .and_then(|pr| pr.child_by_local("xfrm"))
@@ -1112,6 +1181,7 @@ fn paint_sp(
     sp: &Element,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -1124,9 +1194,9 @@ fn paint_sp(
         .and_then(|geom| geom.attr("prst"))
         .unwrap_or("");
     match prst {
-        "rect" => paint_rect(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi),
-        "ellipse" => paint_ellipse(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi),
-        "roundRect" => paint_round(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi),
+        "rect" => paint_rect(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi),
+        "ellipse" => paint_ellipse(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi),
+        "roundRect" => paint_round(pkg, part, sp, sp_pr, chain, rgb, bg, width, height, dpi),
         "line" | "lineInv" | "straightConnector1" => {
             paint_line(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi)
         }
@@ -1136,7 +1206,7 @@ fn paint_sp(
         "curvedConnector2" | "curvedConnector3" | "curvedConnector4" | "curvedConnector5" => {
             paint_curve(pkg, part, sp, sp_pr, chain, rgb, width, height, dpi)
         }
-        _ => paint_preset_geom(pkg, part, sp, sp_pr, prst, chain, rgb, width, height, dpi),
+        _ => paint_preset_geom(pkg, part, sp, sp_pr, prst, chain, rgb, bg, width, height, dpi),
     }
 }
 
@@ -1155,6 +1225,7 @@ fn paint_preset_geom(
     prst: &str,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -1211,7 +1282,7 @@ fn paint_preset_geom(
         })
         .collect();
     paint_geom_layers(
-        pkg, part, sp, sp_pr, rgb, width, height, dpi, &effects, &layers, ang, xf, yf, wf, hf,
+        pkg, part, sp, sp_pr, rgb, bg, width, height, dpi, &effects, &layers, ang, xf, yf, wf, hf,
         flip_h, flip_v,
     )?;
     let (tx, ty, tw, th) = (
@@ -4503,6 +4574,7 @@ fn paint_rect(
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -4610,6 +4682,19 @@ fn paint_rect(
         return Ok(());
     }
     if let Some((x, y, w, h)) = plain_box(sp, chain, dpi) {
+        if uses_bg_fill(sp) {
+            paint_bg_fill(rgb, bg, width, height, x, y, x + w, y + h, |px, py| {
+                if px >= x && px < x + w && py >= y && py < y + h {
+                    255
+                } else {
+                    0
+                }
+            });
+            paint_rect_inner_and_tx(pkg, part,
+                sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+            );
+            return Ok(());
+        }
         if let Some(color) = scheme_rect_color(pkg, part, sp_pr)? {
             fill_rect(rgb, width, height, x, y, w, h, color);
             paint_rect_inner_and_tx(pkg, part,
@@ -5350,6 +5435,7 @@ fn paint_ellipse(
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -5485,7 +5571,21 @@ fn paint_ellipse(
             });
         }
     }
-    fill_ellipse(rgb, width, height, &oval);
+    if uses_bg_fill(sp) {
+        let cx = oval.x + oval.w / 2.0;
+        let cy = oval.y + oval.h / 2.0;
+        let rx = oval.w / 2.0;
+        let ry = oval.h / 2.0;
+        let x0 = oval.x.floor() as i32 - 1;
+        let y0 = oval.y.floor() as i32 - 1;
+        let x1 = (oval.x + oval.w).ceil() as i32 + 1;
+        let y1 = (oval.y + oval.h).ceil() as i32 + 1;
+        paint_bg_fill(rgb, bg, width, height, x0, y0, x1, y1, |px, py| {
+            cover_byte(ellipse_cover(px, py, cx, cy, rx, ry), 255)
+        });
+    } else {
+        fill_ellipse(rgb, width, height, &oval);
+    }
     overlay_ellipse_line(pkg, part, sp_pr, rgb, width, height, dpi, &oval, false)?;
     let cx = oval.x + oval.w / 2.0;
     let cy = oval.y + oval.h / 2.0;
@@ -5529,6 +5629,7 @@ fn paint_round(
     sp_pr: &Element,
     chain: &[super::layout_check::GroupXfrm],
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -5702,7 +5803,25 @@ fn paint_round(
             );
         }
     }
-    if inset == 0
+    if uses_bg_fill(sp) {
+        paint_bg_fill(
+            rgb,
+            bg,
+            width,
+            height,
+            round.x,
+            round.y,
+            round.x + round.w,
+            round.y + round.h,
+            |px, py| {
+                if inside_round(px, py, round.x, round.y, round.w, round.h, round.radius) {
+                    255
+                } else {
+                    0
+                }
+            },
+        );
+    } else if inset == 0
         && fill_round_device(
             rgb,
             width,
@@ -11993,6 +12112,7 @@ fn paint_geom_layers(
     sp: &Element,
     sp_pr: &Element,
     rgb: &mut [u8],
+    bg: &[u8],
     width: u32,
     height: u32,
     dpi: RenderDpi,
@@ -12196,6 +12316,12 @@ fn paint_geom_layers(
                 flip_h,
                 flip_v,
             )?;
+        }
+    } else if uses_bg_fill(sp) {
+        if let Some((x0, y0, x1, y1)) = fill_bounds {
+            paint_bg_fill(rgb, bg, width, height, x0, y0, x1, y1, |px, py| {
+                layers_cover(px, py, &fill_parts)
+            });
         }
     } else if let Some(color) = preset_fill_color(pkg, part, sp, sp_pr)? {
         for layer in layers {

@@ -5269,6 +5269,318 @@ fn style_fontref_major_matches_minor_on_this_fixture() {
     assert_eq!(minor, major, "official fontRef major was SHA-identical to minor; do not invent a typeface switch");
 }
 
+
+fn find_sp_blocks(xml: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(rel) = xml[i..].find("<p:sp") {
+        let start = i + rel;
+        let after = start + 5;
+        let next = xml[after..].chars().next();
+        if next != Some('>') && next != Some(' ') && next != Some('\n') && next != Some('\r') {
+            i = after;
+            continue;
+        }
+        if let Some(endrel) = xml[start..].find("</p:sp>") {
+            let end = start + endrel + "</p:sp>".len();
+            out.push((start, end));
+            i = end;
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn strip_sppr_fill(block: &str) -> String {
+    let start = block
+        .find("<p:spPr")
+        .unwrap_or_else(|| panic!("missing spPr {block}"));
+    let rel = block[start..]
+        .find("</p:spPr>")
+        .unwrap_or_else(|| panic!("unterminated spPr {block}"));
+    let end = start + rel + "</p:spPr>".len();
+    let mut body = block[start..end].to_string();
+    for tag in ["solidFill", "gradFill", "pattFill", "blipFill", "noFill"] {
+        let open_empty = format!("<a:{tag}/>");
+        body = body.replace(&open_empty, "");
+        let open = format!("<a:{tag}");
+        while let Some(s) = body.find(&open) {
+            if let Some(rel) = body[s..].find('>') {
+                let tag_end = s + rel + 1;
+                if body[s..tag_end].ends_with("/>") {
+                    body.replace_range(s..tag_end, "");
+                    continue;
+                }
+            }
+            let close = format!("</a:{tag}>");
+            if let Some(e) = body[s..].find(&close) {
+                body.replace_range(s..s + e + close.len(), "");
+            } else {
+                break;
+            }
+        }
+    }
+    if let Some(s) = body.find("<a:ln") {
+        if let Some(rel) = body[s..].find("</a:ln>") {
+            body.replace_range(s..s + rel + "</a:ln>".len(), "");
+        } else if let Some(rel) = body[s..].find("/>") {
+            body.replace_range(s..s + rel + 2, "");
+        }
+    }
+    format!("{}{}{}", &block[..start], body, &block[end..])
+}
+
+fn replace_nth_sp(xml: String, n: usize, new_block: String) -> String {
+    let blocks = find_sp_blocks(&xml);
+    if n >= blocks.len() {
+        panic!("need sp {n}, have {}", blocks.len());
+    }
+    let (start, end) = blocks[n];
+    format!("{}{}{}", &xml[..start], new_block, &xml[end..])
+}
+
+fn set_front_usebg(
+    xml: String,
+    prst: &str,
+    use_bg: bool,
+    front_fill: &str,
+    add_style: bool,
+) -> String {
+    let blocks = find_sp_blocks(&xml);
+    if blocks.len() != 2 {
+        panic!("expected 2 shapes, got {} in {xml}", blocks.len());
+    }
+    let under = {
+        let (s, e) = blocks[0];
+        let mut block = xml[s..e].to_string();
+        block = strip_sppr_fill(&block);
+        block = block.replace("</p:spPr>", "<a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></p:spPr>");
+        if let Some(style_at) = block.find("<p:style>") {
+            if let Some(rel) = block[style_at..].find("</p:style>") {
+                block.replace_range(style_at..style_at + rel + "</p:style>".len(), "");
+            }
+        }
+        block
+    };
+    let front = {
+        let (s, e) = blocks[1];
+        let mut block = xml[s..e].to_string();
+        if let Some(at) = block.find("prst=\"") {
+            let rest = &block[at + 6..];
+            let q = rest.find('"').unwrap();
+            block.replace_range(at..at + 6 + q + 1, &format!("prst=\"{prst}\""));
+        }
+        if use_bg && !block.contains("useBgFill=") {
+            block = block.replacen("<p:sp", "<p:sp useBgFill=\"1\"", 1);
+        }
+        block = strip_sppr_fill(&block);
+        if !front_fill.is_empty() {
+            block = block.replace("</p:spPr>", &format!("{front_fill}</p:spPr>"));
+        }
+        if let Some(style_at) = block.find("<p:style>") {
+            if let Some(rel) = block[style_at..].find("</p:style>") {
+                block.replace_range(style_at..style_at + rel + "</p:style>".len(), "");
+            }
+        }
+        if add_style {
+            let style = "<p:style><a:lnRef idx=\"2\"><a:schemeClr val=\"accent1\"><a:shade val=\"50000\"/></a:schemeClr></a:lnRef><a:fillRef idx=\"1\"><a:schemeClr val=\"accent1\"/></a:fillRef><a:effectRef idx=\"0\"><a:schemeClr val=\"accent1\"/></a:effectRef><a:fontRef idx=\"minor\"><a:schemeClr val=\"dk1\"/></a:fontRef></p:style>";
+            block = block.replacen("</p:sp>", &format!("{style}</p:sp>"), 1);
+        }
+        block
+    };
+    let xml = replace_nth_sp(xml, 1, front);
+    replace_nth_sp(xml, 0, under)
+}
+
+fn two_shape_src(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [
+            { "prst": "rect", "x": 0, "y": 0, "cx": 12192000, "cy": 6858000 },
+            { "prst": "rect", "x": 914400, "y": 914400, "cx": 3657600, "cy": 1828800 }
+        ]}] }
+    }));
+    src
+}
+
+fn export_usebgfill(
+    tag: &str,
+    prst: &str,
+    use_bg: bool,
+    front_fill: &str,
+    add_style: bool,
+    page: serde_json::Value,
+) -> (u32, Vec<u8>) {
+    let src = two_shape_src(tag);
+    let mid = tmp(&format!("{tag}-bg"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [page]
+    }));
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&mid, &painted, |xml| {
+        set_front_usebg(xml, prst, use_bg, front_fill, add_style)
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+fn solid_page_bg() -> serde_json::Value {
+    json!({ "op": "setPageBackground", "id": "slide:1", "color": "00AA66" })
+}
+
+#[test]
+fn usebgfill_rect_samples_solid_page_background() {
+    let (w, rgb) = export_usebgfill(
+        "usebgfill-rect",
+        "rect",
+        true,
+        "",
+        false,
+        solid_page_bg(),
+    );
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 50, 50), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 120, 120), [0, 170, 102]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [0, 170, 102]);
+    assert_eq!(pixel(&rgb, w, 450, 250), [0, 170, 102]);
+}
+
+#[test]
+fn usebgfill_without_flag_does_not_punch_the_underlay() {
+    let (w, rgb) = export_usebgfill(
+        "ctrl-empty-rect",
+        "rect",
+        false,
+        "",
+        false,
+        solid_page_bg(),
+    );
+    assert_eq!(pixel(&rgb, w, 288, 192), [255, 0, 0]);
+}
+
+#[test]
+fn usebgfill_nofill_does_not_punch_the_underlay() {
+    let (w, rgb) = export_usebgfill(
+        "usebgfill-nofill-rect",
+        "rect",
+        true,
+        "<a:noFill/>",
+        false,
+        solid_page_bg(),
+    );
+    assert_eq!(pixel(&rgb, w, 288, 192), [255, 0, 0]);
+}
+
+#[test]
+fn usebgfill_explicit_solid_wins_over_page_background() {
+    let (w, rgb) = export_usebgfill(
+        "usebgfill-solid-rect",
+        "rect",
+        true,
+        "<a:solidFill><a:srgbClr val=\"2244CC\"/></a:solidFill>",
+        false,
+        solid_page_bg(),
+    );
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [0x22, 0x44, 0xCC]);
+}
+
+#[test]
+fn usebgfill_wins_over_style_fillref() {
+    let (w, rgb) = export_usebgfill(
+        "usebgfill-style-fillref",
+        "rect",
+        true,
+        "",
+        true,
+        solid_page_bg(),
+    );
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [0, 170, 102]);
+    assert_ne!(pixel(&rgb, w, 288, 192), [79, 129, 189]);
+}
+
+#[test]
+fn usebgfill_ellipse_samples_solid_page_background() {
+    let (w, rgb) = export_usebgfill(
+        "usebgfill-ellipse",
+        "ellipse",
+        true,
+        "",
+        false,
+        solid_page_bg(),
+    );
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 120, 120), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [0, 170, 102]);
+}
+
+#[test]
+fn usebgfill_round_rect_samples_solid_page_background() {
+    let (w, rgb) = export_usebgfill(
+        "usebgfill-roundRect",
+        "roundRect",
+        true,
+        "",
+        false,
+        solid_page_bg(),
+    );
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 120, 120), [0, 170, 102]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [0, 170, 102]);
+}
+
+#[test]
+fn usebgfill_diamond_samples_solid_page_background() {
+    let (w, rgb) = export_usebgfill(
+        "usebgfill-diamond",
+        "diamond",
+        true,
+        "",
+        false,
+        solid_page_bg(),
+    );
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 120, 120), [255, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [0, 170, 102]);
+}
+
+#[test]
+fn usebgfill_rect_samples_page_gradient_at_the_same_pixels() {
+    let (w_bg, h_bg, page) = export_two_stop_page_grad("000000", "FFFFFF");
+    assert_eq!((w_bg, h_bg), (1280, 720));
+    let (w, rgb) = export_usebgfill(
+        "usebgfill-grad-rect",
+        "rect",
+        true,
+        "",
+        false,
+        json!({
+            "op": "setPageBackground",
+            "id": "slide:1",
+            "color": "000000",
+            "fill": { "kind": "gradient", "color": "FFFFFF" }
+        }),
+    );
+    assert_eq!(w, w_bg);
+    assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
+    for (x, y) in [(120u32, 120u32), (288, 192), (450, 250), (96, 192), (288, 96), (288, 287)] {
+        assert_eq!(
+            pixel(&rgb, w, x, y),
+            pixel(&page, w_bg, x, y),
+            "useBgFill should sample the already-painted page background at ({x},{y})"
+        );
+    }
+}
+
+
 fn hide_shape_cnvpr(xml: String) -> String {
     let key = "<p:nvSpPr>";
     let start = xml
