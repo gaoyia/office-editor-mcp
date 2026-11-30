@@ -4540,6 +4540,277 @@ fn table_explicit_solid_borders_paint_red() {
     assert!(!ctrl_red, "control table should not have a red edge");
 }
 
+fn inject_tblpr_attr(xml: String, name: &str, val: &str) -> String {
+    let start = xml
+        .find("<a:tblPr")
+        .unwrap_or_else(|| panic!("missing a:tblPr {xml}"));
+    let rel_end = xml[start..]
+        .find('>')
+        .unwrap_or_else(|| panic!("unterminated a:tblPr {xml}"));
+    let end = start + rel_end;
+    let old = xml[start..=end].to_string();
+    if old.contains(&format!(r#"{name}=""#)) {
+        let mut out = old.clone();
+        if let Some(attr) = old.find(&format!(r#"{name}=""#)) {
+            let v0 = attr + name.len() + 2;
+            if let Some(v1rel) = old[v0..].find('"') {
+                out.replace_range(v0..v0 + v1rel, val);
+            }
+        }
+        xml.replacen(&old, &out, 1)
+    } else if old.ends_with("/>") {
+        let replaced = format!(r#"{} {name}="{val}"/>"#, old.trim_end_matches("/>"));
+        xml.replacen(&old, &replaced, 1)
+    } else {
+        let replaced = format!(r#"{} {name}="{val}">"#, old.trim_end_matches('>'));
+        xml.replacen(&old, &replaced, 1)
+    }
+}
+
+fn export_style_flag(tag: &str, name: &str, val: &str) -> (u32, Vec<u8>) {
+    export_style_table_slide(tag, 3, 3, |xml| inject_tblpr_attr(xml, name, val))
+}
+
+#[test]
+fn table_cell_grad_fill_differs_from_empty() {
+    let (w, ctrl) = export_plain_table("tbl-grad-ctrl", |xml| xml);
+    let (w2, grad) = export_plain_table("tbl-grad-fill", |xml| {
+        with_first_tcpr_inner(
+            xml,
+            concat!(
+                r#"<a:gradFill><a:gsLst>"#,
+                r#"<a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs>"#,
+                r#"<a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs>"#,
+                r#"</a:gsLst><a:lin ang="0" scaled="1"/></a:gradFill>"#,
+            ),
+        )
+    });
+    assert_eq!(w, w2);
+    assert_ne!(ctrl, grad, "cell gradFill should paint over the empty cell");
+    let left = pixel(&grad, w, 136, 136);
+    let right = pixel(&grad, w, 400, 136);
+    assert!(left[0] > left[2] + 40, "left side should stay reddish, got {left:?}");
+    assert!(right[2] > right[0] + 40, "right side should stay bluish, got {right:?}");
+}
+
+#[test]
+fn table_cell_alpha_blends_over_the_page() {
+    let (w, filled) = export_plain_table("tbl-alpha-fill", |xml| {
+        with_first_tcpr_inner(
+            xml,
+            r#"<a:solidFill><a:srgbClr val="FF0000"><a:alpha val="50000"/></a:srgbClr></a:solidFill>"#,
+        )
+    });
+    assert_eq!(pixel(&filled, w, 136, 136), [213, 93, 102]);
+}
+
+#[test]
+fn table_first_col_body_uses_accent1() {
+    let (w, ctrl) = export_style_table_slide("style-firstcol-ctrl", 3, 3, |xml| xml);
+    let (w2, first) = export_style_flag("style-firstcol", "firstCol", "1");
+    assert_eq!(w, w2);
+    assert_ne!(ctrl, first);
+    assert_eq!(pixel(&first, w, 192 + 40, 96 + 20), [0x4F, 0x81, 0xBD]);
+    assert_eq!(pixel(&first, w, 192 + 40, 96 + 64 + 20), [0x4F, 0x81, 0xBD]);
+    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&first, w, 192 + 96 + 40, 96 + 64 + 20), [208, 216, 232]);
+}
+
+#[test]
+fn table_last_row_uses_accent1() {
+    let (w, ctrl) = export_style_table_slide("style-lastrow-ctrl", 3, 3, |xml| xml);
+    let (w2, last) = export_style_flag("style-lastrow", "lastRow", "1");
+    assert_eq!(w, w2);
+    assert_ne!(ctrl, last);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 20), [0x4F, 0x81, 0xBD]);
+    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+}
+
+#[test]
+fn table_last_col_body_uses_accent1() {
+    let (w, ctrl) = export_style_table_slide("style-lastcol-ctrl", 3, 3, |xml| xml);
+    let (w2, last) = export_style_flag("style-lastcol", "lastCol", "1");
+    assert_eq!(w, w2);
+    assert_ne!(ctrl, last);
+    assert_eq!(pixel(&last, w, 192 + 192 + 40, 96 + 64 + 20), [0x4F, 0x81, 0xBD]);
+    assert_eq!(pixel(&ctrl, w, 192 + 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+}
+
+#[test]
+fn table_band_col_without_band_row_alternates_columns() {
+    let (w, band) = export_style_table_slide("style-bandcol", 3, 3, |xml| {
+        let xml = inject_tblpr_attr(xml, "bandRow", "0");
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&band, w, 192 + 40, 96 + 20), [0x4F, 0x81, 0xBD]);
+    assert_eq!(pixel(&band, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&band, w, 192 + 96 + 40, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&band, w, 192 + 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&band, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+}
+
+fn hide_shape_cnvpr(xml: String) -> String {
+    let key = "<p:nvSpPr>";
+    let start = xml
+        .find(key)
+        .unwrap_or_else(|| panic!("missing nvSpPr {xml}"));
+    let rel = xml[start..]
+        .find("<p:cNvPr")
+        .unwrap_or_else(|| panic!("missing cNvPr {xml}"));
+    let tag_start = start + rel;
+    let rel_end = xml[tag_start..]
+        .find('>')
+        .unwrap_or_else(|| panic!("unterminated cNvPr {xml}"));
+    let tag = xml[tag_start..=tag_start + rel_end].to_string();
+    let core = if tag.ends_with("/>") {
+        tag.trim_end_matches("/>").to_string()
+    } else {
+        tag.trim_end_matches('>').to_string()
+    };
+    let new = if tag.ends_with("/>") {
+        format!(r#"{core} hidden="1"/>"#)
+    } else {
+        format!(r#"{core} hidden="1">"#)
+    };
+    xml.replacen(&tag, &new, 1)
+}
+
+#[test]
+fn hidden_shape_is_not_painted() {
+    let src = tmp("shape-hidden-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "prst": "rect",
+                    "text": "",
+                    "fill": "CC0000",
+                    "line": {"color": serde_json::Value::Null},
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 3657600,
+                    "cy": 1828800
+                }]
+            }]
+        }
+    }));
+    let mid = tmp("shape-hidden-bg");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [{ "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" }]
+    }));
+    let visible = tmp("shape-hidden-visible");
+    rewrite_slide(&mid, &visible, |xml| xml);
+    let hidden = tmp("shape-hidden-painted");
+    rewrite_slide(&mid, &hidden, hide_shape_cnvpr);
+    let (w, vis) = export_slide_png(&visible, "shape-hidden-vis-out");
+    let (w2, hid) = export_slide_png(&hidden, "shape-hidden-out");
+    assert_eq!(w, w2);
+    assert_eq!(pixel(&vis, w, 200, 150), [0xCC, 0, 0]);
+    assert_eq!(pixel(&hid, w, 200, 150), [0xAA, 0xBB, 0xCC]);
+    assert_ne!(vis, hid);
+}
+
+fn shrink_text_box_and_wrap(xml: String, cx: i64, wrap: &str) -> String {
+    let xml = xml.replacen(
+        r#"<a:ext cx="7315200" cy="2743200"/>"#,
+        &format!(r#"<a:ext cx="{cx}" cy="2743200"/>"#),
+        1,
+    );
+    let start = xml
+        .find("<a:bodyPr")
+        .unwrap_or_else(|| panic!("missing bodyPr {xml}"));
+    let rel_end = xml[start..]
+        .find('>')
+        .unwrap_or_else(|| panic!("unterminated bodyPr {xml}"));
+    let tag = xml[start..=start + rel_end].to_string();
+    let new = if tag.contains("wrap=") {
+        let w0 = tag.find("wrap=\"").expect("wrap quote") + 6;
+        let w1 = tag[w0..].find('"').expect("wrap end");
+        let mut t = tag.clone();
+        t.replace_range(w0..w0 + w1, wrap);
+        t
+    } else if tag.ends_with("/>") {
+        format!(r#"{} wrap="{wrap}"/>"#, tag.trim_end_matches("/>"))
+    } else {
+        format!(r#"{} wrap="{wrap}">"#, tag.trim_end_matches('>'))
+    };
+    xml.replacen(&tag, &new, 1)
+}
+
+fn ink_bbox(rgb: &[u8], w: u32, bg: [u8; 3]) -> (i32, i32, i32, i32) {
+    let h = (rgb.len() / 3 / w as usize) as i32;
+    let mut min_x = w as i32;
+    let mut min_y = h;
+    let mut max_x = -1;
+    let mut max_y = -1;
+    for y in 0..h {
+        for x in 0..w as i32 {
+            if pixel(rgb, w, x as u32, y as u32) != bg {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    assert!(max_x >= 0, "expected ink");
+    (min_x, min_y, max_x, max_y)
+}
+
+#[test]
+fn shape_text_wrap_none_stays_on_one_line() {
+    let src = text_shape_deck("tx-wrap-src", "HHHHHHHHHHHHHHHHHHHHHHHH");
+    let square_p = tmp("tx-wrap-square");
+    rewrite_slide(&src, &square_p, |xml| shrink_text_box_and_wrap(xml, 1828800, "square"));
+    let none_p = tmp("tx-wrap-none");
+    rewrite_slide(&src, &none_p, |xml| shrink_text_box_and_wrap(xml, 1828800, "none"));
+    let (w, square) = export_slide_png(&square_p, "tx-wrap-square-out");
+    let (w2, none) = export_slide_png(&none_p, "tx-wrap-none-out");
+    assert_eq!(w, w2);
+    assert_ne!(square, none, "wrap=none should not wrap like square");
+    let bg = [0xAA, 0xBB, 0xCC];
+    let (_, _, sq_r, sq_b) = ink_bbox(&square, w, bg);
+    let (_, _, none_r, none_b) = ink_bbox(&none, w, bg);
+    assert!(
+        none_r > sq_r,
+        "wrap=none should overflow farther right, square={sq_r} none={none_r}"
+    );
+    assert!(
+        none_b < sq_b,
+        "wrap=none should stay on one line, square={sq_b} none={none_b}"
+    );
+}
+
+#[test]
+fn shape_text_alpha_differs_from_opaque_and_black() {
+    let (w, black) = export_text_run("tx-alpha-black", "HHHHHH", "");
+    let (w2, red) = export_text_run_fill(
+        "tx-alpha-red",
+        "HHHHHH",
+        r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#,
+    );
+    let (w3, dim) = export_text_run_fill(
+        "tx-alpha-50",
+        "HHHHHH",
+        r#"<a:solidFill><a:srgbClr val="FF0000"><a:alpha val="50000"/></a:srgbClr></a:solidFill>"#,
+    );
+    assert_eq!(w, w2);
+    assert_eq!(w, w3);
+    assert_ne!(dim, black, "translucent red should not fall back to black");
+    assert_ne!(dim, red, "alpha 50000 should differ from opaque red");
+}
+
+
+
 
 fn assert_page(path: &Path, color: [u8; 3]) {
     let out = tmp("theme-png").with_extension("png");

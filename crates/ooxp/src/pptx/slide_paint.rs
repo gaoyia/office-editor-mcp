@@ -533,6 +533,23 @@ fn linked_part(pkg: &Package, source: &str, type_suffix: &str) -> Result<Option<
     Ok(Some(opc::resolve_rel_target(source, &rel.target)?))
 }
 
+fn object_is_hidden(el: &Element) -> bool {
+    const NV: &[&str] = &[
+        "nvSpPr",
+        "nvPicPr",
+        "nvCxnSpPr",
+        "nvGraphicFramePr",
+        "nvGrpSpPr",
+    ];
+    NV.iter()
+        .find_map(|name| {
+            el.child_by_local(name)
+                .and_then(|nv| nv.child_by_local("cNvPr"))
+        })
+        .and_then(|pr| pr.attr("hidden"))
+        .is_some_and(|val| matches!(val, "1" | "true" | "True"))
+}
+
 fn visit(
     pkg: &Package,
     slide_part: &str,
@@ -544,6 +561,9 @@ fn visit(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     for child in el.element_children() {
+        if object_is_hidden(child) {
+            continue;
+        }
         match child.local_name() {
             "nvGrpSpPr" | "grpSpPr" | "extLst" => {}
             "pic" => {
@@ -7449,6 +7469,7 @@ fn paint_smartart_node_ex(
         bx + bw - pad,
         by + bh - pad,
         "ctr",
+        false,
         rgb,
         width,
         height,
@@ -7472,6 +7493,7 @@ fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -
         space_after: 0.0,
         margin_left: 0.0,
         first_indent: 0.0,
+        alpha: 255,
     }
 }
 
@@ -8066,14 +8088,29 @@ fn paint_table(
         if let Some(fill) = pr.and_then(|pr| pr.child_by_local("pattFill")) {
             let patt = parse_patt_fill(pkg, part, fill)?;
             paint_patt_box(rgb, width, height, px, py, cw, ch, patt, dpi);
-        } else {
-            let fill = pr
-                .and_then(|pr| pr.child_by_local("solidFill"))
-                .and_then(|fill| solid_fill_rgb(pkg, part, fill))
-                .or_else(|| medium_style2_cell_fill(style, accent1, span.row));
-            if let Some(color) = fill {
+        } else if let Some(el) = pr.and_then(|pr| pr.child_by_local("gradFill")) {
+            let Some(grad) = shape_gradient_el(pkg, part, el) else {
+                return Err(unsupported());
+            };
+            fill_gradient(rgb, width, height, px, py, cw, ch, grad);
+        } else if let Some((color, alpha)) = pr
+            .and_then(|pr| pr.child_by_local("solidFill"))
+            .and_then(|fill| solid_fill_rgba(pkg, part, fill))
+        {
+            if alpha == 255 {
                 fill_rect(rgb, width, height, px, py, cw, ch, color);
+            } else {
+                blend_rect(rgb, width, height, px, py, cw, ch, color, alpha);
             }
+        } else if let Some(color) = medium_style2_cell_fill(
+            style,
+            accent1,
+            span.row,
+            span.col,
+            grid.cells.len(),
+            xs.len().saturating_sub(1),
+        ) {
+            fill_rect(rgb, width, height, px, py, cw, ch, color);
         }
     }
     if let Some(look) = style {
@@ -8674,6 +8711,10 @@ fn named_typeface(parent: &Element, slot: &str) -> Option<String> {
 struct MediumStyle2Look {
     first_row: bool,
     band_row: bool,
+    first_col: bool,
+    last_row: bool,
+    last_col: bool,
+    band_col: bool,
 }
 
 fn medium_style2_look(tbl: &Element) -> Option<MediumStyle2Look> {
@@ -8685,6 +8726,10 @@ fn medium_style2_look(tbl: &Element) -> Option<MediumStyle2Look> {
     Some(MediumStyle2Look {
         first_row: matches!(pr.attr("firstRow"), Some("1" | "true")),
         band_row: matches!(pr.attr("bandRow"), Some("1" | "true")),
+        first_col: matches!(pr.attr("firstCol"), Some("1" | "true")),
+        last_row: matches!(pr.attr("lastRow"), Some("1" | "true")),
+        last_col: matches!(pr.attr("lastCol"), Some("1" | "true")),
+        band_col: matches!(pr.attr("bandCol"), Some("1" | "true")),
     })
 }
 
@@ -8727,26 +8772,46 @@ fn medium_style2_cell_fill(
     style: Option<MediumStyle2Look>,
     accent1: Option<[u8; 3]>,
     row_index: usize,
+    col_index: usize,
+    row_count: usize,
+    col_count: usize,
 ) -> Option<[u8; 3]> {
     let look = style?;
     let accent = accent1?;
     if look.first_row && row_index == 0 {
         return Some(accent);
     }
-    if !look.band_row {
-        return None;
+    if look.last_row && row_count > 0 && row_index + 1 == row_count {
+        return Some(accent);
     }
-    let body = if look.first_row {
-        row_index.checked_sub(1)?
-    } else {
-        row_index
-    };
-    let t = if body % 2 == 0 {
-        MEDIUM_STYLE2_BAND1_TINT
-    } else {
-        MEDIUM_STYLE2_BAND2_TINT
-    };
-    Some(tint_toward_white_linear_srgb(accent, t))
+    if look.first_col && col_index == 0 {
+        return Some(accent);
+    }
+    if look.last_col && col_count > 0 && col_index + 1 == col_count {
+        return Some(accent);
+    }
+    if look.band_row {
+        let body = if look.first_row {
+            row_index.checked_sub(1)?
+        } else {
+            row_index
+        };
+        let t = if body % 2 == 0 {
+            MEDIUM_STYLE2_BAND1_TINT
+        } else {
+            MEDIUM_STYLE2_BAND2_TINT
+        };
+        return Some(tint_toward_white_linear_srgb(accent, t));
+    }
+    if look.band_col {
+        let t = if col_index % 2 == 0 {
+            MEDIUM_STYLE2_BAND1_TINT
+        } else {
+            MEDIUM_STYLE2_BAND2_TINT
+        };
+        return Some(tint_toward_white_linear_srgb(accent, t));
+    }
+    None
 }
 
 fn paint_medium_style2_header_bottom_bar(
@@ -8828,7 +8893,18 @@ fn paint_cell_text(
     for para in tx.element_children().filter(|el| el.local_name() == "p") {
         lines.extend(cell_lines(pkg, part, para, fonts, header, dpi));
     }
-    paint_text_block(&lines, left, top, right, bottom, anchor, rgb, width, height);
+    paint_text_block(
+        &lines,
+        left,
+        top,
+        right,
+        bottom,
+        anchor,
+        false,
+        rgb,
+        width,
+        height,
+    );
 }
 
 fn cell_lines(
@@ -8913,11 +8989,23 @@ fn paint_tx(
         return;
     }
     let anchor = body.and_then(|el| el.attr("anchor")).unwrap_or("t");
+    let wrap_none = body.and_then(|el| el.attr("wrap")) == Some("none");
     let mut lines: Vec<TextLine> = Vec::new();
     for para in tx.element_children().filter(|el| el.local_name() == "p") {
         lines.extend(para_lines(pkg, part, para, dpi));
     }
-    paint_text_block(&lines, left, top, right, bottom, anchor, rgb, width, height);
+    paint_text_block(
+        &lines,
+        left,
+        top,
+        right,
+        bottom,
+        anchor,
+        wrap_none,
+        rgb,
+        width,
+        height,
+    );
 }
 
 fn paint_text_block(
@@ -8927,6 +9015,7 @@ fn paint_text_block(
     right: i32,
     bottom: i32,
     anchor: &str,
+    wrap_none: bool,
     rgb: &mut [u8],
     width: u32,
     height: u32,
@@ -8953,9 +9042,13 @@ fn paint_text_block(
         cursor_y += line.space_before;
         let line_left = f64::from(left) + line.margin_left;
         let line_w = (f64::from(right) - line_left).max(0.0);
-        let wrapped = wrap_text(&line.text, line_w.max(1.0), |piece| {
-            piece_width(line, piece)
-        });
+        let wrapped = if wrap_none {
+            vec![line.text.clone()]
+        } else {
+            wrap_text(&line.text, line_w.max(1.0), |piece| {
+                piece_width(line, piece)
+            })
+        };
         for (index, piece) in wrapped.iter().enumerate() {
             if index > 0 {
                 cursor_y += em;
@@ -8981,6 +9074,11 @@ fn paint_text_block(
                 let draw_top = cursor_y + (line_ascent - face.line_height());
                 // 幻灯片独立路径：Windows 单元格基线，不改图表共用的 typographic draw。
                 face.draw_slide(&span, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
+                    let cov = if line.alpha == 255 {
+                        cov
+                    } else {
+                        ((u16::from(cov) * u16::from(line.alpha) + 127) / 255) as u8
+                    };
                     blend(rgb, width, height, cx, cy, ink, cov);
                 });
                 cursor_x += face.width(&span);
@@ -9007,6 +9105,7 @@ struct TextLine {
     space_after: f64,
     margin_left: f64,
     first_indent: f64,
+    alpha: u8,
 }
 
 fn para_lines(pkg: &Package, part: &str, para: &Element, dpi: RenderDpi) -> Vec<TextLine> {
@@ -9105,10 +9204,10 @@ fn text_line(
     } else {
         text
     };
-    let color = rpr
+    let (color, alpha) = rpr
         .and_then(|el| el.child_by_local("solidFill"))
-        .and_then(|fill| solid_fill_rgb(pkg, part, fill))
-        .unwrap_or([0, 0, 0]);
+        .and_then(|fill| solid_fill_rgba(pkg, part, fill))
+        .unwrap_or(([0, 0, 0], 255));
     TextLine {
         text,
         px: dpi.pt_to_px_font((sz / 100.0) as f64) as f32,
@@ -9125,6 +9224,7 @@ fn text_line(
         space_after: 0.0,
         margin_left: 0.0,
         first_indent: 0.0,
+        alpha,
     }
 }
 
@@ -12347,12 +12447,15 @@ fn line_is_clear(sp_pr: &Element) -> bool {
         })
 }
 
-fn solid_fill_rgb(pkg: &Package, part: &str, fill: &Element) -> Option<[u8; 3]> {
+fn solid_fill_rgba(pkg: &Package, part: &str, fill: &Element) -> Option<([u8; 3], u8)> {
     if let Some(color) = opaque_rgb(fill) {
-        return Some(color);
+        return Some((color, 255));
     }
-    let clr = only_child(fill)?;
-    let (color, alpha) = color_rgba(pkg, part, clr)?;
+    color_rgba(pkg, part, only_child(fill)?)
+}
+
+fn solid_fill_rgb(pkg: &Package, part: &str, fill: &Element) -> Option<[u8; 3]> {
+    let (color, alpha) = solid_fill_rgba(pkg, part, fill)?;
     (alpha == 255).then_some(color)
 }
 
@@ -16327,6 +16430,7 @@ mod tests {
             space_after: 0.0,
             margin_left: 0.0,
             first_indent: 0.0,
+            alpha: 255,
         };
         assert!((line_em(&line(24.0)) - 28.8).abs() < 1e-9);
         assert!((line_em(&line(48.0)) - 57.6).abs() < 1e-9);
@@ -17223,6 +17327,7 @@ mod tests {
             space_after: 0.0,
             margin_left: 0.0,
             first_indent: 0.0,
+            alpha: 255,
         };
         let office_first = [
             (12.0, 5),
@@ -17242,7 +17347,7 @@ mod tests {
                 text: "BBBB".to_string(),
                 ..line(pt)
             };
-            paint_text_block(&[row, second], 0, 0, 400, 400, "t", &mut rgb, width, height);
+            paint_text_block(&[row, second], 0, 0, 400, 400, "t", false, &mut rgb, width, height);
             let ink_rows: Vec<i32> = (0..height as i32)
                 .filter(|&y| {
                     (0..width as i32).any(|x| {
@@ -17352,33 +17457,100 @@ mod tests {
         let on = Some(MediumStyle2Look {
             first_row: true,
             band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
         });
-        assert_eq!(medium_style2_cell_fill(on, Some(accent), 0), Some(accent));
+        assert_eq!(medium_style2_cell_fill(on, Some(accent), 0, 1, 3, 3), Some(accent));
         assert_eq!(
-            medium_style2_cell_fill(on, Some(accent), 1),
+            medium_style2_cell_fill(on, Some(accent), 1, 1, 3, 3),
             Some([208, 216, 232])
         );
         assert_eq!(
-            medium_style2_cell_fill(on, Some(accent), 2),
+            medium_style2_cell_fill(on, Some(accent), 2, 1, 3, 3),
             Some([233, 237, 244])
         );
         let off = Some(MediumStyle2Look {
             first_row: false,
             band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
         });
         assert_eq!(
-            medium_style2_cell_fill(off, Some(accent), 0),
+            medium_style2_cell_fill(off, Some(accent), 0, 1, 3, 3),
             Some([208, 216, 232])
         );
         assert_eq!(
-            medium_style2_cell_fill(off, Some(accent), 1),
+            medium_style2_cell_fill(off, Some(accent), 1, 1, 3, 3),
             Some([233, 237, 244])
         );
         let no_band = Some(MediumStyle2Look {
             first_row: false,
             band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
         });
-        assert_eq!(medium_style2_cell_fill(no_band, Some(accent), 0), None);
-        assert_eq!(medium_style2_cell_fill(None, Some(accent), 0), None);
+        assert_eq!(medium_style2_cell_fill(no_band, Some(accent), 0, 1, 3, 3), None);
+        assert_eq!(medium_style2_cell_fill(None, Some(accent), 0, 1, 3, 3), None);
+        let first_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: true,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(medium_style2_cell_fill(first_col, Some(accent), 1, 0, 3, 3), Some(accent));
+        assert_eq!(
+            medium_style2_cell_fill(first_col, Some(accent), 1, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        let last_row = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: true,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(medium_style2_cell_fill(last_row, Some(accent), 2, 1, 3, 3), Some(accent));
+        let last_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: true,
+            band_col: false,
+        });
+        assert_eq!(medium_style2_cell_fill(last_col, Some(accent), 1, 2, 3, 3), Some(accent));
+        assert_eq!(
+            medium_style2_cell_fill(last_col, Some(accent), 1, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        let band_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            medium_style2_cell_fill(band_col, Some(accent), 1, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(band_col, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(band_col, Some(accent), 2, 2, 3, 3),
+            Some([208, 216, 232])
+        );
     }
 }
