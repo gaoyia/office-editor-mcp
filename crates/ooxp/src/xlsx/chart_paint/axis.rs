@@ -144,7 +144,7 @@ fn read_tick_format_kind(axis: &Element, percent_stacked: bool) -> Result<TickFo
     }
 }
 
-fn read_cat_crosses(plot: &Element) -> Result<(Option<f64>, CatCrosses), Error> {
+fn read_cat_crosses(plot: &Element, slide: bool) -> Result<(Option<f64>, CatCrosses), Error> {
     let cats: Vec<_> = plot
         .element_children()
         .filter(|e| e.local_name() == "catAx")
@@ -158,8 +158,13 @@ fn read_cat_crosses(plot: &Element) -> Result<(Option<f64>, CatCrosses), Error> 
     let crosses = cat
         .child_by_local("crosses")
         .and_then(|e| e.attr_local("val"));
+    // Official PowerPoint 16 Export of catAx crosses=autoZero plus
+    // crossesAt matches a package that only writes crossesAt. Excel
+    // leftover still rejects the pair. Other crosses values stay NI.
     if cat.child_by_local("crossesAt").is_some() && crosses.is_some() {
-        return Err(unsupported());
+        if !(slide && crosses == Some("autoZero")) {
+            return Err(unsupported());
+        }
     }
     if let Some(el) = cat.child_by_local("crossesAt") {
         let value = el
@@ -229,15 +234,25 @@ fn is_integer_power(value: f64, base: f64) -> bool {
 }
 impl Spec {
     pub fn read(plot: &Element) -> Result<Self, Error> {
-        Self::read_plot(plot, false)
+        Self::read_plot(plot, false, false)
     }
 
     /// Official Excel 16 percentStacked valAx writes numFmt 0% sourceLinked=1.
     pub fn read_percent_stacked(plot: &Element) -> Result<Self, Error> {
-        Self::read_plot(plot, true)
+        Self::read_plot(plot, true, false)
     }
 
-    fn read_plot(plot: &Element, percent_stacked: bool) -> Result<Self, Error> {
+    /// Slide-only: catAx may write crosses=autoZero together with crossesAt.
+    pub fn read_slide(plot: &Element) -> Result<Self, Error> {
+        Self::read_plot(plot, false, true)
+    }
+
+    /// Slide-only percentStacked axis, including autoZero plus crossesAt.
+    pub fn read_percent_stacked_slide(plot: &Element) -> Result<Self, Error> {
+        Self::read_plot(plot, true, true)
+    }
+
+    fn read_plot(plot: &Element, percent_stacked: bool, slide: bool) -> Result<Self, Error> {
         let axes: Vec<_> = plot
             .element_children()
             .filter(|e| e.local_name() == "valAx")
@@ -249,7 +264,7 @@ impl Spec {
             return Ok(Self::default());
         };
         let mut spec = Self::read_axis_kind(axis, percent_stacked)?;
-        let (crosses_at, cat_crosses) = read_cat_crosses(plot)?;
+        let (crosses_at, cat_crosses) = read_cat_crosses(plot, slide)?;
         spec.crosses_at = crosses_at;
         spec.cat_crosses = cat_crosses;
         // Official F19 evidence is linear autoZero only. catAx crosses are

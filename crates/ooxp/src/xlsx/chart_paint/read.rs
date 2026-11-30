@@ -2543,9 +2543,19 @@ pub(super) fn read_chart_hosted(
         let sec = locked_secondary.as_ref().unwrap();
         (sec.primary, None, false, true)
     } else if stacking == Stacking::PercentStacked {
-        (axis::Spec::read_percent_stacked(plot)?, None, false, true)
+        let spec = if slide {
+            axis::Spec::read_percent_stacked_slide(plot)?
+        } else {
+            axis::Spec::read_percent_stacked(plot)?
+        };
+        (spec, None, false, true)
     } else {
-        (axis::Spec::read(plot)?, None, false, true)
+        let spec = if slide {
+            axis::Spec::read_slide(plot)?
+        } else {
+            axis::Spec::read(plot)?
+        };
+        (spec, None, false, true)
     };
     // Official PowerPoint 16 Export of percentStacked with omitted min/max
     // and General numFmt still paints a 0..1 percent axis. Apply that

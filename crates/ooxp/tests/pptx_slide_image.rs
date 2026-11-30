@@ -15070,6 +15070,39 @@ fn frame_solid_ln_export() {
     );
 }
 
+fn cat_crosses_at_keep_auto_xml(xml: String) -> String {
+    let start = xml.find("<c:catAx>").expect("catAx start");
+    let end = xml.find("</c:catAx>").expect("catAx end");
+    let mut block = xml[start..end].to_string();
+    assert!(
+        block.contains(r#"crosses val="autoZero""#),
+        "fixture must keep catAx crosses=autoZero"
+    );
+    if !block.contains("crossesAt") {
+        block.push_str(r#"<c:crossesAt val="2"/>"#);
+    }
+    let xml = format!("{}{}{}", &xml[..start], block, &xml[end..]);
+    assert!(
+        xml.contains(r#"crosses val="autoZero""#) && xml.contains(r#"crossesAt val="2""#),
+        "missing autoZero plus crossesAt"
+    );
+    xml
+}
+
+#[test]
+fn cat_crosses_at_with_auto_export() {
+    // Official PowerPoint 16 Export of catAx crosses=autoZero plus
+    // crossesAt matches a package that only writes crossesAt. A slide
+    // honors crossesAt and paints the chart. Residuals stay under review.
+    // Excel leftover still rejects the pair. leftover_3d is unchanged.
+    export_chart_ok(
+        "cht-axis-crossesat",
+        "col",
+        series_ser_two(),
+        Some(cat_crosses_at_keep_auto_xml),
+    );
+}
+
 #[test]
 fn ole_preview_picture_is_painted() {
     let deck = ole_preview_deck("ole-preview");
