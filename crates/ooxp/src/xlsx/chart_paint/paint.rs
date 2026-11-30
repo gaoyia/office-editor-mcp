@@ -3857,13 +3857,21 @@ fn draw_scatter_value_labels(
                 MarkerKind::None => 0.0,
                 MarkerKind::Shaped { size, .. } => size / 2.0,
             };
+            let w = label_block_width(canvas, font, gdi, &text, px, key.is_some());
+            let (lx, top) = match ser.value_label {
+                Some(ValueLabel::Top) => (x - w / 2.0, y - h - pad - marker_r),
+                Some(ValueLabel::Bottom) => (x - w / 2.0, y + pad + marker_r),
+                Some(ValueLabel::Left) => (x - pad - marker_r - w, y - h / 2.0),
+                Some(ValueLabel::Center) => (x - w / 2.0, y - h / 2.0),
+                _ => (x + pad + marker_r, y - h / 2.0),
+            };
             draw_label_block(
                 canvas,
                 font,
                 gdi,
                 &text,
-                x + pad + marker_r,
-                y - h / 2.0,
+                lx,
+                top,
                 px,
                 key,
             );
@@ -5723,6 +5731,25 @@ pub(super) fn draw_value_labels(
                         MarkerKind::Shaped { size, .. } => size / 2.0,
                     };
                     (x - w / 2.0, y - h - pad - marker_r)
+                }
+                ValueLabel::Bottom => {
+                    let x = plot.x + slot * (ci as f64 + 0.5);
+                    let marker_r = match ser.marker {
+                        MarkerKind::None => 0.0,
+                        MarkerKind::Shaped { size, .. } => size / 2.0,
+                    };
+                    (x - w / 2.0, y + pad + marker_r)
+                }
+                ValueLabel::Left => {
+                    let x = plot.x
+                        + slot * (ci as f64 + 0.5)
+                        - pad
+                        - w
+                        - match ser.marker {
+                            MarkerKind::None => 0.0,
+                            MarkerKind::Shaped { size, .. } => size / 2.0,
+                        };
+                    (x, y - h / 2.0)
                 }
                 ValueLabel::OutsideEnd | ValueLabel::InsideEnd => {
                     let x = plot.x

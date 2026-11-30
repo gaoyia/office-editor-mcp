@@ -601,13 +601,24 @@ pub(super) fn paint_bubble(
                     .then_some(series_label_color(chart, ser, i));
                 let h = value_label_height(font, gdi.as_ref(), label_px);
                 let pad = canvas.dpi.pt_to_px_font(4.0);
+                let w = label_block_width(canvas, font, gdi.as_ref(), &text, label_px, key.is_some());
+                // Official-like bubble dLblPos reuses the scatter label
+                // sides. Close-enough; size text is unchanged. Excel
+                // leftover still rejects non-default positions.
+                let (lx, top) = match ser.value_label {
+                    Some(ValueLabel::Top) => (px - w / 2.0, py - r - pad - h),
+                    Some(ValueLabel::Bottom) => (px - w / 2.0, py + r + pad),
+                    Some(ValueLabel::Left) => (px - r - pad - w, py - h / 2.0),
+                    Some(ValueLabel::Center) => (px - w / 2.0, py - h / 2.0),
+                    _ => (px + r + pad, py - h / 2.0),
+                };
                 draw_label_block(
                     canvas,
                     font,
                     gdi.as_ref(),
                     &text,
-                    px + r + pad,
-                    py - h / 2.0,
+                    lx,
+                    top,
                     label_px,
                     key,
                 );
@@ -652,7 +663,7 @@ pub(super) fn paint_stock(
         .unwrap_or(0)
         .max(chart.categories.len())
         .max(1);
-    draw_val_grid_y_only(canvas, chart, &plot, &scale, font, gdi.as_ref(), label_px, n);
+    draw_val_grid_y_only(canvas, chart, &plot, &scale, font, gdi.as_ref(), label_px, n, true);
     let ohlc = chart.series.len() == 4;
     let (open, high, low, close) = if ohlc {
         (
@@ -1126,23 +1137,35 @@ fn draw_val_grid(
     gdi: Option<&super::super::chart_gdi::Face>,
     label_px: f32,
 ) {
-    draw_val_grid_y_only(canvas, chart, plot, y_scale, font, gdi, label_px, 0);
+    draw_val_grid_y_only(
+        canvas,
+        chart,
+        plot,
+        y_scale,
+        font,
+        gdi,
+        label_px,
+        0,
+        !x_scale.deleted,
+    );
     let xt = tick_values(x_scale.min, x_scale.max, x_scale.major);
     for t in &xt {
         let x = x_map(*t, x_scale.min, x_scale.max, plot, x_scale.reversed);
         canvas.stroke_segment(x, plot.y, x, plot.y + plot.h, 1.0, [220, 220, 220]);
-        let s = fmt_tick_with(*t, x_scale.tick_format);
-        let w = text_width(font, gdi, &s, label_px);
-        draw_text(
-            canvas,
-            font,
-            gdi,
-            &s,
-            x - w / 2.0,
-            plot.y + plot.h + canvas.dpi.scale_f(3.0),
-            label_px,
-            [0, 0, 0],
-        );
+        if x_scale.value_labels_visible() {
+            let s = fmt_tick_with(*t, x_scale.tick_format);
+            let w = text_width(font, gdi, &s, label_px);
+            draw_text(
+                canvas,
+                font,
+                gdi,
+                &s,
+                x - w / 2.0,
+                plot.y + plot.h + canvas.dpi.scale_f(3.0),
+                label_px,
+                [0, 0, 0],
+            );
+        }
     }
 }
 
@@ -1155,8 +1178,9 @@ fn draw_val_grid_y_only(
     gdi: Option<&super::super::chart_gdi::Face>,
     label_px: f32,
     n_cat: usize,
+    draw_horizontal_axis: bool,
 ) {
-    let hide_val = scale.hide_tick_labels;
+    let hide_val = !scale.value_labels_visible();
     let ticks = tick_values(scale.min, scale.max, scale.major);
     for t in &ticks {
         let y = y_map(*t, scale.min, scale.max, plot, scale.log_base, scale.reversed);
@@ -1178,15 +1202,19 @@ fn draw_val_grid_y_only(
             );
         }
     }
-    canvas.stroke_segment(plot.x, plot.y, plot.x, plot.y + plot.h, 1.0, [0, 0, 0]);
-    canvas.stroke_segment(
-        plot.x,
-        plot.y + plot.h,
-        plot.x + plot.w,
-        plot.y + plot.h,
-        1.0,
-        [0, 0, 0],
-    );
+    if !scale.deleted {
+        canvas.stroke_segment(plot.x, plot.y, plot.x, plot.y + plot.h, 1.0, [0, 0, 0]);
+    }
+    if draw_horizontal_axis {
+        canvas.stroke_segment(
+            plot.x,
+            plot.y + plot.h,
+            plot.x + plot.w,
+            plot.y + plot.h,
+            1.0,
+            [0, 0, 0],
+        );
+    }
     if n_cat > 0 {
         for i in 0..n_cat {
             let x = cat_center(i, n_cat, plot);

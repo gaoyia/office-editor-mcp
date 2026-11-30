@@ -15933,6 +15933,172 @@ fn line_dlbl_ctr_export() {
     );
 }
 
+fn val_ax_delete_xml(xml: String) -> String {
+    let start = xml.find("<c:valAx>").expect("valAx start");
+    let end = xml.find("</c:valAx>").expect("valAx end");
+    let mut block = xml[start..end].to_string();
+    if block.contains(r#"delete val="1""#) {
+        // already set
+    } else if block.contains(r#"delete val="0""#) {
+        block = block.replacen(r#"delete val="0""#, r#"delete val="1""#, 1);
+    } else {
+        block.push_str(r#"<c:delete val="1"/>"#);
+    }
+    let xml = format!("{}{}{}", &xml[..start], block, &xml[end..]);
+    assert!(xml.contains(r#"delete val="1""#), "missing valAx delete");
+    xml
+}
+
+fn bubble_y_delete_xml(xml: String) -> String {
+    scatter_y_delete_xml(xml)
+}
+
+fn bubble_x_delete_xml(xml: String) -> String {
+    scatter_x_delete_xml(xml)
+}
+
+fn scatter_dlbl_t_xml(xml: String) -> String {
+    show_val_pos_xml(xml, "t")
+}
+
+fn scatter_dlbl_ctr_xml(xml: String) -> String {
+    show_val_pos_xml(xml, "ctr")
+}
+
+fn scatter_dlbl_l_xml(xml: String) -> String {
+    show_val_pos_xml(xml, "l")
+}
+
+fn bubble_dlbl_t_xml(xml: String) -> String {
+    show_val_pos_xml(xml, "t")
+}
+
+fn line_dlbl_l_xml(xml: String) -> String {
+    show_val_pos_xml(xml, "l")
+}
+
+fn line_dlbl_b_xml(xml: String) -> String {
+    show_val_pos_xml(xml, "b")
+}
+
+#[test]
+fn area_val_ax_delete_export() {
+    // Official PowerPoint 16 Export of standard-area valAx delete=1 hides
+    // the value axis line and labels. A slide no longer skips the chart.
+    // Excel leftover still rejects the encoding. Residuals stay under review.
+    export_chart_ok(
+        "cht-area-valax-delete",
+        "area",
+        series_ser_two(),
+        Some(val_ax_delete_xml),
+    );
+}
+
+#[test]
+fn bubble_y_delete_export() {
+    // Official PowerPoint 16 Export of bubble y valAx delete=1 hides
+    // that axis line and labels. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-bubble-y-delete",
+        "bubble",
+        bubble_three(),
+        Some(bubble_y_delete_xml),
+    );
+}
+
+#[test]
+fn bubble_x_delete_export() {
+    // Official PowerPoint 16 Export of bubble x valAx delete=1 hides
+    // that axis line and labels. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-bubble-x-delete",
+        "bubble",
+        bubble_three(),
+        Some(bubble_x_delete_xml),
+    );
+}
+
+#[test]
+fn scatter_dlbl_t_export() {
+    // Official PowerPoint 16 Export of scatter dLblPos=t places value
+    // labels above the marker. A slide no longer skips the chart.
+    // Excel leftover still rejects the position. Residuals stay under review.
+    export_chart_ok(
+        "cht-scatter-dlbl-t",
+        "scatter",
+        scatter_series(),
+        Some(scatter_dlbl_t_xml),
+    );
+}
+
+#[test]
+fn scatter_dlbl_ctr_export() {
+    // Official PowerPoint 16 Export of scatter dLblPos=ctr places value
+    // labels on the point. Residuals stay under review. Excel leftover
+    // still rejects the position.
+    export_chart_ok(
+        "cht-scatter-dlbl-ctr",
+        "scatter",
+        scatter_series(),
+        Some(scatter_dlbl_ctr_xml),
+    );
+}
+
+#[test]
+fn scatter_dlbl_l_export() {
+    // Official PowerPoint 16 Export of scatter dLblPos=l places value
+    // labels to the left of the marker. Residuals stay under review.
+    // Excel leftover still rejects the position.
+    export_chart_ok(
+        "cht-scatter-dlbl-l",
+        "scatter",
+        scatter_series(),
+        Some(scatter_dlbl_l_xml),
+    );
+}
+
+#[test]
+fn bubble_dlbl_t_export() {
+    // Official PowerPoint 16 Export of bubble dLblPos=t places value
+    // labels above the bubble. Residuals stay under review. Excel
+    // leftover still rejects the position.
+    export_chart_ok(
+        "cht-bubble-dlbl-t",
+        "bubble",
+        bubble_three(),
+        Some(bubble_dlbl_t_xml),
+    );
+}
+
+#[test]
+fn line_dlbl_l_export() {
+    // Official PowerPoint 16 Export of line dLblPos=l places value
+    // labels to the left of the marker. Residuals stay under review.
+    // Excel leftover still rejects the position.
+    export_chart_ok(
+        "cht-line-dlbl-l",
+        "line",
+        series_ser_two(),
+        Some(line_dlbl_l_xml),
+    );
+}
+
+#[test]
+fn line_dlbl_b_export() {
+    // Official PowerPoint 16 Export of line dLblPos=b places value
+    // labels below the marker. Residuals stay under review. Excel
+    // leftover still rejects the position.
+    export_chart_ok(
+        "cht-line-dlbl-b",
+        "line",
+        series_ser_two(),
+        Some(line_dlbl_b_xml),
+    );
+}
+
+
 
 #[test]
 fn ole_preview_picture_is_painted() {

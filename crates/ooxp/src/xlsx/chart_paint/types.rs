@@ -185,6 +185,13 @@ pub(super) enum ValueLabel {
     /// rejects this position.
     InsideBase,
     Right,
+    /// Slide-only official-like line or scatter dLblPos=l. Close-enough
+    /// placement to the left of the marker. Excel leftover still rejects
+    /// this position.
+    Left,
+    /// Slide-only official-like line dLblPos=b. Close-enough placement
+    /// below the marker. Excel leftover still rejects this position.
+    Bottom,
     /// Slide-only official-like line dLblPos=t. Close-enough placement
     /// above the marker. Excel leftover still rejects this position.
     Top,

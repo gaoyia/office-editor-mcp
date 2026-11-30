@@ -2642,16 +2642,20 @@ pub(super) fn read_chart_hosted(
     {
         return Err(unsupported());
     }
-    // Official F20 evidence is clustered column, standard line, and clustered bar.
     // Official F20 evidence is clustered column, standard line, and
     // clustered bar. Official PowerPoint 16 also paints scatter y valAx
-    // delete=1. Excel leftover still rejects scatter delete.
+    // delete=1 and standard-area valAx delete=1. Excel leftover still
+    // rejects scatter and area delete.
     if axis.deleted
         && !matches!(
             kind,
             PlotKind::ClusteredColumn | PlotKind::StandardLine | PlotKind::ClusteredBar
         )
-        && !(slide && matches!(kind, PlotKind::Scatter { .. }))
+        && !(slide
+            && matches!(
+                kind,
+                PlotKind::Scatter { .. } | PlotKind::StandardArea
+            ))
     {
         return Err(unsupported());
     }
@@ -6053,7 +6057,12 @@ pub(super) fn read_value_label_spec(
         (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "ctr") if slide => ValueLabel::Center,
         (PlotKind::StandardLine, "r") => ValueLabel::Right,
         (PlotKind::StandardLine, "t") if slide => ValueLabel::Top,
+        (PlotKind::StandardLine, "l") if slide => ValueLabel::Left,
+        (PlotKind::StandardLine, "b") if slide => ValueLabel::Bottom,
         (PlotKind::StandardLine, "ctr") if slide => ValueLabel::Center,
+        (PlotKind::Scatter { .. }, "t") if slide => ValueLabel::Top,
+        (PlotKind::Scatter { .. }, "l") if slide => ValueLabel::Left,
+        (PlotKind::Scatter { .. }, "ctr") if slide => ValueLabel::Center,
         (PlotKind::StandardArea, "ctr" | "t" | "outEnd") => ValueLabel::Center,
         (PlotKind::Pie, "ctr" | "inEnd" | "bestFit" | "outEnd") => ValueLabel::Center,
         (PlotKind::Scatter { .. }, "r") => ValueLabel::Right,
