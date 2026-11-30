@@ -8060,6 +8060,10 @@ fn paint_table(
     let fonts = minor_fonts(pkg);
     let style = medium_style2_look(tbl);
     let accent1 = style.and_then(|_| medium_style2_accent_color(pkg, tbl));
+    let style1 = medium_style1_look(tbl);
+    let accent_s1 = style1.and_then(|_| medium_style1_accent_color(pkg, tbl));
+    let style4 = medium_style4_look(tbl);
+    let accent_s4 = style4.and_then(|_| medium_style4_accent_color(pkg, tbl));
     let rows: Vec<&Element> = tbl
         .element_children()
         .filter(|el| el.local_name() == "tr")
@@ -8110,6 +8114,24 @@ fn paint_table(
             xs.len().saturating_sub(1),
         ) {
             fill_rect(rgb, width, height, px, py, cw, ch, color);
+        } else if let Some(color) = medium_style1_cell_fill(
+            style1,
+            accent_s1,
+            span.row,
+            span.col,
+            grid.cells.len(),
+            xs.len().saturating_sub(1),
+        ) {
+            fill_rect(rgb, width, height, px, py, cw, ch, color);
+        } else if let Some(color) = medium_style4_cell_fill(
+            style4,
+            accent_s4,
+            span.row,
+            span.col,
+            grid.cells.len(),
+            xs.len().saturating_sub(1),
+        ) {
+            fill_rect(rgb, width, height, px, py, cw, ch, color);
         }
     }
     if let Some(look) = style {
@@ -8148,6 +8170,13 @@ fn paint_table(
             &fonts,
             medium_style2_accent_text(
                 style,
+                span.row,
+                span.col,
+                grid.cells.len(),
+                xs.len().saturating_sub(1),
+            ) || medium_style1_header_text(style1, span.row),
+            medium_style1_emphasis_bold(
+                style1,
                 span.row,
                 span.col,
                 grid.cells.len(),
@@ -8335,6 +8364,12 @@ fn merge_covers_horizontal_edge(grid: &TableGrid<'_>, col: usize, edge: usize) -
 const TABLE_GRID_LN: &[&str] = &["lnL", "lnR", "lnT", "lnB", "lnTlToBr", "lnBlToTr"];
 /// 去掉表样式且单元格没有显式边线时，PowerPoint 16.0 用 2 像素、50% 黑叠在已有像素上画网格。
 const DEFAULT_TABLE_GRID_PX: i32 = 2;
+/// MS-OE376「No Style, Table Grid」。官方与去掉 tableStyleId 的默认 2px 50% 黑网格相同。
+const TABLE_GRID_STYLE_ID: &str = "{5940675A-B579-460E-94D1-54222C63F5DA}";
+
+fn is_builtin_table_grid_style(id: &str) -> bool {
+    id.trim().eq_ignore_ascii_case(TABLE_GRID_STYLE_ID)
+}
 
 /// 单元格显式正交实线边框：不透明纯色或已有配色，线宽按 EMU。虚线和对角线不在这里发明。
 fn paint_explicit_table_borders(
@@ -8414,9 +8449,14 @@ fn paint_explicit_cell_edge(
 
 fn should_paint_default_table_grid(tbl: &Element) -> bool {
     if let Some(pr) = tbl.child_by_local("tblPr") {
-        if pr.child_by_local("tableStyleId").is_some() || pr.child_by_local("tableStyle").is_some()
-        {
+        if pr.child_by_local("tableStyle").is_some() {
             return false;
+        }
+        if let Some(id) = pr.child_by_local("tableStyleId") {
+            // 内置 No Style, Table Grid 仍走已有默认灰边；其它 tableStyleId 不加这套网格。
+            if !is_builtin_table_grid_style(&id.text_content()) {
+                return false;
+            }
         }
     }
     !tbl.element_children()
@@ -8686,6 +8726,48 @@ fn medium_style2_scheme(id: &str) -> Option<&'static str> {
         .map(|(_, slot)| *slot)
 }
 
+/// MS-OE376 Medium Style 1：底样式用 dk1，Accent 1–6 把 dk1 换成对应 accent。
+/// 官方锁定：表头等于主题槽本色；正文带是 80% 线性 sRGB tint 与白；无表头/末行白条。
+/// firstCol / lastRow / lastCol 不改填色。
+const MEDIUM_STYLE_1_SCHEMES: &[(&str, &str)] = &[
+    ("{B301B821-A1FF-4177-AEE7-76D212191A09}", "accent1"),
+    ("{9DCAF9ED-07DC-4A11-8D7F-57B35C25682E}", "accent2"),
+    ("{1FECB4D8-DB02-4DC6-A0A2-4F2EBAE1DC90}", "accent3"),
+    ("{1E171933-4619-4E11-9A3F-F7608DF75F80}", "accent4"),
+    ("{FABFCF23-3B69-468F-B69F-88F6DE6A72F2}", "accent5"),
+    ("{10A1B5D5-9B99-4C35-A422-299274C87663}", "accent6"),
+    ("{793D81CF-94F2-401A-BA57-92F5A7B2D0C5}", "dk1"),
+];
+
+fn medium_style1_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    MEDIUM_STYLE_1_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
+
+/// MS-OE376 Medium Style 4：底样式用 dk1，Accent 1–6 把 dk1 换成对应 accent。
+/// 官方锁定（firstRow+bandRow）：表头是 80% tint，正文带是 60% / 80%；无白条。
+/// firstCol / lastRow / lastCol 不改填色。未导出的 firstRow=0 或 bandRow=0 不发明。
+const MEDIUM_STYLE_4_SCHEMES: &[(&str, &str)] = &[
+    ("{69CF1AB2-1976-4502-BF36-3FF5EA218861}", "accent1"),
+    ("{8A107856-5554-42FB-B03E-39F5DBC370BA}", "accent2"),
+    ("{0505E3EF-67EA-436B-97B2-0124C06EBD24}", "accent3"),
+    ("{C4B1156A-380E-4F78-BDF5-A606A8083BF9}", "accent4"),
+    ("{22838BEF-8BB2-4498-84A7-C5851F593DF1}", "accent5"),
+    ("{16D9F66E-5EB9-4882-86FB-DCBF35E3C3E4}", "accent6"),
+    ("{D7AC3CCA-C797-4891-BE02-D94E43425B78}", "dk1"),
+];
+
+fn medium_style4_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    MEDIUM_STYLE_4_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
+
 struct MinorFonts {
     latin: String,
     ea: String,
@@ -8743,9 +8825,24 @@ struct MediumStyle2Look {
 }
 
 fn medium_style2_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, medium_style2_scheme)
+}
+
+fn medium_style1_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, medium_style1_scheme)
+}
+
+fn medium_style4_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, medium_style4_scheme)
+}
+
+fn table_style_look(
+    tbl: &Element,
+    scheme: fn(&str) -> Option<&'static str>,
+) -> Option<MediumStyle2Look> {
     let pr = tbl.child_by_local("tblPr")?;
     let id = pr.child_by_local("tableStyleId")?.text_content();
-    let _ = medium_style2_scheme(&id)?;
+    let _ = scheme(&id)?;
     Some(MediumStyle2Look {
         first_row: matches!(pr.attr("firstRow"), Some("1" | "true")),
         band_row: matches!(pr.attr("bandRow"), Some("1" | "true")),
@@ -8773,6 +8870,22 @@ fn medium_style2_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
         .text_content();
     theme_scheme_color(pkg, medium_style2_scheme(&id)?)
 }
+fn medium_style1_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let id = tbl
+        .child_by_local("tblPr")?
+        .child_by_local("tableStyleId")?
+        .text_content();
+    theme_scheme_color(pkg, medium_style1_scheme(&id)?)
+}
+
+fn medium_style4_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let id = tbl
+        .child_by_local("tblPr")?
+        .child_by_local("tableStyleId")?
+        .text_content();
+    theme_scheme_color(pkg, medium_style4_scheme(&id)?)
+}
+
 
 fn srgb8_to_linear(c: u8) -> f64 {
     let u = f64::from(c) / 255.0;
@@ -8847,6 +8960,104 @@ fn medium_style2_cell_fill(
         return Some(tint_toward_white_linear_srgb(accent, t));
     }
     None
+}
+
+const MEDIUM_STYLE1_BAND_TINT: f64 = 0.80;
+
+fn medium_style1_band_color(accent: [u8; 3], even: bool) -> [u8; 3] {
+    if even {
+        tint_toward_white_linear_srgb(accent, MEDIUM_STYLE1_BAND_TINT)
+    } else {
+        [255, 255, 255]
+    }
+}
+
+fn medium_style1_cell_fill(
+    style: Option<MediumStyle2Look>,
+    accent: Option<[u8; 3]>,
+    row_index: usize,
+    col_index: usize,
+    _row_count: usize,
+    _col_count: usize,
+) -> Option<[u8; 3]> {
+    let look = style?;
+    let accent = accent?;
+    if look.first_row && row_index == 0 {
+        return Some(accent);
+    }
+    // 官方 firstCol / lastRow / lastCol 不把格子改成主题色。
+    if look.band_row {
+        let body = if look.first_row {
+            row_index.checked_sub(1)?
+        } else {
+            row_index
+        };
+        return Some(medium_style1_band_color(accent, body % 2 == 0));
+    }
+    if look.band_col {
+        return Some(medium_style1_band_color(accent, col_index % 2 == 0));
+    }
+    if look.first_row {
+        // firstRow 开、带色关：正文为白。
+        return Some([255, 255, 255]);
+    }
+    None
+}
+
+fn medium_style1_header_text(style: Option<MediumStyle2Look>, row_index: usize) -> bool {
+    style.is_some_and(|look| look.first_row && row_index == 0)
+}
+
+fn medium_style1_emphasis_bold(
+    style: Option<MediumStyle2Look>,
+    row_index: usize,
+    col_index: usize,
+    row_count: usize,
+    col_count: usize,
+) -> bool {
+    let Some(look) = style else {
+        return false;
+    };
+    // 表头已经走浅色加粗，这里只给 firstCol / lastCol / lastRow 的非表头格子加粗、不改字色。
+    if look.first_row && row_index == 0 {
+        return false;
+    }
+    if look.last_row && row_count > 0 && row_index + 1 == row_count {
+        return true;
+    }
+    if look.first_col && col_index == 0 {
+        return true;
+    }
+    if look.last_col && col_count > 0 && col_index + 1 == col_count {
+        return true;
+    }
+    false
+}
+
+fn medium_style4_cell_fill(
+    style: Option<MediumStyle2Look>,
+    accent: Option<[u8; 3]>,
+    row_index: usize,
+    _col_index: usize,
+    _row_count: usize,
+    _col_count: usize,
+) -> Option<[u8; 3]> {
+    let look = style?;
+    let accent = accent?;
+    // 只锁定官方已导出的 firstRow + bandRow。firstRow=0 或 bandRow=0 不发明。
+    if !look.first_row || !look.band_row {
+        return None;
+    }
+    if row_index == 0 {
+        return Some(tint_toward_white_linear_srgb(accent, MEDIUM_STYLE2_BAND2_TINT));
+    }
+    let body = row_index.checked_sub(1)?;
+    let t = if body % 2 == 0 {
+        MEDIUM_STYLE2_BAND1_TINT
+    } else {
+        MEDIUM_STYLE2_BAND2_TINT
+    };
+    Some(tint_toward_white_linear_srgb(accent, t))
 }
 
 fn paint_medium_style2_header_bottom_bar(
@@ -8958,6 +9169,7 @@ fn paint_cell_text(
     tc: &Element,
     fonts: &MinorFonts,
     header: bool,
+    emphasis_bold: bool,
     x: i32,
     y: i32,
     w: i32,
@@ -8984,7 +9196,7 @@ fn paint_cell_text(
     let anchor = pr.and_then(|el| el.attr("anchor")).unwrap_or("t");
     let mut lines = Vec::new();
     for para in tx.element_children().filter(|el| el.local_name() == "p") {
-        lines.extend(cell_lines(pkg, part, para, fonts, header, dpi));
+        lines.extend(cell_lines(pkg, part, para, fonts, header, emphasis_bold, dpi));
     }
     paint_text_block(
         &lines,
@@ -9006,6 +9218,7 @@ fn cell_lines(
     para: &Element,
     fonts: &MinorFonts,
     header: bool,
+    emphasis_bold: bool,
     dpi: RenderDpi,
 ) -> Vec<TextLine> {
     let rpr = run_rpr(para);
@@ -9018,7 +9231,7 @@ fn cell_lines(
             if line.ea.is_empty() {
                 line.ea.clone_from(&fonts.ea);
             }
-            if header && rpr.and_then(|el| el.attr("b")).is_none() {
+            if (header || emphasis_bold) && rpr.and_then(|el| el.attr("b")).is_none() {
                 line.bold = true;
             }
             if header && rpr.and_then(|el| el.child_by_local("solidFill")).is_none() {
@@ -9038,7 +9251,7 @@ fn cell_line(
     header: bool,
     dpi: RenderDpi,
 ) -> Option<TextLine> {
-    cell_lines(pkg, part, para, fonts, header, dpi)
+    cell_lines(pkg, part, para, fonts, header, false, dpi)
         .into_iter()
         .next()
 }
@@ -17645,5 +17858,148 @@ mod tests {
             medium_style2_cell_fill(band_col, Some(accent), 2, 2, 3, 3),
             Some([208, 216, 232])
         );
+    }
+
+    #[test]
+    fn medium_style1_cell_fill_uses_slot_header_and_80_white_bands() {
+        let accent = [79, 129, 189];
+        let on = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(medium_style1_cell_fill(on, Some(accent), 0, 1, 3, 3), Some(accent));
+        assert_eq!(
+            medium_style1_cell_fill(on, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(on, Some(accent), 2, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+        let first_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: true,
+            last_row: true,
+            last_col: true,
+            band_col: false,
+        });
+        // firstCol / lastRow / lastCol do not recolor cells.
+        assert_eq!(
+            medium_style1_cell_fill(first_col, Some(accent), 1, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(first_col, Some(accent), 2, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+        let no_first = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style1_cell_fill(no_first, Some(accent), 0, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(no_first, Some(accent), 1, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+        let band_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(medium_style1_cell_fill(band_col, Some(accent), 0, 1, 3, 3), Some(accent));
+        assert_eq!(
+            medium_style1_cell_fill(band_col, Some(accent), 1, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(band_col, Some(accent), 1, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+        let no_band = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style1_cell_fill(no_band, Some(accent), 1, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+    }
+
+    #[test]
+    fn medium_style4_cell_fill_uses_80_header_and_60_80_bands_only_when_first_and_band() {
+        let accent = [79, 129, 189];
+        let on = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: true,
+            last_row: true,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(on, Some(accent), 0, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(on, Some(accent), 1, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(on, Some(accent), 2, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        let no_band = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(medium_style4_cell_fill(no_band, Some(accent), 0, 1, 3, 3), None);
+        let no_first = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(medium_style4_cell_fill(no_first, Some(accent), 0, 1, 3, 3), None);
+    }
+
+    #[test]
+    fn builtin_table_grid_style_id_is_the_ms_oe376_guid() {
+        assert!(is_builtin_table_grid_style(
+            "{5940675A-B579-460E-94D1-54222C63F5DA}"
+        ));
+        assert!(is_builtin_table_grid_style(
+            "{5940675a-b579-460e-94d1-54222c63f5da}"
+        ));
+        assert!(!is_builtin_table_grid_style(
+            "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"
+        ));
+        assert!(!is_builtin_table_grid_style(
+            "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"
+        ));
     }
 }

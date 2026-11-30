@@ -4830,6 +4830,175 @@ fn table_medium_style2_accent2_last_row_uses_accent2_and_white_bar() {
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128), [255, 255, 255]);
 }
 
+fn export_table_style_id(tag: &str, guid: &str) -> (u32, Vec<u8>) {
+    export_style_table_slide(tag, 3, 3, |xml| inject_table_style_id(xml, guid))
+}
+
+fn strip_table_style_id(xml: String) -> String {
+    let start = xml
+        .find("<a:tableStyleId>")
+        .unwrap_or_else(|| panic!("missing tableStyleId {xml}"));
+    let rel = xml[start..]
+        .find("</a:tableStyleId>")
+        .unwrap_or_else(|| panic!("unterminated tableStyleId {xml}"));
+    let end = start + rel + "</a:tableStyleId>".len();
+    let mut out = xml;
+    out.replace_range(start..end, "");
+    out
+}
+
+#[test]
+fn table_medium_style1_accent1_uses_slot_header_and_80_white_bands() {
+    let (w, rgb) = export_table_style_id(
+        "style-ms1-accent1",
+        "{B301B821-A1FF-4177-AEE7-76D212191A09}",
+    );
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+}
+
+#[test]
+fn table_medium_style1_accent2_follows_theme_accent2() {
+    let (w, rgb) = export_table_style_id(
+        "style-ms1-accent2",
+        "{9DCAF9ED-07DC-4A11-8D7F-57B35C25682E}",
+    );
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [244, 233, 233]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+}
+
+#[test]
+fn table_medium_style1_base_follows_theme_dk1() {
+    let (w, rgb) = export_table_style_id(
+        "style-ms1-base",
+        "{793D81CF-94F2-401A-BA57-92F5A7B2D0C5}",
+    );
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+}
+
+#[test]
+fn table_medium_style1_first_col_and_last_row_do_not_recolor_cells() {
+    let (w, first) = export_style_table_slide("style-ms1-firstcol", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        inject_tblpr_attr(xml, "firstCol", "1")
+    });
+    assert_eq!(pixel(&first, w, 192 + 20, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&first, w, 192 + 20, 96 + 128 + 20), [255, 255, 255]);
+    let (w2, last) = export_style_table_slide("style-ms1-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(w, w2);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+}
+
+#[test]
+fn table_medium_style1_band_col_uses_80_white_columns() {
+    let (w, rgb) = export_style_table_slide("style-ms1-bandcol", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        let xml = inject_tblpr_attr(xml, "bandRow", "0");
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 64 + 20), [233, 237, 244]);
+}
+
+#[test]
+fn table_medium_style1_header_text_is_light() {
+    let (w, empty) = export_table_style_id(
+        "style-ms1-header-text-empty",
+        "{B301B821-A1FF-4177-AEE7-76D212191A09}",
+    );
+    let (w2, painted) = export_style_table_slide_letters("style-ms1-header-text", |xml| {
+        inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}")
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 8;
+    let y1 = 96 + 64 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_white, 0, "empty header should stay accent, white={empty_white}");
+    assert!(text_white > 20, "header text should be light, white={text_white}");
+    assert_eq!(text_black, 0, "header text should not stay black, black={text_black}");
+}
+
+#[test]
+fn table_medium_style1_last_row_text_stays_bold_black() {
+    let (w, empty) = export_style_table_slide("style-ms1-lastrow-text-empty", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    let (w2, painted) = export_style_table_slide_letters("style-ms1-lastrow-text", |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    let (w3, plain) = export_style_table_slide_letters("style-ms1-lastrow-text-plain", |xml| {
+        inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}")
+    });
+    assert_eq!(w, w2);
+    assert_eq!(w, w3);
+    let x0 = 192 + 96 + 8;
+    let x1 = 192 + 192 - 8;
+    let y0 = 96 + 128 + 8;
+    let y1 = 96 + 192 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    let plain_black = count_color(&plain, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert!(empty_white > 20, "empty last row should stay white, white={empty_white}");
+    assert!(
+        text_white < empty_white,
+        "last-row ink should cover some of the white fill, text_white={text_white} empty_white={empty_white}"
+    );
+    assert!(text_black > 20, "last-row text should stay black, black={text_black}");
+    assert!(
+        text_black > plain_black,
+        "last-row text should be bolder than body, bold={text_black} plain={plain_black}"
+    );
+}
+
+#[test]
+fn table_medium_style4_accent1_uses_80_header_and_60_80_bands() {
+    let (w, rgb) = export_table_style_id(
+        "style-ms4-accent1",
+        "{69CF1AB2-1976-4502-BF36-3FF5EA218861}",
+    );
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [233, 237, 244]);
+}
+
+#[test]
+fn table_medium_style4_base_follows_theme_dk1_tints() {
+    let (w, rgb) = export_table_style_id(
+        "style-ms4-base",
+        "{D7AC3CCA-C797-4891-BE02-D94E43425B78}",
+    );
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [231, 231, 231]);
+}
+
+#[test]
+fn table_no_style_table_grid_reuses_default_grid() {
+    let (w, default) = export_style_table_slide("style-default-grid", 3, 3, strip_table_style_id);
+    let (w2, grid) = export_table_style_id(
+        "style-table-grid",
+        "{5940675A-B579-460E-94D1-54222C63F5DA}",
+    );
+    assert_eq!(w, w2);
+    assert_eq!(default, grid, "Table Grid should match the no-style default grid");
+}
+
 fn hide_shape_cnvpr(xml: String) -> String {
     let key = "<p:nvSpPr>";
     let start = xml
