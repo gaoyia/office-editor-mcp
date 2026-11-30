@@ -51,12 +51,16 @@ pub(super) struct Scale {
 }
 /// Official Excel 16 valAx formatCode values locked from Chart.Export at
 /// window DPI 106 (decimal `.`, thousands `,`). Any other code stays NI.
+/// Official PowerPoint 16 also locks slide-only formatCode=0.000
+/// (sourceLinked=0) as three fraction digits. Excel leftover still
+/// rejects that code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum TickFormat {
     #[default]
     General,
     Integer,
     Fixed2,
+    Fixed3,
     Percent,
     PercentFixed2,
     Thousands,
@@ -104,10 +108,14 @@ fn unsupported() -> Error {
 }
 
 fn read_tick_format(axis: &Element) -> Result<TickFormat, Error> {
-    read_tick_format_kind(axis, false)
+    read_tick_format_kind(axis, false, false)
 }
 
-fn read_tick_format_kind(axis: &Element, percent_stacked: bool) -> Result<TickFormat, Error> {
+fn read_tick_format_kind(
+    axis: &Element,
+    percent_stacked: bool,
+    slide: bool,
+) -> Result<TickFormat, Error> {
     let Some(el) = axis.child_by_local("numFmt") else {
         return Ok(TickFormat::General);
     };
@@ -136,6 +144,10 @@ fn read_tick_format_kind(axis: &Element, percent_stacked: bool) -> Result<TickFo
     match code {
         "0" => Ok(TickFormat::Integer),
         "0.00" => Ok(TickFormat::Fixed2),
+        // Official PowerPoint 16 Export of clustered-column valAx
+        // formatCode=0.000 sourceLinked=0 paints three decimal places
+        // on the existing tick path. Excel leftover still rejects it.
+        "0.000" if slide => Ok(TickFormat::Fixed3),
         "0%" => Ok(TickFormat::Percent),
         "0.00%" => Ok(TickFormat::PercentFixed2),
         "#,##0" => Ok(TickFormat::Thousands),
@@ -331,7 +343,7 @@ impl Spec {
                 return Err(unsupported());
             }
         }
-        let tick_format = read_tick_format_kind(axis, percent_stacked)?;
+        let tick_format = read_tick_format_kind(axis, percent_stacked, slide)?;
         // Official F20-5: valAx tickLblPos=none hides labels and releases the
         // gutter but keeps the axis line. nextTo/omitted keep current labels.
         // Other positions are left unread (same as before this lock).
@@ -1787,6 +1799,25 @@ mod tests {
             )
             .unwrap();
             assert_eq!(got.tick_format, want);
+        }
+        {
+            let xml = format!(
+                "<plotArea><valAx><scaling><min val='-8'/><max val='8'/></scaling><majorUnit val='2'/><numFmt formatCode='0.000' sourceLinked='0'/></valAx></plotArea>"
+            );
+            let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+            assert!(
+                Spec::read(&doc.root).is_err(),
+                "Excel leftover still rejects valAx formatCode=0.000"
+            );
+            let s = Spec::read_slide(&doc.root).unwrap();
+            assert_eq!(s.tick_format, TickFormat::Fixed3);
+            let got = scale_values(
+                [Some(-4.0), Some(-1.0), Some(3.0), Some(6.0)].into_iter(),
+                s,
+                10,
+            )
+            .unwrap();
+            assert_eq!(got.tick_format, TickFormat::Fixed3);
         }
         for bad in [
             "<numFmt formatCode='0.00' sourceLinked='1'/>",

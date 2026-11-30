@@ -16873,6 +16873,26 @@ fn col_dlbl_numfmt_0_000_xml(xml: String) -> String {
     show_val_numfmt_code_xml(xml, "0.000")
 }
 
+fn set_first_val_ax_numfmt(xml: String, code: &str) -> String {
+    let start = xml.find("<c:valAx>").expect("valAx");
+    let rel_end = xml[start..].find("</c:valAx>").expect("valAx close");
+    let end = start + rel_end + "</c:valAx>".len();
+    let ax = &xml[start..end];
+    let needle = r#"<c:numFmt formatCode="General" sourceLinked="1"/>"#;
+    assert!(ax.contains(needle), "unexpected first valAx numFmt");
+    let inject = format!(r#"<c:numFmt formatCode="{code}" sourceLinked="0"/>"#);
+    let ax = ax.replace(needle, &inject);
+    assert!(
+        ax.contains(&format!(r#"formatCode="{code}""#)),
+        "missing valAx numFmt {code}"
+    );
+    format!("{}{}{}", &xml[..start], ax, &xml[end..])
+}
+
+fn col_valax_numfmt_0_000_xml(xml: String) -> String {
+    set_first_val_ax_numfmt(xml, "0.000")
+}
+
 #[test]
 fn area_dash_export() {
     // Official PowerPoint 16 Export of a clustered-area series with
@@ -16926,6 +16946,21 @@ fn col_dlbl_numfmt_0_000_export() {
         "col",
         series_ser_two(),
         Some(col_dlbl_numfmt_0_000_xml),
+    );
+}
+
+#[test]
+fn col_valax_numfmt_0_000_export() {
+    // Official PowerPoint 16 Export of clustered-column valAx
+    // numFmt formatCode=0.000 sourceLinked=0 paints three decimal
+    // places on the existing tick path. Residuals stay under review.
+    // This is a locked tick literal, not a general format engine.
+    // Excel leftover still rejects the code.
+    export_chart_ok(
+        "cht-col-valax-numfmt-0-000",
+        "col",
+        series_ser_two(),
+        Some(col_valax_numfmt_0_000_xml),
     );
 }
 

@@ -6690,6 +6690,7 @@ pub(super) fn fmt_tick_with(value: f64, format: axis::TickFormat) -> String {
         axis::TickFormat::General => fmt_tick_general(value),
         axis::TickFormat::Integer => fmt_fixed_int(value, false),
         axis::TickFormat::Fixed2 => fmt_fixed(value, 2, false),
+        axis::TickFormat::Fixed3 => fmt_fixed(value, 3, false),
         axis::TickFormat::Percent => fmt_fixed_int(value * 100.0, true),
         axis::TickFormat::PercentFixed2 => fmt_fixed(value * 100.0, 2, true),
         axis::TickFormat::Thousands => fmt_thousands(value),

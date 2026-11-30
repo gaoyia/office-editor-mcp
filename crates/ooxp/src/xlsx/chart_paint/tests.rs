@@ -10740,6 +10740,13 @@
             ]
         );
         assert_eq!(
+            ticks.map(|v| fmt_tick_with(v, TickFormat::Fixed3)),
+            [
+                "-8.000", "-6.000", "-4.000", "-2.000", "0.000", "2.000", "4.000",
+                "6.000", "8.000"
+            ]
+        );
+        assert_eq!(
             ticks.map(|v| fmt_tick_with(v, TickFormat::Percent)),
             [
                 "-800%", "-600%", "-400%", "-200%", "0%", "200%", "400%", "600%",
@@ -10780,6 +10787,7 @@
             ["-8,000", "-6,000", "-2,000", "0", "2,000", "8,000"]
         );
         assert_eq!(fmt_tick_with(-0.0, TickFormat::Fixed2), "0.00");
+        assert_eq!(fmt_tick_with(-0.0, TickFormat::Fixed3), "0.000");
         assert_eq!(fmt_tick_with(-0.0, TickFormat::Percent), "0%");
         assert_eq!(fmt_tick_with(-0.0, TickFormat::Scientific2), "0.00E+00");
     }
@@ -10810,6 +10818,58 @@
         )
         .unwrap();
         assert_eq!(fixed_chart.axis.tick_format, super::axis::TickFormat::Fixed2);
+
+        let fixed3 = with_val_num_fmt(&general, "0.000");
+        let fixed3_doc = crate::xml::parse(fixed3.as_bytes()).unwrap();
+        let err = render_rgb_chart(
+            &fixed3_doc.root,
+            424,
+            265,
+            FALLBACK_ACCENTS,
+            None,
+            ChartHost::Excel,
+            None,
+            "",
+        )
+        .expect_err("Excel leftover still rejects valAx formatCode=0.000");
+        assert_eq!(err.code(), crate::error::ErrorCode::NotImplemented);
+        let fixed3_chart = read_chart(
+            &fixed3_doc.root,
+            FALLBACK_ACCENTS,
+            None,
+            "",
+            RenderDpi::DEFAULT,
+        );
+        // read_chart defaults to Excel and must still reject 0.000.
+        assert!(fixed3_chart.is_err(), "Excel read_chart rejects 0.000");
+        let fixed3_png = render_rgb_chart(
+            &fixed3_doc.root,
+            424,
+            265,
+            FALLBACK_ACCENTS,
+            None,
+            ChartHost::Slide,
+            None,
+            "",
+        )
+        .unwrap();
+        let general_slide_png = render_rgb_chart(
+            &general_doc.root,
+            424,
+            265,
+            FALLBACK_ACCENTS,
+            None,
+            ChartHost::Slide,
+            None,
+            "",
+        )
+        .unwrap();
+        let general_slide_x = first_axis_x(&general_slide_png);
+        let fixed3_x = first_axis_x(&fixed3_png);
+        assert!(
+            fixed3_x > general_slide_x + 8,
+            "0.000 tick labels must widen the left gutter; general={general_slide_x} fixed3={fixed3_x}"
+        );
 
         let general_png = render_rgb_chart(
             &general_doc.root,
