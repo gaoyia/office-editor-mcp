@@ -1825,6 +1825,28 @@ pub(super) fn paint(
         } else {
             (Vec::new(), Vec::new(), plot_r)
         };
+    // Slide-only close-enough axis-title bands: one label-em so the rotated
+    // val title sits left of the ticks and the cat title sits below the
+    // category labels. Not a unique official inset lock. Excel leftover
+    // keeps the existing unpainted layout.
+    if matches!(host, ChartHost::Slide) {
+        let band = em.ceil() as i32;
+        if chart.val_axis_title.as_ref().is_some_and(|s| !s.is_empty()) {
+            axis_x += band;
+            plot_x = axis_x + 1;
+            if plot_r <= plot_x {
+                return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+            }
+        }
+        if chart.cat_axis_title.as_ref().is_some_and(|s| !s.is_empty())
+            && scale.category_labels_below()
+        {
+            plot_b -= band;
+            if plot_b <= plot_y {
+                return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
+            }
+        }
+    }
     let plot = Rect {
         x: f64::from(plot_x),
         y: f64::from(plot_y),
@@ -2314,6 +2336,21 @@ pub(super) fn paint(
             );
         }
     }
+    if matches!(host, ChartHost::Slide) {
+        draw_axis_titles(
+            canvas,
+            font,
+            gdi.as_ref(),
+            label_px,
+            &plot,
+            axis_x,
+            widest_tick,
+            category_y,
+            chart.cat_axis_title.as_deref(),
+            chart.val_axis_title.as_deref(),
+            scale.category_labels_above(),
+        );
+    }
     if !title_lines.is_empty() {
         let face = title_face.as_ref().or(gdi.as_ref());
         draw_chart_title(canvas, font, face, &title_lines, title_px, title_top);
@@ -2454,6 +2491,99 @@ fn draw_official_like_trendline_err_bars(
             }
         }
     }
+}
+
+/// Horizontal (bar-chart) counterpart: error bars run along the value axis,
+/// and the linear trendline is mapped through bar mid-rows. Close-enough,
+/// not a unique official cap or domain lock.
+fn draw_official_like_trendline_err_bars_h(
+    canvas: &mut Canvas,
+    ser: &Series,
+    samples: &[(f64, f64, f64)],
+    x_at: impl Fn(f64) -> f64,
+) {
+    const STROKE_W: f64 = 1.0;
+    const CAP_HALF: f64 = 2.0;
+    if let Some(trend) = ser.trendline {
+        if matches!(trend.kind, TrendlineKind::Linear) {
+            draw_official_like_linear_trendline_h(canvas, samples, &x_at, STROKE_W);
+        }
+    }
+    if let Some(bars) = ser.err_bars {
+        for &(_, y, cy) in samples {
+            let plus = y + bars.fixed_val;
+            let minus = y - bars.fixed_val;
+            let (v_hi, v_lo) = match bars.typ {
+                ErrBarType::Both => (plus, minus),
+                ErrBarType::Plus => (plus, y),
+                ErrBarType::Minus => (y, minus),
+            };
+            let x1 = x_at(v_hi);
+            let x2 = x_at(v_lo);
+            canvas.stroke_segment(x1, cy, x2, cy, STROKE_W, INK);
+            if bars.end_caps {
+                if !matches!(bars.typ, ErrBarType::Minus) {
+                    canvas.stroke_segment(x1, cy - CAP_HALF, x1, cy + CAP_HALF, STROKE_W, INK);
+                }
+                if !matches!(bars.typ, ErrBarType::Plus) {
+                    canvas.stroke_segment(x2, cy - CAP_HALF, x2, cy + CAP_HALF, STROKE_W, INK);
+                }
+            }
+        }
+    }
+}
+
+fn draw_official_like_linear_trendline_h(
+    canvas: &mut Canvas,
+    samples: &[(f64, f64, f64)],
+    x_at: &impl Fn(f64) -> f64,
+    stroke_w: f64,
+) {
+    let pts: Vec<(f64, f64)> = samples
+        .iter()
+        .filter(|(x, y, _)| x.is_finite() && y.is_finite())
+        .map(|(x, y, _)| (*x, *y))
+        .collect();
+    if pts.len() < 2 {
+        return;
+    }
+    let n = pts.len() as f64;
+    let sum_x: f64 = pts.iter().map(|p| p.0).sum();
+    let sum_y: f64 = pts.iter().map(|p| p.1).sum();
+    let sum_xx: f64 = pts.iter().map(|p| p.0 * p.0).sum();
+    let sum_xy: f64 = pts.iter().map(|p| p.0 * p.1).sum();
+    let denom = n * sum_xx - sum_x * sum_x;
+    if denom.abs() < 1e-12 {
+        return;
+    }
+    let slope = (n * sum_xy - sum_x * sum_y) / denom;
+    let intercept = (sum_y - slope * sum_x) / n;
+    let x0 = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let x1 = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+    if !x0.is_finite() || !x1.is_finite() || (x1 - x0).abs() < 1e-12 {
+        return;
+    }
+    let Some(left) = samples
+        .iter()
+        .filter(|(x, _, _)| x.is_finite())
+        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+    else {
+        return;
+    };
+    let Some(right) = samples
+        .iter()
+        .filter(|(x, _, _)| x.is_finite())
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+    else {
+        return;
+    };
+    if (right.0 - left.0).abs() < 1e-12 {
+        return;
+    }
+    let cy = |x: f64| left.2 + (x - left.0) / (right.0 - left.0) * (right.2 - left.2);
+    let y0 = intercept + slope * x0;
+    let y1 = intercept + slope * x1;
+    canvas.stroke_segment(x_at(y0), cy(x0), x_at(y1), cy(x1), stroke_w, INK);
 }
 
 fn draw_official_like_linear_trendline(
@@ -4117,6 +4247,36 @@ pub(super) fn draw_clustered_bars(
             draw_bar_value(canvas, ser, ci, value, [x0, y0, x1, y1], color);
         }
     }
+    for (si, ser) in group.iter().enumerate() {
+        if ser.trendline.is_none() && ser.err_bars.is_none() {
+            continue;
+        }
+        let mut samples = Vec::new();
+        for (ci, value) in ser.values.iter().enumerate() {
+            let Some(v) = value.filter(|n| n.is_finite()) else {
+                continue;
+            };
+            let origin =
+                category_slot_origin(plot, ci, chart.categories.len(), chart.cats_from_bottom) + side;
+            let place = if chart.cats_from_bottom {
+                n_ser.saturating_sub(1).saturating_sub(si)
+            } else {
+                si
+            };
+            let y = origin + place as f64 * bar_h * (1.0 - overlap);
+            samples.push((ci as f64, v, y + bar_h * 0.5));
+        }
+        let x_at = |v: f64| {
+            x_of_dir(
+                v.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                reversed,
+            )
+        };
+        draw_official_like_trendline_err_bars_h(canvas, ser, &samples, x_at);
+    }
 }
 
 /// OutsideEnd and InsideEnd on horizontal bars follow the same category/cluster
@@ -4591,6 +4751,31 @@ pub(super) fn draw_bars(
             }
             draw_bar_value(canvas, ser, ci, value, bounds, color);
         }
+    }
+    for (si, ser) in group.iter().enumerate() {
+        if ser.trendline.is_none() && ser.err_bars.is_none() {
+            continue;
+        }
+        let mut samples = Vec::new();
+        for (ci, value) in ser.values.iter().enumerate() {
+            let Some(v) = value.filter(|n| n.is_finite()) else {
+                continue;
+            };
+            let origin = plot.x + slot * ci as f64 + side;
+            let x = origin + si as f64 * bar_w * (1.0 - overlap);
+            samples.push((ci as f64, v, x + bar_w * 0.5));
+        }
+        let y_at = |v: f64| {
+            y_map(
+                v.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                log_base,
+                reversed,
+            )
+        };
+        draw_official_like_trendline_err_bars(canvas, ser, &samples, y_at);
     }
 }
 

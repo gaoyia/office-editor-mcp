@@ -355,6 +355,11 @@ pub(super) struct ColumnChart {
     /// None means omitted defRPr/rPr, which stays on the legacy 10pt Face::open path
     /// because Excel Font.Size for that pattern is not a unique constant (10 vs 18).
     pub(super) title_typo: Option<TitleTypo>,
+    /// Close-enough category-axis title. Painted on a slide only.
+    pub(super) cat_axis_title: Option<String>,
+    /// Close-enough value-axis title. Painted on a slide only; the column-style
+    /// painter rotates it 90° (bottom to top). Not invented on Excel leftover.
+    pub(super) val_axis_title: Option<String>,
     pub(super) accents: [[u8; 3]; 6],
     pub(super) kind: PlotKind,
     /// Pie first slice angle in degrees, clockwise from up. Unused for other kinds.

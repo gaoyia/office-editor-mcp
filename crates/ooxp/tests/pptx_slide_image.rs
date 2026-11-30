@@ -13553,6 +13553,106 @@ fn labels_other_types_3d_ser_and_leader_export() {
     );
 }
 
+fn axis_titles_xml(xml: String) -> String {
+    let cat = concat!(
+        r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr>"#,
+        r#"<a:r><a:t>Category</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>"#,
+    );
+    let val = concat!(
+        r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr>"#,
+        r#"<a:r><a:t>Value</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>"#,
+    );
+    let xml = xml.replacen(
+        r#"<c:catAx><c:axId val="1"/>"#,
+        &format!(r#"<c:catAx><c:axId val="1"/>{cat}"#),
+        1,
+    );
+    let xml = xml.replacen(
+        r#"<c:valAx><c:axId val="2"/>"#,
+        &format!(r#"<c:valAx><c:axId val="2"/>{val}"#),
+        1,
+    );
+    assert!(
+        xml.contains(">Category<") && xml.contains(">Value<"),
+        "missing axis titles"
+    );
+    xml
+}
+
+fn first_ser_linear_trendline_xml(xml: String) -> String {
+    let piece = r#"<c:trendline><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#;
+    let xml = xml.replacen("</c:ser>", &format!("{piece}</c:ser>"), 1);
+    assert!(
+        xml.contains(r#"trendlineType val="linear""#),
+        "missing linear trendline"
+    );
+    xml
+}
+
+fn first_ser_fixedval_errbars_xml(xml: String) -> String {
+    let piece = r#"<c:errBars><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:noEndCap val="0"/><c:val val="1"/></c:errBars>"#;
+    let xml = xml.replacen("</c:ser>", &format!("{piece}</c:ser>"), 1);
+    assert!(
+        xml.contains(r#"errValType val="fixedVal""#),
+        "missing fixedVal error bars"
+    );
+    xml
+}
+
+#[test]
+fn axis_titles_trendline_and_errbars_export() {
+    // Official PowerPoint 16 can export a chart title, category/value axis
+    // titles, official-like linear trendlines, and y/fixedVal error bars on
+    // clustered columns and bars. Residuals stay under review and are not
+    // auto-marked pass. A locale "线性 (S1)" legend entry is not invented.
+    // Excel leftover thresholds are unchanged. A standard c:dTable in this
+    // encoding is ignored because official Slide.Export shows no table.
+    export_chart_ok_ex(
+        "cht-title-col",
+        "col",
+        series_ser_two(),
+        Some(json!({ "title": "Sales" })),
+        None,
+    );
+    export_chart_ok("cht-axis-titles-col", "col", series_ser_two(), Some(axis_titles_xml));
+    export_chart_ok(
+        "cht-trendline-line",
+        "line",
+        series_ser_two(),
+        Some(first_ser_linear_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-col",
+        "col",
+        series_ser_two(),
+        Some(first_ser_linear_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-bar",
+        "bar",
+        series_ser_two(),
+        Some(first_ser_linear_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-errbars-line",
+        "line",
+        series_ser_two(),
+        Some(first_ser_fixedval_errbars_xml),
+    );
+    export_chart_ok(
+        "cht-errbars-col",
+        "col",
+        series_ser_two(),
+        Some(first_ser_fixedval_errbars_xml),
+    );
+    export_chart_ok(
+        "cht-errbars-bar",
+        "bar",
+        series_ser_two(),
+        Some(first_ser_fixedval_errbars_xml),
+    );
+}
+
 #[test]
 fn ole_preview_picture_is_painted() {
     let deck = ole_preview_deck("ole-preview");

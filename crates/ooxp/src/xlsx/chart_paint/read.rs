@@ -1725,6 +1725,21 @@ pub(super) fn read_chart_hosted(
                 }
                 (vec![None; values_len], None, None)
             }
+        } else if slide
+            && matches!(kind, PlotKind::ClusteredColumn | PlotKind::ClusteredBar)
+        {
+            // Slide-only official-like linear trendline and y/fixedVal error
+            // bars on a clustered column or bar. Excel leftover still drops
+            // these children. dPt invertIfNegative is already applied above.
+            let decorations_ok = stacking == Stacking::Clustered
+                && wrappers.len() == 1
+                && chart3d.is_none()
+                && !on_secondary;
+            if decorations_ok {
+                read_official_like_col_bar_decor(ser)?
+            } else {
+                (Vec::new(), None, None)
+            }
         } else {
             (Vec::new(), None, None)
         };
@@ -2271,6 +2286,8 @@ pub(super) fn read_chart_hosted(
         cats_from_bottom,
         title: title_text(chart),
         title_typo: title_typography(chart)?,
+        cat_axis_title: plot.child_by_local("catAx").and_then(axis_title_text),
+        val_axis_title: plot.child_by_local("valAx").and_then(axis_title_text),
         accents,
         kind,
         first_slice_ang,
@@ -2536,6 +2553,42 @@ fn official_like_inert_unique_id_ext_lst(el: &Element) -> bool {
 
 fn official_like_flag_off(el: &Element, name: &str) -> bool {
     !flag(el, name).unwrap_or(false)
+}
+
+/// Slide-only official-like linear trendline and y/fixedVal error bars on a
+/// clustered column or bar. Point markers stay unread here; invertIfNegative
+/// dPt is already applied by the bar/column path.
+fn read_official_like_col_bar_decor(
+    ser: &Element,
+) -> Result<
+    (
+        Vec<Option<PointMarker>>,
+        Option<SeriesTrendline>,
+        Option<SeriesErrBars>,
+    ),
+    Error,
+> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    let mut trendline = None;
+    let mut err_bars = None;
+    for child in ser.element_children() {
+        match child.local_name() {
+            "trendline" => {
+                if trendline.is_some() {
+                    return Err(unsupported());
+                }
+                trendline = Some(read_official_like_trendline(child)?);
+            }
+            "errBars" => {
+                if err_bars.is_some() {
+                    return Err(unsupported());
+                }
+                err_bars = Some(read_official_like_err_bars(child)?);
+            }
+            _ => {}
+        }
+    }
+    Ok((Vec::new(), trendline, err_bars))
 }
 
 /// Official-like line/scatter/area dPt, linear trendline, and y/fixedVal
