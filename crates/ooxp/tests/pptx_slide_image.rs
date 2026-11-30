@@ -14296,6 +14296,119 @@ fn dateax_ofpie_sppr_bubble3d_export() {
 }
 
 
+fn bubble_neg_three() -> serde_json::Value {
+    serde_json::json!([{"name": "S1", "categories": [1, 2, 3], "values": [2, -4, 3], "sizes": [10, 20, 15]}])
+}
+
+fn first_ser_errbars_sppr_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        concat!(
+            r#"<c:errBars><c:errDir val="y"/><c:errBarType val="both"/>"#,
+            r#"<c:errValType val="fixedVal"/><c:noEndCap val="0"/><c:val val="1"/>"#,
+            r#"<c:spPr><a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr>"#,
+            r#"</c:errBars>"#,
+        ),
+        r#"srgbClr val="FF0000""#,
+        "missing errBars spPr",
+    )
+}
+
+fn line_wrapper_inject(xml: String, piece: &str, needle: &str, label: &str) -> String {
+    let xml = xml.replacen("<c:axId", &format!("{piece}<c:axId"), 1);
+    assert!(xml.contains(needle), "{label}");
+    xml
+}
+
+fn line_droplines_sppr_xml(xml: String) -> String {
+    line_wrapper_inject(
+        xml,
+        concat!(
+            r#"<c:dropLines><c:spPr><a:ln w="25400"><a:solidFill>"#,
+            r#"<a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr></c:dropLines>"#,
+        ),
+        r#"<c:dropLines>"#,
+        "missing dropLines spPr",
+    )
+}
+
+fn line_hilow_sppr_xml(xml: String) -> String {
+    line_wrapper_inject(
+        xml,
+        concat!(
+            r#"<c:hiLowLines><c:spPr><a:ln w="25400"><a:solidFill>"#,
+            r#"<a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr></c:hiLowLines>"#,
+        ),
+        r#"<c:hiLowLines>"#,
+        "missing hiLowLines spPr",
+    )
+}
+
+fn bubble_show_neg_xml(xml: String) -> String {
+    let xml = if xml.contains(r#"<c:showNegBubbles val="0"/>"#) {
+        xml.replace(r#"<c:showNegBubbles val="0"/>"#, r#"<c:showNegBubbles val="1"/>"#)
+    } else if xml.contains("showNegBubbles") {
+        xml
+    } else {
+        xml.replacen("</c:bubbleChart>", r#"<c:showNegBubbles val="1"/></c:bubbleChart>"#, 1)
+    };
+    assert!(xml.contains(r#"showNegBubbles val="1""#), "missing showNegBubbles");
+    xml
+}
+
+fn first_ser_widthonly_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="linear"/><c:dispRSqr val="0"/><c:dispEq val="0"/><c:spPr><a:ln w="25400"/></c:spPr></c:trendline>"#,
+        r#"<a:ln w="25400"/>"#,
+        "missing width-only trendline spPr",
+    )
+}
+
+#[test]
+fn errbars_droplines_hilow_sppr_negbubble_widthonly_trend_export() {
+    // Official PowerPoint 16 can export official-like solid c:spPr on
+    // errBars, dropLines, and hiLowLines, a width-only trendline a:ln
+    // (default ink, no invented locale legend), and showNegBubbles on a
+    // bubble chart (negative y uses the existing scale; negative-size
+    // hollow rendering is not invented). Residuals stay under review and
+    // are not auto-marked pass. Excel leftover thresholds are unchanged.
+    // Cap width is not increased. 3D bar projection and area gradFill
+    // stay skipped.
+    export_chart_ok(
+        "cht-errbars-line-sppr",
+        "line",
+        series_ser_two(),
+        Some(first_ser_errbars_sppr_xml),
+    );
+    export_chart_ok(
+        "cht-droplines-line-sppr",
+        "line",
+        series_ser_two(),
+        Some(line_droplines_sppr_xml),
+    );
+    export_chart_ok(
+        "cht-hilow-line-sppr",
+        "line",
+        series_ser_two(),
+        Some(line_hilow_sppr_xml),
+    );
+    export_chart_ok(
+        "cht-bubble-neg",
+        "bubble",
+        bubble_neg_three(),
+        Some(bubble_show_neg_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-sppr-widthonly",
+        "line",
+        series_ser_two(),
+        Some(first_ser_widthonly_trendline_xml),
+    );
+}
+
+
+
 
 
 #[test]

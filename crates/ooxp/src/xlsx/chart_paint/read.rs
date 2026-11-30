@@ -588,7 +588,11 @@ pub(super) fn read_chart_hosted(
     let mut hole_size: Option<f64> = None;
     let mut scatter_wrapper_smooth = false;
     let mut drop_lines = false;
+    let mut drop_line_color = None;
+    let mut drop_line_width = None;
     let mut hi_low_lines = false;
+    let mut hi_low_line_color = None;
+    let mut hi_low_line_width = None;
     let mut up_down_bars = false;
     let mut up_down_gap: Option<f64> = None;
     let mut wireframe = false;
@@ -667,15 +671,29 @@ pub(super) fn read_chart_hosted(
             }
             for child in wrapper.element_children() {
                 match child.local_name() {
-                    "dropLines" if stacking == Stacking::Clustered
-                        && official_like_empty_chart_decor(child) =>
-                    {
-                        drop_lines = true;
+                    "dropLines" if stacking == Stacking::Clustered => {
+                        if official_like_empty_chart_decor(child) {
+                            drop_lines = true;
+                        } else if slide {
+                            let (color, width) = read_slide_decor_sppr(child)?;
+                            drop_lines = true;
+                            drop_line_color = color;
+                            drop_line_width = width;
+                        } else {
+                            return Err(unsupported());
+                        }
                     }
-                    "hiLowLines" if stacking == Stacking::Clustered
-                        && official_like_empty_chart_decor(child) =>
-                    {
-                        hi_low_lines = true;
+                    "hiLowLines" if stacking == Stacking::Clustered => {
+                        if official_like_empty_chart_decor(child) {
+                            hi_low_lines = true;
+                        } else if slide {
+                            let (color, width) = read_slide_decor_sppr(child)?;
+                            hi_low_lines = true;
+                            hi_low_line_color = color;
+                            hi_low_line_width = width;
+                        } else {
+                            return Err(unsupported());
+                        }
                     }
                     "upDownBars" if stacking == Stacking::Clustered => {
                         if let Some(gap) = official_like_up_down_bars(child) {
@@ -763,6 +781,11 @@ pub(super) fn read_chart_hosted(
                 if child.local_name() == "dropLines" {
                     if stacking == Stacking::Clustered && official_like_empty_chart_decor(child) {
                         drop_lines = true;
+                    } else if slide && stacking == Stacking::Clustered {
+                        let (color, width) = read_slide_decor_sppr(child)?;
+                        drop_lines = true;
+                        drop_line_color = color;
+                        drop_line_width = width;
                     } else {
                         return Err(unsupported());
                     }
@@ -1034,7 +1057,11 @@ pub(super) fn read_chart_hosted(
             if !slide {
                 data_labels_hidden(wrapper.child_by_local("dLbls"))?;
             }
-            if flag(wrapper, "showNegBubbles").unwrap_or(false) {
+            // Excel leftover still rejects showNegBubbles. A slide may
+            // accept the flag; negative-y bubbles use the existing scale,
+            // and non-positive sizes stay unpainted. Hollow or inverted
+            // negative-size rendering is not invented.
+            if flag(wrapper, "showNegBubbles").unwrap_or(false) && !slide {
                 return Err(unsupported());
             }
             // Excel leftover still rejects bubble3D. A slide may paint a
@@ -2470,7 +2497,11 @@ pub(super) fn read_chart_hosted(
         hole_size,
         other,
         drop_lines,
+        drop_line_color,
+        drop_line_width,
         hi_low_lines,
+        hi_low_line_color,
+        hi_low_line_width,
         up_down_bars,
         wireframe,
         stacked_ser_lines,
@@ -3030,7 +3061,7 @@ fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<Series
                 return Err(unsupported());
             }
             let (color, width) = read_slide_trendline_sppr(child)?;
-            line_color = Some(color);
+            line_color = color;
             line_width = width;
             continue;
         }
@@ -3132,7 +3163,15 @@ fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<Series
 /// srgbClr, optional w in EMU. Other fills, dashes, or effects stay
 /// unsupported so Excel leftover width-only fixtures stay NI on Excel and
 /// do not invent a color on a slide.
-fn read_slide_trendline_sppr(sppr: &Element) -> Result<([u8; 3], Option<f64>), Error> {
+fn read_slide_trendline_sppr(sppr: &Element) -> Result<(Option<[u8; 3]>, Option<f64>), Error> {
+    read_slide_solid_or_width_ln(sppr)
+}
+
+/// Official-like solid or width-only a:ln in c:spPr. A width-only line
+/// keeps the default INK color (locale captions are not invented). Other
+/// fills, dashes, or effects stay unsupported so Excel leftover
+/// width-only fixtures stay NI on Excel.
+fn read_slide_solid_or_width_ln(sppr: &Element) -> Result<(Option<[u8; 3]>, Option<f64>), Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let mut ln = None;
     for child in sppr.element_children() {
@@ -3169,8 +3208,26 @@ fn read_slide_trendline_sppr(sppr: &Element) -> Result<([u8; 3], Option<f64>), E
             parse_byte(&val[4..6])?,
         ]);
     }
-    let color = color.ok_or_else(unsupported)?;
+    if color.is_none() && width_emu.is_none() {
+        return Err(unsupported());
+    }
     Ok((color, width_emu))
+}
+
+/// Slide-only line decoration (dropLines / hiLowLines) with a single
+/// official-like c:spPr. Empty decorations stay on the existing path.
+fn read_slide_decor_sppr(el: &Element) -> Result<(Option<[u8; 3]>, Option<f64>), Error> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    let mut sppr = None;
+    for child in el.element_children() {
+        if child.local_name() == "spPr" && sppr.is_none() {
+            sppr = Some(child);
+        } else {
+            return Err(unsupported());
+        }
+    }
+    let sppr = sppr.ok_or_else(unsupported)?;
+    read_slide_solid_or_width_ln(sppr)
 }
 
 fn read_official_like_err_bars(el: &Element) -> Result<SeriesErrBars, Error> {
@@ -3193,6 +3250,8 @@ fn read_official_like_err_bars_kind(el: &Element, slide: bool) -> Result<SeriesE
     let mut minus = Vec::new();
     let mut end_caps = true;
     let mut dir = ErrBarDir::Y;
+    let mut line_color = None;
+    let mut line_width = None;
     for child in el.element_children() {
         match child.local_name() {
             "errDir" => {
@@ -3253,6 +3312,11 @@ fn read_official_like_err_bars_kind(el: &Element, slide: bool) -> Result<SeriesE
             "minus" if slide => {
                 minus = read_err_cust_values(child).ok_or_else(unsupported)?;
             }
+            "spPr" if slide => {
+                let (color, width) = read_slide_solid_or_width_ln(child)?;
+                line_color = color;
+                line_width = width;
+            }
             _ => return Err(unsupported()),
         }
     }
@@ -3278,6 +3342,8 @@ fn read_official_like_err_bars_kind(el: &Element, slide: bool) -> Result<SeriesE
         minus,
         end_caps,
         dir,
+        line_color,
+        line_width,
     })
 }
 

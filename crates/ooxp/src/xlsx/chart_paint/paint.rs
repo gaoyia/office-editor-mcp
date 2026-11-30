@@ -2558,6 +2558,19 @@ pub(super) fn draw_value_minor_ticks(
 /// decorations. Cap half-width is a short close-enough tick, not a unique
 /// official cap-length lock. Domain is the finite data domain (no forward
 /// or backward extension).
+fn decor_stroke(
+    canvas: &Canvas,
+    color: Option<[u8; 3]>,
+    width_emu: Option<f64>,
+    default_w: f64,
+) -> (f64, [u8; 3]) {
+    let width = width_emu
+        .map(|emu| excel_chart_line_width_px(canvas.dpi.emu_to_px_f(emu)))
+        .filter(|w| w.is_finite() && *w > 0.0)
+        .unwrap_or(default_w);
+    (width, color.unwrap_or(INK))
+}
+
 fn draw_official_like_trendline_err_bars(
     canvas: &mut Canvas,
     ser: &Series,
@@ -2570,6 +2583,7 @@ fn draw_official_like_trendline_err_bars(
         draw_official_like_trendline(canvas, ser, trend, samples, &y_at, STROKE_W, false);
     }
     for bars in &ser.err_bars {
+        let (width, color) = decor_stroke(canvas, bars.line_color, bars.line_width, STROKE_W);
         let finite: Vec<f64> = ser
             .values
             .iter()
@@ -2594,13 +2608,13 @@ fn draw_official_like_trendline_err_bars(
                 let cx1 = c_at(x_hi);
                 let cx2 = c_at(x_lo);
                 let cy = y_at(y);
-                canvas.stroke_segment(cx1, cy, cx2, cy, STROKE_W, INK);
+                canvas.stroke_segment(cx1, cy, cx2, cy, width, color);
                 if bars.end_caps {
                     if !matches!(bars.typ, ErrBarType::Minus) {
-                        canvas.stroke_segment(cx1, cy - CAP_HALF, cx1, cy + CAP_HALF, STROKE_W, INK);
+                        canvas.stroke_segment(cx1, cy - CAP_HALF, cx1, cy + CAP_HALF, width, color);
                     }
                     if !matches!(bars.typ, ErrBarType::Plus) {
-                        canvas.stroke_segment(cx2, cy - CAP_HALF, cx2, cy + CAP_HALF, STROKE_W, INK);
+                        canvas.stroke_segment(cx2, cy - CAP_HALF, cx2, cy + CAP_HALF, width, color);
                     }
                 }
                 continue;
@@ -2614,13 +2628,13 @@ fn draw_official_like_trendline_err_bars(
             };
             let cy1 = y_at(y_hi);
             let cy2 = y_at(y_lo);
-            canvas.stroke_segment(cx, cy1, cx, cy2, STROKE_W, INK);
+            canvas.stroke_segment(cx, cy1, cx, cy2, width, color);
             if bars.end_caps {
                 if !matches!(bars.typ, ErrBarType::Minus) {
-                    canvas.stroke_segment(cx - CAP_HALF, cy1, cx + CAP_HALF, cy1, STROKE_W, INK);
+                    canvas.stroke_segment(cx - CAP_HALF, cy1, cx + CAP_HALF, cy1, width, color);
                 }
                 if !matches!(bars.typ, ErrBarType::Plus) {
-                    canvas.stroke_segment(cx - CAP_HALF, cy2, cx + CAP_HALF, cy2, STROKE_W, INK);
+                    canvas.stroke_segment(cx - CAP_HALF, cy2, cx + CAP_HALF, cy2, width, color);
                 }
             }
         }
@@ -2642,6 +2656,7 @@ fn draw_official_like_trendline_err_bars_h(
         draw_official_like_trendline(canvas, ser, trend, samples, &x_at, STROKE_W, true);
     }
     for bars in &ser.err_bars {
+        let (width, color) = decor_stroke(canvas, bars.line_color, bars.line_width, STROKE_W);
         let finite: Vec<f64> = ser
             .values
             .iter()
@@ -2666,13 +2681,13 @@ fn draw_official_like_trendline_err_bars_h(
                 let cy1 = c_at(x_hi);
                 let cy2 = c_at(x_lo);
                 let px = x_at(y);
-                canvas.stroke_segment(px, cy1, px, cy2, STROKE_W, INK);
+                canvas.stroke_segment(px, cy1, px, cy2, width, color);
                 if bars.end_caps {
                     if !matches!(bars.typ, ErrBarType::Minus) {
-                        canvas.stroke_segment(px - CAP_HALF, cy1, px + CAP_HALF, cy1, STROKE_W, INK);
+                        canvas.stroke_segment(px - CAP_HALF, cy1, px + CAP_HALF, cy1, width, color);
                     }
                     if !matches!(bars.typ, ErrBarType::Plus) {
-                        canvas.stroke_segment(px - CAP_HALF, cy2, px + CAP_HALF, cy2, STROKE_W, INK);
+                        canvas.stroke_segment(px - CAP_HALF, cy2, px + CAP_HALF, cy2, width, color);
                     }
                 }
                 continue;
@@ -2686,13 +2701,13 @@ fn draw_official_like_trendline_err_bars_h(
             };
             let x1 = x_at(v_hi);
             let x2 = x_at(v_lo);
-            canvas.stroke_segment(x1, cy, x2, cy, STROKE_W, INK);
+            canvas.stroke_segment(x1, cy, x2, cy, width, color);
             if bars.end_caps {
                 if !matches!(bars.typ, ErrBarType::Minus) {
-                    canvas.stroke_segment(x1, cy - CAP_HALF, x1, cy + CAP_HALF, STROKE_W, INK);
+                    canvas.stroke_segment(x1, cy - CAP_HALF, x1, cy + CAP_HALF, width, color);
                 }
                 if !matches!(bars.typ, ErrBarType::Plus) {
-                    canvas.stroke_segment(x2, cy - CAP_HALF, x2, cy + CAP_HALF, STROKE_W, INK);
+                    canvas.stroke_segment(x2, cy - CAP_HALF, x2, cy + CAP_HALF, width, color);
                 }
             }
         }
@@ -3356,6 +3371,18 @@ fn draw_official_like_drop_hi_low_up_down(
         reversed,
     );
     let stroke_w = 1.0;
+    let (drop_w, drop_c) = decor_stroke(
+        canvas,
+        chart.drop_line_color,
+        chart.drop_line_width,
+        stroke_w,
+    );
+    let (hi_w, hi_c) = decor_stroke(
+        canvas,
+        chart.hi_low_line_color,
+        chart.hi_low_line_width,
+        stroke_w,
+    );
     // Close-enough default fills for empty upBars/downBars, not a unique RGB lock.
     const UP_BAR_FILL: [u8; 3] = [255, 255, 255];
     const DOWN_BAR_FILL: [u8; 3] = [0, 0, 0];
@@ -3425,7 +3452,7 @@ fn draw_official_like_drop_hi_low_up_down(
             if let (Some(lo), Some(hi)) = (lo, hi) {
                 if (hi - lo).abs() > 1e-12 {
                     let x = x_at(ci);
-                    canvas.stroke_segment(x, y_at(hi), x, y_at(lo), stroke_w, INK);
+                    canvas.stroke_segment(x, y_at(hi), x, y_at(lo), hi_w, hi_c);
                 }
             }
         }
@@ -3437,7 +3464,7 @@ fn draw_official_like_drop_hi_low_up_down(
                     continue;
                 };
                 let x = x_at(ci);
-                canvas.stroke_segment(x, y_at(v), x, y_axis, stroke_w, INK);
+                canvas.stroke_segment(x, y_at(v), x, y_axis, drop_w, drop_c);
             }
         }
     }

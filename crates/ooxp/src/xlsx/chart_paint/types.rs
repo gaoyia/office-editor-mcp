@@ -337,6 +337,12 @@ pub(super) struct SeriesErrBars {
     pub(super) minus: Vec<f64>,
     pub(super) end_caps: bool,
     pub(super) dir: ErrBarDir,
+    /// Slide-only official-like errBars c:spPr solid line color. Excel
+    /// leftover still rejects a styled error bar.
+    pub(super) line_color: Option<[u8; 3]>,
+    /// Slide-only official-like errBars a:ln width in EMU. None keeps the
+    /// default 1px stroke. Converted at paint time.
+    pub(super) line_width: Option<f64>,
 }
 
 impl Default for Series {
@@ -450,9 +456,15 @@ pub(super) struct ColumnChart {
     /// Official-like empty c:dropLines on a standard line or area chart.
     /// Close-enough verticals to the axis crossing; not a unique style lock.
     pub(super) drop_lines: bool,
+    /// Slide-only official-like dropLines c:spPr solid color / width (EMU).
+    pub(super) drop_line_color: Option<[u8; 3]>,
+    pub(super) drop_line_width: Option<f64>,
     /// Official-like empty c:hiLowLines on a standard line chart.
     /// Close-enough min-to-max stems per category; not a unique style lock.
     pub(super) hi_low_lines: bool,
+    /// Slide-only official-like hiLowLines c:spPr solid color / width (EMU).
+    pub(super) hi_low_line_color: Option<[u8; 3]>,
+    pub(super) hi_low_line_width: Option<f64>,
     /// Official-like empty c:upDownBars on a standard line chart.
     pub(super) up_down_bars: bool,
     /// Slide-only close-enough wireframe for surfaceChart / surface3DChart.
