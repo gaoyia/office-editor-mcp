@@ -137,17 +137,23 @@ pub(super) fn paint_scatter(
         chart.axis,
         axis::interval_budget_dpi(canvas.h, em, canvas.dpi),
     )?;
-    if y_scale.reversed || y_scale.deleted {
+    // Official PowerPoint 16 Export of scatter y valAx orientation=maxMin
+    // or delete=1 is paintable. Excel leftover still rejects those encodings.
+    if (y_scale.reversed || y_scale.deleted) && !matches!(host, ChartHost::Slide) {
         return Err(unsupported());
     }
     let y_ticks = tick_values(y_scale.min, y_scale.max, y_scale.major);
     let y_labels: Vec<String> = y_ticks.iter().copied().map(|v| fmt_tick_with(v, y_scale.tick_format)).collect();
     let y_intervals = y_ticks.len().saturating_sub(1).max(1) as i32;
-    let widest_tick = y_labels
-        .iter()
-        .map(|label| text_width(font, gdi.as_ref(), label, label_px).ceil() as i32)
-        .max()
-        .unwrap_or(0);
+    let widest_tick = if matches!(host, ChartHost::Slide) && !y_scale.value_labels_visible() {
+        0
+    } else {
+        y_labels
+            .iter()
+            .map(|label| text_width(font, gdi.as_ref(), label, label_px).ceil() as i32)
+            .max()
+            .unwrap_or(0)
+    };
     let mut axis_x = axis_x_of(widest_tick, canvas.dpi);
     let mut plot_x = axis_x + 1;
     let title_top = canvas.dpi.scale_f(4.0);
@@ -197,7 +203,9 @@ pub(super) fn paint_scatter(
         x_spec,
         x_budget,
     )?;
-    if x_scale.reversed || x_scale.deleted {
+    // Official PowerPoint 16 Export of scatter x valAx orientation=maxMin
+    // or delete=1 is paintable. Excel leftover still rejects those encodings.
+    if (x_scale.reversed || x_scale.deleted) && !matches!(host, ChartHost::Slide) {
         return Err(unsupported());
     }
     // When 0 is inside the X scale, the vertical axis sits at x=0 inside the
@@ -240,6 +248,26 @@ pub(super) fn paint_scatter(
             }
         }
     }
+    // Official scatter y maxMin with autoZero at min puts the horizontal
+    // axis and its labels in the top gutter and releases the bottom.
+    // Official x delete=1 likewise releases the X-label gutter. Slide-only;
+    // Excel leftover still rejects reverse / delete.
+    if matches!(host, ChartHost::Slide) {
+        if (!y_scale.category_labels_below() || !x_scale.value_labels_visible())
+            && !y_cross_interior
+        {
+            plot_b = canvas.h as i32 - canvas.plot_trailing(INSET_TOP);
+            if !chart.legend_spec.legacy {
+                plot_b -= legend_layout.reserve()[3];
+            }
+        }
+        if y_scale.category_labels_above() && x_scale.value_labels_visible() {
+            plot_y += canvas.plot_trailing(INSET_BOTTOM) - canvas.plot_leading(INSET_TOP);
+        }
+        if plot_r <= plot_x || plot_b <= plot_y {
+            return Err(legend::unsupported());
+        }
+    }
     let plot = Rect {
         x: f64::from(plot_x),
         y: f64::from(plot_y),
@@ -270,58 +298,84 @@ pub(super) fn paint_scatter(
             canvas.hline_i(grid_left, plot_r, y, axis_ink(chart.val_grid_line.as_ref()));
         }
     }
+    let y_at = |value: f64| {
+        y_map(
+            value,
+            y_scale.min,
+            y_scale.max,
+            &plot,
+            y_scale.log_base,
+            y_scale.reversed,
+        )
+    };
+    let x_at = |value: f64| {
+        x_map(
+            value,
+            x_scale.min,
+            x_scale.max,
+            &plot,
+            x_scale.log_base,
+            x_scale.reversed,
+        )
+    };
     if chart.grid && !y_regular {
         for value in &y_ticks {
-            let y = y_of(*value, y_scale.min, y_scale.max, &plot).ceil() as i32;
+            let y = y_at(*value).ceil() as i32;
             canvas.hline_i(grid_left, plot_r, y, axis_ink(chart.val_grid_line.as_ref()));
         }
     }
     if chart.grid_x {
         for value in &x_ticks {
-            let x = x_of(*value, x_scale.min, x_scale.max, &plot).round() as i32;
+            let x = x_at(*value).round() as i32;
             canvas.vline_i(x, plot_y, plot_b, INK);
         }
     }
     let y_parts = y_scale.major / y_scale.minor;
-    let y_tick_x = if x_cross_interior {
-        x_of(x_scale.crossing(), x_scale.min, x_scale.max, &plot).round() as i32
+    let y_tick_x = if x_cross_interior || (matches!(host, ChartHost::Slide) && x_scale.reversed) {
+        x_at(x_scale.crossing()).round() as i32
     } else {
         axis_x
     };
-    if y_regular && (y_parts - y_parts.round()).abs() < 1e-8 && (1.0..=100.0).contains(&y_parts) {
-        draw_value_minor_ticks(
-            canvas,
-            y_tick_x,
-            plot_y,
-            plot_b,
-            y_intervals,
-            y_parts.round() as i32,
-        );
-    } else {
-        for value in tick_values(y_scale.min + y_scale.minor, y_scale.max, y_scale.minor) {
-            let at_major = (value - y_scale.min) / y_scale.major;
-            if (at_major - at_major.round()).abs() < 1e-8 {
-                continue;
-            }
-            let y = y_of(value, y_scale.min, y_scale.max, &plot).round() as i32;
-            canvas.hline_i(
-                y_tick_x - canvas.dpi.scale_px(VAL_MINOR_ARM),
-                y_tick_x + canvas.dpi.scale_px(VAL_MINOR_ARM),
-                y,
-                INK,
+    if !y_scale.deleted {
+        if y_regular && (y_parts - y_parts.round()).abs() < 1e-8 && (1.0..=100.0).contains(&y_parts) {
+            draw_value_minor_ticks(
+                canvas,
+                y_tick_x,
+                plot_y,
+                plot_b,
+                y_intervals,
+                y_parts.round() as i32,
             );
+        } else {
+            for value in tick_values(y_scale.min + y_scale.minor, y_scale.max, y_scale.minor) {
+                let at_major = (value - y_scale.min) / y_scale.major;
+                if (at_major - at_major.round()).abs() < 1e-8 {
+                    continue;
+                }
+                let y = y_at(value).round() as i32;
+                canvas.hline_i(
+                    y_tick_x - canvas.dpi.scale_px(VAL_MINOR_ARM),
+                    y_tick_x + canvas.dpi.scale_px(VAL_MINOR_ARM),
+                    y,
+                    INK,
+                );
+            }
         }
     }
     draw_scatter(canvas, chart, &plot, &x_scale, &y_scale);
     draw_scatter_value_labels(canvas, chart, &plot, &x_scale, &y_scale, font, gdi.as_ref(), label_px)?;
-    let axis_line_x = x_of(x_scale.crossing(), x_scale.min, x_scale.max, &plot).round() as i32;
-    let axis_line_y = y_of(y_scale.crossing(), y_scale.min, y_scale.max, &plot).round() as i32;
-    canvas.vline_i(axis_line_x, plot_y, plot_b, INK);
+    let axis_line_x = x_at(x_scale.crossing()).round() as i32;
+    let axis_line_y = y_at(y_scale.crossing()).round() as i32;
+    if !y_scale.deleted {
+        canvas.vline_i(axis_line_x, plot_y, plot_b, INK);
+    }
     let axis_hline_left = if x_cross_interior { plot_x } else { axis_x };
-    canvas.hline_i(axis_hline_left, plot_r, axis_line_y, INK);
-    if x_cross_interior {
+    if !x_scale.deleted {
+        canvas.hline_i(axis_hline_left, plot_r, axis_line_y, INK);
+    }
+    if !y_scale.deleted && (x_cross_interior || (matches!(host, ChartHost::Slide) && x_scale.reversed)) {
         for value in &y_ticks {
-            let y = y_of(*value, y_scale.min, y_scale.max, &plot).round() as i32;
+            let y = y_at(*value).round() as i32;
             canvas.hline_i(
                 axis_line_x - canvas.dpi.scale_px(CAT_MAJOR),
                 axis_line_x + canvas.dpi.scale_px(CAT_MAJOR_IN),
@@ -330,50 +384,60 @@ pub(super) fn paint_scatter(
             );
         }
     }
-    for value in &x_ticks {
-        let x = x_of(*value, x_scale.min, x_scale.max, &plot).round() as i32;
-        canvas.vline_i(
-            x,
-            axis_line_y - canvas.dpi.scale_px(CAT_MAJOR_IN),
-            axis_line_y + canvas.dpi.scale_px(CAT_MAJOR),
-            INK,
-        );
-    }
-    for value in tick_values(x_scale.min + x_scale.minor, x_scale.max, x_scale.minor) {
-        let at_major = (value - x_scale.min) / x_scale.major;
-        if (at_major - at_major.round()).abs() < 1e-8 {
-            continue;
+    if !x_scale.deleted {
+        for value in &x_ticks {
+            let x = x_at(*value).round() as i32;
+            canvas.vline_i(
+                x,
+                axis_line_y - canvas.dpi.scale_px(CAT_MAJOR_IN),
+                axis_line_y + canvas.dpi.scale_px(CAT_MAJOR),
+                INK,
+            );
         }
-        let x = x_of(value, x_scale.min, x_scale.max, &plot).round() as i32;
-        canvas.vline_i(
-            x,
-            axis_line_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
-            axis_line_y + canvas.dpi.scale_px(VAL_MINOR_ARM),
-            INK,
-        );
+        for value in tick_values(x_scale.min + x_scale.minor, x_scale.max, x_scale.minor) {
+            let at_major = (value - x_scale.min) / x_scale.major;
+            if (at_major - at_major.round()).abs() < 1e-8 {
+                continue;
+            }
+            let x = x_at(value).round() as i32;
+            canvas.vline_i(
+                x,
+                axis_line_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
+                axis_line_y + canvas.dpi.scale_px(VAL_MINOR_ARM),
+                INK,
+            );
+        }
     }
-    let y_label_axis = if x_cross_interior {
+    let y_label_axis = if x_cross_interior
+        || (matches!(host, ChartHost::Slide)
+            && x_scale.reversed
+            && (x_scale.crossing() - x_scale.min).abs() <= 1e-12)
+    {
         axis_line_x
     } else {
         axis_x
     };
-    for (tick, label) in y_ticks.iter().zip(&y_labels) {
-        let y = y_of(*tick, y_scale.min, y_scale.max, &plot);
-        let w = text_width(font, gdi.as_ref(), label, label_px);
-        let h = text_height(font, label_px);
-        draw_text(
-            canvas,
-            font,
-            gdi.as_ref(),
-            label,
-            f64::from(y_label_axis) - w - f64::from(canvas.dpi.scale_px(TICK_GAP)),
-            y - h / 2.0,
-            label_px,
-            INK,
-        );
+    if y_scale.value_labels_visible() {
+        for (tick, label) in y_ticks.iter().zip(&y_labels) {
+            let y = y_at(*tick);
+            let w = text_width(font, gdi.as_ref(), label, label_px);
+            let h = text_height(font, label_px);
+            draw_text(
+                canvas,
+                font,
+                gdi.as_ref(),
+                label,
+                f64::from(y_label_axis) - w - f64::from(canvas.dpi.scale_px(TICK_GAP)),
+                y - h / 2.0,
+                label_px,
+                INK,
+            );
+        }
     }
     let mut baseline = if y_cross_interior {
         f64::from(axis_line_y) + canvas.dpi.scale_f(10.0)
+    } else if matches!(host, ChartHost::Slide) && y_scale.category_labels_above() {
+        f64::from(axis_line_y) - canvas.dpi.scale_f(10.0) - text_height(font, label_px)
     } else {
         f64::from(canvas.h as i32 - canvas.plot_trailing(INSET_BOTTOM))
             + canvas.dpi.scale_f(10.0)
@@ -381,24 +445,27 @@ pub(super) fn paint_scatter(
     if matches!(host, ChartHost::Slide)
         && chart.cat_axis_title.as_ref().is_some_and(|s| !s.is_empty())
         && !y_cross_interior
+        && !y_scale.category_labels_above()
     {
         // Keep category labels just below the reserved plot, leaving the
         // bottom band for the cat title. Untitled scatter stays as before.
         baseline = f64::from(plot_b) + canvas.dpi.scale_f(10.0);
     }
-    for (tick, label) in x_ticks.iter().zip(&x_labels) {
-        let x = x_of(*tick, x_scale.min, x_scale.max, &plot);
-        let w = text_width(font, gdi.as_ref(), label, label_px);
-        draw_text(
-            canvas,
-            font,
-            gdi.as_ref(),
-            label,
-            x - w / 2.0,
-            baseline,
-            label_px,
-            INK,
-        );
+    if x_scale.value_labels_visible() {
+        for (tick, label) in x_ticks.iter().zip(&x_labels) {
+            let x = x_at(*tick);
+            let w = text_width(font, gdi.as_ref(), label, label_px);
+            draw_text(
+                canvas,
+                font,
+                gdi.as_ref(),
+                label,
+                x - w / 2.0,
+                baseline,
+                label_px,
+                INK,
+            );
+        }
     }
     if matches!(host, ChartHost::Slide) {
         draw_axis_titles(
@@ -534,17 +601,21 @@ pub(super) fn draw_scatter(
             let y = ser.values.get(i).and_then(|v| *v);
             match (x, y) {
                 (Some(x), Some(y)) if x.is_finite() && y.is_finite() => {
-                    let px = x_of(
+                    let px = x_map(
                         x.clamp(x_scale.min, x_scale.max),
                         x_scale.min,
                         x_scale.max,
                         plot,
+                        x_scale.log_base,
+                        x_scale.reversed,
                     );
-                    let py = y_of(
+                    let py = y_map(
                         y.clamp(y_scale.min, y_scale.max),
                         y_scale.min,
                         y_scale.max,
                         plot,
+                        y_scale.log_base,
+                        y_scale.reversed,
                     );
                     run.push((px, py));
                     points.push((px, py));
@@ -596,22 +667,26 @@ pub(super) fn draw_scatter(
             let y = ser.values.get(i).and_then(|v| *v);
             if let (Some(x), Some(y)) = (x, y) {
                 if x.is_finite() && y.is_finite() {
-                    let px = x_of(
+                    let px = x_map(
                         x.clamp(x_scale.min, x_scale.max),
                         x_scale.min,
                         x_scale.max,
                         plot,
+                        x_scale.log_base,
+                        x_scale.reversed,
                     );
                     samples.push((x, y, px));
                 }
             }
         }
         let y_at = |v: f64| {
-            y_of(
+            y_map(
                 v.clamp(y_scale.min, y_scale.max),
                 y_scale.min,
                 y_scale.max,
                 plot,
+                y_scale.log_base,
+                y_scale.reversed,
             )
         };
         draw_official_like_trendline_err_bars(canvas, ser, &samples, y_at);
@@ -3762,8 +3837,22 @@ fn draw_scatter_value_labels(
                 .label_show_legend_key
                 .then_some(series_label_color(chart, ser, i));
             let h = value_label_height(font, gdi, px);
-            let x = x_of(x_value, x_scale.min, x_scale.max, plot);
-            let y = y_of(value, y_scale.min, y_scale.max, plot);
+            let x = x_map(
+                x_value,
+                x_scale.min,
+                x_scale.max,
+                plot,
+                x_scale.log_base,
+                x_scale.reversed,
+            );
+            let y = y_map(
+                value,
+                y_scale.min,
+                y_scale.max,
+                plot,
+                y_scale.log_base,
+                y_scale.reversed,
+            );
             let marker_r = match ser.marker {
                 MarkerKind::None => 0.0,
                 MarkerKind::Shaped { size, .. } => size / 2.0,
@@ -5368,7 +5457,13 @@ pub(super) fn draw_horizontal_value_labels(
         let Some(position) = ser.value_label else {
             continue;
         };
-        if !matches!(position, ValueLabel::OutsideEnd | ValueLabel::InsideEnd) {
+        if !matches!(
+            position,
+            ValueLabel::OutsideEnd
+                | ValueLabel::InsideEnd
+                | ValueLabel::InsideBase
+                | ValueLabel::Center
+        ) {
             continue;
         }
         let place = if chart.cats_from_bottom {
@@ -5392,15 +5487,15 @@ pub(super) fn draw_horizontal_value_labels(
             let end = x_of_dir(value.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
             let width = label_block_width(canvas, font, gdi, &text, px, key.is_some());
             let height = value_label_height(font, gdi, px);
+            let zero = x_of_dir(
+                0.0_f64.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                reversed,
+            );
             let fallback_outside = position == ValueLabel::InsideEnd && *value == 0.0;
             if position == ValueLabel::InsideEnd && !fallback_outside {
-                let zero = x_of_dir(
-                    0.0_f64.clamp(axis_min, axis_max),
-                    axis_min,
-                    axis_max,
-                    plot,
-                    reversed,
-                );
                 if (end - zero).abs() < width + 2.0 * pad || bar_h < height {
                     return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
                 }
@@ -5410,11 +5505,20 @@ pub(super) fn draw_horizontal_value_labels(
             } else {
                 position
             };
-            let x = match (place_as, *value < 0.0) {
-                (ValueLabel::InsideEnd, false) | (ValueLabel::OutsideEnd, true) => {
-                    end - pad - width
+            let x = match place_as {
+                ValueLabel::Center => (end + zero) / 2.0 - width / 2.0,
+                ValueLabel::InsideBase => {
+                    // Official inBase sits near the origin, inside the bar.
+                    // Close-enough 6pt pad; do not skip short bars (that
+                    // would skip the whole official-exportable chart).
+                    if end >= zero {
+                        zero + pad
+                    } else {
+                        zero - pad - width
+                    }
                 }
-                (ValueLabel::InsideEnd, true) | (ValueLabel::OutsideEnd, false) => end + pad,
+                ValueLabel::InsideEnd if *value >= 0.0 => end - pad - width,
+                ValueLabel::OutsideEnd if *value < 0.0 => end - pad - width,
                 _ => end + pad,
             };
             let top = bar_cluster_origin(plot, chart, ci, side, cluster)
@@ -5595,7 +5699,31 @@ pub(super) fn draw_value_labels(
             let w = label_block_width(canvas, font, gdi, &text, px, key.is_some());
             let h = value_label_height(font, gdi, px);
             let y = y_of(value.clamp(amin, amax), amin, amax, plot);
+            let zero = y_of(0.0_f64.clamp(amin, amax), amin, amax, plot);
+            let bar_x = plot.x
+                + slot * ci as f64
+                + side
+                + si as f64 * width * (1.0 - overlap)
+                + width / 2.0;
             let (x, top) = match position {
+                ValueLabel::InsideBase => {
+                    // Official inBase sits near the origin, inside the mark.
+                    // Close-enough 6pt pad; do not skip short marks.
+                    let top = if value < 0.0 {
+                        zero + pad
+                    } else {
+                        zero - h - pad
+                    };
+                    (bar_x - w / 2.0, top)
+                }
+                ValueLabel::Top => {
+                    let x = plot.x + slot * (ci as f64 + 0.5);
+                    let marker_r = match ser.marker {
+                        MarkerKind::None => 0.0,
+                        MarkerKind::Shaped { size, .. } => size / 2.0,
+                    };
+                    (x - w / 2.0, y - h - pad - marker_r)
+                }
                 ValueLabel::OutsideEnd | ValueLabel::InsideEnd => {
                     let x = plot.x
                         + slot * ci as f64
@@ -5639,8 +5767,17 @@ pub(super) fn draw_value_labels(
                     y - h / 2.0,
                 ),
                 ValueLabel::Center => {
-                    let x = plot.x + slot * (ci as f64 + 0.5);
-                    (x - w / 2.0, y - h / 2.0)
+                    if matches!(
+                        ser.plot_kind,
+                        PlotKind::ClusteredColumn | PlotKind::ClusteredBar
+                    ) {
+                        let x = bar_x;
+                        let mid = (y + zero) / 2.0;
+                        (x - w / 2.0, mid - h / 2.0)
+                    } else {
+                        let x = plot.x + slot * (ci as f64 + 0.5);
+                        (x - w / 2.0, y - h / 2.0)
+                    }
                 }
             };
             if position == ValueLabel::InsideEnd

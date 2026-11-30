@@ -180,9 +180,18 @@ pub(super) struct LineSeriesStyle {
 pub(super) enum ValueLabel {
     OutsideEnd,
     InsideEnd,
+    /// Slide-only official-like dLblPos=inBase. Close-enough placement
+    /// near the value-axis origin inside the mark. Excel leftover still
+    /// rejects this position.
+    InsideBase,
     Right,
-    /// Area/pie showVal with omitted or ctr-like position. Close-enough
-    /// composition on a slide; not a unique official-matrix lock.
+    /// Slide-only official-like line dLblPos=t. Close-enough placement
+    /// above the marker. Excel leftover still rejects this position.
+    Top,
+    /// Area/pie showVal with omitted or ctr-like position. On a slide,
+    /// column/bar dLblPos=ctr is the mid-mark and line dLblPos=ctr is
+    /// on the point. Close-enough composition; not a unique official-matrix
+    /// lock. Excel leftover still rejects column/bar/line ctr.
     Center,
 }
 
@@ -586,11 +595,13 @@ pub(super) struct ColumnChart {
     /// labels. Distinct from tickLblPos=none, which keeps the axis line.
     /// Excel leftover still ignores or rejects this encoding.
     pub(super) cat_ax_deleted: bool,
-    /// Slide-only clustered-column or standard-line valAx crossBetween=midCat:
-    /// first and last categories sit on the plot edges (reuse the area midCat
-    /// slot). Excel leftover still rejects column midCat (and line midCat).
+    /// Slide-only column or standard-line valAx crossBetween=midCat
+    /// (clustered, stacked, or percentStacked): first and last categories
+    /// sit on the plot edges (reuse the area midCat slot). Excel leftover
+    /// still rejects column midCat (and line midCat).
     pub(super) col_midcat: bool,
-    /// Slide-only clustered-bar valAx crossBetween=midCat: first and last
+    /// Slide-only bar valAx crossBetween=midCat (clustered, stacked, or
+    /// percentStacked): first and last
     /// categories sit on the plot edges and first/last bars clip. Excel
     /// leftover still rejects the encoding.
     pub(super) bar_midcat: bool,

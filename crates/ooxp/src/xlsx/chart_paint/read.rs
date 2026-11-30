@@ -2476,11 +2476,11 @@ pub(super) fn read_chart_hosted(
                 .and_then(|c| c.attr_local("val"))
                 == Some("midCat")
         });
-    // Official PowerPoint 16 Export of clustered-column or standard-line
-    // midCat centers categories on the plot edges (first/last marks clip).
-    // A slide reuses the existing area midCat slot. Official clustered-bar
-    // midCat does the same along Y. Excel leftover still rejects column,
-    // line, and bar midCat.
+    // Official PowerPoint 16 Export of column, line, or bar midCat
+    // (clustered, stacked, or percentStacked) centers categories on the
+    // plot edges (first/last marks clip). A slide reuses the existing
+    // area midCat slot. Official clustered-bar midCat does the same
+    // along Y. Excel leftover still rejects column, line, and bar midCat.
     let val_axes: Vec<_> = plot
         .element_children()
         .filter(|el| el.local_name() == "valAx")
@@ -2493,11 +2493,9 @@ pub(super) fn read_chart_hosted(
         });
     let col_midcat = slide
         && matches!(kind, PlotKind::ClusteredColumn | PlotKind::StandardLine)
-        && stacking == Stacking::Clustered
         && midcat_axes;
     let bar_midcat = slide
         && matches!(kind, PlotKind::ClusteredBar)
-        && stacking == Stacking::Clustered
         && midcat_axes;
     if !between && !area_midcat && !scatter_midcat && !col_midcat && !bar_midcat {
         return Err(unsupported());
@@ -2645,11 +2643,15 @@ pub(super) fn read_chart_hosted(
         return Err(unsupported());
     }
     // Official F20 evidence is clustered column, standard line, and clustered bar.
+    // Official F20 evidence is clustered column, standard line, and
+    // clustered bar. Official PowerPoint 16 also paints scatter y valAx
+    // delete=1. Excel leftover still rejects scatter delete.
     if axis.deleted
         && !matches!(
             kind,
             PlotKind::ClusteredColumn | PlotKind::StandardLine | PlotKind::ClusteredBar
         )
+        && !(slide && matches!(kind, PlotKind::Scatter { .. }))
     {
         return Err(unsupported());
     }
@@ -6045,7 +6047,13 @@ pub(super) fn read_value_label_spec(
     let position = match (kind, position) {
         (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "outEnd") => ValueLabel::OutsideEnd,
         (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "inEnd") => ValueLabel::InsideEnd,
+        (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "inBase") if slide => {
+            ValueLabel::InsideBase
+        }
+        (PlotKind::ClusteredColumn | PlotKind::ClusteredBar, "ctr") if slide => ValueLabel::Center,
         (PlotKind::StandardLine, "r") => ValueLabel::Right,
+        (PlotKind::StandardLine, "t") if slide => ValueLabel::Top,
+        (PlotKind::StandardLine, "ctr") if slide => ValueLabel::Center,
         (PlotKind::StandardArea, "ctr" | "t" | "outEnd") => ValueLabel::Center,
         (PlotKind::Pie, "ctr" | "inEnd" | "bestFit" | "outEnd") => ValueLabel::Center,
         (PlotKind::Scatter { .. }, "r") => ValueLabel::Right,

@@ -15629,6 +15629,311 @@ fn bar_cat_ax_grid_ln_export() {
     );
 }
 
+fn stacked_col_midcat_xml(xml: String) -> String {
+    col_midcat_xml(stacked_bar_xml(xml))
+}
+
+fn stacked_bar_midcat_xml(xml: String) -> String {
+    col_midcat_xml(stacked_bar_xml(xml))
+}
+
+fn percent_col_midcat_xml(xml: String) -> String {
+    col_midcat_xml(percent_col_xml(xml))
+}
+
+fn stacked_line_midcat_xml(xml: String) -> String {
+    col_midcat_xml(stacked_line_xml(xml))
+}
+
+#[test]
+fn stacked_col_crossbetween_midcat_export() {
+    // Official PowerPoint 16 Export of stacked-column midCat places
+    // first/last categories on the plot edges. A slide reuses the
+    // existing midCat slot and no longer skips the chart. Excel
+    // leftover still rejects the encoding. Residuals stay under review.
+    export_chart_ok(
+        "cht-stacked-col-midcat",
+        "col",
+        series_ser_two(),
+        Some(stacked_col_midcat_xml),
+    );
+}
+
+#[test]
+fn stacked_bar_crossbetween_midcat_export() {
+    // Official PowerPoint 16 Export of stacked-bar midCat places
+    // first/last categories on the plot edges. Residuals stay under
+    // review. Excel leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-bar-midcat",
+        "bar",
+        series_ser_two(),
+        Some(stacked_bar_midcat_xml),
+    );
+}
+
+#[test]
+fn percent_col_crossbetween_midcat_export() {
+    // Official PowerPoint 16 Export of percentStacked-column midCat
+    // reuses the same category-center slot. Residuals stay under
+    // review. Excel leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-percent-col-midcat",
+        "col",
+        series_ser_two(),
+        Some(percent_col_midcat_xml),
+    );
+}
+
+#[test]
+fn stacked_line_crossbetween_midcat_export() {
+    // Official PowerPoint 16 Export of stacked-line midCat places
+    // first/last categories on the plot edges. Residuals stay under
+    // review. Excel leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-stacked-line-midcat",
+        "line",
+        series_ser_two(),
+        Some(stacked_line_midcat_xml),
+    );
+}
+
+fn scatter_series() -> serde_json::Value {
+    json!([
+        {"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3]},
+        {"name": "S2", "categories": [1, 2, 3], "values": [1, 2, 5]}
+    ])
+}
+
+fn edit_scatter_val_ax_pos(xml: String, pos: &str, edit: impl FnOnce(String) -> String) -> String {
+    let mut start = 0;
+    loop {
+        let i = xml[start..].find("<c:valAx>").map(|o| start + o).expect("valAx");
+        let j = xml[i..].find("</c:valAx>").map(|o| i + o).expect("valAx end");
+        let block = xml[i..j].to_string();
+        if block.contains(&format!(r#"axPos val="{pos}""#)) {
+            let edited = edit(block);
+            return format!("{}{}{}", &xml[..i], edited, &xml[j..]);
+        }
+        start = j + 1;
+    }
+}
+
+fn scatter_y_maxmin_xml(xml: String) -> String {
+    let xml = edit_scatter_val_ax_pos(xml, "l", |block| {
+        block.replacen(
+            r#"orientation val="minMax""#,
+            r#"orientation val="maxMin""#,
+            1,
+        )
+    });
+    assert!(xml.contains(r#"orientation val="maxMin""#), "missing y maxMin");
+    xml
+}
+
+fn scatter_x_maxmin_xml(xml: String) -> String {
+    let xml = edit_scatter_val_ax_pos(xml, "b", |block| {
+        block.replacen(
+            r#"orientation val="minMax""#,
+            r#"orientation val="maxMin""#,
+            1,
+        )
+    });
+    assert!(xml.contains(r#"orientation val="maxMin""#), "missing x maxMin");
+    xml
+}
+
+fn scatter_y_delete_xml(xml: String) -> String {
+    let xml = edit_scatter_val_ax_pos(xml, "l", |block| {
+        if block.contains(r#"delete val="1""#) {
+            block
+        } else if block.contains(r#"delete val="0""#) {
+            block.replacen(r#"delete val="0""#, r#"delete val="1""#, 1)
+        } else {
+            format!(r#"{block}<c:delete val="1"/>"#)
+        }
+    });
+    assert!(xml.contains(r#"delete val="1""#), "missing y delete");
+    xml
+}
+
+fn scatter_x_delete_xml(xml: String) -> String {
+    let xml = edit_scatter_val_ax_pos(xml, "b", |block| {
+        if block.contains(r#"delete val="1""#) {
+            block
+        } else if block.contains(r#"delete val="0""#) {
+            block.replacen(r#"delete val="0""#, r#"delete val="1""#, 1)
+        } else {
+            format!(r#"{block}<c:delete val="1"/>"#)
+        }
+    });
+    assert!(xml.contains(r#"delete val="1""#), "missing x delete");
+    xml
+}
+
+#[test]
+fn scatter_y_orient_maxmin_export() {
+    // Official PowerPoint 16 Export of scatter y valAx orientation=maxMin
+    // flips the existing numeric map. A slide no longer skips the chart.
+    // Excel leftover still rejects the encoding. Residuals stay under review.
+    export_chart_ok(
+        "cht-scatter-y-maxmin",
+        "scatter",
+        scatter_series(),
+        Some(scatter_y_maxmin_xml),
+    );
+}
+
+#[test]
+fn scatter_x_orient_maxmin_export() {
+    // Official PowerPoint 16 Export of scatter x valAx orientation=maxMin
+    // flips the existing numeric map. Residuals stay under review.
+    // Excel leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-scatter-x-maxmin",
+        "scatter",
+        scatter_series(),
+        Some(scatter_x_maxmin_xml),
+    );
+}
+
+#[test]
+fn scatter_y_delete_export() {
+    // Official PowerPoint 16 Export of scatter y valAx delete=1 hides
+    // that axis line and labels. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-scatter-y-delete",
+        "scatter",
+        scatter_series(),
+        Some(scatter_y_delete_xml),
+    );
+}
+
+#[test]
+fn scatter_x_delete_export() {
+    // Official PowerPoint 16 Export of scatter x valAx delete=1 hides
+    // that axis line and labels. Residuals stay under review. Excel
+    // leftover still rejects the encoding.
+    export_chart_ok(
+        "cht-scatter-x-delete",
+        "scatter",
+        scatter_series(),
+        Some(scatter_x_delete_xml),
+    );
+}
+
+fn show_val_pos_xml(xml: String, pos: &str) -> String {
+    let xml = show_val_xml(xml);
+    let xml = if xml.contains("<c:dLblPos ") {
+        let mut out = xml;
+        for old in ["outEnd", "inEnd", "inBase", "ctr", "r", "t", "l", "b"] {
+            out = out.replacen(
+                &format!(r#"dLblPos val="{old}""#),
+                &format!(r#"dLblPos val="{pos}""#),
+                1,
+            );
+        }
+        out
+    } else if xml.contains("<c:dLbls>") {
+        xml.replacen("<c:dLbls>", &format!(r#"<c:dLbls><c:dLblPos val="{pos}"/>"#), 1)
+    } else {
+        panic!("missing dLbls")
+    };
+    assert!(
+        xml.contains(&format!(r#"dLblPos val="{pos}""#)),
+        "missing dLblPos {pos}"
+    );
+    xml
+}
+
+fn col_dlbl_inbase_xml(xml: String) -> String {
+    show_val_pos_xml(xml, "inBase")
+}
+
+fn col_dlbl_ctr_xml(xml: String) -> String {
+    show_val_pos_xml(xml, "ctr")
+}
+
+fn bar_dlbl_inbase_xml(xml: String) -> String {
+    show_val_pos_xml(xml, "inBase")
+}
+
+fn line_dlbl_t_xml(xml: String) -> String {
+    show_val_pos_xml(xml, "t")
+}
+
+fn line_dlbl_ctr_xml(xml: String) -> String {
+    show_val_pos_xml(xml, "ctr")
+}
+
+#[test]
+fn col_dlbl_inbase_export() {
+    // Official PowerPoint 16 Export of column dLblPos=inBase places
+    // value labels near the origin inside the mark. A slide no longer
+    // skips the chart. Excel leftover still rejects the position.
+    // Residuals stay under review.
+    export_chart_ok(
+        "cht-col-dlbl-inbase",
+        "col",
+        series_ser_two(),
+        Some(col_dlbl_inbase_xml),
+    );
+}
+
+#[test]
+fn col_dlbl_ctr_export() {
+    // Official PowerPoint 16 Export of column dLblPos=ctr places value
+    // labels mid-mark. Residuals stay under review. Excel leftover
+    // still rejects the position.
+    export_chart_ok(
+        "cht-col-dlbl-ctr",
+        "col",
+        series_ser_two(),
+        Some(col_dlbl_ctr_xml),
+    );
+}
+
+#[test]
+fn bar_dlbl_inbase_export() {
+    // Official PowerPoint 16 Export of bar dLblPos=inBase places value
+    // labels near the origin inside the bar. Residuals stay under
+    // review. Excel leftover still rejects the position.
+    export_chart_ok(
+        "cht-bar-dlbl-inbase",
+        "bar",
+        series_ser_two(),
+        Some(bar_dlbl_inbase_xml),
+    );
+}
+
+#[test]
+fn line_dlbl_t_export() {
+    // Official PowerPoint 16 Export of line dLblPos=t places value
+    // labels above the marker. Residuals stay under review. Excel
+    // leftover still rejects the position.
+    export_chart_ok(
+        "cht-line-dlbl-t",
+        "line",
+        series_ser_two(),
+        Some(line_dlbl_t_xml),
+    );
+}
+
+#[test]
+fn line_dlbl_ctr_export() {
+    // Official PowerPoint 16 Export of line dLblPos=ctr places value
+    // labels on the point. Residuals stay under review. Excel leftover
+    // still rejects the position.
+    export_chart_ok(
+        "cht-line-dlbl-ctr",
+        "line",
+        series_ser_two(),
+        Some(line_dlbl_ctr_xml),
+    );
+}
+
+
 #[test]
 fn ole_preview_picture_is_painted() {
     let deck = ole_preview_deck("ole-preview");
