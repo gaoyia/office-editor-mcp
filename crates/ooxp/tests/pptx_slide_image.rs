@@ -13788,6 +13788,112 @@ fn first_ser_cust_errbars_xml(xml: String) -> String {
     )
 }
 
+
+fn series_thousands_two() -> serde_json::Value {
+    json!([
+        {"name": "S1", "categories": ["A", "B", "C"], "values": [2000, 4000, 3000]},
+        {"name": "S2", "categories": ["A", "B", "C"], "values": [5000, 1000, 4000]}
+    ])
+}
+
+fn first_ser_x_errbars_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:errBars><c:errDir val="x"/><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:noEndCap val="0"/><c:val val="1"/></c:errBars>"#,
+        r#"errDir val="x""#,
+        "missing x error bars",
+    )
+}
+
+fn first_ser_forecast_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="linear"/><c:forward val="1"/><c:backward val="1"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>"#,
+        r#"forward val="1""#,
+        "missing forecast trendline",
+    )
+}
+
+fn first_ser_log_dispeq_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="log"/><c:dispRSqr val="1"/><c:dispEq val="1"/></c:trendline>"#,
+        r#"trendlineType val="log""#,
+        "missing log dispEq trendline",
+    )
+}
+
+fn first_ser_poly_dispeq_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="poly"/><c:order val="2"/><c:dispRSqr val="1"/><c:dispEq val="1"/></c:trendline>"#,
+        r#"trendlineType val="poly""#,
+        "missing poly dispEq trendline",
+    )
+}
+
+fn first_ser_exp_dispeq_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="exp"/><c:dispRSqr val="1"/><c:dispEq val="1"/></c:trendline>"#,
+        r#"trendlineType val="exp""#,
+        "missing exp dispEq trendline",
+    )
+}
+
+fn first_ser_power_dispeq_trendline_xml(xml: String) -> String {
+    first_ser_inject(
+        xml,
+        r#"<c:trendline><c:trendlineType val="power"/><c:dispRSqr val="1"/><c:dispEq val="1"/></c:trendline>"#,
+        r#"trendlineType val="power""#,
+        "missing power dispEq trendline",
+    )
+}
+
+fn first_val_ax_log_xml(xml: String) -> String {
+    let start = xml.find("<c:valAx>").expect("valAx");
+    let rel_end = xml[start..].find("</c:valAx>").expect("valAx close");
+    let end = start + rel_end + "</c:valAx>".len();
+    let ax = &xml[start..end];
+    let needle = r#"<c:scaling><c:orientation val="minMax"/></c:scaling>"#;
+    assert!(ax.contains(needle), "unexpected first valAx scaling");
+    let ax = ax.replace(
+        needle,
+        r#"<c:scaling><c:orientation val="minMax"/><c:logBase val="10"/></c:scaling>"#,
+    );
+    assert!(ax.contains(r#"logBase val="10""#), "missing logBase");
+    format!("{}{}{}", &xml[..start], ax, &xml[end..])
+}
+
+fn first_val_ax_dispunit_thousands_xml(xml: String) -> String {
+    let start = xml.find("<c:valAx>").expect("valAx");
+    let rel_end = xml[start..].find("</c:valAx>").expect("valAx close");
+    let end = start + rel_end + "</c:valAx>".len();
+    let ax = &xml[start..end];
+    assert!(!ax.contains("dispUnits"), "dispUnits already present");
+    let ax = ax.replace(
+        "</c:valAx>",
+        concat!(
+            r#"<c:dispUnits><c:builtInUnit val="thousands"/>"#,
+            r#"<c:dispUnitsLbl><c:overlay val="0"/></c:dispUnitsLbl></c:dispUnits></c:valAx>"#,
+        ),
+    );
+    assert!(ax.contains(r#"builtInUnit val="thousands""#), "missing dispUnits");
+    format!("{}{}{}", &xml[..start], ax, &xml[end..])
+}
+
+fn stacked_col_serlines_xml(xml: String) -> String {
+    let xml = stacked_bar_xml(xml);
+    let xml = if xml.contains("<c:serLines") {
+        xml
+    } else {
+        xml.replace("</c:barChart>", r#"<c:serLines/></c:barChart>"#)
+    };
+    assert!(xml.contains("<c:serLines"), "missing serLines");
+    xml
+}
+
+
 #[test]
 fn axis_titles_more_trendline_and_errbars_export() {
     // Official PowerPoint 16 can export bar and scatter axis titles, other
@@ -13864,6 +13970,77 @@ fn axis_titles_more_trendline_and_errbars_export() {
         Some(first_ser_cust_errbars_xml),
     );
 }
+
+#[test]
+fn forecast_xerr_log_dispunit_and_serlines_export() {
+    // Official PowerPoint 16 can export x-direction error bars, linear
+    // forecast, non-linear dispEq/dispRSqr, a log value axis on a clustered
+    // bar, c:dispUnits scaling, and stacked series lines. Residuals stay
+    // under review and are not auto-marked pass. Locale trendline legend
+    // text and a locale dispUnits caption are not invented. Excel leftover
+    // thresholds are unchanged.
+    export_chart_ok(
+        "cht-errbars-scatter-x",
+        "scatter",
+        series_scatter_two(),
+        Some(first_ser_x_errbars_xml),
+    );
+    export_chart_ok(
+        "cht-errbars-line-x",
+        "line",
+        series_ser_two(),
+        Some(first_ser_x_errbars_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-line-forecast",
+        "line",
+        series_ser_two(),
+        Some(first_ser_forecast_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-line-log-dispeq",
+        "line",
+        series_ser_two(),
+        Some(first_ser_log_dispeq_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-line-poly-dispeq",
+        "line",
+        series_ser_two(),
+        Some(first_ser_poly_dispeq_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-line-exp-dispeq",
+        "line",
+        series_ser_two(),
+        Some(first_ser_exp_dispeq_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-trendline-line-power-dispeq",
+        "line",
+        series_ser_two(),
+        Some(first_ser_power_dispeq_trendline_xml),
+    );
+    export_chart_ok(
+        "cht-axis-log-bar",
+        "bar",
+        series_ser_two(),
+        Some(first_val_ax_log_xml),
+    );
+    export_chart_ok(
+        "cht-axis-dispunit-col",
+        "col",
+        series_thousands_two(),
+        Some(first_val_ax_dispunit_thousands_xml),
+    );
+    export_chart_ok(
+        "cht-serlines-stacked-col",
+        "col",
+        series_ser_two(),
+        Some(stacked_col_serlines_xml),
+    );
+}
+
 
 #[test]
 fn ole_preview_picture_is_painted() {

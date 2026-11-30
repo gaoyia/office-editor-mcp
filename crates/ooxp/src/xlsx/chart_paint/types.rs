@@ -270,7 +270,7 @@ pub(super) enum TrendlineKind {
     MovingAvg,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SeriesTrendline {
     pub(super) kind: TrendlineKind,
     /// Polynomial order (2..=6). Unused for other kinds.
@@ -279,6 +279,11 @@ pub(super) struct SeriesTrendline {
     pub(super) period: u32,
     pub(super) disp_eq: bool,
     pub(super) disp_r2: bool,
+    /// Slide-only official-like c:forward / c:backward, in the same
+    /// category or x units as the fit. Excel leftover still rejects these
+    /// children. Unused for moving-average.
+    pub(super) forward: f64,
+    pub(super) backward: f64,
 }
 
 /// Official-like error-bar direction from the data point.
@@ -298,6 +303,14 @@ pub(super) enum ErrValKind {
     Custom,
 }
 
+/// Official-like c:errDir. Omitted or val=y is Y. val=x is accepted only
+/// on a slide; Excel leftover still rejects it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ErrBarDir {
+    Y,
+    X,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SeriesErrBars {
     pub(super) typ: ErrBarType,
@@ -307,6 +320,7 @@ pub(super) struct SeriesErrBars {
     pub(super) plus: Vec<f64>,
     pub(super) minus: Vec<f64>,
     pub(super) end_caps: bool,
+    pub(super) dir: ErrBarDir,
 }
 
 impl Default for Series {
@@ -428,6 +442,14 @@ pub(super) struct ColumnChart {
     /// Slide-only close-enough wireframe for surfaceChart / surface3DChart.
     /// Excel leftover F24/F25 gold still keeps wireframe NI.
     pub(super) wireframe: bool,
+    /// Slide-only empty c:serLines on a stacked column or bar. Close-enough
+    /// polylines at each series' cumulative top; not a unique official lock.
+    pub(super) stacked_ser_lines: bool,
+    /// Slide-only c:dispUnits built-in (or custom) multiplier applied to the
+    /// value axis. Locale unit captions are not invented. Excel leftover
+    /// still ignores this element.
+    #[allow(dead_code)]
+    pub(super) disp_unit: Option<f64>,
 }
 
 /// Close-enough official-like F25 encodings. Not unique official-matrix locks.

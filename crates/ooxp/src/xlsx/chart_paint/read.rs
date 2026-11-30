@@ -592,6 +592,7 @@ pub(super) fn read_chart_hosted(
     let mut up_down_bars = false;
     let mut up_down_gap: Option<f64> = None;
     let mut wireframe = false;
+    let mut stacked_ser_lines = false;
     let kind = match wrapper.local_name() {
         "barChart" => {
             let dir = wrapper
@@ -630,6 +631,15 @@ pub(super) fn read_chart_hosted(
                         != 1
                 {
                     return Err(unsupported());
+                }
+            }
+            if slide && matches!(stacking, Stacking::Stacked | Stacking::PercentStacked) {
+                for child in wrapper.element_children() {
+                    if child.local_name() == "serLines"
+                        && official_like_empty_chart_decor(child)
+                    {
+                        stacked_ser_lines = true;
+                    }
                 }
             }
             match dir {
@@ -2151,10 +2161,12 @@ pub(super) fn read_chart_hosted(
             return Err(unsupported());
         }
     }
-    if axis.log_base.is_some()
-        && !matches!(kind, PlotKind::ClusteredColumn | PlotKind::StandardLine)
-    {
-        return Err(unsupported());
+    if axis.log_base.is_some() {
+        let allowed = matches!(kind, PlotKind::ClusteredColumn | PlotKind::StandardLine)
+            || (slide && matches!(kind, PlotKind::ClusteredBar));
+        if !allowed {
+            return Err(unsupported());
+        }
     }
     if axis_x.as_ref().is_some_and(|spec| spec.log_base.is_some()) {
         return Err(unsupported());
@@ -2266,6 +2278,20 @@ pub(super) fn read_chart_hosted(
     if !slide && chart3d.is_some() && series.iter().any(|ser| ser.value_label.is_some()) {
         return Err(unsupported());
     }
+    let disp_unit = if slide {
+        read_disp_unit(plot, kind)
+    } else {
+        None
+    };
+    if let Some(u) = disp_unit {
+        for ser in &mut series {
+            for v in &mut ser.values {
+                if let Some(n) = v {
+                    *n /= u;
+                }
+            }
+        }
+    }
     Ok(ColumnChart {
         categories,
         series,
@@ -2306,7 +2332,37 @@ pub(super) fn read_chart_hosted(
         hi_low_lines,
         up_down_bars,
         wireframe,
+        stacked_ser_lines,
+        disp_unit,
     })
+}
+
+
+fn read_disp_unit(plot: &Element, kind: PlotKind) -> Option<f64> {
+    if matches!(kind, PlotKind::Scatter { .. }) {
+        return None;
+    }
+    let axis = plot.child_by_local("valAx")?;
+    let units = axis.child_by_local("dispUnits")?;
+    if let Some(el) = units.child_by_local("builtInUnit") {
+        return match el.attr_local("val")? {
+            "hundreds" => Some(100.0),
+            "thousands" => Some(1_000.0),
+            "tenThousands" => Some(10_000.0),
+            "hundredThousands" => Some(100_000.0),
+            "millions" => Some(1_000_000.0),
+            "tenMillions" => Some(10_000_000.0),
+            "hundredMillions" => Some(100_000_000.0),
+            "billions" => Some(1_000_000_000.0),
+            "trillions" => Some(1_000_000_000_000.0),
+            _ => None,
+        };
+    }
+    units
+        .child_by_local("custUnit")
+        .and_then(|el| el.attr_local("val"))
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|n| n.is_finite() && *n > 0.0)
 }
 
 fn read_view3d(chart: &Element) -> View3D {
@@ -2815,6 +2871,8 @@ fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<Series
     let mut period = 2u32;
     let mut disp_eq = false;
     let mut disp_r2 = false;
+    let mut forward = 0.0;
+    let mut backward = 0.0;
     for child in el.element_children() {
         if child.element_children().next().is_some() {
             return Err(unsupported());
@@ -2860,6 +2918,20 @@ fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<Series
                     return Err(unsupported());
                 }
             }
+            "forward" if slide => {
+                forward = child
+                    .attr_local("val")
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|n| n.is_finite() && *n >= 0.0)
+                    .ok_or_else(unsupported)?;
+            }
+            "backward" if slide => {
+                backward = child
+                    .attr_local("val")
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|n| n.is_finite() && *n >= 0.0)
+                    .ok_or_else(unsupported)?;
+            }
             _ => return Err(unsupported()),
         }
     }
@@ -2870,6 +2942,8 @@ fn read_official_like_trendline_kind(el: &Element, slide: bool) -> Result<Series
         period,
         disp_eq,
         disp_r2,
+        forward,
+        backward,
     })
 }
 
@@ -2892,14 +2966,17 @@ fn read_official_like_err_bars_kind(el: &Element, slide: bool) -> Result<SeriesE
     let mut plus = Vec::new();
     let mut minus = Vec::new();
     let mut end_caps = true;
+    let mut dir = ErrBarDir::Y;
     for child in el.element_children() {
         match child.local_name() {
             "errDir" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
-                if child.attr_local("val") != Some("y") {
-                    return Err(unsupported());
+                match child.attr_local("val") {
+                    Some("y") | None => {}
+                    Some("x") if slide => dir = ErrBarDir::X,
+                    _ => return Err(unsupported()),
                 }
             }
             "errBarType" => {
@@ -2974,6 +3051,7 @@ fn read_official_like_err_bars_kind(el: &Element, slide: bool) -> Result<SeriesE
         plus,
         minus,
         end_caps,
+        dir,
     })
 }
 

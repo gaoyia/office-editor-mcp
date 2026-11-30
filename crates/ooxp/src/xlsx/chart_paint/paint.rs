@@ -436,8 +436,26 @@ pub(super) fn x_of(value: f64, axis_min: f64, axis_max: f64, plot: &Rect) -> f64
 }
 
 pub(super) fn x_of_dir(value: f64, axis_min: f64, axis_max: f64, plot: &Rect, reversed: bool) -> f64 {
-    let span = (axis_max - axis_min).max(1e-12);
-    let mut t = (value - axis_min) / span;
+    x_map(value, axis_min, axis_max, plot, None, reversed)
+}
+
+pub(super) fn x_map(
+    value: f64,
+    axis_min: f64,
+    axis_max: f64,
+    plot: &Rect,
+    log_base: Option<f64>,
+    reversed: bool,
+) -> f64 {
+    let mut t = if let Some(base) = log_base {
+        let lo = axis_min.log(base);
+        let hi = axis_max.log(base);
+        let v = value.max(axis_min).log(base);
+        (v - lo) / (hi - lo).max(1e-12)
+    } else {
+        let span = (axis_max - axis_min).max(1e-12);
+        (value - axis_min) / span
+    };
     if reversed {
         t = 1.0 - t;
     }
@@ -813,7 +831,11 @@ pub(super) fn paint_bar(
         None
     };
     let (axis_min, axis_max, step) = (scale.min, scale.max, scale.major);
-    let ticks = tick_values(axis_min, axis_max, step);
+    let ticks = if let Some(base) = scale.log_base {
+        tick_values_log(axis_min, axis_max, base)
+    } else {
+        tick_values(axis_min, axis_max, step)
+    };
     let tick_labels: Vec<String> = ticks.iter().copied().map(|v| fmt_tick_with(v, scale.tick_format)).collect();
     let axis_y = if val_axis_at_top { plot_y } else { plot_b };
     let (secondary_ticks, secondary_tick_labels) = if let Some(sec) = secondary_scale.as_ref() {
@@ -830,7 +852,7 @@ pub(super) fn paint_bar(
     // 主刻度、网格与条右缘共用 x_of 四舍五入，避免整数 ceil 网格与条端错开 1px。
     if chart.grid {
         for value in &ticks {
-            let x = x_of_dir(*value, axis_min, axis_max, &plot, scale.reversed).round() as i32;
+            let x = x_map(*value, axis_min, axis_max, &plot, scale.log_base, scale.reversed).round() as i32;
             canvas.vline_i(x, plot_y, plot_b, INK);
         }
     }
@@ -840,7 +862,7 @@ pub(super) fn paint_bar(
             if (at_major - at_major.round()).abs() < 1e-8 {
                 continue;
             }
-            let x = x_of_dir(value, axis_min, axis_max, &plot, scale.reversed).round() as i32;
+            let x = x_map(value, axis_min, axis_max, &plot, scale.log_base, scale.reversed).round() as i32;
             canvas.vline_i(
                 x,
                 axis_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
@@ -1003,7 +1025,7 @@ pub(super) fn paint_bar(
         label_px,
         scale.reversed,
     )?;
-    let zero_x = x_of_dir(scale.crossing(), axis_min, axis_max, &plot, scale.reversed).round() as i32;
+    let zero_x = x_map(scale.crossing(), axis_min, axis_max, &plot, scale.log_base, scale.reversed).round() as i32;
     canvas.vline_i(zero_x, plot_y, plot_b, INK);
     if !scale.deleted {
         canvas.hline_i(plot_x, plot_r, axis_y, INK);
@@ -1049,7 +1071,7 @@ pub(super) fn paint_bar(
         };
         for (tick, label) in ticks.iter().zip(&tick_labels) {
             let w = text_width(font, gdi.as_ref(), label, label_px);
-            let x = x_of_dir(*tick, axis_min, axis_max, &plot, scale.reversed) - w / 2.0;
+            let x = x_map(*tick, axis_min, axis_max, &plot, scale.log_base, scale.reversed) - w / 2.0;
             draw_text(
                 canvas,
                 font,
@@ -1089,7 +1111,7 @@ pub(super) fn paint_bar(
             if (at_major - at_major.round()).abs() < 1e-8 {
                 continue;
             }
-            let x = x_of_dir(value, sec.min, sec.max, &plot, sec.reversed).round() as i32;
+            let x = x_map(value, sec.min, sec.max, &plot, sec.log_base, sec.reversed).round() as i32;
             canvas.vline_i(
                 x,
                 top_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
@@ -1102,7 +1124,7 @@ pub(super) fn paint_bar(
             let label_top = f64::from(top_y) - canvas.dpi.scale_f(10.0) - tick_h;
             for (tick, label) in secondary_ticks.iter().zip(&secondary_tick_labels) {
                 let w = text_width(font, gdi.as_ref(), label, label_px);
-                let x = x_of_dir(*tick, sec.min, sec.max, &plot, sec.reversed) - w / 2.0;
+                let x = x_map(*tick, sec.min, sec.max, &plot, sec.log_base, sec.reversed) - w / 2.0;
                 draw_text(
                     canvas,
                     font,
@@ -2559,9 +2581,30 @@ fn draw_official_like_trendline_err_bars(
             .enumerate()
             .filter_map(|(i, v)| v.filter(|n| n.is_finite()).map(|_| i))
             .collect();
-        for (j, &(_, y, cx)) in samples.iter().enumerate() {
+        let c_at = sample_c_at(samples);
+        for (j, &(x, y, cx)) in samples.iter().enumerate() {
             let idx = idxs.get(j).copied().unwrap_or(j);
             let (plus_d, minus_d) = err_bar_deltas(bars, y, idx, &finite);
+            if bars.dir == ErrBarDir::X {
+                let (x_hi, x_lo) = match bars.typ {
+                    ErrBarType::Both => (x + plus_d, x - minus_d),
+                    ErrBarType::Plus => (x + plus_d, x),
+                    ErrBarType::Minus => (x, x - minus_d),
+                };
+                let cx1 = c_at(x_hi);
+                let cx2 = c_at(x_lo);
+                let cy = y_at(y);
+                canvas.stroke_segment(cx1, cy, cx2, cy, STROKE_W, INK);
+                if bars.end_caps {
+                    if !matches!(bars.typ, ErrBarType::Minus) {
+                        canvas.stroke_segment(cx1, cy - CAP_HALF, cx1, cy + CAP_HALF, STROKE_W, INK);
+                    }
+                    if !matches!(bars.typ, ErrBarType::Plus) {
+                        canvas.stroke_segment(cx2, cy - CAP_HALF, cx2, cy + CAP_HALF, STROKE_W, INK);
+                    }
+                }
+                continue;
+            }
             let plus = y + plus_d;
             let minus = y - minus_d;
             let (y_hi, y_lo) = match bars.typ {
@@ -2610,9 +2653,30 @@ fn draw_official_like_trendline_err_bars_h(
             .enumerate()
             .filter_map(|(i, v)| v.filter(|n| n.is_finite()).map(|_| i))
             .collect();
-        for (j, &(_, y, cy)) in samples.iter().enumerate() {
+        let c_at = sample_c_at(samples);
+        for (j, &(x, y, cy)) in samples.iter().enumerate() {
             let idx = idxs.get(j).copied().unwrap_or(j);
             let (plus_d, minus_d) = err_bar_deltas(bars, y, idx, &finite);
+            if bars.dir == ErrBarDir::X {
+                let (x_hi, x_lo) = match bars.typ {
+                    ErrBarType::Both => (x + plus_d, x - minus_d),
+                    ErrBarType::Plus => (x + plus_d, x),
+                    ErrBarType::Minus => (x, x - minus_d),
+                };
+                let cy1 = c_at(x_hi);
+                let cy2 = c_at(x_lo);
+                let px = x_at(y);
+                canvas.stroke_segment(px, cy1, px, cy2, STROKE_W, INK);
+                if bars.end_caps {
+                    if !matches!(bars.typ, ErrBarType::Minus) {
+                        canvas.stroke_segment(px - CAP_HALF, cy1, px + CAP_HALF, cy1, STROKE_W, INK);
+                    }
+                    if !matches!(bars.typ, ErrBarType::Plus) {
+                        canvas.stroke_segment(px - CAP_HALF, cy2, px + CAP_HALF, cy2, STROKE_W, INK);
+                    }
+                }
+                continue;
+            }
             let plus = y + plus_d;
             let minus = y - minus_d;
             let (v_hi, v_lo) = match bars.typ {
@@ -2632,6 +2696,34 @@ fn draw_official_like_trendline_err_bars_h(
                 }
             }
         }
+    }
+}
+
+fn sample_c_at(samples: &[(f64, f64, f64)]) -> impl Fn(f64) -> f64 + '_ {
+    let finite: Vec<(f64, f64)> = samples
+        .iter()
+        .filter(|(x, _, c)| x.is_finite() && c.is_finite())
+        .map(|(x, _, c)| (*x, *c))
+        .collect();
+    let left = finite
+        .iter()
+        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        .copied();
+    let right = finite
+        .iter()
+        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        .copied();
+    move |x: f64| {
+        let Some((x0, c0)) = left else {
+            return 0.0;
+        };
+        let Some((x1, c1)) = right else {
+            return c0;
+        };
+        if (x1 - x0).abs() < 1e-12 {
+            return c0;
+        }
+        c0 + (x - x0) / (x1 - x0) * (c1 - c0)
     }
 }
 
@@ -2670,6 +2762,107 @@ fn sample_stdev(values: &[f64]) -> f64 {
     let mean = values.iter().sum::<f64>() / n as f64;
     let var = values.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (n - 1) as f64;
     var.max(0.0).sqrt()
+}
+
+fn trend_span(min_x: f64, max_x: f64, trend: SeriesTrendline, positive: bool) -> (f64, f64) {
+    let mut x0 = min_x - trend.backward;
+    let mut x1 = max_x + trend.forward;
+    if positive {
+        if x0 <= 0.0 {
+            x0 = min_x;
+        }
+        if x1 <= 0.0 {
+            x1 = max_x;
+        }
+    }
+    (x0, x1)
+}
+
+fn fmt_eq_r2(pts: &[(f64, f64, f64)], yhat: impl Fn(f64) -> f64, eq: String) -> (String, String) {
+    (
+        eq,
+        format!("R² = {}", fmt_trend_num_eq(r_squared(pts, yhat))),
+    )
+}
+
+fn fmt_trend_num_eq(v: f64) -> String {
+    // Close-enough official equation rounding (about four decimals), not a
+    // unique digit lock.
+    if !v.is_finite() {
+        return "0".into();
+    }
+    let r = (v * 10_000.0).round() / 10_000.0;
+    fmt_trend_num(r)
+}
+
+fn fmt_log_eq(a: f64, b: f64) -> String {
+    format!("y = {}ln(x){}", fmt_trend_term_eq(b, true), fmt_trend_add_eq(a))
+}
+
+fn fmt_exp_eq(a: f64, b: f64) -> String {
+    format!("y = {}e^({}x)", fmt_trend_num_eq(a), fmt_trend_num_eq(b))
+}
+
+fn fmt_power_eq(a: f64, b: f64) -> String {
+    format!("y = {}x^{}", fmt_trend_num_eq(a), fmt_trend_num_eq(b))
+}
+
+fn fmt_poly_eq(coeff: &[f64]) -> String {
+    let mut out = String::from("y = ");
+    let mut first = true;
+    for (p, &c) in coeff.iter().enumerate().rev() {
+        if c.abs() < 1e-12 {
+            continue;
+        }
+        let n = fmt_trend_num_eq(c.abs());
+        let sign = if first {
+            if c < 0.0 {
+                "-".to_string()
+            } else {
+                String::new()
+            }
+        } else if c < 0.0 {
+            " - ".to_string()
+        } else {
+            " + ".to_string()
+        };
+        let term = match p {
+            0 => n,
+            1 => format!("{n}x"),
+            2 => format!("{n}x²"),
+            3 => format!("{n}x³"),
+            _ => format!("{n}x^{p}"),
+        };
+        out.push_str(&sign);
+        out.push_str(&term);
+        first = false;
+    }
+    out
+}
+
+fn fmt_trend_term_eq(v: f64, first: bool) -> String {
+    let n = fmt_trend_num_eq(v.abs());
+    if first {
+        if v < 0.0 {
+            format!("-{n}")
+        } else {
+            n
+        }
+    } else if v < 0.0 {
+        format!(" - {n}")
+    } else {
+        format!(" + {n}")
+    }
+}
+
+fn fmt_trend_add_eq(v: f64) -> String {
+    if v.abs() < 1e-12 {
+        String::new()
+    } else if v < 0.0 {
+        format!(" - {}", fmt_trend_num_eq(v.abs()))
+    } else {
+        format!(" + {}", fmt_trend_num_eq(v))
+    }
 }
 
 fn draw_official_like_trendline(
@@ -2715,8 +2908,9 @@ fn draw_official_like_trendline(
     let fitted: Option<(Vec<(f64, f64)>, Option<(String, String)>)> = match trend.kind {
         TrendlineKind::Linear => {
             linear_xy(&pts).map(|(slope, intercept)| {
-                let x0 = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-                let x1 = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let data0 = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+                let data1 = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let (x0, x1) = trend_span(data0, data1, trend, false);
                 let y0 = intercept + slope * x0;
                 let y1 = intercept + slope * x1;
                 let eq = format!("y = {}x{}", fmt_trend_term(slope, true), fmt_trend_add(intercept));
@@ -2731,8 +2925,9 @@ fn draw_official_like_trendline(
                 .map(|(x, y, _)| (x.ln(), *y))
                 .collect();
             linear_xy_pair(&fit).map(|(b, a)| {
-                let x0 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::INFINITY, f64::min);
-                let x1 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let data0 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::INFINITY, f64::min);
+                let data1 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let (x0, x1) = trend_span(data0, data1, trend, true);
                 let mut curve = Vec::new();
                 if x0.is_finite() && x1.is_finite() && x1 > x0 {
                     for i in 0..=32 {
@@ -2741,7 +2936,8 @@ fn draw_official_like_trendline(
                         curve.push((x, a + b * x.ln()));
                     }
                 }
-                (curve, None)
+                let labels = Some(fmt_eq_r2(&pts, |x| a + b * x.ln(), fmt_log_eq(a, b)));
+                (curve, labels)
             })
         }
         TrendlineKind::Exp => {
@@ -2751,8 +2947,9 @@ fn draw_official_like_trendline(
                 .map(|(x, y, _)| (*x, y.ln()))
                 .collect();
             linear_xy_pair(&fit).map(|(b, ln_a)| {
-                let x0 = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-                let x1 = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let data0 = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+                let data1 = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let (x0, x1) = trend_span(data0, data1, trend, false);
                 let mut curve = Vec::new();
                 if x0.is_finite() && x1.is_finite() && x1 > x0 {
                     for i in 0..=32 {
@@ -2761,7 +2958,9 @@ fn draw_official_like_trendline(
                         curve.push((x, (ln_a + b * x).exp()));
                     }
                 }
-                (curve, None)
+                let a = ln_a.exp();
+                let labels = Some(fmt_eq_r2(&pts, |x| (ln_a + b * x).exp(), fmt_exp_eq(a, b)));
+                (curve, labels)
             })
         }
         TrendlineKind::Power => {
@@ -2772,8 +2971,9 @@ fn draw_official_like_trendline(
                 .collect();
             linear_xy_pair(&fit).map(|(b, ln_a)| {
                 let a = ln_a.exp();
-                let x0 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::INFINITY, f64::min);
-                let x1 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let data0 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::INFINITY, f64::min);
+                let data1 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let (x0, x1) = trend_span(data0, data1, trend, true);
                 let mut curve = Vec::new();
                 if x0.is_finite() && x1.is_finite() && x1 > x0 {
                     for i in 0..=32 {
@@ -2782,7 +2982,8 @@ fn draw_official_like_trendline(
                         curve.push((x, a * x.powf(b)));
                     }
                 }
-                (curve, None)
+                let labels = Some(fmt_eq_r2(&pts, |x| a * x.powf(b), fmt_power_eq(a, b)));
+                (curve, labels)
             })
         }
         TrendlineKind::Poly => {
@@ -2790,8 +2991,9 @@ fn draw_official_like_trendline(
             let xs: Vec<f64> = pts.iter().map(|p| p.0).collect();
             let ys: Vec<f64> = pts.iter().map(|p| p.1).collect();
             poly_fit(&xs, &ys, order).map(|coeff| {
-                let x0 = xs.iter().copied().fold(f64::INFINITY, f64::min);
-                let x1 = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let data0 = xs.iter().copied().fold(f64::INFINITY, f64::min);
+                let data1 = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let (x0, x1) = trend_span(data0, data1, trend, false);
                 let mut curve = Vec::new();
                 if x0.is_finite() && x1.is_finite() && x1 > x0 {
                     for i in 0..=32 {
@@ -2800,7 +3002,8 @@ fn draw_official_like_trendline(
                         curve.push((x, poly_eval(&coeff, x)));
                     }
                 }
-                (curve, None)
+                let labels = Some(fmt_eq_r2(&pts, |x| poly_eval(&coeff, x), fmt_poly_eq(&coeff)));
+                (curve, labels)
             })
         }
         TrendlineKind::MovingAvg => {
@@ -4588,7 +4791,19 @@ pub(super) fn draw_clustered_bars(
     let bar_h = slot / denom;
     let cluster = bar_h * (n - (n - 1.0) * overlap);
     let side = (slot - cluster) / 2.0;
-    let x_zero = x_of_dir(0.0_f64.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
+    let log_base = if group_secondary == Some(true) {
+        chart.axis_secondary.and_then(|s| s.log_base)
+    } else {
+        chart.axis.log_base
+    };
+    let x_zero = x_map(
+        0.0_f64.clamp(axis_min, axis_max),
+        axis_min,
+        axis_max,
+        plot,
+        log_base,
+        reversed,
+    );
     if !matches!(chart.stacking, Stacking::Clustered) {
         draw_stacked_horizontal_bars(canvas, chart, plot, axis_min, axis_max, reversed, side, slot);
         return;
@@ -4611,7 +4826,14 @@ pub(super) fn draw_clustered_bars(
                 si
             };
             let y = origin + place as f64 * bar_h * (1.0 - overlap);
-            let x_val = x_of_dir(value.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
+            let x_val = x_map(
+                value.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                log_base,
+                reversed,
+            );
             let w = (x_zero - x_val).abs();
             if w < 0.2 || bar_h < 0.2 {
                 continue;
@@ -5221,6 +5443,23 @@ pub(super) fn draw_stacked_columns(
             draw_bar_value(canvas, ser, ci, raw, bounds, color);
         }
     }
+    if chart.stacked_ser_lines {
+        draw_stacked_ser_lines_v(
+            canvas,
+            group,
+            plot,
+            axis_min,
+            axis_max,
+            step,
+            log_base,
+            axis_origin,
+            reversed,
+            side,
+            slot,
+            bar_w,
+            percent,
+        );
+    }
 }
 
 pub(super) fn draw_stacked_horizontal_bars(
@@ -5246,8 +5485,23 @@ pub(super) fn draw_stacked_horizontal_bars(
             if bar_h < 0.2 {
                 continue;
             }
-            let x_base = x_of_dir(base.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
-            let x_end = x_of_dir(end.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
+            let log_base = chart.axis.log_base;
+            let x_base = x_map(
+                base.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                log_base,
+                reversed,
+            );
+            let x_end = x_map(
+                end.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                log_base,
+                reversed,
+            );
             let w = (x_end - x_base).abs();
             if w < 0.2 {
                 continue;
@@ -5268,6 +5522,103 @@ pub(super) fn draw_stacked_horizontal_bars(
             let y1 = round_half_even(origin + bar_h);
             let raw = ser.values[ci].unwrap_or(end - base);
             draw_bar_value(canvas, ser, ci, raw, [x0, y0, x1, y1], color);
+        }
+    }
+    if chart.stacked_ser_lines {
+        draw_stacked_ser_lines_h(
+            canvas,
+            &group,
+            plot,
+            axis_min,
+            axis_max,
+            chart.axis.log_base,
+            reversed,
+            side,
+            slot,
+            bar_h,
+            percent,
+            chart.categories.len(),
+            chart.cats_from_bottom,
+        );
+    }
+}
+
+fn draw_stacked_ser_lines_v(
+    canvas: &mut Canvas,
+    group: &[&Series],
+    plot: &Rect,
+    axis_min: f64,
+    axis_max: f64,
+    step: f64,
+    log_base: Option<f64>,
+    axis_origin: f64,
+    reversed: bool,
+    side: f64,
+    slot: f64,
+    bar_w: f64,
+    percent: bool,
+) {
+    let n_cats = group
+        .iter()
+        .map(|ser| ser.values.len())
+        .max()
+        .unwrap_or(0);
+    for si in 0..group.len() {
+        let mut prev: Option<(f64, f64)> = None;
+        for ci in 0..n_cats {
+            let Some((_, end)) = stack_segment(group, ci, si, percent) else {
+                prev = None;
+                continue;
+            };
+            let x = plot.x + slot * ci as f64 + side + bar_w * 0.5;
+            let y = stacked_edge_y(
+                plot, axis_min, axis_max, step, end, log_base, reversed, axis_origin,
+            ) as f64;
+            if let Some((px, py)) = prev {
+                canvas.stroke_segment(px, py, x, y, 1.0, INK);
+            }
+            prev = Some((x, y));
+        }
+    }
+}
+
+fn draw_stacked_ser_lines_h(
+    canvas: &mut Canvas,
+    group: &[&Series],
+    plot: &Rect,
+    axis_min: f64,
+    axis_max: f64,
+    log_base: Option<f64>,
+    reversed: bool,
+    side: f64,
+    _slot: f64,
+    bar_h: f64,
+    percent: bool,
+    n_cats: usize,
+    cats_from_bottom: bool,
+) {
+    let n_cats = n_cats.max(group.iter().map(|ser| ser.values.len()).max().unwrap_or(0));
+    for si in 0..group.len() {
+        let mut prev: Option<(f64, f64)> = None;
+        for ci in 0..n_cats {
+            let Some((_, end)) = stack_segment(group, ci, si, percent) else {
+                prev = None;
+                continue;
+            };
+            let origin = category_slot_origin(plot, ci, n_cats, cats_from_bottom) + side;
+            let y = origin + bar_h * 0.5;
+            let x = x_map(
+                end.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                log_base,
+                reversed,
+            );
+            if let Some((px, py)) = prev {
+                canvas.stroke_segment(px, py, x, y, 1.0, INK);
+            }
+            prev = Some((x, y));
         }
     }
 }
