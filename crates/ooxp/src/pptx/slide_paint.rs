@@ -412,6 +412,52 @@ fn is_plain_ph(fill: &Element) -> bool {
     clr.local_name() == "schemeClr" && clr.attr("val") == Some("phClr") && color_is_plain(clr)
 }
 
+/// 未写 spPr 填充且没有 noFill 时，p:style/fillRef 指向主题 fillStyleLst 的纯色 phClr，
+/// 则用 fillRef 上已有配色。渐变等其它主题填充不走这条门。
+fn style_plain_fill(pkg: &Package, part: &str, sp: &Element) -> Option<[u8; 3]> {
+    if let Some(sp_pr) = sp.child_by_local("spPr") {
+        if sp_pr.child_by_local("solidFill").is_some()
+            || sp_pr.child_by_local("gradFill").is_some()
+            || sp_pr.child_by_local("pattFill").is_some()
+            || sp_pr.child_by_local("blipFill").is_some()
+            || sp_pr.child_by_local("noFill").is_some()
+        {
+            return None;
+        }
+    }
+    let reference = sp.child_by_local("style")?.child_by_local("fillRef")?;
+    let idx: u32 = reference.attr("idx")?.parse().ok()?;
+    if idx == 0 {
+        return None;
+    }
+    let theme = part_theme(pkg, part)?;
+    let style = fill_style(&theme.root, idx)?;
+    if !is_plain_ph(style) {
+        return None;
+    }
+    let (rgb, alpha) = color_rgba(pkg, part, only_child(reference)?)?;
+    (alpha == 255).then_some(rgb)
+}
+
+/// 未写 run 填色时，p:style/fontRef 上已有配色作为缺省字色。
+fn style_font_rgba(pkg: &Package, part: &str, sp: &Element) -> Option<([u8; 3], u8)> {
+    let font = sp.child_by_local("style")?.child_by_local("fontRef")?;
+    color_rgba(pkg, part, only_child(font)?)
+}
+
+fn part_theme(pkg: &Package, part: &str) -> Option<crate::xml::Document> {
+    if part.contains("/slideMasters/") {
+        return theme_doc(pkg, part);
+    }
+    if part.contains("/slideLayouts/") {
+        let master_part = linked_part(pkg, part, "/slideMaster").ok().flatten()?;
+        return theme_doc(pkg, &master_part);
+    }
+    let layout_part = linked_part(pkg, part, "/slideLayout").ok().flatten()?;
+    let master_part = linked_part(pkg, &layout_part, "/slideMaster").ok().flatten()?;
+    theme_doc(pkg, &master_part)
+}
+
 fn plain_color(clr: &Element, map: Option<&Element>, theme: Option<&Element>) -> Option<[u8; 3]> {
     let mut rgb = match clr.local_name() {
         "srgbClr" => parse_rgb(clr.attr("val")?)?,
@@ -4560,6 +4606,13 @@ fn paint_rect(
     }
     if let Some((x, y, w, h)) = plain_box(sp, chain, dpi) {
         if let Some(color) = scheme_rect_color(pkg, part, sp_pr)? {
+            fill_rect(rgb, width, height, x, y, w, h, color);
+            paint_rect_inner_and_tx(pkg, part,
+                sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+            );
+            return Ok(());
+        }
+        if let Some(color) = style_plain_fill(pkg, part, sp) {
             fill_rect(rgb, width, height, x, y, w, h, color);
             paint_rect_inner_and_tx(pkg, part,
                 sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
@@ -9321,7 +9374,7 @@ fn cell_lines(
     dpi: RenderDpi,
 ) -> Vec<TextLine> {
     let rpr = run_rpr(para);
-    para_lines(pkg, part, para, dpi)
+    para_lines(pkg, part, para, dpi, None)
         .into_iter()
         .map(|mut line| {
             if line.latin.is_empty() {
@@ -9395,9 +9448,10 @@ fn paint_tx(
     }
     let anchor = body.and_then(|el| el.attr("anchor")).unwrap_or("t");
     let wrap_none = body.and_then(|el| el.attr("wrap")) == Some("none");
+    let default_color = style_font_rgba(pkg, part, sp);
     let mut lines: Vec<TextLine> = Vec::new();
     for para in tx.element_children().filter(|el| el.local_name() == "p") {
-        lines.extend(para_lines(pkg, part, para, dpi));
+        lines.extend(para_lines(pkg, part, para, dpi, default_color));
     }
     paint_text_block(
         &lines,
@@ -9513,7 +9567,13 @@ struct TextLine {
     alpha: u8,
 }
 
-fn para_lines(pkg: &Package, part: &str, para: &Element, dpi: RenderDpi) -> Vec<TextLine> {
+fn para_lines(
+    pkg: &Package,
+    part: &str,
+    para: &Element,
+    dpi: RenderDpi,
+    default_color: Option<([u8; 3], u8)>,
+) -> Vec<TextLine> {
     let ppr = para.child_by_local("pPr");
     let align = ppr
         .and_then(|el| el.attr("algn"))
@@ -9547,6 +9607,7 @@ fn para_lines(pkg: &Package, part: &str, para: &Element, dpi: RenderDpi) -> Vec<
             dpi,
             pkg,
             part,
+            default_color,
         ));
     };
     for child in para.element_children() {
@@ -9582,7 +9643,7 @@ fn para_lines(pkg: &Package, part: &str, para: &Element, dpi: RenderDpi) -> Vec<
 
 #[cfg(test)]
 fn para_line(pkg: &Package, part: &str, para: &Element, dpi: RenderDpi) -> Option<TextLine> {
-    para_lines(pkg, part, para, dpi).into_iter().next()
+    para_lines(pkg, part, para, dpi, None).into_iter().next()
 }
 
 fn text_line(
@@ -9592,6 +9653,7 @@ fn text_line(
     dpi: RenderDpi,
     pkg: &Package,
     part: &str,
+    default_color: Option<([u8; 3], u8)>,
 ) -> TextLine {
     let sz = rpr
         .and_then(|el| el.attr("sz"))
@@ -9612,6 +9674,7 @@ fn text_line(
     let (color, alpha) = rpr
         .and_then(|el| el.child_by_local("solidFill"))
         .and_then(|fill| solid_fill_rgba(pkg, part, fill))
+        .or(default_color)
         .unwrap_or(([0, 0, 0], 255));
     TextLine {
         text,
@@ -16694,7 +16757,7 @@ mod tests {
         let doc = crate::xml::parse(xml.as_bytes()).unwrap();
         let pkg = Package::create();
         let part = "ppt/slides/slide1.xml";
-        let lines = para_lines(&pkg, part, &doc.root, RenderDpi::DEFAULT);
+        let lines = para_lines(&pkg, part, &doc.root, RenderDpi::DEFAULT, None);
         assert_eq!(
             lines
                 .iter()

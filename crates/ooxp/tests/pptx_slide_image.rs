@@ -5090,6 +5090,132 @@ fn table_dark_style2_last_row_text_stays_bold_black() {
     );
 }
 
+fn style_rect_deck(tag: &str, text: Option<&str>) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    let mut shape = json!({
+        "prst": "rect",
+        "x": 914400,
+        "y": 914400,
+        "cx": 3657600,
+        "cy": 1828800
+    });
+    if let Some(text) = text {
+        shape["text"] = json!(text);
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [shape] }] }
+    }));
+    let mid = tmp(&format!("{tag}-bg"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [{ "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" }]
+    }));
+    mid
+}
+
+fn with_style_refs(xml: String, fill_idx: &str, font: &str, strip_run_fill: bool, drop_text: bool) -> String {
+    let mut xml = xml.replacen("<a:noFill/><a:ln><a:noFill/></a:ln>", "", 1);
+    let style = format!(
+        "<p:style><a:lnRef idx=\"2\"><a:schemeClr val=\"accent1\"><a:shade val=\"50000\"/></a:schemeClr></a:lnRef><a:fillRef idx=\"{fill_idx}\"><a:schemeClr val=\"accent1\"/></a:fillRef><a:effectRef idx=\"0\"><a:schemeClr val=\"accent1\"/></a:effectRef><a:fontRef idx=\"minor\"><a:schemeClr val=\"{font}\"/></a:fontRef></p:style>"
+    );
+    if xml.contains("<p:style>") {
+        panic!("style already present {xml}");
+    }
+    xml = if xml.contains("<p:txBody") {
+        xml.replacen("<p:txBody", &format!("{style}<p:txBody"), 1)
+    } else {
+        xml.replacen("</p:sp>", &format!("{style}</p:sp>"), 1)
+    };
+    if drop_text {
+        if let Some(start) = xml.find("<p:txBody") {
+            if let Some(rel) = xml[start..].find("</p:txBody>") {
+                let end = start + rel + "</p:txBody>".len();
+                xml = format!("{}{}", &xml[..start], &xml[end..]);
+            }
+        }
+    } else if strip_run_fill {
+        xml = xml.replacen(
+            "<a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill>",
+            "",
+            1,
+        );
+    }
+    xml
+}
+
+fn export_style_refs(
+    tag: &str,
+    fill_idx: &str,
+    font: &str,
+    text: Option<&str>,
+    strip_run_fill: bool,
+    drop_text: bool,
+) -> (u32, Vec<u8>) {
+    let src = style_rect_deck(tag, text);
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        with_style_refs(xml, fill_idx, font, strip_run_fill, drop_text)
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+#[test]
+fn style_fillref_plain_ph_uses_theme_accent() {
+    let (w, rgb) = export_style_refs("style-fillref-1", "1", "lt1", None, false, true);
+    assert_eq!(pixel(&rgb, w, 50, 50), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 120, 120), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 288, 192), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 450, 250), [79, 129, 189]);
+}
+
+#[test]
+fn style_fillref_gradient_idx_is_not_invented() {
+    let (w, rgb) = export_style_refs("style-fillref-2", "2", "lt1", None, false, true);
+    assert_eq!(pixel(&rgb, w, 288, 192), [0xAA, 0xBB, 0xCC]);
+}
+
+#[test]
+fn style_fontref_lt1_paints_light_text() {
+    let (w, empty) = export_style_refs("style-fontref-lt1-empty", "1", "lt1", None, false, true);
+    let (w2, painted) = export_style_refs(
+        "style-fontref-lt1",
+        "1",
+        "lt1",
+        Some("HHHHHH"),
+        true,
+        false,
+    );
+    assert_eq!(w, w2);
+    assert_eq!(pixel(&painted, w, 120, 120), [79, 129, 189]);
+    let white = count_color(&painted, w, 104, 104, 472, 274, [255, 255, 255]);
+    let empty_white = count_color(&empty, w, 104, 104, 472, 274, [255, 255, 255]);
+    assert_eq!(empty_white, 0, "empty style fill should stay accent1, white={empty_white}");
+    assert!(white > 20, "fontRef lt1 should paint light text, white={white}");
+}
+
+#[test]
+fn style_fontref_dk1_paints_black_text() {
+    let (w, painted) = export_style_refs(
+        "style-fontref-dk1",
+        "1",
+        "dk1",
+        Some("HHHHHH"),
+        true,
+        false,
+    );
+    assert_eq!(pixel(&painted, w, 120, 120), [79, 129, 189]);
+    let black = count_color(&painted, w, 104, 104, 472, 274, [0, 0, 0]);
+    let white = count_color(&painted, w, 104, 104, 472, 274, [255, 255, 255]);
+    assert_eq!(white, 0, "fontRef dk1 should not paint light text, white={white}");
+    assert!(black > 20, "fontRef dk1 should paint black text, black={black}");
+}
+
 fn hide_shape_cnvpr(xml: String) -> String {
     let key = "<p:nvSpPr>";
     let start = xml
