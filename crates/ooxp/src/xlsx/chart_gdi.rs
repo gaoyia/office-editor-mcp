@@ -259,6 +259,30 @@ mod win {
             self.measure_typo(text).unwrap_or_else(|| self.width(text))
         }
 
+        /// Tight ink extents of `text` relative to the typo baseline, in pixels:
+        /// (above, below). Uses GetGlyphOutline black boxes. Spaces contribute nothing.
+        pub fn typo_ink_vertical(&self, text: &str) -> (f64, f64) {
+            let mut above = 0.0;
+            let mut below = 0.0;
+            for ch in text.chars() {
+                let Some(m) = self.metrics(ch) else {
+                    continue;
+                };
+                if m.black_box_x == 0 || m.black_box_y == 0 {
+                    continue;
+                }
+                let top = f64::from(m.glyph_origin_y);
+                let bot = f64::from(m.black_box_y as i32) - f64::from(m.glyph_origin_y);
+                if top > above {
+                    above = top;
+                }
+                if bot > below {
+                    below = bot;
+                }
+            }
+            (above.max(0.0), below.max(0.0))
+        }
+
         fn measure_layout(&self, text: &str) -> Option<f64> {
             self.measure_string(text, false)
         }
@@ -2953,6 +2977,13 @@ impl Face {
         match &self.inner {
             FaceInner::Gdi(face) => face.typo_width(text),
             FaceInner::Soft(face) => face.typo_width(text),
+        }
+    }
+
+    pub fn typo_ink_vertical(&self, text: &str) -> (f64, f64) {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.typo_ink_vertical(text),
+            FaceInner::Soft(face) => face.typo_ink_vertical(text),
         }
     }
 

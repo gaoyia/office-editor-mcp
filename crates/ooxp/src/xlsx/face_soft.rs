@@ -83,6 +83,28 @@ impl Face {
         self.width(text)
     }
 
+    /// Tight ink extents of `text` relative to the typo baseline, in pixels:
+    /// (above, below). Spaces and empty glyphs contribute nothing.
+    pub fn typo_ink_vertical(&self, text: &str) -> (f64, f64) {
+        let mut above = 0.0;
+        let mut below = 0.0;
+        for ch in text.chars() {
+            let m = self.font.metrics(ch, self.px);
+            if m.width == 0 || m.height == 0 {
+                continue;
+            }
+            let top = f64::from(m.height as i32 + m.ymin);
+            let bot = -f64::from(m.ymin);
+            if top > above {
+                above = top;
+            }
+            if bot > below {
+                below = bot;
+            }
+        }
+        (above.max(0.0), below.max(0.0))
+    }
+
     pub fn cell_pad(&self) -> f64 {
         self.pad
     }
@@ -657,7 +679,10 @@ mod tests {
                 assert!(cw > 0 && ch > 0);
                 let chart_colors = signature_colors(&crgb);
                 let sheet_colors = signature_colors(&rgb);
-                let overlap = chart_colors.iter().filter(|c| sheet_colors.contains(*c)).count();
+                let overlap = chart_colors
+                    .iter()
+                    .filter(|c| sheet_colors.contains(*c))
+                    .count();
                 assert!(
                     overlap >= 3,
                     "总览 sheet PNG should contain the embedded chart colors, overlap={overlap} chart={cw}x{ch} sheet={w}x{h}"
@@ -697,5 +722,4 @@ mod tests {
             })
             .count()
     }
-
 }

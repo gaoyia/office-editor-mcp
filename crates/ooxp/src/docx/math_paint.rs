@@ -106,6 +106,198 @@ fn typo_width_twip(text: &str, sz: u32, dpi: RenderDpi, italic: bool) -> Result<
     Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
 }
 
+fn typo_ink_vertical_twip(
+    text: &str,
+    sz: u32,
+    dpi: RenderDpi,
+    italic: bool,
+) -> Result<(i64, i64), Error> {
+    if text.is_empty() {
+        return Ok((0, 0));
+    }
+    let face = open_face(sz, dpi, italic)?;
+    let (above, below) = face.typo_ink_vertical(text);
+    let scale = 1440.0 / f64::from(dpi.get());
+    Ok((
+        (above * scale).round() as i64,
+        (below * scale).round() as i64,
+    ))
+}
+
+/// Tight ink (and rule) extents of a layout relative to its typo baseline.
+fn layout_ink_vertical(layout: &MathLayout, dpi: RenderDpi) -> Result<(i64, i64), Error> {
+    let base = layout.ascent_twip;
+    let mut above = 0i64;
+    let mut below = 0i64;
+    for g in &layout.glyphs {
+        let (a, b) = typo_ink_vertical_twip(&g.text, g.sz, dpi, g.italic)?;
+        let g_base = g.top_twip.saturating_add(text_ascent(g.sz)?);
+        above = above.max(base.saturating_sub(g_base).saturating_add(a));
+        below = below.max(g_base.saturating_add(b).saturating_sub(base));
+    }
+    for r in &layout.rules {
+        above = above.max(base.saturating_sub(r.top_twip));
+        below = below.max(
+            r.top_twip
+                .saturating_add(r.thickness_twip)
+                .saturating_sub(base),
+        );
+    }
+    if layout.glyphs.is_empty() && layout.rules.is_empty() {
+        above = base.max(0);
+        below = layout.height_twip.saturating_sub(base).max(0);
+    }
+    Ok((above.max(0), below.max(0)))
+}
+
+/// Official Word 16 ExportAsFixedFormat of display `m:phant` paints the
+/// inner expression when `show` is omitted or true, and keeps the typo box
+/// when `show` is false. `zeroWid` treats the occupied typo width as 0;
+/// `zeroAsc` / `zeroDesc` drop typo ascent or descent (glyphs may overflow).
+/// `transp` does not add packing: the library has no italic-correction
+/// collision to suppress. Custom fences are not invented.
+fn layout_phant(
+    e: &[MathNode],
+    show: Option<bool>,
+    zero_wid: Option<bool>,
+    zero_asc: Option<bool>,
+    zero_desc: Option<bool>,
+    transp: Option<bool>,
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let _ = transp;
+    let mut laid = layout_seq(e, sz, display, dpi)?;
+    if !show.unwrap_or(true) {
+        laid.glyphs.clear();
+        laid.rules.clear();
+    }
+    if zero_wid == Some(true) {
+        laid.width_twip = 0;
+    }
+    if zero_asc == Some(true) {
+        let old_asc = laid.ascent_twip;
+        let desc = laid.height_twip.saturating_sub(old_asc);
+        laid = shift(laid, 0, -old_asc);
+        laid.ascent_twip = 0;
+        laid.height_twip = desc.max(0);
+    }
+    if zero_desc == Some(true) {
+        laid.height_twip = laid.ascent_twip.max(0);
+    }
+    Ok(laid)
+}
+
+/// Official Word 16 ExportAsFixedFormat of display `m:borderBox` paints a
+/// rectangle around the content: typo width horizontally, tight ink
+/// vertically, with the same rule thickness and gap as a bar fraction.
+/// A hidden side omits that rule and that side's pad. The inner expression
+/// is not moved except for typo-top lift when the box extends above it.
+fn layout_border_box(
+    e: &[MathNode],
+    hide_top: Option<bool>,
+    hide_bot: Option<bool>,
+    hide_left: Option<bool>,
+    hide_right: Option<bool>,
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let inner = layout_seq(e, sz, display, dpi)?;
+    let hide_top = hide_top.unwrap_or(false);
+    let hide_bot = hide_bot.unwrap_or(false);
+    let hide_left = hide_left.unwrap_or(false);
+    let hide_right = hide_right.unwrap_or(false);
+    let thick = BAR_THICK_TWIP.max(1);
+    let pad = BAR_GAP_TWIP;
+    let content_w = inner.width_twip.max(0);
+    let (ink_above, ink_below) = layout_ink_vertical(&inner, dpi)?;
+    let base = inner.ascent_twip;
+    let ink_top = base.saturating_sub(ink_above);
+    let ink_bot = base.saturating_add(ink_below);
+    let left_pad = if hide_left {
+        0
+    } else {
+        pad.saturating_add(thick)
+    };
+    let right_pad = if hide_right {
+        0
+    } else {
+        pad.saturating_add(thick)
+    };
+    let top_pad = if hide_top {
+        0
+    } else {
+        pad.saturating_add(thick)
+    };
+    let bot_pad = if hide_bot {
+        0
+    } else {
+        pad.saturating_add(thick)
+    };
+    let box_top = ink_top.saturating_sub(top_pad);
+    let box_bot = ink_bot.saturating_add(bot_pad);
+    let typo_top = box_top.min(0);
+    let lift = -typo_top;
+    let box_top = box_top.saturating_add(lift);
+    let box_bot = box_bot.saturating_add(lift);
+    let inner_s = shift(inner, left_pad, lift);
+    let width = left_pad
+        .saturating_add(content_w)
+        .saturating_add(right_pad)
+        .max(thick);
+    let typo_bot = box_bot.max(lift.saturating_add(inner_s.height_twip));
+    let height = typo_bot.max(1);
+    let ascent = lift.saturating_add(base);
+    let glyphs = inner_s.glyphs;
+    let mut rules = inner_s.rules;
+    let color = [0u8, 0, 0];
+    if !hide_top {
+        rules.push(MathRule {
+            left_twip: 0,
+            top_twip: box_top,
+            width_twip: width,
+            thickness_twip: thick,
+            color,
+        });
+    }
+    if !hide_bot {
+        rules.push(MathRule {
+            left_twip: 0,
+            top_twip: box_bot.saturating_sub(thick),
+            width_twip: width,
+            thickness_twip: thick,
+            color,
+        });
+    }
+    if !hide_left {
+        rules.push(MathRule {
+            left_twip: 0,
+            top_twip: box_top,
+            width_twip: thick,
+            thickness_twip: box_bot.saturating_sub(box_top).max(thick),
+            color,
+        });
+    }
+    if !hide_right {
+        rules.push(MathRule {
+            left_twip: width.saturating_sub(thick),
+            top_twip: box_top,
+            width_twip: thick,
+            thickness_twip: box_bot.saturating_sub(box_top).max(thick),
+            color,
+        });
+    }
+    Ok(MathLayout {
+        width_twip: width,
+        height_twip: height,
+        ascent_twip: ascent.min(height),
+        glyphs,
+        rules,
+    })
+}
+
 fn empty_box() -> MathLayout {
     MathLayout {
         width_twip: 0,
@@ -276,9 +468,33 @@ fn layout_node(
         MathNode::LimUpp { e, lim } => layout_lim(e, lim, true, sz, display, dpi),
         MathNode::EqArr { rows } => layout_eq_arr(rows, sz, display, dpi),
         MathNode::SPre { e, sub, sup } => layout_s_pre(e, sub, sup, sz, display, dpi),
-        MathNode::Phant { .. } | MathNode::BorderBox { .. } | MathNode::Other { .. } => {
-            Err(unsupported())
-        }
+        MathNode::Phant {
+            e,
+            show,
+            zero_wid,
+            zero_asc,
+            zero_desc,
+            transp,
+        } => layout_phant(
+            e, *show, *zero_wid, *zero_asc, *zero_desc, *transp, sz, display, dpi,
+        ),
+        MathNode::BorderBox {
+            e,
+            hide_top,
+            hide_bot,
+            hide_left,
+            hide_right,
+        } => layout_border_box(
+            e,
+            *hide_top,
+            *hide_bot,
+            *hide_left,
+            *hide_right,
+            sz,
+            display,
+            dpi,
+        ),
+        MathNode::Other { .. } => Err(unsupported()),
     }
 }
 

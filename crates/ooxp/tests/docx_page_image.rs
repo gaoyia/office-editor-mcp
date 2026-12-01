@@ -5210,6 +5210,203 @@ fn display_frac_lin_is_drawn() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn display_phant_is_drawn() {
+    let src = tmp("math-phant-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-phant",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "phant",
+                "e": [{ "type": "text", "text": "a" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert_eq!(a.0, 96, "body origin box={a:?}");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for default phant a is (393,121)–(401,128).
+    // Do not require glyph-level pixel match; position and size should be close.
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 200).expect("display phant");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display phant should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 > 4 && math.2 < 20 && math.3 > 4 && math.3 < 20,
+        "default phant should paint like a single math italic a, box={math:?}"
+    );
+    assert!(
+        (105..=128).contains(&math.1),
+        "phant top should stay close to official y=121, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_phant_hide_reserves_space() {
+    let src = tmp("math-phant-hide-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let hidden = insert_math_on_first_para(
+        &src,
+        "math-phant-hide",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "phant",
+                "show": false,
+                "e": [{ "type": "text", "text": "a" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&hidden, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    assert!(
+        ink_box_in(&rgb, 794, 1123, 300, 100, 500, 200).is_none(),
+        "show=false phant should reserve typo space but paint no math ink"
+    );
+    let gap = insert_math_on_first_para(
+        &src,
+        "math-phant-gap",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [
+                { "type": "text", "text": "x" },
+                {
+                    "type": "phant",
+                    "show": false,
+                    "e": [{ "type": "text", "text": "a" }]
+                },
+                { "type": "text", "text": "y" }
+            ]
+        }),
+    );
+    let (_, _, rgb) = decode_png(&export(&gap, "page:1").unwrap());
+    // Official 96dpi ink for x + hidden a + y is (384,121)–(409,132).
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 200).expect("display phant gap");
+    assert!(
+        (350..=430).contains(&math.0) && math.2 > 16 && math.2 < 40,
+        "hidden phant should keep typo width between x and y, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_border_box_is_drawn() {
+    let src = tmp("math-borderbox-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-borderbox",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "borderBox",
+                "e": [{ "type": "text", "text": "a" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for borderBox a is (389,117)–(405,132).
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 230).expect("display borderBox");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display borderBox should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=430).contains(&math.0) && math.2 > 10 && math.2 < 30 && math.3 > 10 && math.3 < 28,
+        "borderBox should frame a compact math italic a, box={math:?}"
+    );
+    assert!(
+        (105..=128).contains(&math.1),
+        "borderBox top should stay close to official y=117, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_border_box_wide_is_drawn() {
+    let src = tmp("math-borderbox-wide-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-borderbox-wide",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "borderBox",
+                "e": [{ "type": "text", "text": "abc" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for borderBox abc is (381,116)–(413,134).
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 230).expect("display wide borderBox");
+    assert!(
+        math.1 > a.1 + a.3,
+        "wide borderBox should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=430).contains(&math.0) && math.2 > 22 && math.2 < 50 && math.3 > 12 && math.3 < 32,
+        "wide borderBox should be wider than a single-letter box, box={math:?}"
+    );
+    assert!(
+        (105..=128).contains(&math.1),
+        "wide borderBox top should stay close to official y=116, box={math:?}"
+    );
+}
+
 fn insert_ruby_on_para(
     src: &std::path::Path,
     tag: &str,
