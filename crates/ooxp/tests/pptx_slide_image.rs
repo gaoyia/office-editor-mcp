@@ -12511,6 +12511,57 @@ fn table_double_compound_corners_meet() {
 }
 
 #[test]
+fn table_double_compound_corner_has_gutter_window() {
+    let edges = concat!(
+        r#"<a:lnL w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnL>"#,
+        r#"<a:lnR w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnR>"#,
+        r#"<a:lnT w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnT>"#,
+        r#"<a:lnB w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnB>"#,
+    );
+    let (w, rgb) = export_plain_table("tbl-cmpd-dbl-window", |xml| {
+        with_first_tcpr_inner(strip_table_style(xml), edges)
+    });
+    // Official table dbl corners CROSS. export_plain_table is (96,96)-(480,288);
+    // a centered 8px double stroke has a 2x2 gutter window near (95,95),
+    // and the inner rails cross around (98,98). A mitered L does not enclose
+    // this square hole on all four sides.
+    let mut found = false;
+    for y in 93..100 {
+        for x in 93..100 {
+            let hole = (0..2).all(|dy| {
+                (0..2).all(|dx| !is_red_stroke(pixel(&rgb, w, x + dx, y + dy)))
+            });
+            if !hole {
+                continue;
+            }
+            let left = (0..2).all(|dy| is_red_stroke(pixel(&rgb, w, x - 1, y + dy)));
+            let right = (0..2).all(|dy| is_red_stroke(pixel(&rgb, w, x + 2, y + dy)));
+            let top = (0..2).all(|dx| is_red_stroke(pixel(&rgb, w, x + dx, y - 1)));
+            let bottom = (0..2).all(|dx| is_red_stroke(pixel(&rgb, w, x + dx, y + 2)));
+            if left && right && top && bottom {
+                found = true;
+            }
+        }
+    }
+    let mut crossed = 0u32;
+    for y in 97..=99 {
+        for x in 97..=99 {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                crossed += 1;
+            }
+        }
+    }
+    assert!(
+        found,
+        "table dbl corner should enclose a 2x2 gutter window, not a mitered L"
+    );
+    assert!(
+        crossed >= 4,
+        "inner rails should cross just inside the table corner window, crossed={crossed}"
+    );
+}
+
+#[test]
 fn line_shape_triangle_ends_are_wider_than_the_shaft() {
     let src = tmp("line-ends-tri-src");
     run_ok(json!({

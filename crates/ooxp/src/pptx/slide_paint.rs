@@ -9241,7 +9241,8 @@ fn ln_same_compound_stroke(
     sa.cap == sb.cap && sa.compound == sb.compound && sa.dash == sb.dash
 }
 
-/// 四边同款复合线按闭合矩形出图，尖角才能相接；否则仍按单边画。
+/// 四边同款复合线按四条独立边交叉出图：内轨穿过垂直方向的空隙，
+/// 顶到对外轨的内沿，转角留出方形空隙。形状闭合描边仍走尖角路径。
 fn paint_matching_cell_compound_rect(
     pkg: &Package,
     part: &str,
@@ -9284,16 +9285,28 @@ fn paint_matching_cell_compound_rect(
     };
     let w_emu: i64 = ln_l.attr("w").and_then(|raw| raw.parse().ok()).unwrap_or(9525);
     let stroke_f = emu_f(w_emu, dpi).max(0.0);
-    let outline = rect_outline_pts(x0, y0, x1 - x0, y1 - y0);
-    paint_styled_ln_polylines(
-        ln_l,
-        color,
-        stroke_f,
-        rgb,
-        width,
-        height,
-        &[outline.as_slice()],
-    )
+    let Ok(mut style) = parse_line_style_from_ln(ln_l, stroke_f) else {
+        return false;
+    };
+    // Official table frames do not invent headEnd/tailEnd at the crossings.
+    style.head = None;
+    style.tail = None;
+    let x0f = f64::from(x0);
+    let y0f = f64::from(y0);
+    let x1f = f64::from(x1);
+    let y1f = f64::from(y1);
+    // Extend each side by half the stroke so inner rails run through the
+    // perpendicular gutter and over the outer rail, matching official
+    // full-width rails and the square gutter window.
+    let pad = stroke_f * 0.5;
+    let top = [(x0f - pad, y0f), (x1f + pad, y0f)];
+    let right = [(x1f, y0f - pad), (x1f, y1f + pad)];
+    let bottom = [(x1f + pad, y1f), (x0f - pad, y1f)];
+    let left = [(x0f, y1f + pad), (x0f, y0f - pad)];
+    for line in [&top, &right, &bottom, &left] {
+        paint_styled_polyline(rgb, width, height, line, stroke_f, &style, color);
+    }
+    true
 }
 
 /// 单元格显式边框：正交实线按已有描边色和 EMU 线宽出图；已知 prstDash 复用已有虚线折线路；
