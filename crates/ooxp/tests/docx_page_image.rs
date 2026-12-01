@@ -4719,7 +4719,9 @@ fn table_cell_control_is_drawn() {
 
 #[cfg(windows)]
 #[test]
-fn picture_content_control_is_not_implemented() {
+fn picture_content_control_paints_inline_png_after_body() {
+    // Official extent is 609600×304800 EMU = 64×32 px at 96 dpi. Official PDF raster
+    // showed a 65×32 solid-red box; do not invent a 65 px width or a control frame.
     let src = tmp("sdt-pic-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -4737,8 +4739,37 @@ fn picture_content_control_is_not_implemented() {
             "file": fixture_png("opaque-64x32-red.png").to_string_lossy()
         }),
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(y, 96, "box=({x},{y},{w},{h})");
+    assert!(
+        (32..=33).contains(&h),
+        "image is 32 px tall; body A may add 1 px of ink, box=({x},{y},{w},{h})"
+    );
+    assert!(x <= 97, "body A should stay at the left, box=({x},{y},{w},{h})");
+    assert!(
+        w >= 70 && w <= 90,
+        "expected A plus a 64 px image, not a control frame, box=({x},{y},{w},{h})"
+    );
+    // First red column after A; image is exactly 64×32 of FIXTURE_RED.
+    let mut left = None;
+    for col in x..(x + w) {
+        if pixel(&rgb, 794, col, 96) == [220, 20, 60] {
+            left = Some(col);
+            break;
+        }
+    }
+    let left = left.expect("red image should start on the same line as A");
+    assert!(left > x, "image should sit after body A, left={left}, box=({x},{y},{w},{h})");
+    assert_eq!(pixel(&rgb, 794, left, 96), [220, 20, 60]);
+    assert_eq!(pixel(&rgb, 794, left + 63, 96), [220, 20, 60]);
+    assert_eq!(pixel(&rgb, 794, left, 127), [220, 20, 60]);
+    assert_eq!(pixel(&rgb, 794, left + 63, 127), [220, 20, 60]);
+    assert_ne!(
+        pixel(&rgb, 794, left + 64, 96),
+        [220, 20, 60],
+        "do not invent a 65 px image width, left={left}"
+    );
 }
 
 fn two_section_doc(tag: &str, first: &str, second: &str) -> PathBuf {
