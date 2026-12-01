@@ -8750,7 +8750,14 @@ fn paint_table(
         } else if let Some(color) = medium_style3_cell_fill(style_ms3, accent_ms3, dk1_ms3, span.row)
         {
             fill_rect(rgb, width, height, px, py, cw, ch, color);
-        } else if let Some(color) = dark_style1_cell_fill(style_dk1, accent_dk1, dk1_dk1, span.row) {
+        } else if let Some(color) = dark_style1_cell_fill(
+            style_dk1,
+            accent_dk1,
+            dk1_dk1,
+            span.row,
+            span.col,
+            xs.len().saturating_sub(1),
+        ) {
             fill_rect(rgb, width, height, px, py, cw, ch, color);
         }
     }
@@ -8767,8 +8774,25 @@ fn paint_table(
             paint_medium_style3_dk1_bars(rgb, width, height, &xs, &ys, dpi, &grid, color);
         }
     }
-    if style_dk1.is_some_and(|look| look.first_row && look.band_row) {
-        paint_dark_style1_header_bottom_bar(rgb, width, height, &xs, &ys, dpi, &grid);
+    if let Some(look) = style_dk1 {
+        if look.first_row && look.band_row {
+            paint_dark_style1_header_bottom_bar(rgb, width, height, &xs, &ys, dpi, &grid);
+            if look.first_col {
+                paint_dark_style1_inner_col_bar(rgb, width, height, &xs, &ys, dpi, &grid, 1);
+            }
+            if look.last_col && xs.len() >= 3 {
+                paint_dark_style1_inner_col_bar(
+                    rgb,
+                    width,
+                    height,
+                    &xs,
+                    &ys,
+                    dpi,
+                    &grid,
+                    xs.len() - 2,
+                );
+            }
+        }
     }
     if style_dk2.is_some_and(|look| look.last_row) {
         if let Some(colors) = colors_dk2 {
@@ -10585,6 +10609,8 @@ fn dark_style1_cell_fill(
     slot: Option<[u8; 3]>,
     dk1: Option<[u8; 3]>,
     row_index: usize,
+    col_index: usize,
+    col_count: usize,
 ) -> Option<[u8; 3]> {
     let look = style?;
     let slot = slot?;
@@ -10594,6 +10620,15 @@ fn dark_style1_cell_fill(
     }
     if row_index == 0 {
         return Some(dk1);
+    }
+    let side = (look.first_col && col_index == 0)
+        || (look.last_col && col_count > 0 && col_index + 1 == col_count);
+    if side {
+        return if slot != dk1 {
+            Some(shade_toward_black_linear_srgb(slot, DARK_STYLE_1_BAND_SHADE))
+        } else {
+            Some(tint_toward_white_linear_srgb(dk1, DARK_STYLE_1_BAND_SHADE))
+        };
     }
     let body = row_index.checked_sub(1)?;
     if slot != dk1 {
@@ -10645,6 +10680,44 @@ fn paint_dark_style1_header_bottom_bar(
         grid,
         WHITE,
     );
+}
+
+fn paint_dark_style1_inner_col_bar(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+    edge_index: usize,
+) {
+    // 官方沿首列右侧或末列左侧格线，以格线为中线画 2 像素实心白条。
+    // 从表头底边白条画到表底，不穿过表头格子。不发明外侧抗锯齿。
+    if ys.len() < 3 || edge_index == 0 || edge_index + 1 >= xs.len() {
+        return;
+    }
+    let unit = dpi.px96_to_px_native(1);
+    if unit <= 0 {
+        return;
+    }
+    let x = xs[edge_index] - unit;
+    let rows = ys.len() - 1;
+    let mut i = 1usize;
+    while i < rows {
+        if merge_covers_vertical_edge(grid, i, edge_index) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        while i < rows && !merge_covers_vertical_edge(grid, i, edge_index) {
+            i += 1;
+        }
+        let y0 = if start == 1 { ys[1] - unit } else { ys[start] };
+        let y1 = ys[i];
+        fill_rect(rgb, width, height, x, y0, unit * 2, y1 - y0, WHITE);
+    }
 }
 
 fn paint_light_style3_header_bottom_bar(
