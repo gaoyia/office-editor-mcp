@@ -5195,6 +5195,9 @@ const LIGHT_STYLE_2_ACCENT2: &str = "{72833802-FEF1-4C79-8D5D-14CF1EAF98D9}";
 const LIGHT_STYLE_3_BASE: &str = "{616DA210-FB5B-4158-B5E0-FEB733F419BA}";
 const LIGHT_STYLE_3_ACCENT1: &str = "{BC89EF96-8CEA-46FF-86C4-4CE0E7609802}";
 const LIGHT_STYLE_3_ACCENT2: &str = "{5DA37D80-6434-44D0-A028-1B22A696006F}";
+const MEDIUM_STYLE_3_BASE: &str = "{8EC20E35-A176-4012-BC5E-935CFFF8708E}";
+const MEDIUM_STYLE_3_ACCENT1: &str = "{6E25E649-3F16-4E02-A733-19D2CDBF48F0}";
+const MEDIUM_STYLE_3_ACCENT2: &str = "{85BE263C-DBD7-4A20-BB59-AAB30ACAA65A}";
 
 #[test]
 fn table_light_style1_base_uses_20pct_band_and_outer_horizontals() {
@@ -5371,6 +5374,69 @@ fn table_light_style3_header_text_stays_black() {
     assert!(text_black > 20, "header text should stay black, black={text_black}");
     // 表头底是白的，浅色计数只用来排除误开了浅色字。
     let _ = text_white;
+}
+
+#[test]
+fn table_medium_style3_base_uses_dk1_header_fixed_body_and_black_bars() {
+    let (w, rgb) = export_table_style_id("style-ms3-base", MEDIUM_STYLE_3_BASE);
+    // 表头实心 dk1；正文偶数行固定 80% dk1 tint，奇数行白。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // 2px 实心 dk1 条在上下外框和表头底边；正文没有内横线，也没有竖线。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 287), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 288), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [231, 231, 231]);
+}
+
+#[test]
+fn table_medium_style3_accent1_keeps_dk1_body_bands() {
+    let (w, rgb) = export_table_style_id("style-ms3-accent1", MEDIUM_STYLE_3_ACCENT1);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // Accent 变体的三条边仍是 dk1，不是主题槽色。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 287), [0, 0, 0]);
+}
+
+#[test]
+fn table_medium_style3_accent2_follows_theme_accent2_header() {
+    let (w, rgb) = export_table_style_id("style-ms3-accent2", MEDIUM_STYLE_3_ACCENT2);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [0, 0, 0]);
+}
+
+#[test]
+fn table_medium_style3_header_text_is_light() {
+    let (w, empty) = export_table_style_id("style-ms3-header-text-empty", MEDIUM_STYLE_3_ACCENT1);
+    let (w2, painted) = export_style_table_slide_letters("style-ms3-header-text", |xml| {
+        inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1)
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 8;
+    let y1 = 96 + 64 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let empty_accent = count_color(&empty, w, x0, y0, x1, y1, [79, 129, 189]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_white, 0, "empty header should stay accent, white={empty_white}");
+    assert!(empty_accent > 20, "empty header should stay accent, accent={empty_accent}");
+    assert!(text_white > 20, "header text should be light, white={text_white}");
+    assert_eq!(text_black, 0, "header text should not stay black, black={text_black}");
 }
 
 #[test]

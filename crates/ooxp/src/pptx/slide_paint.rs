@@ -8632,6 +8632,9 @@ fn paint_table(
     let accent_ls2 = style_ls2.and_then(|_| light_style2_accent_color(pkg, tbl));
     let style_ls3 = light_style3_look(tbl);
     let accent_ls3 = style_ls3.and_then(|_| light_style3_accent_color(pkg, tbl));
+    let style_ms3 = medium_style3_look(tbl);
+    let accent_ms3 = style_ms3.and_then(|_| medium_style3_accent_color(pkg, tbl));
+    let dk1_ms3 = style_ms3.and_then(|_| theme_scheme_color(pkg, "dk1"));
     let rows: Vec<&Element> = tbl
         .element_children()
         .filter(|el| el.local_name() == "tr")
@@ -8741,6 +8744,9 @@ fn paint_table(
                     LIGHT_STYLE_1_BAND_ALPHA,
                 );
             }
+        } else if let Some(color) = medium_style3_cell_fill(style_ms3, accent_ms3, dk1_ms3, span.row)
+        {
+            fill_rect(rgb, width, height, px, py, cw, ch, color);
         }
     }
     if let Some(look) = style {
@@ -8749,6 +8755,11 @@ fn paint_table(
         }
         if look.last_row {
             paint_medium_style2_last_row_top_bar(rgb, width, height, &xs, &ys, dpi, &grid);
+        }
+    }
+    if style_ms3.is_some_and(|look| look.first_row && look.band_row) {
+        if let Some(color) = dk1_ms3 {
+            paint_medium_style3_dk1_bars(rgb, width, height, &xs, &ys, dpi, &grid, color);
         }
     }
     if should_paint_default_table_grid(tbl) {
@@ -8869,7 +8880,8 @@ fn paint_table(
                 xs.len().saturating_sub(1),
             ) || medium_style1_header_text(style1, span.row)
                 || dark_style2_header_text(style_dk2, span.row)
-                || light_style2_header_text(style_ls2, span.row),
+                || light_style2_header_text(style_ls2, span.row)
+                || medium_style3_header_text(style_ms3, span.row),
             medium_style1_emphasis_bold(
                 style1,
                 span.row,
@@ -9901,7 +9913,8 @@ fn dark_style2_scheme(id: &str) -> Option<&'static str> {
 /// 偶数正文行把主题槽以 20%（alpha=20000）sRGB source-over 叠在已有页底上。
 /// 无单元格显式边线时，复用已有 2px、50% source-over 网格，颜色为主题槽，
 /// 只画上下外框横线和表头底边横线，不画竖线，也不画其它横向内线。
-/// firstRow=0 / bandRow=0、firstCol / lastRow / lastCol 以及 Medium 3 / Dark 1 / Themed 家族不发明。
+/// firstRow=0 / bandRow=0、firstCol / lastRow / lastCol 以及 Dark 1 / Themed 家族不发明。
+/// Medium Style 3 见各自方案，不走这条横线网格。
 /// Light Style 2 / 3 见各自方案，不走这条横线网格。
 const LIGHT_STYLE_1_SCHEMES: &[(&str, &str)] = &[
     ("{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}", "accent1"),
@@ -10005,6 +10018,10 @@ fn light_style2_look(tbl: &Element) -> Option<MediumStyle2Look> {
 
 fn light_style3_look(tbl: &Element) -> Option<MediumStyle2Look> {
     table_style_look(tbl, light_style3_scheme)
+}
+
+fn medium_style3_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, medium_style3_scheme)
 }
 
 fn table_style_look(
@@ -10376,6 +10393,97 @@ fn light_style2_header_cell(style: Option<MediumStyle2Look>, row_index: usize) -
 
 fn light_style2_header_text(style: Option<MediumStyle2Look>, row_index: usize) -> bool {
     light_style2_header_cell(style, row_index)
+}
+
+/// Medium Style 3：官方 firstRow+bandRow 表头填主题槽本色；正文偶数行固定为 dk1 的
+/// 80% 线性 sRGB tint，奇数行为白，不随 Accent 变体改成主题槽带。没有竖线和正文内横线。
+/// 上下外框和表头底边各画 2 像素实心 dk1 条（以格线为中线）。表头用白色字。
+/// 不发明条带外侧那一像素抗锯齿或 50% 边。firstRow=0 / bandRow=0 以及其它旗标不发明。
+const MEDIUM_STYLE_3_SCHEMES: &[(&str, &str)] = &[
+    ("{6E25E649-3F16-4E02-A733-19D2CDBF48F0}", "accent1"),
+    ("{85BE263C-DBD7-4A20-BB59-AAB30ACAA65A}", "accent2"),
+    ("{EB344D84-9AFB-497E-A393-DC336BA19D2E}", "accent3"),
+    ("{EB9631B5-78F2-41C9-869B-9F39066F8104}", "accent4"),
+    ("{74C1A8A3-306A-4EB7-A6B1-4F7E0EB9C5D6}", "accent5"),
+    ("{2A488322-F2BA-4B5B-9748-0D474271808F}", "accent6"),
+    ("{8EC20E35-A176-4012-BC5E-935CFFF8708E}", "dk1"),
+];
+
+fn medium_style3_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    MEDIUM_STYLE_3_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
+
+fn medium_style3_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let pr = tbl.child_by_local("tblPr")?;
+    let id = pr.child_by_local("tableStyleId")?.text_content();
+    theme_scheme_color(pkg, medium_style3_scheme(&id)?)
+}
+
+fn medium_style3_cell_fill(
+    style: Option<MediumStyle2Look>,
+    header: Option<[u8; 3]>,
+    dk1: Option<[u8; 3]>,
+    row_index: usize,
+) -> Option<[u8; 3]> {
+    let look = style?;
+    let header = header?;
+    let dk1 = dk1?;
+    if !(look.first_row && look.band_row) {
+        return None;
+    }
+    if row_index == 0 {
+        return Some(header);
+    }
+    let body = row_index.checked_sub(1)?;
+    if body % 2 == 0 {
+        Some(tint_toward_white_linear_srgb(dk1, MEDIUM_STYLE2_BAND2_TINT))
+    } else {
+        Some([255, 255, 255])
+    }
+}
+
+fn medium_style3_header_text(style: Option<MediumStyle2Look>, row_index: usize) -> bool {
+    style.is_some_and(|look| look.first_row && look.band_row && row_index == 0)
+}
+
+fn paint_medium_style3_dk1_bars(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+) {
+    // 官方上下外框和表头底边都以格线为中线画 2 像素实心 dk1 条。不发明外侧抗锯齿。
+    if ys.len() < 2 || xs.len() < 2 {
+        return;
+    }
+    let unit = dpi.px96_to_px_native(1);
+    if unit <= 0 {
+        return;
+    }
+    let last = ys.len() - 1;
+    paint_medium_style1_h_line(rgb, width, height, xs, ys[0] - unit, 0, unit * 2, grid, color);
+    if ys.len() >= 3 {
+        paint_medium_style1_h_line(rgb, width, height, xs, ys[1] - unit, 1, unit * 2, grid, color);
+    }
+    paint_medium_style1_h_line(
+        rgb,
+        width,
+        height,
+        xs,
+        ys[last] - unit,
+        last,
+        unit * 2,
+        grid,
+        color,
+    );
 }
 
 fn paint_light_style3_header_bottom_bar(
