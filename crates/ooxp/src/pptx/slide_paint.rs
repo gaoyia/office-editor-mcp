@@ -10314,26 +10314,42 @@ fn medium_style4_cell_fill(
     style: Option<MediumStyle2Look>,
     accent: Option<[u8; 3]>,
     row_index: usize,
-    _col_index: usize,
+    col_index: usize,
     _row_count: usize,
     _col_count: usize,
 ) -> Option<[u8; 3]> {
     let look = style?;
     let accent = accent?;
-    // 只锁定官方已导出的 firstRow + bandRow。firstRow=0 或 bandRow=0 不发明。
-    if !look.first_row || !look.band_row {
-        return None;
-    }
-    if row_index == 0 {
+    // Official PowerPoint 16: wholeTbl / firstRow are the 80% linear-sRGB tint;
+    // band1H / band1V are the 60% tint. firstRow covers row 0; bandRow starts
+    // after the header, or at row 0 when firstRow is off. bandCol without
+    // bandRow uses the same 60%/80% on even/odd columns. Both band flags on
+    // still follow the row bands only; the checkerboard is not invented here.
+    if look.first_row && row_index == 0 {
         return Some(tint_toward_white_linear_srgb(accent, MEDIUM_STYLE2_BAND2_TINT));
     }
-    let body = row_index.checked_sub(1)?;
-    let t = if body % 2 == 0 {
-        MEDIUM_STYLE2_BAND1_TINT
-    } else {
-        MEDIUM_STYLE2_BAND2_TINT
-    };
-    Some(tint_toward_white_linear_srgb(accent, t))
+    if look.band_row {
+        let body = if look.first_row {
+            row_index.checked_sub(1)?
+        } else {
+            row_index
+        };
+        let t = if body % 2 == 0 {
+            MEDIUM_STYLE2_BAND1_TINT
+        } else {
+            MEDIUM_STYLE2_BAND2_TINT
+        };
+        return Some(tint_toward_white_linear_srgb(accent, t));
+    }
+    if look.band_col {
+        let t = if col_index % 2 == 0 {
+            MEDIUM_STYLE2_BAND1_TINT
+        } else {
+            MEDIUM_STYLE2_BAND2_TINT
+        };
+        return Some(tint_toward_white_linear_srgb(accent, t));
+    }
+    Some(tint_toward_white_linear_srgb(accent, MEDIUM_STYLE2_BAND2_TINT))
 }
 
 fn dark_style2_band_color(accent: [u8; 3], even: bool) -> [u8; 3] {
@@ -19739,7 +19755,7 @@ mod tests {
     }
 
     #[test]
-    fn medium_style4_cell_fill_uses_80_header_and_60_80_bands_only_when_first_and_band() {
+    fn medium_style4_cell_fill_uses_80_header_and_60_80_bands_for_row_and_flag_variants() {
         let accent = [79, 129, 189];
         let on = Some(MediumStyle2Look {
             first_row: true,
@@ -19769,7 +19785,18 @@ mod tests {
             last_col: false,
             band_col: false,
         });
-        assert_eq!(medium_style4_cell_fill(no_band, Some(accent), 0, 1, 3, 3), None);
+        assert_eq!(
+            medium_style4_cell_fill(no_band, Some(accent), 0, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_band, Some(accent), 1, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_band, Some(accent), 2, 1, 3, 3),
+            Some([233, 237, 244])
+        );
         let no_first = Some(MediumStyle2Look {
             first_row: false,
             band_row: true,
@@ -19778,7 +19805,54 @@ mod tests {
             last_col: false,
             band_col: false,
         });
-        assert_eq!(medium_style4_cell_fill(no_first, Some(accent), 0, 1, 3, 3), None);
+        assert_eq!(
+            medium_style4_cell_fill(no_first, Some(accent), 0, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_first, Some(accent), 1, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_first, Some(accent), 2, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        let both_off = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(both_off, Some(accent), 0, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        let band_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(band_col, Some(accent), 0, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(band_col, Some(accent), 1, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(band_col, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(band_col, Some(accent), 1, 2, 3, 3),
+            Some([208, 216, 232])
+        );
     }
 
     #[test]

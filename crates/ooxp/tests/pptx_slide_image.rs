@@ -5141,6 +5141,52 @@ fn table_medium_style4_base_follows_theme_dk1_tints() {
 }
 
 #[test]
+fn table_medium_style4_first_row_off_starts_bands_at_row_zero() {
+    let (w, rgb) = export_style_table_slide("style-ms4-nofirst", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        xml.replacen("firstRow=\"1\"", "firstRow=\"0\"", 1)
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+}
+
+#[test]
+fn table_medium_style4_band_row_off_uses_80_tint_on_every_row() {
+    let (w, rgb) = export_style_table_slide("style-ms4-noband", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        xml.replacen("bandRow=\"1\"", "bandRow=\"0\"", 1)
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [233, 237, 244]);
+}
+
+#[test]
+fn table_medium_style4_base_first_row_off_starts_dk1_bands_at_row_zero() {
+    let (w, rgb) = export_style_table_slide("style-ms4-base-nofirst", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{D7AC3CCA-C797-4891-BE02-D94E43425B78}");
+        xml.replacen("firstRow=\"1\"", "firstRow=\"0\"", 1)
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [203, 203, 203]);
+}
+
+#[test]
+fn table_medium_style4_band_col_without_band_row_alternates_columns() {
+    let (w, rgb) = export_style_table_slide("style-ms4-bandcol", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        let xml = xml.replacen("bandRow=\"1\"", "bandRow=\"0\"", 1);
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+}
+
+#[test]
 fn table_medium_style4_accent1_paints_half_accent_grid() {
     let (w, rgb) = export_table_style_id(
         "style-ms4-accent1-grid",
