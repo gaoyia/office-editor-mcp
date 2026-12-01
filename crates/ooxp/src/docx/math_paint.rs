@@ -455,7 +455,21 @@ fn layout_node(
         MathNode::Nary { chr, sub, sup, e } => {
             layout_nary(chr.as_deref(), sub, sup, e, sz, display, dpi)
         }
-        MathNode::Delim { args } => layout_delim(args, sz, display, dpi),
+        MathNode::Delim {
+            args,
+            beg_chr,
+            end_chr,
+            sep_chr,
+        } => layout_delim(
+            args,
+            beg_chr.as_deref(),
+            end_chr.as_deref(),
+            sep_chr.as_deref(),
+            sz,
+            display,
+            dpi,
+        ),
+        MathNode::Box { e } => layout_seq(e, sz, display, dpi),
         MathNode::Func { f_name, e } => {
             let name = layout_seq(f_name, sz, display, dpi)?;
             let body = layout_seq(e, sz, display, dpi)?;
@@ -633,7 +647,8 @@ fn node_has_align_mark(node: &MathNode) -> bool {
         | MathNode::Nary { e, sub, sup, .. } => {
             nodes_have_align_mark(e) || nodes_have_align_mark(sub) || nodes_have_align_mark(sup)
         }
-        MathNode::Delim { args } => args.iter().any(|a| nodes_have_align_mark(a)),
+        MathNode::Delim { args, .. } => args.iter().any(|a| nodes_have_align_mark(a)),
+        MathNode::Box { e } => nodes_have_align_mark(e),
         MathNode::Func { f_name, e } => nodes_have_align_mark(f_name) || nodes_have_align_mark(e),
         MathNode::Mat { rows } => rows
             .iter()
@@ -1282,17 +1297,33 @@ fn layout_nary_display(
 
 fn layout_delim(
     args: &[Vec<MathNode>],
+    beg_chr: Option<&str>,
+    end_chr: Option<&str>,
+    sep_chr: Option<&str>,
     sz: u32,
     display: bool,
     dpi: RenderDpi,
 ) -> Result<MathLayout, Error> {
-    let left = layout_text_run("(", sz, dpi)?;
-    let right = layout_text_run(")", sz, dpi)?;
-    let comma = layout_text_run(",", sz, dpi)?;
+    // Official Word 16 ExportAsFixedFormat of display m:d uses "(" / ")"
+    // when begChr/endChr are omitted, and "|" when sepChr is omitted,
+    // with typo-flush hbox packing and no extra space after "|".
+    // An explicit comma or semicolon separator is followed by a space.
+    let left = layout_text_run(beg_chr.unwrap_or("("), sz, dpi)?;
+    let right = layout_text_run(end_chr.unwrap_or(")"), sz, dpi)?;
+    let sep_text = sep_chr.unwrap_or("|");
+    let sep = layout_text_run(sep_text, sz, dpi)?;
+    let sep_space = if sep_text != "|" {
+        Some(layout_text_run(" ", sz, dpi)?)
+    } else {
+        None
+    };
     let mut parts = vec![left];
     for (i, arg) in args.iter().enumerate() {
         if i > 0 {
-            parts.push(comma.clone());
+            parts.push(sep.clone());
+            if let Some(space) = sep_space.clone() {
+                parts.push(space);
+            }
         }
         parts.push(layout_seq(arg, sz, display, dpi)?);
     }

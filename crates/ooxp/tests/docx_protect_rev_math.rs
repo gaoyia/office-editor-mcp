@@ -592,15 +592,34 @@ fn math_jc_phant_border_box_brk() {
     );
     assert_eq!(tree4["maths"][0]["jc"], "left");
 
-    let err_box = apply_err(
+    let boxed = seq_path("mj-box", "docx");
+    apply(
+        &src,
+        &boxed,
+        json!([{
+            "op": "insertMath",
+            "id": p1,
+            "kind": "display",
+            "expr": [{ "type": "box", "e": [{ "type": "text", "text": "x" }] }]
+        }]),
+    );
+    let tree_box = inspect(&boxed, json!({ "from": 1, "maxParas": 20, "maths": true }));
+    assert_eq!(tree_box["maths"][0]["expr"][0]["type"], "box");
+    let xml_box = part_text(&boxed, "word/document.xml");
+    assert!(xml_box.contains("m:box"), "{xml_box}");
+
+    let err_group = apply_err(
         &src,
         json!([{
             "op": "insertMath",
             "id": p1,
-            "expr": [{ "type": "box", "e": [{ "type": "text", "text": "x" }] }]
+            "expr": [{
+                "type": "groupChr",
+                "e": [{ "type": "text", "text": "x" }]
+            }]
         }]),
     );
-    assert_eq!(err_box.code(), ErrorCode::InvalidField);
+    assert_eq!(err_group.code(), ErrorCode::InvalidField);
 }
 
 #[test]

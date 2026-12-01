@@ -5407,6 +5407,148 @@ fn display_border_box_wide_is_drawn() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn display_delim_brackets_are_drawn() {
+    let src = tmp("math-delim-brack-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-delim-brack",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "delim",
+                "begChr": "[",
+                "endChr": "]",
+                "args": [[{ "type": "text", "text": "a" }]]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert_eq!(a.0, 96, "body origin box={a:?}");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for [a] is (389,116)–(405,131).
+    // Do not require glyph-level pixel match; position and size should be close.
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 200).expect("display bracket delim");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display bracket delim should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=430).contains(&math.0) && math.2 > 10 && math.2 < 30 && math.3 > 8 && math.3 < 28,
+        "bracket delim should be a compact [a], box={math:?}"
+    );
+    assert!(
+        (105..=128).contains(&math.1),
+        "bracket delim top should stay close to official y=116, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_delim_default_two_args_use_bar_sep() {
+    let src = tmp("math-delim-default-ab-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-delim-default-ab",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "delim",
+                "args": [
+                    [{ "type": "text", "text": "a" }],
+                    [{ "type": "text", "text": "b" }]
+                ]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    let math =
+        ink_box_in(&rgb, 794, 1123, 300, 100, 500, 200).expect("display default two-arg delim");
+    assert!(
+        math.1 > a.1 + a.3,
+        "default two-arg delim should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=430).contains(&math.0) && math.2 > 18 && math.2 < 45 && math.3 > 8 && math.3 < 28,
+        "omitted sepChr should paint (a|b), box={math:?}"
+    );
+    assert!(
+        (105..=128).contains(&math.1),
+        "default two-arg delim top should stay close to official y=116, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_math_box_is_drawn() {
+    let src = tmp("math-box-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-box",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "box",
+                "e": [{ "type": "text", "text": "a" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for default box a is (393,121)–(401,128), same as plain a.
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 200).expect("display math box");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display math box should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 > 4 && math.2 < 20 && math.3 > 4 && math.3 < 20,
+        "default box should paint like a single math italic a, box={math:?}"
+    );
+    assert!(
+        (105..=128).contains(&math.1),
+        "math box top should stay close to official y=121, box={math:?}"
+    );
+}
+
 fn insert_ruby_on_para(
     src: &std::path::Path,
     tag: &str,
