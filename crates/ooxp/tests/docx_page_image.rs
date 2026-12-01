@@ -2989,6 +2989,182 @@ fn table_style_theme_fill_first_row_wins_last_col_corner() {
 
 #[cfg(windows)]
 #[test]
+fn table_style_theme_fill_nw_ne_sw_se_win_corners() {
+    let src = tmp("style-theme-nwse");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{ "cells": empty_cells(3, 3) }],
+            "theme": {}
+        }
+    }));
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="ThemeCorners">"#,
+            r#"<w:name w:val="ThemeCorners"/>"#,
+            r#"<w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:val="clear" w:themeFill="accent2"/></w:tcPr></w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="lastRow"><w:tcPr><w:shd w:val="clear" w:themeFill="accent3"/></w:tcPr></w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="firstCol"><w:tcPr><w:shd w:val="clear" w:themeFill="accent4"/></w:tcPr></w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="lastCol"><w:tcPr><w:shd w:val="clear" w:themeFill="accent5"/></w:tcPr></w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="nwCell"><w:tcPr><w:shd w:val="clear" w:themeFill="accent1"/></w:tcPr></w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="neCell"><w:tcPr><w:shd w:val="clear" w:themeFill="accent6"/></w:tcPr></w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="swCell"><w:tcPr><w:shd w:val="clear" w:themeFill="dark2"/></w:tcPr></w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="seCell"><w:tcPr><w:shd w:val="clear" w:themeFill="hyperlink"/></w:tcPr></w:tblStylePr>"#,
+            r#"</w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:ThemeCorners",
+            "look": {
+                "firstRow": true,
+                "lastRow": true,
+                "firstColumn": true,
+                "lastColumn": true,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(pixel(&rgb, 794, 144, 123), [79, 129, 189], "nwCell accent1");
+    assert_eq!(pixel(&rgb, 794, 240, 123), [192, 80, 77], "firstRow mid accent2");
+    assert_eq!(pixel(&rgb, 794, 336, 123), [247, 150, 70], "neCell accent6");
+    assert_eq!(pixel(&rgb, 794, 144, 141), [128, 100, 162], "firstCol mid accent4");
+    assert_eq!(pixel(&rgb, 794, 240, 141), [255, 255, 255], "body");
+    assert_eq!(pixel(&rgb, 794, 336, 141), [75, 172, 198], "lastCol mid accent5");
+    assert_eq!(pixel(&rgb, 794, 144, 160), [31, 73, 125], "swCell dark2");
+    assert_eq!(pixel(&rgb, 794, 240, 160), [155, 187, 89], "lastRow mid accent3");
+    assert_eq!(pixel(&rgb, 794, 336, 160), [0, 0, 255], "seCell hyperlink");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_theme_fill_wins_first_row_style() {
+    let src = tmp("cell-vs-firstrow");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{ "cells": empty_cells(2, 2) }],
+            "theme": {}
+        }
+    }));
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="ThemeFirst">"#,
+            r#"<w:name w:val="ThemeFirst"/>"#,
+            r#"<w:tblStylePr w:type="firstRow">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent2"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let applied = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:ThemeFirst",
+            "look": {
+                "firstRow": true,
+                "lastRow": false,
+                "firstColumn": false,
+                "lastColumn": false,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let doc = add_first_cell_theme_fill(&applied, "cellshd", "accent6");
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(pixel(&rgb, 794, 144, 123), [247, 150, 70], "cell themeFill wins firstRow");
+    assert_eq!(pixel(&rgb, 794, 240, 123), [192, 80, 77], "first row other cell keeps style");
+    assert_eq!(pixel(&rgb, 794, 144, 141), [255, 255, 255], "second row");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_theme_fill_wins_last_row_first_col_corner() {
+    let src = tmp("cell-vs-lr-fc");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{ "cells": empty_cells(2, 2) }],
+            "theme": {}
+        }
+    }));
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="ThemeSW">"#,
+            r#"<w:name w:val="ThemeSW"/>"#,
+            r#"<w:tblStylePr w:type="lastRow">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent3"/></w:tcPr>"#,
+            r#"</w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="firstCol">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent4"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let applied = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:ThemeSW",
+            "look": {
+                "firstRow": false,
+                "lastRow": true,
+                "firstColumn": true,
+                "lastColumn": false,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let shd = r#"<w:shd w:val="clear" w:themeFill="accent6"/>"#;
+    let doc = rewrite_pkg_xml(&applied, "corner-cell", "word/document.xml", |xml| {
+        // 2x2: the third <w:tcPr> is r1c0 (each cell has tcPr; r0c0, r0c1, r1c0, r1c1).
+        let mut n = 0;
+        let mut out = String::new();
+        let mut rest = xml;
+        while let Some(i) = rest.find("<w:tcPr>") {
+            out.push_str(&rest[..i]);
+            n += 1;
+            if n == 3 {
+                out.push_str(&format!("<w:tcPr>{shd}"));
+            } else {
+                out.push_str("<w:tcPr>");
+            }
+            rest = &rest[i + 8..];
+        }
+        out.push_str(rest);
+        out
+    });
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(pixel(&rgb, 794, 144, 123), [128, 100, 162], "first col above last row");
+    assert_eq!(pixel(&rgb, 794, 144, 141), [247, 150, 70], "cell themeFill wins lastRow+firstCol corner");
+    assert_eq!(pixel(&rgb, 794, 240, 141), [155, 187, 89], "last row other cell keeps lastRow");
+}
+
+#[cfg(windows)]
+#[test]
 fn table_style_theme_fill_shade_is_not_implemented() {
     let src = tmp("style-theme-fill-shade");
     run_ok(json!({
