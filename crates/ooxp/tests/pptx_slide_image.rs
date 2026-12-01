@@ -4781,6 +4781,21 @@ fn table_band_col_without_band_row_alternates_columns() {
     assert_eq!(pixel(&band, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
 }
 
+
+#[test]
+fn table_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-band-both", 3, 3, |xml| {
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    // 表头仍是主题色；偶数正文行整行 60%；奇数正文行只有偶数列 60%，奇数列 80%。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0x4F, 0x81, 0xBD]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+}
+
 fn letter_table_cells(rows: usize, cols: usize) -> Vec<Vec<serde_json::Value>> {
     vec![vec![json!({ "text": "H" }); cols]; rows]
 }
@@ -5037,6 +5052,20 @@ fn table_medium_style1_band_col_uses_80_white_columns() {
 }
 
 #[test]
+fn table_medium_style1_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-ms1-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [233, 237, 244]);
+}
+
+#[test]
 fn table_medium_style1_header_text_is_light() {
     let (w, empty) = export_table_style_id(
         "style-ms1-header-text-empty",
@@ -5187,6 +5216,33 @@ fn table_medium_style4_band_col_without_band_row_alternates_columns() {
 }
 
 #[test]
+fn table_medium_style4_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-ms4-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+}
+
+#[test]
+fn table_medium_style4_nofirst_band_row_and_band_col_starts_at_row0() {
+    let (w, rgb) = export_style_table_slide("style-ms4-nofirst-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        let xml = inject_tblpr_attr(xml, "firstRow", "0");
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+}
+
+#[test]
 fn table_medium_style4_accent1_paints_half_accent_grid() {
     let (w, rgb) = export_table_style_id(
         "style-ms4-accent1-grid",
@@ -5274,6 +5330,20 @@ fn table_light_style1_accent1_follows_theme_accent1() {
     assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 159), [167, 192, 222]);
     assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [220, 230, 242]);
+}
+
+#[test]
+fn table_light_style1_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-ls1-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_1_ACCENT1);
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [220, 230, 242]);
 }
 
 #[test]
@@ -5391,6 +5461,20 @@ fn table_light_style3_accent1_follows_theme_accent1() {
     assert_eq!(pixel(&rgb, w, 192 + 40, 160), [79, 129, 189]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
     assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [150, 180, 216]);
+}
+
+#[test]
+fn table_light_style3_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-ls3-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [220, 230, 242]);
 }
 
 #[test]
@@ -5676,6 +5760,20 @@ fn table_dark_style2_band_col_uses_60_80_columns() {
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [203, 203, 203]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [231, 231, 231]);
     assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 64 + 20), [203, 203, 203]);
+}
+
+#[test]
+fn table_dark_style2_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-dk2-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_2_BASE);
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [203, 203, 203]);
 }
 
 #[test]
