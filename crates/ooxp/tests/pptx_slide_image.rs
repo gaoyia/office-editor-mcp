@@ -836,12 +836,13 @@ fn solid_rect_is_painted_and_stroke_or_text_is_not() {
         "output": out.to_string_lossy()
     }));
     let (w, _h, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    // 无描边的插入矩形：填充在盒子内，左边不外溢。
     assert_eq!(pixel(&rgb, w, 192, 96), [0xEE, 0x44, 0x55]);
-    assert_eq!(pixel(&rgb, w, 287, 143), [0xEE, 0x44, 0x55]);
+    assert_eq!(pixel(&rgb, w, 240, 120), [0xEE, 0x44, 0x55]);
     assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
-    assert_eq!(pixel(&rgb, w, 288, 96), [0xAA, 0xBB, 0xCC]);
-    assert_eq!(pixel(&rgb, w, 300, 100), [0xAA, 0xBB, 0xCC]);
     assert_eq!(pixel(&rgb, w, 90, 80), [0xAA, 0xBB, 0xCC]);
+    // 邻接的带显式 a:ln（w=12700）矩形现在按已有线宽出图，不再整块跳过。
+    assert_eq!(pixel(&rgb, w, 320, 120), [0x11, 0x22, 0x33]);
 }
 
 #[test]
@@ -4538,6 +4539,132 @@ fn table_explicit_solid_borders_paint_red() {
     assert!(has_red, "explicit solid left edge should paint red");
     let ctrl_red = (94..99).any(|x| (140..180).any(|y| is_redish(pixel(&ctrl, w, x, y))));
     assert!(!ctrl_red, "control table should not have a red edge");
+}
+
+fn count_redish_on_top_edge(rgb: &[u8], w: u32) -> (usize, usize) {
+    let mut ink = 0usize;
+    let mut gap = 0usize;
+    for x in 96..96 + 384 {
+        let ink_here = (95..99).any(|y| is_redish(pixel(rgb, w, x, y)));
+        if ink_here {
+            ink += 1;
+        } else {
+            gap += 1;
+        }
+    }
+    (ink, gap)
+}
+
+#[test]
+fn table_explicit_dash_borders_paint_with_gaps() {
+    let borders = EXPLICIT_CELL_BORDERS.replace(r#"val="solid""#, r#"val="dash""#);
+    let (w, rgb) = export_plain_table("tbl-border-dash", |xml| with_first_tcpr_inner(xml, &borders));
+    let (ink, gap) = count_redish_on_top_edge(&rgb, w);
+    assert!(ink > 40, "dashed top edge should paint red dashes, ink={ink}");
+    assert!(gap > 40, "dashed top edge should leave gaps, gap={gap}");
+}
+
+#[test]
+fn table_explicit_dot_borders_paint_with_gaps() {
+    let borders = EXPLICIT_CELL_BORDERS.replace(r#"val="solid""#, r#"val="dot""#);
+    let (w, rgb) = export_plain_table("tbl-border-dot", |xml| with_first_tcpr_inner(xml, &borders));
+    let (ink, gap) = count_redish_on_top_edge(&rgb, w);
+    assert!(ink > 10, "dotted top edge should paint red dots, ink={ink}");
+    assert!(ink < gap, "dots should occupy less than the gaps, ink={ink} gap={gap}");
+}
+
+#[test]
+fn table_explicit_diagonal_paints_tl_to_br() {
+    let (w, rgb) = export_plain_table("tbl-diag-tlbr", |xml| {
+        with_first_tcpr_inner(
+            xml,
+            r#"<a:lnTlToBr w="25400" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnTlToBr>"#,
+        )
+    });
+    let mut ink = 0usize;
+    for i in 8..180 {
+        let x = 96 + i;
+        let y = 96 + i * 192 / 384;
+        if (-2i32..3).any(|d| is_redish(pixel(&rgb, w, x, (y as i32 + d) as u32))) {
+            ink += 1;
+        }
+    }
+    assert!(ink > 80, "tl-to-br diagonal should paint red, ink={ink}");
+    // 只有对角线时，官方仍画默认 2px 灰边。
+    assert_eq!(pixel(&rgb, w, 95, 192), [85, 93, 102]);
+}
+
+#[test]
+fn style_lnref_fillref_only_paints_theme_width_outline() {
+    let (w, rgb) = export_style_refs("style-lnref-nolin", "1", "lt1", None, false, true);
+    assert_eq!(pixel(&rgb, w, 288, 192), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 50, 50), [0xAA, 0xBB, 0xCC]);
+    // lnRef idx=2 主题宽 25400 EMU，官方 3px 实线在 95..=97。库内 shade 走已有 HSL，
+    // 与官方 gamma 2.2 的 [56,93,138] 不同，这里锁定几何和“不是填充/页底”。
+    let outline = pixel(&rgb, w, 96, 192);
+    assert_ne!(outline, [79, 129, 189]);
+    assert_ne!(outline, [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 95, 192), outline);
+    assert_eq!(pixel(&rgb, w, 97, 192), outline);
+    assert_eq!(pixel(&rgb, w, 94, 192), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 98, 192), [79, 129, 189]);
+}
+
+fn export_solid_fill_style_lnref(tag: &str, empty_ln: bool) -> (u32, Vec<u8>) {
+    let src = style_rect_deck(tag, None);
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        let fill = r#"<a:solidFill><a:srgbClr val="EE4455"/></a:solidFill>"#;
+        let line = if empty_ln { "<a:ln/>" } else { "" };
+        let xml = xml.replacen("<a:noFill/><a:ln><a:noFill/></a:ln>", &format!("{fill}{line}"), 1);
+        with_style_refs(xml, "1", "lt1", false, true)
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+#[test]
+fn style_lnref_on_solid_fill_absent_or_empty_ln_paints_outline() {
+    for (tag, empty) in [("style-lnref-solid-nolin", false), ("style-lnref-solid-emptyln", true)] {
+        let (w, rgb) = export_solid_fill_style_lnref(tag, empty);
+        assert_eq!(pixel(&rgb, w, 288, 192), [0xEE, 0x44, 0x55], "{tag} fill");
+        let outline = pixel(&rgb, w, 96, 192);
+        assert_ne!(outline, [0xEE, 0x44, 0x55], "{tag}");
+        assert_ne!(outline, [0xAA, 0xBB, 0xCC], "{tag}");
+        assert_eq!(pixel(&rgb, w, 95, 192), outline, "{tag}");
+        assert_eq!(pixel(&rgb, w, 97, 192), outline, "{tag}");
+    }
+}
+
+#[test]
+fn shape_solid_rect_with_dash_outline_keeps_fill_and_gaps() {
+    let src = style_rect_deck("rect-dash-src", None);
+    let painted = tmp("rect-dash-painted");
+    rewrite_slide(&src, &painted, |xml| {
+        xml.replacen(
+            "<a:noFill/><a:ln><a:noFill/></a:ln>",
+            concat!(
+                r#"<a:solidFill><a:srgbClr val="EE4455"/></a:solidFill>"#,
+                r#"<a:ln w="25400" cap="flat" cmpd="sng" algn="ctr">"#,
+                r#"<a:solidFill><a:srgbClr val="003399"/></a:solidFill>"#,
+                r#"<a:prstDash val="dash"/></a:ln>"#,
+            ),
+            1,
+        )
+    });
+    let (w, rgb) = export_slide_png(&painted, "rect-dash-out");
+    assert_eq!(pixel(&rgb, w, 288, 192), [0xEE, 0x44, 0x55], "fill should stay");
+    let mut ink = 0usize;
+    let mut gap = 0usize;
+    for y in 96..96 + 192 {
+        let p = pixel(&rgb, w, 96, y);
+        if p[2] > 100 && p[0] < 80 {
+            ink += 1;
+        } else if p == [0xEE, 0x44, 0x55] || p == [0xAA, 0xBB, 0xCC] {
+            gap += 1;
+        }
+    }
+    assert!(ink > 20, "dashed left edge should paint blue dashes, ink={ink}");
+    assert!(gap > 10, "dashed left edge should leave gaps, gap={gap}");
 }
 
 fn inject_tblpr_attr(xml: String, name: &str, val: &str) -> String {

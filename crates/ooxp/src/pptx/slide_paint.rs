@@ -403,6 +403,18 @@ fn fill_style(theme: &Element, idx: u32) -> Option<&Element> {
         .nth(offset as usize)
 }
 
+fn line_style_el(theme: &Element, idx: u32) -> Option<&Element> {
+    if idx == 0 {
+        return None;
+    }
+    theme
+        .child_by_local("themeElements")?
+        .child_by_local("fmtScheme")?
+        .child_by_local("lnStyleLst")?
+        .element_children()
+        .nth((idx - 1) as usize)
+}
+
 fn is_plain_ph(fill: &Element) -> bool {
     if fill.local_name() != "solidFill" {
         return false;
@@ -4669,6 +4681,7 @@ fn paint_rect(
     }
     if let Some((color, x, y, w, h)) = plain_rect(sp, chain, dpi) {
         fill_rect(rgb, width, height, x, y, w, h, color);
+        overlay_resolved_rect_stroke(pkg, part, sp, sp_pr, rgb, width, height, x, y, w, h, dpi);
         paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
@@ -4697,6 +4710,7 @@ fn paint_rect(
         }
         if let Some(color) = scheme_rect_color(pkg, part, sp_pr)? {
             fill_rect(rgb, width, height, x, y, w, h, color);
+            overlay_resolved_rect_stroke(pkg, part, sp, sp_pr, rgb, width, height, x, y, w, h, dpi);
             paint_rect_inner_and_tx(pkg, part,
                 sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
             );
@@ -4704,6 +4718,7 @@ fn paint_rect(
         }
         if let Some(color) = style_plain_fill(pkg, part, sp) {
             fill_rect(rgb, width, height, x, y, w, h, color);
+            overlay_resolved_rect_stroke(pkg, part, sp, sp_pr, rgb, width, height, x, y, w, h, dpi);
             paint_rect_inner_and_tx(pkg, part,
                 sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
             );
@@ -4818,17 +4833,24 @@ fn paint_rect(
         );
         return Ok(());
     }
-    // 仅在能画出图案/渐变/半透明描边时，才补画被简单直角路径跳过的填充。
-    // 未识别线型仍保持原样：不把整页卡死，也不把原先故意不画的描边或框硬画出来。
-    if parse_shape_line_fill(pkg, part, sp_pr)?.is_some() {
-        if let Some((color, alpha)) = leftover_axis_rect_fill(pkg, part, sp_pr)? {
+    // 直角矩形：简单 1/2 像素实线已在前面画过。这里补画被那些路径跳过的填充，
+    // 以及已知虚线、非 1/2 像素实线、或无 a:ln 时的 lnRef 描边。未知线型仍省略，不整页失败。
+    let leftover_fill = leftover_axis_rect_fill(pkg, part, sp_pr)?;
+    let fancy_line = parse_shape_line_fill(pkg, part, sp_pr)?.is_some();
+    let resolved = resolved_shape_stroke(pkg, part, sp, sp_pr, dpi);
+    if leftover_fill.is_some() || fancy_line || resolved.is_some() {
+        if let Some((color, alpha)) = leftover_fill {
             if alpha == 255 {
                 fill_rect(rgb, width, height, x, y, w, h, color);
             } else {
                 blend_rect(rgb, width, height, x, y, w, h, color, alpha);
             }
         }
-        overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
+        if let Some(stroke) = resolved {
+            paint_rect_outline_stroke(rgb, width, height, x, y, w, h, &stroke);
+        } else if fancy_line {
+            overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
+        }
         paint_rect_inner_and_tx(pkg, part,
             sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
         );
@@ -6634,27 +6656,10 @@ fn line_stroke(
         let color = solid_line_color(pkg, part, fill)?;
         return Ok((color, stroke_width_f(sp_pr, dpi)));
     }
-    let Some(reference) = sp
-        .child_by_local("style")
-        .and_then(|style| style.child_by_local("lnRef"))
-    else {
-        return Err(unsupported());
-    };
-    let Some(clr) = only_child(reference) else {
-        return Err(unsupported());
-    };
-    let color = match clr.local_name() {
-        "srgbClr" => {
-            let (rgb, alpha) = rgba_of_color(clr).ok_or_else(unsupported)?;
-            if alpha != 255 {
-                return Err(unsupported());
-            }
-            rgb
-        }
-        "schemeClr" => scheme_rgb(pkg, part, clr).ok_or_else(unsupported)?,
-        _ => return Err(unsupported()),
-    };
-    Ok((color, 1.0))
+    if let Some(stroke) = style_ln_ref_stroke(pkg, part, sp, dpi) {
+        return Ok((stroke.color, stroke.width));
+    }
+    Err(unsupported())
 }
 
 fn solid_line_color(pkg: &Package, part: &str, fill: &Element) -> Result<[u8; 3], Error> {
@@ -8397,9 +8402,8 @@ fn paint_table(
             color,
             inner_verticals,
         );
-    } else {
-        paint_explicit_table_borders(pkg, part, &grid, &xs, &ys, dpi, rgb, width, height);
     }
+    paint_explicit_table_borders(pkg, part, &grid, &xs, &ys, dpi, rgb, width, height);
     for span in &grid.spans {
         let px = xs[span.col];
         let py = ys[span.row];
@@ -8611,6 +8615,7 @@ fn merge_covers_horizontal_edge(grid: &TableGrid<'_>, col: usize, edge: usize) -
 }
 
 const TABLE_GRID_LN: &[&str] = &["lnL", "lnR", "lnT", "lnB", "lnTlToBr", "lnBlToTr"];
+const TABLE_ORTHO_LN: &[&str] = &["lnL", "lnR", "lnT", "lnB"];
 /// 去掉表样式且单元格没有显式边线时，PowerPoint 16.0 用 2 像素、50% 黑叠在已有像素上画网格。
 const DEFAULT_TABLE_GRID_PX: i32 = 2;
 /// MS-OE376「No Style, Table Grid」。官方与去掉 tableStyleId 的默认 2px 50% 黑网格相同。
@@ -8620,7 +8625,219 @@ fn is_builtin_table_grid_style(id: &str) -> bool {
     id.trim().eq_ignore_ascii_case(TABLE_GRID_STYLE_ID)
 }
 
-/// 单元格显式正交实线边框：不透明纯色或已有配色，线宽按 EMU。虚线和对角线不在这里发明。
+
+struct ResolvedStroke {
+    color: [u8; 3],
+    width: f64,
+    dash: Option<Vec<f64>>,
+    /// 主题 lnRef 实线按官方 3px 整数格出图；显式 a:ln 仍走已有折线抗锯齿。
+    pixel_aligned: bool,
+}
+
+fn line_style_width(pkg: &Package, part: &str, idx: u32, dpi: RenderDpi) -> Option<f64> {
+    let theme = part_theme(pkg, part)?;
+    let ln = line_style_el(&theme.root, idx)?;
+    let w_emu: i64 = ln.attr("w")?.parse().ok()?;
+    Some(emu_f(w_emu, dpi).max(0.0))
+}
+
+fn style_ln_ref_stroke(pkg: &Package, part: &str, sp: &Element, dpi: RenderDpi) -> Option<ResolvedStroke> {
+    let reference = sp.child_by_local("style")?.child_by_local("lnRef")?;
+    let idx: u32 = reference.attr("idx")?.parse().ok()?;
+    if idx == 0 {
+        return None;
+    }
+    let (color, alpha) = color_rgba(pkg, part, only_child(reference)?)?;
+    if alpha != 255 {
+        return None;
+    }
+    // Official paints idx=2 (25400 EMU) as 3 opaque device pixels; keep rounded width
+    // for this solid lnRef outline. Dash period still uses unrounded emu_f elsewhere.
+    let width = line_style_width(pkg, part, idx, dpi).unwrap_or(1.0).round();
+    if width <= 0.0 {
+        return None;
+    }
+    Some(ResolvedStroke {
+        color,
+        width,
+        dash: None,
+        pixel_aligned: true,
+    })
+}
+
+fn table_line_stroke(pkg: &Package, part: &str, ln: &Element, dpi: RenderDpi) -> Option<ResolvedStroke> {
+    if ln.child_by_local("noFill").is_some() {
+        return None;
+    }
+    let color = solid_fill_rgb(pkg, part, ln.child_by_local("solidFill")?)?;
+    let w_emu: i64 = ln.attr("w").and_then(|raw| raw.parse().ok()).unwrap_or(9525);
+    let width = emu_f(w_emu, dpi).max(0.0);
+    if width <= 0.0 {
+        return None;
+    }
+    let dash = if let Some(name) = ln.child_by_local("prstDash").and_then(|el| el.attr("val")) {
+        match preset_dash_pattern(name, width) {
+            Ok(pattern) => pattern,
+            Err(_) => return None,
+        }
+    } else {
+        None
+    };
+    Some(ResolvedStroke { color, width, dash, pixel_aligned: false })
+}
+
+fn explicit_ln_stroke(pkg: &Package, part: &str, sp_pr: &Element, dpi: RenderDpi) -> Option<ResolvedStroke> {
+    let ln = sp_pr.child_by_local("ln")?;
+    if ln.child_by_local("noFill").is_some() {
+        return None;
+    }
+    if ln.attr("cap").is_some_and(|cap| cap != "flat") {
+        return None;
+    }
+    if ln.attr("cmpd").is_some_and(|cmpd| cmpd != "sng") {
+        return None;
+    }
+    if ln.child_by_local("custDash").is_some() {
+        return None;
+    }
+    table_line_stroke(pkg, part, ln, dpi)
+}
+
+fn resolved_shape_stroke(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+    dpi: RenderDpi,
+) -> Option<ResolvedStroke> {
+    if let Some(ln) = sp_pr.child_by_local("ln") {
+        if ln.child_by_local("noFill").is_some() {
+            return None;
+        }
+        if let Some(stroke) = explicit_ln_stroke(pkg, part, sp_pr, dpi) {
+            return Some(stroke);
+        }
+        let has_fill = ln.child_by_local("solidFill").is_some()
+            || ln.child_by_local("gradFill").is_some()
+            || ln.child_by_local("pattFill").is_some()
+            || ln.child_by_local("blipFill").is_some();
+        if !has_fill {
+            return style_ln_ref_stroke(pkg, part, sp, dpi);
+        }
+        return None;
+    }
+    style_ln_ref_stroke(pkg, part, sp, dpi)
+}
+
+fn paint_dash_segment(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    p0: (f64, f64),
+    p1: (f64, f64),
+    stroke: &ResolvedStroke,
+) {
+    let pts = [p0, p1];
+    let runs = if let Some(pattern) = stroke.dash.as_deref() {
+        dash_polylines(&pts, pattern)
+    } else {
+        vec![pts.to_vec()]
+    };
+    for run in runs {
+        stroke_open_polyline(rgb, width, height, &run, stroke.width, LineCapKind::Flat, stroke.color);
+    }
+}
+
+fn paint_rect_outline_stroke(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    stroke: &ResolvedStroke,
+) {
+    if w <= 0 || h <= 0 || stroke.width <= 0.0 {
+        return;
+    }
+    // 主题 lnRef 实线走与单元格正交边框相同的整数 fill_rect：idx=2（25400 EMU）官方为 3px 实心。
+    // 显式 a:ln 实线仍走折线抗锯齿，避免改已锁定的 1px 描边。
+    if stroke.dash.is_none() && stroke.pixel_aligned {
+        let sw = stroke.width.round().clamp(1.0, 100_000.0) as i32;
+        let half = sw / 2;
+        fill_rect(rgb, width, height, x - half, y - half, w + sw, sw, stroke.color);
+        fill_rect(rgb, width, height, x - half, y + h - half, w + sw, sw, stroke.color);
+        fill_rect(rgb, width, height, x - half, y - half, sw, h + sw, stroke.color);
+        fill_rect(rgb, width, height, x + w - half, y - half, sw, h + sw, stroke.color);
+        return;
+    }
+    let x0 = f64::from(x);
+    let y0 = f64::from(y);
+    let x1 = f64::from(x + w);
+    let y1 = f64::from(y + h);
+    let pts = vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)];
+    let runs = if let Some(pattern) = stroke.dash.as_deref() {
+        dash_polylines(&pts, pattern)
+    } else {
+        vec![pts]
+    };
+    for run in runs {
+        stroke_open_polyline(rgb, width, height, &run, stroke.width, LineCapKind::Flat, stroke.color);
+    }
+}
+
+fn overlay_resolved_rect_stroke(
+    pkg: &Package,
+    part: &str,
+    sp: &Element,
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    dpi: RenderDpi,
+) {
+    if let Some(stroke) = resolved_shape_stroke(pkg, part, sp, sp_pr, dpi) {
+        paint_rect_outline_stroke(rgb, width, height, x, y, w, h, &stroke);
+    }
+}
+
+fn paint_explicit_cell_diagonal(
+    pkg: &Package,
+    part: &str,
+    pr: &Element,
+    name: &str,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    dpi: RenderDpi,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+) {
+    let Some(ln) = pr.child_by_local(name) else {
+        return;
+    };
+    let Some(stroke) = table_line_stroke(pkg, part, ln, dpi) else {
+        return;
+    };
+    paint_dash_segment(
+        rgb,
+        width,
+        height,
+        (f64::from(x0), f64::from(y0)),
+        (f64::from(x1), f64::from(y1)),
+        &stroke,
+    );
+}
+
+/// 单元格显式边框：正交实线按已有描边色和 EMU 线宽出图；已知 prstDash 复用已有虚线折线路；
+/// 对角线 lnTlToBr / lnBlToTr 同样出图。未知虚线省略，不整页失败。
 fn paint_explicit_table_borders(
     pkg: &Package,
     part: &str,
@@ -8644,6 +8861,8 @@ fn paint_explicit_table_borders(
         paint_explicit_cell_edge(pkg, part, pr, "lnR", true, x1, y0, y1, dpi, rgb, width, height);
         paint_explicit_cell_edge(pkg, part, pr, "lnT", false, y0, x0, x1, dpi, rgb, width, height);
         paint_explicit_cell_edge(pkg, part, pr, "lnB", false, y1, x0, x1, dpi, rgb, width, height);
+        paint_explicit_cell_diagonal(pkg, part, pr, "lnTlToBr", x0, y0, x1, y1, dpi, rgb, width, height);
+        paint_explicit_cell_diagonal(pkg, part, pr, "lnBlToTr", x0, y1, x1, y0, dpi, rgb, width, height);
     }
 }
 
@@ -8667,46 +8886,41 @@ fn paint_explicit_cell_edge(
     if ln.child_by_local("noFill").is_some() {
         return;
     }
-    if let Some(dash) = ln
-        .child_by_local("prstDash")
-        .and_then(|el| el.attr("val"))
-    {
-        if dash != "solid" {
-            return;
+    let Some(stroke) = table_line_stroke(pkg, part, ln, dpi) else {
+        return;
+    };
+    if stroke.dash.is_none() {
+        let sw = stroke.width.round().clamp(1.0, 100_000.0) as i32;
+        let half = sw / 2;
+        let lo = a0.min(a1);
+        let span = (a0 - a1).abs();
+        if vertical {
+            fill_rect(rgb, width, height, pos - half, lo - half, sw, span + sw, stroke.color);
+        } else {
+            fill_rect(rgb, width, height, lo - half, pos - half, span + sw, sw, stroke.color);
         }
+        return;
     }
-    let Some(fill) = ln.child_by_local("solidFill") else {
-        return;
-    };
-    let Some(color) = solid_fill_rgb(pkg, part, fill) else {
-        return;
-    };
-    let w_emu: i64 = ln
-        .attr("w")
-        .and_then(|raw| raw.parse().ok())
-        .unwrap_or(9525);
-    let sw = emu_px(w_emu, dpi).max(1);
-    let half = sw / 2;
-    let lo = a0.min(a1);
-    let span = (a0 - a1).abs();
-    if vertical {
-        fill_rect(rgb, width, height, pos - half, lo - half, sw, span + sw, color);
+    let (p0, p1) = if vertical {
+        ((f64::from(pos), f64::from(a0)), (f64::from(pos), f64::from(a1)))
     } else {
-        fill_rect(rgb, width, height, lo - half, pos - half, span + sw, sw, color);
-    }
+        ((f64::from(a0), f64::from(pos)), (f64::from(a1), f64::from(pos)))
+    };
+    paint_dash_segment(rgb, width, height, p0, p1, &stroke);
 }
 
 fn table_has_explicit_cell_line(tbl: &Element) -> bool {
+    table_has_named_cell_line(tbl, TABLE_ORTHO_LN)
+}
+
+fn table_has_named_cell_line(tbl: &Element, names: &[&str]) -> bool {
     tbl.element_children()
         .filter(|el| el.local_name() == "tr")
         .flat_map(|tr| tr.element_children())
         .filter(|el| el.local_name() == "tc")
         .any(|tc| {
-            tc.child_by_local("tcPr").is_some_and(|pr| {
-                TABLE_GRID_LN
-                    .iter()
-                    .any(|name| pr.child_by_local(name).is_some())
-            })
+            tc.child_by_local("tcPr")
+                .is_some_and(|pr| names.iter().any(|name| pr.child_by_local(name).is_some()))
         })
 }
 
