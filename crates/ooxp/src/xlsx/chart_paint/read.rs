@@ -2798,9 +2798,11 @@ pub(super) fn read_chart_hosted(
         }
         // Official xlLineStacked / Excel export writes c:marker/symbol=none.
         // A slide may also paint auto or shaped markers on a stacked line.
-        // Official stacked area writes valAx crossBetween=midCat; a slide
-        // that only changes grouping (between) still paints with the
-        // existing between layout. Residuals stay under review.
+        // Official Excel 16 stacked area writes valAx crossBetween=midCat.
+        // Official PowerPoint 16 on a stacked area with between places
+        // first/last vertices on the category-center slots (same as the
+        // A/B/C labels and drop lines). A slide paints that layout; Excel
+        // leftover still requires midCat.
         if kind == PlotKind::StandardLine
             && series
                 .iter()

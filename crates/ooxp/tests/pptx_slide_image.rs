@@ -836,12 +836,13 @@ fn solid_rect_is_painted_and_stroke_or_text_is_not() {
         "output": out.to_string_lossy()
     }));
     let (w, _h, rgb) = decode_png(&std::fs::read(&out).unwrap());
+    // 无描边的插入矩形：填充在盒子内，左边不外溢。
     assert_eq!(pixel(&rgb, w, 192, 96), [0xEE, 0x44, 0x55]);
-    assert_eq!(pixel(&rgb, w, 287, 143), [0xEE, 0x44, 0x55]);
+    assert_eq!(pixel(&rgb, w, 240, 120), [0xEE, 0x44, 0x55]);
     assert_eq!(pixel(&rgb, w, 191, 96), [0xAA, 0xBB, 0xCC]);
-    assert_eq!(pixel(&rgb, w, 288, 96), [0xAA, 0xBB, 0xCC]);
-    assert_eq!(pixel(&rgb, w, 300, 100), [0xAA, 0xBB, 0xCC]);
     assert_eq!(pixel(&rgb, w, 90, 80), [0xAA, 0xBB, 0xCC]);
+    // 邻接的带显式 a:ln（w=12700）矩形现在按已有线宽出图，不再整块跳过。
+    assert_eq!(pixel(&rgb, w, 320, 120), [0x11, 0x22, 0x33]);
 }
 
 #[test]
@@ -4540,6 +4541,132 @@ fn table_explicit_solid_borders_paint_red() {
     assert!(!ctrl_red, "control table should not have a red edge");
 }
 
+fn count_redish_on_top_edge(rgb: &[u8], w: u32) -> (usize, usize) {
+    let mut ink = 0usize;
+    let mut gap = 0usize;
+    for x in 96..96 + 384 {
+        let ink_here = (95..99).any(|y| is_redish(pixel(rgb, w, x, y)));
+        if ink_here {
+            ink += 1;
+        } else {
+            gap += 1;
+        }
+    }
+    (ink, gap)
+}
+
+#[test]
+fn table_explicit_dash_borders_paint_with_gaps() {
+    let borders = EXPLICIT_CELL_BORDERS.replace(r#"val="solid""#, r#"val="dash""#);
+    let (w, rgb) = export_plain_table("tbl-border-dash", |xml| with_first_tcpr_inner(xml, &borders));
+    let (ink, gap) = count_redish_on_top_edge(&rgb, w);
+    assert!(ink > 40, "dashed top edge should paint red dashes, ink={ink}");
+    assert!(gap > 40, "dashed top edge should leave gaps, gap={gap}");
+}
+
+#[test]
+fn table_explicit_dot_borders_paint_with_gaps() {
+    let borders = EXPLICIT_CELL_BORDERS.replace(r#"val="solid""#, r#"val="dot""#);
+    let (w, rgb) = export_plain_table("tbl-border-dot", |xml| with_first_tcpr_inner(xml, &borders));
+    let (ink, gap) = count_redish_on_top_edge(&rgb, w);
+    assert!(ink > 10, "dotted top edge should paint red dots, ink={ink}");
+    assert!(ink < gap, "dots should occupy less than the gaps, ink={ink} gap={gap}");
+}
+
+#[test]
+fn table_explicit_diagonal_paints_tl_to_br() {
+    let (w, rgb) = export_plain_table("tbl-diag-tlbr", |xml| {
+        with_first_tcpr_inner(
+            xml,
+            r#"<a:lnTlToBr w="25400" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnTlToBr>"#,
+        )
+    });
+    let mut ink = 0usize;
+    for i in 8..180 {
+        let x = 96 + i;
+        let y = 96 + i * 192 / 384;
+        if (-2i32..3).any(|d| is_redish(pixel(&rgb, w, x, (y as i32 + d) as u32))) {
+            ink += 1;
+        }
+    }
+    assert!(ink > 80, "tl-to-br diagonal should paint red, ink={ink}");
+    // 只有对角线时，官方仍画默认 2px 灰边。
+    assert_eq!(pixel(&rgb, w, 95, 192), [85, 93, 102]);
+}
+
+#[test]
+fn style_lnref_fillref_only_paints_theme_width_outline() {
+    let (w, rgb) = export_style_refs("style-lnref-nolin", "1", "lt1", None, false, true);
+    assert_eq!(pixel(&rgb, w, 288, 192), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 50, 50), [0xAA, 0xBB, 0xCC]);
+    // lnRef idx=2 主题宽 25400 EMU，官方 3px 实线在 95..=97。库内 shade 走已有 HSL，
+    // 与官方 gamma 2.2 的 [56,93,138] 不同，这里锁定几何和“不是填充/页底”。
+    let outline = pixel(&rgb, w, 96, 192);
+    assert_ne!(outline, [79, 129, 189]);
+    assert_ne!(outline, [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 95, 192), outline);
+    assert_eq!(pixel(&rgb, w, 97, 192), outline);
+    assert_eq!(pixel(&rgb, w, 94, 192), [0xAA, 0xBB, 0xCC]);
+    assert_eq!(pixel(&rgb, w, 98, 192), [79, 129, 189]);
+}
+
+fn export_solid_fill_style_lnref(tag: &str, empty_ln: bool) -> (u32, Vec<u8>) {
+    let src = style_rect_deck(tag, None);
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        let fill = r#"<a:solidFill><a:srgbClr val="EE4455"/></a:solidFill>"#;
+        let line = if empty_ln { "<a:ln/>" } else { "" };
+        let xml = xml.replacen("<a:noFill/><a:ln><a:noFill/></a:ln>", &format!("{fill}{line}"), 1);
+        with_style_refs(xml, "1", "lt1", false, true)
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+#[test]
+fn style_lnref_on_solid_fill_absent_or_empty_ln_paints_outline() {
+    for (tag, empty) in [("style-lnref-solid-nolin", false), ("style-lnref-solid-emptyln", true)] {
+        let (w, rgb) = export_solid_fill_style_lnref(tag, empty);
+        assert_eq!(pixel(&rgb, w, 288, 192), [0xEE, 0x44, 0x55], "{tag} fill");
+        let outline = pixel(&rgb, w, 96, 192);
+        assert_ne!(outline, [0xEE, 0x44, 0x55], "{tag}");
+        assert_ne!(outline, [0xAA, 0xBB, 0xCC], "{tag}");
+        assert_eq!(pixel(&rgb, w, 95, 192), outline, "{tag}");
+        assert_eq!(pixel(&rgb, w, 97, 192), outline, "{tag}");
+    }
+}
+
+#[test]
+fn shape_solid_rect_with_dash_outline_keeps_fill_and_gaps() {
+    let src = style_rect_deck("rect-dash-src", None);
+    let painted = tmp("rect-dash-painted");
+    rewrite_slide(&src, &painted, |xml| {
+        xml.replacen(
+            "<a:noFill/><a:ln><a:noFill/></a:ln>",
+            concat!(
+                r#"<a:solidFill><a:srgbClr val="EE4455"/></a:solidFill>"#,
+                r#"<a:ln w="25400" cap="flat" cmpd="sng" algn="ctr">"#,
+                r#"<a:solidFill><a:srgbClr val="003399"/></a:solidFill>"#,
+                r#"<a:prstDash val="dash"/></a:ln>"#,
+            ),
+            1,
+        )
+    });
+    let (w, rgb) = export_slide_png(&painted, "rect-dash-out");
+    assert_eq!(pixel(&rgb, w, 288, 192), [0xEE, 0x44, 0x55], "fill should stay");
+    let mut ink = 0usize;
+    let mut gap = 0usize;
+    for y in 96..96 + 192 {
+        let p = pixel(&rgb, w, 96, y);
+        if p[2] > 100 && p[0] < 80 {
+            ink += 1;
+        } else if p == [0xEE, 0x44, 0x55] || p == [0xAA, 0xBB, 0xCC] {
+            gap += 1;
+        }
+    }
+    assert!(ink > 20, "dashed left edge should paint blue dashes, ink={ink}");
+    assert!(gap > 10, "dashed left edge should leave gaps, gap={gap}");
+}
+
 fn inject_tblpr_attr(xml: String, name: &str, val: &str) -> String {
     let start = xml
         .find("<a:tblPr")
@@ -4967,6 +5094,31 @@ fn table_medium_style1_last_row_text_stays_bold_black() {
 }
 
 #[test]
+fn table_medium_style1_last_row_paints_accent_double_top_bar() {
+    let (w, last) = export_style_table_slide("style-ms1-lastrow-bar", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    let (w2, ctrl) = export_table_style_id(
+        "style-ms1-lastrow-bar-ctrl",
+        "{B301B821-A1FF-4177-AEE7-76D212191A09}",
+    );
+    assert_eq!(w, w2);
+    // 末行填色仍是白，不改成主题色。
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // 官方双线：格线 y=224 处上下各 1px 主题槽本色，中间 2px 露出上行 80% 带与末行白底。
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 2), [79, 129, 189]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 1), [79, 129, 189]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 1), [233, 237, 244]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128), [255, 255, 255]);
+    // 未开 lastRow 时仍是普通 2px 50% 内横线。
+    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 2), [233, 237, 244]);
+    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 1), [156, 183, 217]);
+    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128), [167, 192, 222]);
+    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 + 1), [255, 255, 255]);
+}
+
+#[test]
 fn table_medium_style4_accent1_uses_80_header_and_60_80_bands() {
     let (w, rgb) = export_table_style_id(
         "style-ms4-accent1",
@@ -4986,6 +5138,67 @@ fn table_medium_style4_base_follows_theme_dk1_tints() {
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [231, 231, 231]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [203, 203, 203]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [231, 231, 231]);
+}
+
+#[test]
+fn table_medium_style4_accent1_paints_half_accent_grid() {
+    let (w, rgb) = export_table_style_id(
+        "style-ms4-accent1-grid",
+        "{69CF1AB2-1976-4502-BF36-3FF5EA218861}",
+    );
+    // 与 Table Grid 同一套 2px、50% source-over：外侧叠在缺省白页，内侧叠在已有填色上。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [156, 183, 217]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 20), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 20), [156, 183, 217]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [156, 183, 217]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [144, 173, 211]);
+    // Medium Style 4 仍画竖向内线。
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [144, 173, 211]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [144, 173, 211]);
+}
+
+#[test]
+fn table_medium_style1_accent1_paints_half_accent_grid() {
+    let (w, rgb) = export_table_style_id(
+        "style-ms1-accent1-grid",
+        "{B301B821-A1FF-4177-AEE7-76D212191A09}",
+    );
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 20), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [156, 183, 217]);
+    // Medium Style 1 官方不画竖向内线，格子仍是 80% 带。
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [233, 237, 244]);
+}
+
+#[test]
+fn table_medium_style1_base_paints_half_dk1_grid() {
+    let (w, rgb) = export_table_style_id(
+        "style-ms1-base-grid",
+        "{793D81CF-94F2-401A-BA57-92F5A7B2D0C5}",
+    );
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [115, 115, 115]);
+}
+
+#[test]
+fn table_medium_style2_base_paints_half_white_grid_and_keeps_header_bar() {
+    let (w, rgb) = export_medium_style2_id(
+        "style-ms2-base-grid",
+        "{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}",
+    );
+    // 表头底边 4px 实心白条仍在；2px 50% lt1/白网格叠在正文带上。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 64 + 20), [229, 229, 229]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [229, 229, 229]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [229, 229, 229]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [229, 229, 229]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [243, 243, 243]);
 }
 
 #[test]
@@ -9601,10 +9814,11 @@ fn pattern_page_background_and_table_cell_are_drawn() {
     }));
     let (w, rgb) = export_slide_png(&painted, "patt-cell-out");
     let page = rgb_at(0xAABBCC);
-    assert_eq!(pixel(&rgb, w, 192, 96), [0xFF, 0x00, 0x00]);
-    assert_eq!(pixel(&rgb, w, 192, 97), [0xFF, 0xFF, 0xFF]);
-    assert_eq!(pixel(&rgb, w, 192, 100), [0xFF, 0x00, 0x00]);
-    assert_eq!(pixel(&rgb, w, 191, 96), page);
+    // 默认表是 Medium Style 2，外框 2px 50% 白网格占掉左上角；图案取样改到格内。
+    assert_eq!(pixel(&rgb, w, 200, 104), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 200, 105), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 200, 108), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 190, 94), page);
 }
 
 
@@ -12121,6 +12335,488 @@ fn double_compound_line_paints_two_tracks() {
     }
     assert!(ink_rows >= 2, "compound rows={ink_rows}");
     assert_ne!(pixel(&rgb, w, 192, 96), [255, 255, 255]);
+}
+
+fn is_red_stroke(p: [u8; 3]) -> bool {
+    p[0] > 140 && p[1] < 80 && p[2] < 80
+}
+
+fn red_runs_on_col(rgb: &[u8], w: u32, x: u32, y0: u32, y1: u32) -> Vec<(u32, u32)> {
+    let mut runs = Vec::new();
+    let mut start: Option<u32> = None;
+    for y in y0..=y1 {
+        if is_red_stroke(pixel(rgb, w, x, y)) {
+            if start.is_none() {
+                start = Some(y);
+            }
+        } else if let Some(s) = start.take() {
+            runs.push((s, y - 1));
+        }
+    }
+    if let Some(s) = start {
+        runs.push((s, y1));
+    }
+    runs
+}
+
+fn export_rect_cmpd(tag: &str, cmpd: &str, kids: &str) -> (u32, Vec<u8>) {
+    let src = style_rect_deck(&format!("{tag}-src"), None);
+    let painted = tmp(&format!("{tag}-painted"));
+    let ln = format!(
+        concat!(
+            r#"<a:solidFill><a:srgbClr val="EEF6FF"/></a:solidFill>"#,
+            r#"<a:ln w="76200" cap="flat" cmpd="{cmpd}" algn="ctr">"#,
+            r#"<a:solidFill><a:srgbClr val="CC0000"/></a:solidFill>"#,
+            "{kids}",
+            "</a:ln>",
+        ),
+        cmpd = cmpd,
+        kids = kids
+    );
+    rewrite_slide(&src, &painted, |xml| {
+        xml.replacen("<a:noFill/><a:ln><a:noFill/></a:ln>", &ln, 1)
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+#[test]
+fn rect_double_compound_paints_two_tracks() {
+    let (w, rgb) = export_rect_cmpd("rect-cmpd-dbl", "dbl", "");
+    assert_eq!(pixel(&rgb, w, 288, 192), [0xEE, 0xF6, 0xFF], "fill should stay");
+    let runs = red_runs_on_col(&rgb, w, 110, 80, 160);
+    assert!(
+        runs.len() >= 2,
+        "double compound should paint two tracks on the top edge, runs={runs:?}"
+    );
+    let (a0, a1) = runs[0];
+    let (b0, b1) = runs[1];
+    assert!(b0 > a1 + 1, "tracks should have a gap, runs={runs:?}");
+    assert!(a1 + 1 - a0 >= 1 && b1 + 1 - b0 >= 1, "tracks too thin, runs={runs:?}");
+}
+
+#[test]
+fn table_double_compound_paints_two_tracks() {
+    let edges = concat!(
+        r#"<a:lnL w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnL>"#,
+        r#"<a:lnR w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnR>"#,
+        r#"<a:lnT w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnT>"#,
+        r#"<a:lnB w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnB>"#,
+    );
+    let (w, rgb) = export_plain_table("tbl-cmpd-dbl", |xml| {
+        with_first_tcpr_inner(strip_table_style(xml), edges)
+    });
+    let runs = red_runs_on_col(&rgb, w, 110, 80, 160);
+    assert!(
+        runs.len() >= 2,
+        "table double compound should paint two tracks, runs={runs:?}"
+    );
+}
+
+fn first_red_y(rgb: &[u8], w: u32, x: u32, y0: u32, y1: u32) -> Option<u32> {
+    (y0..=y1).find(|&y| is_red_stroke(pixel(rgb, w, x, y)))
+}
+
+fn red_run_widths(runs: &[(u32, u32)]) -> Vec<u32> {
+    runs.iter().map(|(a, b)| b + 1 - a).collect()
+}
+
+/// Official compound rails on an axis-aligned rect stay axis-aligned and meet at a square miter.
+#[test]
+fn rect_double_compound_rails_stay_axis_aligned_and_corners_meet() {
+    let (w, rgb) = export_rect_cmpd("rect-cmpd-dbl-miter", "dbl", "");
+    // style_rect_deck is (96,96)-(480,288). Outer top rail y must be the same at both sides.
+    let y_left = first_red_y(&rgb, w, 150, 80, 110).expect("left top rail");
+    let y_right = first_red_y(&rgb, w, 420, 80, 110).expect("right top rail");
+    assert!(
+        y_left.abs_diff(y_right) <= 1,
+        "top outer rail is skewed: left y={y_left} right y={y_right}"
+    );
+    let ink = (120..=450)
+        .filter(|&x| is_red_stroke(pixel(&rgb, w, x, y_left)))
+        .count();
+    assert!(
+        ink >= 300,
+        "top rail should be a continuous axis-aligned bar, ink={ink} y={y_left}"
+    );
+    let mut corner = 0u32;
+    for y in 90..=96 {
+        for x in 90..=96 {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                corner += 1;
+            }
+        }
+    }
+    assert!(
+        corner >= 8,
+        "outer corner miter should meet, corner={corner}"
+    );
+}
+
+/// Official thickThin on a closed rect is thick on the outside, thin on the inside.
+#[test]
+fn rect_thick_thin_compound_is_thick_on_the_outside() {
+    let (w, rgb) = export_rect_cmpd("rect-cmpd-thickthin-side", "thickThin", "");
+    let runs = red_runs_on_col(&rgb, w, 288, 80, 130);
+    assert!(
+        runs.len() >= 2,
+        "thickThin should paint two tracks on the top edge, runs={runs:?}"
+    );
+    let widths = red_run_widths(&runs);
+    assert!(
+        widths[0] + 1 >= widths[1] && widths[0] >= 3 && widths[1] <= widths[0].saturating_sub(2),
+        "outer track should be thicker than the inner track, widths={widths:?} runs={runs:?}"
+    );
+}
+
+fn export_ellipse_cmpd(tag: &str, cmpd: &str) -> (u32, Vec<u8>) {
+    let src = style_rect_deck(&format!("{tag}-src"), None);
+    let painted = tmp(&format!("{tag}-painted"));
+    let ln = format!(
+        concat!(
+            r#"<a:solidFill><a:srgbClr val="EEF6FF"/></a:solidFill>"#,
+            r#"<a:ln w="76200" cap="flat" cmpd="{cmpd}" algn="ctr">"#,
+            r#"<a:solidFill><a:srgbClr val="CC0000"/></a:solidFill>"#,
+            "</a:ln>",
+        ),
+        cmpd = cmpd
+    );
+    rewrite_slide(&src, &painted, |xml| {
+        let xml = xml.replacen(r#"prst="rect""#, r#"prst="ellipse""#, 1);
+        xml.replacen("<a:noFill/><a:ln><a:noFill/></a:ln>", &ln, 1)
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+#[test]
+fn ellipse_double_compound_paints_two_concentric_rings() {
+    let (w, rgb) = export_ellipse_cmpd("ellipse-cmpd-dbl-rings", "dbl");
+    assert_eq!(pixel(&rgb, w, 288, 192), [0xEE, 0xF6, 0xFF], "fill should stay");
+    // Mid-width vertical scan should hit outer/inner at the top and again at the bottom.
+    let runs = red_runs_on_col(&rgb, w, 288, 80, 310);
+    assert!(
+        runs.len() >= 4,
+        "ellipse double compound should paint two concentric rings, runs={runs:?}"
+    );
+    let top_y = first_red_y(&rgb, w, 288, 80, 130).expect("ellipse top outer");
+    assert!(
+        (90..=100).contains(&top_y),
+        "outer ring should sit on the ellipse box, top_y={top_y}"
+    );
+}
+
+#[test]
+fn table_double_compound_corners_meet() {
+    let edges = concat!(
+        r#"<a:lnL w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnL>"#,
+        r#"<a:lnR w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnR>"#,
+        r#"<a:lnT w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnT>"#,
+        r#"<a:lnB w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnB>"#,
+    );
+    let (w, rgb) = export_plain_table("tbl-cmpd-dbl-miter", |xml| {
+        with_first_tcpr_inner(strip_table_style(xml), edges)
+    });
+    let y_left = first_red_y(&rgb, w, 150, 80, 110).expect("table left top rail");
+    let y_right = first_red_y(&rgb, w, 400, 80, 110).expect("table right top rail");
+    assert!(
+        y_left.abs_diff(y_right) <= 1,
+        "table top rail is skewed: left y={y_left} right y={y_right}"
+    );
+    let mut corner = 0u32;
+    for y in 90..=100 {
+        for x in 90..=100 {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                corner += 1;
+            }
+        }
+    }
+    assert!(
+        corner >= 8,
+        "table compound corners should meet, corner={corner}"
+    );
+}
+
+#[test]
+fn table_double_compound_corner_has_gutter_window() {
+    let edges = concat!(
+        r#"<a:lnL w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnL>"#,
+        r#"<a:lnR w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnR>"#,
+        r#"<a:lnT w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnT>"#,
+        r#"<a:lnB w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnB>"#,
+    );
+    let (w, rgb) = export_plain_table("tbl-cmpd-dbl-window", |xml| {
+        with_first_tcpr_inner(strip_table_style(xml), edges)
+    });
+    // Official table dbl corners CROSS. export_plain_table is (96,96)-(480,288);
+    // a centered 8px double stroke has a 2x2 gutter window near (95,95),
+    // and the inner rails cross around (98,98). A mitered L does not enclose
+    // this square hole on all four sides.
+    let mut found = false;
+    for y in 93..100 {
+        for x in 93..100 {
+            let hole = (0..2).all(|dy| {
+                (0..2).all(|dx| !is_red_stroke(pixel(&rgb, w, x + dx, y + dy)))
+            });
+            if !hole {
+                continue;
+            }
+            let left = (0..2).all(|dy| is_red_stroke(pixel(&rgb, w, x - 1, y + dy)));
+            let right = (0..2).all(|dy| is_red_stroke(pixel(&rgb, w, x + 2, y + dy)));
+            let top = (0..2).all(|dx| is_red_stroke(pixel(&rgb, w, x + dx, y - 1)));
+            let bottom = (0..2).all(|dx| is_red_stroke(pixel(&rgb, w, x + dx, y + 2)));
+            if left && right && top && bottom {
+                found = true;
+            }
+        }
+    }
+    let mut crossed = 0u32;
+    for y in 97..=99 {
+        for x in 97..=99 {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                crossed += 1;
+            }
+        }
+    }
+    assert!(
+        found,
+        "table dbl corner should enclose a 2x2 gutter window, not a mitered L"
+    );
+    assert!(
+        crossed >= 4,
+        "inner rails should cross just inside the table corner window, crossed={crossed}"
+    );
+}
+
+#[test]
+fn line_shape_triangle_ends_are_wider_than_the_shaft() {
+    let src = tmp("line-ends-tri-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 2286000,
+                    "cx": 4572000,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let mid = tmp("line-ends-tri-bg");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [{ "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" }]
+    }));
+    let painted = tmp("line-ends-tri-painted");
+    rewrite_slide(&mid, &painted, |xml| {
+        let xml = xml.replacen(r#"prst="rect""#, r#"prst="line""#, 1);
+        xml.replacen(
+            "<a:noFill/><a:ln><a:noFill/></a:ln>",
+            concat!(
+                "<a:noFill/>",
+                r#"<a:ln w="76200" cap="flat" algn="ctr">"#,
+                r#"<a:solidFill><a:srgbClr val="CC0000"/></a:solidFill>"#,
+                r#"<a:headEnd type="triangle" w="lg" len="lg"/>"#,
+                r#"<a:tailEnd type="triangle" w="lg" len="lg"/>"#,
+                "</a:ln>",
+            ),
+            1,
+        )
+    });
+    let (w, rgb) = export_slide_png(&painted, "line-ends-tri-out");
+    let mut red = Vec::new();
+    for y in 0..720u32 {
+        for x in 0..w {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                red.push((x, y));
+            }
+        }
+    }
+    assert!(red.len() > 50, "line ends should paint, n={}", red.len());
+    let min_x = red.iter().map(|p| p.0).min().unwrap();
+    let max_x = red.iter().map(|p| p.0).max().unwrap();
+    let mid_x = (min_x + max_x) / 2;
+    let end_h = red.iter().filter(|p| p.0 + 20 >= max_x).map(|p| p.1);
+    let mid_h = red.iter().filter(|p| p.0.abs_diff(mid_x) <= 8).map(|p| p.1);
+    let end_span = end_h.clone().max().unwrap_or(0).saturating_sub(end_h.min().unwrap_or(0));
+    let mid_span = mid_h.clone().max().unwrap_or(0).saturating_sub(mid_h.min().unwrap_or(0));
+    assert!(
+        end_span + 4 >= mid_span && end_span >= 8,
+        "tail triangle should be at least as tall as the shaft, end={end_span} mid={mid_span} n={}",
+        red.len()
+    );
+}
+
+#[test]
+fn closed_rect_does_not_invent_corner_arrows() {
+    let (w, rgb) = export_rect_cmpd(
+        "rect-ends-triangle",
+        "sng",
+        concat!(
+            r#"<a:headEnd type="triangle" w="lg" len="lg"/>"#,
+            r#"<a:tailEnd type="triangle" w="lg" len="lg"/>"#,
+        ),
+    );
+    // Official closed rect ignores headEnd/tailEnd. A large invented
+    // arrow at the top-left corner would extend well beyond the 8px stroke.
+    let mut outside = 0u32;
+    for y in 70..90 {
+        for x in 70..90 {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                outside += 1;
+            }
+        }
+    }
+    assert_eq!(outside, 0, "no invented arrow ink outside the rect box");
+    assert!(is_red_stroke(pixel(&rgb, w, 96, 96)) || is_red_stroke(pixel(&rgb, w, 97, 97)));
+}
+
+fn export_diag_line_ends(tag: &str, head: &str, tail: &str) -> (u32, Vec<u8>) {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 2286000,
+                    "cx": 4572000,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let mid = tmp(&format!("{tag}-bg"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [{ "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" }]
+    }));
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&mid, &painted, |xml| {
+        let xml = xml.replacen(r#"prst="rect""#, r#"prst="line""#, 1);
+        xml.replacen(
+            "<a:noFill/><a:ln><a:noFill/></a:ln>",
+            &format!(
+                concat!(
+                    "<a:noFill/>",
+                    r#"<a:ln w="76200" cap="flat" algn="ctr">"#,
+                    r#"<a:solidFill><a:srgbClr val="CC0000"/></a:solidFill>"#,
+                    "{head}",
+                    "{tail}",
+                    "</a:ln>",
+                ),
+                head = head,
+                tail = tail
+            ),
+            1,
+        )
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+#[test]
+fn line_shape_arrow_end_is_an_open_chevron() {
+    let (w, rgb) = export_diag_line_ends(
+        "line-ends-arrow-open",
+        r#"<a:headEnd type="arrow" w="lg" len="lg"/>"#,
+        "",
+    );
+    // Diagonal line (96,240)-(576,384). Official arrow is two stroked barbs
+    // plus the shaft, not a filled triangle. A cross-section near the barb
+    // backs (s=32) has three red runs: left barb, shaft, right barb.
+    let (x0, y0) = (96.0_f64, 240.0_f64);
+    let (x1, y1) = (576.0_f64, 384.0_f64);
+    let len = (x1 - x0).hypot(y1 - y0);
+    let ux = (x1 - x0) / len;
+    let uy = (y1 - y0) / len;
+    let px = -uy;
+    let py = ux;
+    let s = 32.0;
+    let ox = x0 + ux * s;
+    let oy = y0 + uy * s;
+    let mut on = [false; 61];
+    for i in -30i32..=30 {
+        let t = f64::from(i);
+        let x = (ox + px * t).round() as u32;
+        let y = (oy + py * t).round() as u32;
+        on[(i + 30) as usize] = is_red_stroke(pixel(&rgb, w, x, y));
+    }
+    let mut runs = 0u32;
+    let mut prev = false;
+    for flag in on {
+        if flag && !prev {
+            runs += 1;
+        }
+        prev = flag;
+    }
+    assert!(
+        runs >= 3,
+        "open arrow should show two barbs and the shaft, runs={runs}"
+    );
+    assert!(
+        is_red_stroke(pixel(&rgb, w, 96, 240)) || is_red_stroke(pixel(&rgb, w, 97, 240)),
+        "arrow tip should land on the endpoint"
+    );
+}
+
+#[test]
+fn line_shape_oval_end_is_centered_on_the_endpoint() {
+    let (w, rgb) = export_diag_line_ends(
+        "line-ends-oval-center",
+        r#"<a:headEnd type="oval" w="med" len="med"/>"#,
+        "",
+    );
+    // Official med oval is a circle of radius ~12 centered on (96,240),
+    // so it extends past the geometric start (around x=84).
+    let mut past = 0u32;
+    for y in 228..253 {
+        for x in 80..96 {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                past += 1;
+            }
+        }
+    }
+    assert!(
+        past >= 20,
+        "oval should extend past the geometric start, past={past}"
+    );
+    assert!(is_red_stroke(pixel(&rgb, w, 96, 240)) || is_red_stroke(pixel(&rgb, w, 97, 240)));
+}
+
+#[test]
+fn line_shape_diamond_end_is_centered_on_the_endpoint() {
+    let (w, rgb) = export_diag_line_ends(
+        "line-ends-diamond-center",
+        "",
+        r#"<a:tailEnd type="diamond" w="lg" len="lg"/>"#,
+    );
+    // Official lg diamond is centered on (576,384) and extends ~20px past
+    // the geometric end (around x=594).
+    let mut past = 0u32;
+    for y in 370..405 {
+        for x in 577..610 {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                past += 1;
+            }
+        }
+    }
+    assert!(
+        past >= 20,
+        "diamond should extend past the geometric end, past={past}"
+    );
+    assert!(is_red_stroke(pixel(&rgb, w, 576, 384)) || is_red_stroke(pixel(&rgb, w, 575, 384)));
 }
 
 #[test]
@@ -16255,6 +16951,73 @@ fn updown_sppr_stacked_drop_scatter_drop_export() {
         series_scatter_two(),
         Some(scatter_drop_xml),
     );
+}
+
+#[test]
+fn stacked_area_between_vertices_match_category_labels() {
+    // Official PowerPoint 16 stacked area with crossBetween=between (this
+    // fixture keeps the default between, only grouping=stacked + empty
+    // dropLines) places A/B/C labels and area vertices on the same
+    // category-center slots. The area must not stretch to the plot edges.
+    let src = chart_deck_ex(
+        "cht-area-drop-stacked-between",
+        "area",
+        series_ser_two(),
+        None,
+    );
+    let deck = tmp("cht-area-drop-stacked-between-edit");
+    rewrite_chart(&src, &deck, area_drop_stacked_xml);
+    let (w, h, rgb) = export_chart(&deck, "cht-area-drop-stacked-between");
+    assert_chart_ink("cht-area-drop-stacked-between", w, h, &rgb);
+    let is_fill = |p: [u8; 3]| {
+        let blue = p[2] > p[0] + 20 && p[2] > p[1] && p[0] < 120 && p[2] > 80;
+        let red = p[0] > p[1] + 20 && p[0] > p[2] + 20 && p[0] > 100 && p[1] < 120;
+        blue || red
+    };
+    let y = 300u32;
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    let mut run_start: Option<u32> = None;
+    let mut prev: Option<u32> = None;
+    for x in 80..w.saturating_sub(10) {
+        if is_fill(pixel(&rgb, w, x, y)) {
+            match (run_start, prev) {
+                (None, _) => run_start = Some(x),
+                (Some(_), Some(p)) if x > p + 10 => {
+                    runs.push((run_start.unwrap(), p));
+                    run_start = Some(x);
+                }
+                _ => {}
+            }
+            prev = Some(x);
+        }
+    }
+    if let (Some(s), Some(p)) = (run_start, prev) {
+        runs.push((s, p));
+    }
+    assert!(
+        !runs.is_empty(),
+        "expected stacked area fill at mid plot, w={w}"
+    );
+    let (left, right) = runs[0];
+    // This test deck is larger than the Desktop review fixture (chart
+    // 768x480 EMU vs 576x360). Official between still insets A/C to
+    // category-center slots, about two-thirds of the plot, not the edges.
+    // A later red/blue cluster is the legend, not area fill.
+    let plot_like = right.saturating_sub(left);
+    assert!(
+        left >= 200 && left <= 320,
+        "area left should sit on category A, left={left} runs={runs:?}"
+    );
+    assert!(
+        right >= 620 && right <= 820,
+        "area right should sit on category C, right={right} runs={runs:?}"
+    );
+    assert!(
+        plot_like >= 300 && plot_like <= 550,
+        "between area span should be ~2/3 of the plot, span={plot_like} runs={runs:?}"
+    );
+    let leaked = (80..left.saturating_sub(20)).any(|x| is_fill(pixel(&rgb, w, x, y)));
+    assert!(!leaked, "area must not extend left of category A into the y-axis padding, left={left}");
 }
 
 fn first_ser_gradfill_xml(xml: String) -> String {

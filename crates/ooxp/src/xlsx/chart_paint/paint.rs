@@ -4372,7 +4372,14 @@ pub(super) fn draw_stacked_areas(
                 bases.clear();
                 continue;
             };
-            let x = category_x_midcat(plot, category_slot_index(chart, ci), cats);
+            // Official PowerPoint 16 stacked area with valAx crossBetween=between
+            // puts first/last vertices on the same category-center slots as the
+            // A/B/C labels and drop lines, not the midCat plot edges.
+            let x = if chart.area_midcat {
+                category_x_midcat(plot, category_slot_index(chart, ci), cats)
+            } else {
+                category_center_x(plot, chart, ci)
+            };
             let y_end = y_map(
                 end.clamp(axis_min, axis_max),
                 axis_min,
