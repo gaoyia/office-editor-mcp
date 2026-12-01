@@ -1331,6 +1331,68 @@ fn float_tight_without_polygon_wraps_like_square() {
 }
 
 #[cfg(windows)]
+fn set_pos_v_paragraph(src: &std::path::Path, tag: &str) -> PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let key = "<wp:positionV";
+        let Some(start) = xml.find(key) else {
+            panic!("no positionV");
+        };
+        let rel = "relativeFrom=\"";
+        let rel_at = xml[start..].find(rel).expect("relativeFrom") + start;
+        let val_start = rel_at + rel.len();
+        let val_end = xml[val_start..].find('"').expect("quote") + val_start;
+        format!("{}paragraph{}", &xml[..val_start], &xml[val_end..])
+    })
+}
+
+#[cfg(windows)]
+fn float_para_align_doc(tag: &str, align_v: &str) -> PathBuf {
+    // Long enough that an invented mid-paragraph shift would miss y=96.
+    let text = format!("{WRAP11} {WRAP11} {WRAP11} {WRAP11}");
+    let src = create_text(tag, &text);
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let wrapped = apply_float_wrap(
+        &pic,
+        "square",
+        json!({ "alignH": "left", "alignV": align_v }),
+    );
+    set_pos_v_paragraph(&wrapped, &format!("{tag}-para"))
+}
+
+#[cfg(windows)]
+#[test]
+fn float_para_align_center_paints_like_top() {
+    // Official Export paints paragraph+center at the same origin as paragraph+top.
+    let doc = float_para_align_doc("float-para-center", "center");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(
+        ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED),
+        (96, 96, 64, 32)
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn float_para_align_bottom_paints_like_top() {
+    // Official Export paints paragraph+bottom at the same origin as paragraph+top.
+    let doc = float_para_align_doc("float-para-bottom", "bottom");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(
+        ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED),
+        (96, 96, 64, 32)
+    );
+}
+
+#[cfg(windows)]
 fn ink_box_of_color(rgb: &[u8], w: u32, h: u32, color: [u8; 3]) -> (u32, u32, u32, u32) {
     let mut min_x = w;
     let mut min_y = h;
