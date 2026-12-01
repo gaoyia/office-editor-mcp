@@ -5507,6 +5507,133 @@ fn table_light_style3_header_text_stays_black() {
 }
 
 #[test]
+fn table_light_style1_last_row_keeps_fill_and_adds_50pct_top_bar() {
+    let (w, rgb) = export_style_table_slide("style-ls1-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_1_BASE);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // Official lastRow top is the existing LS1 50% 2px centered grid.
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [102, 102, 102]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [127, 127, 127]);
+}
+
+#[test]
+fn table_light_style1_accent1_last_row_uses_accent_50pct_bar() {
+    let (w, rgb) = export_style_table_slide("style-ls1-accent1-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_1_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [150, 180, 216]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [167, 192, 222]);
+}
+
+#[test]
+fn table_light_style2_last_row_uses_header_slot_double_bar() {
+    let (w, rgb) = export_style_table_slide("style-ls2-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_2_BASE);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // Official lastRow top: 1px header-slot lines at grid-2 and grid+1, 2px gap
+    // shows existing fill. Do not invent the official 1px AA fringes.
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 2), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 + 1), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 1), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style2_accent1_last_row_uses_accent_double_bar() {
+    let (w, rgb) = export_style_table_slide("style-ls2-accent1-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_2_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 2), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 + 1), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 1), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style3_last_row_uses_header_slot_double_bar() {
+    let (w, rgb) = export_style_table_slide("style-ls3-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_3_BASE);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 2), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 + 1), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 1), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style3_accent1_last_row_uses_accent_double_bar() {
+    let (w, rgb) = export_style_table_slide("style-ls3-accent1-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 2), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 + 1), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 1), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style2_last_row_text_is_bold_black() {
+    let (w, empty) = export_style_table_slide("style-ls2-lastrow-text-empty", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_2_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    let (w2, painted) = export_style_table_slide_letters("style-ls2-lastrow-text", |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_2_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 128 + 8;
+    let y1 = 96 + 192 - 8;
+    let empty_black = count_color(&empty, w, x0, y0, x1, y1, [0, 0, 0]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_black, 0, "empty last row should stay unfilled, black={empty_black}");
+    assert!(text_black > 20, "last row text should stay black, black={text_black}");
+}
+
+#[test]
+fn table_light_style3_last_row_text_is_bold_black() {
+    let (w, empty) = export_style_table_slide("style-ls3-lastrow-text-empty", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    let (w2, painted) = export_style_table_slide_letters("style-ls3-lastrow-text", |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 128 + 8;
+    let y1 = 96 + 192 - 8;
+    let empty_black = count_color(&empty, w, x0, y0, x1, y1, [0, 0, 0]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_black, 0, "empty last row should stay unfilled, black={empty_black}");
+    assert!(text_black > 20, "last row text should stay black, black={text_black}");
+}
+
+#[test]
 fn table_medium_style3_base_uses_dk1_header_fixed_body_and_black_bars() {
     let (w, rgb) = export_table_style_id("style-ms3-base", MEDIUM_STYLE_3_BASE);
     // 表头实心 dk1；正文偶数行固定 80% dk1 tint，奇数行白。

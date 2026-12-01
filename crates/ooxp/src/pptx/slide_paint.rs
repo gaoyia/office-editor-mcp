@@ -8879,7 +8879,18 @@ fn paint_table(
     } else if let Some(color) = accent_ls2 {
         if !table_has_explicit_cell_line(tbl) {
             let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
-            let horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
+            let mut horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
+            // Official lastRow top is the Medium Style 1 double bar in the
+            // header-slot color, not the 50% insideH grid and not a fixed dk1 bar.
+            let ls2_last_row_top = style_ls2
+                .is_some_and(|look| look.first_row && look.band_row && look.last_row)
+                && ys.len() >= 3;
+            if ls2_last_row_top {
+                let edge_index = ys.len() - 2;
+                if edge_index < horizontal_runs.len() {
+                    horizontal_runs[edge_index] = Vec::new();
+                }
+            }
             paint_default_table_grid(
                 rgb,
                 width,
@@ -8892,11 +8903,27 @@ fn paint_table(
                 color,
                 false,
             );
+            if ls2_last_row_top {
+                paint_medium_style1_last_row_top_bar(
+                    rgb, width, height, &xs, &ys, dpi, &grid, color,
+                );
+            }
         }
     } else if let Some(color) = accent_ls3 {
         if !table_has_explicit_cell_line(tbl) {
             let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
-            let horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
+            let mut horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
+            // Official lastRow top replaces the 50% insideH line with the
+            // Medium Style 1 double bar in the header-slot color, not a fixed dk1 bar.
+            let ls3_last_row_top = style_ls3
+                .is_some_and(|look| look.first_row && look.band_row && look.last_row)
+                && ys.len() >= 3;
+            if ls3_last_row_top {
+                let edge_index = ys.len() - 2;
+                if edge_index < horizontal_runs.len() {
+                    horizontal_runs[edge_index] = Vec::new();
+                }
+            }
             paint_default_table_grid(
                 rgb,
                 width,
@@ -8912,6 +8939,11 @@ fn paint_table(
             if style_ls3.is_some_and(|look| look.first_row) {
                 paint_light_style3_header_bottom_bar(rgb, width, height, &xs, &ys, dpi, &grid, color);
             }
+            if ls3_last_row_top {
+                paint_medium_style1_last_row_top_bar(
+                    rgb, width, height, &xs, &ys, dpi, &grid, color,
+                );
+            }
         }
     } else if let Some(color) = accent_ls1 {
         if !table_has_explicit_cell_line(tbl) {
@@ -8925,6 +8957,7 @@ fn paint_table(
                 &grid,
                 color,
                 style_ls1.is_some_and(|look| look.first_row),
+                style_ls1.is_some_and(|look| look.last_row),
             );
         }
     }
@@ -8976,7 +9009,10 @@ fn paint_table(
                     span.col,
                     grid.cells.len(),
                     xs.len().saturating_sub(1),
-                ),
+                )
+                || light_style_last_row_bold(style_ls1, span.row, grid.cells.len())
+                || light_style_last_row_bold(style_ls2, span.row, grid.cells.len())
+                || light_style_last_row_bold(style_ls3, span.row, grid.cells.len()),
             dark_style1_light_text(style_dk1, span.row),
             px,
             py,
@@ -10497,6 +10533,23 @@ fn light_style1_band_cell(style: Option<MediumStyle2Look>, row_index: usize, col
     style_body_band1(look, row_index, col_index).unwrap_or(false)
 }
 
+fn light_style_last_row_bold(
+    style: Option<MediumStyle2Look>,
+    row_index: usize,
+    row_count: usize,
+) -> bool {
+    // Official lastRow letters stay black and are bold. firstCol bold-only
+    // was not official-exported with letters; do not invent a side fill or
+    // a firstCol text path here.
+    style.is_some_and(|look| {
+        look.first_row
+            && look.band_row
+            && look.last_row
+            && row_count > 0
+            && row_index + 1 == row_count
+    })
+}
+
 fn light_style2_header_cell(style: Option<MediumStyle2Look>, row_index: usize) -> bool {
     // 只锁定 firstRow+bandRow：表头填主题槽本色，不发明其它旗标下的填色。
     style.is_some_and(|look| look.first_row && look.band_row && row_index == 0)
@@ -10886,15 +10939,18 @@ fn paint_light_style1_grid(
     grid: &TableGrid<'_>,
     color: [u8; 3],
     first_row: bool,
+    last_row: bool,
 ) {
     // 官方只画上下外框横线和（firstRow 打开时）表头底边横线，竖线及其它内横线都不画。
+    // 打开 lastRow 时，末行顶边也走同一条 2 像素 50% 横线（以格线为中线）。
     let vertical_runs = vec![Vec::new(); xs.len()];
     let mut horizontal_runs = default_grid_horizontal_runs(grid, xs, ys.len());
     let last = horizontal_runs.len().saturating_sub(1);
     for (i, runs) in horizontal_runs.iter_mut().enumerate() {
         let keep_outer = i == 0 || i == last;
         let keep_header_bottom = first_row && i == 1;
-        if !keep_outer && !keep_header_bottom {
+        let keep_last_row_top = first_row && last_row && last >= 2 && i == last - 1;
+        if !keep_outer && !keep_header_bottom && !keep_last_row_top {
             *runs = Vec::new();
         }
     }
