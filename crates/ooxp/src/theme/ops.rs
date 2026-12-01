@@ -1354,6 +1354,12 @@ fn theme_part(pkg: &Package, doc_part: &str) -> Result<Option<String>, Error> {
     part_by_suffix(pkg, doc_part, "/theme")
 }
 
+pub(crate) fn scheme_slot_rgb(pkg: &Package, doc_part: &str, slot: &str) -> Option<[u8; 3]> {
+    let part = theme_part(pkg, doc_part).ok()??;
+    let doc = xml::parse(pkg.get(&part).ok()?).ok()?;
+    crate::theme::slot_rgb(crate::theme::clr_scheme_of(&doc.root), slot)
+}
+
 fn override_part(pkg: &Package, doc_part: &str) -> Result<Option<String>, Error> {
     part_by_suffix(pkg, doc_part, "/themeOverride")
 }

@@ -852,6 +852,26 @@ fn slot_hex(scheme: Option<&Element>, slot: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+pub(crate) fn clr_scheme_of(root: &Element) -> Option<&Element> {
+    root.child_by_local("themeElements")
+        .and_then(|e| e.child_by_local("clrScheme"))
+        .or_else(|| root.child_by_local("clrScheme"))
+}
+
+pub(crate) fn slot_rgb(scheme: Option<&Element>, slot: &str) -> Option<[u8; 3]> {
+    let hex = slot_hex(scheme, slot)?;
+    let raw = hex.trim();
+    if raw.len() != 6 {
+        return None;
+    }
+    let n = u32::from_str_radix(raw, 16).ok()?;
+    Some([
+        ((n >> 16) & 0xff) as u8,
+        ((n >> 8) & 0xff) as u8,
+        (n & 0xff) as u8,
+    ])
+}
+
 fn typeface_of(scheme: Option<&Element>, group: &str, face: &str) -> Option<String> {
     scheme?
         .child_by_local(group)

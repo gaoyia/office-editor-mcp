@@ -7125,7 +7125,44 @@ fn attr_has_theme(el: &Element) -> bool {
         .any(|(name, _)| local_of(name).starts_with("theme"))
 }
 
-fn parse_style_fill(shd: &Element) -> Result<FillSpec, Error> {
+fn theme_fill_slot(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "dk1" | "dark1" | "text1" => "dk1",
+        "lt1" | "light1" | "background1" => "lt1",
+        "dk2" | "dark2" | "text2" => "dk2",
+        "lt2" | "light2" | "background2" => "lt2",
+        "accent1" => "accent1",
+        "accent2" => "accent2",
+        "accent3" => "accent3",
+        "accent4" => "accent4",
+        "accent5" => "accent5",
+        "accent6" => "accent6",
+        "hlink" | "hyperlink" => "hlink",
+        "folHlink" | "followedHyperlink" => "folHlink",
+        _ => return None,
+    })
+}
+
+fn parse_theme_fill(
+    pkg: &Package,
+    doc_part: &str,
+    shd: &Element,
+) -> Result<Option<[u8; 3]>, Error> {
+    let Some(name) = shd.attr_local("themeFill") else {
+        return Ok(None);
+    };
+    if shd.attr_local("themeFillTint").is_some() || shd.attr_local("themeFillShade").is_some() {
+        return Err(unsupported());
+    }
+    let slot = theme_fill_slot(name).ok_or_else(unsupported)?;
+    let rgb = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported)?;
+    Ok(Some(rgb))
+}
+
+fn parse_style_fill(pkg: &Package, doc_part: &str, shd: &Element) -> Result<FillSpec, Error> {
+    if let Some(rgb) = parse_theme_fill(pkg, doc_part, shd)? {
+        return Ok(FillSpec::Solid(rgb));
+    }
     if attr_has_theme(shd) {
         return Err(unsupported());
     }
@@ -7256,6 +7293,8 @@ fn parse_jc_val(val: &str) -> Result<AlignPara, Error> {
 }
 
 fn apply_style_pr(
+    pkg: &Package,
+    doc_part: &str,
     el: &Element,
     bits: &mut CellStyleBits,
     mut borders: Option<&mut Option<BorderSet>>,
@@ -7269,7 +7308,7 @@ fn apply_style_pr(
                             **slot = Some(parse_border_set(p)?);
                         }
                     }
-                    "shd" => bits.fill = parse_style_fill(p)?,
+                    "shd" => bits.fill = parse_style_fill(pkg, doc_part, p)?,
                     "tblStyleRowBandSize"
                     | "tblStyleColBandSize"
                     | "tblW"
@@ -7286,7 +7325,7 @@ fn apply_style_pr(
         "tcPr" => {
             for p in el.element_children() {
                 match p.local_name() {
-                    "shd" => bits.fill = parse_style_fill(p)?,
+                    "shd" => bits.fill = parse_style_fill(pkg, doc_part, p)?,
                     "tcBorders" => {
                         // 条件单元格边框本切片不画，避免假称完整；有 theme 时仍 NI。
                         if p.element_children().any(attr_has_theme) {
@@ -7307,7 +7346,7 @@ fn apply_style_pr(
     Ok(())
 }
 
-fn apply_table_style_el(def: &mut TableStyleDef, style: &Element) -> Result<(), Error> {
+fn apply_table_style_el(pkg: &Package, doc_part: &str, def: &mut TableStyleDef, style: &Element) -> Result<(), Error> {
     for child in style.element_children() {
         match child.local_name() {
             "name" | "basedOn" | "next" | "link" | "autoRedefine" | "hidden" | "uiPriority"
@@ -7333,15 +7372,15 @@ fn apply_table_style_el(def: &mut TableStyleDef, style: &Element) -> Result<(), 
                             def.col_band_size = n;
                         }
                         "tblBorders" => def.borders = Some(parse_border_set(p)?),
-                        "shd" => def.whole.fill = parse_style_fill(p)?,
+                        "shd" => def.whole.fill = parse_style_fill(pkg, doc_part, p)?,
                         _ => {}
                     }
                 }
             }
             "trPr" => {}
-            "tcPr" => apply_style_pr(child, &mut def.whole, Some(&mut def.borders))?,
-            "pPr" => apply_style_pr(child, &mut def.whole, None)?,
-            "rPr" => apply_style_pr(child, &mut def.whole, None)?,
+            "tcPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, Some(&mut def.borders))?,
+            "pPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, None)?,
+            "rPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, None)?,
             "tblStylePr" => {
                 let ty = child.attr_local("type").ok_or_else(unsupported)?;
                 let is_whole = ty == "wholeTable";
@@ -7363,9 +7402,9 @@ fn apply_table_style_el(def: &mut TableStyleDef, style: &Element) -> Result<(), 
                 };
                 for p in child.element_children() {
                     if is_whole {
-                        apply_style_pr(p, bits, Some(&mut def.borders))?;
+                        apply_style_pr(pkg, doc_part, p, bits, Some(&mut def.borders))?;
                     } else {
-                        apply_style_pr(p, bits, None)?;
+                        apply_style_pr(pkg, doc_part, p, bits, None)?;
                     }
                 }
             }
@@ -7403,7 +7442,7 @@ fn load_table_style(pkg: &Package, doc_part: &str, style_id: &str) -> Result<Tab
     chain.reverse();
     let mut def = TableStyleDef::default();
     for el in chain {
-        apply_table_style_el(&mut def, el)?;
+        apply_table_style_el(pkg, doc_part, &mut def, el)?;
     }
     Ok(def)
 }
@@ -7775,7 +7814,7 @@ fn parse_plain_table(
     let mut table_fill: FillSpec = FillSpec::Unset;
     if let Some(pr) = tbl.child_by_local("tblPr") {
         if let Some(shd) = pr.child_by_local("shd") {
-            table_fill = parse_style_fill(shd)?;
+            table_fill = parse_style_fill(pkg, doc_part, shd)?;
         }
         if let Some(sz) = pr.child_by_local("tblStyleRowBandSize") {
             let _ = sz;
@@ -7952,10 +7991,7 @@ fn parse_plain_cell(
                             }
                         }
                         "shd" => {
-                            if attr_has_theme(p) {
-                                return Err(unsupported());
-                            }
-                            match parse_style_fill(p)? {
+                            match parse_style_fill(pkg, doc_part, p)? {
                                 FillSpec::Solid(rgb) => fill = Some(rgb),
                                 FillSpec::Auto | FillSpec::Unset => {}
                             }

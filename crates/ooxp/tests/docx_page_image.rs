@@ -2555,16 +2555,26 @@ fn table_style_band1_horz_fill_is_applied() {
 
 #[cfg(windows)]
 #[test]
-fn table_style_theme_color_is_not_implemented() {
-    let src = create_empty_table("style-theme", 2, 2);
+fn table_style_theme_fill_is_applied() {
+    let src = tmp("style-theme-fill");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{ "cells": empty_cells(2, 2) }],
+            "theme": {}
+        }
+    }));
     let styled = add_table_style(
         &src,
         "style",
         concat!(
             r#"<w:style w:type="table" w:styleId="ThemeFill">"#,
             r#"<w:name w:val="ThemeFill"/>"#,
-            r#"<w:tblStylePr w:type="wholeTable">"#,
-            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent1"/></w:tcPr>"#,
+            r#"<w:tblStylePr w:type="firstRow">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent2"/></w:tcPr>"#,
             r#"</w:tblStylePr></w:style>"#,
         ),
     );
@@ -2573,7 +2583,55 @@ fn table_style_theme_color_is_not_implemented() {
         json!([{
             "op": "setTableStyle",
             "id": "table:1",
-            "style": "style:ThemeFill"
+            "style": "style:ThemeFill",
+            "look": {
+                "firstRow": true,
+                "lastRow": false,
+                "firstColumn": false,
+                "lastColumn": false,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let fill = [192u8, 80, 77];
+    assert_eq!(pixel(&rgb, 794, 144, 123), fill, "first row themeFill accent2");
+    assert_eq!(pixel(&rgb, 794, 240, 123), fill, "first row second cell");
+    assert_eq!(pixel(&rgb, 794, 144, 141), [255, 255, 255], "second row");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_style_theme_fill_shade_is_not_implemented() {
+    let src = tmp("style-theme-fill-shade");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{ "cells": empty_cells(2, 2) }],
+            "theme": {}
+        }
+    }));
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="ThemeShade">"#,
+            r#"<w:name w:val="ThemeShade"/>"#,
+            r#"<w:tblStylePr w:type="wholeTable">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:ThemeShade"
         }]),
     );
     let err = export(&doc, "page:1").unwrap_err();
