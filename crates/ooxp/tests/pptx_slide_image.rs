@@ -5189,6 +5189,12 @@ fn table_medium_style1_base_paints_half_dk1_grid() {
 const LIGHT_STYLE_1_BASE: &str = "{9D7B26C5-4107-4FEC-AEDC-1716B250A1EF}";
 const LIGHT_STYLE_1_ACCENT1: &str = "{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}";
 const LIGHT_STYLE_1_ACCENT2: &str = "{0E3FDE45-AF77-4B5C-9715-49D594BDF05E}";
+const LIGHT_STYLE_2_BASE: &str = "{7E9639D4-E3E2-4D34-9284-5A2195B3D0D7}";
+const LIGHT_STYLE_2_ACCENT1: &str = "{69012ECD-51FC-41F1-AA8D-1B2483CD663E}";
+const LIGHT_STYLE_2_ACCENT2: &str = "{72833802-FEF1-4C79-8D5D-14CF1EAF98D9}";
+const LIGHT_STYLE_3_BASE: &str = "{616DA210-FB5B-4158-B5E0-FEB733F419BA}";
+const LIGHT_STYLE_3_ACCENT1: &str = "{BC89EF96-8CEA-46FF-86C4-4CE0E7609802}";
+const LIGHT_STYLE_3_ACCENT2: &str = "{5DA37D80-6434-44D0-A028-1B22A696006F}";
 
 #[test]
 fn table_light_style1_base_uses_20pct_band_and_outer_horizontals() {
@@ -5244,6 +5250,127 @@ fn table_light_style1_header_text_stays_black() {
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
     assert!(empty_white > 20, "empty header should stay unfilled, white={empty_white}");
     assert!(text_black > 20, "header text should stay black, black={text_black}");
+}
+
+#[test]
+fn table_light_style2_base_uses_solid_header_and_ms1_grid() {
+    let (w, rgb) = export_table_style_id("style-ls2-base", LIGHT_STYLE_2_BASE);
+    // 表头实心 dk1，正文即使打开 bandRow 也不填色。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // 2px 50% 主题槽：外框 + 全部横线，无竖向内线。表头内的横线叠在实心槽上仍是本色。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 64 + 20), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 64 + 20), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style2_accent1_follows_theme_accent1() {
+    let (w, rgb) = export_table_style_id("style-ls2-accent1", LIGHT_STYLE_2_ACCENT1);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style2_accent2_follows_theme_accent2() {
+    let (w, rgb) = export_table_style_id("style-ls2-accent2", LIGHT_STYLE_2_ACCENT2);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [223, 167, 166]);
+}
+
+#[test]
+fn table_light_style2_header_text_is_light() {
+    let (w, empty) = export_table_style_id("style-ls2-header-text-empty", LIGHT_STYLE_2_ACCENT1);
+    let (w2, painted) = export_style_table_slide_letters("style-ls2-header-text", |xml| {
+        inject_table_style_id(xml, LIGHT_STYLE_2_ACCENT1)
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 8;
+    let y1 = 96 + 64 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let empty_accent = count_color(&empty, w, x0, y0, x1, y1, [79, 129, 189]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_white, 0, "empty header should stay accent, white={empty_white}");
+    assert!(empty_accent > 20, "empty header should stay accent, accent={empty_accent}");
+    assert!(text_white > 20, "header text should be light, white={text_white}");
+    assert_eq!(text_black, 0, "header text should not stay black, black={text_black}");
+}
+
+#[test]
+fn table_light_style3_base_uses_20pct_band_full_grid_and_solid_header_bar() {
+    let (w, rgb) = export_table_style_id("style-ls3-base", LIGHT_STYLE_3_BASE);
+    // 填色与 Light Style 1 相同：表头不填，偶数正文行 20% dk1。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // 完整 2px 50% 网格，外框和横竖内线都画；表头底边是 2px 实心主题槽，覆盖 50% 网格。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [102, 102, 102]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 64 + 20), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 64 + 20), [102, 102, 102]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [102, 102, 102]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [102, 102, 102]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 20), [127, 127, 127]);
+}
+
+#[test]
+fn table_light_style3_accent1_follows_theme_accent1() {
+    let (w, rgb) = export_table_style_id("style-ls3-accent1", LIGHT_STYLE_3_ACCENT1);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [150, 180, 216]);
+}
+
+#[test]
+fn table_light_style3_accent2_follows_theme_accent2() {
+    let (w, rgb) = export_table_style_id("style-ls3-accent2", LIGHT_STYLE_3_ACCENT2);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [242, 220, 219]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [192, 80, 77]);
+}
+
+#[test]
+fn table_light_style3_header_text_stays_black() {
+    let (w, empty) = export_table_style_id("style-ls3-header-text-empty", LIGHT_STYLE_3_ACCENT1);
+    let (w2, painted) = export_style_table_slide_letters("style-ls3-header-text", |xml| {
+        inject_table_style_id(xml, LIGHT_STYLE_3_ACCENT1)
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 8;
+    let y1 = 96 + 64 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    assert!(empty_white > 20, "empty header should stay unfilled, white={empty_white}");
+    assert!(text_black > 20, "header text should stay black, black={text_black}");
+    // 表头底是白的，浅色计数只用来排除误开了浅色字。
+    let _ = text_white;
 }
 
 #[test]
