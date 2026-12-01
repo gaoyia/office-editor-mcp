@@ -4194,7 +4194,7 @@ fn radical_and_nary_are_drawn() {
 
 #[cfg(windows)]
 #[test]
-fn math_matrix_is_not_implemented() {
+fn display_matrix_is_drawn_below_body() {
     let src = tmp("math-mat-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -4217,8 +4217,37 @@ fn math_matrix_is_not_implemented() {
             }]
         }),
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert_eq!(a.0, 96, "body origin box={a:?}");
+    assert!(
+        (98..=110).contains(&a.1),
+        "body A top should stay near the first-line origin, box={a:?}"
+    );
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for this fixture is centered near x=393–399, y=116–142.
+    // Do not require glyph-level pixel match; position and size should be close.
+    let math = ink_box_in(&rgb, 794, 1123, 300, 110, 500, 200).expect("display matrix");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display matrix should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 < 40,
+        "display matrix should be a narrow centered stack, box={math:?}"
+    );
+    assert!(
+        math.3 > 16 && math.3 < 50,
+        "two-row matrix should have stacked height close to official, box={math:?}"
+    );
+    assert!(
+        (110..=130).contains(&math.1),
+        "matrix top should be close to official y=116, box={math:?}"
+    );
 }
 
 fn insert_ruby_on_para(

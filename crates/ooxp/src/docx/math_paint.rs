@@ -272,8 +272,8 @@ fn layout_node(
             let body = layout_seq(e, sz, display, dpi)?;
             hbox(vec![name, body], SCRIPT_GAP_TWIP)
         }
+        MathNode::Mat { rows } => layout_mat(rows, sz, display, dpi),
         MathNode::SPre { .. }
-        | MathNode::Mat { .. }
         | MathNode::Acc { .. }
         | MathNode::Bar { .. }
         | MathNode::LimLow { .. }
@@ -283,6 +283,69 @@ fn layout_node(
         | MathNode::BorderBox { .. }
         | MathNode::Other { .. } => Err(unsupported()),
     }
+}
+
+
+/// Official Word 16 ExportAsFixedFormat of a display 1×2 `m:m` (cells "1" over "2")
+/// paints stacked cell glyphs and no fences. OMML matrices also have no built-in
+/// delimiters. Do not invent brackets.
+fn layout_mat(
+    rows: &[Vec<Vec<MathNode>>],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    if rows.is_empty() || rows.iter().any(|row| row.is_empty()) {
+        return Err(unsupported());
+    }
+    let n_cols = rows[0].len();
+    if n_cols == 0 || rows.iter().any(|row| row.len() != n_cols) {
+        return Err(unsupported());
+    }
+    let mut laid: Vec<Vec<MathLayout>> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut cells = Vec::with_capacity(n_cols);
+        for cell in row {
+            cells.push(layout_seq(cell, sz, display, dpi)?);
+        }
+        laid.push(cells);
+    }
+    let mut col_w = vec![0i64; n_cols];
+    let mut row_h = vec![0i64; laid.len()];
+    let mut row_asc = vec![0i64; laid.len()];
+    for (r, row) in laid.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            col_w[c] = col_w[c].max(cell.width_twip);
+            row_h[r] = row_h[r].max(cell.height_twip);
+            row_asc[r] = row_asc[r].max(cell.ascent_twip);
+        }
+        row_h[r] = row_h[r].max(1);
+    }
+    let mut glyphs = Vec::new();
+    let mut rules = Vec::new();
+    let mut y = 0i64;
+    for (r, row) in laid.into_iter().enumerate() {
+        let mut x = 0i64;
+        for (c, cell) in row.into_iter().enumerate() {
+            let dx = (col_w[c].saturating_sub(cell.width_twip) / 2).max(0);
+            let dy = row_asc[r].saturating_sub(cell.ascent_twip).max(0);
+            let s = shift(cell, x.saturating_add(dx), y.saturating_add(dy));
+            glyphs.extend(s.glyphs);
+            rules.extend(s.rules);
+            x = x.saturating_add(col_w[c]);
+        }
+        y = y.saturating_add(row_h[r]);
+    }
+    let width = col_w.iter().copied().fold(0i64, i64::saturating_add).max(1);
+    let height = y.max(1);
+    let ascent = row_asc.first().copied().unwrap_or(0).min(height);
+    Ok(MathLayout {
+        width_twip: width,
+        height_twip: height,
+        ascent_twip: ascent,
+        glyphs,
+        rules,
+    })
 }
 
 fn layout_frac(
