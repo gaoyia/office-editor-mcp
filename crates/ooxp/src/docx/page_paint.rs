@@ -7042,17 +7042,19 @@ fn resolve_cell_style(
             }
         }
     }
-    if look.first_row && r == 0 {
-        overlay_bits(&mut bits, &def.first_row);
-    }
-    if look.last_row && n_rows > 0 && r + 1 == n_rows {
-        overlay_bits(&mut bits, &def.last_row);
-    }
+    // Official Word: firstCol/lastCol first, then firstRow/lastRow wins the corner
+    // when no explicit nw/ne/sw/se tblStylePr is present.
     if look.first_column && c == 0 {
         overlay_bits(&mut bits, &def.first_col);
     }
     if look.last_column && n_cols > 0 && c + 1 == n_cols {
         overlay_bits(&mut bits, &def.last_col);
+    }
+    if look.first_row && r == 0 {
+        overlay_bits(&mut bits, &def.first_row);
+    }
+    if look.last_row && n_rows > 0 && r + 1 == n_rows {
+        overlay_bits(&mut bits, &def.last_row);
     }
     if look.first_row && look.first_column && r == 0 && c == 0 {
         overlay_bits(&mut bits, &def.nw);

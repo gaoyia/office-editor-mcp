@@ -2746,6 +2746,248 @@ fn table_style_theme_fill_last_col_is_applied() {
 }
 
 #[cfg(windows)]
+fn add_first_cell_theme_fill(src: &std::path::Path, tag: &str, slot: &str) -> PathBuf {
+    let shd = format!(r#"<w:shd w:val="clear" w:themeFill="{slot}"/>"#);
+    rewrite_pkg_xml(src, tag, "word/document.xml", |xml| {
+        xml.replacen("<w:tcPr>", &format!("<w:tcPr>{shd}"), 1)
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_theme_fill_is_applied() {
+    let src = tmp("cell-theme-fill");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{ "cells": empty_cells(2, 2) }],
+            "theme": {}
+        }
+    }));
+    let doc = add_first_cell_theme_fill(&src, "shd", "accent2");
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let fill = [192u8, 80, 77];
+    assert_eq!(pixel(&rgb, 794, 144, 123), fill, "cell r0c0 themeFill accent2");
+    assert_eq!(pixel(&rgb, 794, 240, 123), [255, 255, 255], "r0c1");
+    assert_eq!(pixel(&rgb, 794, 144, 141), [255, 255, 255], "r1c0");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_style_theme_fill_last_row_wins_first_col_corner() {
+    let src = tmp("style-theme-lr-fc");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{ "cells": empty_cells(2, 2) }],
+            "theme": {}
+        }
+    }));
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="ThemeCornerSW">"#,
+            r#"<w:name w:val="ThemeCornerSW"/>"#,
+            r#"<w:tblStylePr w:type="lastRow">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent3"/></w:tcPr>"#,
+            r#"</w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="firstCol">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent4"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:ThemeCornerSW",
+            "look": {
+                "firstRow": false,
+                "lastRow": true,
+                "firstColumn": true,
+                "lastColumn": false,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let last = [155u8, 187, 89];
+    let first_col = [128u8, 100, 162];
+    assert_eq!(pixel(&rgb, 794, 144, 123), first_col, "first col above last row");
+    assert_eq!(pixel(&rgb, 794, 240, 123), [255, 255, 255], "r0c1");
+    assert_eq!(pixel(&rgb, 794, 144, 141), last, "lastRow wins firstCol corner");
+    assert_eq!(pixel(&rgb, 794, 240, 141), last, "last row other cell");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_style_theme_fill_last_row_wins_last_col_corner() {
+    let src = tmp("style-theme-lr-lc");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{ "cells": empty_cells(2, 2) }],
+            "theme": {}
+        }
+    }));
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="ThemeCornerSE">"#,
+            r#"<w:name w:val="ThemeCornerSE"/>"#,
+            r#"<w:tblStylePr w:type="lastRow">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent3"/></w:tcPr>"#,
+            r#"</w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="lastCol">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent5"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:ThemeCornerSE",
+            "look": {
+                "firstRow": false,
+                "lastRow": true,
+                "firstColumn": false,
+                "lastColumn": true,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let last = [155u8, 187, 89];
+    let last_col = [75u8, 172, 198];
+    assert_eq!(pixel(&rgb, 794, 240, 123), last_col, "last col above last row");
+    assert_eq!(pixel(&rgb, 794, 144, 123), [255, 255, 255], "r0c0");
+    assert_eq!(pixel(&rgb, 794, 240, 141), last, "lastRow wins lastCol corner");
+    assert_eq!(pixel(&rgb, 794, 144, 141), last, "last row other cell");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_style_theme_fill_first_row_wins_first_col_corner() {
+    let src = tmp("style-theme-fr-fc");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{ "cells": empty_cells(2, 2) }],
+            "theme": {}
+        }
+    }));
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="ThemeCornerNW">"#,
+            r#"<w:name w:val="ThemeCornerNW"/>"#,
+            r#"<w:tblStylePr w:type="firstRow">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent2"/></w:tcPr>"#,
+            r#"</w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="firstCol">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent4"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:ThemeCornerNW",
+            "look": {
+                "firstRow": true,
+                "lastRow": false,
+                "firstColumn": true,
+                "lastColumn": false,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let first = [192u8, 80, 77];
+    let first_col = [128u8, 100, 162];
+    assert_eq!(pixel(&rgb, 794, 144, 123), first, "firstRow wins firstCol corner");
+    assert_eq!(pixel(&rgb, 794, 240, 123), first, "first row other cell");
+    assert_eq!(pixel(&rgb, 794, 144, 141), first_col, "first col below first row");
+    assert_eq!(pixel(&rgb, 794, 240, 141), [255, 255, 255], "r1c1");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_style_theme_fill_first_row_wins_last_col_corner() {
+    let src = tmp("style-theme-fr-lc");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{ "cells": empty_cells(2, 2) }],
+            "theme": {}
+        }
+    }));
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="ThemeCornerNE">"#,
+            r#"<w:name w:val="ThemeCornerNE"/>"#,
+            r#"<w:tblStylePr w:type="firstRow">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent2"/></w:tcPr>"#,
+            r#"</w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="lastCol">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent5"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:ThemeCornerNE",
+            "look": {
+                "firstRow": true,
+                "lastRow": false,
+                "firstColumn": false,
+                "lastColumn": true,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let first = [192u8, 80, 77];
+    let last_col = [75u8, 172, 198];
+    assert_eq!(pixel(&rgb, 794, 240, 123), first, "firstRow wins lastCol corner");
+    assert_eq!(pixel(&rgb, 794, 144, 123), first, "first row other cell");
+    assert_eq!(pixel(&rgb, 794, 240, 141), last_col, "last col below first row");
+    assert_eq!(pixel(&rgb, 794, 144, 141), [255, 255, 255], "r1c0");
+}
+
+#[cfg(windows)]
 #[test]
 fn table_style_theme_fill_shade_is_not_implemented() {
     let src = tmp("style-theme-fill-shade");
