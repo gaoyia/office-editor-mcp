@@ -12312,6 +12312,172 @@ fn double_compound_line_paints_two_tracks() {
     assert_ne!(pixel(&rgb, w, 192, 96), [255, 255, 255]);
 }
 
+fn is_red_stroke(p: [u8; 3]) -> bool {
+    p[0] > 140 && p[1] < 80 && p[2] < 80
+}
+
+fn red_runs_on_col(rgb: &[u8], w: u32, x: u32, y0: u32, y1: u32) -> Vec<(u32, u32)> {
+    let mut runs = Vec::new();
+    let mut start: Option<u32> = None;
+    for y in y0..=y1 {
+        if is_red_stroke(pixel(rgb, w, x, y)) {
+            if start.is_none() {
+                start = Some(y);
+            }
+        } else if let Some(s) = start.take() {
+            runs.push((s, y - 1));
+        }
+    }
+    if let Some(s) = start {
+        runs.push((s, y1));
+    }
+    runs
+}
+
+fn export_rect_cmpd(tag: &str, cmpd: &str, kids: &str) -> (u32, Vec<u8>) {
+    let src = style_rect_deck(&format!("{tag}-src"), None);
+    let painted = tmp(&format!("{tag}-painted"));
+    let ln = format!(
+        concat!(
+            r#"<a:solidFill><a:srgbClr val="EEF6FF"/></a:solidFill>"#,
+            r#"<a:ln w="76200" cap="flat" cmpd="{cmpd}" algn="ctr">"#,
+            r#"<a:solidFill><a:srgbClr val="CC0000"/></a:solidFill>"#,
+            "{kids}",
+            "</a:ln>",
+        ),
+        cmpd = cmpd,
+        kids = kids
+    );
+    rewrite_slide(&src, &painted, |xml| {
+        xml.replacen("<a:noFill/><a:ln><a:noFill/></a:ln>", &ln, 1)
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+#[test]
+fn rect_double_compound_paints_two_tracks() {
+    let (w, rgb) = export_rect_cmpd("rect-cmpd-dbl", "dbl", "");
+    assert_eq!(pixel(&rgb, w, 288, 192), [0xEE, 0xF6, 0xFF], "fill should stay");
+    let runs = red_runs_on_col(&rgb, w, 110, 80, 160);
+    assert!(
+        runs.len() >= 2,
+        "double compound should paint two tracks on the top edge, runs={runs:?}"
+    );
+    let (a0, a1) = runs[0];
+    let (b0, b1) = runs[1];
+    assert!(b0 > a1 + 1, "tracks should have a gap, runs={runs:?}");
+    assert!(a1 + 1 - a0 >= 1 && b1 + 1 - b0 >= 1, "tracks too thin, runs={runs:?}");
+}
+
+#[test]
+fn table_double_compound_paints_two_tracks() {
+    let edges = concat!(
+        r#"<a:lnL w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnL>"#,
+        r#"<a:lnR w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnR>"#,
+        r#"<a:lnT w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnT>"#,
+        r#"<a:lnB w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnB>"#,
+    );
+    let (w, rgb) = export_plain_table("tbl-cmpd-dbl", |xml| {
+        with_first_tcpr_inner(strip_table_style(xml), edges)
+    });
+    let runs = red_runs_on_col(&rgb, w, 110, 80, 160);
+    assert!(
+        runs.len() >= 2,
+        "table double compound should paint two tracks, runs={runs:?}"
+    );
+}
+
+#[test]
+fn line_shape_triangle_ends_are_wider_than_the_shaft() {
+    let src = tmp("line-ends-tri-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 2286000,
+                    "cx": 4572000,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let mid = tmp("line-ends-tri-bg");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [{ "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" }]
+    }));
+    let painted = tmp("line-ends-tri-painted");
+    rewrite_slide(&mid, &painted, |xml| {
+        let xml = xml.replacen(r#"prst="rect""#, r#"prst="line""#, 1);
+        xml.replacen(
+            "<a:noFill/><a:ln><a:noFill/></a:ln>",
+            concat!(
+                "<a:noFill/>",
+                r#"<a:ln w="76200" cap="flat" algn="ctr">"#,
+                r#"<a:solidFill><a:srgbClr val="CC0000"/></a:solidFill>"#,
+                r#"<a:headEnd type="triangle" w="lg" len="lg"/>"#,
+                r#"<a:tailEnd type="triangle" w="lg" len="lg"/>"#,
+                "</a:ln>",
+            ),
+            1,
+        )
+    });
+    let (w, rgb) = export_slide_png(&painted, "line-ends-tri-out");
+    let mut red = Vec::new();
+    for y in 0..720u32 {
+        for x in 0..w {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                red.push((x, y));
+            }
+        }
+    }
+    assert!(red.len() > 50, "line ends should paint, n={}", red.len());
+    let min_x = red.iter().map(|p| p.0).min().unwrap();
+    let max_x = red.iter().map(|p| p.0).max().unwrap();
+    let mid_x = (min_x + max_x) / 2;
+    let end_h = red.iter().filter(|p| p.0 + 20 >= max_x).map(|p| p.1);
+    let mid_h = red.iter().filter(|p| p.0.abs_diff(mid_x) <= 8).map(|p| p.1);
+    let end_span = end_h.clone().max().unwrap_or(0).saturating_sub(end_h.min().unwrap_or(0));
+    let mid_span = mid_h.clone().max().unwrap_or(0).saturating_sub(mid_h.min().unwrap_or(0));
+    assert!(
+        end_span + 4 >= mid_span && end_span >= 8,
+        "tail triangle should be at least as tall as the shaft, end={end_span} mid={mid_span} n={}",
+        red.len()
+    );
+}
+
+#[test]
+fn closed_rect_does_not_invent_corner_arrows() {
+    let (w, rgb) = export_rect_cmpd(
+        "rect-ends-triangle",
+        "sng",
+        concat!(
+            r#"<a:headEnd type="triangle" w="lg" len="lg"/>"#,
+            r#"<a:tailEnd type="triangle" w="lg" len="lg"/>"#,
+        ),
+    );
+    // Official closed rect ignores headEnd/tailEnd. A large invented
+    // arrow at the top-left corner would extend well beyond the 8px stroke.
+    let mut outside = 0u32;
+    for y in 70..90 {
+        for x in 70..90 {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                outside += 1;
+            }
+        }
+    }
+    assert_eq!(outside, 0, "no invented arrow ink outside the rect box");
+    assert!(is_red_stroke(pixel(&rgb, w, 96, 96)) || is_red_stroke(pixel(&rgb, w, 97, 97)));
+}
+
 #[test]
 fn angled_line_rotates_about_the_box_center() {
     let src = connector_h_deck("line-rot-src");
@@ -16444,6 +16610,73 @@ fn updown_sppr_stacked_drop_scatter_drop_export() {
         series_scatter_two(),
         Some(scatter_drop_xml),
     );
+}
+
+#[test]
+fn stacked_area_between_vertices_match_category_labels() {
+    // Official PowerPoint 16 stacked area with crossBetween=between (this
+    // fixture keeps the default between, only grouping=stacked + empty
+    // dropLines) places A/B/C labels and area vertices on the same
+    // category-center slots. The area must not stretch to the plot edges.
+    let src = chart_deck_ex(
+        "cht-area-drop-stacked-between",
+        "area",
+        series_ser_two(),
+        None,
+    );
+    let deck = tmp("cht-area-drop-stacked-between-edit");
+    rewrite_chart(&src, &deck, area_drop_stacked_xml);
+    let (w, h, rgb) = export_chart(&deck, "cht-area-drop-stacked-between");
+    assert_chart_ink("cht-area-drop-stacked-between", w, h, &rgb);
+    let is_fill = |p: [u8; 3]| {
+        let blue = p[2] > p[0] + 20 && p[2] > p[1] && p[0] < 120 && p[2] > 80;
+        let red = p[0] > p[1] + 20 && p[0] > p[2] + 20 && p[0] > 100 && p[1] < 120;
+        blue || red
+    };
+    let y = 300u32;
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    let mut run_start: Option<u32> = None;
+    let mut prev: Option<u32> = None;
+    for x in 80..w.saturating_sub(10) {
+        if is_fill(pixel(&rgb, w, x, y)) {
+            match (run_start, prev) {
+                (None, _) => run_start = Some(x),
+                (Some(_), Some(p)) if x > p + 10 => {
+                    runs.push((run_start.unwrap(), p));
+                    run_start = Some(x);
+                }
+                _ => {}
+            }
+            prev = Some(x);
+        }
+    }
+    if let (Some(s), Some(p)) = (run_start, prev) {
+        runs.push((s, p));
+    }
+    assert!(
+        !runs.is_empty(),
+        "expected stacked area fill at mid plot, w={w}"
+    );
+    let (left, right) = runs[0];
+    // This test deck is larger than the Desktop review fixture (chart
+    // 768x480 EMU vs 576x360). Official between still insets A/C to
+    // category-center slots, about two-thirds of the plot, not the edges.
+    // A later red/blue cluster is the legend, not area fill.
+    let plot_like = right.saturating_sub(left);
+    assert!(
+        left >= 200 && left <= 320,
+        "area left should sit on category A, left={left} runs={runs:?}"
+    );
+    assert!(
+        right >= 620 && right <= 820,
+        "area right should sit on category C, right={right} runs={runs:?}"
+    );
+    assert!(
+        plot_like >= 300 && plot_like <= 550,
+        "between area span should be ~2/3 of the plot, span={plot_like} runs={runs:?}"
+    );
+    let leaked = (80..left.saturating_sub(20)).any(|x| is_fill(pixel(&rgb, w, x, y)));
+    assert!(!leaked, "area must not extend left of category A into the y-axis padding, left={left}");
 }
 
 fn first_ser_gradfill_xml(xml: String) -> String {

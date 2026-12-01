@@ -3215,6 +3215,7 @@ struct LineEndStyle {
     len_mul: f64,
 }
 
+#[derive(Clone)]
 struct LineStyle {
     cap: LineCapKind,
     compound: LineCompound,
@@ -3268,6 +3269,10 @@ fn parse_line_style(sp_pr: &Element, stroke_f: f64) -> Result<LineStyle, Error> 
             tail: None,
         });
     };
+    parse_line_style_from_ln(ln, stroke_f)
+}
+
+fn parse_line_style_from_ln(ln: &Element, stroke_f: f64) -> Result<LineStyle, Error> {
     let cap = match ln.attr("cap").unwrap_or("flat") {
         "flat" => LineCapKind::Flat,
         "rnd" => LineCapKind::Round,
@@ -3299,6 +3304,79 @@ fn parse_line_style(sp_pr: &Element, stroke_f: f64) -> Result<LineStyle, Error> 
         head: parse_line_end(ln.child_by_local("headEnd"))?,
         tail: parse_line_end(ln.child_by_local("tailEnd"))?,
     })
+}
+
+fn ln_has_compound_or_end(ln: &Element) -> bool {
+    ln.attr("cmpd").is_some_and(|cmpd| cmpd != "sng")
+        || ln.child_by_local("headEnd").is_some()
+        || ln.child_by_local("tailEnd").is_some()
+}
+
+fn rect_outline_pts(x: i32, y: i32, w: i32, h: i32) -> Vec<(f64, f64)> {
+    let x0 = f64::from(x);
+    let y0 = f64::from(y);
+    let x1 = f64::from(x + w);
+    let y1 = f64::from(y + h);
+    vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+}
+
+/// 已知复合线或线端走已有折线栅格路径。未知 token 省略描边，不整页失败。
+/// 闭合路径上官方不画 headEnd/tailEnd，这里也不发明。
+fn paint_styled_ln_polylines(
+    ln: &Element,
+    color: [u8; 3],
+    stroke_f: f64,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    lines: &[&[(f64, f64)]],
+) -> bool {
+    if stroke_f <= 0.0 || !ln_has_compound_or_end(ln) {
+        return false;
+    }
+    let Ok(style) = parse_line_style_from_ln(ln, stroke_f) else {
+        return false;
+    };
+    let mut any = false;
+    for line in lines {
+        if line.len() < 2 {
+            continue;
+        }
+        let closed = line.first() == line.last();
+        let mut run = style.clone();
+        if closed {
+            run.head = None;
+            run.tail = None;
+        }
+        paint_styled_polyline(rgb, width, height, line, stroke_f, &run, color);
+        any = true;
+    }
+    any
+}
+
+fn paint_styled_shape_polylines(
+    sp_pr: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    lines: &[&[(f64, f64)]],
+) -> bool {
+    let Some(ln) = sp_pr.child_by_local("ln") else {
+        return false;
+    };
+    let Ok(Some(color)) = stroke_color(sp_pr) else {
+        return false;
+    };
+    paint_styled_ln_polylines(
+        ln,
+        color,
+        stroke_width_f(sp_pr, dpi),
+        rgb,
+        width,
+        height,
+        lines,
+    )
 }
 
 fn preset_dash_pattern(name: &str, width: f64) -> Result<Option<Vec<f64>>, Error> {
@@ -4834,11 +4912,15 @@ fn paint_rect(
         return Ok(());
     }
     // 直角矩形：简单 1/2 像素实线已在前面画过。这里补画被那些路径跳过的填充，
-    // 以及已知虚线、非 1/2 像素实线、或无 a:ln 时的 lnRef 描边。未知线型仍省略，不整页失败。
+    // 以及已知虚线、非 1/2 像素实线、或无 a:ln 时的 lnRef 描边，以及已知复合线或线端。
+    // 未知线型仍省略，不整页失败。
     let leftover_fill = leftover_axis_rect_fill(pkg, part, sp_pr)?;
     let fancy_line = parse_shape_line_fill(pkg, part, sp_pr)?.is_some();
     let resolved = resolved_shape_stroke(pkg, part, sp, sp_pr, dpi);
-    if leftover_fill.is_some() || fancy_line || resolved.is_some() {
+    let styled = sp_pr
+        .child_by_local("ln")
+        .is_some_and(ln_has_compound_or_end);
+    if leftover_fill.is_some() || fancy_line || resolved.is_some() || styled {
         if let Some((color, alpha)) = leftover_fill {
             if alpha == 255 {
                 fill_rect(rgb, width, height, x, y, w, h, color);
@@ -4846,7 +4928,16 @@ fn paint_rect(
                 blend_rect(rgb, width, height, x, y, w, h, color, alpha);
             }
         }
-        if let Some(stroke) = resolved {
+        let outline = rect_outline_pts(x, y, w, h);
+        if paint_styled_shape_polylines(
+            sp_pr,
+            rgb,
+            width,
+            height,
+            dpi,
+            &[outline.as_slice()],
+        ) {
+        } else if let Some(stroke) = resolved {
             paint_rect_outline_stroke(rgb, width, height, x, y, w, h, &stroke);
         } else if fancy_line {
             overlay_rect_line(pkg, part, sp_pr, rgb, width, height, x, y, w, h, dpi)?;
@@ -5070,6 +5161,12 @@ fn overlay_rect_line(
 ) -> Result<(), Error> {
     if line_is_clear(sp_pr) {
         return Ok(());
+    }
+    if w > 0 && h > 0 {
+        let outline = rect_outline_pts(x, y, w, h);
+        if paint_styled_shape_polylines(sp_pr, rgb, width, height, dpi, &[outline.as_slice()]) {
+            return Ok(());
+        }
     }
     if let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? {
         let stroke_f = stroke_width_f(sp_pr, dpi);
@@ -5361,6 +5458,13 @@ fn overlay_turned_rect_line(
     box_h: f64,
 ) -> Result<(), Error> {
     if line_is_clear(sp_pr) || ring.len() < 4 {
+        return Ok(());
+    }
+    let mut closed = ring.to_vec();
+    if closed.first() != closed.last() {
+        closed.push(ring[0]);
+    }
+    if paint_styled_shape_polylines(sp_pr, rgb, width, height, dpi, &[closed.as_slice()]) {
         return Ok(());
     }
     if reject_fancy_line(sp_pr).is_err() {
@@ -8801,6 +8905,10 @@ fn overlay_resolved_rect_stroke(
     h: i32,
     dpi: RenderDpi,
 ) {
+    let outline = rect_outline_pts(x, y, w, h);
+    if paint_styled_shape_polylines(sp_pr, rgb, width, height, dpi, &[outline.as_slice()]) {
+        return;
+    }
     if let Some(stroke) = resolved_shape_stroke(pkg, part, sp, sp_pr, dpi) {
         paint_rect_outline_stroke(rgb, width, height, x, y, w, h, &stroke);
     }
@@ -8823,6 +8931,20 @@ fn paint_explicit_cell_diagonal(
     let Some(ln) = pr.child_by_local(name) else {
         return;
     };
+    if ln_has_compound_or_end(ln) {
+        if let Some(color) = ln
+            .child_by_local("solidFill")
+            .and_then(|fill| solid_fill_rgb(pkg, part, fill))
+        {
+            let w_emu: i64 = ln.attr("w").and_then(|raw| raw.parse().ok()).unwrap_or(9525);
+            let stroke_f = emu_f(w_emu, dpi).max(0.0);
+            let pts = [(f64::from(x0), f64::from(y0)), (f64::from(x1), f64::from(y1))];
+            if paint_styled_ln_polylines(ln, color, stroke_f, rgb, width, height, &[&pts]) {
+                return;
+            }
+        }
+        return;
+    }
     let Some(stroke) = table_line_stroke(pkg, part, ln, dpi) else {
         return;
     };
@@ -8884,6 +9006,25 @@ fn paint_explicit_cell_edge(
         return;
     };
     if ln.child_by_local("noFill").is_some() {
+        return;
+    }
+    if ln_has_compound_or_end(ln) {
+        if let Some(color) = ln
+            .child_by_local("solidFill")
+            .and_then(|fill| solid_fill_rgb(pkg, part, fill))
+        {
+            let w_emu: i64 = ln.attr("w").and_then(|raw| raw.parse().ok()).unwrap_or(9525);
+            let stroke_f = emu_f(w_emu, dpi).max(0.0);
+            let (p0, p1) = if vertical {
+                ((f64::from(pos), f64::from(a0)), (f64::from(pos), f64::from(a1)))
+            } else {
+                ((f64::from(a0), f64::from(pos)), (f64::from(a1), f64::from(pos)))
+            };
+            let pts = [p0, p1];
+            if paint_styled_ln_polylines(ln, color, stroke_f, rgb, width, height, &[&pts]) {
+                return;
+            }
+        }
         return;
     }
     let Some(stroke) = table_line_stroke(pkg, part, ln, dpi) else {
@@ -12716,7 +12857,8 @@ fn paint_geom_layers(
         .chain(stroke_owned.iter().map(|line| line.as_slice()))
         .collect();
     if !stroke_lines.is_empty() {
-        if let Some((color, stroke_f)) = simple_preset_stroke(pkg, part, sp, sp_pr, dpi) {
+        if paint_styled_shape_polylines(sp_pr, rgb, width, height, dpi, &stroke_lines) {
+        } else if let Some((color, stroke_f)) = simple_preset_stroke(pkg, part, sp, sp_pr, dpi) {
             for line in stroke_lines {
                 stroke_open_polyline(
                     rgb,
