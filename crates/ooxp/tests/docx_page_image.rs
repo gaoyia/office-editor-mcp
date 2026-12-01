@@ -3388,22 +3388,45 @@ fn header_table_cell_inline_png_is_drawn_in_header_band() {
 
 #[cfg(windows)]
 #[test]
-fn table_cell_float_picture_is_not_implemented() {
-    let src = create_empty_table("tbl-cell-float0", 2, 2);
-    let pic = insert_cell_picture(&src, false);
+fn table_cell_float_picture_paints_at_inline_origin_and_keeps_the_line() {
+    // Official layoutInCell square left/top sits at the same origin as the
+    // inline cell picture and keeps the empty paragraph line in the row
+    // height. Do not invent a 65 px width or page-margin placement.
+    let empty = create_empty_table("tbl-cell-float0", 2, 2);
+    let inline = insert_cell_picture(&empty, false);
+    let (_, _, inline_rgb) = decode_png(&export(&inline, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box(&inline_rgb, 794, 1123);
+    let (irx, iry, irw, irh) =
+        fixture_red_box(&inline_rgb, 794, 1123).expect("inline red");
     let doc = apply_ops(
-        &pic,
+        &inline,
         json!([{
             "op": "setPictureWrap",
-            "id": first_table_cell_pic_id(&pic, false),
+            "id": first_table_cell_pic_id(&inline, false),
             "kind": "anchor",
             "wrap": "square",
             "alignH": "left",
             "alignV": "top"
         }]),
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    let (rx, ry, rw, rh) = fixture_red_box(&rgb, 794, 1123).expect("float red");
+    assert_eq!((rw, rh), (64, 32), "red box {:?}", (rx, ry, rw, rh));
+    assert_eq!(
+        (rx, ry),
+        (irx, iry),
+        "float should use the inline cell origin, float={:?} inline={:?}",
+        (rx, ry, rw, rh),
+        (irx, iry, irw, irh)
+    );
+    assert_eq!(x, ix, "table left x={x} inline_x={ix}");
+    assert_eq!(y, iy, "table top y={y} inline_y={iy}");
+    assert_eq!(w, iw, "table width w={w} inline_w={iw}");
+    assert!(
+        h >= ih + 16 && h <= ih + 22,
+        "row should keep one empty line under the picture, h={h} inline_h={ih} box=({x},{y},{w},{h})"
+    );
 }
 
 #[cfg(windows)]

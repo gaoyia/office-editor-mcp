@@ -5,7 +5,7 @@
 //! 单节或多节（nextPage 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
 //! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；VML（w:pict）水印仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制编号；脚注跟引用同页，超出一页则不拆条、整页 NI）。罗马数字/芝加哥编号、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵与普通数学斜体）已画；重音、极限、方程阵列、前置上下标、斜线/无杠分式、自定义括号与其它 OMML 结构仍 NI。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter）已画；rightVertical、复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节、节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
-//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框、表内文图混排仍不画。
+//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
 use std::io::Cursor;
@@ -2501,6 +2501,7 @@ struct PendingFloat {
     dist_r: i64,
     behind: bool,
     watermark: bool,
+    layout_in_cell: bool,
     pos_h: FloatPosH,
     pos_v: FloatPosV,
 }
@@ -2645,6 +2646,7 @@ enum CellPara {
     Empty(ParaFlow),
     Text(PendingText),
     Image(PendingImage),
+    InCellFloat { flow: ParaFlow, img: PendingImage },
     Mixed(PendingMixed),
     Table(Box<PendingTable>),
 }
@@ -2933,7 +2935,7 @@ fn cell_para_has_fields(para: &CellPara) -> bool {
                 .iter()
                 .any(|cell| cell.paras.iter().any(cell_para_has_fields))
         }),
-        CellPara::Empty(_) | CellPara::Text(_) | CellPara::Image(_) => false,
+        CellPara::Empty(_) | CellPara::Text(_) | CellPara::Image(_) | CellPara::InCellFloat { .. } => false,
     }
 }
 
@@ -2985,7 +2987,7 @@ fn cell_para_note_refs(para: &CellPara) -> Vec<(super::para::NoteKind, String)> 
     match para {
         CellPara::Mixed(mixed) => parts_note_refs(&mixed.parts),
         CellPara::Table(table) => table_note_refs(table),
-        CellPara::Empty(_) | CellPara::Text(_) | CellPara::Image(_) => Vec::new(),
+        CellPara::Empty(_) | CellPara::Text(_) | CellPara::Image(_) | CellPara::InCellFloat { .. } => Vec::new(),
     }
 }
 
@@ -5768,6 +5770,7 @@ fn parse_anchor(
         dist_l: parse_dist_attr(anchor, "distL", 0)?,
         dist_r: parse_dist_attr(anchor, "distR", 0)?,
         behind,
+        layout_in_cell: parse_bool_attr(anchor.attr_local("layoutInCell"), true)?,
         pos_h: parse_pos_h(anchor)?,
         pos_v: parse_pos_v(anchor)?,
     })
@@ -6595,6 +6598,20 @@ fn cell_paras_height(
             CellPara::Image(img) => {
                 height = height.saturating_add(cell_image_para_height(img, col_w, table)?);
             }
+            CellPara::InCellFloat { flow, img } => {
+                // Official layoutInCell square left/top: image sits at the inline
+                // cell origin, and the row also keeps the empty paragraph line box.
+                let _ = inner_cell_width(col_w, table, img.indent_twip)?;
+                let h = emu_twip(img.cy_emu)?;
+                if h <= 0 {
+                    return Err(unsupported());
+                }
+                height = height
+                    .saturating_add(flow.before.max(0))
+                    .saturating_add(cell_line_box_spaced(DEFAULT_SZ, flow.line)?)
+                    .saturating_add(h)
+                    .saturating_add(flow.after.max(0));
+            }
             CellPara::Mixed(mixed) => {
                 height = height.saturating_add(cell_mixed_para_height(mixed, col_w, table, dpi)?);
             }
@@ -6852,6 +6869,30 @@ fn place_table_cells(
                         });
                     }
                     y = y.saturating_add(h).saturating_add(img.after_twip.max(0));
+                }
+                CellPara::InCellFloat { flow, img } => {
+                    let _ = inner_cell_width(col_w, table, img.indent_twip)?;
+                    let h = emu_twip(img.cy_emu)?;
+                    let line = cell_line_box_spaced(DEFAULT_SZ, flow.line)?;
+                    y = y.saturating_add(flow.before.max(0));
+                    if y.saturating_add(h) <= cell_bottom && y >= 0 {
+                        let left_twip = cell_left
+                            .saturating_add(table.margin_left.max(0))
+                            .saturating_add(img.indent_twip.max(0));
+                        page.images.push(ImageBlit {
+                            left_twip,
+                            top_twip: y,
+                            width_px: img.width_px,
+                            height_px: img.height_px,
+                            rgba: img.rgba.clone(),
+                            front: false,
+                            watermark: false,
+                        });
+                    }
+                    y = y
+                        .saturating_add(line)
+                        .saturating_add(h)
+                        .saturating_add(flow.after.max(0));
                 }
                 CellPara::Mixed(mixed) => {
                     let content_w = inner_cell_width(col_w, table, mixed.indent_twip)?;
@@ -7553,7 +7594,7 @@ fn apply_style_to_cell(cell: &mut PendingCellBuild, bits: &CellStyleBits) {
                     }
                 }
             }
-            CellPara::Empty(_) | CellPara::Image(_) | CellPara::Table(_) => {}
+            CellPara::Empty(_) | CellPara::Image(_) | CellPara::InCellFloat { .. } | CellPara::Table(_) => {}
         }
     }
 }
@@ -7674,7 +7715,7 @@ fn cell_has_visible_text(paras: &[CellPara]) -> bool {
     paras.iter().any(|p| match p {
         CellPara::Text(t) => !t.text.is_empty(),
         CellPara::Empty(_) => false,
-        CellPara::Image(_) | CellPara::Mixed(_) | CellPara::Table(_) => true,
+        CellPara::Image(_) | CellPara::InCellFloat { .. } | CellPara::Mixed(_) | CellPara::Table(_) => true,
     })
 }
 
@@ -7980,6 +8021,50 @@ fn parse_plain_row(
     Ok(PendingRowBuild { height, cells })
 }
 
+
+fn in_cell_layout_float_image(floats: &[PendingFloat]) -> Result<PendingImage, Error> {
+    if floats.len() != 1 {
+        return Err(unsupported());
+    }
+    let f = &floats[0];
+    if !f.layout_in_cell || f.watermark {
+        return Err(unsupported());
+    }
+    if !matches!(f.wrap, FloatWrap::Square) {
+        return Err(unsupported());
+    }
+    if !matches!(
+        f.pos_h,
+        FloatPosH::Align {
+            from: HFrom::Margin,
+            align: AlignH::Left
+        }
+    ) {
+        return Err(unsupported());
+    }
+    if !matches!(
+        f.pos_v,
+        FloatPosV::Align {
+            from: VFrom::Margin,
+            align: AlignV::Top
+        }
+    ) {
+        return Err(unsupported());
+    }
+    Ok(PendingImage {
+        indent_twip: 0,
+        before_twip: 0,
+        after_twip: 0,
+        page_break_before: false,
+        keep_next: false,
+        cx_emu: f.cx_emu,
+        cy_emu: f.cy_emu,
+        width_px: f.width_px,
+        height_px: f.height_px,
+        rgba: f.rgba.clone(),
+    })
+}
+
 fn parse_plain_cell(
     pkg: &Package,
     doc_part: &str,
@@ -8057,14 +8142,21 @@ fn parse_plain_cell(
             "p" => {
                 let item = paragraph_kind(pkg, doc_part, child, dpi, defaults, None)?;
                 if !item.floats.is_empty() {
-                    return Err(unsupported());
-                }
-                match item.para {
-                    StoryPara::Table(_) => return Err(unsupported()),
-                    StoryPara::Empty(flow) => paras.push(CellPara::Empty(flow)),
-                    StoryPara::Text(text) => paras.push(CellPara::Text(text)),
-                    StoryPara::Image(img) => paras.push(CellPara::Image(img)),
-                    StoryPara::Mixed(mixed) => paras.push(CellPara::Mixed(mixed)),
+                    match item.para {
+                        StoryPara::Empty(flow) => {
+                            let img = in_cell_layout_float_image(&item.floats)?;
+                            paras.push(CellPara::InCellFloat { flow, img });
+                        }
+                        _ => return Err(unsupported()),
+                    }
+                } else {
+                    match item.para {
+                        StoryPara::Table(_) => return Err(unsupported()),
+                        StoryPara::Empty(flow) => paras.push(CellPara::Empty(flow)),
+                        StoryPara::Text(text) => paras.push(CellPara::Text(text)),
+                        StoryPara::Image(img) => paras.push(CellPara::Image(img)),
+                        StoryPara::Mixed(mixed) => paras.push(CellPara::Mixed(mixed)),
+                    }
                 }
             }
             "tbl" => {
