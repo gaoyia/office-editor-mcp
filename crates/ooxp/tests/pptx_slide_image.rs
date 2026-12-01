@@ -5094,6 +5094,31 @@ fn table_medium_style1_last_row_text_stays_bold_black() {
 }
 
 #[test]
+fn table_medium_style1_last_row_paints_accent_double_top_bar() {
+    let (w, last) = export_style_table_slide("style-ms1-lastrow-bar", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    let (w2, ctrl) = export_table_style_id(
+        "style-ms1-lastrow-bar-ctrl",
+        "{B301B821-A1FF-4177-AEE7-76D212191A09}",
+    );
+    assert_eq!(w, w2);
+    // 末行填色仍是白，不改成主题色。
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // 官方双线：格线 y=224 处上下各 1px 主题槽本色，中间 2px 露出上行 80% 带与末行白底。
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 2), [79, 129, 189]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 1), [79, 129, 189]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 1), [233, 237, 244]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128), [255, 255, 255]);
+    // 未开 lastRow 时仍是普通 2px 50% 内横线。
+    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 2), [233, 237, 244]);
+    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 - 1), [156, 183, 217]);
+    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128), [167, 192, 222]);
+    assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 128 + 1), [255, 255, 255]);
+}
+
+#[test]
 fn table_medium_style4_accent1_uses_80_header_and_60_80_bands() {
     let (w, rgb) = export_table_style_id(
         "style-ms4-accent1",

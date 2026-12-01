@@ -8732,7 +8732,15 @@ fn paint_table(
         medium_style_grid_stroke(pkg, tbl, style, accent_s1, accent_s4)
     {
         let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
-        let horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
+        let mut horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
+        // Medium Style 1 lastRow 顶边是主题槽双线，不是普通 2px 50% 内横线，也不是复合线交叉。
+        let ms1_last_row_top = style1.is_some_and(|look| look.last_row) && ys.len() >= 3;
+        if ms1_last_row_top {
+            let edge_index = ys.len() - 2;
+            if edge_index < horizontal_runs.len() {
+                horizontal_runs[edge_index] = Vec::new();
+            }
+        }
         paint_default_table_grid(
             rgb,
             width,
@@ -8745,6 +8753,13 @@ fn paint_table(
             color,
             inner_verticals,
         );
+        if ms1_last_row_top {
+            if let Some(accent) = accent_s1 {
+                paint_medium_style1_last_row_top_bar(
+                    rgb, width, height, &xs, &ys, dpi, &grid, accent,
+                );
+            }
+        }
     }
     paint_explicit_table_borders(pkg, part, &grid, &xs, &ys, dpi, rgb, width, height);
     for span in &grid.spans {
@@ -10211,6 +10226,68 @@ fn paint_medium_style2_h_bar(
         let x0 = xs[start];
         let x1 = xs[i];
         fill_rect(rgb, width, height, x0, edge - bar, x1 - x0, bar * 2, WHITE);
+    }
+}
+
+fn paint_medium_style1_last_row_top_bar(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+    accent: [u8; 3],
+) {
+    // 官方 Medium Style 1 打开 lastRow 时，末行顶边以格线为中线画两条 1 像素主题槽本色实线，
+    // 中间 2 像素空隙露出已有填色。不是 Medium Style 2 白条，也不是 Dark Style 2 黑条，
+    // 更不是表格显式复合线的交叉转角。
+    if ys.len() < 3 || xs.len() < 2 {
+        return;
+    }
+    let unit = dpi.px96_to_px_native(1);
+    if unit <= 0 {
+        return;
+    }
+    let edge_index = ys.len() - 2;
+    let edge = ys[edge_index];
+    paint_medium_style1_h_line(
+        rgb, width, height, xs, edge - unit * 2, edge_index, unit, grid, accent,
+    );
+    paint_medium_style1_h_line(
+        rgb, width, height, xs, edge + unit, edge_index, unit, grid, accent,
+    );
+}
+
+fn paint_medium_style1_h_line(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    y: i32,
+    edge_index: usize,
+    thickness: i32,
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+) {
+    if xs.len() < 2 || thickness <= 0 {
+        return;
+    }
+    let cols = xs.len() - 1;
+    let mut i = 0usize;
+    while i < cols {
+        if merge_covers_horizontal_edge(grid, i, edge_index) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        while i < cols && !merge_covers_horizontal_edge(grid, i, edge_index) {
+            i += 1;
+        }
+        let x0 = xs[start];
+        let x1 = xs[i];
+        fill_rect(rgb, width, height, x0, y, x1 - x0, thickness, color);
     }
 }
 
