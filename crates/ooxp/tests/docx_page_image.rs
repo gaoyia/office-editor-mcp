@@ -2702,6 +2702,221 @@ fn merge_vertical_hides_the_mid_h_in_that_col() {
 }
 
 #[cfg(windows)]
+fn inject_hmerge(src: &std::path::Path, tag: &str, mapping: &[(usize, Option<&str>)]) -> PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let mut out = String::new();
+        let mut pos = 0usize;
+        let mut idx = 0usize;
+        while let Some(rel) = xml[pos..].find("<w:tc>") {
+            let at = pos + rel;
+            out.push_str(&xml[pos..at]);
+            let pr_rel = xml[at..].find("</w:tcPr>").expect("tcPr");
+            let pr_end = at + pr_rel;
+            out.push_str(&xml[at..pr_end]);
+            if let Some((_, val)) = mapping.iter().find(|(i, _)| *i == idx) {
+                match val {
+                    Some(v) => out.push_str(&format!(r#"<w:hMerge w:val="{v}"/>"#)),
+                    None => out.push_str("<w:hMerge/>"),
+                }
+            }
+            out.push_str("</w:tcPr>");
+            pos = pr_end + "</w:tcPr>".len();
+            idx += 1;
+        }
+        out.push_str(&xml[pos..]);
+        out
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn hmerge_row0_hides_the_mid_v_and_keeps_row_height() {
+    let src = create_empty_table("hmerge-r0", 2, 2);
+    let doc = inject_hmerge(&src, "hm", &[(0, Some("restart")), (1, Some("continue"))]);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 114, 193, 38));
+    let ys = table_line_ys(&rgb, 794, 144, 100, 220);
+    assert!(ys.len() >= 3, "grid ys={ys:?}");
+    let mid0 = (ys[0] + ys[1]) / 2;
+    let mid1 = (ys[1] + ys[2]) / 2;
+    assert_eq!(pixel(&rgb, 794, 192, mid0), [255, 255, 255], "row0 mid v y={mid0} ys={ys:?}");
+    assert_eq!(pixel(&rgb, 794, 192, mid1), [0, 0, 0], "row1 mid v y={mid1} ys={ys:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn hmerge_row1_hides_only_that_row_mid_v() {
+    let src = create_empty_table("hmerge-r1", 2, 2);
+    let doc = inject_hmerge(&src, "hm", &[(2, Some("restart")), (3, Some("continue"))]);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 114, 193, 38));
+    let ys = table_line_ys(&rgb, 794, 144, 100, 220);
+    assert!(ys.len() >= 3, "grid ys={ys:?}");
+    let mid0 = (ys[0] + ys[1]) / 2;
+    let mid1 = (ys[1] + ys[2]) / 2;
+    assert_eq!(pixel(&rgb, 794, 192, mid0), [0, 0, 0], "row0 mid v y={mid0} ys={ys:?}");
+    assert_eq!(pixel(&rgb, 794, 192, mid1), [255, 255, 255], "row1 mid v y={mid1} ys={ys:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn hmerge_both_rows_drops_a_continue_only_column() {
+    let src = create_empty_table("hmerge-both", 2, 2);
+    let doc = inject_hmerge(
+        &src,
+        "hm",
+        &[
+            (0, Some("restart")),
+            (1, Some("continue")),
+            (2, Some("restart")),
+            (3, Some("continue")),
+        ],
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    // 官方：两行第二列都是 continue 时去掉该列宽，墨迹只剩一列 97×38。
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 114, 97, 38));
+}
+
+#[cfg(windows)]
+#[test]
+fn hmerge_omit_val_is_continue() {
+    let src = create_empty_table("hmerge-omit", 2, 2);
+    let doc = inject_hmerge(&src, "hm", &[(0, Some("restart")), (1, None)]);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 114, 193, 38));
+    let ys = table_line_ys(&rgb, 794, 144, 100, 220);
+    let mid0 = (ys[0] + ys[1]) / 2;
+    assert_eq!(pixel(&rgb, 794, 192, mid0), [255, 255, 255], "omit-val mid v y={mid0} ys={ys:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn hmerge_restart_fill_covers_both_columns_and_continue_fill_is_ignored() {
+    let src = create_empty_table("hmerge-fill", 2, 2);
+    let filled = apply_ops(
+        &src,
+        json!([{ "op": "setCellFormat", "id": "table:1/r1c1", "fill": "DC143C" }]),
+    );
+    let doc = inject_hmerge(&filled, "hm", &[(0, Some("restart")), (1, Some("continue"))]);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let ys = table_line_ys(&rgb, 794, 144, 100, 220);
+    let mid0 = (ys[0] + ys[1]) / 2;
+    assert_eq!(pixel(&rgb, 794, 120, mid0), [0xDC, 0x14, 0x3C], "left fill");
+    assert_eq!(pixel(&rgb, 794, 220, mid0), [0xDC, 0x14, 0x3C], "right fill");
+    assert_eq!(pixel(&rgb, 794, 192, mid0), [0xDC, 0x14, 0x3C], "mid v hidden under fill");
+
+    let src2 = create_empty_table("hmerge-fill-cont", 2, 2);
+    let filled2 = apply_ops(
+        &src2,
+        json!([{ "op": "setCellFormat", "id": "table:1/r1c2", "fill": "DC143C" }]),
+    );
+    let doc2 = inject_hmerge(&filled2, "hm", &[(0, Some("restart")), (1, Some("continue"))]);
+    let (_, _, rgb2) = decode_png(&export(&doc2, "page:1").unwrap());
+    let ys2 = table_line_ys(&rgb2, 794, 144, 100, 220);
+    let mid02 = (ys2[0] + ys2[1]) / 2;
+    assert_eq!(pixel(&rgb2, 794, 120, mid02), [255, 255, 255], "restart has no fill");
+    assert_eq!(pixel(&rgb2, 794, 220, mid02), [255, 255, 255], "continue fill ignored");
+}
+
+#[cfg(windows)]
+#[test]
+fn hmerge_restart_text_is_drawn_and_continue_text_is_ignored() {
+    let src = create_table("hmerge-text", vec![vec!["HELLO", ""], vec!["", ""]]);
+    let doc = inject_hmerge(&src, "hm", &[(0, Some("restart")), (1, Some("continue"))]);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let mut left = 0u32;
+    for y in 118..132 {
+        for x in 100..180 {
+            if pixel(&rgb, 794, x, y) == [0, 0, 0] && x != 96 {
+                left += 1;
+            }
+        }
+    }
+    assert!(left > 10, "expected HELLO ink in restart, left={left}");
+
+    let src2 = create_table("hmerge-text-cont", vec![vec!["", "HELLO"], vec!["", ""]]);
+    let doc2 = inject_hmerge(&src2, "hm", &[(0, Some("restart")), (1, Some("continue"))]);
+    let (_, _, rgb2) = decode_png(&export(&doc2, "page:1").unwrap());
+    let mut glyphs = 0u32;
+    for y in 118..131 {
+        for x in 100..280 {
+            let c = pixel(&rgb2, 794, x, y);
+            if c == [0, 0, 0] && x != 96 && x != 288 {
+                glyphs += 1;
+            }
+        }
+    }
+    assert_eq!(glyphs, 0, "continue HELLO must not be drawn, glyphs={glyphs}");
+}
+
+#[cfg(windows)]
+#[test]
+fn tc_borders_single_box_on_first_cell_without_table_borders() {
+    let src = create_empty_table("tcb-box", 2, 2);
+    let single = json!({ "val": "single", "sz": 4, "space": 0, "color": "auto" });
+    let doc = apply_ops(
+        &src,
+        json!([
+            { "op": "setTableBorders", "id": "table:1", "borders": null },
+            { "op": "setCellBorders", "id": "table:1/r1c1", "borders": {
+                "top": single, "left": single, "bottom": single, "right": single
+            } }
+        ]),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 114, 97, 19));
+    assert_eq!(pixel(&rgb, 794, 96, 122), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 192, 122), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 288, 122), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, 794, 144, 132), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 144, 151), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn tc_borders_single_one_edge_without_table_borders() {
+    let src = create_empty_table("tcb-left", 2, 2);
+    let doc = apply_ops(
+        &src,
+        json!([
+            { "op": "setTableBorders", "id": "table:1", "borders": null },
+            { "op": "setCellBorders", "id": "table:1/r1c1", "borders": {
+                "left": { "val": "single", "sz": 4, "space": 0, "color": "auto" }
+            } }
+        ]),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, bw, bh) = ink_box(&rgb, 794, 1123);
+    assert_eq!((x, bw), (96, 1), "box=({x},{y},{bw},{bh})");
+    assert_eq!(pixel(&rgb, 794, 96, 122), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, 794, 192, 122), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn tc_borders_nil_outer_punches_table_edge_but_not_a_still_on_inside() {
+    let src = create_empty_table("tcb-nil", 2, 2);
+    let doc = apply_ops(
+        &src,
+        json!([{ "op": "setCellBorders", "id": "table:1/r1c1", "borders": {
+            "top": { "val": "nil" },
+            "left": { "val": "nil" },
+            "bottom": { "val": "nil" },
+            "right": { "val": "nil" },
+            "insideH": { "val": "nil" },
+            "insideV": { "val": "nil" }
+        } }]),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    // 上/左外边被打掉，共享的内框仍由邻格继承的表内框画出。
+    assert_eq!(pixel(&rgb, 794, 96, 122), [255, 255, 255], "left outer punched");
+    assert_eq!(pixel(&rgb, 794, 144, 114), [255, 255, 255], "top outer punched");
+    assert_eq!(pixel(&rgb, 794, 192, 122), [0, 0, 0], "insideV stays");
+    assert_eq!(pixel(&rgb, 794, 144, 132), [0, 0, 0], "insideH stays");
+    assert_eq!(pixel(&rgb, 794, 288, 122), [0, 0, 0], "table right stays");
+}
+
+#[cfg(windows)]
 #[test]
 fn table_style_first_row_fill_is_applied() {
     let src = create_empty_table("style-first", 2, 2);

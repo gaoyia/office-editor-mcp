@@ -5,7 +5,7 @@
 //! 单节或多节（nextPage 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
 //! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；页眉 VML（w:pict）文字路径水印（position:absolute，按样式宽高放在页边距左上与页眉顶距，按 textpath 字号勾边，宽度超出时压进形状宽度；不发明页心居中、旋转或冲蚀填充）已画；其它 VML pict 仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制、大小写罗马数字、大小写字母与芝加哥编号按节 footnotePr/endnotePr 的 numFmt 画出；仅写在 settings 上的 numFmt 官方仍画十进制，不按 settings 发明。脚注跟引用同页，超出一页则不拆条、整页 NI）。其它编号格式、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵、普通数学斜体、重音、横条、极限、方程阵列、前置上下标、斜线分式、无杠分式、幻影、边框、自定义括号、公式 box 与 groupChr）已画；其它 OMML 结构仍 NI。官方 Word 16 把省略 pos 的 m:bar 画成未移动基础字下方的下横线（与显式 pos=bot 相同）；显式 pos=top 画上横线。不把缺省画成上横线。官方 Word 16 把 limLow 画成未移动基础字下方居中的脚本级极限，把 limUpp 画成基础字上方居中的脚本级极限。不发明括号。官方 Word 16 把 eqArr 画成基础字号的多行堆叠，各行在最宽行的字框宽度上水平居中。不发明括号或对齐标记排法。官方 Word 16 把 sPre 的脚本级上下标画在未移动基础字左侧，按较宽脚本的字框右对齐并紧贴基础框；竖直位移与后置上下标相同。不发明括号。官方 Word 16 把 noBar 分式画成与有杠分式相同的上下堆叠并水平居中，但没有分数线，也不加横线左右留白；lin 分式把分子、分数斜线 U+2044 与分母排在同一基线上；skw 分式用同一斜线，分子上移、分母下移，并与斜线有少量重叠。不发明自定义括号。官方 Word 16 把缺省幻影画成可见的内部公式并保留字框；show=0 时保留字框但不画内容；zeroWid 把占用宽度视为 0。官方 Word 16 把 borderBox 画成紧贴内容墨迹、线粗与分式横线相同的四边框，隐藏的边不加线也不留那一侧的留白。自定义括号按官方排法画出：官方 Word 16 把省略 begChr/endChr 的括号画成圆括号，把省略 sepChr 的分隔符画成竖线且后面不加空格；显式逗号或分号分隔符后面跟一个空格。官方缺省 m:box 按内部公式画出，不加框。官方 Word 16 把缺省或 pos=bot 的 groupChr 画在与未移动基础字同一字框基线上，并把分组符在基础字框上居中；选用字框宽度不超过基础字的最大 Cambria Math MATH 横向上下标尺寸变体，若所有变体都更宽则保留缺省字形。pos=top 把脚本级基础字画在基础字号上括号下方，竖直位移为 MATH StretchStackBottomShiftDown。不发明比尺寸变体更大的字形拼接，也不发明 8 磅脚本字号。官方 Word 16 把缺省重音画在未移动的基础字上方（省略 chr 时用组合音调 U+0302，显式 m:chr 用该字符）；组合音调原点在整个基础框右沿，间距型音调在基础框上居中。不发明宽基础上的拉伸音调变体。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter；rightVertical 把注音放在基础字右侧的字号列宽里，按字形宽度向下推进并相对基础字竖直居中，字母按顺时针 90°／GDI escapement -90 画出）已画；复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节、节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
-//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点；前文整段字框超过一行宽度还不画，不发明多行换行迭代。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 仍不画。positionV 相对段落的居中/底对齐已按官方 Export 与顶对齐同位置画出，不发明按段高下移。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
+//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点；前文整段字框超过一行宽度还不画，不发明多行换行迭代。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 仍不画。positionV 相对段落的居中/底对齐已按官方 Export 与顶对齐同位置画出，不发明按段高下移。水平/垂直合并（gridSpan/vMerge/hMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；hMerge（restart/continue，省略 val 视为 continue）已按官方 Export 画出：继续格不单独占列（若某列全是 continue 则去掉该列宽），锚格填色与文字铺满合并框，继续格的填色与文字不画。显式格级 tcBorders 的 single/nil 正交四边（sz 2/4/8）已按官方画出：未点名的边继承表边，共享边在任一侧为开时画，格上 nil 只关掉自己那一侧，不能单独打掉邻居或表内框仍开的线。带 themeColor 的表样式、非 single 边框、表样式条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
 use std::io::Cursor;
@@ -191,6 +191,24 @@ impl BorderSet {
     }
 }
 
+/// 格级 tcBorders 的正交四边。None 表示未点名，继承表级对应边。
+#[derive(Clone, Copy, Debug, Default)]
+struct CellBorderSides {
+    top: Option<BorderEdge>,
+    left: Option<BorderEdge>,
+    bottom: Option<BorderEdge>,
+    right: Option<BorderEdge>,
+}
+
+impl CellBorderSides {
+    fn any_on(self) -> bool {
+        self.top.is_some_and(|e| e.on)
+            || self.left.is_some_and(|e| e.on)
+            || self.bottom.is_some_and(|e| e.on)
+            || self.right.is_some_and(|e| e.on)
+    }
+}
+
 /// 合并区 [r0, r1) × [c0, c1)，origin 为左上 restart / 未合并格。
 #[derive(Clone, Copy, Debug)]
 struct MergeRect {
@@ -210,6 +228,8 @@ struct TableBlit {
     fills: Vec<(usize, usize, usize, usize, [u8; 3])>,
     borders: BorderSet,
     merges: Vec<MergeRect>,
+    /// 仅合并锚格 / 未合并格有值；未点名的边为 None，继承表边。
+    cell_borders: Vec<Vec<Option<CellBorderSides>>>,
 }
 
 #[derive(Clone)]
@@ -1348,6 +1368,7 @@ fn layout_story(
                     fills: table.fills.clone(),
                     borders: table.borders,
                     merges: table.merges.clone(),
+                    cell_borders: table.cell_borders.clone(),
                 });
                 place_table_cells(table, left_twip, y, &row_heights, dpi, page)?;
                 y = y.saturating_add(table_h);
@@ -2673,6 +2694,7 @@ struct PendingTable {
     fills: Vec<(usize, usize, usize, usize, [u8; 3])>,
     borders: BorderSet,
     merges: Vec<MergeRect>,
+    cell_borders: Vec<Vec<Option<CellBorderSides>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -3555,6 +3577,7 @@ fn place_note_def(
                     fills: table.fills.clone(),
                     borders: table.borders,
                     merges: table.merges.clone(),
+                    cell_borders: table.cell_borders.clone(),
                 });
                 place_table_cells(table, left, *y, &row_heights, dpi, page)?;
                 *y = y.saturating_add(table_h);
@@ -3879,7 +3902,9 @@ fn resolve_table(table: &PendingTable, ctx: &FieldCtx) -> Result<PendingTable, E
                 tc_w: cell.tc_w,
                 grid_span: cell.grid_span,
                 v_merge: cell.v_merge,
+                h_merge: cell.h_merge,
                 v_align: cell.v_align,
+                borders: cell.borders,
                 paras,
             });
         }
@@ -3899,6 +3924,7 @@ fn resolve_table(table: &PendingTable, ctx: &FieldCtx) -> Result<PendingTable, E
         fills: table.fills.clone(),
         borders: table.borders,
         merges: table.merges.clone(),
+        cell_borders: table.cell_borders.clone(),
     })
 }
 
@@ -7680,6 +7706,7 @@ fn place_table_cells(
                             fills: inner.fills.clone(),
                             borders: inner.borders,
                             merges: inner.merges.clone(),
+                            cell_borders: inner.cell_borders.clone(),
                         });
                         place_table_cells(inner, left_twip, y, &row_h, dpi, page)?;
                     }
@@ -8506,6 +8533,237 @@ fn row_span_height(row_heights: &[i64], r0: usize, r1: usize) -> Result<i64, Err
 
 const MAX_TABLE_NEST: u32 = 8;
 
+fn parse_cell_borders(el: &Element) -> Result<CellBorderSides, Error> {
+    let mut sides = CellBorderSides::default();
+    for c in el.element_children() {
+        match c.local_name() {
+            "top" => sides.top = Some(parse_border_edge(c)?),
+            "left" | "start" => sides.left = Some(parse_border_edge(c)?),
+            "bottom" => sides.bottom = Some(parse_border_edge(c)?),
+            "right" | "end" => sides.right = Some(parse_border_edge(c)?),
+            "insideH" | "insideV" => {
+                // 格内内框不是正交四边；官方未单独测量开边，开则仍 NI，nil/none 忽略。
+                if parse_border_edge(c)?.on {
+                    return Err(unsupported());
+                }
+            }
+            "tl2br" | "tr2bl" => return Err(unsupported()),
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(sides)
+}
+
+/// 官方 Export：hMerge continue 不单独占列；若某列在每一行都是 continue，则去掉该列宽。
+/// restart 后的 continue 在仍保留的列上并入锚格的 gridSpan。继续格的填色与文字丢弃。
+fn apply_hmerge_layout(
+    rows: &mut Vec<PendingRowBuild>,
+    col_widths: &mut Vec<i64>,
+) -> Result<(), Error> {
+    let n_cols = col_widths.len();
+    if n_cols == 0 || rows.is_empty() {
+        return Err(unsupported());
+    }
+    let mut occupy: Vec<Vec<(usize, usize, Option<VMerge>)>> = Vec::with_capacity(rows.len());
+    for row in rows.iter() {
+        let mut ci = 0usize;
+        let mut rec = Vec::with_capacity(row.cells.len());
+        for cell in &row.cells {
+            if cell.grid_span == 0 {
+                return Err(unsupported());
+            }
+            if cell.h_merge.is_some() && cell.grid_span != 1 {
+                return Err(unsupported());
+            }
+            let c0 = ci;
+            let c1 = ci + cell.grid_span as usize;
+            if c1 > n_cols {
+                return Err(unsupported());
+            }
+            rec.push((c0, c1, cell.h_merge));
+            ci = c1;
+        }
+        if ci != n_cols {
+            return Err(unsupported());
+        }
+        occupy.push(rec);
+    }
+    let mut phantom = vec![true; n_cols];
+    for rec in &occupy {
+        for &(c0, c1, h) in rec {
+            for c in c0..c1 {
+                if h != Some(VMerge::Continue) {
+                    phantom[c] = false;
+                }
+            }
+        }
+    }
+    for (ri, row) in rows.iter_mut().enumerate() {
+        let rec = &occupy[ri];
+        let mut new_cells = Vec::new();
+        let mut i = 0usize;
+        while i < row.cells.len() {
+            let (c0, c1, h) = rec[i];
+            if h == Some(VMerge::Continue) {
+                if (c0..c1).any(|c| !phantom[c]) {
+                    return Err(unsupported());
+                }
+                i += 1;
+                continue;
+            }
+            let mut end = c1;
+            let mut j = i + 1;
+            while j < row.cells.len() {
+                let (_, jc1, jh) = rec[j];
+                if jh != Some(VMerge::Continue) {
+                    break;
+                }
+                end = jc1;
+                j += 1;
+            }
+            let kept = (c0..end).filter(|&c| !phantom[c]).count();
+            if kept == 0 {
+                return Err(unsupported());
+            }
+            let mut cell = row.cells[i].clone();
+            cell.grid_span = kept as u32;
+            cell.h_merge = None;
+            new_cells.push(cell);
+            i = j;
+        }
+        if new_cells.is_empty() {
+            return Err(unsupported());
+        }
+        row.cells = new_cells;
+    }
+    let new_widths: Vec<i64> = col_widths
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(c, _)| !phantom[*c])
+        .map(|(_, w)| w)
+        .collect();
+    if new_widths.is_empty() {
+        return Err(unsupported());
+    }
+    *col_widths = new_widths;
+    Ok(())
+}
+
+fn merge_covering(merges: &[MergeRect], r: usize, c: usize) -> Option<MergeRect> {
+    merges
+        .iter()
+        .copied()
+        .find(|m| m.r0 <= r && r < m.r1 && m.c0 <= c && c < m.c1)
+}
+
+fn inherit_or(explicit: Option<BorderEdge>, inherited: BorderEdge) -> BorderEdge {
+    explicit.unwrap_or(inherited)
+}
+
+fn or_on(a: BorderEdge, b: BorderEdge) -> BorderEdge {
+    if a.on {
+        a
+    } else {
+        b
+    }
+}
+
+/// 没有邻格的那一侧不贡献（不要把表边再 OR 进空侧，否则格上 nil 打不掉外边）。
+fn contrib(explicit: Option<BorderEdge>, has_cell: bool, inherited: BorderEdge) -> BorderEdge {
+    if has_cell {
+        inherit_or(explicit, inherited)
+    } else {
+        BorderEdge::off()
+    }
+}
+
+fn resolved_h_edge(tbl: &TableBlit, y_index: usize, col: usize) -> BorderEdge {
+    let n_rows = tbl.row_heights.len();
+    let inherited = if y_index == 0 {
+        tbl.borders.top
+    } else if y_index == n_rows {
+        tbl.borders.bottom
+    } else {
+        tbl.borders.inside_h
+    };
+    let above = if y_index > 0 {
+        merge_covering(&tbl.merges, y_index - 1, col).and_then(|m| {
+            if m.r1 == y_index {
+                tbl.cell_borders
+                    .get(m.r0)
+                    .and_then(|row| row.get(m.c0).copied().flatten())
+                    .and_then(|s| s.bottom)
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    let below = if y_index < n_rows {
+        merge_covering(&tbl.merges, y_index, col).and_then(|m| {
+            if m.r0 == y_index {
+                tbl.cell_borders
+                    .get(m.r0)
+                    .and_then(|row| row.get(m.c0).copied().flatten())
+                    .and_then(|s| s.top)
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    or_on(
+        contrib(above, y_index > 0, inherited),
+        contrib(below, y_index < n_rows, inherited),
+    )
+}
+
+fn resolved_v_edge(tbl: &TableBlit, x_index: usize, row: usize) -> BorderEdge {
+    let n_cols = tbl.col_widths.len();
+    let inherited = if x_index == 0 {
+        tbl.borders.left
+    } else if x_index == n_cols {
+        tbl.borders.right
+    } else {
+        tbl.borders.inside_v
+    };
+    let left = if x_index > 0 {
+        merge_covering(&tbl.merges, row, x_index - 1).and_then(|m| {
+            if m.c1 == x_index {
+                tbl.cell_borders
+                    .get(m.r0)
+                    .and_then(|r| r.get(m.c0).copied().flatten())
+                    .and_then(|s| s.right)
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    let right = if x_index < n_cols {
+        merge_covering(&tbl.merges, row, x_index).and_then(|m| {
+            if m.c0 == x_index {
+                tbl.cell_borders
+                    .get(m.r0)
+                    .and_then(|r| r.get(m.c0).copied().flatten())
+                    .and_then(|s| s.left)
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    or_on(
+        contrib(left, x_index > 0, inherited),
+        contrib(right, x_index < n_cols, inherited),
+    )
+}
+
 fn parse_plain_table(
     pkg: &Package,
     doc_part: &str,
@@ -8656,6 +8914,8 @@ fn parse_plain_table(
         borders = BorderSet::all_off();
     }
 
+    apply_hmerge_layout(&mut rows, &mut col_widths)?;
+
     if tbl_w_auto {
         if let Some(preferred) = preferred_auto_col_widths(&rows, col_widths.len()) {
             col_widths = preferred;
@@ -8684,11 +8944,13 @@ fn parse_plain_table(
     }
 
     let mut fills = Vec::new();
+    let mut cell_borders = vec![vec![None; n_cols]; n_rows];
     for m in &merges {
         let cell = origin_cell_at(&rows, m.r0, m.c0)?;
         if let Some(rgb) = cell.fill {
             fills.push((m.r0, m.c0, m.r1, m.c1, rgb));
         }
+        cell_borders[m.r0][m.c0] = cell.borders;
     }
     Ok(PendingTable {
         indent_twip: indent,
@@ -8701,6 +8963,7 @@ fn parse_plain_table(
         fills,
         borders,
         merges,
+        cell_borders,
     })
 }
 
@@ -8716,7 +8979,9 @@ struct PendingCellBuild {
     tc_w: Option<i64>,
     grid_span: u32,
     v_merge: Option<VMerge>,
+    h_merge: Option<VMerge>,
     v_align: VAlign,
+    borders: Option<CellBorderSides>,
     paras: Vec<CellPara>,
 }
 
@@ -8829,7 +9094,9 @@ fn parse_plain_cell(
     let mut tc_w = None;
     let mut grid_span: u32 = 1;
     let mut v_merge = None;
+    let mut h_merge = None;
     let mut v_align = VAlign::Top;
+    let mut borders = None;
     let mut paras: Vec<CellPara> = Vec::new();
     for child in tc.element_children() {
         match child.local_name() {
@@ -8880,8 +9147,16 @@ fn parse_plain_cell(
                                 _ => return Err(unsupported()),
                             };
                         }
-                        "hMerge" => return Err(unsupported()),
-                        "tcBorders" | "tcMar" | "noWrap" | "textDirection" | "tcFitText" => {
+                        "hMerge" => {
+                            let val = p.attr_local("val").unwrap_or("continue");
+                            h_merge = Some(match val {
+                                "restart" => VMerge::Restart,
+                                "continue" => VMerge::Continue,
+                                _ => return Err(unsupported()),
+                            });
+                        }
+                        "tcBorders" => borders = Some(parse_cell_borders(p)?),
+                        "tcMar" | "noWrap" | "textDirection" | "tcFitText" => {
                             return Err(unsupported());
                         }
                         "hideMark" | "cnfStyle" => {}
@@ -8930,7 +9205,9 @@ fn parse_plain_cell(
         tc_w,
         grid_span,
         v_merge,
+        h_merge,
         v_align,
+        borders,
         paras,
     })
 }
@@ -9033,12 +9310,23 @@ fn paint_table(
     }
 
     let b = &tbl.borders;
-    let inset =
-        if b.top.on || b.left.on || b.bottom.on || b.right.on || b.inside_h.on || b.inside_v.on {
-            1
-        } else {
-            0
-        };
+    let any_cell_border = tbl
+        .cell_borders
+        .iter()
+        .flatten()
+        .any(|s| s.is_some_and(CellBorderSides::any_on));
+    let inset = if b.top.on
+        || b.left.on
+        || b.bottom.on
+        || b.right.on
+        || b.inside_h.on
+        || b.inside_v.on
+        || any_cell_border
+    {
+        1
+    } else {
+        0
+    };
     for &(r0, c0, r1, c1, color) in &tbl.fills {
         if r1 >= ys.len() || c1 >= xs.len() || r1 <= r0 || c1 <= c0 {
             return Err(unsupported());
@@ -9052,20 +9340,14 @@ fn paint_table(
 
     let n_rows = tbl.row_heights.len();
     let n_cols = tbl.col_widths.len();
-    // 横线：按列分段，穿过纵向合并内部的段不画。无合并时与整段横线像素一致。
+    // 横线：按列分段，穿过纵向合并内部的段不画。格级 tcBorders 覆盖或继承表边，共享边任一侧为开则画。
     for i in 0..ys.len() {
-        let edge = if i == 0 {
-            b.top
-        } else if i == n_rows {
-            b.bottom
-        } else {
-            b.inside_h
-        };
-        if !edge.on {
-            continue;
-        }
         for c in 0..n_cols {
             if merge_covers_h(&tbl.merges, i, c) {
+                continue;
+            }
+            let edge = resolved_h_edge(tbl, i, c);
+            if !edge.on {
                 continue;
             }
             hline_rgb(rgb, page_w, page_h, xs[c], xs[c + 1], ys[i], edge.color)?;
@@ -9073,18 +9355,12 @@ fn paint_table(
     }
     // 竖线：按行分段，穿过横向合并内部的段不画。
     for i in 0..xs.len() {
-        let edge = if i == 0 {
-            b.left
-        } else if i == n_cols {
-            b.right
-        } else {
-            b.inside_v
-        };
-        if !edge.on {
-            continue;
-        }
         for r in 0..n_rows {
             if merge_covers_v(&tbl.merges, i, r) {
+                continue;
+            }
+            let edge = resolved_v_edge(tbl, i, r);
+            if !edge.on {
                 continue;
             }
             vline_rgb(rgb, page_w, page_h, ys[r], ys[r + 1], xs[i], edge.color)?;
