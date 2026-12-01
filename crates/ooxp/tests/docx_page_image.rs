@@ -1092,7 +1092,11 @@ fn noop_alpha_mod_fix_still_exports_opaque_png() {
 
 #[cfg(windows)]
 #[test]
-fn nonzero_alpha_mod_fix_is_not_implemented() {
+fn nonzero_alpha_mod_fix_scales_pixel_alpha_and_src_over() {
+    // opaque-64x32-red.png is uniformly (220, 20, 60, 255). amt=50000 → alpha 128,
+    // then the same integer src-over used by 8-bit PNG alpha over white: (237, 137, 157).
+    // Official Word PDF raster of this fixture is uniformly (235, 134, 154); do not
+    // overfit library colors to that 2–3 channel official-raster delta.
     let src = create_inline_png(
         "alpha-amt-src",
         "opaque-64x32-red.png",
@@ -1101,16 +1105,30 @@ fn nonzero_alpha_mod_fix_is_not_implemented() {
         None,
     );
     let doc = insert_alpha_mod_fix(&src, "amt50", Some("50000"));
-    let err = run(&json!({
-        "schemaVersion": 1,
-        "action": "exportPageImage",
-        "path": doc.to_string_lossy(),
-        "id": "page:1",
-        "output": png_path(&doc, "page:1").to_string_lossy(),
-    })
-    .to_string())
-    .unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 64, 32));
+    assert_eq!(pixel(&rgb, 794, 96, 96), [237, 137, 157]);
+    assert_eq!(pixel(&rgb, 794, 127, 111), [237, 137, 157]);
+    assert_eq!(pixel(&rgb, 794, 159, 127), [237, 137, 157]);
+}
+
+#[cfg(windows)]
+#[test]
+fn alpha_mod_fix_amt_25000_scales_pixel_alpha_and_src_over() {
+    // amt=25000 → alpha 64, src-over of (220, 20, 60) over white is (246, 196, 206).
+    // Official Word PDF raster of this fixture is uniformly (245, 195, 205); do not
+    // overfit library colors to that 1-channel official-raster delta.
+    let src = create_inline_png(
+        "alpha-amt25-src",
+        "opaque-64x32-red.png",
+        609_600,
+        304_800,
+        None,
+    );
+    let doc = insert_alpha_mod_fix(&src, "amt25", Some("25000"));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 96, 64, 32));
+    assert_eq!(pixel(&rgb, 794, 127, 111), [246, 196, 206]);
 }
 
 #[cfg(windows)]
