@@ -4556,6 +4556,100 @@ fn display_matrix_is_drawn_below_body() {
     );
 }
 
+
+#[cfg(windows)]
+#[test]
+fn display_accent_is_drawn_below_body() {
+    let src = tmp("math-acc-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-acc",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{ "type": "acc", "e": [{ "type": "text", "text": "a" }] }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert_eq!(a.0, 96, "body origin box={a:?}");
+    assert!(
+        (98..=110).contains(&a.1),
+        "body A top should stay near the first-line origin, box={a:?}"
+    );
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for default acc on "a" is (393,117)–(401,128).
+    // Do not require glyph-level pixel match; position and size should be close.
+    let math = ink_box_in(&rgb, 794, 1123, 300, 110, 500, 200).expect("display accent");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display accent should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 < 24,
+        "display accent should stay a narrow centered mark, box={math:?}"
+    );
+    assert!(
+        math.3 > 8 && math.3 < 28,
+        "accented italic a should be taller than a bare letter, box={math:?}"
+    );
+    assert!(
+        (110..=128).contains(&math.1),
+        "accent top should be close to official y=117, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_accent_dot_chr_is_drawn() {
+    let src = tmp("math-acc-dot-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-acc-dot",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "acc",
+                "chr": "\u{0307}",
+                "e": [{ "type": "text", "text": "a" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    let math = ink_box_in(&rgb, 794, 1123, 300, 110, 500, 200).expect("display dot accent");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display dot accent should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 < 24 && math.3 > 7 && math.3 < 28,
+        "explicit combining dot should paint a compact mark above the base, box={math:?}"
+    );
+}
+
 fn insert_ruby_on_para(
     src: &std::path::Path,
     tag: &str,

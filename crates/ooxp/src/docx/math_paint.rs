@@ -273,8 +273,8 @@ fn layout_node(
             hbox(vec![name, body], SCRIPT_GAP_TWIP)
         }
         MathNode::Mat { rows } => layout_mat(rows, sz, display, dpi),
+        MathNode::Acc { chr, e } => layout_acc(chr.as_deref(), e, sz, display, dpi),
         MathNode::SPre { .. }
-        | MathNode::Acc { .. }
         | MathNode::Bar { .. }
         | MathNode::LimLow { .. }
         | MathNode::LimUpp { .. }
@@ -285,6 +285,68 @@ fn layout_node(
     }
 }
 
+
+
+/// Official Word 16 ExportAsFixedFormat of display `m:acc` (base "a")
+/// keeps the base at the same place as unaccented math italic "a" and
+/// paints a circumflex just above it. The default (omitted `m:chr`) is
+/// combining circumflex U+0302; an explicit `m:chr` uses that character
+/// at the same size. Official PDF text places a combining mark's origin
+/// at the right edge of the whole base, so font bearings cover the
+/// letter. Spacing accents (nonzero advance, such as U+02C6 or U+005E)
+/// are centered on the base typo box. Do not invent a stretched wide
+/// accent variant: official does stretch a hat over a multi-letter
+/// base, but this layout keeps the unstretched glyph.
+const DEFAULT_ACC_CHR: &str = "\u{0302}";
+
+fn is_combining_accent(s: &str) -> bool {
+    s.chars().next().is_some_and(|c| {
+        let u = u32::from(c);
+        (0x0300..=0x036F).contains(&u)
+            || (0x1AB0..=0x1AFF).contains(&u)
+            || (0x1DC0..=0x1DFF).contains(&u)
+            || (0x20D0..=0x20FF).contains(&u)
+    })
+}
+
+fn layout_acc(
+    chr: Option<&str>,
+    e: &[MathNode],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let base = layout_seq(e, sz, display, dpi)?;
+    let acc_text = match chr {
+        Some(s) if !s.is_empty() => s,
+        _ => DEFAULT_ACC_CHR,
+    };
+    let acc_italic = acc_text.chars().next().is_some_and(math_italic);
+    let acc_w = typo_width_twip(acc_text, sz, dpi, acc_italic)?;
+    let acc_left = if is_combining_accent(acc_text) || acc_w <= 0 {
+        base.width_twip
+    } else {
+        (base.width_twip.saturating_sub(acc_w) / 2).max(0)
+    };
+    let mut glyphs = base.glyphs;
+    glyphs.push(MathGlyph {
+        text: acc_text.to_string(),
+        sz,
+        italic: acc_italic,
+        font: font_name().into(),
+        color: [0, 0, 0],
+        left_twip: acc_left,
+        top_twip: 0,
+    });
+    let width = base.width_twip.max(acc_left.saturating_add(acc_w.max(0)));
+    Ok(MathLayout {
+        width_twip: width,
+        height_twip: base.height_twip.max(1),
+        ascent_twip: base.ascent_twip,
+        glyphs,
+        rules: base.rules,
+    })
+}
 
 /// Official Word 16 ExportAsFixedFormat of a display 1×2 `m:m` (cells "1" over "2")
 /// paints stacked cell glyphs and no fences. OMML matrices also have no built-in
