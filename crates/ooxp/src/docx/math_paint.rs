@@ -26,6 +26,7 @@ pub(crate) struct MathGlyph {
     pub color: [u8; 3],
     pub left_twip: i64,
     pub top_twip: i64,
+    pub glyph_id: Option<u16>,
 }
 
 #[derive(Clone)]
@@ -381,6 +382,7 @@ fn layout_text_run(text: &str, sz: u32, dpi: RenderDpi) -> Result<MathLayout, Er
             color: [0, 0, 0],
             left_twip: *x,
             top_twip: 0,
+            glyph_id: None,
         });
         *x = x.saturating_add(w);
         Ok(())
@@ -470,6 +472,9 @@ fn layout_node(
             dpi,
         ),
         MathNode::Box { e } => layout_seq(e, sz, display, dpi),
+        MathNode::GroupChr { chr, pos, e } => {
+            layout_group_chr(chr.as_deref(), *pos, e, sz, display, dpi)
+        }
         MathNode::Func { f_name, e } => {
             let name = layout_seq(f_name, sz, display, dpi)?;
             let body = layout_seq(e, sz, display, dpi)?;
@@ -656,7 +661,8 @@ fn node_has_align_mark(node: &MathNode) -> bool {
         MathNode::Acc { e, .. }
         | MathNode::Bar { e, .. }
         | MathNode::Phant { e, .. }
-        | MathNode::BorderBox { e, .. } => nodes_have_align_mark(e),
+        | MathNode::BorderBox { e, .. }
+        | MathNode::GroupChr { e, .. } => nodes_have_align_mark(e),
         MathNode::LimLow { e, lim } | MathNode::LimUpp { e, lim } => {
             nodes_have_align_mark(e) || nodes_have_align_mark(lim)
         }
@@ -824,6 +830,7 @@ fn layout_acc(
         color: [0, 0, 0],
         left_twip: acc_left,
         top_twip: 0,
+        glyph_id: None,
     });
     let width = base.width_twip.max(acc_left.saturating_add(acc_w.max(0)));
     Ok(MathLayout {
@@ -1295,6 +1302,147 @@ fn layout_nary_display(
     hbox(vec![col, body], SCRIPT_GAP_TWIP.max(40))
 }
 
+/// Official Word 16 ExportAsFixedFormat of display `m:groupChr` keeps the
+/// base unmoved on the typo baseline when `pos` is omitted or `bot`, and
+/// paints the grouping character (default U+23DF) on that same typo
+/// baseline, centered on the base typo box. Official selects the largest
+/// Cambria Math MATH horizontal size variant whose typo width is at most
+/// the base typo width; if every variant is wider (a single “a”), it keeps
+/// the default glyph. `pos=top` paints a script-size base under a
+/// base-size grouping character (default U+23DE), with the base typo
+/// baseline dropped by MATH StretchStackBottomShiftDown (1180/2048 of the
+/// group-chr size). Do not invent glyph assembly beyond the size variants,
+/// a wide-base accent stretch, or a special 8 pt script size.
+const DEFAULT_GROUP_CHR_BOT: &str = "\u{23DF}";
+const DEFAULT_GROUP_CHR_TOP: &str = "\u{23DE}";
+const MATH_UPEM: i64 = 2048;
+const STRETCH_STACK_BOTTOM_SHIFT_FU: i64 = 1180;
+
+fn fu_to_twip(fu: i64, sz: u32) -> i64 {
+    let n = fu.saturating_mul(i64::from(sz)).saturating_mul(10);
+    (n + MATH_UPEM / 2) / MATH_UPEM
+}
+
+/// Cambria Math (upem 2048) MATH horizontal size variants: glyph index and
+/// hmtx advance, starting with the default Unicode glyph.
+fn group_chr_variants(text: &str) -> Option<&'static [(u16, i64)]> {
+    match text {
+        "\u{23DF}" => Some(&[
+            (3603, 1264),
+            (3604, 2035),
+            (3605, 3000),
+            (3606, 3545),
+            (3607, 4365),
+        ]),
+        "\u{23DE}" => Some(&[
+            (3598, 1264),
+            (3599, 2035),
+            (3600, 3000),
+            (3601, 3545),
+            (3602, 4365),
+        ]),
+        _ => None,
+    }
+}
+
+fn group_chr_variant(
+    text: &str,
+    target_twip: i64,
+    sz: u32,
+    dpi: RenderDpi,
+) -> Result<(Option<u16>, i64), Error> {
+    if let Some(vars) = group_chr_variants(text) {
+        let widths: Vec<(u16, i64)> = vars
+            .iter()
+            .map(|(gid, fu)| (*gid, fu_to_twip(*fu, sz)))
+            .collect();
+        let chosen = widths
+            .iter()
+            .rev()
+            .find(|(_, w)| *w <= target_twip)
+            .or(widths.first())
+            .copied()
+            .unwrap();
+        if chosen.0 == widths[0].0 {
+            let w = typo_width_twip(text, sz, dpi, false)?;
+            return Ok((None, w));
+        }
+        return Ok((Some(chosen.0), chosen.1));
+    }
+    Ok((None, typo_width_twip(text, sz, dpi, false)?))
+}
+
+fn layout_group_chr(
+    chr: Option<&str>,
+    pos: Option<BarPos>,
+    e: &[MathNode],
+    sz: u32,
+    _display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let top = matches!(pos, Some(BarPos::Top));
+    let chr_text = match chr {
+        Some(s) if !s.is_empty() => s,
+        _ if top => DEFAULT_GROUP_CHR_TOP,
+        _ => DEFAULT_GROUP_CHR_BOT,
+    };
+    let e_sz = if top { script_sz(sz) } else { sz };
+    let base = layout_seq(e, e_sz, false, dpi)?;
+    let (gid, chr_w) = group_chr_variant(chr_text, base.width_twip, sz, dpi)?;
+    let chr_ascent = text_ascent(sz)?;
+    let chr_h = line_advance_twip(sz)?;
+    let chr_glyph = MathGlyph {
+        text: chr_text.to_string(),
+        sz,
+        italic: false,
+        font: font_name().into(),
+        color: [0, 0, 0],
+        left_twip: 0,
+        top_twip: 0,
+        glyph_id: gid,
+    };
+    let width = base.width_twip.max(chr_w);
+    let base_x = (width.saturating_sub(base.width_twip)) / 2;
+    let chr_x = (width.saturating_sub(chr_w)) / 2;
+    if top {
+        let drop = fu_to_twip(STRETCH_STACK_BOTTOM_SHIFT_FU, sz);
+        let e_ascent = text_ascent(e_sz)?;
+        let e_h = line_advance_twip(e_sz)?;
+        let mut chr_top = 0i64;
+        let mut letters_top = chr_ascent.saturating_add(drop).saturating_sub(e_ascent);
+        if letters_top < 0 {
+            chr_top = -letters_top;
+            letters_top = 0;
+        }
+        let ascent = chr_top.saturating_add(chr_ascent);
+        let height = (letters_top.saturating_add(e_h)).max(chr_top.saturating_add(chr_h));
+        let mut laid = shift(base, base_x, letters_top);
+        laid.glyphs.push(MathGlyph {
+            left_twip: chr_x,
+            top_twip: chr_top,
+            ..chr_glyph
+        });
+        laid.width_twip = width;
+        laid.height_twip = height;
+        laid.ascent_twip = ascent;
+        return Ok(laid);
+    }
+    let ascent = base.ascent_twip.max(chr_ascent);
+    let height = base.height_twip.max(chr_h);
+    let base_dy = ascent.saturating_sub(base.ascent_twip);
+    let chr_dy = ascent.saturating_sub(chr_ascent);
+    let mut laid = shift(base, base_x, base_dy);
+    laid.glyphs.push(MathGlyph {
+        left_twip: chr_x,
+        top_twip: chr_dy,
+        ..chr_glyph
+    });
+    laid.width_twip = width;
+    laid.height_twip = height;
+    laid.ascent_twip = ascent;
+    Ok(laid)
+}
+
 fn layout_delim(
     args: &[Vec<MathNode>],
     beg_chr: Option<&str>,
@@ -1369,9 +1517,15 @@ pub(crate) fn paint_math_blit(
         let face = open_face(g.sz, dpi, g.italic)?;
         let x = f64::from(twip_px(ox.saturating_add(g.left_twip), dpi)?);
         let y = f64::from(twip_px(oy.saturating_add(g.top_twip), dpi)?);
-        face.draw(&g.text, x, y, g.color, |px, py, color, cov| {
-            blend(rgb, width, height, px, py, color, cov);
-        });
+        if let Some(gid) = g.glyph_id {
+            face.draw_glyph(gid, x, y, g.color, |px, py, color, cov| {
+                blend(rgb, width, height, px, py, color, cov);
+            });
+        } else {
+            face.draw(&g.text, x, y, g.color, |px, py, color, cov| {
+                blend(rgb, width, height, px, py, color, cov);
+            });
+        }
     }
     for r in &blit.layout.rules {
         let x0 = twip_px(ox.saturating_add(r.left_twip), dpi)?;

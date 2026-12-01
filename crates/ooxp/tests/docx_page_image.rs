@@ -5549,6 +5549,143 @@ fn display_math_box_is_drawn() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn display_group_chr_is_drawn() {
+    let src = tmp("math-groupchr-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-groupchr",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "groupChr",
+                "e": [{ "type": "text", "text": "abc" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for default/bot groupChr abc is (386,117)–(408,136).
+    // Do not require glyph-level pixel match; position and size should be close.
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 200).expect("display groupChr abc");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display groupChr should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 > 14 && math.2 < 36 && math.3 > 12 && math.3 < 32,
+        "default groupChr abc should be a compact underbrace, box={math:?}"
+    );
+    assert!(
+        (105..=128).contains(&math.1),
+        "groupChr top should stay close to official y=117, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_group_chr_single_is_drawn() {
+    let src = tmp("math-groupchr-a-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-groupchr-a",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "groupChr",
+                "e": [{ "type": "text", "text": "a" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for default groupChr a is (392,121)–(402,136).
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 200).expect("display groupChr a");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display groupChr a should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (360..=420).contains(&math.0) && math.2 > 6 && math.2 < 22 && math.3 > 8 && math.3 < 26,
+        "default groupChr a should stay close to a single letter plus underbrace, box={math:?}"
+    );
+    assert!(
+        (108..=128).contains(&math.1),
+        "groupChr a top should stay close to official y=121, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_group_chr_top_is_drawn() {
+    let src = tmp("math-groupchr-top-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-groupchr-top",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "groupChr",
+                "pos": "top",
+                "e": [{ "type": "text", "text": "abc" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for pos=top groupChr abc is (388,115)–(406,137).
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 200).expect("display groupChr top");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display groupChr top should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 > 10 && math.2 < 36 && math.3 > 12 && math.3 < 36,
+        "pos=top groupChr should paint script-size abc under a base-size overbrace, box={math:?}"
+    );
+    assert!(
+        (100..=128).contains(&math.1),
+        "groupChr top should stay close to official y=115, box={math:?}"
+    );
+}
+
 fn insert_ruby_on_para(
     src: &std::path::Path,
     tag: &str,

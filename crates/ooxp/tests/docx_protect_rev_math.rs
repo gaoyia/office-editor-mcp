@@ -608,18 +608,24 @@ fn math_jc_phant_border_box_brk() {
     let xml_box = part_text(&boxed, "word/document.xml");
     assert!(xml_box.contains("m:box"), "{xml_box}");
 
-    let err_group = apply_err(
+    let grouped = seq_path("mj-groupchr", "docx");
+    apply(
         &src,
+        &grouped,
         json!([{
             "op": "insertMath",
             "id": p1,
-            "expr": [{
-                "type": "groupChr",
-                "e": [{ "type": "text", "text": "x" }]
-            }]
+            "kind": "display",
+            "expr": [{ "type": "groupChr", "e": [{ "type": "text", "text": "x" }] }]
         }]),
     );
-    assert_eq!(err_group.code(), ErrorCode::InvalidField);
+    let tree_g = inspect(
+        &grouped,
+        json!({ "from": 1, "maxParas": 20, "maths": true }),
+    );
+    assert_eq!(tree_g["maths"][0]["expr"][0]["type"], "groupChr");
+    let xml_g = part_text(&grouped, "word/document.xml");
+    assert!(xml_g.contains("m:groupChr"), "{xml_g}");
 }
 
 #[test]

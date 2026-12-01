@@ -140,6 +140,36 @@ impl Face {
         self.paint(text, x, top, color, blend);
     }
 
+    pub fn draw_glyph(
+        &self,
+        gid: u16,
+        x: f64,
+        top: f64,
+        color: [u8; 3],
+        mut blend: impl FnMut(i32, i32, [u8; 3], u8),
+    ) {
+        if gid >= self.font.glyph_count() {
+            return;
+        }
+        let (metrics, bitmap) = self.font.rasterize_indexed(gid, self.px);
+        if metrics.width == 0 || metrics.height == 0 {
+            return;
+        }
+        let baseline = top + self.ascent;
+        for row in 0..metrics.height {
+            for col in 0..metrics.width {
+                let cov = bitmap[row * metrics.width + col];
+                if cov == 0 {
+                    continue;
+                }
+                let gx = x + f64::from(metrics.xmin) + f64::from(col as u32);
+                let gy = baseline - f64::from(metrics.height as i32 + metrics.ymin)
+                    + f64::from(row as u32);
+                blend(gx.round() as i32, gy.round() as i32, color, cov);
+            }
+        }
+    }
+
     pub fn draw_slide(
         &self,
         text: &str,

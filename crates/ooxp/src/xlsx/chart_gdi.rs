@@ -57,6 +57,7 @@ mod win {
     }
 
     const GGO_GRAY8_BITMAP: u32 = 6;
+    const GGO_GLYPH_INDEX: u32 = 0x80;
     const GDI_ERROR: u32 = 0xFFFF_FFFF;
     const ANTIALIASED_QUALITY: u32 = 4;
     const FW_NORMAL: i32 = 400;
@@ -69,6 +70,7 @@ mod win {
         fn DeleteDC(hdc: *mut c_void) -> i32;
         fn GetTextFaceW(hdc: *mut c_void, count: i32, face: *mut u16) -> i32;
         fn GetTextMetricsW(hdc: *mut c_void, metric: *mut TextMetric) -> i32;
+        fn GetOutlineTextMetricsW(hdc: *mut c_void, size: u32, metrics: *mut u8) -> u32;
         fn CreateFontW(
             height: i32,
             width: i32,
@@ -536,6 +538,77 @@ mod win {
             }
         }
 
+        /// Draw a glyph by font glyph index. Used for Cambria Math MATH
+        /// size variants that have no Unicode cmap entry.
+        pub fn draw_glyph(
+            &self,
+            gid: u16,
+            x: f64,
+            top: f64,
+            color: [u8; 3],
+            mut blend: impl FnMut(i32, i32, [u8; 3], u8),
+        ) {
+            let mat = identity();
+            let mut metrics = GlyphMetrics {
+                black_box_x: 0,
+                black_box_y: 0,
+                glyph_origin_x: 0,
+                glyph_origin_y: 0,
+                cell_inc_x: 0,
+                cell_inc_y: 0,
+            };
+            let flag = GGO_GRAY8_BITMAP | GGO_GLYPH_INDEX;
+            let size = unsafe {
+                GetGlyphOutlineW(
+                    self.dc,
+                    u32::from(gid),
+                    flag,
+                    &mut metrics,
+                    0,
+                    std::ptr::null_mut(),
+                    &mat,
+                )
+            };
+            if size == GDI_ERROR || size == 0 {
+                return;
+            }
+            let mut buf = vec![0u8; size as usize];
+            let mut got = metrics;
+            let wrote = unsafe {
+                GetGlyphOutlineW(
+                    self.dc,
+                    u32::from(gid),
+                    flag,
+                    &mut got,
+                    size,
+                    buf.as_mut_ptr().cast(),
+                    &mat,
+                )
+            };
+            if wrote == GDI_ERROR {
+                return;
+            }
+            let pitch = (got.black_box_x as usize + 3) & !3;
+            let baseline = top + self.typo_ascent();
+            let left = x + f64::from(got.glyph_origin_x);
+            let glyph_top = baseline - f64::from(got.glyph_origin_y);
+            for row in 0..got.black_box_y as usize {
+                for col in 0..got.black_box_x as usize {
+                    let sample = buf.get(row * pitch + col).copied().unwrap_or(0);
+                    if sample == 0 {
+                        continue;
+                    }
+                    let cov = ((u16::from(sample) * 255) / 64).min(255) as u8;
+                    blend(
+                        left.round() as i32 + col as i32,
+                        glyph_top.round() as i32 + row as i32,
+                        color,
+                        cov,
+                    );
+                }
+            }
+        }
+
         /// 把整段字画进一块白底，再按灰度还原覆盖率。字宽仍用 GDI 的前进宽度，轴线不跟着挪。
         fn draw_gdiplus(
             &self,
@@ -917,6 +990,28 @@ mod win {
             self.text_metric()
                 .map(|m| f64::from(m.ascent))
                 .unwrap_or(12.0)
+        }
+
+        /// Typographic ascent (OUTLINETEXTMETRIC otmAscent). Cambria Math
+        /// `TEXTMETRIC.tmAscent` uses the huge WinAscent box and would drop
+        /// MATH size-variant glyphs by tens of pixels.
+        fn typo_ascent(&self) -> f64 {
+            unsafe {
+                let size = GetOutlineTextMetricsW(self.dc, 0, std::ptr::null_mut());
+                if size < 104 {
+                    return self.line_height();
+                }
+                let mut buf = vec![0u8; size as usize];
+                if GetOutlineTextMetricsW(self.dc, size, buf.as_mut_ptr()) == 0 {
+                    return self.line_height();
+                }
+                let ascent = i32::from_le_bytes(buf[100..104].try_into().unwrap_or([0; 4]));
+                if ascent > 0 {
+                    f64::from(ascent)
+                } else {
+                    self.line_height()
+                }
+            }
         }
 
         /// GDI TEXTMETRIC descent, used for close-enough underline placement.
@@ -3033,6 +3128,20 @@ impl Face {
         match &self.inner {
             FaceInner::Gdi(face) => face.draw(text, x, top, color, blend),
             FaceInner::Soft(face) => face.draw(text, x, top, color, blend),
+        }
+    }
+
+    pub fn draw_glyph(
+        &self,
+        gid: u16,
+        x: f64,
+        top: f64,
+        color: [u8; 3],
+        blend: impl FnMut(i32, i32, [u8; 3], u8),
+    ) {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.draw_glyph(gid, x, top, color, blend),
+            FaceInner::Soft(face) => face.draw_glyph(gid, x, top, color, blend),
         }
     }
 

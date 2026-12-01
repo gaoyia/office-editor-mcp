@@ -165,6 +165,11 @@ pub enum MathNode {
     Box {
         e: Vec<MathNode>,
     },
+    GroupChr {
+        chr: Option<String>,
+        pos: Option<BarPos>,
+        e: Vec<MathNode>,
+    },
     Other {
         name: String,
         text: String,
@@ -425,6 +430,14 @@ impl MathNode {
                 box_el.push_element(wrap_slot("m:e", e));
                 box_el
             }
+            Self::GroupChr { chr, pos, e } => {
+                let mut el = Element::new("m:groupChr");
+                if let Some(pr) = group_chr_pr(chr.as_deref(), *pos) {
+                    el.push_element(pr);
+                }
+                el.push_element(wrap_slot("m:e", e));
+                el
+            }
             Self::Other { .. } => math::new_math_run(""),
         }
     }
@@ -615,6 +628,11 @@ fn read_node(el: &Element) -> MathNode {
         "box" => MathNode::Box {
             e: slot_nodes(el, "e"),
         },
+        "groupChr" => MathNode::GroupChr {
+            chr: pr_chr(el, "groupChrPr"),
+            pos: pr_group_pos(el),
+            e: slot_nodes(el, "e"),
+        },
         name => MathNode::Other {
             name: name.to_string(),
             text: math::math_text(el),
@@ -672,6 +690,31 @@ fn pr_bar_pos(el: &Element) -> Option<BarPos> {
         .and_then(|pr| pr.child_by_local("pos"))
         .and_then(|p| p.attr_local("val"))
         .and_then(BarPos::parse)
+}
+
+fn pr_group_pos(el: &Element) -> Option<BarPos> {
+    el.child_by_local("groupChrPr")
+        .and_then(|pr| pr.child_by_local("pos"))
+        .and_then(|p| p.attr_local("val"))
+        .and_then(BarPos::parse)
+}
+
+fn group_chr_pr(chr: Option<&str>, pos: Option<BarPos>) -> Option<Element> {
+    if chr.is_none() && pos.is_none() {
+        return None;
+    }
+    let mut pr = Element::new("m:groupChrPr");
+    if let Some(c) = chr {
+        let mut ch = Element::new("m:chr");
+        ch.set_attr("m:val", c);
+        pr.push_element(ch);
+    }
+    if let Some(pos) = pos {
+        let mut p = Element::new("m:pos");
+        p.set_attr("m:val", pos.as_xml());
+        pr.push_element(p);
+    }
+    Some(pr)
 }
 
 fn optional_bar_pos(v: Option<&Value>, path: &str) -> Result<Option<BarPos>, Error> {
@@ -900,6 +943,18 @@ fn node_to_json(n: &MathNode) -> Value {
             "type": "box",
             "e": nodes_to_json(e),
         }),
+        MathNode::GroupChr { chr, pos, e } => {
+            let mut o = Map::new();
+            o.insert("type".into(), json!("groupChr"));
+            if let Some(c) = chr {
+                o.insert("chr".into(), json!(c));
+            }
+            if let Some(pos) = pos {
+                o.insert("pos".into(), json!(pos.as_xml()));
+            }
+            o.insert("e".into(), json!(nodes_to_json(e)));
+            Value::Object(o)
+        }
         MathNode::Other { name, text } => json!({
             "type": "other",
             "name": name,
@@ -1224,6 +1279,14 @@ fn parse_node(v: &Value, path: &str) -> Result<MathNode, Error> {
         "box" => {
             deny_node_keys(obj, path, &["type", "e"])?;
             Ok(MathNode::Box {
+                e: require_slot(obj, path, "e")?,
+            })
+        }
+        "groupChr" => {
+            deny_node_keys(obj, path, &["type", "chr", "pos", "e"])?;
+            Ok(MathNode::GroupChr {
+                chr: optional_str(obj.get("chr"), &format!("{path}.chr"))?,
+                pos: optional_bar_pos(obj.get("pos"), &format!("{path}.pos"))?,
                 e: require_slot(obj, path, "e")?,
             })
         }
