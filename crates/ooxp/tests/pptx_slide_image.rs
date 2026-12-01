@@ -5515,6 +5515,8 @@ const DARK_STYLE_1_BASE: &str = "{E8034E78-7F5D-4C2E-B375-FC64B27BC917}";
 const DARK_STYLE_1_ACCENT1: &str = "{125E5076-3810-47DD-B79F-674D7AD40C01}";
 const DARK_STYLE_1_ACCENT2: &str = "{37CE84F3-28C3-443E-9E96-99CF82512B78}";
 const DARK_STYLE_2_BASE: &str = "{5202B0CA-FC54-4496-8BCA-5EF66A818D29}";
+const DARK_STYLE_2_ACCENT_12: &str = "{0660B408-B3CF-4A94-85FC-2B1E0A45F4A2}";
+const DARK_STYLE_2_ACCENT_34: &str = "{91EBBBCC-DAD2-459C-BE2E-F6DE35CF9A28}";
 
 #[test]
 fn table_dark_style1_base_uses_dk1_header_60_80_bands_and_white_bar() {
@@ -5602,6 +5604,11 @@ fn table_dark_style2_first_col_and_last_row_do_not_recolor_cells() {
     });
     assert_eq!(w, w2);
     assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 20), [231, 231, 231]);
+    // 官方 lastRow 顶边：格线上下各 1px 实心 dk1，中间 2px 露出已有填色。不发明外侧抗锯齿。
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 2), [0, 0, 0]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 1), [0, 0, 0]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 1), [203, 203, 203]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128), [231, 231, 231]);
 }
 
 #[test]
@@ -5667,6 +5674,37 @@ fn table_dark_style2_last_row_text_stays_bold_black() {
         text_black > plain_black,
         "last-row text should be bolder than body, bold={text_black} plain={plain_black}"
     );
+}
+
+
+#[test]
+fn table_dark_style2_accent12_uses_accent2_header_and_accent1_bands() {
+    let (w, rgb) = export_table_style_id("style-dk2-a12", DARK_STYLE_2_ACCENT_12);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [233, 237, 244]);
+}
+
+#[test]
+fn table_dark_style2_accent34_uses_accent4_header_and_accent3_bands() {
+    let (w, rgb) = export_table_style_id("style-dk2-a34", DARK_STYLE_2_ACCENT_34);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [128, 100, 162]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [222, 231, 209]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [239, 243, 234]);
+}
+
+#[test]
+fn table_dark_style2_accent12_last_row_bar_stays_dk1() {
+    let (w, rgb) = export_style_table_slide("style-dk2-a12-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_2_ACCENT_12);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 2), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 1), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 1), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128), [233, 237, 244]);
 }
 
 fn style_rect_deck(tag: &str, text: Option<&str>) -> PathBuf {
