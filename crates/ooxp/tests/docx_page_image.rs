@@ -2614,7 +2614,11 @@ fn table_style_theme_fill_is_applied() {
     );
     let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
     let fill = [192u8, 80, 77];
-    assert_eq!(pixel(&rgb, 794, 144, 123), fill, "first row themeFill accent2");
+    assert_eq!(
+        pixel(&rgb, 794, 144, 123),
+        fill,
+        "first row themeFill accent2"
+    );
     assert_eq!(pixel(&rgb, 794, 240, 123), fill, "first row second cell");
     assert_eq!(pixel(&rgb, 794, 144, 141), [255, 255, 255], "second row");
 }
@@ -2663,7 +2667,11 @@ fn table_style_theme_fill_last_row_is_applied() {
     let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
     let fill = [155u8, 187, 89];
     assert_eq!(pixel(&rgb, 794, 144, 123), [255, 255, 255], "first row");
-    assert_eq!(pixel(&rgb, 794, 144, 141), fill, "last row themeFill accent3");
+    assert_eq!(
+        pixel(&rgb, 794, 144, 141),
+        fill,
+        "last row themeFill accent3"
+    );
     assert_eq!(pixel(&rgb, 794, 240, 141), fill, "last row second cell");
 }
 
@@ -2710,7 +2718,11 @@ fn table_style_theme_fill_first_col_is_applied() {
     );
     let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
     let fill = [128u8, 100, 162];
-    assert_eq!(pixel(&rgb, 794, 144, 123), fill, "first col themeFill accent4");
+    assert_eq!(
+        pixel(&rgb, 794, 144, 123),
+        fill,
+        "first col themeFill accent4"
+    );
     assert_eq!(pixel(&rgb, 794, 144, 141), fill, "first col second row");
     assert_eq!(pixel(&rgb, 794, 240, 123), [255, 255, 255], "second col");
 }
@@ -2758,7 +2770,11 @@ fn table_style_theme_fill_last_col_is_applied() {
     );
     let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
     let fill = [75u8, 172, 198];
-    assert_eq!(pixel(&rgb, 794, 240, 123), fill, "last col themeFill accent5");
+    assert_eq!(
+        pixel(&rgb, 794, 240, 123),
+        fill,
+        "last col themeFill accent5"
+    );
     assert_eq!(pixel(&rgb, 794, 240, 141), fill, "last col second row");
     assert_eq!(pixel(&rgb, 794, 144, 123), [255, 255, 255], "first col");
 }
@@ -2788,7 +2804,11 @@ fn table_cell_theme_fill_is_applied() {
     let doc = add_first_cell_theme_fill(&src, "shd", "accent2");
     let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
     let fill = [192u8, 80, 77];
-    assert_eq!(pixel(&rgb, 794, 144, 123), fill, "cell r0c0 themeFill accent2");
+    assert_eq!(
+        pixel(&rgb, 794, 144, 123),
+        fill,
+        "cell r0c0 themeFill accent2"
+    );
     assert_eq!(pixel(&rgb, 794, 240, 123), [255, 255, 255], "r0c1");
     assert_eq!(pixel(&rgb, 794, 144, 141), [255, 255, 255], "r1c0");
 }
@@ -2840,9 +2860,17 @@ fn table_style_theme_fill_last_row_wins_first_col_corner() {
     let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
     let last = [155u8, 187, 89];
     let first_col = [128u8, 100, 162];
-    assert_eq!(pixel(&rgb, 794, 144, 123), first_col, "first col above last row");
+    assert_eq!(
+        pixel(&rgb, 794, 144, 123),
+        first_col,
+        "first col above last row"
+    );
     assert_eq!(pixel(&rgb, 794, 240, 123), [255, 255, 255], "r0c1");
-    assert_eq!(pixel(&rgb, 794, 144, 141), last, "lastRow wins firstCol corner");
+    assert_eq!(
+        pixel(&rgb, 794, 144, 141),
+        last,
+        "lastRow wins firstCol corner"
+    );
     assert_eq!(pixel(&rgb, 794, 240, 141), last, "last row other cell");
 }
 
@@ -2893,9 +2921,17 @@ fn table_style_theme_fill_last_row_wins_last_col_corner() {
     let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
     let last = [155u8, 187, 89];
     let last_col = [75u8, 172, 198];
-    assert_eq!(pixel(&rgb, 794, 240, 123), last_col, "last col above last row");
+    assert_eq!(
+        pixel(&rgb, 794, 240, 123),
+        last_col,
+        "last col above last row"
+    );
     assert_eq!(pixel(&rgb, 794, 144, 123), [255, 255, 255], "r0c0");
-    assert_eq!(pixel(&rgb, 794, 240, 141), last, "lastRow wins lastCol corner");
+    assert_eq!(
+        pixel(&rgb, 794, 240, 141),
+        last,
+        "lastRow wins lastCol corner"
+    );
     assert_eq!(pixel(&rgb, 794, 144, 141), last, "last row other cell");
 }
 
@@ -2946,9 +2982,17 @@ fn table_style_theme_fill_first_row_wins_first_col_corner() {
     let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
     let first = [192u8, 80, 77];
     let first_col = [128u8, 100, 162];
-    assert_eq!(pixel(&rgb, 794, 144, 123), first, "firstRow wins firstCol corner");
+    assert_eq!(
+        pixel(&rgb, 794, 144, 123),
+        first,
+        "firstRow wins firstCol corner"
+    );
     assert_eq!(pixel(&rgb, 794, 240, 123), first, "first row other cell");
-    assert_eq!(pixel(&rgb, 794, 144, 141), first_col, "first col below first row");
+    assert_eq!(
+        pixel(&rgb, 794, 144, 141),
+        first_col,
+        "first col below first row"
+    );
     assert_eq!(pixel(&rgb, 794, 240, 141), [255, 255, 255], "r1c1");
 }
 
@@ -2999,9 +3043,17 @@ fn table_style_theme_fill_first_row_wins_last_col_corner() {
     let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
     let first = [192u8, 80, 77];
     let last_col = [75u8, 172, 198];
-    assert_eq!(pixel(&rgb, 794, 240, 123), first, "firstRow wins lastCol corner");
+    assert_eq!(
+        pixel(&rgb, 794, 240, 123),
+        first,
+        "firstRow wins lastCol corner"
+    );
     assert_eq!(pixel(&rgb, 794, 144, 123), first, "first row other cell");
-    assert_eq!(pixel(&rgb, 794, 240, 141), last_col, "last col below first row");
+    assert_eq!(
+        pixel(&rgb, 794, 240, 141),
+        last_col,
+        "last col below first row"
+    );
     assert_eq!(pixel(&rgb, 794, 144, 141), [255, 255, 255], "r1c0");
 }
 
@@ -3054,13 +3106,29 @@ fn table_style_theme_fill_nw_ne_sw_se_win_corners() {
     );
     let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
     assert_eq!(pixel(&rgb, 794, 144, 123), [79, 129, 189], "nwCell accent1");
-    assert_eq!(pixel(&rgb, 794, 240, 123), [192, 80, 77], "firstRow mid accent2");
+    assert_eq!(
+        pixel(&rgb, 794, 240, 123),
+        [192, 80, 77],
+        "firstRow mid accent2"
+    );
     assert_eq!(pixel(&rgb, 794, 336, 123), [247, 150, 70], "neCell accent6");
-    assert_eq!(pixel(&rgb, 794, 144, 141), [128, 100, 162], "firstCol mid accent4");
+    assert_eq!(
+        pixel(&rgb, 794, 144, 141),
+        [128, 100, 162],
+        "firstCol mid accent4"
+    );
     assert_eq!(pixel(&rgb, 794, 240, 141), [255, 255, 255], "body");
-    assert_eq!(pixel(&rgb, 794, 336, 141), [75, 172, 198], "lastCol mid accent5");
+    assert_eq!(
+        pixel(&rgb, 794, 336, 141),
+        [75, 172, 198],
+        "lastCol mid accent5"
+    );
     assert_eq!(pixel(&rgb, 794, 144, 160), [31, 73, 125], "swCell dark2");
-    assert_eq!(pixel(&rgb, 794, 240, 160), [155, 187, 89], "lastRow mid accent3");
+    assert_eq!(
+        pixel(&rgb, 794, 240, 160),
+        [155, 187, 89],
+        "lastRow mid accent3"
+    );
     assert_eq!(pixel(&rgb, 794, 336, 160), [0, 0, 255], "seCell hyperlink");
 }
 
@@ -3107,8 +3175,16 @@ fn table_cell_theme_fill_wins_first_row_style() {
     );
     let doc = add_first_cell_theme_fill(&applied, "cellshd", "accent6");
     let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
-    assert_eq!(pixel(&rgb, 794, 144, 123), [247, 150, 70], "cell themeFill wins firstRow");
-    assert_eq!(pixel(&rgb, 794, 240, 123), [192, 80, 77], "first row other cell keeps style");
+    assert_eq!(
+        pixel(&rgb, 794, 144, 123),
+        [247, 150, 70],
+        "cell themeFill wins firstRow"
+    );
+    assert_eq!(
+        pixel(&rgb, 794, 240, 123),
+        [192, 80, 77],
+        "first row other cell keeps style"
+    );
     assert_eq!(pixel(&rgb, 794, 144, 141), [255, 255, 255], "second row");
 }
 
@@ -3176,9 +3252,21 @@ fn table_cell_theme_fill_wins_last_row_first_col_corner() {
         out
     });
     let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
-    assert_eq!(pixel(&rgb, 794, 144, 123), [128, 100, 162], "first col above last row");
-    assert_eq!(pixel(&rgb, 794, 144, 141), [247, 150, 70], "cell themeFill wins lastRow+firstCol corner");
-    assert_eq!(pixel(&rgb, 794, 240, 141), [155, 187, 89], "last row other cell keeps lastRow");
+    assert_eq!(
+        pixel(&rgb, 794, 144, 123),
+        [128, 100, 162],
+        "first col above last row"
+    );
+    assert_eq!(
+        pixel(&rgb, 794, 144, 141),
+        [247, 150, 70],
+        "cell themeFill wins lastRow+firstCol corner"
+    );
+    assert_eq!(
+        pixel(&rgb, 794, 240, 141),
+        [155, 187, 89],
+        "last row other cell keeps lastRow"
+    );
 }
 
 #[cfg(windows)]
@@ -3396,8 +3484,7 @@ fn table_cell_float_picture_paints_at_inline_origin_and_keeps_the_line() {
     let inline = insert_cell_picture(&empty, false);
     let (_, _, inline_rgb) = decode_png(&export(&inline, "page:1").unwrap());
     let (ix, iy, iw, ih) = ink_box(&inline_rgb, 794, 1123);
-    let (irx, iry, irw, irh) =
-        fixture_red_box(&inline_rgb, 794, 1123).expect("inline red");
+    let (irx, iry, irw, irh) = fixture_red_box(&inline_rgb, 794, 1123).expect("inline red");
     let doc = apply_ops(
         &inline,
         json!([{
@@ -4098,7 +4185,7 @@ fn footnote_in_table_cell_is_drawn() {
 
 #[cfg(windows)]
 #[test]
-fn footnote_roman_num_fmt_is_not_implemented() {
+fn footnote_roman_num_fmt_is_drawn() {
     let src = tmp("fn-roman-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -4108,7 +4195,76 @@ fn footnote_roman_num_fmt_is_not_implemented() {
     }));
     let doc = insert_note_on_first_para(&src, "fn-roman", "insertFootnote", "Note");
     let roman = rewrite_sect_footnote_fmt(&doc, "lowerRoman");
-    let err = export(&roman, "page:1").unwrap_err();
+    let (w, h, rgb) = decode_png(&export(&roman, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 90, 180, 140).expect("body A + roman mark");
+    assert_eq!(a.0, 96, "body left box={a:?}");
+    assert!(
+        (96..=103).contains(&a.1),
+        "body top should stay near the origin, box={a:?}"
+    );
+    let bottom = ink_box_in(&rgb, 794, 1123, 90, 900, 500, 1040).expect("roman footnote area");
+    assert!(
+        bottom.1 >= 900 && bottom.1 + bottom.3 <= 1040 && bottom.2 > 20,
+        "lowerRoman footnote should sit near the page bottom, got {bottom:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn footnote_upper_roman_and_chicago_num_fmt_are_drawn() {
+    let src = tmp("fn-fmt-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_note_on_first_para(&src, "fn-fmt", "insertFootnote", "Note");
+    for fmt in ["upperRoman", "chicago", "lowerLetter", "upperLetter"] {
+        let out = rewrite_sect_footnote_fmt(&doc, fmt);
+        let (_w, _h, rgb) = decode_png(&export(&out, "page:1").unwrap());
+        let bottom = ink_box_in(&rgb, 794, 1123, 90, 900, 500, 1040).expect(fmt);
+        assert!(
+            bottom.1 >= 900 && bottom.1 + bottom.3 <= 1040 && bottom.2 > 8,
+            "{fmt} footnote should sit near the page bottom, got {bottom:?}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn footnote_settings_only_roman_num_fmt_stays_decimal() {
+    let src = tmp("fn-settings-roman-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_note_on_first_para(&src, "fn-settings-roman", "insertFootnote", "Note");
+    let settings_only = rewrite_settings_footnote_fmt(&doc, "lowerRoman");
+    let decimal = export(&doc, "page:1").unwrap();
+    let painted = export(&settings_only, "page:1").unwrap();
+    assert_eq!(
+        painted, decimal,
+        "settings-only lowerRoman must keep official decimal marks"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn footnote_unknown_num_fmt_is_not_implemented() {
+    let src = tmp("fn-bullet-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_note_on_first_para(&src, "fn-bullet", "insertFootnote", "Note");
+    let bullet = rewrite_sect_footnote_fmt(&doc, "bullet");
+    let err = export(&bullet, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
 
@@ -4140,6 +4296,52 @@ fn rewrite_sect_footnote_fmt(src: &std::path::Path, fmt: &str) -> PathBuf {
                     xml = xml.replacen("</w:sectPr>", &pr, 1);
                 } else {
                     panic!("no sectPr");
+                }
+                data = xml.into_bytes();
+            }
+            let opts = zip::write::SimpleFileOptions::default();
+            zout.start_file(&name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+        zout.finish().unwrap();
+    }
+    std::fs::write(&out, buf.into_inner()).unwrap();
+    out
+}
+
+fn rewrite_settings_footnote_fmt(src: &std::path::Path, fmt: &str) -> PathBuf {
+    use std::io::{Cursor, Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-settings-{}.docx",
+        src.file_stem().unwrap().to_string_lossy(),
+        fmt
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zout = zip::ZipWriter::new(&mut buf);
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            if name == "word/settings.xml" {
+                let mut xml = String::from_utf8(data).unwrap();
+                let extra = format!(r#"<w:numFmt w:val="{fmt}"/>"#);
+                if xml.contains("<w:footnotePr>") {
+                    xml = xml.replacen("<w:footnotePr>", &format!("<w:footnotePr>{extra}"), 1);
+                } else if xml.contains("</w:settings>") {
+                    xml = xml.replacen(
+                        "</w:settings>",
+                        &format!("<w:footnotePr>{extra}</w:footnotePr></w:settings>"),
+                        1,
+                    );
+                } else {
+                    panic!("no settings footnotePr");
                 }
                 data = xml.into_bytes();
             }
@@ -4832,7 +5034,10 @@ fn picture_content_control_paints_inline_png_after_body() {
         (32..=33).contains(&h),
         "image is 32 px tall; body A may add 1 px of ink, box=({x},{y},{w},{h})"
     );
-    assert!(x <= 97, "body A should stay at the left, box=({x},{y},{w},{h})");
+    assert!(
+        x <= 97,
+        "body A should stay at the left, box=({x},{y},{w},{h})"
+    );
     assert!(
         w >= 70 && w <= 90,
         "expected A plus a 64 px image, not a control frame, box=({x},{y},{w},{h})"
@@ -4846,7 +5051,10 @@ fn picture_content_control_paints_inline_png_after_body() {
         }
     }
     let left = left.expect("red image should start on the same line as A");
-    assert!(left > x, "image should sit after body A, left={left}, box=({x},{y},{w},{h})");
+    assert!(
+        left > x,
+        "image should sit after body A, left={left}, box=({x},{y},{w},{h})"
+    );
     assert_eq!(pixel(&rgb, 794, left, 96), [220, 20, 60]);
     assert_eq!(pixel(&rgb, 794, left + 63, 96), [220, 20, 60]);
     assert_eq!(pixel(&rgb, 794, left, 127), [220, 20, 60]);

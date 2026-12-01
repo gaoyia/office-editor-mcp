@@ -4,7 +4,7 @@
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
 //! 单节或多节（nextPage 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
-//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；页眉 VML（w:pict）文字路径水印（position:absolute，按样式宽高放在页边距左上与页眉顶距，按 textpath 字号勾边，宽度超出时压进形状宽度；不发明页心居中、旋转或冲蚀填充）已画；其它 VML pict 仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制编号；脚注跟引用同页，超出一页则不拆条、整页 NI）。罗马数字/芝加哥编号、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵与普通数学斜体）已画；重音、极限、方程阵列、前置上下标、斜线/无杠分式、自定义括号与其它 OMML 结构仍 NI。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter）已画；rightVertical、复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节、节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
+//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；页眉 VML（w:pict）文字路径水印（position:absolute，按样式宽高放在页边距左上与页眉顶距，按 textpath 字号勾边，宽度超出时压进形状宽度；不发明页心居中、旋转或冲蚀填充）已画；其它 VML pict 仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制、大小写罗马数字、大小写字母与芝加哥编号按节 footnotePr/endnotePr 的 numFmt 画出；仅写在 settings 上的 numFmt 官方仍画十进制，不按 settings 发明。脚注跟引用同页，超出一页则不拆条、整页 NI）。其它编号格式、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵与普通数学斜体）已画；重音、极限、方程阵列、前置上下标、斜线/无杠分式、自定义括号与其它 OMML 结构仍 NI。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter）已画；rightVertical、复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节、节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
 //! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
@@ -2935,7 +2935,10 @@ fn cell_para_has_fields(para: &CellPara) -> bool {
                 .iter()
                 .any(|cell| cell.paras.iter().any(cell_para_has_fields))
         }),
-        CellPara::Empty(_) | CellPara::Text(_) | CellPara::Image(_) | CellPara::InCellFloat { .. } => false,
+        CellPara::Empty(_)
+        | CellPara::Text(_)
+        | CellPara::Image(_)
+        | CellPara::InCellFloat { .. } => false,
     }
 }
 
@@ -2987,7 +2990,10 @@ fn cell_para_note_refs(para: &CellPara) -> Vec<(super::para::NoteKind, String)> 
     match para {
         CellPara::Mixed(mixed) => parts_note_refs(&mixed.parts),
         CellPara::Table(table) => table_note_refs(table),
-        CellPara::Empty(_) | CellPara::Text(_) | CellPara::Image(_) | CellPara::InCellFloat { .. } => Vec::new(),
+        CellPara::Empty(_)
+        | CellPara::Text(_)
+        | CellPara::Image(_)
+        | CellPara::InCellFloat { .. } => Vec::new(),
     }
 }
 
@@ -3021,6 +3027,8 @@ struct NotePlan {
     endnotes: std::collections::BTreeMap<String, NoteDef>,
     fn_numbers: std::collections::BTreeMap<String, u32>,
     en_numbers: std::collections::BTreeMap<String, u32>,
+    fn_fmt: String,
+    en_fmt: String,
 }
 
 fn note_number(plan: &NotePlan, kind: super::para::NoteKind, id: &str) -> Option<u32> {
@@ -3028,6 +3036,107 @@ fn note_number(plan: &NotePlan, kind: super::para::NoteKind, id: &str) -> Option
         super::para::NoteKind::Footnote => plan.fn_numbers.get(id).copied(),
         super::para::NoteKind::Endnote => plan.en_numbers.get(id).copied(),
     }
+}
+
+fn note_fmt(plan: &NotePlan, kind: super::para::NoteKind) -> &str {
+    let fmt = match kind {
+        super::para::NoteKind::Footnote => plan.fn_fmt.as_str(),
+        super::para::NoteKind::Endnote => plan.en_fmt.as_str(),
+    };
+    if fmt.is_empty() {
+        "decimal"
+    } else {
+        fmt
+    }
+}
+
+fn note_fmt_is_supported(fmt: &str) -> bool {
+    matches!(
+        fmt,
+        "decimal" | "lowerRoman" | "upperRoman" | "lowerLetter" | "upperLetter" | "chicago"
+    )
+}
+
+fn format_note_number(n: u32, fmt: &str) -> Result<String, Error> {
+    match fmt {
+        "decimal" => Ok(n.to_string()),
+        "lowerRoman" => to_roman(n, false).ok_or_else(unsupported),
+        "upperRoman" => to_roman(n, true).ok_or_else(unsupported),
+        "lowerLetter" => to_letters(n, false).ok_or_else(unsupported),
+        "upperLetter" => to_letters(n, true).ok_or_else(unsupported),
+        "chicago" => chicago_mark(n).ok_or_else(unsupported),
+        _ => Err(unsupported()),
+    }
+}
+
+/// Classic subtractive Roman (i, iv, ix, xl). `n == 0` is unsupported.
+fn to_roman(mut n: u32, upper: bool) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    const PAIRS: &[(u32, &str)] = &[
+        (1000, "m"),
+        (900, "cm"),
+        (500, "d"),
+        (400, "cd"),
+        (100, "c"),
+        (90, "xc"),
+        (50, "l"),
+        (40, "xl"),
+        (10, "x"),
+        (9, "ix"),
+        (5, "v"),
+        (4, "iv"),
+        (1, "i"),
+    ];
+    let mut s = String::new();
+    for &(v, r) in PAIRS {
+        while n >= v {
+            s.push_str(r);
+            n -= v;
+        }
+    }
+    if upper {
+        Some(s.to_ascii_uppercase())
+    } else {
+        Some(s)
+    }
+}
+
+/// Official Word footnote letters: a-z, then aa-zz, then aaa-zzz.
+fn to_letters(n: u32, upper: bool) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    let remaining = u64::from(n);
+    let mut width = 1u32;
+    let mut first = 1u64;
+    loop {
+        let count = 26u64;
+        let last = first + count - 1;
+        if remaining <= last {
+            let idx = (remaining - first) as u8;
+            let ch = if upper { b'A' + idx } else { b'a' + idx };
+            return Some(
+                std::iter::repeat(char::from(ch))
+                    .take(width as usize)
+                    .collect(),
+            );
+        }
+        first = last + 1;
+        width = width.saturating_add(1);
+    }
+}
+
+/// Official Word chicago marks: asterisk, dagger, double dagger, section, then doubles, then triples.
+fn chicago_mark(n: u32) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    const MARKS: [&str; 4] = ["*", "†", "‡", "§"];
+    let idx = ((n - 1) % 4) as usize;
+    let reps = ((n - 1) / 4) + 1;
+    Some(MARKS[idx].repeat(reps as usize))
 }
 
 fn note_def<'a>(plan: &'a NotePlan, kind: super::para::NoteKind, id: &str) -> Option<&'a NoteDef> {
@@ -3039,7 +3148,7 @@ fn note_def<'a>(plan: &'a NotePlan, kind: super::para::NoteKind, id: &str) -> Op
 
 fn sect_note_pr_is_plain(pr: &Element) -> bool {
     pr.element_children().all(|child| match child.local_name() {
-        "numFmt" => matches!(child.attr_local("val").unwrap_or("decimal"), "decimal"),
+        "numFmt" => note_fmt_is_supported(child.attr_local("val").unwrap_or("decimal")),
         "numStart" => child
             .attr_local("val")
             .and_then(|s| s.parse::<u32>().ok())
@@ -3078,10 +3187,12 @@ fn load_note_settings(
     doc_part: &str,
     sect: &Element,
     kind: super::para::NoteKind,
-) -> Result<(u32, Option<String>), Error> {
-    let mut fmt = None;
+) -> Result<(u32, Option<String>, String), Error> {
+    // Word 16 paints numFmt from the section footnotePr/endnotePr. A settings-only
+    // numFmt still exports as decimal; do not invent settings-driven marks.
     let mut start = 1u32;
     let mut pos = None;
+    let mut fmt = "decimal".to_string();
     if let Some(settings_part) = super::notes::settings_part_name(pkg, doc_part)? {
         if let Ok(bytes) = pkg.get(&settings_part) {
             let doc = xml::parse(bytes)?;
@@ -3089,7 +3200,6 @@ fn load_note_settings(
                 if !sect_note_pr_is_plain(pr) {
                     return Err(unsupported());
                 }
-                fmt = pr_val(Some(pr), "numFmt").map(str::to_string);
                 start = pr_u32(Some(pr), "numStart", 1)?;
                 pos = pr_val(Some(pr), "pos").map(str::to_string);
             }
@@ -3100,17 +3210,15 @@ fn load_note_settings(
             return Err(unsupported());
         }
         if let Some(v) = pr_val(Some(pr), "numFmt") {
-            fmt = Some(v.to_string());
+            fmt = v.to_string();
         }
         start = pr_u32(Some(pr), "numStart", start)?;
         if let Some(v) = pr_val(Some(pr), "pos") {
             pos = Some(v.to_string());
         }
     }
-    if let Some(fmt) = fmt.as_deref() {
-        if fmt != "decimal" {
-            return Err(unsupported());
-        }
+    if !note_fmt_is_supported(&fmt) {
+        return Err(unsupported());
     }
     if let Some(restart) = pos.as_deref() {
         let _ = restart;
@@ -3127,7 +3235,7 @@ fn load_note_settings(
             _ => return Err(unsupported()),
         }
     }
-    Ok((start, pos))
+    Ok((start, pos, fmt))
 }
 
 fn load_note_defs(
@@ -3250,12 +3358,18 @@ fn build_note_plan_for(
         endnotes: std::collections::BTreeMap::new(),
         fn_numbers: std::collections::BTreeMap::new(),
         en_numbers: std::collections::BTreeMap::new(),
+        fn_fmt: String::new(),
+        en_fmt: String::new(),
     };
     if refs.is_empty() {
         return Ok(plan);
     }
-    let (fn_start, _) = load_note_settings(pkg, doc_part, sect, super::para::NoteKind::Footnote)?;
-    let (en_start, _) = load_note_settings(pkg, doc_part, sect, super::para::NoteKind::Endnote)?;
+    let (fn_start, _, fn_fmt) =
+        load_note_settings(pkg, doc_part, sect, super::para::NoteKind::Footnote)?;
+    let (en_start, _, en_fmt) =
+        load_note_settings(pkg, doc_part, sect, super::para::NoteKind::Endnote)?;
+    plan.fn_fmt = fn_fmt;
+    plan.en_fmt = en_fmt;
     if refs
         .iter()
         .any(|(k, _)| *k == super::para::NoteKind::Footnote)
@@ -3454,8 +3568,9 @@ fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Result<Vec<Inli
                 fonts_set,
             } => {
                 let n = note_number(plan, *kind, id).ok_or_else(unsupported)?;
+                let text = format_note_number(n, note_fmt(plan, *kind))?;
                 out.push(InlinePart::Text {
-                    text: n.to_string(),
+                    text,
                     sz: super_sz(*sz),
                     fonts: fonts.clone(),
                     color: *color,
@@ -5451,7 +5566,6 @@ fn sample_rgba_clamp(src: &[u8], width: u32, height: u32, x: i64, y: i64) -> [u8
     [src[i], src[i + 1], src[i + 2], src[i + 3]]
 }
 
-
 fn is_word_header_part(part: &str) -> bool {
     let name = part
         .rsplit(['/', '\\'])
@@ -5520,9 +5634,7 @@ fn pt_to_emu_round(pt: f64) -> Result<i64, Error> {
 
 fn first_font_family(raw: &str) -> Result<String, Error> {
     let first = raw.split(',').next().ok_or_else(unsupported)?.trim();
-    let name = first
-        .trim_matches(|c| c == '"' || c == '\'')
-        .trim();
+    let name = first.trim_matches(|c| c == '"' || c == '\'').trim();
     if name.is_empty() {
         return Err(unsupported());
     }
@@ -5582,8 +5694,14 @@ fn parse_header_vml_textpath_watermark(
     if !pos.eq_ignore_ascii_case("absolute") {
         return Err(unsupported());
     }
-    let width_pt = parse_vml_pt(&vml_style_value(style, "width").ok_or_else(unsupported)?, false)?;
-    let height_pt = parse_vml_pt(&vml_style_value(style, "height").ok_or_else(unsupported)?, false)?;
+    let width_pt = parse_vml_pt(
+        &vml_style_value(style, "width").ok_or_else(unsupported)?,
+        false,
+    )?;
+    let height_pt = parse_vml_pt(
+        &vml_style_value(style, "height").ok_or_else(unsupported)?,
+        false,
+    )?;
     let left_pt = match vml_style_value(style, "left") {
         None => 0.0,
         Some(raw) => parse_vml_pt(&raw, true)?,
@@ -5614,9 +5732,7 @@ fn parse_header_vml_textpath_watermark(
             _ => return Err(unsupported()),
         }
     }
-    let text = textpath
-        .attr_local("string")
-        .ok_or_else(unsupported)?;
+    let text = textpath.attr_local("string").ok_or_else(unsupported)?;
     if text.is_empty() {
         return Err(unsupported());
     }
@@ -5634,9 +5750,8 @@ fn parse_header_vml_textpath_watermark(
             _ => return Err(unsupported()),
         }
     }
-    let font = first_font_family(
-        &vml_style_value(tp_style, "font-family").ok_or_else(unsupported)?,
-    )?;
+    let font =
+        first_font_family(&vml_style_value(tp_style, "font-family").ok_or_else(unsupported)?)?;
     let size_pt = parse_vml_pt(
         &vml_style_value(tp_style, "font-size").ok_or_else(unsupported)?,
         false,
@@ -5731,9 +5846,15 @@ fn render_vml_outlined_textpath(
             blend_rgba(&mut src, src_w, height_px, px, py, color, cov);
         });
     }
-    face.draw(text, 0.0, text_top, [255, 255, 255], |px, py, color, cov| {
-        blend_rgba(&mut src, src_w, height_px, px, py, color, cov);
-    });
+    face.draw(
+        text,
+        0.0,
+        text_top,
+        [255, 255, 255],
+        |px, py, color, cov| {
+            blend_rgba(&mut src, src_w, height_px, px, py, color, cov);
+        },
+    );
     // 白色填充打成透明，只留黑色勾边（含抗锯齿）。
     for px in src.chunks_exact_mut(4) {
         let a = px[3];
@@ -7774,7 +7895,12 @@ fn apply_style_pr(
     Ok(())
 }
 
-fn apply_table_style_el(pkg: &Package, doc_part: &str, def: &mut TableStyleDef, style: &Element) -> Result<(), Error> {
+fn apply_table_style_el(
+    pkg: &Package,
+    doc_part: &str,
+    def: &mut TableStyleDef,
+    style: &Element,
+) -> Result<(), Error> {
     for child in style.element_children() {
         match child.local_name() {
             "name" | "basedOn" | "next" | "link" | "autoRedefine" | "hidden" | "uiPriority"
@@ -7957,7 +8083,10 @@ fn apply_style_to_cell(cell: &mut PendingCellBuild, bits: &CellStyleBits) {
                     }
                 }
             }
-            CellPara::Empty(_) | CellPara::Image(_) | CellPara::InCellFloat { .. } | CellPara::Table(_) => {}
+            CellPara::Empty(_)
+            | CellPara::Image(_)
+            | CellPara::InCellFloat { .. }
+            | CellPara::Table(_) => {}
         }
     }
 }
@@ -8078,7 +8207,10 @@ fn cell_has_visible_text(paras: &[CellPara]) -> bool {
     paras.iter().any(|p| match p {
         CellPara::Text(t) => !t.text.is_empty(),
         CellPara::Empty(_) => false,
-        CellPara::Image(_) | CellPara::InCellFloat { .. } | CellPara::Mixed(_) | CellPara::Table(_) => true,
+        CellPara::Image(_)
+        | CellPara::InCellFloat { .. }
+        | CellPara::Mixed(_)
+        | CellPara::Table(_) => true,
     })
 }
 
@@ -8384,7 +8516,6 @@ fn parse_plain_row(
     Ok(PendingRowBuild { height, cells })
 }
 
-
 fn in_cell_layout_float_image(floats: &[PendingFloat]) -> Result<PendingImage, Error> {
     if floats.len() != 1 {
         return Err(unsupported());
@@ -8462,12 +8593,10 @@ fn parse_plain_cell(
                                 _ => return Err(unsupported()),
                             }
                         }
-                        "shd" => {
-                            match parse_style_fill(pkg, doc_part, p)? {
-                                FillSpec::Solid(rgb) => fill = Some(rgb),
-                                FillSpec::Auto | FillSpec::Unset => {}
-                            }
-                        }
+                        "shd" => match parse_style_fill(pkg, doc_part, p)? {
+                            FillSpec::Solid(rgb) => fill = Some(rgb),
+                            FillSpec::Auto | FillSpec::Unset => {}
+                        },
                         "gridSpan" => {
                             let raw = p.attr_local("val").ok_or_else(unsupported)?;
                             let n: u32 = raw.parse().map_err(|_| unsupported())?;
