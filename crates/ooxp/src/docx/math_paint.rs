@@ -277,8 +277,8 @@ fn layout_node(
         MathNode::Bar { pos, e } => layout_bar(*pos, e, sz, display, dpi),
         MathNode::LimLow { e, lim } => layout_lim(e, lim, false, sz, display, dpi),
         MathNode::LimUpp { e, lim } => layout_lim(e, lim, true, sz, display, dpi),
+        MathNode::EqArr { rows } => layout_eq_arr(rows, sz, display, dpi),
         MathNode::SPre { .. }
-        | MathNode::EqArr { .. }
         | MathNode::Phant { .. }
         | MathNode::BorderBox { .. }
         | MathNode::Other { .. } => Err(unsupported()),
@@ -402,6 +402,92 @@ fn layout_lim(
         laid.height_twip = laid.height_twip.max(top.saturating_add(lim_h)).max(1);
         Ok(laid)
     }
+}
+
+
+/// Official Word 16 ExportAsFixedFormat of display `m:eqArr` paints
+/// base-size rows stacked typo-box to typo-box, each row horizontally
+/// centered on the typo width of the widest row. Do not invent fences
+/// or alignment-point (`&`) packing.
+fn nodes_have_align_mark(nodes: &[MathNode]) -> bool {
+    nodes.iter().any(node_has_align_mark)
+}
+
+fn node_has_align_mark(node: &MathNode) -> bool {
+    match node {
+        MathNode::Text { text, .. } | MathNode::Other { text, .. } => text.contains('&'),
+        MathNode::Frac { num, den, .. } => {
+            nodes_have_align_mark(num) || nodes_have_align_mark(den)
+        }
+        MathNode::Rad { deg, e, .. } => nodes_have_align_mark(deg) || nodes_have_align_mark(e),
+        MathNode::SSub { e, sub } => nodes_have_align_mark(e) || nodes_have_align_mark(sub),
+        MathNode::SSup { e, sup } => nodes_have_align_mark(e) || nodes_have_align_mark(sup),
+        MathNode::SSubSup { e, sub, sup }
+        | MathNode::SPre { e, sub, sup }
+        | MathNode::Nary { e, sub, sup, .. } => {
+            nodes_have_align_mark(e) || nodes_have_align_mark(sub) || nodes_have_align_mark(sup)
+        }
+        MathNode::Delim { args } => args.iter().any(|a| nodes_have_align_mark(a)),
+        MathNode::Func { f_name, e } => {
+            nodes_have_align_mark(f_name) || nodes_have_align_mark(e)
+        }
+        MathNode::Mat { rows } => rows
+            .iter()
+            .any(|r| r.iter().any(|c| nodes_have_align_mark(c))),
+        MathNode::Acc { e, .. } | MathNode::Bar { e, .. } | MathNode::Phant { e, .. } | MathNode::BorderBox { e, .. } => {
+            nodes_have_align_mark(e)
+        }
+        MathNode::LimLow { e, lim } | MathNode::LimUpp { e, lim } => {
+            nodes_have_align_mark(e) || nodes_have_align_mark(lim)
+        }
+        MathNode::EqArr { rows } => rows.iter().any(|r| nodes_have_align_mark(r)),
+    }
+}
+
+fn layout_eq_arr(
+    rows: &[Vec<MathNode>],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    if rows.is_empty() || rows.iter().any(|row| row.is_empty()) {
+        return Err(unsupported());
+    }
+    if rows.iter().any(|row| nodes_have_align_mark(row)) {
+        return Err(unsupported());
+    }
+    let mut laid = Vec::with_capacity(rows.len());
+    for row in rows {
+        laid.push(layout_seq(row, sz, display, dpi)?);
+    }
+    let width = laid
+        .iter()
+        .map(|row| row.width_twip)
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    let mut glyphs = Vec::new();
+    let mut rules = Vec::new();
+    let mut y = 0i64;
+    let mut first_asc = 0i64;
+    for (i, row) in laid.into_iter().enumerate() {
+        if i == 0 {
+            first_asc = row.ascent_twip;
+        }
+        let x = (width.saturating_sub(row.width_twip) / 2).max(0);
+        let h = row.height_twip.max(1);
+        let s = shift(row, x, y);
+        glyphs.extend(s.glyphs);
+        rules.extend(s.rules);
+        y = y.saturating_add(h);
+    }
+    Ok(MathLayout {
+        width_twip: width,
+        height_twip: y.max(1),
+        ascent_twip: first_asc.min(y.max(1)),
+        glyphs,
+        rules,
+    })
 }
 
 fn is_combining_accent(s: &str) -> bool {

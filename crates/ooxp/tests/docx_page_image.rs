@@ -4851,6 +4851,112 @@ fn display_lim_upp_is_drawn() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn display_eq_arr_is_drawn() {
+    let src = tmp("math-eqarr-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-eqarr",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "eqArr",
+                "rows": [
+                    [{ "type": "text", "text": "a" }],
+                    [{ "type": "text", "text": "x" }]
+                ]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert_eq!(a.0, 96, "body origin box={a:?}");
+    assert!(
+        (98..=110).contains(&a.1),
+        "body A top should stay near the first-line origin, box={a:?}"
+    );
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for eqArr a/x is (393,116)–(401,141).
+    // Do not require glyph-level pixel match; position and size should be close.
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 230).expect("display eqArr");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display eqArr should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 < 24,
+        "eqArr a/x should stay a narrow stacked column, box={math:?}"
+    );
+    assert!(
+        math.3 > 18 && math.3 < 45,
+        "eqArr should be taller than a single letter, box={math:?}"
+    );
+    assert!(
+        (105..=128).contains(&math.1),
+        "eqArr top should stay close to official y=116, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_eq_arr_wide_is_centered() {
+    let src = tmp("math-eqarr-wide-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-eqarr-wide",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "eqArr",
+                "rows": [
+                    [{ "type": "text", "text": "abc" }],
+                    [{ "type": "text", "text": "x" }]
+                ]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for eqArr abc/x is (386,115)–(408,145).
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 230).expect("display wide eqArr");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display wide eqArr should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 > 16 && math.2 < 40 && math.3 > 20 && math.3 < 50,
+        "wide eqArr should be as wide as the abc row, with x centered under it, box={math:?}"
+    );
+    assert!(
+        (100..=128).contains(&math.1),
+        "wide eqArr top should stay close to official y=115, box={math:?}"
+    );
+}
+
 fn insert_ruby_on_para(
     src: &std::path::Path,
     tag: &str,
