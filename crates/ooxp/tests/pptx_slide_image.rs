@@ -5001,6 +5001,9 @@ fn table_medium_style4_accent1_paints_half_accent_grid() {
     assert_eq!(pixel(&rgb, w, 192, 96 + 20), [156, 183, 217]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 159), [156, 183, 217]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 160), [144, 173, 211]);
+    // Medium Style 4 仍画竖向内线。
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [144, 173, 211]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [144, 173, 211]);
 }
 
 #[test]
@@ -5015,6 +5018,9 @@ fn table_medium_style1_accent1_paints_half_accent_grid() {
     assert_eq!(pixel(&rgb, w, 192, 96 + 20), [79, 129, 189]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 159), [79, 129, 189]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 160), [156, 183, 217]);
+    // Medium Style 1 官方不画竖向内线，格子仍是 80% 带。
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [233, 237, 244]);
 }
 
 #[test]
@@ -5026,6 +5032,21 @@ fn table_medium_style1_base_paints_half_dk1_grid() {
     assert_eq!(pixel(&rgb, w, 192 + 40, 95), [127, 127, 127]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 160), [115, 115, 115]);
+}
+
+#[test]
+fn table_medium_style2_base_paints_half_white_grid_and_keeps_header_bar() {
+    let (w, rgb) = export_medium_style2_id(
+        "style-ms2-base-grid",
+        "{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}",
+    );
+    // 表头底边 4px 实心白条仍在；2px 50% lt1/白网格叠在正文带上。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 64 + 20), [229, 229, 229]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [229, 229, 229]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [229, 229, 229]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [229, 229, 229]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [243, 243, 243]);
 }
 
 #[test]
@@ -9641,10 +9662,11 @@ fn pattern_page_background_and_table_cell_are_drawn() {
     }));
     let (w, rgb) = export_slide_png(&painted, "patt-cell-out");
     let page = rgb_at(0xAABBCC);
-    assert_eq!(pixel(&rgb, w, 192, 96), [0xFF, 0x00, 0x00]);
-    assert_eq!(pixel(&rgb, w, 192, 97), [0xFF, 0xFF, 0xFF]);
-    assert_eq!(pixel(&rgb, w, 192, 100), [0xFF, 0x00, 0x00]);
-    assert_eq!(pixel(&rgb, w, 191, 96), page);
+    // 默认表是 Medium Style 2，外框 2px 50% 白网格占掉左上角；图案取样改到格内。
+    assert_eq!(pixel(&rgb, w, 200, 104), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 200, 105), [0xFF, 0xFF, 0xFF]);
+    assert_eq!(pixel(&rgb, w, 200, 108), [0xFF, 0x00, 0x00]);
+    assert_eq!(pixel(&rgb, w, 190, 94), page);
 }
 
 

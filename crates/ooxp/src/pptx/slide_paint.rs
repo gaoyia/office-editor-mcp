@@ -8378,8 +8378,11 @@ fn paint_table(
             &vertical_runs,
             &horizontal_runs,
             [0, 0, 0],
+            true,
         );
-    } else if let Some(color) = medium_style_grid_stroke(tbl, accent_s1, accent_s4) {
+    } else if let Some((color, inner_verticals)) =
+        medium_style_grid_stroke(pkg, tbl, style, accent_s1, accent_s4)
+    {
         let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
         let horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
         paint_default_table_grid(
@@ -8392,6 +8395,7 @@ fn paint_table(
             &vertical_runs,
             &horizontal_runs,
             color,
+            inner_verticals,
         );
     } else {
         paint_explicit_table_borders(pkg, part, &grid, &xs, &ys, dpi, rgb, width, height);
@@ -8721,19 +8725,31 @@ fn should_paint_default_table_grid(tbl: &Element) -> bool {
     !table_has_explicit_cell_line(tbl)
 }
 
-/// Medium Style 1 / 4 官方网格与 Table Grid 同一套 2px、50% source-over 路径，颜色改为主题槽。
+/// Medium Style 1 / 2 / 4 官方网格与 Table Grid 同一套 2px、50% source-over 路径。
+/// Style 1 只画外框和横向内线；Style 2 用 lt1/白且画完整横竖网格；Style 4 用主题槽且画完整网格。
 fn medium_style_grid_stroke(
+    pkg: &Package,
     tbl: &Element,
+    style2: Option<MediumStyle2Look>,
     accent_s1: Option<[u8; 3]>,
     accent_s4: Option<[u8; 3]>,
-) -> Option<[u8; 3]> {
-    if accent_s1.is_none() && accent_s4.is_none() {
-        return None;
-    }
+) -> Option<([u8; 3], bool)> {
     if table_has_explicit_cell_line(tbl) {
         return None;
     }
-    accent_s1.or(accent_s4)
+    if let Some(color) = accent_s1 {
+        return Some((color, false));
+    }
+    if let Some(color) = accent_s4 {
+        return Some((color, true));
+    }
+    if style2.is_some() {
+        return Some((
+            theme_scheme_color(pkg, "lt1").unwrap_or([255, 255, 255]),
+            true,
+        ));
+    }
+    None
 }
 
 fn paint_default_table_grid(
@@ -8746,6 +8762,7 @@ fn paint_default_table_grid(
     vertical_runs: &[Vec<(i32, i32)>],
     horizontal_runs: &[Vec<(i32, i32)>],
     color: [u8; 3],
+    inner_verticals: bool,
 ) {
     if xs.len() < 2 || ys.len() < 2 {
         return;
@@ -8761,6 +8778,7 @@ fn paint_default_table_grid(
         vertical_runs,
         horizontal_runs,
         color,
+        inner_verticals,
     ) {
         paint_default_table_grid_sharp(
             rgb,
@@ -8772,6 +8790,7 @@ fn paint_default_table_grid(
             vertical_runs,
             horizontal_runs,
             color,
+            inner_verticals,
         );
     }
 }
@@ -8860,6 +8879,7 @@ fn paint_default_table_grid_gdi(
     vertical_runs: &[Vec<(i32, i32)>],
     horizontal_runs: &[Vec<(i32, i32)>],
     color: [u8; 3],
+    inner_verticals: bool,
 ) -> bool {
     let x0 = xs[0];
     let x1 = xs[xs.len() - 1];
@@ -8868,7 +8888,11 @@ fn paint_default_table_grid_gdi(
     let mut ok = true;
     // 每条网格线单独描一次：交点是两次 50% 叠色，不能用闭合折线一次覆盖。
     // 横向合并内部的竖向内线按行断开，不穿过合并区。
+    // Medium Style 1 官方不画竖向内线，只留下外框和横向内线。
     for (i, &x) in xs.iter().enumerate() {
+        if !inner_verticals && i > 0 && i + 1 < xs.len() {
+            continue;
+        }
         // vertical_runs 为空切片：没有合并信息，整条竖线（无合并灰边不变）。
         // 某条边对应空段列表：该竖线在表内全部被横向合并挡住，不画。
         let full = [(y0, y1)];
@@ -8919,6 +8943,7 @@ fn paint_default_table_grid_sharp(
     vertical_runs: &[Vec<(i32, i32)>],
     horizontal_runs: &[Vec<(i32, i32)>],
     color: [u8; 3],
+    inner_verticals: bool,
 ) {
     let y0 = ys[0];
     let y1 = ys[ys.len() - 1];
@@ -8926,6 +8951,9 @@ fn paint_default_table_grid_sharp(
     let x1 = xs[xs.len() - 1];
     let inset = (sw - 1).max(0);
     for (i, &x) in xs.iter().enumerate() {
+        if !inner_verticals && i > 0 && i + 1 < xs.len() {
+            continue;
+        }
         let full = vec![(y0, y1)];
         let runs = if vertical_runs.is_empty() {
             &full
@@ -16882,6 +16910,7 @@ mod tests {
             &[],
             &[],
             [0, 0, 0],
+            true,
         );
         let at = |x: i32, y: i32| {
             let i = ((y as u32 * w + x as u32) * 3) as usize;
@@ -16929,6 +16958,7 @@ mod tests {
             &[],
             &[],
             accent,
+            true,
         );
         let at = |x: i32, y: i32| {
             let i = ((y as u32 * w + x as u32) * 3) as usize;
@@ -16940,6 +16970,51 @@ mod tests {
         assert_eq!(at(16, 7), [125, 158, 197], "上边外侧");
         assert_eq!(at(16, 8), [156, 183, 217], "上边内侧");
         assert_eq!(at(4, 16), page, "框外页底不动");
+    }
+
+    #[test]
+    fn default_table_grid_can_omit_inner_verticals() {
+        let w = 48u32;
+        let h = 32u32;
+        let mut rgb = vec![0u8; (w * h * 3) as usize];
+        let fill = [233, 237, 244];
+        let page = [170, 187, 204];
+        let accent = [79, 129, 189];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                let color = if (8..40).contains(&x) && (8..24).contains(&y) {
+                    fill
+                } else {
+                    page
+                };
+                rgb[i..i + 3].copy_from_slice(&color);
+            }
+        }
+        paint_default_table_grid(
+            &mut rgb,
+            w,
+            h,
+            &[8, 24, 40],
+            &[8, 24],
+            RenderDpi::DEFAULT,
+            &[],
+            &[],
+            accent,
+            false,
+        );
+        let at = |x: i32, y: i32| {
+            let i = ((y as u32 * w + x as u32) * 3) as usize;
+            [rgb[i], rgb[i + 1], rgb[i + 2]]
+        };
+        assert_eq!(at(7, 16), [125, 158, 197], "左边外侧仍画");
+        assert_eq!(at(8, 16), [156, 183, 217], "左边内侧仍画");
+        assert_eq!(at(39, 16), [156, 183, 217], "右边内侧仍画");
+        assert_eq!(at(40, 16), [125, 158, 197], "右边外侧仍画");
+        assert_eq!(at(16, 7), [125, 158, 197], "上边外侧仍画");
+        assert_eq!(at(16, 8), [156, 183, 217], "上边内侧仍画");
+        assert_eq!(at(23, 16), fill, "竖向内线左侧不画");
+        assert_eq!(at(24, 16), fill, "竖向内线本身不画");
     }
 
     #[test]
