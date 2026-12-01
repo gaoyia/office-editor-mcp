@@ -275,9 +275,9 @@ fn layout_node(
         MathNode::Mat { rows } => layout_mat(rows, sz, display, dpi),
         MathNode::Acc { chr, e } => layout_acc(chr.as_deref(), e, sz, display, dpi),
         MathNode::Bar { pos, e } => layout_bar(*pos, e, sz, display, dpi),
+        MathNode::LimLow { e, lim } => layout_lim(e, lim, false, sz, display, dpi),
+        MathNode::LimUpp { e, lim } => layout_lim(e, lim, true, sz, display, dpi),
         MathNode::SPre { .. }
-        | MathNode::LimLow { .. }
-        | MathNode::LimUpp { .. }
         | MathNode::EqArr { .. }
         | MathNode::Phant { .. }
         | MathNode::BorderBox { .. }
@@ -354,6 +354,55 @@ fn layout_bar(
 /// accent variant: official does stretch a hat over a multi-letter
 /// base, but this layout keeps the unstretched glyph.
 const DEFAULT_ACC_CHR: &str = "\u{0302}";
+
+
+/// Official Word 16 ExportAsFixedFormat of display `m:limLow` / `m:limUpp`
+/// paints a script-size limit, horizontally centered on the typo box of
+/// the base. `limLow` keeps the base at the same typo place as unaccented
+/// math and places the typo top of the limit at the typo baseline of the
+/// base. `limUpp` places the typo baseline of the limit one script typo
+/// height above the typo baseline of the base. Do not invent fences.
+fn layout_lim(
+    e: &[MathNode],
+    lim: &[MathNode],
+    upper: bool,
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let base = layout_seq(e, sz, display, dpi)?;
+    if lim.is_empty() {
+        return Ok(base);
+    }
+    let lim = layout_seq(lim, script_sz(sz), false, dpi)?;
+    if lim.height_twip <= 0 && lim.width_twip <= 0 {
+        return Ok(base);
+    }
+    let width = base.width_twip.max(lim.width_twip).max(1);
+    let base_x = (width.saturating_sub(base.width_twip) / 2).max(0);
+    let lim_x = (width.saturating_sub(lim.width_twip) / 2).max(0);
+    let lim_h = lim.height_twip;
+    if upper {
+        let dy = (lim_h + lim.ascent_twip).saturating_sub(base.ascent_twip);
+        let mut laid = shift(base, base_x, dy);
+        let s = shift(lim, lim_x, 0);
+        laid.glyphs.extend(s.glyphs);
+        laid.rules.extend(s.rules);
+        laid.width_twip = width;
+        laid.ascent_twip = laid.ascent_twip.saturating_add(dy);
+        laid.height_twip = laid.height_twip.saturating_add(dy).max(lim_h).max(1);
+        Ok(laid)
+    } else {
+        let mut laid = shift(base, base_x, 0);
+        let top = laid.ascent_twip;
+        let s = shift(lim, lim_x, top.max(0));
+        laid.glyphs.extend(s.glyphs);
+        laid.rules.extend(s.rules);
+        laid.width_twip = width;
+        laid.height_twip = laid.height_twip.max(top.saturating_add(lim_h)).max(1);
+        Ok(laid)
+    }
+}
 
 fn is_combining_accent(s: &str) -> bool {
     s.chars().next().is_some_and(|c| {

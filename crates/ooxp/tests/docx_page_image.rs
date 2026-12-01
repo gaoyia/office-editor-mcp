@@ -4749,6 +4749,108 @@ fn display_bar_top_is_drawn() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn display_lim_low_is_drawn() {
+    let src = tmp("math-limlow-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-limlow",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "limLow",
+                "e": [{ "type": "text", "text": "lim" }],
+                "lim": [{ "type": "text", "text": "n" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert_eq!(a.0, 96, "body origin box={a:?}");
+    assert!(
+        (98..=110).contains(&a.1),
+        "body A top should stay near the first-line origin, box={a:?}"
+    );
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for limLow "lim"/"n" is (387,117)–(408,137).
+    // Do not require glyph-level pixel match; position and size should be close.
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 220).expect("display limLow");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display limLow should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 > 14 && math.2 < 40,
+        "limLow should stay a centered script under the base, box={math:?}"
+    );
+    assert!(
+        math.3 > 14 && math.3 < 40,
+        "limLow should be taller than the bare base, box={math:?}"
+    );
+    assert!(
+        (108..=128).contains(&math.1),
+        "limLow top should stay close to official y=117, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_lim_upp_is_drawn() {
+    let src = tmp("math-limupp-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-limupp",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "limUpp",
+                "e": [{ "type": "text", "text": "x" }],
+                "lim": [{ "type": "text", "text": "n" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for limUpp "x"/"n" is (393,115)–(401,133).
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 220).expect("display limUpp");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display limUpp should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 < 24 && math.3 > 12 && math.3 < 40,
+        "explicit limUpp should paint a compact script over the base, box={math:?}"
+    );
+    assert!(
+        (100..=128).contains(&math.1),
+        "limUpp top should stay close to official y=115, box={math:?}"
+    );
+}
+
 fn insert_ruby_on_para(
     src: &std::path::Path,
     tag: &str,
