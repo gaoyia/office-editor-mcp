@@ -10509,7 +10509,9 @@ fn light_style2_header_text(style: Option<MediumStyle2Look>, row_index: usize) -
 /// Medium Style 3：官方 firstRow+bandRow 表头填主题槽本色；正文偶数行固定为 dk1 的
 /// 80% 线性 sRGB tint，奇数行为白，不随 Accent 变体改成主题槽带。没有竖线和正文内横线。
 /// 上下外框和表头底边各画 2 像素实心 dk1 条（以格线为中线）。表头用白色字。
-/// 不发明条带外侧那一像素抗锯齿或 50% 边。firstRow=0 / bandRow=0 以及其它旗标不发明。
+/// 不发明条带外侧那一像素抗锯齿或 50% 边。打开 lastRow 时末行仍白并加固定 dk1 双线；
+/// 打开 firstCol 或 lastCol 时正文侧列改为主题槽本色。同时打开侧列与 lastRow 时，
+/// 官方末行交格仍走 lastRow 白底，不改成侧列主题槽填色。firstRow=0 / bandRow=0 不发明。
 const MEDIUM_STYLE_3_SCHEMES: &[(&str, &str)] = &[
     ("{6E25E649-3F16-4E02-A733-19D2CDBF48F0}", "accent1"),
     ("{85BE263C-DBD7-4A20-BB59-AAB30ACAA65A}", "accent2"),
@@ -10552,9 +10554,9 @@ fn medium_style3_cell_fill(
     if row_index == 0 {
         return Some(header);
     }
-    // Official lastRow fill is lt1 (already the odd-body color). firstCol/lastCol
-    // on the last row together were not official-exported; do not let side fills
-    // invent a dark last-row corner.
+    // Official lastRow fill is lt1 (already the odd-body color). When firstCol
+    // or lastCol is also on, official lastRow fill still wins the corner; do not
+    // paint the header-slot side fill on the last row.
     let last = look.last_row && row_count > 0 && row_index + 1 == row_count;
     if !last {
         let side = (look.first_col && col_index == 0)
