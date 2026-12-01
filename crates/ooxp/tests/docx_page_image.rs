@@ -1393,6 +1393,168 @@ fn float_para_align_bottom_paints_like_top() {
 }
 
 #[cfg(windows)]
+fn set_relative_from(src: &std::path::Path, tag: &str, axis: &str, value: &str) -> PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let key = format!("<wp:{axis}");
+        let Some(start) = xml.find(&key) else {
+            panic!("no {axis}");
+        };
+        let rel = "relativeFrom=\"";
+        let rel_at = xml[start..].find(rel).expect("relativeFrom") + start;
+        let val_start = rel_at + rel.len();
+        let val_end = xml[val_start..].find('"').expect("quote") + val_start;
+        format!("{}{value}{}", &xml[..val_start], &xml[val_end..])
+    })
+}
+
+#[cfg(windows)]
+fn float_char_line_doc(tag: &str, text: &str, wrap: &str, align_h: &str, align_v: &str, rel_h: Option<&str>, rel_v: Option<&str>, offset_x: Option<i64>, pic_first: bool) -> PathBuf {
+    let src = create_text(tag, text);
+    let op = json!({
+        "op": "insertPicture",
+        "id": first_para_id(&src),
+        "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+        "cx": 609_600,
+        "cy": 304_800
+    });
+    let pic = apply_ops(&src, json!([op]));
+    let mut wrap_op = json!({ "alignH": align_h, "alignV": align_v });
+    if let Some(x) = offset_x {
+        wrap_op = json!({ "offsetX": x, "alignV": align_v });
+    }
+    let wrapped = apply_float_wrap(&pic, wrap, wrap_op);
+    let mut doc = wrapped;
+    if pic_first {
+        doc = rewrite_document_xml(&doc, &format!("{tag}-first"), |xml| {
+            let Some(p) = xml.find("<w:p") else { panic!("no p") };
+            // move the drawing run before the first text run in the first paragraph
+            let inner_start = xml[p..].find('>').expect(">") + p + 1;
+            let inner_end = xml[inner_start..].find("</w:p>").expect("/p") + inner_start;
+            let inner = &xml[inner_start..inner_end];
+            let runs: Vec<&str> = {
+                let mut out = Vec::new();
+                let mut rest = inner;
+                while let Some(s) = rest.find("<w:r") {
+                    if let Some(e) = rest[s..].find("</w:r>") {
+                        let end = s + e + 6;
+                        out.push(&rest[s..end]);
+                        rest = &rest[end..];
+                    } else {
+                        break;
+                    }
+                }
+                out
+            };
+            // This rewrite is only used when we already have text+drawing runs.
+            let mut owned: Vec<String> = runs.iter().map(|s| (*s).to_string()).collect();
+            if let Some(di) = owned.iter().position(|r| r.contains("<w:drawing")) {
+                let drawing = owned.remove(di);
+                owned.insert(0, drawing);
+            }
+            let mut new_inner = String::new();
+            let mut rest = inner;
+            let mut first = true;
+            while let Some(s) = rest.find("<w:r") {
+                if first {
+                    new_inner.push_str(&rest[..s]);
+                    first = false;
+                }
+                if let Some(e) = rest[s..].find("</w:r>") {
+                    rest = &rest[s + e + 6..];
+                } else {
+                    break;
+                }
+            }
+            format!("{}{}{}{}{}", &xml[..inner_start], new_inner, owned.join(""), rest, &xml[inner_end..])
+        });
+    }
+    if let Some(h) = rel_h {
+        doc = set_relative_from(&doc, &format!("{tag}-h"), "positionH", h);
+    }
+    if let Some(v) = rel_v {
+        doc = set_relative_from(&doc, &format!("{tag}-v"), "positionV", v);
+    }
+    doc
+}
+
+#[cfg(windows)]
+#[test]
+fn float_char_align_a_uses_line_start_point() {
+    // Official Export: last preceding char is A itself, so the point is the line start.
+    for (align, x) in [("left", 96u32), ("center", 64), ("right", 32)] {
+        let doc = float_char_line_doc(
+            &format!("float-char-a-{align}"),
+            "A",
+            "square",
+            align,
+            "top",
+            Some("character"),
+            None,
+            None,
+            false,
+        );
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(
+            ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED),
+            (x, 96, 64, 32),
+            "align={align}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn float_char_hello_uses_last_char_typo_origin() {
+    // Official typo origin is the start of O in HELLO (typo of HELL), then point packing.
+    let left = float_char_line_doc("float-char-hello-left", "HELLO", "square", "left", "top", Some("character"), None, None, false);
+    let center = float_char_line_doc("float-char-hello-center", "HELLO", "square", "center", "top", Some("character"), None, None, false);
+    let right = float_char_line_doc("float-char-hello-right", "HELLO", "square", "right", "top", Some("character"), None, None, false);
+    let off = float_char_line_doc("float-char-hello-off", "HELLO", "square", "left", "top", Some("character"), None, Some(914_400), false);
+    let (_, _, rgb) = decode_png(&export(&left, "page:1").unwrap());
+    assert_eq!(ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED), (125, 96, 64, 32));
+    let (_, _, rgb) = decode_png(&export(&center, "page:1").unwrap());
+    assert_eq!(ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED), (93, 96, 64, 32));
+    let (_, _, rgb) = decode_png(&export(&right, "page:1").unwrap());
+    assert_eq!(ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED), (61, 96, 64, 32));
+    let (_, _, rgb) = decode_png(&export(&off, "page:1").unwrap());
+    assert_eq!(ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED), (221, 96, 64, 32));
+}
+
+#[cfg(windows)]
+#[test]
+fn float_picfirst_char_left_uses_line_start() {
+    let doc = float_char_line_doc("float-picfirst-char", "HELLO", "square", "left", "top", Some("character"), None, None, true);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED), (96, 96, 64, 32));
+}
+
+#[cfg(windows)]
+#[test]
+fn float_line_square_center_stays_at_para_top() {
+    // Official square first-line center/bottom stay at the paragraph origin.
+    let doc = float_char_line_doc("float-line-sq-center", "HELLO", "square", "left", "center", None, Some("line"), None, false);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED), (96, 96, 64, 32));
+}
+
+#[cfg(windows)]
+#[test]
+fn float_line_none_center_uses_typo_line_box() {
+    // Official wrapNone first-line center uses typo line height, and may go above the paragraph origin.
+    let doc = float_char_line_doc("float-line-none-center", "HELLO", "none", "left", "center", None, Some("line"), None, false);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED), (96, 89, 64, 32));
+}
+
+#[cfg(windows)]
+#[test]
+fn float_char_after_wrapped_text_stays_unsupported() {
+    // Do not invent wrap-iteration packing when preceding typo does not fit on one line.
+    let doc = float_char_line_doc("float-char-wrap11", WRAP11, "square", "left", "top", Some("character"), None, None, false);
+    export(&doc, "page:1").unwrap_err();
+}
+
+#[cfg(windows)]
 fn ink_box_of_color(rgb: &[u8], w: u32, h: u32, color: [u8; 3]) -> (u32, u32, u32, u32) {
     let mut min_x = w;
     let mut min_y = h;
