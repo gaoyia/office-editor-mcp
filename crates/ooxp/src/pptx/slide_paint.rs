@@ -8626,6 +8626,8 @@ fn paint_table(
     let accent_s4 = style4.and_then(|_| medium_style4_accent_color(pkg, tbl));
     let style_dk2 = dark_style2_look(tbl);
     let accent_dk2 = style_dk2.and_then(|_| dark_style2_accent_color(pkg, tbl));
+    let style_ls1 = light_style1_look(tbl);
+    let accent_ls1 = style_ls1.and_then(|_| light_style1_accent_color(pkg, tbl));
     let rows: Vec<&Element> = tbl
         .element_children()
         .filter(|el| el.local_name() == "tr")
@@ -8703,6 +8705,20 @@ fn paint_table(
             xs.len().saturating_sub(1),
         ) {
             fill_rect(rgb, width, height, px, py, cw, ch, color);
+        } else if light_style1_band_cell(style_ls1, span.row) {
+            if let Some(color) = accent_ls1 {
+                blend_rect(
+                    rgb,
+                    width,
+                    height,
+                    px,
+                    py,
+                    cw,
+                    ch,
+                    color,
+                    LIGHT_STYLE_1_BAND_ALPHA,
+                );
+            }
         }
     }
     if let Some(look) = style {
@@ -8759,6 +8775,20 @@ fn paint_table(
                     rgb, width, height, &xs, &ys, dpi, &grid, accent,
                 );
             }
+        }
+    } else if let Some(color) = accent_ls1 {
+        if !table_has_explicit_cell_line(tbl) {
+            paint_light_style1_grid(
+                rgb,
+                width,
+                height,
+                &xs,
+                &ys,
+                dpi,
+                &grid,
+                color,
+                style_ls1.is_some_and(|look| look.first_row),
+            );
         }
     }
     paint_explicit_table_borders(pkg, part, &grid, &xs, &ys, dpi, rgb, width, height);
@@ -9806,6 +9836,32 @@ fn dark_style2_scheme(id: &str) -> Option<&'static str> {
         .map(|(_, slot)| *slot)
 }
 
+/// MS-OE376 Light Style 1：底样式用 tx1/dk1，Accent 1–6 把 tx1 换成对应 accent。
+/// 官方锁定（firstRow+bandRow）：表头和奇数正文行不填色（露出页底）；
+/// 偶数正文行把主题槽以 20%（alpha=20000）sRGB source-over 叠在已有页底上。
+/// 无单元格显式边线时，复用已有 2px、50% source-over 网格，颜色为主题槽，
+/// 只画上下外框横线和表头底边横线，不画竖线，也不画其它横向内线。
+/// firstRow=0 / bandRow=0、firstCol / lastRow / lastCol 以及其它 Light / Medium 3 / Dark 1 / Themed 家族不发明。
+const LIGHT_STYLE_1_SCHEMES: &[(&str, &str)] = &[
+    ("{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}", "accent1"),
+    ("{0E3FDE45-AF77-4B5C-9715-49D594BDF05E}", "accent2"),
+    ("{C083E6E3-FA7D-4D7B-A595-EF9225AFEA82}", "accent3"),
+    ("{D27102A9-8310-4765-A935-A1911B00CA55}", "accent4"),
+    ("{5FD0F851-EC5A-4D38-B0AD-8093EC10F338}", "accent5"),
+    ("{68D230F3-CF80-4859-8CE7-A43EE81993B5}", "accent6"),
+    ("{9D7B26C5-4107-4FEC-AEDC-1716B250A1EF}", "dk1"),
+];
+
+const LIGHT_STYLE_1_BAND_ALPHA: u8 = 51; // 20% = OOXML alpha 20000
+
+fn light_style1_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    LIGHT_STYLE_1_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
+
 struct MinorFonts {
     latin: String,
     ea: String,
@@ -9878,6 +9934,10 @@ fn dark_style2_look(tbl: &Element) -> Option<MediumStyle2Look> {
     table_style_look(tbl, dark_style2_scheme)
 }
 
+fn light_style1_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, light_style1_scheme)
+}
+
 fn table_style_look(
     tbl: &Element,
     scheme: fn(&str) -> Option<&'static str>,
@@ -9934,6 +9994,12 @@ fn dark_style2_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
         .child_by_local("tableStyleId")?
         .text_content();
     theme_scheme_color(pkg, dark_style2_scheme(&id)?)
+}
+
+fn light_style1_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let pr = tbl.child_by_local("tblPr")?;
+    let id = pr.child_by_local("tableStyleId")?.text_content();
+    theme_scheme_color(pkg, light_style1_scheme(&id)?)
 }
 
 
@@ -10163,6 +10229,56 @@ fn dark_style2_emphasis_bold(
     col_count: usize,
 ) -> bool {
     medium_style1_emphasis_bold(style, row_index, col_index, row_count, col_count)
+}
+
+fn light_style1_band_cell(style: Option<MediumStyle2Look>, row_index: usize) -> bool {
+    let Some(look) = style else {
+        return false;
+    };
+    // 只锁定 firstRow+bandRow：表头不填，正文从首行之后起算，偶数行 20% 叠色。
+    if !(look.first_row && look.band_row) {
+        return false;
+    }
+    let Some(body) = row_index.checked_sub(1) else {
+        return false;
+    };
+    body % 2 == 0
+}
+
+fn paint_light_style1_grid(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+    first_row: bool,
+) {
+    // 官方只画上下外框横线和（firstRow 打开时）表头底边横线，竖线及其它内横线都不画。
+    let vertical_runs = vec![Vec::new(); xs.len()];
+    let mut horizontal_runs = default_grid_horizontal_runs(grid, xs, ys.len());
+    let last = horizontal_runs.len().saturating_sub(1);
+    for (i, runs) in horizontal_runs.iter_mut().enumerate() {
+        let keep_outer = i == 0 || i == last;
+        let keep_header_bottom = first_row && i == 1;
+        if !keep_outer && !keep_header_bottom {
+            *runs = Vec::new();
+        }
+    }
+    paint_default_table_grid(
+        rgb,
+        width,
+        height,
+        xs,
+        ys,
+        dpi,
+        &vertical_runs,
+        &horizontal_runs,
+        color,
+        false,
+    );
 }
 
 fn paint_medium_style2_header_bottom_bar(

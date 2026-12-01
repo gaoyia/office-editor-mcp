@@ -5186,6 +5186,66 @@ fn table_medium_style1_base_paints_half_dk1_grid() {
     assert_eq!(pixel(&rgb, w, 192 + 40, 160), [115, 115, 115]);
 }
 
+const LIGHT_STYLE_1_BASE: &str = "{9D7B26C5-4107-4FEC-AEDC-1716B250A1EF}";
+const LIGHT_STYLE_1_ACCENT1: &str = "{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}";
+const LIGHT_STYLE_1_ACCENT2: &str = "{0E3FDE45-AF77-4B5C-9715-49D594BDF05E}";
+
+#[test]
+fn table_light_style1_base_uses_20pct_band_and_outer_horizontals() {
+    let (w, rgb) = export_table_style_id("style-ls1-base", LIGHT_STYLE_1_BASE);
+    // 表头不填色，露出缺省白页；首条正文带是 20% dk1 source-over。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // 2px 50% 主题槽横线：上下外框和表头底边；正文带之间没有内横线，也没有竖线。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [102, 102, 102]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 64 + 20), [204, 204, 204]);
+}
+
+#[test]
+fn table_light_style1_accent1_follows_theme_accent1() {
+    let (w, rgb) = export_table_style_id("style-ls1-accent1", LIGHT_STYLE_1_ACCENT1);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [220, 230, 242]);
+}
+
+#[test]
+fn table_light_style1_accent2_follows_theme_accent2() {
+    let (w, rgb) = export_table_style_id("style-ls1-accent2", LIGHT_STYLE_1_ACCENT2);
+    // 20% accent2 (192,80,77) source-over 白页。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [242, 220, 219]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style1_header_text_stays_black() {
+    let (w, empty) = export_table_style_id("style-ls1-header-text-empty", LIGHT_STYLE_1_ACCENT1);
+    let (w2, painted) = export_style_table_slide_letters("style-ls1-header-text", |xml| {
+        inject_table_style_id(xml, LIGHT_STYLE_1_ACCENT1)
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 8;
+    let y1 = 96 + 64 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert!(empty_white > 20, "empty header should stay unfilled, white={empty_white}");
+    assert!(text_black > 20, "header text should stay black, black={text_black}");
+}
+
 #[test]
 fn table_medium_style2_base_paints_half_white_grid_and_keeps_header_bar() {
     let (w, rgb) = export_medium_style2_id(
