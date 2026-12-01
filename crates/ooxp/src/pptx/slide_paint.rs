@@ -8635,6 +8635,9 @@ fn paint_table(
     let style_ms3 = medium_style3_look(tbl);
     let accent_ms3 = style_ms3.and_then(|_| medium_style3_accent_color(pkg, tbl));
     let dk1_ms3 = style_ms3.and_then(|_| theme_scheme_color(pkg, "dk1"));
+    let style_dk1 = dark_style1_look(tbl);
+    let accent_dk1 = style_dk1.and_then(|_| dark_style1_accent_color(pkg, tbl));
+    let dk1_dk1 = style_dk1.and_then(|_| theme_scheme_color(pkg, "dk1"));
     let rows: Vec<&Element> = tbl
         .element_children()
         .filter(|el| el.local_name() == "tr")
@@ -8747,6 +8750,8 @@ fn paint_table(
         } else if let Some(color) = medium_style3_cell_fill(style_ms3, accent_ms3, dk1_ms3, span.row)
         {
             fill_rect(rgb, width, height, px, py, cw, ch, color);
+        } else if let Some(color) = dark_style1_cell_fill(style_dk1, accent_dk1, dk1_dk1, span.row) {
+            fill_rect(rgb, width, height, px, py, cw, ch, color);
         }
     }
     if let Some(look) = style {
@@ -8761,6 +8766,9 @@ fn paint_table(
         if let Some(color) = dk1_ms3 {
             paint_medium_style3_dk1_bars(rgb, width, height, &xs, &ys, dpi, &grid, color);
         }
+    }
+    if style_dk1.is_some_and(|look| look.first_row && look.band_row) {
+        paint_dark_style1_header_bottom_bar(rgb, width, height, &xs, &ys, dpi, &grid);
     }
     if should_paint_default_table_grid(tbl) {
         let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
@@ -8881,7 +8889,8 @@ fn paint_table(
             ) || medium_style1_header_text(style1, span.row)
                 || dark_style2_header_text(style_dk2, span.row)
                 || light_style2_header_text(style_ls2, span.row)
-                || medium_style3_header_text(style_ms3, span.row),
+                || medium_style3_header_text(style_ms3, span.row)
+                || dark_style1_header_text(style_dk1, span.row),
             medium_style1_emphasis_bold(
                 style1,
                 span.row,
@@ -8895,6 +8904,7 @@ fn paint_table(
                 grid.cells.len(),
                 xs.len().saturating_sub(1),
             ),
+            dark_style1_light_text(style_dk1, span.row),
             px,
             py,
             cw,
@@ -9913,7 +9923,8 @@ fn dark_style2_scheme(id: &str) -> Option<&'static str> {
 /// 偶数正文行把主题槽以 20%（alpha=20000）sRGB source-over 叠在已有页底上。
 /// 无单元格显式边线时，复用已有 2px、50% source-over 网格，颜色为主题槽，
 /// 只画上下外框横线和表头底边横线，不画竖线，也不画其它横向内线。
-/// firstRow=0 / bandRow=0、firstCol / lastRow / lastCol 以及 Dark 1 / Themed 家族不发明。
+/// firstRow=0 / bandRow=0、firstCol / lastRow / lastCol 以及 Themed 家族不发明。
+/// Dark Style 1 见各自方案，不走这条横线网格。
 /// Medium Style 3 见各自方案，不走这条横线网格。
 /// Light Style 2 / 3 见各自方案，不走这条横线网格。
 const LIGHT_STYLE_1_SCHEMES: &[(&str, &str)] = &[
@@ -10022,6 +10033,10 @@ fn light_style3_look(tbl: &Element) -> Option<MediumStyle2Look> {
 
 fn medium_style3_look(tbl: &Element) -> Option<MediumStyle2Look> {
     table_style_look(tbl, medium_style3_scheme)
+}
+
+fn dark_style1_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, dark_style1_scheme)
 }
 
 fn table_style_look(
@@ -10167,6 +10182,10 @@ fn linear_to_srgb8(u: f64) -> u8 {
 /// 官方多样本把本样式 band 锁成 60% / 80%，不是通道线性 tint_rgb。
 fn tint_toward_white_linear_srgb(rgb: [u8; 3], t: f64) -> [u8; 3] {
     rgb.map(|c| linear_to_srgb8(srgb8_to_linear(c) * (1.0 - t) + t))
+}
+
+fn shade_toward_black_linear_srgb(rgb: [u8; 3], t: f64) -> [u8; 3] {
+    rgb.map(|c| linear_to_srgb8(srgb8_to_linear(c) * (1.0 - t)))
 }
 
 const MEDIUM_STYLE2_BAND1_TINT: f64 = 0.60;
@@ -10486,6 +10505,105 @@ fn paint_medium_style3_dk1_bars(
     );
 }
 
+/// Dark Style 1：官方 firstRow+bandRow 表头始终填 dk1。底样式正文带是 dk1 的 60%/80%
+/// 线性 sRGB tint；Accent 变体正文偶数行把对应 accent 向黑做 40% 线性 sRGB shade，
+/// 奇数行填 accent 本色。没有竖线和正文内横线。表头底边以格线为中线画 2 像素实心白条，
+/// 不是 Medium Style 2 的 4 像素白条。不发明条带外侧那一像素抗锯齿或 50% 边。
+/// 表头加粗并用白色；正文和末行未写 run 填色时也用白色，不加粗。
+/// firstRow=0 / bandRow=0 以及其它旗标不发明。
+const DARK_STYLE_1_SCHEMES: &[(&str, &str)] = &[
+    ("{125E5076-3810-47DD-B79F-674D7AD40C01}", "accent1"),
+    ("{37CE84F3-28C3-443E-9E96-99CF82512B78}", "accent2"),
+    ("{D03447BB-5D67-496B-8E87-E561075AD55C}", "accent3"),
+    ("{E929F9F4-4A8F-4326-A1B4-22849713DDAB}", "accent4"),
+    ("{8FD4443E-F989-4FC4-A0C8-D5A2AF1F390B}", "accent5"),
+    ("{AF606853-7671-496A-8E4F-DF71F8EC918B}", "accent6"),
+    ("{E8034E78-7F5D-4C2E-B375-FC64B27BC917}", "dk1"),
+];
+
+const DARK_STYLE_1_BAND_SHADE: f64 = 0.40;
+
+fn dark_style1_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    DARK_STYLE_1_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
+
+fn dark_style1_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let pr = tbl.child_by_local("tblPr")?;
+    let id = pr.child_by_local("tableStyleId")?.text_content();
+    theme_scheme_color(pkg, dark_style1_scheme(&id)?)
+}
+
+fn dark_style1_cell_fill(
+    style: Option<MediumStyle2Look>,
+    slot: Option<[u8; 3]>,
+    dk1: Option<[u8; 3]>,
+    row_index: usize,
+) -> Option<[u8; 3]> {
+    let look = style?;
+    let slot = slot?;
+    let dk1 = dk1?;
+    if !(look.first_row && look.band_row) {
+        return None;
+    }
+    if row_index == 0 {
+        return Some(dk1);
+    }
+    let body = row_index.checked_sub(1)?;
+    if slot != dk1 {
+        if body % 2 == 0 {
+            Some(shade_toward_black_linear_srgb(slot, DARK_STYLE_1_BAND_SHADE))
+        } else {
+            Some(slot)
+        }
+    } else if body % 2 == 0 {
+        Some(tint_toward_white_linear_srgb(dk1, MEDIUM_STYLE2_BAND1_TINT))
+    } else {
+        Some(tint_toward_white_linear_srgb(dk1, MEDIUM_STYLE2_BAND2_TINT))
+    }
+}
+
+fn dark_style1_header_text(style: Option<MediumStyle2Look>, row_index: usize) -> bool {
+    style.is_some_and(|look| look.first_row && look.band_row && row_index == 0)
+}
+
+fn dark_style1_light_text(style: Option<MediumStyle2Look>, _row_index: usize) -> bool {
+    style.is_some_and(|look| look.first_row && look.band_row)
+}
+
+fn paint_dark_style1_header_bottom_bar(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+) {
+    // 官方沿表头底边以格线为中线画 2 像素实心白条。不发明外侧抗锯齿或 50% 边。
+    if ys.len() < 3 || xs.len() < 2 {
+        return;
+    }
+    let unit = dpi.px96_to_px_native(1);
+    if unit <= 0 {
+        return;
+    }
+    paint_medium_style1_h_line(
+        rgb,
+        width,
+        height,
+        xs,
+        ys[1] - unit,
+        1,
+        unit * 2,
+        grid,
+        WHITE,
+    );
+}
+
 fn paint_light_style3_header_bottom_bar(
     rgb: &mut [u8],
     width: u32,
@@ -10726,6 +10844,7 @@ fn paint_cell_text(
     fonts: &MinorFonts,
     header: bool,
     emphasis_bold: bool,
+    light_text: bool,
     x: i32,
     y: i32,
     w: i32,
@@ -10752,7 +10871,16 @@ fn paint_cell_text(
     let anchor = pr.and_then(|el| el.attr("anchor")).unwrap_or("t");
     let mut lines = Vec::new();
     for para in tx.element_children().filter(|el| el.local_name() == "p") {
-        lines.extend(cell_lines(pkg, part, para, fonts, header, emphasis_bold, dpi));
+        lines.extend(cell_lines(
+            pkg,
+            part,
+            para,
+            fonts,
+            header,
+            emphasis_bold,
+            light_text,
+            dpi,
+        ));
     }
     paint_text_block(
         &lines,
@@ -10775,6 +10903,7 @@ fn cell_lines(
     fonts: &MinorFonts,
     header: bool,
     emphasis_bold: bool,
+    light_text: bool,
     dpi: RenderDpi,
 ) -> Vec<TextLine> {
     let rpr = run_rpr(para);
@@ -10790,7 +10919,8 @@ fn cell_lines(
             if (header || emphasis_bold) && rpr.and_then(|el| el.attr("b")).is_none() {
                 line.bold = true;
             }
-            if header && rpr.and_then(|el| el.child_by_local("solidFill")).is_none() {
+            if (header || light_text) && rpr.and_then(|el| el.child_by_local("solidFill")).is_none()
+            {
                 line.color = [255, 255, 255];
             }
             line
@@ -10807,7 +10937,7 @@ fn cell_line(
     header: bool,
     dpi: RenderDpi,
 ) -> Option<TextLine> {
-    cell_lines(pkg, part, para, fonts, header, false, dpi)
+    cell_lines(pkg, part, para, fonts, header, false, false, dpi)
         .into_iter()
         .next()
 }

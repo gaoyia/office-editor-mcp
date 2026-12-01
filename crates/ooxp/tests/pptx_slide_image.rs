@@ -5465,7 +5465,74 @@ fn table_no_style_table_grid_reuses_default_grid() {
     assert_eq!(default, grid, "Table Grid should match the no-style default grid");
 }
 
+const DARK_STYLE_1_BASE: &str = "{E8034E78-7F5D-4C2E-B375-FC64B27BC917}";
+const DARK_STYLE_1_ACCENT1: &str = "{125E5076-3810-47DD-B79F-674D7AD40C01}";
+const DARK_STYLE_1_ACCENT2: &str = "{37CE84F3-28C3-443E-9E96-99CF82512B78}";
 const DARK_STYLE_2_BASE: &str = "{5202B0CA-FC54-4496-8BCA-5EF66A818D29}";
+
+#[test]
+fn table_dark_style1_base_uses_dk1_header_60_80_bands_and_white_bar() {
+    let (w, rgb) = export_table_style_id("style-dk1-base", DARK_STYLE_1_BASE);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [231, 231, 231]);
+    // 表头底边 2px 实心白条；没有竖线和正文内横线，也没有上下外框条。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 287), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [203, 203, 203]);
+}
+
+#[test]
+fn table_dark_style1_accent1_shades_body_toward_black() {
+    let (w, rgb) = export_table_style_id("style-dk1-accent1", DARK_STYLE_1_ACCENT1);
+    // 表头仍是 dk1，不是 accent1。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [61, 102, 150]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [61, 102, 150]);
+}
+
+#[test]
+fn table_dark_style1_accent2_follows_theme_accent2_body() {
+    let (w, rgb) = export_table_style_id("style-dk1-accent2", DARK_STYLE_1_ACCENT2);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [153, 62, 60]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [255, 255, 255]);
+}
+
+#[test]
+fn table_dark_style1_header_and_body_text_are_light() {
+    let (w, empty) = export_table_style_id("style-dk1-text-empty", DARK_STYLE_1_ACCENT1);
+    let (w2, painted) = export_style_table_slide_letters("style-dk1-text", |xml| {
+        inject_table_style_id(xml, DARK_STYLE_1_ACCENT1)
+    });
+    assert_eq!(w, w2);
+    let header = (192 + 8, 96 + 8, 192 + 96 - 8, 96 + 64 - 8);
+    let body = (192 + 8, 96 + 64 + 8, 192 + 96 - 8, 96 + 128 - 8);
+    let last = (192 + 8, 96 + 128 + 8, 192 + 96 - 8, 96 + 192 - 8);
+    let empty_header_white = count_color(&empty, w, header.0, header.1, header.2, header.3, [255, 255, 255]);
+    let header_white = count_color(&painted, w, header.0, header.1, header.2, header.3, [255, 255, 255]);
+    let body_white = count_color(&painted, w, body.0, body.1, body.2, body.3, [255, 255, 255]);
+    let body_black = count_color(&painted, w, body.0, body.1, body.2, body.3, [0, 0, 0]);
+    let last_white = count_color(&painted, w, last.0, last.1, last.2, last.3, [255, 255, 255]);
+    let last_black = count_color(&painted, w, last.0, last.1, last.2, last.3, [0, 0, 0]);
+    assert_eq!(empty_header_white, 0, "empty header should stay dk1, white={empty_header_white}");
+    assert!(header_white > 20, "header text should be light, white={header_white}");
+    assert!(body_white > 20, "body text should be light, white={body_white}");
+    assert_eq!(body_black, 0, "body text should not stay black, black={body_black}");
+    assert!(last_white > 20, "last body text should be light, white={last_white}");
+    assert_eq!(last_black, 0, "last body text should not stay black, black={last_black}");
+}
 
 #[test]
 fn table_dark_style2_base_uses_dk1_header_and_60_80_bands() {
