@@ -4944,7 +4944,9 @@ fn second_section_page_start_restarts() {
 
 #[cfg(windows)]
 #[test]
-fn continuous_section_is_not_implemented() {
+fn continuous_section_exports_each_page() {
+    // Official ExportAsFixedFormat starts a new page at a continuous break
+    // (A on page 1, B on page 2). Do not invent same-page mid-flow packing.
     let src = tmp("sect-cont-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -4957,6 +4959,56 @@ fn continuous_section_is_not_implemented() {
         &src,
         json!([{ "op": "insertSection", "id": id, "type": "continuous" }]),
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (w1, h1, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_eq!((w1, h1), (794, 1123));
+    assert_eq!((w2, h2), (794, 1123));
+    let a = ink_box(&rgb1, w1, h1);
+    assert_eq!(a.0, 96, "page 1 A left");
+    assert!((80..=110).contains(&a.1), "page 1 A top {}", a.1);
+    let b = ink_box(&rgb2, w2, h2);
+    assert!(
+        (96..=97).contains(&b.0),
+        "page 2 B left should stay near 96, got {}",
+        b.0
+    );
+    assert!((80..=110).contains(&b.1), "page 2 B top {}", b.1);
+    assert_ne!(rgb1, rgb2, "the two section pages should differ");
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn continuous_section_second_keeps_own_margin() {
+    // Official page 2 of a continuous break uses section 2's left margin
+    // (2880 twip near 192 px). Do not invent mid-page margin packing.
+    let src = tmp("sect-cont-margin-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "B"}] }
+    }));
+    let id = first_para_id(&src);
+    let base = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": id, "type": "continuous" }]),
+    );
+    let doc = apply_ops(
+        &base,
+        json!([{ "op": "setPageMargin", "id": "section:2", "left": 2880 }]),
+    );
+    let (w1, h1, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_eq!((w1, h1), (794, 1123));
+    assert_eq!((w2, h2), (794, 1123));
+    let a = ink_box(&rgb1, w1, h1);
+    assert_eq!(a.0, 96, "section 1 keeps default left margin");
+    let b = ink_box(&rgb2, w2, h2);
+    assert!(
+        (190..=194).contains(&b.0),
+        "section 2 left 2880 twip should be near 192 px, got {}",
+        b.0
+    );
 }
