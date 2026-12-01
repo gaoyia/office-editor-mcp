@@ -3586,10 +3586,10 @@ fn compound_stripes(kind: LineCompound, width: f64) -> Vec<(f64, f64)> {
             vec![(-width / 3.0, s), (width / 3.0, s)]
         }
         LineCompound::ThickThin => {
-            vec![(-0.25 * width, 0.5 * width), (0.375 * width, 0.25 * width)]
+            vec![(-0.375 * width, 0.25 * width), (0.25 * width, 0.5 * width)]
         }
         LineCompound::ThinThick => {
-            vec![(-0.375 * width, 0.25 * width), (0.25 * width, 0.5 * width)]
+            vec![(-0.25 * width, 0.5 * width), (0.375 * width, 0.25 * width)]
         }
         LineCompound::Tri => {
             let s = width / 5.0;
@@ -3598,28 +3598,151 @@ fn compound_stripes(kind: LineCompound, width: f64) -> Vec<(f64, f64)> {
     }
 }
 
+const LINE_MITER_LIMIT: f64 = 8.0;
+
+fn polyline_closed(pts: &[(f64, f64)]) -> bool {
+    pts.len() >= 3
+        && (pts[0].0 - pts[pts.len() - 1].0).hypot(pts[0].1 - pts[pts.len() - 1].1) <= 1e-9
+}
+
+fn dir_unit(from: (f64, f64), to: (f64, f64)) -> Option<(f64, f64)> {
+    let dx = to.0 - from.0;
+    let dy = to.1 - from.1;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len <= 1e-9 {
+        None
+    } else {
+        Some((dx / len, dy / len))
+    }
+}
+
+fn cw_normal(dir: (f64, f64)) -> (f64, f64) {
+    (dir.1, -dir.0)
+}
+
+fn offset_vertex(
+    prev: Option<(f64, f64)>,
+    curr: (f64, f64),
+    next: Option<(f64, f64)>,
+    offset: f64,
+) -> (f64, f64) {
+    let n_in = prev.and_then(|p| dir_unit(p, curr)).map(cw_normal);
+    let n_out = next.and_then(|p| dir_unit(curr, p)).map(cw_normal);
+    match (n_in, n_out) {
+        (None, None) => curr,
+        (Some(n), None) | (None, Some(n)) => (curr.0 + n.0 * offset, curr.1 + n.1 * offset),
+        (Some(n_in), Some(n_out)) => {
+            let den = 1.0 + n_in.0 * n_out.0 + n_in.1 * n_out.1;
+            if den.abs() <= 1e-6 {
+                return (curr.0 + n_out.0 * offset, curr.1 + n_out.1 * offset);
+            }
+            let mut mx = (n_in.0 + n_out.0) / den;
+            let mut my = (n_in.1 + n_out.1) / den;
+            let mlen = (mx * mx + my * my).sqrt();
+            if mlen > LINE_MITER_LIMIT {
+                let s = LINE_MITER_LIMIT / mlen;
+                mx *= s;
+                my *= s;
+            }
+            (curr.0 + mx * offset, curr.1 + my * offset)
+        }
+    }
+}
+
+/// 按相邻边法线求交得到尖角偏移。只用法线推每个顶点会让矩形复合线变成斜轨。
 fn offset_polyline(pts: &[(f64, f64)], offset: f64) -> Vec<(f64, f64)> {
     if offset == 0.0 || pts.len() < 2 {
         return pts.to_vec();
     }
+    let closed = polyline_closed(pts);
+    let end = if closed { pts.len() - 1 } else { pts.len() };
+    let work = &pts[..end];
+    if work.len() < 2 {
+        return pts.to_vec();
+    }
+    let n = work.len();
     let mut out = Vec::with_capacity(pts.len());
-    for i in 0..pts.len() {
-        let (dx, dy) = if i + 1 < pts.len() {
-            (pts[i + 1].0 - pts[i].0, pts[i + 1].1 - pts[i].1)
+    for i in 0..n {
+        let curr = work[i];
+        let prev = if i > 0 {
+            Some(work[i - 1])
+        } else if closed {
+            Some(work[n - 1])
         } else {
-            (pts[i].0 - pts[i - 1].0, pts[i].1 - pts[i - 1].1)
+            None
         };
-        let len = (dx * dx + dy * dy).sqrt();
-        if len <= 1e-9 {
-            out.push(pts[i]);
-            continue;
-        }
-        // 路径方向顺时针法线（y 向下）
-        let nx = dy / len;
-        let ny = -dx / len;
-        out.push((pts[i].0 + nx * offset, pts[i].1 + ny * offset));
+        let next = if i + 1 < n {
+            Some(work[i + 1])
+        } else if closed {
+            Some(work[0])
+        } else {
+            None
+        };
+        out.push(offset_vertex(prev, curr, next, offset));
+    }
+    if closed {
+        out.push(out[0]);
     }
     out
+}
+
+fn fill_stroke_miter(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    prev: (f64, f64),
+    curr: (f64, f64),
+    next: (f64, f64),
+    half: f64,
+    color: [u8; 3],
+) {
+    if half <= 0.0 {
+        return;
+    }
+    let Some(d_in) = dir_unit(prev, curr) else {
+        return;
+    };
+    let Some(d_out) = dir_unit(curr, next) else {
+        return;
+    };
+    let n_in = cw_normal(d_in);
+    let n_out = cw_normal(d_out);
+    let den = 1.0 + n_in.0 * n_out.0 + n_in.1 * n_out.1;
+    if den.abs() <= 1e-6 {
+        return;
+    }
+    let mx = (n_in.0 + n_out.0) / den;
+    let my = (n_in.1 + n_out.1) / den;
+    if (mx * mx + my * my).sqrt() > LINE_MITER_LIMIT {
+        return;
+    }
+    let a = (curr.0 + n_in.0 * half, curr.1 + n_in.1 * half);
+    let b = (curr.0 + mx * half, curr.1 + my * half);
+    let c = (curr.0 + n_out.0 * half, curr.1 + n_out.1 * half);
+    fill_poly(rgb, width, height, &[a, b, c], color);
+}
+
+fn stroke_miter_joins(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    pts: &[(f64, f64)],
+    half: f64,
+    color: [u8; 3],
+) {
+    let closed = polyline_closed(pts);
+    let n = if closed { pts.len() - 1 } else { pts.len() };
+    if n < 3 || half <= 0.0 {
+        return;
+    }
+    let start = if closed { 0 } else { 1 };
+    let end = if closed { n } else { n - 1 };
+    for i in start..end {
+        let prev = pts[(i + n - 1) % n];
+        let curr = pts[i];
+        let next = pts[(i + 1) % n];
+        fill_stroke_miter(rgb, width, height, prev, curr, next, half, color);
+    }
 }
 
 fn flatten_beziers(pts: &[(f32, f32)]) -> Vec<(f64, f64)> {
@@ -3864,16 +3987,19 @@ fn stroke_open_polyline(
     for w in pts.windows(2) {
         stroke_segment(rgb, width, height, w[0], w[1], stroke_f, cap, color);
     }
-    if pts.len() > 2 && cap != LineCapKind::Flat {
+    if cap == LineCapKind::Round && pts.len() > 2 {
         let half = stroke_f * 0.5;
-        for p in &pts[1..pts.len() - 1] {
+        let closed = polyline_closed(pts);
+        let last = if closed { pts.len() - 1 } else { pts.len() - 1 };
+        let start = if closed { 0 } else { 1 };
+        for p in &pts[start..last] {
             fill_disc(rgb, width, height, p.0, p.1, half, color);
         }
-    } else if pts.len() > 2 {
-        let half = stroke_f * 0.5;
-        for p in &pts[1..pts.len() - 1] {
-            fill_disc(rgb, width, height, p.0, p.1, half, color);
+        if closed {
+            fill_disc(rgb, width, height, pts[0].0, pts[0].1, half, color);
         }
+    } else {
+        stroke_miter_joins(rgb, width, height, pts, stroke_f * 0.5, color);
     }
 }
 
@@ -5200,6 +5326,54 @@ fn overlay_rect_line(
     Ok(())
 }
 
+fn paint_styled_ellipse_outline(
+    ln: &Element,
+    color: [u8; 3],
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    oval: &Oval,
+    turned: bool,
+) {
+    let Ok(style) = parse_line_style_from_ln(ln, oval.stroke_f) else {
+        return;
+    };
+    let cx = oval.x + oval.w / 2.0;
+    let cy = oval.y + oval.h / 2.0;
+    let rx = oval.w / 2.0;
+    let ry = oval.h / 2.0;
+    for (offset, stripe) in compound_stripes(style.compound, oval.stroke_f) {
+        if stripe <= 0.0 {
+            continue;
+        }
+        let crx = rx + offset;
+        let cry = ry + offset;
+        if crx <= 0.0 || cry <= 0.0 {
+            continue;
+        }
+        let stripe_oval = Oval {
+            x: cx - crx,
+            y: cy - cry,
+            w: crx * 2.0,
+            h: cry * 2.0,
+            fill: empty_fill(),
+            grad: None,
+            stroke: Some(color),
+            stroke_f: stripe,
+            ang: oval.ang,
+            flip_h: oval.flip_h,
+            flip_v: oval.flip_v,
+        };
+        let mut mask = blank_rgb_mask(width, height);
+        if turned {
+            paint_ellipse_turned_outline_mask(&mut mask, width, height, &stripe_oval);
+        } else {
+            paint_ellipse_outline_mask(&mut mask, width, height, &stripe_oval);
+        }
+        apply_solid_stroke_mask(rgb, width, height, &mask, color, 255);
+    }
+}
+
 fn overlay_ellipse_line(
     pkg: &Package,
     part: &str,
@@ -5211,12 +5385,20 @@ fn overlay_ellipse_line(
     oval: &Oval,
     turned: bool,
 ) -> Result<(), Error> {
-    let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? else {
-        return Ok(());
-    };
     if oval.stroke_f <= 0.0 || oval.w <= 0.0 || oval.h <= 0.0 {
         return Ok(());
     }
+    if let Some(ln) = sp_pr.child_by_local("ln") {
+        if ln_has_compound_or_end(ln) {
+            if let Ok(Some(color)) = stroke_color(sp_pr) {
+                paint_styled_ellipse_outline(ln, color, rgb, width, height, oval, turned);
+            }
+            return Ok(());
+        }
+    }
+    let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? else {
+        return Ok(());
+    };
     let mut mask = blank_rgb_mask(width, height);
     if turned {
         paint_ellipse_turned_outline_mask(&mut mask, width, height, oval);
@@ -8958,6 +9140,105 @@ fn paint_explicit_cell_diagonal(
     );
 }
 
+fn ln_same_compound_stroke(
+    pkg: &Package,
+    part: &str,
+    a: &Element,
+    b: &Element,
+    dpi: RenderDpi,
+) -> bool {
+    if a.child_by_local("noFill").is_some() || b.child_by_local("noFill").is_some() {
+        return false;
+    }
+    if !ln_has_compound_or_end(a) || !ln_has_compound_or_end(b) {
+        return false;
+    }
+    let Some(ca) = a
+        .child_by_local("solidFill")
+        .and_then(|fill| solid_fill_rgb(pkg, part, fill))
+    else {
+        return false;
+    };
+    let Some(cb) = b
+        .child_by_local("solidFill")
+        .and_then(|fill| solid_fill_rgb(pkg, part, fill))
+    else {
+        return false;
+    };
+    if ca != cb {
+        return false;
+    }
+    let wa: i64 = a.attr("w").and_then(|raw| raw.parse().ok()).unwrap_or(9525);
+    let wb: i64 = b.attr("w").and_then(|raw| raw.parse().ok()).unwrap_or(9525);
+    if wa != wb {
+        return false;
+    }
+    let fa = emu_f(wa, dpi).max(0.0);
+    let fb = emu_f(wb, dpi).max(0.0);
+    let Ok(sa) = parse_line_style_from_ln(a, fa) else {
+        return false;
+    };
+    let Ok(sb) = parse_line_style_from_ln(b, fb) else {
+        return false;
+    };
+    sa.cap == sb.cap && sa.compound == sb.compound && sa.dash == sb.dash
+}
+
+/// 四边同款复合线按闭合矩形出图，尖角才能相接；否则仍按单边画。
+fn paint_matching_cell_compound_rect(
+    pkg: &Package,
+    part: &str,
+    pr: &Element,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    dpi: RenderDpi,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+) -> bool {
+    let Some(ln_l) = pr.child_by_local("lnL") else {
+        return false;
+    };
+    let Some(ln_r) = pr.child_by_local("lnR") else {
+        return false;
+    };
+    let Some(ln_t) = pr.child_by_local("lnT") else {
+        return false;
+    };
+    let Some(ln_b) = pr.child_by_local("lnB") else {
+        return false;
+    };
+    if !ln_has_compound_or_end(ln_l) {
+        return false;
+    }
+    if !ln_same_compound_stroke(pkg, part, ln_l, ln_r, dpi)
+        || !ln_same_compound_stroke(pkg, part, ln_l, ln_t, dpi)
+        || !ln_same_compound_stroke(pkg, part, ln_l, ln_b, dpi)
+    {
+        return false;
+    }
+    let Some(color) = ln_l
+        .child_by_local("solidFill")
+        .and_then(|fill| solid_fill_rgb(pkg, part, fill))
+    else {
+        return false;
+    };
+    let w_emu: i64 = ln_l.attr("w").and_then(|raw| raw.parse().ok()).unwrap_or(9525);
+    let stroke_f = emu_f(w_emu, dpi).max(0.0);
+    let outline = rect_outline_pts(x0, y0, x1 - x0, y1 - y0);
+    paint_styled_ln_polylines(
+        ln_l,
+        color,
+        stroke_f,
+        rgb,
+        width,
+        height,
+        &[outline.as_slice()],
+    )
+}
+
 /// 单元格显式边框：正交实线按已有描边色和 EMU 线宽出图；已知 prstDash 复用已有虚线折线路；
 /// 对角线 lnTlToBr / lnBlToTr 同样出图。未知虚线省略，不整页失败。
 fn paint_explicit_table_borders(
@@ -8979,10 +9260,14 @@ fn paint_explicit_table_borders(
         let y0 = ys[span.row];
         let x1 = xs[span.col + span.col_span];
         let y1 = ys[span.row + span.row_span];
-        paint_explicit_cell_edge(pkg, part, pr, "lnL", true, x0, y0, y1, dpi, rgb, width, height);
-        paint_explicit_cell_edge(pkg, part, pr, "lnR", true, x1, y0, y1, dpi, rgb, width, height);
-        paint_explicit_cell_edge(pkg, part, pr, "lnT", false, y0, x0, x1, dpi, rgb, width, height);
-        paint_explicit_cell_edge(pkg, part, pr, "lnB", false, y1, x0, x1, dpi, rgb, width, height);
+        if !paint_matching_cell_compound_rect(
+            pkg, part, pr, x0, y0, x1, y1, dpi, rgb, width, height,
+        ) {
+            paint_explicit_cell_edge(pkg, part, pr, "lnL", true, x0, y0, y1, dpi, rgb, width, height);
+            paint_explicit_cell_edge(pkg, part, pr, "lnR", true, x1, y0, y1, dpi, rgb, width, height);
+            paint_explicit_cell_edge(pkg, part, pr, "lnT", false, y0, x0, x1, dpi, rgb, width, height);
+            paint_explicit_cell_edge(pkg, part, pr, "lnB", false, y1, x0, x1, dpi, rgb, width, height);
+        }
         paint_explicit_cell_diagonal(pkg, part, pr, "lnTlToBr", x0, y0, x1, y1, dpi, rgb, width, height);
         paint_explicit_cell_diagonal(pkg, part, pr, "lnBlToTr", x0, y1, x1, y0, dpi, rgb, width, height);
     }

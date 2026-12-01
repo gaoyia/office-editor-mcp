@@ -12387,6 +12387,129 @@ fn table_double_compound_paints_two_tracks() {
     );
 }
 
+fn first_red_y(rgb: &[u8], w: u32, x: u32, y0: u32, y1: u32) -> Option<u32> {
+    (y0..=y1).find(|&y| is_red_stroke(pixel(rgb, w, x, y)))
+}
+
+fn red_run_widths(runs: &[(u32, u32)]) -> Vec<u32> {
+    runs.iter().map(|(a, b)| b + 1 - a).collect()
+}
+
+/// Official compound rails on an axis-aligned rect stay axis-aligned and meet at a square miter.
+#[test]
+fn rect_double_compound_rails_stay_axis_aligned_and_corners_meet() {
+    let (w, rgb) = export_rect_cmpd("rect-cmpd-dbl-miter", "dbl", "");
+    // style_rect_deck is (96,96)-(480,288). Outer top rail y must be the same at both sides.
+    let y_left = first_red_y(&rgb, w, 150, 80, 110).expect("left top rail");
+    let y_right = first_red_y(&rgb, w, 420, 80, 110).expect("right top rail");
+    assert!(
+        y_left.abs_diff(y_right) <= 1,
+        "top outer rail is skewed: left y={y_left} right y={y_right}"
+    );
+    let ink = (120..=450)
+        .filter(|&x| is_red_stroke(pixel(&rgb, w, x, y_left)))
+        .count();
+    assert!(
+        ink >= 300,
+        "top rail should be a continuous axis-aligned bar, ink={ink} y={y_left}"
+    );
+    let mut corner = 0u32;
+    for y in 90..=96 {
+        for x in 90..=96 {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                corner += 1;
+            }
+        }
+    }
+    assert!(
+        corner >= 8,
+        "outer corner miter should meet, corner={corner}"
+    );
+}
+
+/// Official thickThin on a closed rect is thick on the outside, thin on the inside.
+#[test]
+fn rect_thick_thin_compound_is_thick_on_the_outside() {
+    let (w, rgb) = export_rect_cmpd("rect-cmpd-thickthin-side", "thickThin", "");
+    let runs = red_runs_on_col(&rgb, w, 288, 80, 130);
+    assert!(
+        runs.len() >= 2,
+        "thickThin should paint two tracks on the top edge, runs={runs:?}"
+    );
+    let widths = red_run_widths(&runs);
+    assert!(
+        widths[0] + 1 >= widths[1] && widths[0] >= 3 && widths[1] <= widths[0].saturating_sub(2),
+        "outer track should be thicker than the inner track, widths={widths:?} runs={runs:?}"
+    );
+}
+
+fn export_ellipse_cmpd(tag: &str, cmpd: &str) -> (u32, Vec<u8>) {
+    let src = style_rect_deck(&format!("{tag}-src"), None);
+    let painted = tmp(&format!("{tag}-painted"));
+    let ln = format!(
+        concat!(
+            r#"<a:solidFill><a:srgbClr val="EEF6FF"/></a:solidFill>"#,
+            r#"<a:ln w="76200" cap="flat" cmpd="{cmpd}" algn="ctr">"#,
+            r#"<a:solidFill><a:srgbClr val="CC0000"/></a:solidFill>"#,
+            "</a:ln>",
+        ),
+        cmpd = cmpd
+    );
+    rewrite_slide(&src, &painted, |xml| {
+        let xml = xml.replacen(r#"prst="rect""#, r#"prst="ellipse""#, 1);
+        xml.replacen("<a:noFill/><a:ln><a:noFill/></a:ln>", &ln, 1)
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+#[test]
+fn ellipse_double_compound_paints_two_concentric_rings() {
+    let (w, rgb) = export_ellipse_cmpd("ellipse-cmpd-dbl-rings", "dbl");
+    assert_eq!(pixel(&rgb, w, 288, 192), [0xEE, 0xF6, 0xFF], "fill should stay");
+    // Mid-width vertical scan should hit outer/inner at the top and again at the bottom.
+    let runs = red_runs_on_col(&rgb, w, 288, 80, 310);
+    assert!(
+        runs.len() >= 4,
+        "ellipse double compound should paint two concentric rings, runs={runs:?}"
+    );
+    let top_y = first_red_y(&rgb, w, 288, 80, 130).expect("ellipse top outer");
+    assert!(
+        (90..=100).contains(&top_y),
+        "outer ring should sit on the ellipse box, top_y={top_y}"
+    );
+}
+
+#[test]
+fn table_double_compound_corners_meet() {
+    let edges = concat!(
+        r#"<a:lnL w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnL>"#,
+        r#"<a:lnR w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnR>"#,
+        r#"<a:lnT w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnT>"#,
+        r#"<a:lnB w="76200" cap="flat" cmpd="dbl" algn="ctr"><a:solidFill><a:srgbClr val="CC0000"/></a:solidFill><a:prstDash val="solid"/></a:lnB>"#,
+    );
+    let (w, rgb) = export_plain_table("tbl-cmpd-dbl-miter", |xml| {
+        with_first_tcpr_inner(strip_table_style(xml), edges)
+    });
+    let y_left = first_red_y(&rgb, w, 150, 80, 110).expect("table left top rail");
+    let y_right = first_red_y(&rgb, w, 400, 80, 110).expect("table right top rail");
+    assert!(
+        y_left.abs_diff(y_right) <= 1,
+        "table top rail is skewed: left y={y_left} right y={y_right}"
+    );
+    let mut corner = 0u32;
+    for y in 90..=100 {
+        for x in 90..=100 {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                corner += 1;
+            }
+        }
+    }
+    assert!(
+        corner >= 8,
+        "table compound corners should meet, corner={corner}"
+    );
+}
+
 #[test]
 fn line_shape_triangle_ends_are_wider_than_the_shaft() {
     let src = tmp("line-ends-tri-src");
