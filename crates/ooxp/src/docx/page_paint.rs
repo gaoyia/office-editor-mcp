@@ -4,7 +4,7 @@
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
 //! 单节或多节（nextPage 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
-//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；VML（w:pict）水印仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制编号；脚注跟引用同页，超出一页则不拆条、整页 NI）。罗马数字/芝加哥编号、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵与普通数学斜体）已画；重音、极限、方程阵列、前置上下标、斜线/无杠分式、自定义括号与其它 OMML 结构仍 NI。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter）已画；rightVertical、复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节、节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
+//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；页眉 VML（w:pict）文字路径水印（position:absolute，按样式宽高放在页边距左上与页眉顶距，按 textpath 字号勾边，宽度超出时压进形状宽度；不发明页心居中、旋转或冲蚀填充）已画；其它 VML pict 仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制编号；脚注跟引用同页，超出一页则不拆条、整页 NI）。罗马数字/芝加哥编号、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵与普通数学斜体）已画；重音、极限、方程阵列、前置上下标、斜线/无杠分式、自定义括号与其它 OMML 结构仍 NI。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter）已画；rightVertical、复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节、节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
 //! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
@@ -4243,8 +4243,32 @@ fn push_para_parts_with_fields(
                             }
                             parts.push(ruby_part(grandchild, &fonts, color, bold)?);
                         }
-                        "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" | "object"
-                        | "pict" => return Err(unsupported()),
+                        "pict" => {
+                            if open.is_some() {
+                                return Err(unsupported());
+                            }
+                            if saw_text {
+                                push_resolved_text(
+                                    parts,
+                                    std::mem::take(&mut pending_text),
+                                    sz,
+                                    &fonts,
+                                    color,
+                                    color_set,
+                                    bold,
+                                    bold_set,
+                                    sz_set,
+                                    fonts_set,
+                                )?;
+                                saw_text = false;
+                            }
+                            floats.push(parse_header_vml_textpath_watermark(
+                                doc_part, grandchild, dpi,
+                            )?);
+                        }
+                        "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" | "object" => {
+                            return Err(unsupported())
+                        }
                         _ => return Err(unsupported()),
                     }
                 }
@@ -5425,6 +5449,345 @@ fn sample_rgba_clamp(src: &[u8], width: u32, height: u32, x: i64, y: i64) -> [u8
     }
     let i = (y as usize * width as usize + x as usize) * 4;
     [src[i], src[i + 1], src[i + 2], src[i + 3]]
+}
+
+
+fn is_word_header_part(part: &str) -> bool {
+    let name = part
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(part)
+        .to_ascii_lowercase();
+    name.starts_with("header") && name.ends_with(".xml")
+}
+
+fn vml_style_value(style: &str, key: &str) -> Option<String> {
+    for part in style.split(';') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = part.split_once(':') else {
+            continue;
+        };
+        if k.trim().eq_ignore_ascii_case(key) {
+            return Some(v.trim().to_string());
+        }
+    }
+    None
+}
+
+fn vml_style_keys_supported(style: &str) -> Result<(), Error> {
+    for part in style.split(';') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let Some((k, _)) = part.split_once(':') else {
+            return Err(unsupported());
+        };
+        match k.trim().to_ascii_lowercase().as_str() {
+            "position" | "width" | "height" | "left" | "top" | "z-index" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
+fn parse_vml_pt(raw: &str, allow_zero: bool) -> Result<f64, Error> {
+    let raw = raw.trim();
+    let Some(num) = raw
+        .strip_suffix("pt")
+        .or_else(|| raw.strip_suffix("PT"))
+        .or_else(|| raw.strip_suffix("Pt"))
+    else {
+        return Err(unsupported());
+    };
+    let n: f64 = num.trim().parse().map_err(|_| unsupported())?;
+    if !n.is_finite() || n < 0.0 || (!allow_zero && n == 0.0) {
+        return Err(unsupported());
+    }
+    Ok(n)
+}
+
+fn pt_to_emu_round(pt: f64) -> Result<i64, Error> {
+    let emu = (pt * 12_700.0).round();
+    if !emu.is_finite() || emu < 0.0 || emu > 1_000_000_000.0 {
+        return Err(unsupported());
+    }
+    Ok(emu as i64)
+}
+
+fn first_font_family(raw: &str) -> Result<String, Error> {
+    let first = raw.split(',').next().ok_or_else(unsupported)?.trim();
+    let name = first
+        .trim_matches(|c| c == '"' || c == '\'')
+        .trim();
+    if name.is_empty() {
+        return Err(unsupported());
+    }
+    Ok(name.to_string())
+}
+
+/// 页眉 `w:pict` 里带 `v:textpath` 的绝对定位文字水印。官方 ExportAsFixedFormat
+/// 把无 left/top 的 100pt×50pt 形状放在页左边距与页眉顶距，勾边画出字符串，
+/// 不页心居中、不旋转、不冲蚀填色。其它 VML pict 仍 NI。缺 `xmlns:v` 的包
+/// 官方打不开，不强制 Export；解析器对未绑定前缀仍可读时按同一排法画。
+fn parse_header_vml_textpath_watermark(
+    doc_part: &str,
+    pict: &Element,
+    dpi: RenderDpi,
+) -> Result<PendingFloat, Error> {
+    if !is_word_header_part(doc_part) {
+        return Err(unsupported());
+    }
+    let mut shape: Option<&Element> = None;
+    for child in pict.element_children() {
+        match child.local_name() {
+            "shape" => {
+                if shape.is_some() {
+                    return Err(unsupported());
+                }
+                shape = Some(child);
+            }
+            "shapetype" | "group" | "rect" | "oval" | "line" | "imagedata" => {
+                return Err(unsupported());
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    let shape = shape.ok_or_else(unsupported)?;
+    for (name, value) in shape.attrs.iter() {
+        match local_of(name) {
+            "id" | "style" | "type" => {}
+            "filled" | "stroked" | "fillcolor" | "strokecolor" | "strokeweight" => {
+                return Err(unsupported());
+            }
+            _ => {
+                if !value.is_empty() {
+                    return Err(unsupported());
+                }
+            }
+        }
+    }
+    if let Some(typ) = shape.attr_local("type") {
+        let typ = typ.trim();
+        if !typ.is_empty() && typ != "#_x0000_t136" {
+            return Err(unsupported());
+        }
+    }
+    let style = shape.attr_local("style").ok_or_else(unsupported)?;
+    vml_style_keys_supported(style)?;
+    let pos = vml_style_value(style, "position").ok_or_else(unsupported)?;
+    if !pos.eq_ignore_ascii_case("absolute") {
+        return Err(unsupported());
+    }
+    let width_pt = parse_vml_pt(&vml_style_value(style, "width").ok_or_else(unsupported)?, false)?;
+    let height_pt = parse_vml_pt(&vml_style_value(style, "height").ok_or_else(unsupported)?, false)?;
+    let left_pt = match vml_style_value(style, "left") {
+        None => 0.0,
+        Some(raw) => parse_vml_pt(&raw, true)?,
+    };
+    let top_pt = match vml_style_value(style, "top") {
+        None => 0.0,
+        Some(raw) => parse_vml_pt(&raw, true)?,
+    };
+    let mut textpath: Option<&Element> = None;
+    for child in shape.element_children() {
+        match child.local_name() {
+            "textpath" => {
+                if textpath.is_some() {
+                    return Err(unsupported());
+                }
+                textpath = Some(child);
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    let textpath = textpath.ok_or_else(unsupported)?;
+    if textpath.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    for (name, _) in textpath.attrs.iter() {
+        match local_of(name) {
+            "style" | "string" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    let text = textpath
+        .attr_local("string")
+        .ok_or_else(unsupported)?;
+    if text.is_empty() {
+        return Err(unsupported());
+    }
+    let tp_style = textpath.attr_local("style").unwrap_or("");
+    for part in tp_style.split(';') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let Some((k, _)) = part.split_once(':') else {
+            return Err(unsupported());
+        };
+        match k.trim().to_ascii_lowercase().as_str() {
+            "font-family" | "font-size" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    let font = first_font_family(
+        &vml_style_value(tp_style, "font-family").ok_or_else(unsupported)?,
+    )?;
+    let size_pt = parse_vml_pt(
+        &vml_style_value(tp_style, "font-size").ok_or_else(unsupported)?,
+        false,
+    )?;
+    let cx_emu = pt_to_emu_round(width_pt)?;
+    let cy_emu = pt_to_emu_round(height_pt)?;
+    let left_emu = pt_to_emu_round(left_pt)?;
+    let top_emu = pt_to_emu_round(top_pt)?;
+    if cx_emu <= 0 || cy_emu <= 0 {
+        return Err(unsupported());
+    }
+    let width_px = emu_px(cx_emu, dpi)?;
+    let height_px = emu_px(cy_emu, dpi)?;
+    let rgba = render_vml_outlined_textpath(text, &font, size_pt, width_px, height_px, dpi)?;
+    Ok(PendingFloat {
+        cx_emu,
+        cy_emu,
+        width_px,
+        height_px,
+        rgba,
+        wrap: FloatWrap::None,
+        side: WrapSide::Both,
+        dist_t: 0,
+        dist_b: 0,
+        dist_l: 0,
+        dist_r: 0,
+        behind: true,
+        watermark: true,
+        layout_in_cell: false,
+        pos_h: FloatPosH::Offset {
+            from: HFrom::Margin,
+            emu: left_emu,
+        },
+        pos_v: FloatPosV::Offset {
+            from: VFrom::Margin,
+            emu: top_emu,
+        },
+    })
+}
+
+fn render_vml_outlined_textpath(
+    text: &str,
+    font: &str,
+    size_pt: f64,
+    width_px: u32,
+    height_px: u32,
+    dpi: RenderDpi,
+) -> Result<Vec<u8>, Error> {
+    let sz = (size_pt * 2.0).round();
+    if !sz.is_finite() || sz < 1.0 || sz > 512.0 {
+        return Err(unsupported());
+    }
+    let face = open_run_face(sz as u32, dpi, font, false)?;
+    let natural = face.typo_width(text);
+    if !natural.is_finite() || natural <= 0.0 {
+        return Err(unsupported());
+    }
+    let src_w = natural.ceil() as u32;
+    if src_w == 0 || src_w > MAX_PX as u32 || height_px == 0 {
+        return Err(unsupported());
+    }
+    let mut src = vec![0u8; src_w as usize * height_px as usize * 4];
+    // Face.draw 的 top 是 typo 行框顶（Calibri 为 2500/2048 em）。官方 textpath
+    // 把 1em 字身顶对齐到形状顶，不把 typo 行距空档算进页眉。
+    let typo_cell = face.cell_height().unwrap_or_else(|| face.em_box());
+    let em_px = dpi.pt_to_px_font(size_pt);
+    let text_top = -(typo_cell - em_px).max(0.0);
+    // VML 缺省 stroke weight 0.75pt、黑色勾边、白色填充；不发明冲蚀灰或旋转。
+    let stroke_px = dpi.pt_to_px_font(0.75).max(0.75);
+    const DIRS: [(f64, f64); 16] = [
+        (1.0, 0.0),
+        (0.92387953251, 0.38268343236),
+        (0.70710678118, 0.70710678118),
+        (0.38268343236, 0.92387953251),
+        (0.0, 1.0),
+        (-0.38268343236, 0.92387953251),
+        (-0.70710678118, 0.70710678118),
+        (-0.92387953251, 0.38268343236),
+        (-1.0, 0.0),
+        (-0.92387953251, -0.38268343236),
+        (-0.70710678118, -0.70710678118),
+        (-0.38268343236, -0.92387953251),
+        (0.0, -1.0),
+        (0.38268343236, -0.92387953251),
+        (0.70710678118, -0.70710678118),
+        (0.92387953251, -0.38268343236),
+    ];
+    for (cx, cy) in DIRS {
+        let dx = cx * stroke_px;
+        let dy = cy * stroke_px;
+        face.draw(text, dx, text_top + dy, [0, 0, 0], |px, py, color, cov| {
+            blend_rgba(&mut src, src_w, height_px, px, py, color, cov);
+        });
+    }
+    face.draw(text, 0.0, text_top, [255, 255, 255], |px, py, color, cov| {
+        blend_rgba(&mut src, src_w, height_px, px, py, color, cov);
+    });
+    // 白色填充打成透明，只留黑色勾边（含抗锯齿）。
+    for px in src.chunks_exact_mut(4) {
+        let a = px[3];
+        if a == 0 {
+            continue;
+        }
+        let lum = u16::from(px[0]).min(u16::from(px[1])).min(u16::from(px[2]));
+        let stroke_a = u16::from(a) * (255 - lum) / 255;
+        if stroke_a == 0 {
+            px.fill(0);
+        } else {
+            px[0] = 0;
+            px[1] = 0;
+            px[2] = 0;
+            px[3] = stroke_a as u8;
+        }
+    }
+    if src_w == width_px {
+        return Ok(src);
+    }
+    // 自然宽度超出形状时压进形状宽度（官方 100pt 盒刚好装满 DRAFT）；不拉高。
+    if (src_w as f64) <= f64::from(width_px) {
+        let mut out = vec![0u8; width_px as usize * height_px as usize * 4];
+        for y in 0..height_px as usize {
+            let s = y * src_w as usize * 4;
+            let d = y * width_px as usize * 4;
+            out[d..d + src_w as usize * 4].copy_from_slice(&src[s..s + src_w as usize * 4]);
+        }
+        return Ok(out);
+    }
+    Ok(scale_rgba_x(&src, src_w, height_px, width_px))
+}
+
+fn scale_rgba_x(src: &[u8], src_w: u32, height: u32, dst_w: u32) -> Vec<u8> {
+    let mut out = vec![0u8; dst_w as usize * height as usize * 4];
+    let sw = f64::from(src_w);
+    let dw = f64::from(dst_w);
+    for y in 0..height as usize {
+        for x in 0..dst_w as usize {
+            let sx = (x as f64 + 0.5) * sw / dw - 0.5;
+            let x0 = sx.floor();
+            let t = sx - x0;
+            let i0 = x0.clamp(0.0, sw - 1.0) as usize;
+            let i1 = (i0 + 1).min(src_w as usize - 1);
+            let s0 = (y * src_w as usize + i0) * 4;
+            let s1 = (y * src_w as usize + i1) * 4;
+            let d = (y * dst_w as usize + x) * 4;
+            for k in 0..4 {
+                let v = (1.0 - t) * f64::from(src[s0 + k]) + t * f64::from(src[s1 + k]);
+                out[d + k] = v.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
 }
 
 fn render_text_watermark(

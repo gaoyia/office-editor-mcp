@@ -3846,7 +3846,7 @@ fn picture_watermark_is_drawn_centered() {
 
 #[cfg(windows)]
 #[test]
-fn vml_pict_watermark_is_not_implemented() {
+fn vml_pict_watermark_is_drawn_at_header_origin() {
     let src = tmp("wm-vml0");
     run_ok(json!({
         "schemaVersion": 1,
@@ -3858,6 +3858,16 @@ fn vml_pict_watermark_is_not_implemented() {
         }
     }));
     let doc = rewrite_header_xml(&src, "wm-vml", |xml| {
+        // 缺 xmlns:v 的同一 pict 官方打不开，不强制 Export。补合法命名空间后官方可打开。
+        let xml = if xml.contains("xmlns:v=") {
+            xml.to_string()
+        } else {
+            xml.replacen(
+                "<w:hdr",
+                r#"<w:hdr xmlns:v="urn:schemas-microsoft-com:vml""#,
+                1,
+            )
+        };
         let needle = "</w:p>";
         let pos = xml.find(needle).expect("header para");
         let pict = concat!(
@@ -3868,8 +3878,61 @@ fn vml_pict_watermark_is_not_implemented() {
         );
         format!("{}{}{}", &xml[..pos], pict, &xml[pos..])
     });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 120, 120).expect("body A");
+    assert_eq!(a, (96, 101, 9, 9), "body A box={a:?}");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    let (x, y, bw, bh) = ink_box_excluding_a(&rgb, 794, 1123, a).expect("VML watermark ink");
+    let cx = x + bw / 2;
+    let cy = y + bh / 2;
+    assert!(
+        x <= 110 && (45..70).contains(&y) && (120..150).contains(&bw) && (35..70).contains(&bh),
+        "VML textpath should sit at the left margin / header band in the 100pt x 50pt box, got box=({x},{y},{bw},{bh})"
+    );
+    assert!(
+        cx < 250 && cy < 200,
+        "do not invent page-centered DML watermark packing, got box=({x},{y},{bw},{bh}) center=({cx},{cy})"
+    );
+}
+
+fn ink_box_excluding_a(
+    rgb: &[u8],
+    w: u32,
+    h: u32,
+    a: (u32, u32, u32, u32),
+) -> Option<(u32, u32, u32, u32)> {
+    let (ax, ay, aw, ah) = a;
+    let ax1 = ax.saturating_add(aw);
+    let ay1 = ay.saturating_add(ah);
+    let mut minx = w;
+    let mut miny = h;
+    let mut maxx = 0u32;
+    let mut maxy = 0u32;
+    let mut found = false;
+    for yy in 0..h {
+        for xx in 0..w {
+            if xx >= ax && xx < ax1 && yy >= ay && yy < ay1 {
+                continue;
+            }
+            if pixel(rgb, w, xx, yy) == [255, 255, 255] {
+                continue;
+            }
+            found = true;
+            minx = minx.min(xx);
+            miny = miny.min(yy);
+            maxx = maxx.max(xx);
+            maxy = maxy.max(yy);
+        }
+    }
+    if found {
+        Some((minx, miny, maxx - minx + 1, maxy - miny + 1))
+    } else {
+        None
+    }
 }
 
 fn insert_note_on_first_para(src: &std::path::Path, tag: &str, op: &str, text: &str) -> PathBuf {
