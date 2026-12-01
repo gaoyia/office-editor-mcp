@@ -2603,6 +2603,150 @@ fn table_style_theme_fill_is_applied() {
 
 #[cfg(windows)]
 #[test]
+fn table_style_theme_fill_last_row_is_applied() {
+    let src = tmp("style-theme-fill-last");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{ "cells": empty_cells(2, 2) }],
+            "theme": {}
+        }
+    }));
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="ThemeLast">"#,
+            r#"<w:name w:val="ThemeLast"/>"#,
+            r#"<w:tblStylePr w:type="lastRow">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent3"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:ThemeLast",
+            "look": {
+                "firstRow": false,
+                "lastRow": true,
+                "firstColumn": false,
+                "lastColumn": false,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let fill = [155u8, 187, 89];
+    assert_eq!(pixel(&rgb, 794, 144, 123), [255, 255, 255], "first row");
+    assert_eq!(pixel(&rgb, 794, 144, 141), fill, "last row themeFill accent3");
+    assert_eq!(pixel(&rgb, 794, 240, 141), fill, "last row second cell");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_style_theme_fill_first_col_is_applied() {
+    let src = tmp("style-theme-fill-firstcol");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{ "cells": empty_cells(2, 2) }],
+            "theme": {}
+        }
+    }));
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="ThemeFirstCol">"#,
+            r#"<w:name w:val="ThemeFirstCol"/>"#,
+            r#"<w:tblStylePr w:type="firstCol">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent4"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:ThemeFirstCol",
+            "look": {
+                "firstRow": false,
+                "lastRow": false,
+                "firstColumn": true,
+                "lastColumn": false,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let fill = [128u8, 100, 162];
+    assert_eq!(pixel(&rgb, 794, 144, 123), fill, "first col themeFill accent4");
+    assert_eq!(pixel(&rgb, 794, 144, 141), fill, "first col second row");
+    assert_eq!(pixel(&rgb, 794, 240, 123), [255, 255, 255], "second col");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_style_theme_fill_last_col_is_applied() {
+    let src = tmp("style-theme-fill-lastcol");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "" }],
+            "tables": [{ "cells": empty_cells(2, 2) }],
+            "theme": {}
+        }
+    }));
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="ThemeLastCol">"#,
+            r#"<w:name w:val="ThemeLastCol"/>"#,
+            r#"<w:tblStylePr w:type="lastCol">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent5"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:ThemeLastCol",
+            "look": {
+                "firstRow": false,
+                "lastRow": false,
+                "firstColumn": false,
+                "lastColumn": true,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_w, _h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let fill = [75u8, 172, 198];
+    assert_eq!(pixel(&rgb, 794, 240, 123), fill, "last col themeFill accent5");
+    assert_eq!(pixel(&rgb, 794, 240, 141), fill, "last col second row");
+    assert_eq!(pixel(&rgb, 794, 144, 123), [255, 255, 255], "first col");
+}
+
+#[cfg(windows)]
+#[test]
 fn table_style_theme_fill_shade_is_not_implemented() {
     let src = tmp("style-theme-fill-shade");
     run_ok(json!({
