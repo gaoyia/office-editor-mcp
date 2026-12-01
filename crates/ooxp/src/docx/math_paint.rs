@@ -278,8 +278,8 @@ fn layout_node(
         MathNode::LimLow { e, lim } => layout_lim(e, lim, false, sz, display, dpi),
         MathNode::LimUpp { e, lim } => layout_lim(e, lim, true, sz, display, dpi),
         MathNode::EqArr { rows } => layout_eq_arr(rows, sz, display, dpi),
-        MathNode::SPre { .. }
-        | MathNode::Phant { .. }
+        MathNode::SPre { e, sub, sup } => layout_s_pre(e, sub, sup, sz, display, dpi),
+        MathNode::Phant { .. }
         | MathNode::BorderBox { .. }
         | MathNode::Other { .. } => Err(unsupported()),
     }
@@ -488,6 +488,83 @@ fn layout_eq_arr(
         glyphs,
         rules,
     })
+}
+
+
+/// Official Word 16 ExportAsFixedFormat of display `m:sPre` (base "x",
+/// sub "n", sup "2") keeps the base at the same typo place as unaccented
+/// math and paints script-size sub/sup in a column immediately left of
+/// the base, right-aligned on the typo width of the wider script.
+/// Vertical shifts match post-scripts. Do not invent fences.
+fn layout_s_pre(
+    e: &[MathNode],
+    sub: &[MathNode],
+    sup: &[MathNode],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let base = layout_seq(e, sz, display, dpi)?;
+    let ss = script_sz(sz);
+    let sub = if sub.is_empty() {
+        None
+    } else {
+        Some(layout_seq(sub, ss, false, dpi)?)
+    };
+    let sup = if sup.is_empty() {
+        None
+    } else {
+        Some(layout_seq(sup, ss, false, dpi)?)
+    };
+    if sub.is_none() && sup.is_none() {
+        return Ok(base);
+    }
+    let script_w = sub
+        .as_ref()
+        .map(|b| b.width_twip)
+        .unwrap_or(0)
+        .max(sup.as_ref().map(|b| b.width_twip).unwrap_or(0));
+    let sup_shift = (base.ascent_twip * 2 / 5).max(line_advance_twip(ss)? / 3);
+    let sub_shift = (base.height_twip.saturating_sub(base.ascent_twip) * 2 / 5)
+        .max(line_advance_twip(ss)? / 4);
+    let mut ascent = base.ascent_twip;
+    let mut descent = base.height_twip.saturating_sub(base.ascent_twip);
+    if let Some(sup) = &sup {
+        ascent = ascent.max(sup.ascent_twip.saturating_add(sup_shift));
+    }
+    if let Some(sub) = &sub {
+        descent = descent.max(
+            sub.height_twip
+                .saturating_sub(sub.ascent_twip)
+                .saturating_add(sub_shift),
+        );
+    }
+    let height = ascent.saturating_add(descent).max(1);
+    let base_dy = ascent.saturating_sub(base.ascent_twip);
+    let base_w = base.width_twip;
+    let mut out = shift(base, script_w, base_dy);
+    if let Some(sup) = sup {
+        let top = ascent
+            .saturating_sub(sup.ascent_twip)
+            .saturating_sub(sup_shift);
+        let x = script_w.saturating_sub(sup.width_twip).max(0);
+        let s = shift(sup, x, top.max(0));
+        out.glyphs.extend(s.glyphs);
+        out.rules.extend(s.rules);
+    }
+    if let Some(sub) = sub {
+        let top = ascent
+            .saturating_add(sub_shift)
+            .saturating_sub(sub.ascent_twip);
+        let x = script_w.saturating_sub(sub.width_twip).max(0);
+        let s = shift(sub, x, top.max(0));
+        out.glyphs.extend(s.glyphs);
+        out.rules.extend(s.rules);
+    }
+    out.width_twip = script_w.saturating_add(base_w);
+    out.height_twip = height;
+    out.ascent_twip = ascent;
+    Ok(out)
 }
 
 fn is_combining_accent(s: &str) -> bool {

@@ -4957,6 +4957,110 @@ fn display_eq_arr_wide_is_centered() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn display_s_pre_is_drawn() {
+    let src = tmp("math-spre-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-spre",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "sPre",
+                "e": [{ "type": "text", "text": "x" }],
+                "sub": [{ "type": "text", "text": "n" }],
+                "sup": [{ "type": "text", "text": "2" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert_eq!(a.0, 96, "body origin box={a:?}");
+    assert!(
+        (98..=110).contains(&a.1),
+        "body A top should stay near the first-line origin, box={a:?}"
+    );
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for sPre n/2 to the left of x is (390,116)–(405,131).
+    // Do not require glyph-level pixel match; position and size should be close.
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 200).expect("display sPre");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display sPre should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 > 10 && math.2 < 32,
+        "sPre should be a compact pre-script cluster left of the base, box={math:?}"
+    );
+    assert!(
+        math.3 > 10 && math.3 < 28,
+        "sPre should be taller than a bare letter, box={math:?}"
+    );
+    assert!(
+        (105..=128).contains(&math.1),
+        "sPre top should stay close to official y=116, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_s_pre_wide_sub_is_right_aligned() {
+    let src = tmp("math-spre-wide-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-spre-wide",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "sPre",
+                "e": [{ "type": "text", "text": "x" }],
+                "sub": [{ "type": "text", "text": "nn" }],
+                "sup": [{ "type": "text", "text": "2" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for sPre nn/2 left of x is (386,116)–(408,131).
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 200).expect("display wide sPre");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display wide sPre should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 > 16 && math.2 < 36 && math.3 > 10 && math.3 < 28,
+        "wider pre-sub should right-align against the base, box={math:?}"
+    );
+    assert!(
+        (100..=128).contains(&math.1),
+        "wide sPre top should stay close to official y=116, box={math:?}"
+    );
+}
+
 fn insert_ruby_on_para(
     src: &std::path::Path,
     tag: &str,
