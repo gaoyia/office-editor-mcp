@@ -4,7 +4,7 @@
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
 //! 单节或多节（nextPage 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
-//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；页眉 VML（w:pict）文字路径水印（position:absolute，按样式宽高放在页边距左上与页眉顶距，按 textpath 字号勾边，宽度超出时压进形状宽度；不发明页心居中、旋转或冲蚀填充）已画；其它 VML pict 仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制、大小写罗马数字、大小写字母与芝加哥编号按节 footnotePr/endnotePr 的 numFmt 画出；仅写在 settings 上的 numFmt 官方仍画十进制，不按 settings 发明。脚注跟引用同页，超出一页则不拆条、整页 NI）。其它编号格式、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵与普通数学斜体）已画；重音、极限、方程阵列、前置上下标、斜线/无杠分式、自定义括号与其它 OMML 结构仍 NI。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter）已画；rightVertical、复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节、节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
+//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；页眉 VML（w:pict）文字路径水印（position:absolute，按样式宽高放在页边距左上与页眉顶距，按 textpath 字号勾边，宽度超出时压进形状宽度；不发明页心居中、旋转或冲蚀填充）已画；其它 VML pict 仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制、大小写罗马数字、大小写字母与芝加哥编号按节 footnotePr/endnotePr 的 numFmt 画出；仅写在 settings 上的 numFmt 官方仍画十进制，不按 settings 发明。脚注跟引用同页，超出一页则不拆条、整页 NI）。其它编号格式、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵与普通数学斜体）已画；重音、极限、方程阵列、前置上下标、斜线/无杠分式、自定义括号与其它 OMML 结构仍 NI。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter；rightVertical 把注音放在基础字右侧的字号列宽里，按字形宽度向下推进并相对基础字竖直居中，字母按顺时针 90°／GDI escapement -90 画出）已画；复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节、节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
 //! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。带绕排多边形的 tight/through、character/line 定位、以及 positionV 相对段落的居中/底对齐仍不画。水平/垂直合并（gridSpan/vMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；带 themeColor 的表样式、非 single 边框、hMerge、条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
@@ -114,6 +114,7 @@ struct Layout {
 #[derive(Clone, Default)]
 struct Page {
     texts: Vec<TextLine>,
+    rotated_texts: Vec<RotatedTextLine>,
     images: Vec<ImageBlit>,
     tables: Vec<TableBlit>,
     rules: Vec<RuleBlit>,
@@ -236,6 +237,19 @@ struct TextLine {
     color: [u8; 3],
     bold: bool,
     super_script: bool,
+}
+
+#[derive(Clone)]
+struct RotatedTextLine {
+    text: String,
+    sz: u32,
+    origin_left_twip: i64,
+    origin_top_twip: i64,
+    body_w_twip: i64,
+    fonts: RunFonts,
+    color: [u8; 3],
+    bold: bool,
+    escapement_deg: f64,
 }
 
 fn layout_of(
@@ -2088,17 +2102,31 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                     return Err(unsupported());
                 }
                 for g in &layout.glyphs {
-                    page.texts.push(TextLine {
-                        text: g.text.clone(),
-                        sz: g.sz,
-                        left_twip: left_twip.saturating_add(g.left_twip),
-                        top_twip: top.saturating_add(g.top_twip),
-                        body_w_twip: g.body_w_twip.max(layout.width_twip).saturating_add(20),
-                        fonts: fonts.clone(),
-                        color: *color,
-                        bold: *bold,
-                        super_script: false,
-                    });
+                    if g.escapement_deg.abs() > 1e-9 {
+                        page.rotated_texts.push(RotatedTextLine {
+                            text: g.text.clone(),
+                            sz: g.sz,
+                            origin_left_twip: left_twip.saturating_add(g.left_twip),
+                            origin_top_twip: top.saturating_add(g.top_twip),
+                            body_w_twip: g.body_w_twip.saturating_add(20),
+                            fonts: fonts.clone(),
+                            color: *color,
+                            bold: *bold,
+                            escapement_deg: g.escapement_deg,
+                        });
+                    } else {
+                        page.texts.push(TextLine {
+                            text: g.text.clone(),
+                            sz: g.sz,
+                            left_twip: left_twip.saturating_add(g.left_twip),
+                            top_twip: top.saturating_add(g.top_twip),
+                            body_w_twip: g.body_w_twip.max(layout.width_twip).saturating_add(20),
+                            fonts: fonts.clone(),
+                            color: *color,
+                            bold: *bold,
+                            super_script: false,
+                        });
+                    }
                 }
             }
             MixedSeg::CommentStart { .. } | MixedSeg::CommentEnd { .. } => {}
@@ -5140,6 +5168,9 @@ fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
             for line in &header.texts {
                 paint_text(&mut rgb, width, height, line, layout.dpi)?;
             }
+            for line in &header.rotated_texts {
+                paint_rotated_text(&mut rgb, width, height, line, layout.dpi)?;
+            }
             for math in &header.maths {
                 super::math_paint::paint_math_blit(&mut rgb, width, height, math, layout.dpi)?;
             }
@@ -5158,6 +5189,9 @@ fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
             for line in &footer.texts {
                 paint_text(&mut rgb, width, height, line, layout.dpi)?;
             }
+            for line in &footer.rotated_texts {
+                paint_rotated_text(&mut rgb, width, height, line, layout.dpi)?;
+            }
             for math in &footer.maths {
                 super::math_paint::paint_math_blit(&mut rgb, width, height, math, layout.dpi)?;
             }
@@ -5167,6 +5201,9 @@ fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
         }
         for line in &page_items.texts {
             paint_text(&mut rgb, width, height, line, layout.dpi)?;
+        }
+        for line in &page_items.rotated_texts {
+            paint_rotated_text(&mut rgb, width, height, line, layout.dpi)?;
         }
         for math in &page_items.maths {
             super::math_paint::paint_math_blit(&mut rgb, width, height, math, layout.dpi)?;
@@ -5302,6 +5339,65 @@ fn paint_text(
             blend(rgb, width, height, px, py, color, cov);
         });
     }
+    Ok(())
+}
+
+fn paint_rotated_text(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    line: &RotatedTextLine,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let ascii = open_run_face(line.sz, dpi, &line.fonts.ascii, line.bold)?;
+    let east = if line.fonts.east_asia == line.fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(
+            line.sz,
+            dpi,
+            &line.fonts.east_asia,
+            line.bold,
+        )?)
+    };
+    let body_w = f64::from(twip_px_unclamped(line.body_w_twip, dpi)?);
+    if typo_width_mixed(&line.text, &ascii, east.as_ref()) > body_w {
+        return Err(unsupported());
+    }
+    let mut x = f64::from(twip_px_unclamped(line.origin_left_twip, dpi)?);
+    let mut y = f64::from(twip_px_unclamped(line.origin_top_twip, dpi)?);
+    let mut buf = String::new();
+    let mut current_is_ea: Option<bool> = None;
+    let deg = line.escapement_deg;
+    let mut paint_buf =
+        |buf: &str, is_ea: Option<bool>, x: &mut f64, y: &mut f64| -> Result<(), Error> {
+            if buf.is_empty() {
+                return Ok(());
+            }
+            let face = if is_ea == Some(true) {
+                east.as_ref().unwrap_or(&ascii)
+            } else {
+                &ascii
+            };
+            let adv = face.typo_width(buf);
+            face.draw_cells_rotated(buf, *x, *y, deg, line.color, |px, py, color, cov| {
+                blend(rgb, width, height, px, py, color, cov);
+            });
+            let rad = deg.to_radians();
+            *x += adv * rad.cos();
+            *y += adv * (-rad.sin());
+            Ok(())
+        };
+    for ch in line.text.chars() {
+        let is_ea = is_east_asia_char(ch);
+        if current_is_ea != Some(is_ea) && !buf.is_empty() {
+            paint_buf(&buf, current_is_ea, &mut x, &mut y)?;
+            buf.clear();
+        }
+        current_is_ea = Some(is_ea);
+        buf.push(ch);
+    }
+    paint_buf(&buf, current_is_ea, &mut x, &mut y)?;
     Ok(())
 }
 

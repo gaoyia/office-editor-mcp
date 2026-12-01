@@ -4698,7 +4698,7 @@ fn ruby_larger_hps_raises_the_phonetic() {
 
 #[cfg(windows)]
 #[test]
-fn ruby_right_vertical_is_not_implemented() {
+fn ruby_right_vertical_is_drawn() {
     let src = tmp("ruby-rv-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -4707,6 +4707,16 @@ fn ruby_right_vertical_is_not_implemented() {
         "document": { "paragraphs": [{"text": "A"}] }
     }));
     let id = first_para_id(&src);
+    let above = insert_ruby_on_para(
+        &src,
+        "ruby-rightVertical-above",
+        &id,
+        json!({
+            "op": "insertRuby",
+            "base": "汉",
+            "rt": "hàn"
+        }),
+    );
     let doc = insert_ruby_on_para(
         &src,
         "ruby-rightVertical",
@@ -4718,8 +4728,24 @@ fn ruby_right_vertical_is_not_implemented() {
             "align": "rightVertical"
         }),
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let box_ = ink_box_in(&rgb, 794, 1123, 90, 80, 280, 200).expect("A plus rightVertical ruby");
+    assert_eq!(box_.0, 96, "body left box={box_:?}");
+    assert!(
+        (80..=110).contains(&box_.1),
+        "rightVertical ruby should stay near the body origin, box={box_:?}"
+    );
+    assert!(
+        box_.2 > 20 && box_.3 > 10,
+        "A plus a side ruby column should be wider than A alone, box={box_:?}"
+    );
+    let (_w, _h, rgb_above) = decode_png(&export(&above, "page:1").unwrap());
+    let above_box = ink_box_in(&rgb_above, 794, 1123, 90, 80, 280, 200).expect("above ruby");
+    assert!(
+        box_.2 > above_box.2,
+        "rightVertical should extend to the right of the base, rv={box_:?} above={above_box:?}"
+    );
 }
 
 fn insert_comment_on(
