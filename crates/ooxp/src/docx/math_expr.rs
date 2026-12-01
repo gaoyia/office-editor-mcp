@@ -52,6 +52,30 @@ impl FracType {
     }
 }
 
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarPos {
+    Top,
+    Bot,
+}
+
+impl BarPos {
+    fn as_xml(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bot => "bot",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "top" => Some(Self::Top),
+            "bot" => Some(Self::Bot),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum MathNode {
     Text {
@@ -107,6 +131,7 @@ pub enum MathNode {
         e: Vec<MathNode>,
     },
     Bar {
+        pos: Option<BarPos>,
         e: Vec<MathNode>,
     },
     LimLow {
@@ -315,8 +340,15 @@ impl MathNode {
                 acc.push_element(wrap_slot("m:e", e));
                 acc
             }
-            Self::Bar { e } => {
+            Self::Bar { pos, e } => {
                 let mut bar = Element::new("m:bar");
+                if let Some(pos) = pos {
+                    let mut pr = Element::new("m:barPr");
+                    let mut p = Element::new("m:pos");
+                    p.set_attr("m:val", pos.as_xml());
+                    pr.push_element(p);
+                    bar.push_element(pr);
+                }
                 bar.push_element(wrap_slot("m:e", e));
                 bar
             }
@@ -526,6 +558,7 @@ fn read_node(el: &Element) -> MathNode {
             e: slot_nodes(el, "e"),
         },
         "bar" => MathNode::Bar {
+            pos: pr_bar_pos(el),
             e: slot_nodes(el, "e"),
         },
         "limLow" => MathNode::LimLow {
@@ -582,6 +615,32 @@ fn pr_chr(el: &Element, pr: &str) -> Option<String> {
         .and_then(|pr| pr.child_by_local("chr"))
         .and_then(|c| c.attr_local("val"))
         .map(|s| s.to_string())
+}
+
+
+fn pr_bar_pos(el: &Element) -> Option<BarPos> {
+    el.child_by_local("barPr")
+        .and_then(|pr| pr.child_by_local("pos"))
+        .and_then(|p| p.attr_local("val"))
+        .and_then(BarPos::parse)
+}
+
+fn optional_bar_pos(v: Option<&Value>, path: &str) -> Result<Option<BarPos>, Error> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => BarPos::parse(s).map(Some).ok_or_else(|| {
+            Error::with_path(
+                ErrorKind::InvalidMathExprType { got: s.clone() },
+                path,
+            )
+        }),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::InvalidMathExprType {
+                got: "pos".into(),
+            },
+            path,
+        )),
+    }
 }
 
 fn pr_flag(el: &Element, pr: &str, flag: &str) -> bool {
@@ -717,7 +776,15 @@ fn node_to_json(n: &MathNode) -> Value {
             o.insert("e".into(), json!(nodes_to_json(e)));
             Value::Object(o)
         }
-        MathNode::Bar { e } => json!({ "type": "bar", "e": nodes_to_json(e) }),
+        MathNode::Bar { pos, e } => {
+            let mut o = Map::new();
+            o.insert("type".into(), json!("bar"));
+            if let Some(pos) = pos {
+                o.insert("pos".into(), json!(pos.as_xml()));
+            }
+            o.insert("e".into(), json!(nodes_to_json(e)));
+            Value::Object(o)
+        }
         MathNode::LimLow { e, lim } => json!({
             "type": "limLow",
             "e": nodes_to_json(e),
@@ -1025,8 +1092,9 @@ fn parse_node(v: &Value, path: &str) -> Result<MathNode, Error> {
             })
         }
         "bar" => {
-            deny_node_keys(obj, path, &["type", "e"])?;
+            deny_node_keys(obj, path, &["type", "pos", "e"])?;
             Ok(MathNode::Bar {
+                pos: optional_bar_pos(obj.get("pos"), &format!("{path}.pos"))?,
                 e: require_slot(obj, path, "e")?,
             })
         }

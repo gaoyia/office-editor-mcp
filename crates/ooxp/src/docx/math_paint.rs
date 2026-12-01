@@ -4,7 +4,7 @@ use crate::error::{Error, ErrorKind};
 use crate::render_dpi::RenderDpi;
 use crate::xlsx::Face;
 
-use super::math_expr::{FracType, MathNode};
+use super::math_expr::{BarPos, FracType, MathNode};
 
 const LINE_NUM: u64 = 550_000;
 const LINE_DEN: u64 = 2048;
@@ -274,8 +274,8 @@ fn layout_node(
         }
         MathNode::Mat { rows } => layout_mat(rows, sz, display, dpi),
         MathNode::Acc { chr, e } => layout_acc(chr.as_deref(), e, sz, display, dpi),
+        MathNode::Bar { pos, e } => layout_bar(*pos, e, sz, display, dpi),
         MathNode::SPre { .. }
-        | MathNode::Bar { .. }
         | MathNode::LimLow { .. }
         | MathNode::LimUpp { .. }
         | MathNode::EqArr { .. }
@@ -286,6 +286,62 @@ fn layout_node(
 }
 
 
+
+
+/// Official Word 16 ExportAsFixedFormat of display `m:bar` (base "a")
+/// keeps the base at the same place as unaccented math italic "a".
+/// Omitted `m:pos` matches explicit `pos=bot`: a 1px-class rule under
+/// the baseline with a small gap, slightly wider than the typo box.
+/// Explicit `pos=top` is an overbar of the same width, with a small gap
+/// above the letter ink. Do not invent overbar as the default.
+const ACC_BAR_THICK_TWIP: i64 = 15;
+const ACC_BAR_PAD_TWIP: i64 = 15;
+const ACC_BAR_GAP_TWIP: i64 = 30;
+
+fn layout_bar(
+    pos: Option<BarPos>,
+    e: &[MathNode],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let base = layout_seq(e, sz, display, dpi)?;
+    let pos = pos.unwrap_or(BarPos::Bot);
+    let pad = ACC_BAR_PAD_TWIP;
+    let thick = ACC_BAR_THICK_TWIP.max(1);
+    let gap = ACC_BAR_GAP_TWIP;
+    let bar_w = base.width_twip.saturating_add(pad.saturating_mul(2)).max(1);
+    let mut laid = shift(base, pad, 0);
+    match pos {
+        BarPos::Bot => {
+            let bar_y = laid.ascent_twip.saturating_add(gap);
+            laid.rules.push(MathRule {
+                left_twip: 0,
+                top_twip: bar_y,
+                width_twip: bar_w,
+                thickness_twip: thick,
+                color: [0, 0, 0],
+            });
+            laid.width_twip = bar_w;
+            laid.height_twip = laid.height_twip.max(bar_y.saturating_add(thick)).max(1);
+            Ok(laid)
+        }
+        BarPos::Top => {
+            // Official overbar sits in the typo leading just above the
+            // letter ink, with the base unmoved. Paint the rule at the
+            // typo top rather than inventing extra space above the cell.
+            laid.rules.push(MathRule {
+                left_twip: 0,
+                top_twip: 0,
+                width_twip: bar_w,
+                thickness_twip: thick,
+                color: [0, 0, 0],
+            });
+            laid.width_twip = bar_w;
+            Ok(laid)
+        }
+    }
+}
 
 /// Official Word 16 ExportAsFixedFormat of display `m:acc` (base "a")
 /// keeps the base at the same place as unaccented math italic "a" and

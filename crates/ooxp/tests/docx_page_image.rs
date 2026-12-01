@@ -4650,6 +4650,105 @@ fn display_accent_dot_chr_is_drawn() {
     );
 }
 
+
+#[cfg(windows)]
+#[test]
+fn display_bar_is_drawn_below_body() {
+    let src = tmp("math-bar-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-bar",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{ "type": "bar", "e": [{ "type": "text", "text": "a" }] }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert_eq!(a.0, 96, "body origin box={a:?}");
+    assert!(
+        (98..=110).contains(&a.1),
+        "body A top should stay near the first-line origin, box={a:?}"
+    );
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for default/bot m:bar on "a" is (392,121)–(402,132).
+    // Do not require glyph-level pixel match; position and size should be close.
+    let math = ink_box_in(&rgb, 794, 1123, 300, 110, 500, 200).expect("display underbar");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display bar should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 < 28,
+        "display underbar should stay a narrow centered mark, box={math:?}"
+    );
+    assert!(
+        math.3 > 9 && math.3 < 28,
+        "underbar should extend below the bare letter, box={math:?}"
+    );
+    assert!(
+        (110..=130).contains(&math.1),
+        "underbar letter top should stay close to official y=121, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_bar_top_is_drawn() {
+    let src = tmp("math-bar-top-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-bar-top",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "bar",
+                "pos": "top",
+                "e": [{ "type": "text", "text": "a" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for pos=top is (392,117)–(402,128).
+    let math = ink_box_in(&rgb, 794, 1123, 300, 110, 500, 200).expect("display overbar");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display overbar should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 < 28 && math.3 > 8 && math.3 < 28,
+        "explicit pos=top should paint a compact overbar above the base, box={math:?}"
+    );
+    assert!(
+        (108..=126).contains(&math.1),
+        "overbar top should be close to official y=117, box={math:?}"
+    );
+}
+
 fn insert_ruby_on_para(
     src: &std::path::Path,
     tag: &str,
