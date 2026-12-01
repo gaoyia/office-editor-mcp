@@ -12601,6 +12601,148 @@ fn closed_rect_does_not_invent_corner_arrows() {
     assert!(is_red_stroke(pixel(&rgb, w, 96, 96)) || is_red_stroke(pixel(&rgb, w, 97, 97)));
 }
 
+fn export_diag_line_ends(tag: &str, head: &str, tail: &str) -> (u32, Vec<u8>) {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 2286000,
+                    "cx": 4572000,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let mid = tmp(&format!("{tag}-bg"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [{ "op": "setPageBackground", "id": "slide:1", "color": "AABBCC" }]
+    }));
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&mid, &painted, |xml| {
+        let xml = xml.replacen(r#"prst="rect""#, r#"prst="line""#, 1);
+        xml.replacen(
+            "<a:noFill/><a:ln><a:noFill/></a:ln>",
+            &format!(
+                concat!(
+                    "<a:noFill/>",
+                    r#"<a:ln w="76200" cap="flat" algn="ctr">"#,
+                    r#"<a:solidFill><a:srgbClr val="CC0000"/></a:solidFill>"#,
+                    "{head}",
+                    "{tail}",
+                    "</a:ln>",
+                ),
+                head = head,
+                tail = tail
+            ),
+            1,
+        )
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+#[test]
+fn line_shape_arrow_end_is_an_open_chevron() {
+    let (w, rgb) = export_diag_line_ends(
+        "line-ends-arrow-open",
+        r#"<a:headEnd type="arrow" w="lg" len="lg"/>"#,
+        "",
+    );
+    // Diagonal line (96,240)-(576,384). Official arrow is two stroked barbs
+    // plus the shaft, not a filled triangle. A cross-section near the barb
+    // backs (s=32) has three red runs: left barb, shaft, right barb.
+    let (x0, y0) = (96.0_f64, 240.0_f64);
+    let (x1, y1) = (576.0_f64, 384.0_f64);
+    let len = (x1 - x0).hypot(y1 - y0);
+    let ux = (x1 - x0) / len;
+    let uy = (y1 - y0) / len;
+    let px = -uy;
+    let py = ux;
+    let s = 32.0;
+    let ox = x0 + ux * s;
+    let oy = y0 + uy * s;
+    let mut on = [false; 61];
+    for i in -30i32..=30 {
+        let t = f64::from(i);
+        let x = (ox + px * t).round() as u32;
+        let y = (oy + py * t).round() as u32;
+        on[(i + 30) as usize] = is_red_stroke(pixel(&rgb, w, x, y));
+    }
+    let mut runs = 0u32;
+    let mut prev = false;
+    for flag in on {
+        if flag && !prev {
+            runs += 1;
+        }
+        prev = flag;
+    }
+    assert!(
+        runs >= 3,
+        "open arrow should show two barbs and the shaft, runs={runs}"
+    );
+    assert!(
+        is_red_stroke(pixel(&rgb, w, 96, 240)) || is_red_stroke(pixel(&rgb, w, 97, 240)),
+        "arrow tip should land on the endpoint"
+    );
+}
+
+#[test]
+fn line_shape_oval_end_is_centered_on_the_endpoint() {
+    let (w, rgb) = export_diag_line_ends(
+        "line-ends-oval-center",
+        r#"<a:headEnd type="oval" w="med" len="med"/>"#,
+        "",
+    );
+    // Official med oval is a circle of radius ~12 centered on (96,240),
+    // so it extends past the geometric start (around x=84).
+    let mut past = 0u32;
+    for y in 228..253 {
+        for x in 80..96 {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                past += 1;
+            }
+        }
+    }
+    assert!(
+        past >= 20,
+        "oval should extend past the geometric start, past={past}"
+    );
+    assert!(is_red_stroke(pixel(&rgb, w, 96, 240)) || is_red_stroke(pixel(&rgb, w, 97, 240)));
+}
+
+#[test]
+fn line_shape_diamond_end_is_centered_on_the_endpoint() {
+    let (w, rgb) = export_diag_line_ends(
+        "line-ends-diamond-center",
+        "",
+        r#"<a:tailEnd type="diamond" w="lg" len="lg"/>"#,
+    );
+    // Official lg diamond is centered on (576,384) and extends ~20px past
+    // the geometric end (around x=594).
+    let mut past = 0u32;
+    for y in 370..405 {
+        for x in 577..610 {
+            if is_red_stroke(pixel(&rgb, w, x, y)) {
+                past += 1;
+            }
+        }
+    }
+    assert!(
+        past >= 20,
+        "diamond should extend past the geometric end, past={past}"
+    );
+    assert!(is_red_stroke(pixel(&rgb, w, 576, 384)) || is_red_stroke(pixel(&rgb, w, 575, 384)));
+}
+
 #[test]
 fn angled_line_rotates_about_the_box_center() {
     let src = connector_h_deck("line-rot-src");

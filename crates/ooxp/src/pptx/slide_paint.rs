@@ -3909,6 +3909,18 @@ fn dash_polylines(pts: &[(f64, f64)], pattern: &[f64]) -> Vec<Vec<(f64, f64)>> {
     out
 }
 
+fn line_end_shaft_inset(end: LineEndStyle, stroke_f: f64) -> f64 {
+    let hl = end.len_mul * stroke_f;
+    match end.kind {
+        // Official arrow keeps the shaft through the open chevron. Oval and
+        // diamond are centered on the endpoint, so the shaft end sits under
+        // the marker; trimming at the inner rim left a visible gap.
+        LineEndKind::Arrow | LineEndKind::Oval | LineEndKind::Diamond => 0.0,
+        // Triangle and stealth keep the tip on the endpoint; the shaft meets under the fill.
+        LineEndKind::Triangle | LineEndKind::Stealth => hl * 0.75,
+    }
+}
+
 fn paint_styled_polyline(
     rgb: &mut [u8],
     width: u32,
@@ -3927,11 +3939,11 @@ fn paint_styled_polyline(
     }
     let head_in = style
         .head
-        .map(|e| e.len_mul * stroke_f * 0.75)
+        .map(|e| line_end_shaft_inset(e, stroke_f))
         .unwrap_or(0.0);
     let tail_in = style
         .tail
-        .map(|e| e.len_mul * stroke_f * 0.75)
+        .map(|e| line_end_shaft_inset(e, stroke_f))
         .unwrap_or(0.0);
     let trimmed = trim_polyline(pts, head_in, tail_in);
     let runs = if let Some(pattern) = style.dash.as_deref() {
@@ -4239,7 +4251,7 @@ fn paint_line_end(
     let hl = end.len_mul * stroke_f;
     let back = (tip.0 - dx * hl, tip.1 - dy * hl);
     match end.kind {
-        LineEndKind::Triangle | LineEndKind::Arrow => {
+        LineEndKind::Triangle => {
             fill_poly(
                 rgb,
                 width,
@@ -4249,6 +4261,32 @@ fn paint_line_end(
                     (back.0 + px * hw, back.1 + py * hw),
                     (back.0 - px * hw, back.1 - py * hw),
                 ],
+                color,
+            );
+        }
+        LineEndKind::Arrow => {
+            // Official arrow is an open chevron: two barbs stroked at the line
+            // width with round caps, tip on the endpoint, interior not filled.
+            let left = (back.0 + px * hw, back.1 + py * hw);
+            let right = (back.0 - px * hw, back.1 - py * hw);
+            stroke_segment(
+                rgb,
+                width,
+                height,
+                tip,
+                left,
+                stroke_f,
+                LineCapKind::Round,
+                color,
+            );
+            stroke_segment(
+                rgb,
+                width,
+                height,
+                tip,
+                right,
+                stroke_f,
+                LineCapKind::Round,
                 color,
             );
         }
@@ -4268,23 +4306,27 @@ fn paint_line_end(
             );
         }
         LineEndKind::Diamond => {
-            let mid = (tip.0 - dx * hl * 0.5, tip.1 - dy * hl * 0.5);
+            // Official diamond is centered on the endpoint and extends past it.
+            let outer = (tip.0 + dx * hl * 0.5, tip.1 + dy * hl * 0.5);
+            let inner = (tip.0 - dx * hl * 0.5, tip.1 - dy * hl * 0.5);
             fill_poly(
                 rgb,
                 width,
                 height,
                 &[
-                    tip,
-                    (mid.0 + px * hw, mid.1 + py * hw),
-                    back,
-                    (mid.0 - px * hw, mid.1 - py * hw),
+                    outer,
+                    (tip.0 + px * hw, tip.1 + py * hw),
+                    inner,
+                    (tip.0 - px * hw, tip.1 - py * hw),
                 ],
                 color,
             );
         }
         LineEndKind::Oval => {
-            // 把椭圆近似成沿方向拉长的圆盘：先画覆盖轴对齐的椭圆（旋转采样）
-            fill_rotated_ellipse(rgb, width, height, tip, back, hw, color);
+            // Official oval is centered on the endpoint and extends past it.
+            let outer = (tip.0 + dx * hl * 0.5, tip.1 + dy * hl * 0.5);
+            let inner = (tip.0 - dx * hl * 0.5, tip.1 - dy * hl * 0.5);
+            fill_rotated_ellipse(rgb, width, height, outer, inner, hw, color);
         }
     }
 }
@@ -4320,8 +4362,23 @@ fn fill_rotated_ellipse(
             let dy = py as f64 + 0.5 - cy;
             let u = (dx * ux + dy * uy) / rx;
             let v = (dx * vx + dy * vy) / ry;
-            let dist = (u * u + v * v).sqrt();
-            let cov = aa_cover(1.0, dist);
+            let f = u * u + v * v;
+            // Coverage uses pixel-space distance to the ellipse edge. Feeding
+            // the normalized radius to aa_cover(1.0, .) soft-blurs the disc.
+            let cov = if f <= 1e-18 {
+                255
+            } else {
+                let g = f.sqrt();
+                let gx = u * (ux / rx) + v * (vx / ry);
+                let gy = u * (uy / rx) + v * (vy / ry);
+                let grad_g = (gx * gx + gy * gy).sqrt() / g;
+                let dist = if grad_g > 1e-12 {
+                    (g - 1.0) / grad_g
+                } else {
+                    g - 1.0
+                };
+                aa_cover(0.0, dist)
+            };
             if cov > 0 {
                 blend(rgb, width, height, px, py, color, cov);
             }
