@@ -12,6 +12,8 @@ const DEFAULT_SZ: u32 = 22;
 const BAR_THICK_TWIP: i64 = 15;
 const BAR_GAP_TWIP: i64 = 40;
 const BAR_PAD_TWIP: i64 = 60;
+const FRAC_SLASH: &str = "\u{2044}";
+const SKW_OVERLAP_TWIP: i64 = 15;
 const SCRIPT_GAP_TWIP: i64 = 20;
 const RAD_PAD_TWIP: i64 = 40;
 
@@ -251,12 +253,7 @@ fn layout_node(
             frac_type,
             num,
             den,
-        } => {
-            if *frac_type != FracType::Bar {
-                return Err(unsupported());
-            }
-            layout_frac(num, den, sz, display, dpi)
-        }
+        } => layout_frac(*frac_type, num, den, sz, display, dpi),
         MathNode::Rad { deg_hide, deg, e } => layout_rad(*deg_hide, deg, e, sz, display, dpi),
         MathNode::SSub { e, sub } => layout_scripts(e, Some(sub), None, sz, display, dpi),
         MathNode::SSup { e, sup } => layout_scripts(e, None, Some(sup), sz, display, dpi),
@@ -279,14 +276,11 @@ fn layout_node(
         MathNode::LimUpp { e, lim } => layout_lim(e, lim, true, sz, display, dpi),
         MathNode::EqArr { rows } => layout_eq_arr(rows, sz, display, dpi),
         MathNode::SPre { e, sub, sup } => layout_s_pre(e, sub, sup, sz, display, dpi),
-        MathNode::Phant { .. }
-        | MathNode::BorderBox { .. }
-        | MathNode::Other { .. } => Err(unsupported()),
+        MathNode::Phant { .. } | MathNode::BorderBox { .. } | MathNode::Other { .. } => {
+            Err(unsupported())
+        }
     }
 }
-
-
-
 
 /// Official Word 16 ExportAsFixedFormat of display `m:bar` (base "a")
 /// keeps the base at the same place as unaccented math italic "a".
@@ -355,7 +349,6 @@ fn layout_bar(
 /// base, but this layout keeps the unstretched glyph.
 const DEFAULT_ACC_CHR: &str = "\u{0302}";
 
-
 /// Official Word 16 ExportAsFixedFormat of display `m:limLow` / `m:limUpp`
 /// paints a script-size limit, horizontally centered on the typo box of
 /// the base. `limLow` keeps the base at the same typo place as unaccented
@@ -404,7 +397,6 @@ fn layout_lim(
     }
 }
 
-
 /// Official Word 16 ExportAsFixedFormat of display `m:eqArr` paints
 /// base-size rows stacked typo-box to typo-box, each row horizontally
 /// centered on the typo width of the widest row. Do not invent fences
@@ -416,9 +408,7 @@ fn nodes_have_align_mark(nodes: &[MathNode]) -> bool {
 fn node_has_align_mark(node: &MathNode) -> bool {
     match node {
         MathNode::Text { text, .. } | MathNode::Other { text, .. } => text.contains('&'),
-        MathNode::Frac { num, den, .. } => {
-            nodes_have_align_mark(num) || nodes_have_align_mark(den)
-        }
+        MathNode::Frac { num, den, .. } => nodes_have_align_mark(num) || nodes_have_align_mark(den),
         MathNode::Rad { deg, e, .. } => nodes_have_align_mark(deg) || nodes_have_align_mark(e),
         MathNode::SSub { e, sub } => nodes_have_align_mark(e) || nodes_have_align_mark(sub),
         MathNode::SSup { e, sup } => nodes_have_align_mark(e) || nodes_have_align_mark(sup),
@@ -428,15 +418,14 @@ fn node_has_align_mark(node: &MathNode) -> bool {
             nodes_have_align_mark(e) || nodes_have_align_mark(sub) || nodes_have_align_mark(sup)
         }
         MathNode::Delim { args } => args.iter().any(|a| nodes_have_align_mark(a)),
-        MathNode::Func { f_name, e } => {
-            nodes_have_align_mark(f_name) || nodes_have_align_mark(e)
-        }
+        MathNode::Func { f_name, e } => nodes_have_align_mark(f_name) || nodes_have_align_mark(e),
         MathNode::Mat { rows } => rows
             .iter()
             .any(|r| r.iter().any(|c| nodes_have_align_mark(c))),
-        MathNode::Acc { e, .. } | MathNode::Bar { e, .. } | MathNode::Phant { e, .. } | MathNode::BorderBox { e, .. } => {
-            nodes_have_align_mark(e)
-        }
+        MathNode::Acc { e, .. }
+        | MathNode::Bar { e, .. }
+        | MathNode::Phant { e, .. }
+        | MathNode::BorderBox { e, .. } => nodes_have_align_mark(e),
         MathNode::LimLow { e, lim } | MathNode::LimUpp { e, lim } => {
             nodes_have_align_mark(e) || nodes_have_align_mark(lim)
         }
@@ -490,7 +479,6 @@ fn layout_eq_arr(
     })
 }
 
-
 /// Official Word 16 ExportAsFixedFormat of display `m:sPre` (base "x",
 /// sub "n", sup "2") keeps the base at the same typo place as unaccented
 /// math and paints script-size sub/sup in a column immediately left of
@@ -525,8 +513,8 @@ fn layout_s_pre(
         .unwrap_or(0)
         .max(sup.as_ref().map(|b| b.width_twip).unwrap_or(0));
     let sup_shift = (base.ascent_twip * 2 / 5).max(line_advance_twip(ss)? / 3);
-    let sub_shift = (base.height_twip.saturating_sub(base.ascent_twip) * 2 / 5)
-        .max(line_advance_twip(ss)? / 4);
+    let sub_shift =
+        (base.height_twip.saturating_sub(base.ascent_twip) * 2 / 5).max(line_advance_twip(ss)? / 4);
     let mut ascent = base.ascent_twip;
     let mut descent = base.height_twip.saturating_sub(base.ascent_twip);
     if let Some(sup) = &sup {
@@ -679,6 +667,22 @@ fn layout_mat(
 }
 
 fn layout_frac(
+    frac_type: FracType,
+    num: &[MathNode],
+    den: &[MathNode],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    match frac_type {
+        FracType::Bar => layout_frac_bar(num, den, sz, display, dpi),
+        FracType::NoBar => layout_frac_nobar(num, den, sz, display, dpi),
+        FracType::Lin => layout_frac_lin(num, den, sz, display, dpi),
+        FracType::Skw => layout_frac_skw(num, den, sz, display, dpi),
+    }
+}
+
+fn layout_frac_bar(
     num: &[MathNode],
     den: &[MathNode],
     sz: u32,
@@ -715,6 +719,120 @@ fn layout_frac(
     let ascent = bar_y.saturating_add(BAR_THICK_TWIP / 2).saturating_add(40);
     Ok(MathLayout {
         width_twip: bar_w,
+        height_twip: height,
+        ascent_twip: ascent.min(height),
+        glyphs,
+        rules,
+    })
+}
+
+/// Official Word 16 ExportAsFixedFormat of display `m:f` `noBar` stacks
+/// the num and den like a bar fraction (same typo gaps, centered on the
+/// wider typo box) but paints no rule and does not add the bar's side pad.
+fn layout_frac_nobar(
+    num: &[MathNode],
+    den: &[MathNode],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let num = layout_seq(num, sz, display, dpi)?;
+    let den = layout_seq(den, sz, display, dpi)?;
+    let width = num.width_twip.max(den.width_twip).max(1);
+    let num_x = (width.saturating_sub(num.width_twip) / 2).max(0);
+    let den_x = (width.saturating_sub(den.width_twip) / 2).max(0);
+    let mut glyphs = Vec::new();
+    let mut rules = Vec::new();
+    let num_s = shift(num, num_x, 0);
+    let bar_y = num_s.height_twip.saturating_add(BAR_GAP_TWIP);
+    let den_y = bar_y
+        .saturating_add(BAR_THICK_TWIP)
+        .saturating_add(BAR_GAP_TWIP);
+    let den_s = shift(den, den_x, den_y);
+    glyphs.extend(num_s.glyphs);
+    rules.extend(num_s.rules);
+    glyphs.extend(den_s.glyphs);
+    rules.extend(den_s.rules);
+    let height = den_y.saturating_add(den_s.height_twip).max(1);
+    let ascent = bar_y.saturating_add(BAR_THICK_TWIP / 2).saturating_add(40);
+    Ok(MathLayout {
+        width_twip: width,
+        height_twip: height,
+        ascent_twip: ascent.min(height),
+        glyphs,
+        rules,
+    })
+}
+
+/// Official Word 16 ExportAsFixedFormat of display `m:f` `lin` places
+/// num, fraction slash U+2044, and den on the same typo baseline.
+fn layout_frac_lin(
+    num: &[MathNode],
+    den: &[MathNode],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let num = layout_seq(num, sz, display, dpi)?;
+    let slash = layout_text_run(FRAC_SLASH, sz, dpi)?;
+    let den = layout_seq(den, sz, display, dpi)?;
+    hbox(vec![num, slash, den], 0)
+}
+
+/// Official Word 16 ExportAsFixedFormat of display `m:f` `skw` uses the
+/// same fraction slash, raises the num and lowers the den by ascent*2/5,
+/// and overlaps each side of the slash by a small typo pad. Do not invent
+/// width-dependent slash placement or custom fences.
+fn layout_frac_skw(
+    num: &[MathNode],
+    den: &[MathNode],
+    sz: u32,
+    display: bool,
+    dpi: RenderDpi,
+) -> Result<MathLayout, Error> {
+    let num = layout_seq(num, sz, display, dpi)?;
+    let slash = layout_text_run(FRAC_SLASH, sz, dpi)?;
+    let den = layout_seq(den, sz, display, dpi)?;
+    let shift_y = (num.ascent_twip * 2 / 5).max(1);
+    let overlap = SKW_OVERLAP_TWIP;
+    let slash_x = num.width_twip.saturating_sub(overlap).max(0);
+    let den_x = slash_x
+        .saturating_add(slash.width_twip)
+        .saturating_sub(overlap)
+        .max(0);
+    let num_base = num.ascent_twip;
+    let mut num_top = 0i64;
+    let mut slash_top = (num_base + shift_y).saturating_sub(slash.ascent_twip);
+    let mut den_top = (num_base + shift_y + shift_y).saturating_sub(den.ascent_twip);
+    let lift = num_top.min(slash_top).min(den_top);
+    if lift < 0 {
+        let adj = -lift;
+        num_top = num_top.saturating_add(adj);
+        slash_top = slash_top.saturating_add(adj);
+        den_top = den_top.saturating_add(adj);
+    }
+    let num_s = shift(num, 0, num_top);
+    let slash_s = shift(slash, slash_x, slash_top.max(0));
+    let den_s = shift(den, den_x, den_top.max(0));
+    let width = den_x
+        .saturating_add(den_s.width_twip)
+        .max(slash_x.saturating_add(slash_s.width_twip))
+        .max(1);
+    let height = (num_top + num_s.height_twip)
+        .max(slash_top + slash_s.height_twip)
+        .max(den_top + den_s.height_twip)
+        .max(1);
+    let ascent = num_top.saturating_add(num_base).saturating_add(shift_y);
+    let mut glyphs = Vec::new();
+    let mut rules = Vec::new();
+    glyphs.extend(num_s.glyphs);
+    rules.extend(num_s.rules);
+    glyphs.extend(slash_s.glyphs);
+    rules.extend(slash_s.rules);
+    glyphs.extend(den_s.glyphs);
+    rules.extend(den_s.rules);
+    Ok(MathLayout {
+        width_twip: width,
         height_twip: height,
         ascent_twip: ascent.min(height),
         glyphs,

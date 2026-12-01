@@ -4556,7 +4556,6 @@ fn display_matrix_is_drawn_below_body() {
     );
 }
 
-
 #[cfg(windows)]
 #[test]
 fn display_accent_is_drawn_below_body() {
@@ -4649,7 +4648,6 @@ fn display_accent_dot_chr_is_drawn() {
         "explicit combining dot should paint a compact mark above the base, box={math:?}"
     );
 }
-
 
 #[cfg(windows)]
 #[test]
@@ -5058,6 +5056,157 @@ fn display_s_pre_wide_sub_is_right_aligned() {
     assert!(
         (100..=128).contains(&math.1),
         "wide sPre top should stay close to official y=116, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_frac_skw_is_drawn() {
+    let src = tmp("math-frac-skw-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-frac-skw",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "frac",
+                "fracType": "skw",
+                "num": [{ "type": "text", "text": "a" }],
+                "den": [{ "type": "text", "text": "b" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert_eq!(a.0, 96, "body origin box={a:?}");
+    assert!(
+        (98..=110).contains(&a.1),
+        "body A top should stay near the first-line origin, box={a:?}"
+    );
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for skw a/b is (386,116)–(408,135).
+    // Do not require glyph-level pixel match; position and size should be close.
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 230).expect("display skw frac");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display skw frac should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 > 16 && math.2 < 40,
+        "skw frac should be a compact diagonal a-slash-b, box={math:?}"
+    );
+    assert!(
+        math.3 > 14 && math.3 < 36,
+        "skw frac should be taller than a linear row, box={math:?}"
+    );
+    assert!(
+        (105..=128).contains(&math.1),
+        "skw frac top should stay close to official y=116, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_frac_nobar_is_drawn() {
+    let src = tmp("math-frac-nobar-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-frac-nobar",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "frac",
+                "fracType": "noBar",
+                "num": [{ "type": "text", "text": "a" }],
+                "den": [{ "type": "text", "text": "b" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for noBar a/b is (393,116)–(401,144).
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 230).expect("display noBar frac");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display noBar frac should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 < 24 && math.3 > 20 && math.3 < 45,
+        "noBar frac should stack a over b without a rule, box={math:?}"
+    );
+    assert!(
+        (105..=128).contains(&math.1),
+        "noBar frac top should stay close to official y=116, box={math:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn display_frac_lin_is_drawn() {
+    let src = tmp("math-frac-lin-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_math_on_first_para(
+        &src,
+        "math-frac-lin",
+        json!({
+            "op": "insertMath",
+            "kind": "display",
+            "expr": [{
+                "type": "frac",
+                "fracType": "lin",
+                "num": [{ "type": "text", "text": "a" }],
+                "den": [{ "type": "text", "text": "b" }]
+            }]
+        }),
+    );
+    let (w, h, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    let a = ink_box_in(&rgb, 794, 1123, 90, 96, 140, 130).expect("body A");
+    assert!(
+        a_has_black(&rgb, 794, a),
+        "body A should stay black, box={a:?}"
+    );
+    // Official 96dpi ink for lin a/b is (385,116)–(409,130).
+    let math = ink_box_in(&rgb, 794, 1123, 300, 100, 500, 200).expect("display lin frac");
+    assert!(
+        math.1 > a.1 + a.3,
+        "display lin frac should sit below body A, body={a:?} math={math:?}"
+    );
+    assert!(
+        (350..=420).contains(&math.0) && math.2 > 16 && math.2 < 40 && math.3 > 8 && math.3 < 28,
+        "lin frac should be a compact a-slash-b on one baseline, box={math:?}"
+    );
+    assert!(
+        (105..=128).contains(&math.1),
+        "lin frac top should stay close to official y=116, box={math:?}"
     );
 }
 
