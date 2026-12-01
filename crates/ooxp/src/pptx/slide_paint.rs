@@ -8747,7 +8747,8 @@ fn paint_table(
                     LIGHT_STYLE_1_BAND_ALPHA,
                 );
             }
-        } else if let Some(color) = medium_style3_cell_fill(style_ms3, accent_ms3, dk1_ms3, span.row)
+        } else if let Some(color) =
+            medium_style3_cell_fill(style_ms3, accent_ms3, dk1_ms3, span.row, span.col)
         {
             fill_rect(rgb, width, height, px, py, cw, ch, color);
         } else if let Some(color) = dark_style1_cell_fill(
@@ -8757,6 +8758,7 @@ fn paint_table(
             span.row,
             span.col,
             xs.len().saturating_sub(1),
+            grid.cells.len(),
         ) {
             fill_rect(rgb, width, height, px, py, cw, ch, color);
         }
@@ -8777,6 +8779,18 @@ fn paint_table(
     if let Some(look) = style_dk1 {
         if look.first_row && look.band_row {
             paint_dark_style1_header_bottom_bar(rgb, width, height, &xs, &ys, dpi, &grid);
+            if look.last_row {
+                paint_dark_style1_white_h_bar(
+                    rgb,
+                    width,
+                    height,
+                    &xs,
+                    &ys,
+                    dpi,
+                    &grid,
+                    ys.len().saturating_sub(2),
+                );
+            }
             if look.first_col {
                 paint_dark_style1_inner_col_bar(rgb, width, height, &xs, &ys, dpi, &grid, 1);
             }
@@ -8934,7 +8948,7 @@ fn paint_table(
                 span.col,
                 grid.cells.len(),
                 xs.len().saturating_sub(1),
-            ),
+            ) || dark_style1_emphasis_bold(style_dk1, span.row, grid.cells.len()),
             dark_style1_light_text(style_dk1, span.row),
             px,
             py,
@@ -10497,6 +10511,7 @@ fn medium_style3_cell_fill(
     header: Option<[u8; 3]>,
     dk1: Option<[u8; 3]>,
     row_index: usize,
+    col_index: usize,
 ) -> Option<[u8; 3]> {
     let look = style?;
     let header = header?;
@@ -10507,11 +10522,10 @@ fn medium_style3_cell_fill(
     if row_index == 0 {
         return Some(header);
     }
-    let body = row_index.checked_sub(1)?;
-    if body % 2 == 0 {
-        Some(tint_toward_white_linear_srgb(dk1, MEDIUM_STYLE2_BAND2_TINT))
-    } else {
-        Some([255, 255, 255])
+    match style_body_band1(look, row_index, col_index) {
+        Some(true) => Some(tint_toward_white_linear_srgb(dk1, MEDIUM_STYLE2_BAND2_TINT)),
+        Some(false) => Some([255, 255, 255]),
+        None => None,
     }
 }
 
@@ -10559,8 +10573,12 @@ fn paint_medium_style3_dk1_bars(
 /// 线性 sRGB tint；Accent 变体正文偶数行把对应 accent 向黑做 40% 线性 sRGB shade，
 /// 奇数行填 accent 本色。没有竖线和正文内横线。表头底边以格线为中线画 2 像素实心白条，
 /// 不是 Medium Style 2 的 4 像素白条。不发明条带外侧那一像素抗锯齿或 50% 边。
-/// 表头加粗并用白色；正文和末行未写 run 填色时也用白色，不加粗。
-/// firstRow=0 / bandRow=0 以及其它旗标不发明。
+/// 表头加粗并用白色；正文未写 run 填色时也用白色，不加粗。
+/// 同时打开 bandCol 时按已有带1 行或列的 OR 填色，不发明第三种混色。
+/// 打开 lastRow 时末行填 dk1 的 40% 线性 sRGB tint（底样式）或 accent 的 60%
+/// 线性 sRGB shade（Accent，对应 dml shade 40000），字仍白并加粗；末行顶边
+/// 以格线为中线画 2 像素实心白条，不发明外侧抗锯齿。
+/// firstRow=0 / bandRow=0 以及 firstCol+lastRow 组合不发明。
 const DARK_STYLE_1_SCHEMES: &[(&str, &str)] = &[
     ("{125E5076-3810-47DD-B79F-674D7AD40C01}", "accent1"),
     ("{37CE84F3-28C3-443E-9E96-99CF82512B78}", "accent2"),
@@ -10572,6 +10590,9 @@ const DARK_STYLE_1_SCHEMES: &[(&str, &str)] = &[
 ];
 
 const DARK_STYLE_1_BAND_SHADE: f64 = 0.40;
+/// Official lastRow accent fill is dml shade 40000, mapped like tint:
+/// physical = 1.0 - (dml / 100000) = 0.60.
+const DARK_STYLE_1_LAST_ROW_SHADE: f64 = 0.60;
 
 fn dark_style1_scheme(id: &str) -> Option<&'static str> {
     let id = id.trim();
@@ -10594,6 +10615,7 @@ fn dark_style1_cell_fill(
     row_index: usize,
     col_index: usize,
     col_count: usize,
+    row_count: usize,
 ) -> Option<[u8; 3]> {
     let look = style?;
     let slot = slot?;
@@ -10604,6 +10626,16 @@ fn dark_style1_cell_fill(
     if row_index == 0 {
         return Some(dk1);
     }
+    if look.last_row && row_count > 0 && row_index + 1 == row_count {
+        return if slot != dk1 {
+            Some(shade_toward_black_linear_srgb(
+                slot,
+                DARK_STYLE_1_LAST_ROW_SHADE,
+            ))
+        } else {
+            Some(tint_toward_white_linear_srgb(dk1, DARK_STYLE_1_BAND_SHADE))
+        };
+    }
     let side = (look.first_col && col_index == 0)
         || (look.last_col && col_count > 0 && col_index + 1 == col_count);
     if side {
@@ -10613,17 +10645,14 @@ fn dark_style1_cell_fill(
             Some(tint_toward_white_linear_srgb(dk1, DARK_STYLE_1_BAND_SHADE))
         };
     }
-    let body = row_index.checked_sub(1)?;
-    if slot != dk1 {
-        if body % 2 == 0 {
+    match style_body_band1(look, row_index, col_index) {
+        Some(true) if slot != dk1 => {
             Some(shade_toward_black_linear_srgb(slot, DARK_STYLE_1_BAND_SHADE))
-        } else {
-            Some(slot)
         }
-    } else if body % 2 == 0 {
-        Some(tint_toward_white_linear_srgb(dk1, MEDIUM_STYLE2_BAND1_TINT))
-    } else {
-        Some(tint_toward_white_linear_srgb(dk1, MEDIUM_STYLE2_BAND2_TINT))
+        Some(false) if slot != dk1 => Some(slot),
+        Some(true) => Some(tint_toward_white_linear_srgb(dk1, MEDIUM_STYLE2_BAND1_TINT)),
+        Some(false) => Some(tint_toward_white_linear_srgb(dk1, MEDIUM_STYLE2_BAND2_TINT)),
+        None => None,
     }
 }
 
@@ -10635,7 +10664,21 @@ fn dark_style1_light_text(style: Option<MediumStyle2Look>, _row_index: usize) ->
     style.is_some_and(|look| look.first_row && look.band_row)
 }
 
-fn paint_dark_style1_header_bottom_bar(
+fn dark_style1_emphasis_bold(
+    style: Option<MediumStyle2Look>,
+    row_index: usize,
+    row_count: usize,
+) -> bool {
+    style.is_some_and(|look| {
+        look.first_row
+            && look.band_row
+            && look.last_row
+            && row_count > 0
+            && row_index + 1 == row_count
+    })
+}
+
+fn paint_dark_style1_white_h_bar(
     rgb: &mut [u8],
     width: u32,
     height: u32,
@@ -10643,9 +10686,10 @@ fn paint_dark_style1_header_bottom_bar(
     ys: &[i32],
     dpi: RenderDpi,
     grid: &TableGrid<'_>,
+    edge_index: usize,
 ) {
-    // 官方沿表头底边以格线为中线画 2 像素实心白条。不发明外侧抗锯齿或 50% 边。
-    if ys.len() < 3 || xs.len() < 2 {
+    // 官方沿表头底边或末行顶边以格线为中线画 2 像素实心白条。不发明外侧抗锯齿或 50% 边。
+    if edge_index == 0 || edge_index + 1 >= ys.len() || xs.len() < 2 {
         return;
     }
     let unit = dpi.px96_to_px_native(1);
@@ -10657,12 +10701,24 @@ fn paint_dark_style1_header_bottom_bar(
         width,
         height,
         xs,
-        ys[1] - unit,
-        1,
+        ys[edge_index] - unit,
+        edge_index,
         unit * 2,
         grid,
         WHITE,
     );
+}
+
+fn paint_dark_style1_header_bottom_bar(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+) {
+    paint_dark_style1_white_h_bar(rgb, width, height, xs, ys, dpi, grid, 1);
 }
 
 fn paint_dark_style1_inner_col_bar(
