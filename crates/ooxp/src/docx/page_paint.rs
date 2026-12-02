@@ -1471,6 +1471,7 @@ fn layout_story(
                     body_w,
                     body_h,
                     dpi,
+                    0,
                 )?;
                 y = y.saturating_add(adv);
                 at_page_top = false;
@@ -1683,17 +1684,6 @@ fn layout_story(
                 y = y.saturating_add(after_twip);
             }
             StoryPara::Text(line) => {
-                if (!item.floats.is_empty() || !wrap_boxes.is_empty())
-                    && (line.text.contains('\n')
-                        || line.text.contains('\t')
-                        || line.text.contains('\u{0c}')
-                        || line.text.contains('\u{0e}')
-                        || line.vert_align != VertAlign::Baseline)
-                {
-                    // Official br/tab/page-break or vertAlign plus float wrap
-                    // was not measured.
-                    return Err(unsupported());
-                }
                 if !item.floats.is_empty() || !wrap_boxes.is_empty() {
                     let fn_limit = body_limit(&pages);
                     layout_text_with_floats(
@@ -1711,6 +1701,7 @@ fn layout_story(
                         page_h,
                         fn_limit,
                         dpi,
+                        n_cols,
                     )?;
                     continue;
                 }
@@ -3659,6 +3650,8 @@ struct PendingFloat {
     pos_h: FloatPosH,
     pos_v: FloatPosV,
     precede: FloatPrecede,
+    /// Page or column breaks in the same paragraph that precede this anchor.
+    breaks_before: u32,
     /// 0..=21600 wrapPolygon vertices, or None for a rectangular square wrap.
     polygon: Option<Vec<(i64, i64)>>,
 }
@@ -4110,7 +4103,6 @@ fn paragraph_kind(
                     || text.contains('\n')
                     || text.contains('\u{0c}')
                     || text.contains('\u{0e}')
-                    || !floats.is_empty()
                 {
                     return Err(unsupported());
                 }
@@ -9049,6 +9041,7 @@ fn parse_header_vml_textpath_watermark(
             origin_twip: 0,
             line_sz: DEFAULT_SZ,
         },
+        breaks_before: 0,
         polygon: None,
     })
 }
@@ -9553,6 +9546,7 @@ fn parse_anchor(
             origin_twip: 0,
             line_sz: DEFAULT_SZ,
         },
+        breaks_before: 0,
         polygon,
     })
 }
@@ -9654,11 +9648,22 @@ fn attach_precede(
     dpi: RenderDpi,
 ) -> Result<PendingFloat, Error> {
     img.precede = precede_of_parts(parts, dpi)?;
+    img.breaks_before = 0;
+    for part in parts {
+        if let InlinePart::Text { text, .. } = part {
+            img.breaks_before = img.breaks_before.saturating_add(
+                text
+                    .chars()
+                    .filter(|ch| *ch == '\u{0c}' || *ch == '\u{0e}')
+                    .count() as u32,
+            );
+        }
+    }
     Ok(img)
 }
 
 fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede, Error> {
-    let mut texts: Vec<(&str, u32, &RunFonts, bool, bool)> = Vec::new();
+    let mut texts: Vec<(String, u32, &RunFonts, bool, bool)> = Vec::new();
     for part in parts {
         match part {
             InlinePart::Text {
@@ -9669,8 +9674,9 @@ fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede
                 italic,
                 ..
             } => {
-                if !text.is_empty() {
-                    texts.push((text, *sz, fonts, *bold, *italic));
+                let visible = typo_last_line_for_precede(text);
+                if !visible.is_empty() {
+                    texts.push((visible, *sz, fonts, *bold, *italic));
                 }
             }
             InlinePart::CommentStart { .. }
@@ -9695,7 +9701,7 @@ fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede
     for (text, sz, fonts, bold, italic) in &texts {
         full_twip = full_twip.saturating_add(typo_width_twip(text, *sz, fonts, dpi, *bold, *italic)?);
     }
-    let (last_text, last_sz, last_fonts, last_bold, last_italic) = texts[texts.len() - 1];
+    let (last_text, last_sz, last_fonts, last_bold, last_italic) = &texts[texts.len() - 1];
     let mut last_chars = last_text.chars();
     let last = last_chars.next_back();
     let prefix: String = last_chars.collect();
@@ -9712,12 +9718,12 @@ fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede
         for (text, sz, fonts, bold, italic) in &texts[..texts.len() - 1] {
             before = before.saturating_add(typo_width_twip(text, *sz, fonts, dpi, *bold, *italic)?);
         }
-        before.saturating_add(typo_width_twip(&prefix, last_sz, last_fonts, dpi, last_bold, last_italic)?)
+        before.saturating_add(typo_width_twip(&prefix, *last_sz, last_fonts, dpi, *last_bold, *last_italic)?)
     };
     Ok(FloatPrecede::Simple {
         full_twip,
         origin_twip,
-        line_sz: last_sz,
+        line_sz: *last_sz,
     })
 }
 
@@ -9921,8 +9927,12 @@ fn place_floats(
     body_w: i64,
     body_h: i64,
     dpi: RenderDpi,
+    want_breaks: u32,
 ) -> Result<(), Error> {
     for img in floats {
+        if img.breaks_before != want_breaks {
+            continue;
+        }
         let w_twip = emu_twip(img.cx_emu)?;
         let h_twip = emu_twip(img.cy_emu)?;
         if w_twip <= 0 || h_twip <= 0 {
@@ -10184,6 +10194,134 @@ fn square_gaps(
     gaps
 }
 
+fn typo_last_line_for_precede(text: &str) -> String {
+    let last = text
+        .rsplit(|ch| ch == '\n' || ch == '\u{0c}' || ch == '\u{0e}')
+        .next()
+        .unwrap_or(text);
+    last.replace('\t', "")
+}
+
+enum FloatSegBreak {
+    Hard,
+    Page,
+}
+
+fn float_text_sections(text: &str) -> Result<Vec<(String, Option<FloatSegBreak>)>, Error> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for ch in text.chars() {
+        let br = match ch {
+            '\n' => Some(FloatSegBreak::Hard),
+            '\u{0c}' | '\u{0e}' => Some(FloatSegBreak::Page),
+            _ => None,
+        };
+        if let Some(kind) = br {
+            if cur.is_empty() {
+                return Err(unsupported());
+            }
+            out.push((std::mem::take(&mut cur), Some(kind)));
+        } else {
+            cur.push(ch);
+        }
+    }
+    if cur.is_empty() {
+        return Err(unsupported());
+    }
+    out.push((cur, None));
+    Ok(out)
+}
+
+fn typo_special(line: &PendingText) -> bool {
+    line.char_spacing_twip != 0
+        || line.has_no_break_hyphen
+        || line.has_soft_hyphen
+        || line.vert_align != VertAlign::Baseline
+        || line.w_scale_pct != 100
+}
+
+fn pending_typo_width(line: &PendingText, text: &str, dpi: RenderDpi) -> Result<i64, Error> {
+    if line.w_scale_pct != 100 {
+        typo_width_twip_scaled(
+            text,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+            line.w_scale_pct,
+        )
+    } else if line.char_spacing_twip != 0 {
+        typo_width_spaced(
+            text,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+            line.char_spacing_twip,
+        )
+    } else {
+        typo_width_twip(text, line.sz, &line.fonts, dpi, line.bold, line.italic)
+    }
+}
+
+fn push_pending_float_text(
+    page: &mut Page,
+    line: &PendingText,
+    text: &str,
+    gx: i64,
+    gw: i64,
+    y: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let measured = text.trim_end_matches(' ');
+    let left_twip = align_text_left(
+        gx,
+        gw,
+        if measured.is_empty() { text } else { measured },
+        line.sz,
+        &line.fonts,
+        dpi,
+        line.bold,
+        line.italic,
+        line.jc,
+    )?;
+    let (paint_sz, top_twip) = if line.vert_align == VertAlign::Baseline {
+        (line.sz, y)
+    } else {
+        let paint_sz = super_sz(line.sz);
+        (
+            paint_sz,
+            vert_align_top_twip(
+                y,
+                line.sz,
+                paint_sz,
+                line.vert_align,
+                &line.fonts,
+                dpi,
+                line.bold,
+                line.italic,
+            )?,
+        )
+    };
+    page.texts.push(TextLine {
+        text: text.to_string(),
+        sz: paint_sz,
+        left_twip,
+        top_twip,
+        body_w_twip: gw,
+        fonts: line.fonts.clone(),
+        color: line.color,
+        bold: line.bold,
+        italic: line.italic,
+        super_script: false,
+        char_spacing_twip: line.char_spacing_twip,
+        w_scale_pct: line.w_scale_pct,
+    });
+    Ok(())
+}
+
 fn layout_text_with_floats(
     line: &PendingText,
     floats: &[PendingFloat],
@@ -10199,14 +10337,24 @@ fn layout_text_with_floats(
     page_h: i64,
     page_bottom: i64,
     dpi: RenderDpi,
+    n_cols: i64,
 ) -> Result<(), Error> {
-    if line.char_spacing_twip != 0
-        || line.has_no_break_hyphen
-        || line.has_soft_hyphen
-        || line.vert_align != VertAlign::Baseline
-        || line.w_scale_pct != 100
+    let special = typo_special(line);
+    if n_cols > 1
+        && (line.text.contains('\u{0c}') || line.text.contains('\u{0e}'))
     {
-        // Official spacing, hyphen, vertAlign, or w:w plus float wrap was not measured.
+        // Official page or column break plus float wrap inside a multi-column
+        // section was not measured.
+        return Err(unsupported());
+    }
+    if special
+        && (line.text.contains('\n')
+            || line.text.contains('\t')
+            || line.text.contains('\u{0c}')
+            || line.text.contains('\u{0e}'))
+    {
+        // Official spacing, hyphen, vertAlign, or w:w plus a break or tab
+        // was not measured with float wrap.
         return Err(unsupported());
     }
     let (first_left, rest_left, first_w, rest_w) = indent_boxes(
@@ -10242,10 +10390,117 @@ fn layout_text_with_floats(
         body_w,
         body_h,
         dpi,
+        0,
     )?;
-    let mut rest = line.text.clone();
+    let mapped = if n_cols <= 1 {
+        line.text.replace('\u{0e}', "\u{0c}")
+    } else {
+        line.text.clone()
+    };
+    let sections = float_text_sections(&mapped)?;
+    let mut breaks_done = 0u32;
+    for (seg, br) in sections {
+        if special {
+            layout_special_or_tab_with_floats(
+                line,
+                &seg,
+                true,
+                wrap_boxes,
+                pages,
+                y,
+                at_page_top,
+                first_left,
+                rest_left,
+                first_w,
+                rest_w,
+                &mut first_typo,
+                margin_top,
+                page_bottom,
+                adv,
+                dpi,
+            )?;
+        } else if seg.contains('\t') {
+            layout_special_or_tab_with_floats(
+                line,
+                &seg,
+                false,
+                wrap_boxes,
+                pages,
+                y,
+                at_page_top,
+                first_left,
+                rest_left,
+                first_w,
+                rest_w,
+                &mut first_typo,
+                margin_top,
+                page_bottom,
+                adv,
+                dpi,
+            )?;
+        } else {
+            layout_plain_segment_with_floats(
+                line,
+                &seg,
+                wrap_boxes,
+                pages,
+                y,
+                at_page_top,
+                first_left,
+                rest_left,
+                first_w,
+                rest_w,
+                &mut first_typo,
+                margin_top,
+                page_bottom,
+                adv,
+                dpi,
+            )?;
+        }
+        if let Some(FloatSegBreak::Page) = br {
+            start_new_page(pages, y, at_page_top, margin_top);
+            first_typo = false;
+            breaks_done = breaks_done.saturating_add(1);
+            let page_index = current_page(pages);
+            place_floats(
+                floats,
+                *y,
+                pages.last_mut().ok_or_else(unsupported)?,
+                page_index,
+                wrap_boxes,
+                page_w,
+                page_h,
+                margin_left,
+                margin_top,
+                body_w,
+                body_h,
+                dpi,
+                breaks_done,
+            )?;
+        } else if let Some(FloatSegBreak::Hard) = br {
+            first_typo = false;
+        }
+    }
+    *y = y.saturating_add(line.after_twip.max(0));
+    Ok(())
+}
+
+fn prepare_float_typo_line(
+    wrap_boxes: &[WrapBox],
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    first_typo: bool,
+    first_left: i64,
+    rest_left: i64,
+    first_w: i64,
+    rest_w: i64,
+    margin_top: i64,
+    page_bottom: i64,
+    adv: i64,
+) -> Result<Vec<(i64, i64)>, Error> {
     let mut stalled = 0u32;
-    while !rest.is_empty() {
+    loop {
         ensure_space(pages, y, at_page_top, margin_top, page_bottom, adv)?;
         let page_index = current_page(pages);
         if let Some(bump) = top_and_bottom_bump(wrap_boxes, page_index, *y, adv) {
@@ -10271,8 +10526,144 @@ fn layout_text_with_floats(
                     continue;
                 }
             }
+            stalled += 1;
+            if stalled > 2 {
+                return Err(unsupported());
+            }
             return Err(unsupported());
         }
+        return Ok(gaps);
+    }
+}
+
+fn layout_special_or_tab_with_floats(
+    line: &PendingText,
+    seg: &str,
+    special: bool,
+    wrap_boxes: &[WrapBox],
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    first_left: i64,
+    rest_left: i64,
+    first_w: i64,
+    rest_w: i64,
+    first_typo: &mut bool,
+    margin_top: i64,
+    page_bottom: i64,
+    adv: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if seg.is_empty() {
+        return Err(unsupported());
+    }
+    let gaps = prepare_float_typo_line(
+        wrap_boxes,
+        pages,
+        y,
+        at_page_top,
+        *first_typo,
+        first_left,
+        rest_left,
+        first_w,
+        rest_w,
+        margin_top,
+        page_bottom,
+        adv,
+    )?;
+    let (gx, gw) = gaps[0];
+    if special {
+        let w = pending_typo_width(line, seg, dpi)?;
+        if w > gw {
+            // Wrapping plus spacing, hyphen marks, vertAlign, or w:w was not official-exported.
+            return Err(unsupported());
+        }
+        push_pending_float_text(
+            pages.last_mut().ok_or_else(unsupported)?,
+            line,
+            seg,
+            gx,
+            gw,
+            *y,
+            dpi,
+        )?;
+    } else {
+        let origin = if *first_typo { first_left } else { rest_left };
+        if gx < origin {
+            return Err(unsupported());
+        }
+        let typo_left = origin.max(gx);
+        let content_right = gx.saturating_add(gw);
+        let segs = tab_segments(
+            seg,
+            typo_left,
+            origin,
+            content_right,
+            line.tab_stop_twip,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+        )?;
+        let page = pages.last_mut().ok_or_else(unsupported)?;
+        for (x, text) in segs {
+            page.texts.push(TextLine {
+                text,
+                sz: line.sz,
+                left_twip: x,
+                top_twip: *y,
+                body_w_twip: gw,
+                fonts: line.fonts.clone(),
+                color: line.color,
+                bold: line.bold,
+                italic: line.italic,
+                super_script: false,
+                char_spacing_twip: 0,
+                w_scale_pct: line.w_scale_pct,
+            });
+        }
+    }
+    *first_typo = false;
+    *y = y.saturating_add(adv);
+    *at_page_top = false;
+    Ok(())
+}
+
+fn layout_plain_segment_with_floats(
+    line: &PendingText,
+    seg: &str,
+    wrap_boxes: &[WrapBox],
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    first_left: i64,
+    rest_left: i64,
+    first_w: i64,
+    rest_w: i64,
+    first_typo: &mut bool,
+    margin_top: i64,
+    page_bottom: i64,
+    adv: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let mut rest = seg.to_string();
+    let mut stalled = 0u32;
+    while !rest.is_empty() {
+        let gaps = prepare_float_typo_line(
+            wrap_boxes,
+            pages,
+            y,
+            at_page_top,
+            *first_typo,
+            first_left,
+            rest_left,
+            first_w,
+            rest_w,
+            margin_top,
+            page_bottom,
+            adv,
+        )?;
         let mut consumed = false;
         for (gx, gw) in gaps {
             if rest.is_empty() {
@@ -10280,37 +10671,15 @@ fn layout_text_with_floats(
             }
             match fit_text_chunk(&rest, line.sz, &line.fonts, gw, dpi, line.bold, line.italic)? {
                 Some((prefix, tail)) if !prefix.is_empty() => {
-                    // Official jc leftover ignores a trailing wrap space.
-                    let measured = prefix.trim_end_matches(' ');
-                    let left_twip = align_text_left(
+                    push_pending_float_text(
+                        pages.last_mut().ok_or_else(unsupported)?,
+                        line,
+                        &prefix,
                         gx,
                         gw,
-                        if measured.is_empty() { prefix.as_str() } else { measured },
-                        line.sz,
-                        &line.fonts,
+                        *y,
                         dpi,
-                        line.bold,
-                        line.italic,
-                        line.jc,
                     )?;
-                    pages
-                        .last_mut()
-                        .ok_or_else(unsupported)?
-                        .texts
-                        .push(TextLine {
-                            text: prefix,
-                            sz: line.sz,
-                            left_twip,
-                            top_twip: *y,
-                            body_w_twip: gw,
-                            fonts: line.fonts.clone(),
-                            color: line.color,
-                            bold: line.bold,
-                            italic: line.italic,
-                            super_script: false,
-                            char_spacing_twip: 0,
-                            w_scale_pct: line.w_scale_pct,
-                        });
                     rest = tail.trim_start().to_string();
                     consumed = true;
                 }
@@ -10322,6 +10691,7 @@ fn layout_text_with_floats(
             if stalled > 2 {
                 return Err(unsupported());
             }
+            let page_index = current_page(pages);
             if let Some(bump) = square_bottom_bump(wrap_boxes, page_index, *y, adv) {
                 if bump > *y {
                     *y = bump;
@@ -10332,13 +10702,13 @@ fn layout_text_with_floats(
             return Err(unsupported());
         }
         stalled = 0;
-        first_typo = false;
+        *first_typo = false;
         *y = y.saturating_add(adv);
         *at_page_top = false;
     }
-    *y = y.saturating_add(line.after_twip.max(0));
     Ok(())
 }
+
 
 fn sample_rgba(src: &[u8], src_w: u32, src_h: u32, x: i64, y: i64) -> [f64; 4] {
     let x = x.clamp(0, i64::from(src_w) - 1) as usize;

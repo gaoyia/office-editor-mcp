@@ -1974,6 +1974,455 @@ fn center_align_plus_top_and_bottom_uses_the_full_content_box() {
 }
 
 #[cfg(windows)]
+fn float_square_right_src(
+    _tag: &str,
+    src: &std::path::Path,
+    fmt: serde_json::Value,
+) -> PathBuf {
+    let pic = apply_ops(
+        src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let wrapped = apply_float_wrap(
+        &pic,
+        "square",
+        json!({ "alignH": "right", "alignV": "top" }),
+    );
+    if fmt.as_object().map(|m| m.is_empty()).unwrap_or(true) {
+        return wrapped;
+    }
+    let pid = first_para_id(&wrapped);
+    let mut op = json!({ "op": "setParaFormat", "id": pid });
+    if let Some(map) = fmt.as_object() {
+        for (k, v) in map {
+            op[k] = v.clone();
+        }
+    }
+    apply_ops(&wrapped, json!([op]))
+}
+
+#[cfg(windows)]
+fn has_fixture_red(rgb: &[u8]) -> bool {
+    for y in 0..1123u32 {
+        for x in 0..794u32 {
+            if pixel(rgb, 794, x, y) == FIXTURE_RED {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+#[test]
+fn hard_break_plus_square_wrap_starts_later_line_beside_the_picture() {
+    // Official typo: A 96.03 / y 98.88, B 96.03 / y 116.83, both beside the float.
+    let doc = float_square_right_para("br-ab-sq", "A\nB", json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn carriage_return_plus_square_wrap_matches_a_hard_break() {
+    let src = create_text("cr-ab-sq-src", "A\nB");
+    let cr = replace_document_xml(&src, "cr-ab-sq-br", "<w:br/>", "<w:cr/>");
+    let doc = float_square_right_src("cr-ab-sq", &cr, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn hard_break_plus_square_wrap_uses_first_and_rest_boxes() {
+    // Official typo: Hello 144.03, World 96.03 in the rest box.
+    let doc = float_square_right_para(
+        "br-firstline-sq",
+        "Hello\nWorld",
+        json!({ "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_indent_hard_break_plus_square_wrap_uses_first_and_rest_boxes() {
+    // Official typo: Hello 96.03, World 144.03.
+    let doc = float_square_right_para(
+        "br-hanging-sq",
+        "Hello\nWorld",
+        json!({ "left": 720, "hanging": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn center_align_hard_break_plus_square_wrap_centers_each_line_in_its_gap() {
+    // Official typo A 354.63 (ink 355), B 354.95 (ink 356).
+    let doc = float_square_right_para("br-center-sq", "A\nB", json!({ "align": "center" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 355);
+    assert_text_starts_at(&rgb, 114, 132, 355);
+}
+
+#[cfg(windows)]
+#[test]
+fn right_align_hard_break_plus_square_wrap_aligns_each_line_in_its_gap() {
+    // Official typo A 613.41 (ink 613); B typo 613.89 (ink 615, sidebearing).
+    let doc = float_square_right_para("br-right-sq", "A\nB", json!({ "align": "right" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ax, ay, aw, ah) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    // First typo line only: restrict by checking starts.
+    assert_text_starts_at(&rgb, 96, 114, 613);
+    let bx = first_text_x(&rgb, 114, 132);
+    assert!(
+        bx == 615 || bx == 614 || bx == 613,
+        "official typo 613.89 / ink 615, got {bx}"
+    );
+    let _ = (ax, ay, aw, ah);
+}
+
+#[cfg(windows)]
+#[test]
+fn hard_break_after_wrapped_text_plus_square_wrap_starts_below_the_picture() {
+    // Official typo: WRAP11 wraps two typo lines at 96; X at 96 / y 134.75 (line box 132).
+    let doc = float_square_right_para("br-wrap-x-sq", &format!("{WRAP11}\nX"), json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+    assert_text_starts_at(&rgb, 132, 150, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn hard_break_then_wrapped_text_plus_square_wrap_uses_the_rest_box() {
+    // Official typo: Hello on the first typo line at 96; WRAP11 starts at y 116.83 in the rest box.
+    let doc = float_square_right_para(
+        "br-then-wrap-sq",
+        &format!("Hello\n{WRAP11}"),
+        json!({}),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_center_hard_break_plus_square_wrap_uses_first_and_rest_gaps() {
+    // Official typo: Hello 367.43 in the first-line gap (144-622); World 340.39 in the rest gap (96-622).
+    let doc = float_square_right_para(
+        "br-firstline-center-sq",
+        "Hello\nWorld",
+        json!({ "align": "center", "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 367);
+    assert_text_starts_at(&rgb, 114, 132, 340);
+}
+
+#[cfg(windows)]
+#[test]
+fn default_tab_plus_square_wrap_places_second_letter_on_the_420_grid() {
+    // Official typo: A 96.03, B 124.03 on the same typo line (default 420 twip).
+    let doc = float_square_right_para("tab-ab-sq", "A\tB", json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 110, 124);
+}
+
+#[cfg(windows)]
+#[test]
+fn explicit_720_tab_plus_square_wrap_places_world_on_the_48px_grid() {
+    // Official typo: Hello 96.03, World 144.03.
+    let src = create_text("tab720-hello-sq-src", "Hello\tWorld");
+    let tabs = set_default_tab_stop(&src, "tab720-hello-sq-fmt", 720);
+    let doc = float_square_right_src("tab720-hello-sq", &tabs, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_plus_720_tab_plus_square_wrap() {
+    // Official typo: Hello 144.03, World 192.03.
+    let src = create_text("tab720-firstline-sq-src", "Hello\tWorld");
+    let tabs = set_default_tab_stop(&src, "tab720-firstline-sq-fmt", 720);
+    let doc = float_square_right_src(
+        "tab720-firstline-sq",
+        &tabs,
+        json!({ "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at_from(&rgb, 96, 114, 176, 192);
+}
+
+#[cfg(windows)]
+#[test]
+fn page_break_plus_square_wrap_paints_the_float_on_the_anchor_page() {
+    // Official: page 1 typo Hello 96.03 and no picture; page 2 typo World 96.03
+    // and the margin-right square picture (official PDF x=633, library 634).
+    let src = create_text("page-br-hello-sq-src", "Hello\nWorld");
+    let br = replace_document_xml(
+        &src,
+        "page-br-hello-sq-br",
+        "<w:br/>",
+        r#"<w:br w:type="page"/>"#,
+    );
+    let doc = float_square_right_src("page-br-hello-sq", &br, json!({}));
+    let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(!has_fixture_red(&p1), "trailing float must not paint on page 1");
+    assert_text_starts_at(&p1, 96, 114, 96);
+    let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(has_fixture_red(&p2), "trailing float paints on the anchor page");
+    assert_text_starts_at(&p2, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn column_break_plus_square_wrap_in_a_single_column_matches_page_break() {
+    let src = create_text("col-br-hello-sq-src", "Hello\nWorld");
+    let br = replace_document_xml(
+        &src,
+        "col-br-hello-sq-br",
+        "<w:br/>",
+        r#"<w:br w:type="column"/>"#,
+    );
+    let doc = float_square_right_src("col-br-hello-sq", &br, json!({}));
+    let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(!has_fixture_red(&p1), "1-col column break must start a new page");
+    assert_text_starts_at(&p1, 96, 114, 96);
+    let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(has_fixture_red(&p2), "trailing float paints on the anchor page");
+    assert_text_starts_at(&p2, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_page_break_plus_square_wrap_uses_the_rest_box_on_page_two() {
+    // Official: page 1 Hello 144.03 and no picture; page 2 World 96.03 with the picture.
+    let src = create_text("page-br-firstline-sq-src", "Hello\nWorld");
+    let br = replace_document_xml(
+        &src,
+        "page-br-firstline-sq-br",
+        "<w:br/>",
+        r#"<w:br w:type="page"/>"#,
+    );
+    let doc = float_square_right_src(
+        "page-br-firstline-sq",
+        &br,
+        json!({ "firstLine": 720 }),
+    );
+    let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(!has_fixture_red(&p1));
+    assert_text_starts_at(&p1, 96, 114, 144);
+    let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(has_fixture_red(&p2));
+    assert_text_starts_at(&p2, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn caps_plus_square_wrap_paints_uppercase_beside_the_picture() {
+    // Official typo HELLO 96.03; ink extends to x=133.
+    let src = create_text("caps-hello-sq-src", "Hello");
+    let typo = rewrite_document_xml(&src, "caps-hello-sq-typo", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:rPr><w:caps/></w:rPr><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let doc = float_square_right_src("caps-hello-sq", &typo, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert!(
+        first_text_x_from(&rgb, 96, 114, 128) <= 133,
+        "uppercase ink should reach the official HELLO right edge"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn run_spacing_60_plus_square_wrap_on_a_short_line() {
+    // Official typo starts at 96.03; spacing 60 moves e from 105.16 to 109.13.
+    let src = create_text("space60-hello-sq-src", "Hello");
+    let typo = rewrite_document_xml(&src, "space60-hello-sq-typo", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:spacing w:val="60"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let doc = float_square_right_src("space60-hello-sq", &typo, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 106, 109);
+}
+
+#[cfg(windows)]
+#[test]
+fn no_break_hyphen_plus_square_wrap_on_a_short_line() {
+    // Official typo A-B 96.03 on a short unwrapped line beside the float.
+    let src = create_text("nobr-hyphen-sq-src", "AB");
+    let typo = rewrite_document_xml(&src, "nobr-hyphen-sq-typo", |xml| {
+        xml.replacen("<w:t>AB</w:t>", "<w:t>A</w:t><w:noBreakHyphen/><w:t>B</w:t>", 1)
+    });
+    let doc = float_square_right_src("nobr-hyphen-sq", &typo, json!({}));
+    let hyphen = float_square_right_para("nobr-hyphen-sq-ctrl", "A-B", json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&hyphen, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_eq!(rgb, rgb2, "noBreakHyphen must paint identically to A-B beside the float");
+}
+
+#[cfg(windows)]
+#[test]
+fn soft_hyphen_plus_square_wrap_is_omitted_on_a_short_line() {
+    // Official typo Hello 96.03; the soft hyphen mark is omitted when the line does not wrap.
+    let src = create_text("soft-hyphen-sq-src", "Hello");
+    let typo = rewrite_document_xml(&src, "soft-hyphen-sq-typo", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:t>Hel</w:t><w:softHyphen/><w:t>lo</w:t>",
+            1,
+        )
+    });
+    let doc = float_square_right_src("soft-hyphen-sq", &typo, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn superscript_plus_square_wrap_at_default_11pt() {
+    // Official typo Hello 96.03 / y 97.68, size ~6.96, beside the float.
+    let src = create_text("super-hello-sq-src", "Hello");
+    let typo = with_vert_align(&src, "super-hello-sq-typo", "superscript");
+    let doc = float_square_right_src("super-hello-sq", &typo, json!({}));
+    let base = float_square_right_para("super-hello-sq-base", "Hello", json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let (_, by, _, bh) = ink_box_excluding(&base_rgb, 794, 1123, FIXTURE_RED);
+    let (_, sy, _, sh) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        b_bot > s_bot + 2,
+        "superscript ink bottom should be raised ~4 pt, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert!(
+        b_bot <= s_bot + 8,
+        "do not use footnote line-top placement, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert!(
+        sh + 1 < bh,
+        "script glyphs should be smaller than the 11 pt body, body_h={bh} script_h={sh}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn subscript_plus_square_wrap_at_default_11pt() {
+    // Official typo Hello 96.03 / y 104.24, size ~6.96, beside the float.
+    let src = create_text("sub-hello-sq-src", "Hello");
+    let typo = with_vert_align(&src, "sub-hello-sq-typo", "subscript");
+    let doc = float_square_right_src("sub-hello-sq", &typo, json!({}));
+    let base = float_square_right_para("sub-hello-sq-base", "Hello", json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let (_, by, _, bh) = ink_box_excluding(&base_rgb, 794, 1123, FIXTURE_RED);
+    let (_, sy, _, sh) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        s_bot >= b_bot,
+        "subscript ink should not be raised, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        sh + 1 < bh,
+        "script glyphs should be smaller than the 11 pt body, body_h={bh} script_h={sh}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn w_scale_150_plus_square_wrap_on_a_short_line() {
+    // Official typo Hello 96.03; do not adopt the official PDF reported size 13.52.
+    // Ink extends to x=141, wider than unscaled Hello (~126).
+    let src = create_text("ww-150-hello-sq-src", "Hello");
+    let typo = rewrite_document_xml(&src, "ww-150-hello-sq-typo", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:w w:val="150"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let doc = float_square_right_src("ww-150-hello-sq", &typo, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert!(
+        first_text_x_from(&rgb, 96, 114, 140) <= 141,
+        "scaled ink should reach the official w=150 right edge"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn vanish_mid_plus_square_wrap_omits_the_hidden_run() {
+    // Official typo Helo 96.03 (He + vanished Z + lo).
+    let src = create_text("vanish-mid-sq-src", "Hello");
+    let typo = rewrite_document_xml(&src, "vanish-mid-sq-typo", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            concat!(
+                r#"<w:t>He</w:t></w:r>"#,
+                r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t>Z</w:t></w:r>"#,
+                r#"<w:r><w:t>lo</w:t>"#,
+            ),
+            1,
+        )
+    });
+    let doc = float_square_right_src("vanish-mid-sq", &typo, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_plus_square_wrap_is_not_implemented() {
+    // smallCaps splits into mixed 11 pt / 9 pt runs; mixed+float was not official-measured here.
+    let src = create_text("smallcaps-hello-sq-src", "Hello");
+    let typo = rewrite_document_xml(&src, "smallcaps-hello-sq-typo", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:rPr><w:smallCaps/></w:rPr><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let doc = float_square_right_src("smallcaps-hello-sq", &typo, json!({}));
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
 fn insert_wrap_polygon(src: &std::path::Path, tag: &str, pts: &[(i64, i64)]) -> PathBuf {
     rewrite_document_xml(src, tag, |xml| {
         let open = if xml.contains("<wp:wrapThrough") {
