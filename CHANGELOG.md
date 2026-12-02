@@ -2,6 +2,16 @@
 
 从 0.1.3 起，每次发布在这里写这一版改了什么。更早的版本不补。
 
+## 0.2.0
+
+- `exportPageImage` 已按官方 Word 16 Export typo 画出有字页：单节或多节拉丁或东亚文字（缩进、段距、对齐、显式行距、页眉页脚等），表（网格、单元格边距、`single`/`nil` 边、单元格 shd/themeFill 填到网格线、合并与可落地的表样式），OMML 公式（用 Cambria Math 的数学斜体字形），以及按 extent 缩放的 inline PNG。画不了的仍让整页失败。不改包，像素不进 inspect。细节与限制见 `docs/json-contract.md`。
+- 无 `tblCellMar`/`tcMar` 的默认表不再发明 108 twip 左右边距；官方 Export 与页边齐平。显式 `tblCellMar` 仍按解析结果应用。
+- 公式里的拉丁或希腊斜体字母按 Cambria Math 数学斜体字母表画出，不再用正文字体斜体面。
+- 单元格 shd / themeFill 纯色填到单元格网格线，边框叠在填色之上。不把官方 PDF 的 1 通道色差或表线抗锯齿拟合成填色。官方未上色的带填色不发明。
+- 文字已覆盖合同写明的斜体、大小写、小型大写、字距、颜色、缺省 11 磅上标下标、字符缩放等排法；官方 Export 无痕迹的部分属性按忽略处理。
+- `exportSlideImage` 覆盖范围扩大：已落地的形状填色、渐变、阴影、useBgFill、style fillRef、连接线与线端，更多图表与坐标轴标签，以及 Light / Medium / Dark 等表样式的带色、网格和 lastRow 等。画不了的仍让整页失败。限制见合同。
+- 对照官方栅格的残差保持待审，不自动标通过。
+
 ## 0.1.7
 
 - 新增只读动作 `exportChartImage`。按图表 id 把 xlsx 簇状柱形图画成 PNG。不改包，像素不进 inspect。
