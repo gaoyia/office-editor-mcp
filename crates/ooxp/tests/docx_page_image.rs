@@ -4,7 +4,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use ooxp::{run, ErrorCode, RunOutput};
+use ooxp::{run, ErrorCode, Lang, RunOutput};
 use serde_json::json;
 use zip::{ZipArchive, ZipWriter};
 
@@ -40,6 +40,104 @@ fn paragraphs(n: usize) -> Vec<serde_json::Value> {
 fn png_path(src: &std::path::Path, id: &str) -> PathBuf {
     let stem = src.file_stem().unwrap().to_string_lossy();
     src.with_file_name(format!("{stem}-{}.png", id.replace(':', "-")))
+}
+
+
+fn export_page_err(
+    src: &std::path::Path,
+    include_supported: Option<bool>,
+    locale: Option<&str>,
+) -> ooxp::Error {
+    let out = png_path(src, "page:1");
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let mut req = json!({
+        "schemaVersion": 1,
+        "action": "exportPageImage",
+        "path": src.to_string_lossy(),
+        "id": "page:1",
+        "output": out.to_string_lossy(),
+    });
+    if let Some(flag) = include_supported {
+        req["includeSupported"] = json!(flag);
+    }
+    if let Some(loc) = locale {
+        req["locale"] = json!(loc);
+    }
+    run(&req.to_string()).unwrap_err()
+}
+
+fn unsupported_hello_doc(tag: &str) -> PathBuf {
+    let src = create_text(tag, "Hello");
+    #[cfg(windows)]
+    {
+        inject_ppr_child(&src, "outline", r#"<w:outline/>"#)
+    }
+    #[cfg(not(windows))]
+    {
+        src
+    }
+}
+
+#[test]
+fn export_page_image_unsupported_is_short_by_default() {
+    let src = unsupported_hello_doc("page-ni-short");
+    for include_supported in [None, Some(false)] {
+        let err = export_page_err(&src, include_supported, Some("zh-CN"));
+        assert_eq!(err.code(), ErrorCode::NotImplemented);
+        let zh = err.to_json(Lang::ZhCn)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(zh, "这一页还不能画出 PNG。");
+        assert!(!zh.contains("已支持"), "default/false must hide the list: {zh}");
+        let en = err.to_json(Lang::En)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(en, "This page cannot be drawn to PNG yet.");
+        assert!(!en.contains("Supported:"), "default/false must hide the list: {en}");
+        assert!(!png_path(&src, "page:1").exists());
+    }
+}
+
+#[test]
+fn export_page_image_include_supported_lists_capabilities() {
+    let src = unsupported_hello_doc("page-ni-detail");
+    let err = export_page_err(&src, Some(true), Some("zh-CN"));
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let zh = err.to_json(Lang::ZhCn)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(zh.starts_with("这一页还不能画出 PNG。"), "zh={zh}");
+    assert!(zh.contains("已支持："), "zh list missing: {zh}");
+    assert!(zh.contains("还不画"), "zh gaps missing: {zh}");
+    let en = err.to_json(Lang::En)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(en.starts_with("This page cannot be drawn to PNG yet."), "en={en}");
+    assert!(en.contains("Supported:"), "en list missing: {en}");
+    assert!(!png_path(&src, "page:1").exists());
+}
+
+#[test]
+fn export_page_image_include_supported_rejects_non_bool() {
+    let src = create_text("page-ni-badflag", "Hello");
+    let out = png_path(&src, "page:1");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportPageImage",
+        "path": src.to_string_lossy(),
+        "id": "page:1",
+        "output": out.to_string_lossy(),
+        "includeSupported": "yes"
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
 }
 
 fn export(src: &std::path::Path, id: &str) -> Result<Vec<u8>, ooxp::Error> {

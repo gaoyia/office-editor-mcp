@@ -117,7 +117,7 @@ pub fn envelope_fields(action: Action) -> &'static [&'static str] {
             "output",
             "locale",
         ],
-        Action::ExportSlideImage | Action::ExportPageImage => &[
+        Action::ExportSlideImage => &[
             "schemaVersion",
             "action",
             "path",
@@ -126,6 +126,17 @@ pub fn envelope_fields(action: Action) -> &'static [&'static str] {
             "output",
             "locale",
             "dpi",
+        ],
+        Action::ExportPageImage => &[
+            "schemaVersion",
+            "action",
+            "path",
+            "format",
+            "id",
+            "output",
+            "locale",
+            "dpi",
+            "includeSupported",
         ],
     }
 }
@@ -278,6 +289,21 @@ pub fn parse_format(s: &str) -> Result<Format, Error> {
         other => Err(Error::new(ErrorKind::UnsupportedFormat {
             format: other.to_string(),
         })),
+    }
+}
+
+
+pub fn optional_bool_field(obj: &Map<String, Value>, key: &str) -> Result<Option<bool>, Error> {
+    match obj.get(key) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::WrongType {
+                field: key.to_string(),
+                expected: TypeName::Boolean,
+            },
+            key,
+        )),
     }
 }
 

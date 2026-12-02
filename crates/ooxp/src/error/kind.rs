@@ -804,6 +804,7 @@ define_error_kinds! {
     SlideImageUnsupported => vec![Self::SlideImageUnsupported],
     PageNotFound { n: u32 } => vec![Self::PageNotFound { n: 2 }],
     PageImageUnsupported => vec![Self::PageImageUnsupported],
+    PageImageUnsupportedDetail => vec![Self::PageImageUnsupportedDetail],
     SparklineImageUnsupported => vec![Self::SparklineImageUnsupported],
     SheetImageUnsupported => vec![Self::SheetImageUnsupported],
     InvalidXlsxAnchor => vec![Self::InvalidXlsxAnchor],
@@ -2365,6 +2366,7 @@ impl ErrorKind {
             | Self::ChartImageUnsupported
             | Self::SlideImageUnsupported
             | Self::PageImageUnsupported
+            | Self::PageImageUnsupportedDetail
             | Self::SparklineImageUnsupported
             | Self::SheetImageUnsupported
             | Self::TableHasRevision
