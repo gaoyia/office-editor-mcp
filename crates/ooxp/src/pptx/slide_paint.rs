@@ -11397,6 +11397,56 @@ struct TextLine {
     alpha: u8,
 }
 
+
+fn bullet_char_prefix(ppr: Option<&Element>) -> Option<String> {
+    // Official buChar on a short unwrapped text-box Hello is typo-identical
+    // to painting that one character immediately before the run text.
+    // buFont typeface=Calibri was a no-op versus the run font. Other bullet
+    // marks, including buAutoNum, are not invented.
+    let ppr = ppr?;
+    let mut ch = None;
+    for child in ppr.element_children() {
+        match child.local_name() {
+            "buChar" => {
+                if ch.is_some() || child.element_children().next().is_some() {
+                    return None;
+                }
+                let Some(raw) = child.attr("char") else {
+                    return None;
+                };
+                if raw.chars().count() != 1 {
+                    return None;
+                }
+                for (name, _) in child.attrs.iter() {
+                    let local = name.rsplit(':').next().unwrap_or(name);
+                    if local != "char" {
+                        return None;
+                    }
+                }
+                ch = Some(raw.to_string());
+            }
+            "buFont" => {
+                if child.element_children().next().is_some() {
+                    return None;
+                }
+                let mut typeface = None;
+                for (name, value) in child.attrs.iter() {
+                    let local = name.rsplit(':').next().unwrap_or(name);
+                    if local != "typeface" || typeface.is_some() {
+                        return None;
+                    }
+                    typeface = Some(value.as_str());
+                }
+                if typeface != Some("Calibri") {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    ch
+}
+
 fn para_lines(
     pkg: &Package,
     part: &str,
@@ -11422,7 +11472,9 @@ fn para_lines(
         .map(|emu| emu_f(emu, dpi))
         .unwrap_or(0.0);
     let mut lines = Vec::new();
-    let mut text = String::new();
+    // Official typo-prepend of buChar (no added space) on a short unwrapped
+    // text-box line. buAutoNum and hanging-indent packing are not invented.
+    let mut text = bullet_char_prefix(ppr).unwrap_or_default();
     let mut rpr: Option<&Element> = None;
     let mut flush = |text: &mut String, rpr: &mut Option<&Element>| {
         if text.trim().is_empty() {

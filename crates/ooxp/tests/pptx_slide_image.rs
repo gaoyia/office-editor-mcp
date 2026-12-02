@@ -20912,3 +20912,38 @@ fn inject_smartart_drawing_cache(mid: &std::path::Path, tag: &str) -> PathBuf {
     dest
 }
 
+#[test]
+fn official_bu_char_is_typo_prepend() {
+    // Official typo-prepend of buChar (no added space) on a short unwrapped
+    // text-box Hello. buFont typeface=Calibri is a no-op versus the run font.
+    // empty pPr and buNone are official no-ops. buAutoNum is not invented.
+    let cases: &[(&str, &str, &str)] = &[
+        ("buchar-bullet", r#"<a:buChar char="•"/>"#, "•Hello"),
+        ("buchar-hyphen", r#"<a:buChar char="-"/>"#, "-Hello"),
+        (
+            "buchar-font",
+            r#"<a:buFont typeface="Calibri"/><a:buChar char="•"/>"#,
+            "•Hello",
+        ),
+    ];
+    for (tag, children, literal) in cases {
+        let src = text_shape_deck(&format!("{tag}-src"), "Hello");
+        let painted = tmp(&format!("{tag}-painted"));
+        rewrite_slide(&src, &painted, |xml| with_first_ppr(xml, "", children));
+        let (_, got) = export_slide_png(&painted, &format!("{tag}-out"));
+        let lit = text_shape_deck(&format!("{tag}-lit-src"), literal);
+        let (_, want) = export_slide_png(&lit, &format!("{tag}-lit-out"));
+        assert_eq!(got, want, "buChar typo-prepend {tag}");
+    }
+    let base = text_shape_deck("buchar-base", "Hello");
+    let (_, base_rgb) = export_slide_png(&base, "buchar-base-out");
+    for (tag, children) in [
+        ("ppr-empty", ""),
+        ("bunone", "<a:buNone/>"),
+    ] {
+        let painted = tmp(&format!("{tag}-painted"));
+        rewrite_slide(&base, &painted, |xml| with_first_ppr(xml, "", children));
+        let (_, got) = export_slide_png(&painted, &format!("{tag}-out"));
+        assert_eq!(got, base_rgb, "no-op {tag}");
+    }
+}
