@@ -6629,6 +6629,60 @@ fn accept_track_change(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
+fn ignore_pr_change(el: &Element, inner: &str) -> Result<(), Error> {
+    accept_track_change(el)?;
+    let mut kids = el.element_children();
+    let child = kids.next().ok_or_else(unsupported)?;
+    if kids.next().is_some() || child.local_name() != inner {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn ignore_cell_track(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    accept_track_change(el)
+}
+
+fn ignore_cell_merge(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut seen_id = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "id" => {
+                if seen_id || value.is_empty() {
+                    return Err(unsupported());
+                }
+                seen_id = true;
+            }
+            "author" | "date" => {}
+            "vMerge" | "vMergeOrig" if value == "cont" || value == "rest" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    if !seen_id {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn accept_tbl_pr_ex_noop(el: &Element) -> Result<(), Error> {
+    if !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    for child in el.element_children() {
+        if child.local_name() != "tblPrExChange" {
+            return Err(unsupported());
+        }
+        ignore_pr_change(child, "tblPrEx")?;
+    }
+    Ok(())
+}
+
 /// Official Export of these wrappers on a short Latin Hello is a no-op, except
 /// `del`, which official omits entirely (no revision chrome). `bdo` rtl packing
 /// was measured and is not invented.
@@ -11944,17 +11998,21 @@ fn parse_plain_table(
                             }
                         }
                         "tblStyleRowBandSize" | "tblStyleColBandSize" => {}
+                        "tblPrChange" => ignore_pr_change(p, "tblPr")?,
                         _ => return Err(unsupported()),
                     }
                 }
             }
             "tblGrid" => {
                 for g in child.element_children() {
-                    if g.local_name() != "gridCol" {
-                        return Err(unsupported());
+                    match g.local_name() {
+                        "gridCol" => {
+                            let w = g.attr_local("w").ok_or_else(unsupported)?;
+                            col_widths.push(parse_twip(w)?);
+                        }
+                        "tblGridChange" => ignore_pr_change(g, "tblGrid")?,
+                        _ => return Err(unsupported()),
                     }
-                    let w = g.attr_local("w").ok_or_else(unsupported)?;
-                    col_widths.push(parse_twip(w)?);
                 }
             }
             "tr" => rows.push(parse_plain_row(
@@ -12112,12 +12170,13 @@ fn parse_plain_row(
                             return Err(unsupported())
                         }
                         "tblHeader" | "cantSplit" | "cnfStyle" => {}
+                        "trPrChange" => ignore_pr_change(p, "trPr")?,
                         _ => return Err(unsupported()),
                     }
                 }
             }
             "tc" => cells.push(parse_plain_cell(pkg, doc_part, child, dpi, defaults, nest)?),
-            "tblPrEx" => return Err(unsupported()),
+            "tblPrEx" => accept_tbl_pr_ex_noop(child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -12249,6 +12308,9 @@ fn parse_plain_cell(
                             return Err(unsupported());
                         }
                         "hideMark" | "cnfStyle" => {}
+                        "tcPrChange" => ignore_pr_change(p, "tcPr")?,
+                        "cellIns" | "cellDel" => ignore_cell_track(p)?,
+                        "cellMerge" => ignore_cell_merge(p)?,
                         _ => return Err(unsupported()),
                     }
                 }

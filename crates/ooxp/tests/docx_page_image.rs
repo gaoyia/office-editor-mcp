@@ -9349,3 +9349,106 @@ fn official_latin_conflict_ins_del_match_plain_hello() {
         assert_eq!(rgb, base_rgb, "{tag} should match Hello");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_table_prchange_noops_match_plain_table() {
+    // Official Export of these on a short one-cell Latin Hello table is
+    // pixel-identical to omitted and shows no revision chrome.
+    let base = create_table("tblprchange-base", vec![vec!["Hello"]]);
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let tc = r#"w:id="0" w:author="Author" w:date="2026-12-02T00:00:00Z""#;
+    let cases: &[(&str, fn(&str, &str) -> String)] = &[
+        ("tblprchange-empty", |xml, tc| {
+            xml.replacen(
+                "</w:tblPr>",
+                &format!("<w:tblPrChange {tc}><w:tblPr/></w:tblPrChange></w:tblPr>"),
+                1,
+            )
+        }),
+        ("tblprchange-old-ind", |xml, tc| {
+            xml.replacen(
+                "</w:tblPr>",
+                &format!(
+                    r#"<w:tblPrChange {tc}><w:tblPr><w:tblInd w:w="2880" w:type="dxa"/></w:tblPr></w:tblPrChange></w:tblPr>"#
+                ),
+                1,
+            )
+        }),
+        ("trprchange-empty", |xml, tc| {
+            xml.replacen(
+                "<w:tr>",
+                &format!("<w:tr><w:trPr><w:trPrChange {tc}><w:trPr/></w:trPrChange></w:trPr>"),
+                1,
+            )
+        }),
+        ("trprchange-old-height", |xml, tc| {
+            xml.replacen(
+                "<w:tr>",
+                &format!(
+                    "<w:tr><w:trPr><w:trPrChange {tc}><w:trPr><w:trHeight w:val=\"5000\" w:hRule=\"exact\"/></w:trPr></w:trPrChange></w:trPr>"
+                ),
+                1,
+            )
+        }),
+        ("tcprchange-empty", |xml, tc| {
+            xml.replacen(
+                "</w:tcPr>",
+                &format!("<w:tcPrChange {tc}><w:tcPr/></w:tcPrChange></w:tcPr>"),
+                1,
+            )
+        }),
+        ("tcprchange-old-shd", |xml, tc| {
+            xml.replacen(
+                "</w:tcPr>",
+                &format!(
+                    r#"<w:tcPrChange {tc}><w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="FF0000"/></w:tcPr></w:tcPrChange></w:tcPr>"#
+                ),
+                1,
+            )
+        }),
+        ("tblgridchange-old-w", |xml, tc| {
+            xml.replacen(
+                "</w:tblGrid>",
+                &format!(
+                    r#"<w:tblGridChange {tc}><w:tblGrid><w:gridCol w:w="2880"/></w:tblGrid></w:tblGridChange></w:tblGrid>"#
+                ),
+                1,
+            )
+        }),
+        ("tblprex-empty", |xml, _tc| xml.replacen("<w:tr>", "<w:tr><w:tblPrEx/>", 1)),
+        ("tblprexchange-old-ind", |xml, tc| {
+            xml.replacen(
+                "<w:tr>",
+                &format!(
+                    r#"<w:tr><w:tblPrEx><w:tblPrExChange {tc}><w:tblPrEx><w:tblInd w:w="2880" w:type="dxa"/></w:tblPrEx></w:tblPrExChange></w:tblPrEx>"#
+                ),
+                1,
+            )
+        }),
+        ("cellins", |xml, tc| {
+            xml.replacen("</w:tcPr>", &format!("<w:cellIns {tc}/></w:tcPr>"), 1)
+        }),
+        ("celldel", |xml, tc| {
+            xml.replacen("</w:tcPr>", &format!("<w:cellDel {tc}/></w:tcPr>"), 1)
+        }),
+        ("cellmerge-id-only", |xml, tc| {
+            xml.replacen("</w:tcPr>", &format!("<w:cellMerge {tc}/></w:tcPr>"), 1)
+        }),
+        ("cellmerge-rest-cont", |xml, tc| {
+            xml.replacen(
+                "</w:tcPr>",
+                &format!(
+                    r#"<w:cellMerge {tc} w:vMerge="rest" w:vMergeOrig="cont"/></w:tcPr>"#
+                ),
+                1,
+            )
+        }),
+    ];
+    for (tag, edit) in cases {
+        let src = create_table(&format!("{tag}-src"), vec![vec!["Hello"]]);
+        let doc = rewrite_document_xml(&src, tag, |xml| edit(xml, tc));
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, base_rgb, "table change no-op should match baseline table: {tag}");
+    }
+}
