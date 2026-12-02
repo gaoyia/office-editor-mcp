@@ -154,6 +154,8 @@ enum AlignPara {
     Left,
     Center,
     Right,
+    Both,
+    Distribute,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,6 +259,19 @@ struct TextLine {
     w_scale_pct: u32,
     underline: UnderlineKind,
     strike: StrikeKind,
+    /// Official jc=both (non-last typo lines) expands inter-word spaces.
+    /// jc=distribute expands every inter-character typo gap, including the last line.
+    justify: JustifyPaint,
+    justify_gap_twip: i64,
+    justify_rem: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum JustifyPaint {
+    #[default]
+    None,
+    Spaces,
+    Chars,
 }
 
 #[derive(Clone)]
@@ -1942,6 +1957,7 @@ fn layout_story(
                                 y,
                                 dpi,
                                 i == 0,
+                                i + 1 == n,
                             )?;
                             y = y.saturating_add(adv);
                             at_page_top = false;
@@ -1979,6 +1995,7 @@ fn layout_story(
                         y,
                         dpi,
                         i == 0,
+                        i + 1 == n,
                     )?;
                     y = y.saturating_add(adv);
                     at_page_top = false;
@@ -2313,6 +2330,7 @@ fn place_text_row(
     y: i64,
     dpi: RenderDpi,
     first_typo: bool,
+    last_typo: bool,
 ) -> Result<(), Error> {
     if first_typo {
         place_list_marker(page, line, typo_left, y, content_w)?;
@@ -2380,11 +2398,32 @@ fn place_text_row(
                 w_scale_pct: line.w_scale_pct,
             underline: UnderlineKind::None,
             strike: StrikeKind::None,
+            justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
             });
         }
         return Ok(());
     }
     if row.contains('\n') || row.contains('\u{0c}') || row.contains('\u{0e}') {
+        return Err(unsupported());
+    }
+    if matches!(
+        line.jc,
+        Some(AlignPara::Both) | Some(AlignPara::Distribute)
+    ) && (line.char_spacing_twip != 0
+        || line.w_scale_pct != 100
+        || line.vert_align != VertAlign::Baseline
+        || line.highlight.is_some()
+        || line.underline != UnderlineKind::None
+        || line.strike != StrikeKind::None
+        || line.list_marker.is_some()
+        || line.has_no_break_hyphen
+        || line.has_soft_hyphen
+        || line.text.contains('\n')
+        || line.text.contains('\u{0c}')
+        || line.text.contains('\u{0e}'))
+    {
         return Err(unsupported());
     }
     let left_twip = align_text_left(
@@ -2416,6 +2455,21 @@ fn place_text_row(
             )?,
         )
     };
+    let measured = row.trim_end_matches(' ');
+    let typo_w = if measured.is_empty() {
+        0
+    } else {
+        typo_width_twip(
+            measured,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+        )?
+    };
+    let (justify, justify_gap_twip, justify_rem) =
+        justify_plan(row, line.jc, last_typo, content_w, typo_w)?;
     page.texts.push(TextLine {
         text: row.to_string(),
         sz: paint_sz,
@@ -2431,6 +2485,9 @@ fn place_text_row(
         w_scale_pct: line.w_scale_pct,
         underline: line.underline,
         strike: line.strike,
+        justify,
+        justify_gap_twip,
+        justify_rem,
     });
     Ok(())
 }
@@ -2526,6 +2583,7 @@ fn layout_page_break_text(
                 *y,
                 dpi,
                 si == 0 && i == 0,
+                false,
             )?;
             *y = y.saturating_add(adv);
             *at_page_top = false;
@@ -2663,6 +2721,7 @@ fn layout_column_break_text(
             *y,
             dpi,
             si == 0,
+            false,
         )?;
         *y = y.saturating_add(adv);
         *at_page_top = false;
@@ -2750,6 +2809,66 @@ fn typo_width_run(
     } else {
         typo_width_twip(text, sz, fonts, dpi, bold, italic)
     }
+}
+
+fn justify_plan(
+    text: &str,
+    jc: Option<AlignPara>,
+    last_typo: bool,
+    content_w: i64,
+    typo_w: i64,
+) -> Result<(JustifyPaint, i64, i64), Error> {
+    let kind = match jc.unwrap_or(AlignPara::Left) {
+        AlignPara::Both if !last_typo => JustifyPaint::Spaces,
+        AlignPara::Distribute => JustifyPaint::Chars,
+        _ => return Ok((JustifyPaint::None, 0, 0)),
+    };
+    let measured = text.trim_end_matches(' ');
+    if measured.is_empty() {
+        return Ok((JustifyPaint::None, 0, 0));
+    }
+    let leftover = content_w.saturating_sub(typo_w).max(0);
+    if leftover == 0 {
+        return Ok((JustifyPaint::None, 0, 0));
+    }
+    let n_gaps = match kind {
+        JustifyPaint::Spaces => measured.chars().filter(|&ch| ch == ' ').count(),
+        JustifyPaint::Chars => measured.chars().count().saturating_sub(1),
+        JustifyPaint::None => 0,
+    };
+    if n_gaps == 0 {
+        // jc=both with no inter-word spaces stays left. Do not invent
+        // CJK letter-spacing for a packed typo line.
+        return Ok((JustifyPaint::None, 0, 0));
+    }
+    let n_gaps = i64::try_from(n_gaps).map_err(|_| unsupported())?;
+    Ok((kind, leftover / n_gaps, leftover % n_gaps))
+}
+
+fn justify_extra_twip_before(line: &TextLine, char_index: usize, chars: &[char]) -> i64 {
+    if line.justify == JustifyPaint::None {
+        return 0;
+    }
+    let measured_len = line.text.trim_end_matches(' ').chars().count();
+    let mut acc = 0i64;
+    let mut gap_i = 0i64;
+    let upto = char_index.min(chars.len());
+    for i in 0..upto {
+        let in_gap = i + 1 < measured_len;
+        let apply = match line.justify {
+            JustifyPaint::Spaces => in_gap && chars[i] == ' ',
+            JustifyPaint::Chars => in_gap,
+            JustifyPaint::None => false,
+        };
+        if apply {
+            acc = acc.saturating_add(line.justify_gap_twip);
+            if gap_i < line.justify_rem {
+                acc = acc.saturating_add(1);
+            }
+            gap_i += 1;
+        }
+    }
+    acc
 }
 
 fn apply_caps_ascii(text: &str) -> Result<String, Error> {
@@ -3195,6 +3314,9 @@ fn place_mixed_line(
                     w_scale_pct: *w_scale_pct,
                     underline: *underline,
                     strike: *strike,
+                    justify: JustifyPaint::None,
+                    justify_gap_twip: 0,
+                    justify_rem: 0,
                 });
             }
             MixedSeg::Image {
@@ -3272,6 +3394,9 @@ fn place_mixed_line(
                             w_scale_pct: 100,
                         underline: UnderlineKind::None,
             strike: StrikeKind::None,
+            justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
                         });
                     }
                 }
@@ -3330,6 +3455,9 @@ fn place_mixed_line(
                         w_scale_pct: 100,
                     underline: UnderlineKind::None,
             strike: StrikeKind::None,
+            justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
                     });
                 }
             }
@@ -3761,6 +3889,9 @@ fn place_list_marker(
         w_scale_pct: 100,
     underline: UnderlineKind::None,
             strike: StrikeKind::None,
+            justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
     });
     Ok(())
 }
@@ -3779,14 +3910,14 @@ fn align_text_left(
     jc: Option<AlignPara>,
 ) -> Result<i64, Error> {
     match jc.unwrap_or(AlignPara::Left) {
-        AlignPara::Left => Ok(base_left),
+        AlignPara::Left | AlignPara::Both | AlignPara::Distribute => Ok(base_left),
         AlignPara::Center | AlignPara::Right => {
             let text_w = typo_width_twip(text, sz, fonts, dpi, bold, italic)?;
             let extra = content_w.saturating_sub(text_w).max(0);
             Ok(match jc.unwrap_or(AlignPara::Left) {
                 AlignPara::Center => base_left.saturating_add(extra / 2),
                 AlignPara::Right => base_left.saturating_add(extra),
-                AlignPara::Left => base_left,
+                AlignPara::Left | AlignPara::Both | AlignPara::Distribute => base_left,
             })
         }
     }
@@ -4760,6 +4891,13 @@ fn paragraph_kind(
             return Err(unsupported());
         }
     }
+    if matches!(
+        flow.jc,
+        Some(AlignPara::Both) | Some(AlignPara::Distribute)
+    ) {
+        // Official both/distribute packing was measured on a single plain run.
+        return Err(unsupported());
+    }
     Ok(attach_para_bookmarks(
         StoryItem {
         para: StoryPara::Mixed(PendingMixed {
@@ -5447,6 +5585,9 @@ fn place_note_def(
                     w_scale_pct: text.w_scale_pct,
                 underline: UnderlineKind::None,
             strike: StrikeKind::None,
+            justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
                 });
                 *y = y.saturating_add(adv).saturating_add(text.after_twip.max(0));
             }
@@ -9059,6 +9200,9 @@ fn place_comment_balloons(
                     w_scale_pct: 100,
                 underline: UnderlineKind::None,
             strike: StrikeKind::None,
+            justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
                 });
                 ty = ty.saturating_add(author_adv);
             }
@@ -9081,6 +9225,9 @@ fn place_comment_balloons(
                     w_scale_pct: 100,
                 underline: UnderlineKind::None,
             strike: StrikeKind::None,
+            justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
                 });
                 ty = ty.saturating_add(text_adv);
             }
@@ -9298,7 +9445,7 @@ fn paint_text(
     }
     let mut x = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
     let y = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
-    if line.char_spacing_twip == 0 {
+    if line.char_spacing_twip == 0 && line.justify == JustifyPaint::None {
         let mut buf = String::new();
         let mut current_is_ea: Option<bool> = None;
         for ch in line.text.chars() {
@@ -9335,18 +9482,32 @@ fn paint_text(
     }
     let x0 = x;
     let mut prefix = String::new();
-    for (i, ch) in line.text.chars().enumerate() {
-        let face = if is_east_asia_char(ch) {
+    let chars: Vec<char> = line.text.chars().collect();
+    for (i, ch) in chars.iter().enumerate() {
+        let face = if is_east_asia_char(*ch) {
             east.as_ref().unwrap_or(&ascii)
         } else {
             &ascii
         };
-        let xch = x0 + typo_width_mixed(&prefix, &ascii, east.as_ref()) + spacing_px * (i as f64);
+        let extra_px = f64::from(twip_px_unclamped(
+            justify_extra_twip_before(line, i, &chars),
+            dpi,
+        )?);
+        let xch = x0
+            + typo_width_mixed(&prefix, &ascii, east.as_ref()) * scale_x
+            + spacing_px * (i as f64)
+            + extra_px;
         let s = ch.to_string();
-        face.draw(&s, xch, y, line.color, |px, py, color, cov| {
-            blend(rgb, width, height, px, py, color, cov);
-        });
-        prefix.push(ch);
+        if line.w_scale_pct != 100 {
+            face.draw_hscaled(&s, xch, y, scale_x, line.color, |px, py, color, cov| {
+                blend(rgb, width, height, px, py, color, cov);
+            });
+        } else {
+            face.draw(&s, xch, y, line.color, |px, py, color, cov| {
+                blend(rgb, width, height, px, py, color, cov);
+            });
+        }
+        prefix.push(*ch);
     }
     paint_wave_underline(rgb, width, height, line, &ascii, dpi)?;
     paint_run_bars(rgb, width, height, line, &ascii, dpi)?;
@@ -11838,6 +11999,12 @@ fn push_pending_float_text(
     y: i64,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if matches!(
+        line.jc,
+        Some(AlignPara::Both) | Some(AlignPara::Distribute)
+    ) {
+        return Err(unsupported());
+    }
     let measured = text.trim_end_matches(' ');
     let left_twip = align_text_left(
         gx,
@@ -11883,6 +12050,9 @@ fn push_pending_float_text(
         w_scale_pct: line.w_scale_pct,
     underline: UnderlineKind::None,
             strike: StrikeKind::None,
+            justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
     });
     Ok(())
 }
@@ -12039,6 +12209,12 @@ fn layout_text_with_floats(
     dpi: RenderDpi,
     n_cols: i64,
 ) -> Result<(), Error> {
+    if matches!(
+        line.jc,
+        Some(AlignPara::Both) | Some(AlignPara::Distribute)
+    ) {
+        return Err(unsupported());
+    }
     if line.list_marker.is_some() {
         // Numbering plus float wrap was not official-exported.
         return Err(unsupported());
@@ -12327,6 +12503,9 @@ fn layout_special_or_tab_with_floats(
                 w_scale_pct: line.w_scale_pct,
             underline: UnderlineKind::None,
             strike: StrikeKind::None,
+            justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
             });
         }
     }
@@ -13016,6 +13195,7 @@ fn place_table_cells(
                     reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
                     let adv = cell_line_box_spaced(line.sz, line.line)?;
                     y = y.saturating_add(line.before_twip.max(0));
+                    let n_rows = rows.len();
                     for (i, row_text) in rows.into_iter().enumerate() {
                         if y.saturating_add(adv) > cell_bottom {
                             break;
@@ -13028,13 +13208,31 @@ fn place_table_cells(
                         let text_w =
                             typo_width_twip(&row_text, line.sz, &line.fonts, dpi, line.bold, line.italic)?;
                         let left_twip = match line.jc.unwrap_or(AlignPara::Left) {
-                            AlignPara::Left => base_left,
+                            AlignPara::Left
+                            | AlignPara::Both
+                            | AlignPara::Distribute => base_left,
                             AlignPara::Center => base_left
                                 .saturating_add(((content_w.saturating_sub(text_w)) / 2).max(0)),
                             AlignPara::Right => {
                                 base_left.saturating_add(content_w.saturating_sub(text_w).max(0))
                             }
                         };
+                        let measured = row_text.trim_end_matches(' ');
+                        let typo_w = if measured.is_empty() {
+                            0
+                        } else {
+                            typo_width_twip(
+                                measured,
+                                line.sz,
+                                &line.fonts,
+                                dpi,
+                                line.bold,
+                                line.italic,
+                            )?
+                        };
+                        let last_typo = i + 1 == n_rows;
+                        let (justify, justify_gap_twip, justify_rem) =
+                            justify_plan(&row_text, line.jc, last_typo, content_w, typo_w)?;
                         page.texts.push(TextLine {
                             text: row_text,
                             sz: line.sz,
@@ -13048,8 +13246,11 @@ fn place_table_cells(
                             super_script: false,
                             char_spacing_twip: 0,
                             w_scale_pct: line.w_scale_pct,
-                        underline: UnderlineKind::None,
-            strike: StrikeKind::None,
+                            underline: UnderlineKind::None,
+                            strike: StrikeKind::None,
+                            justify,
+                            justify_gap_twip,
+                            justify_rem,
                         });
                         y = y.saturating_add(adv);
                     }
@@ -13595,6 +13796,8 @@ fn parse_jc_val(val: &str) -> Result<AlignPara, Error> {
         "left" | "start" => Ok(AlignPara::Left),
         "center" => Ok(AlignPara::Center),
         "right" | "end" => Ok(AlignPara::Right),
+        "both" => Ok(AlignPara::Both),
+        "distribute" => Ok(AlignPara::Distribute),
         _ => Err(unsupported()),
     }
 }
@@ -14306,7 +14509,9 @@ fn table_cols_and_left(
             }
             rest / 2
         }
-        Some(AlignPara::Right) => return Err(unsupported()),
+        Some(AlignPara::Right)
+        | Some(AlignPara::Both)
+        | Some(AlignPara::Distribute) => return Err(unsupported()),
         None | Some(AlignPara::Left) => table.indent_twip,
     };
     if table_w > body_w.saturating_sub(indent.max(0)) {

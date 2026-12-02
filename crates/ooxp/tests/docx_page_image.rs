@@ -788,6 +788,121 @@ fn left_or_first_line_plus_right_align_uses_content_right() {
 
 #[cfg(windows)]
 #[test]
+fn both_align_short_hello_matches_left() {
+    // Official: a short / last typo line with jc=both is identical to left.
+    let left = create_text("jc-both-hello-left", "Hello");
+    let both = para_indent_doc("jc-both-hello", "Hello", json!({ "align": "both" }));
+    let (_, _, lrgb) = decode_png(&export(&left, "page:1").unwrap());
+    let (_, _, brgb) = decode_png(&export(&both, "page:1").unwrap());
+    assert_eq!(ink_box(&lrgb, 794, 1123), ink_box(&brgb, 794, 1123));
+}
+
+#[cfg(windows)]
+#[test]
+fn distribute_align_short_hello_reaches_content_right() {
+    // Official: jc=distribute keeps the first typo origin at the left of the
+    // content box and puts the last visible typo end at content right (698).
+    let left = create_text("jc-dist-hello-left", "Hello");
+    let doc = para_indent_doc("jc-dist-hello", "Hello", json!({ "align": "distribute" }));
+    let (_, _, lrgb) = decode_png(&export(&left, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (lx, _, lw, _) = ink_box(&lrgb, 794, 1123);
+    let (ix, iy, iw, _ih) = ink_box(&rgb, 794, 1123);
+    assert!(ix <= 98, "distribute first ink x={ix}");
+    assert!(
+        ix + iw >= 680 && ix + iw <= 700,
+        "distribute last ink={} not near content right 698",
+        ix + iw
+    );
+    assert!(
+        iw > lw + 200,
+        "distribute hello should be much wider than left, got {iw} vs left {lw} at x={lx}"
+    );
+    let _ = iy;
+}
+
+#[cfg(windows)]
+#[test]
+fn both_align_wrap_justifies_first_line_and_leaves_last_left() {
+    // Official: leftover on a non-last typo line goes into inter-word spaces;
+    // the last typo line stays left. left=720 leaves a clear leftover on line 0.
+    const TEXT: &str = "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ";
+    let left = para_indent_doc("jc-both-wrap-left", TEXT, json!({ "left": 720 }));
+    let both = para_indent_doc(
+        "jc-both-wrap",
+        TEXT,
+        json!({ "align": "both", "left": 720 }),
+    );
+    let (_, _, lrgb) = decode_png(&export(&left, "page:1").unwrap());
+    let (_, _, brgb) = decode_png(&export(&both, "page:1").unwrap());
+    let l0_left = last_text_x(&lrgb, 96, 114);
+    let l0_both = last_text_x(&brgb, 96, 114);
+    let l1_left = last_text_x(&lrgb, 114, 132);
+    let l1_both = last_text_x(&brgb, 114, 132);
+    assert!(
+        l0_both > l0_left + 8,
+        "both first typo line should be wider than left: {l0_both} vs {l0_left}"
+    );
+    assert!(
+        l0_both >= 680 && l0_both <= 700,
+        "both first typo line should reach content right, last ink={l0_both}"
+    );
+    assert_eq!(
+        l1_both, l1_left,
+        "both last typo line stays left-aligned"
+    );
+    assert_eq!(first_text_x(&brgb, 96, 114), first_text_x(&lrgb, 96, 114));
+}
+
+#[cfg(windows)]
+#[test]
+fn distribute_align_wrap_justifies_last_line() {
+    const TEXT: &str = "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ";
+    let left = create_text("jc-dist-wrap-left", TEXT);
+    let both = para_indent_doc("jc-dist-wrap-both", TEXT, json!({ "align": "both" }));
+    let dist = para_indent_doc("jc-dist-wrap", TEXT, json!({ "align": "distribute" }));
+    let (_, _, lrgb) = decode_png(&export(&left, "page:1").unwrap());
+    let (_, _, brgb) = decode_png(&export(&both, "page:1").unwrap());
+    let (_, _, drgb) = decode_png(&export(&dist, "page:1").unwrap());
+    let l1_left = last_text_x(&lrgb, 114, 132);
+    let l1_both = last_text_x(&brgb, 114, 132);
+    let l1_dist = last_text_x(&drgb, 114, 132);
+    assert_eq!(l1_both, l1_left);
+    assert!(
+        l1_dist > l1_left + 40,
+        "distribute last typo line should expand: {l1_dist} vs left {l1_left}"
+    );
+    assert!(
+        l1_dist >= 680 && l1_dist <= 700,
+        "distribute last typo line should reach content right, last ink={l1_dist}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn distribute_align_short_cjk_reaches_content_right() {
+    let left = create_text("jc-dist-cjk-left", "你好世界");
+    let both = para_indent_doc("jc-dist-cjk-both", "你好世界", json!({ "align": "both" }));
+    let dist = para_indent_doc(
+        "jc-dist-cjk",
+        "你好世界",
+        json!({ "align": "distribute" }),
+    );
+    let (_, _, lrgb) = decode_png(&export(&left, "page:1").unwrap());
+    let (_, _, brgb) = decode_png(&export(&both, "page:1").unwrap());
+    let (_, _, drgb) = decode_png(&export(&dist, "page:1").unwrap());
+    assert_eq!(ink_box(&brgb, 794, 1123), ink_box(&lrgb, 794, 1123));
+    let (ix, _, iw, _) = ink_box(&drgb, 794, 1123);
+    assert!(ix <= 98, "distribute CJK first ink x={ix}");
+    assert!(
+        ix + iw >= 680 && ix + iw <= 700,
+        "distribute CJK last ink={} not near content right",
+        ix + iw
+    );
+}
+
+#[cfg(windows)]
+#[test]
 fn italic_shifts_short_letter_left_of_roman() {
     // Official Export: italic Calibri "A" ink starts at 95 (1px italic
     // overhang) versus roman at 96, same typo width class 9px.
@@ -2525,6 +2640,19 @@ fn float_poly_doc(tag: &str, wrap: &str, pts: &[(i64, i64)]) -> PathBuf {
 #[cfg(windows)]
 fn first_text_x(rgb: &[u8], y0: u32, y1: u32) -> u32 {
     for x in 0..794u32 {
+        for y in y0..y1 {
+            let p = pixel(rgb, 794, x, y);
+            if p != [255, 255, 255] && p != FIXTURE_RED {
+                return x;
+            }
+        }
+    }
+    panic!("no text ink in y={y0}..{y1}");
+}
+
+#[cfg(windows)]
+fn last_text_x(rgb: &[u8], y0: u32, y1: u32) -> u32 {
+    for x in (0..794u32).rev() {
         for y in y0..y1 {
             let p = pixel(rgb, 794, x, y);
             if p != [255, 255, 255] && p != FIXTURE_RED {
