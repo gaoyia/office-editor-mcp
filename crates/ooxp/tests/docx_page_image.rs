@@ -7588,3 +7588,211 @@ fn manual_break_then_long_text_wraps_in_the_rest_box() {
         "Hello should stay short and WRAP11 after br should fill the first later line, first_x1={first_x1} second_x1={second_x1}"
     );
 }
+
+#[cfg(windows)]
+fn set_default_tab_stop(src: &std::path::Path, tag: &str, val: i64) -> PathBuf {
+    rewrite_pkg_xml(src, tag, "word/settings.xml", |xml| {
+        let key = "<w:settings";
+        let start = xml.find(key).expect("settings");
+        let gt = xml[start..].find('>').expect("settings>") + start;
+        assert!(
+            !xml[start..=gt].ends_with("/>"),
+            "empty settings element"
+        );
+        let insert = format!(r#"<w:defaultTabStop w:val="{val}"/>"#);
+        format!("{}{}{}", &xml[..=gt], insert, &xml[gt + 1..])
+    })
+}
+
+#[cfg(windows)]
+fn replace_document_xml(src: &std::path::Path, tag: &str, from: &str, to: &str) -> PathBuf {
+    let from = from.to_string();
+    let to = to.to_string();
+    rewrite_document_xml(src, tag, move |xml| {
+        assert!(xml.contains(&from), "missing {from}");
+        xml.replacen(&from, &to, 1)
+    })
+}
+
+#[cfg(windows)]
+fn first_text_x_from(rgb: &[u8], y0: u32, y1: u32, min_x: u32) -> u32 {
+    for x in min_x..794 {
+        for y in y0..y1 {
+            if pixel(rgb, 794, x, y) != [255, 255, 255] {
+                return x;
+            }
+        }
+    }
+    panic!("no text ink in y={y0}..{y1} from x={min_x}");
+}
+
+#[cfg(windows)]
+fn assert_text_starts_at_from(rgb: &[u8], y0: u32, y1: u32, min_x: u32, origin: u32) {
+    let x = first_text_x_from(rgb, y0, y1, min_x);
+    assert!(
+        x == origin || x == origin + 1,
+        "text x in y={y0}..{y1} from {min_x}: got {x}, expected {origin} or {}",
+        origin + 1
+    );
+    for xx in min_x..origin {
+        for y in y0..y1 {
+            if pixel(rgb, 794, xx, y) != [255, 255, 255] {
+                panic!("text ink left of origin at ({xx},{y}), origin={origin}, min_x={min_x}");
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn default_tab_places_second_letter_on_the_420_grid() {
+    // Official omitted defaultTabStop (compat 15): A at 96, B at 124 (28 px / 420 twip).
+    let doc = create_text("tab-ab", "A\tB");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 110, 124);
+}
+
+#[cfg(windows)]
+#[test]
+fn explicit_720_tab_places_second_letter_on_the_48px_grid() {
+    let src = create_text("tab720-ab-src", "A\tB");
+    let doc = set_default_tab_stop(&src, "tab720-ab", 720);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 110, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn explicit_360_tab_places_second_letter_on_the_24px_grid() {
+    let src = create_text("tab360-ab-src", "A\tB");
+    let doc = set_default_tab_stop(&src, "tab360-ab", 360);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 110, 120);
+}
+
+#[cfg(windows)]
+#[test]
+fn explicit_720_tab_after_hello_starts_world_at_the_first_stop() {
+    let src = create_text("tab720-hello-src", "Hello\tWorld");
+    let doc = set_default_tab_stop(&src, "tab720-hello", 720);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn left_indent_plus_720_tab_uses_content_box_origin() {
+    // Official: left 720 twip, A at 144, B at 192 (next 48 px stop from content left 96).
+    let src = para_indent_doc("tab720-leftind-src", "A\tB", json!({ "left": 720 }));
+    let doc = set_default_tab_stop(&src, "tab720-leftind", 720);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at_from(&rgb, 96, 114, 160, 192);
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_plus_720_tab_starts_in_the_first_line_box() {
+    // Official: firstLine 720, Hello at 144, World at 192.
+    let src = para_indent_doc(
+        "tab720-firstline-src",
+        "Hello\tWorld",
+        json!({ "firstLine": 720 }),
+    );
+    let doc = set_default_tab_stop(&src, "tab720-firstline", 720);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at_from(&rgb, 96, 114, 180, 192);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_indent_plus_720_tab_starts_in_the_full_box() {
+    // Official: left 720 + hanging 720, Hello at 96, World at 144.
+    let src = para_indent_doc(
+        "tab720-hanging-src",
+        "Hello\tWorld",
+        json!({ "left": 720, "hanging": 720 }),
+    );
+    let doc = set_default_tab_stop(&src, "tab720-hanging", 720);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn carriage_return_stacks_like_a_manual_break() {
+    let src = create_text("cr-ab-src", "A\nB");
+    let doc = replace_document_xml(&src, "cr-ab", "<w:br/>", "<w:cr/>");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn page_break_continues_in_the_rest_box_on_page_two() {
+    // Official: firstLine 720, page 1 Hello at 144, page 2 World at 96.
+    let src = para_indent_doc(
+        "firstline-page-br-src",
+        "Hello\nWorld",
+        json!({ "firstLine": 720 }),
+    );
+    let doc = replace_document_xml(
+        &src,
+        "firstline-page-br",
+        "<w:br/>",
+        r#"<w:br w:type="page"/>"#,
+    );
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 144);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_page_break_continues_in_the_hanging_box() {
+    // Official: left 720 + hanging 720, page 1 Hello at 96, page 2 World at 144.
+    let src = para_indent_doc(
+        "hanging-page-br-src",
+        "Hello\nWorld",
+        json!({ "left": 720, "hanging": 720 }),
+    );
+    let doc = replace_document_xml(
+        &src,
+        "hanging-page-br",
+        "<w:br/>",
+        r#"<w:br w:type="page"/>"#,
+    );
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn left_indent_page_break_keeps_both_pages_in_the_left_box() {
+    // Official: left 720, Hello and World both at 144.
+    let src = para_indent_doc(
+        "leftind-page-br-src",
+        "Hello\nWorld",
+        json!({ "left": 720 }),
+    );
+    let doc = replace_document_xml(
+        &src,
+        "leftind-page-br",
+        "<w:br/>",
+        r#"<w:br w:type="page"/>"#,
+    );
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 144);
+    assert_text_starts_at(&rgb2, 96, 114, 144);
+}
