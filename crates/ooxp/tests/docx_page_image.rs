@@ -2243,6 +2243,31 @@ fn table_fill_without_borders_exact_rgb() {
 }
 
 #[cfg(windows)]
+#[test]
+fn table_fill_reaches_grid_under_default_borders() {
+    let src = create_empty_table("tbl-fill-grid", 2, 2);
+    let doc = apply_ops(
+        &src,
+        json!([{ "op": "setCellFormat", "id": "table:1/r1c1", "fill": "DC143C" }]),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let ys = table_line_ys(&rgb, 794, 144, 100, 160);
+    assert!(ys.len() >= 2, "expected top/bottom grid, ys={ys:?}");
+    let mid = (ys[0] + ys[1]) / 2;
+    let fill = [0xDC, 0x14, 0x3C];
+    assert_eq!(pixel(&rgb, 794, 96, mid), [0, 0, 0], "left grid");
+    assert_eq!(pixel(&rgb, 794, 192, mid), [0, 0, 0], "right grid");
+    assert_eq!(pixel(&rgb, 794, 191, mid), fill, "fill reaches right grid");
+    assert_eq!(pixel(&rgb, 794, 97, mid), fill, "fill inside left");
+    assert_eq!(
+        pixel(&rgb, 794, 144, ys[1] - 1),
+        fill,
+        "fill reaches bottom grid"
+    );
+    assert_eq!(pixel(&rgb, 794, 144, ys[0] + 1), fill, "fill inside top");
+}
+
+#[cfg(windows)]
 fn create_table(tag: &str, cells: Vec<Vec<&'static str>>) -> PathBuf {
     let src = tmp(tag);
     run_ok(json!({
@@ -2261,23 +2286,32 @@ fn create_table(tag: &str, cells: Vec<Vec<&'static str>>) -> PathBuf {
 #[test]
 fn table_cell_latin_text_stays_inside_default_grid() {
     // 空段后 2×2 默认表：边框墨迹仍是 (96,114) 193×38。
-    // 「A」画在首格默认左距 108 twip 内，不把盒子撑出网格。
+    // Official no-style no-mar typo is flush with the left table edge;
+    // do not invent a 108 twip implicit left pad. 「A」仍在首格内。
     let doc = create_table("tbl-text", vec![vec!["A", ""], vec!["", ""]]);
     let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
     assert_eq!(ink_box(&rgb, 794, 1123), (96, 114, 193, 38));
-    // 内容区应有字形墨迹（不只是边框）。
+    // 内容区应有字形墨迹（不只是边框）。官方 typo H 约 97。
     let mut marked = 0u32;
+    let mut min_x = 794i32;
     for y in 118..132 {
-        for x in 102..130 {
+        for x in 97..130 {
             let i = ((y * 794 + x) * 3) as usize;
             if rgb[i..i + 3] != [255, 255, 255] {
                 marked += 1;
+                if (x as i32) < min_x {
+                    min_x = x as i32;
+                }
             }
         }
     }
     assert!(
         marked > 10,
         "expected Calibri A ink inside first cell, marked={marked}"
+    );
+    assert!(
+        (96..=100).contains(&min_x),
+        "implicit no-mar Hello should be typo-flush, min_x={min_x}"
     );
 }
 

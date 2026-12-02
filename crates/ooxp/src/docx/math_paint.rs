@@ -80,15 +80,45 @@ fn math_italic(ch: char) -> bool {
     ch.is_ascii_alphabetic() || ('\u{0391}'..='\u{03C9}').contains(&ch)
 }
 
+/// Official Word 16 paints OMML italic variables with Cambria Math
+/// mathematical-italic letterforms, not a text-italic face (which uses a
+/// different lowercase a). Map Latin/Greek letters to the Mathematical
+/// Italic alphabet and draw them from upright Cambria Math.
+fn math_italic_char(ch: char) -> char {
+    match ch {
+        'A'..='Z' => char::from_u32(0x1D434 + (ch as u32 - 'A' as u32)).unwrap_or(ch),
+        'h' => '\u{210E}',
+        'a'..='z' => char::from_u32(0x1D44E + (ch as u32 - 'a' as u32)).unwrap_or(ch),
+        '\u{0391}'..='\u{03A9}' if ch != '\u{03A2}' => {
+            char::from_u32(0x1D6E2 + (ch as u32 - 0x0391)).unwrap_or(ch)
+        }
+        '\u{03B1}'..='\u{03C9}' => {
+            char::from_u32(0x1D6FC + (ch as u32 - 0x03B1)).unwrap_or(ch)
+        }
+        _ => ch,
+    }
+}
+
+fn math_draw_text(text: &str, italic: bool) -> String {
+    if italic {
+        text.chars().map(math_italic_char).collect()
+    } else {
+        text.to_string()
+    }
+}
+
 fn font_name() -> &'static str {
     "Cambria Math"
 }
 
-fn open_face(sz: u32, dpi: RenderDpi, italic: bool) -> Result<Face, Error> {
+fn open_math_face(sz: u32, dpi: RenderDpi) -> Result<Face, Error> {
     let pt = (sz as f32) / 2.0;
     let px = dpi.pt_to_px_font(f64::from(pt)) as f32;
+    // Always the upright math face. Italic variables are the Mathematical
+    // Italic codepoints below, not a GDI italic style (which would pick a
+    // text-italic glyph).
     for name in ["Cambria Math", "Cambria", "Calibri"] {
-        if let Some(face) = Face::open_cell(px, false, italic, name) {
+        if let Some(face) = Face::open_cell(px, false, false, name) {
             return Ok(face);
         }
         if let Some(face) = Face::open_named(px, false, name) {
@@ -102,8 +132,9 @@ fn typo_width_twip(text: &str, sz: u32, dpi: RenderDpi, italic: bool) -> Result<
     if text.is_empty() {
         return Ok(0);
     }
-    let face = open_face(sz, dpi, italic)?;
-    let px = face.typo_width(text);
+    let drawn = math_draw_text(text, italic);
+    let face = open_math_face(sz, dpi)?;
+    let px = face.typo_width(&drawn);
     Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
 }
 
@@ -116,8 +147,9 @@ fn typo_ink_vertical_twip(
     if text.is_empty() {
         return Ok((0, 0));
     }
-    let face = open_face(sz, dpi, italic)?;
-    let (above, below) = face.typo_ink_vertical(text);
+    let drawn = math_draw_text(text, italic);
+    let face = open_math_face(sz, dpi)?;
+    let (above, below) = face.typo_ink_vertical(&drawn);
     let scale = 1440.0 / f64::from(dpi.get());
     Ok((
         (above * scale).round() as i64,
@@ -1514,7 +1546,7 @@ pub(crate) fn paint_math_blit(
         if g.text.is_empty() {
             continue;
         }
-        let face = open_face(g.sz, dpi, g.italic)?;
+        let face = open_math_face(g.sz, dpi)?;
         let x = f64::from(twip_px(ox.saturating_add(g.left_twip), dpi)?);
         let y = f64::from(twip_px(oy.saturating_add(g.top_twip), dpi)?);
         if let Some(gid) = g.glyph_id {
@@ -1522,7 +1554,8 @@ pub(crate) fn paint_math_blit(
                 blend(rgb, width, height, px, py, color, cov);
             });
         } else {
-            face.draw(&g.text, x, y, g.color, |px, py, color, cov| {
+            let drawn = math_draw_text(&g.text, g.italic);
+            face.draw(&drawn, x, y, g.color, |px, py, color, cov| {
                 blend(rgb, width, height, px, py, color, cov);
             });
         }

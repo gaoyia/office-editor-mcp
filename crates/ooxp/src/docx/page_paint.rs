@@ -201,15 +201,6 @@ struct CellBorderSides {
     right: Option<BorderEdge>,
 }
 
-impl CellBorderSides {
-    fn any_on(self) -> bool {
-        self.top.is_some_and(|e| e.on)
-            || self.left.is_some_and(|e| e.on)
-            || self.bottom.is_some_and(|e| e.on)
-            || self.right.is_some_and(|e| e.on)
-    }
-}
-
 /// 合并区 [r0, r1) × [c0, c1)，origin 为左上 restart / 未合并格。
 #[derive(Clone, Copy, Debug)]
 struct MergeRect {
@@ -8446,9 +8437,14 @@ fn paint_text(
     };
     let body_w = f64::from(twip_px_unclamped(line.body_w_twip, dpi)?);
     let spacing_px = f64::from(line.char_spacing_twip as i32) * f64::from(dpi.get()) / 1440.0;
-    let n_chars = line.text.chars().count() as f64;
     let scale_x = f64::from(line.w_scale_pct) / 100.0;
-    if typo_width_mixed(&line.text, &ascii, east.as_ref()) * scale_x + spacing_px * n_chars > body_w {
+    // Trailing spaces kept on a wrapped typo line may hang past the content
+    // box (official line-break space stays on the upper line). Do not fail
+    // export for that hang.
+    let measured = line.text.trim_end_matches(' ');
+    let n_chars = measured.chars().count() as f64;
+    let tw = typo_width_mixed(measured, &ascii, east.as_ref()) * scale_x + spacing_px * n_chars;
+    if tw > body_w {
         return Err(unsupported());
     }
     let mut x = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
@@ -12157,10 +12153,15 @@ fn parse_plain_table(
         return Err(unsupported());
     }
     let mut indent = 0i64;
+    // Official Export of a no-style, no-tblCellMar, no-tcMar 1-cell Hello
+    // table is typo-flush with the left table/page-margin edge (typo H about
+    // 96.992 at 96 dpi). Do not invent the Word COM 5.4pt (108 twip)
+    // left/right pad as the implicit default. Explicit tblCellMar that
+    // official applies is still honored below.
     let mut margin_top = 0i64;
-    let mut margin_left = 108i64;
+    let mut margin_left = 0i64;
     let mut margin_bottom = 0i64;
-    let mut margin_right = 108i64;
+    let mut margin_right = 0i64;
     let mut tbl_w_auto = true;
     let mut col_widths: Vec<i64> = Vec::new();
     let mut borders = BorderSet::all_off();
@@ -12784,33 +12785,13 @@ fn paint_table(
         return Err(unsupported());
     }
 
-    let b = &tbl.borders;
-    let any_cell_border = tbl
-        .cell_borders
-        .iter()
-        .flatten()
-        .any(|s| s.is_some_and(CellBorderSides::any_on));
-    let inset = if b.top.on
-        || b.left.on
-        || b.bottom.on
-        || b.right.on
-        || b.inside_h.on
-        || b.inside_v.on
-        || any_cell_border
-    {
-        1
-    } else {
-        0
-    };
+    // 官方 Export 把单元格 shd / themeFill 填到网格线（有边时也不内缩）；边框后画，叠在填色上。
+    // 不把官方 PDF 的 1 通道色差或表线抗锯齿拟合成填色。
     for &(r0, c0, r1, c1, color) in &tbl.fills {
         if r1 >= ys.len() || c1 >= xs.len() || r1 <= r0 || c1 <= c0 {
             return Err(unsupported());
         }
-        let x1 = xs[c0] + inset;
-        let y1 = ys[r0] + inset;
-        let x2 = xs[c1] - inset;
-        let y2 = ys[r1] - inset;
-        fill_rect_rgb(rgb, page_w, page_h, x1, y1, x2, y2, color)?;
+        fill_rect_rgb(rgb, page_w, page_h, xs[c0], ys[r0], xs[c1], ys[r1], color)?;
     }
 
     let n_rows = tbl.row_heights.len();
