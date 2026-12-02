@@ -7448,3 +7448,143 @@ fn continuous_section_second_keeps_own_margin() {
         b.0
     );
 }
+
+
+#[cfg(windows)]
+#[test]
+fn manual_break_stacks_two_short_letters() {
+    // Official Export: w:br in "A\nB" starts a second typo line at the same
+    // origin and line spacing as a new default paragraph.
+    let doc = create_text("br-ab", "A\nB");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn manual_break_center_and_right_align_each_typo_line() {
+    // Official: each typo line after w:br is aligned independently.
+    let center = para_indent_doc("br-center", "A\nB", json!({ "align": "center" }));
+    let (_, _, rgb) = decode_png(&export(&center, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 393);
+    assert_text_starts_at(&rgb, 114, 132, 393);
+    let right = para_indent_doc("br-right", "A\nB", json!({ "align": "right" }));
+    let (_, _, rgb) = decode_png(&export(&right, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 689);
+    // Later "B" is narrower, so right alignment starts to the right of 689
+    // and ink still ends at content right 698.
+    let mut x0 = 794u32;
+    let mut x1 = 0u32;
+    for x in 0..794u32 {
+        for y in 114..132u32 {
+            if pixel(&rgb, 794, x, y) != [255, 255, 255] {
+                if x < x0 {
+                    x0 = x;
+                }
+                if x > x1 {
+                    x1 = x;
+                }
+            }
+        }
+    }
+    assert!(x0 > 689 && x1 <= 698, "right-aligned later line x0={x0} x1={x1}");
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_manual_break_later_line_uses_rest_box() {
+    // Official: first typo line ("Hello") uses the firstLine box at 144;
+    // the line after w:br ("World") uses the rest box at 96.
+    let doc = para_indent_doc("br-firstline", "Hello\nWorld", json!({ "firstLine": 720 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_indent_manual_break_later_line_uses_hanging_box() {
+    // Official: first typo line stays at the margin; the line after w:br
+    // starts in the hanging box at 144.
+    let doc = para_indent_doc(
+        "br-hanging",
+        "Hello\nWorld",
+        json!({ "left": 720, "hanging": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn left_indent_manual_break_keeps_both_lines_indented() {
+    let doc = para_indent_doc("br-leftind", "Hello\nWorld", json!({ "left": 720 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn manual_break_after_wrapped_text_starts_a_later_line() {
+    // Official: WRAP11 wraps into two typo lines, then w:br starts "X"
+    // on a third typo line at the rest origin.
+    let text = format!("{WRAP11}\nX");
+    let doc = create_text("br-wrap", &text);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+    assert_text_starts_at(&rgb, 132, 150, 96);
+    let mut x1 = 0u32;
+    for x in (0..794).rev() {
+        for y in 96..114 {
+            if pixel(&rgb, 794, x, y) != [255, 255, 255] {
+                x1 = x;
+                break;
+            }
+        }
+        if x1 > 0 {
+            break;
+        }
+    }
+    assert!(
+        (680..=690).contains(&x1),
+        "first wrapped typo line should end near 685, got {x1}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn manual_break_then_long_text_wraps_in_the_rest_box() {
+    // Official: "Hello" is the first typo line; WRAP11 after w:br wraps
+    // in the rest box like a later wrapped line.
+    let text = format!("Hello\n{WRAP11}");
+    let doc = create_text("br-then-wrap", &text);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+    assert_text_starts_at(&rgb, 132, 150, 96);
+    let mut first_x1 = 0u32;
+    let mut second_x1 = 0u32;
+    for x in (0..794).rev() {
+        for y in 96..114 {
+            if pixel(&rgb, 794, x, y) != [255, 255, 255] && first_x1 == 0 {
+                first_x1 = x;
+            }
+        }
+        for y in 114..132 {
+            if pixel(&rgb, 794, x, y) != [255, 255, 255] && second_x1 == 0 {
+                second_x1 = x;
+            }
+        }
+        if first_x1 > 0 && second_x1 > 0 {
+            break;
+        }
+    }
+    assert!(
+        first_x1 < 200 && (680..=690).contains(&second_x1),
+        "Hello should stay short and WRAP11 after br should fill the first later line, first_x1={first_x1} second_x1={second_x1}"
+    );
+}
