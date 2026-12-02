@@ -368,7 +368,7 @@ struct SectGeom {
     page_borders: Option<PageBorders>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PageBorderSide {
     color: [u8; 3],
     space_twip: i64,
@@ -381,6 +381,34 @@ struct PageBorders {
     left: Option<PageBorderSide>,
     bottom: Option<PageBorderSide>,
     right: Option<PageBorderSide>,
+}
+
+/// Official inner left/right inset besides `space` when a left or right
+/// single pBdr is present. Independent of sz and font size (measured on
+/// 11/14 pt, space=0/1/8, sz=4/12, left indent, firstLine, center, and
+/// a later paragraph).
+const PBDR_LR_INSET_TWIP: i64 = 28;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ParaBorders {
+    top: Option<PageBorderSide>,
+    left: Option<PageBorderSide>,
+    bottom: Option<PageBorderSide>,
+    right: Option<PageBorderSide>,
+}
+
+impl ParaBorders {
+    fn top_pad(self) -> i64 {
+        self.top
+            .map(|s| s.space_twip.saturating_add(s.sz_twip))
+            .unwrap_or(0)
+    }
+
+    fn bottom_pad(self) -> i64 {
+        self.bottom
+            .map(|s| s.space_twip.saturating_add(s.sz_twip))
+            .unwrap_or(0)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -1180,9 +1208,11 @@ fn para_first_need(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i64,
                 line.indent_first_delta,
                 line.indent_right,
             )?;
+            let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
             Ok(line
                 .before_twip
                 .max(0)
+                .saturating_add(top_pad)
                 .saturating_add(line_advance_spaced(line.sz, line.line)?))
         }
         StoryPara::Image(img) => Ok(img.before_twip.max(0).saturating_add(emu_twip(img.cy_emu)?)),
@@ -1244,10 +1274,14 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
             if n <= 0 {
                 return Err(unsupported());
             }
+            let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
+            let bottom_pad = line.pbdr.map(ParaBorders::bottom_pad).unwrap_or(0);
             Ok(line
                 .before_twip
                 .max(0)
+                .saturating_add(top_pad)
                 .saturating_add(line_advance_spaced(line.sz, line.line)?.saturating_mul(n))
+                .saturating_add(bottom_pad)
                 .saturating_add(line.after_twip.max(0)))
         }
         StoryPara::Image(img) => Ok(img
@@ -1552,6 +1586,10 @@ fn layout_story(
         }
         match para {
             StoryPara::Empty(flow) => {
+                if flow.pbdr.is_some() {
+                    // Official empty-paragraph pBdr was not measured in this batch.
+                    return Err(unsupported());
+                }
                 let adv = line_advance_spaced(DEFAULT_SZ, flow.line)?;
                 let before_use = flow.before.max(0);
                 if flow.keep_lines {
@@ -1819,6 +1857,10 @@ fn layout_story(
                 y = y.saturating_add(after_twip);
             }
             StoryPara::Text(line) => {
+                reject_unmeasured_pbdr_stacks(line)?;
+                if line.pbdr.is_some() && (!item.floats.is_empty() || !wrap_boxes.is_empty()) {
+                    return Err(unsupported());
+                }
                 if !item.floats.is_empty() || !wrap_boxes.is_empty() {
                     let fn_limit = body_limit(&pages);
                     layout_text_with_floats(
@@ -1849,6 +1891,9 @@ fn layout_story(
                 )?;
                 let content_right = first_left.saturating_add(first_w);
                 if line.text.contains('\u{0c}') || line.text.contains('\u{0e}') {
+                    if line.pbdr.is_some() {
+                        return Err(unsupported());
+                    }
                     if line.text.contains('\u{0c}') && line.text.contains('\u{0e}') {
                         return Err(unsupported());
                     }
@@ -1901,21 +1946,31 @@ fn layout_story(
                 if n == 0 {
                     return Err(unsupported());
                 }
-                if n_cols > 1 && (n > 1 || line.vert_align != VertAlign::Baseline) {
+                if n_cols > 1 && (n > 1 || line.vert_align != VertAlign::Baseline || line.pbdr.is_some()) {
                     // Wrap overflow inside a column, or vertAlign plus columns, was not official-exported.
                     return Err(unsupported());
                 }
+                if n_cols > 1 && line.pbdr.is_some() {
+                    return Err(unsupported());
+                }
                 let adv = line_advance_spaced(line.sz, line.line)?;
-                let first_lead = line.before_twip.max(0);
-                let total = first_lead.saturating_add(
-                    adv.saturating_mul(i64::try_from(n).map_err(|_| unsupported())?),
-                );
+                let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
+                let bottom_pad = line.pbdr.map(ParaBorders::bottom_pad).unwrap_or(0);
+                let first_lead = line.before_twip.max(0).saturating_add(top_pad);
+                let n_i64 = i64::try_from(n).map_err(|_| unsupported())?;
+                let total = first_lead
+                    .saturating_add(adv.saturating_mul(n_i64))
+                    .saturating_add(bottom_pad);
                 let fit = lines_fitting_now(y, first_lead, adv, n, body_limit(&pages));
                 if line.keep_lines && fit < n && !at_page_top {
                     if margin_top.saturating_add(total) <= body_limit(&pages) {
                         start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
                     }
                 } else if line.widow_control && n >= 2 && fit < n {
+                    if line.pbdr.is_some() {
+                        // Mid-paragraph page splits of a pBdr box were not official-exported.
+                        return Err(unsupported());
+                    }
                     if fit == 1
                         && !at_page_top
                         && margin_top.saturating_add(total) <= body_limit(&pages)
@@ -2000,6 +2055,20 @@ fn layout_story(
                     y = y.saturating_add(adv);
                     at_page_top = false;
                 }
+                if let Some(borders) = line.pbdr {
+                    let typo_box_bottom = y;
+                    let typo_box_top = typo_box_bottom.saturating_sub(adv.saturating_mul(n_i64));
+                    let border_y0 = typo_box_top.saturating_sub(top_pad);
+                    push_para_border_rules(
+                        pages.last_mut().ok_or_else(unsupported)?,
+                        rest_left,
+                        content_right,
+                        border_y0,
+                        typo_box_bottom,
+                        borders,
+                    );
+                }
+                y = y.saturating_add(bottom_pad);
                 y = y.saturating_add(line.after_twip.max(0));
             }
         }
@@ -3980,6 +4049,7 @@ struct PendingText {
     indent_first_delta: i64,
     indent_right: i64,
     shd_fill: Option<[u8; 3]>,
+    pbdr: Option<ParaBorders>,
     tab_stop_twip: i64,
     char_spacing_twip: i64,
     has_no_break_hyphen: bool,
@@ -4035,6 +4105,8 @@ struct ParaFlow {
     text_dir_tbrl: bool,
     /// Paragraph shd val=clear with an RGB fill, painted on typo line boxes.
     shd_fill: Option<[u8; 3]>,
+    /// Non-nil val=single pBdr on top/left/bottom/right. None is omitted or all-nil.
+    pbdr: Option<ParaBorders>,
     /// numId from numPr; 0 means unbind. None means no numbering.
     num_id: Option<u32>,
     ilvl: u32,
@@ -4061,6 +4133,7 @@ impl Default for ParaFlow {
             text_align_shift: false,
             text_dir_tbrl: false,
             shd_fill: None,
+            pbdr: None,
             num_id: None,
             ilvl: 0,
         }
@@ -4734,6 +4807,7 @@ fn paragraph_kind(
                 indent_first_delta: flow.indent_first_delta,
                 indent_right: flow.indent_right,
                 shd_fill: flow.shd_fill,
+                pbdr: flow.pbdr,
                 tab_stop_twip: parse_default_tab_stop(pkg, doc_part)?,
                 super_script: false,
                 char_spacing_twip,
@@ -4896,6 +4970,10 @@ fn paragraph_kind(
         Some(AlignPara::Both) | Some(AlignPara::Distribute)
     ) {
         // Official both/distribute packing was measured on a single plain run.
+        return Err(unsupported());
+    }
+    if flow.pbdr.is_some() {
+        // Official pBdr packing was measured on a single plain run.
         return Err(unsupported());
     }
     Ok(attach_para_bookmarks(
@@ -7387,6 +7465,14 @@ fn reject_unmeasured_ppr_noops(
             _ => special = true,
         }
     }
+    if flow.pbdr.is_some() {
+        if parts.is_empty() || special || text_parts != 1 {
+            return Err(unsupported());
+        }
+        if flow.text_dir_tbrl || flow.text_align_shift {
+            return Err(unsupported());
+        }
+    }
     if (flow.auto_space_present || flow.ea_punct_present)
         && texts.chars().any(is_east_asia_char)
     {
@@ -8316,33 +8402,7 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                 }
             }
             "pBdr" => {
-                // Official all-nil top/left/bottom/right is pixel-identical to omitted.
-                for side in child.element_children() {
-                    match side.local_name() {
-                        "top" | "left" | "bottom" | "right" => {
-                            if side.element_children().next().is_some() {
-                                return Err(unsupported());
-                            }
-                            let mut seen_val = false;
-                            for (name, value) in side.attrs.iter() {
-                                if local_of(name) != "val" {
-                                    return Err(unsupported());
-                                }
-                                if seen_val {
-                                    return Err(unsupported());
-                                }
-                                seen_val = true;
-                                if value != "nil" {
-                                    return Err(unsupported());
-                                }
-                            }
-                            if !seen_val {
-                                return Err(unsupported());
-                            }
-                        }
-                        _ => return Err(unsupported()),
-                    }
-                }
+                flow.pbdr = parse_para_borders(child)?;
             }
             "textDirection" => {
                 if child.element_children().next().is_some() {
@@ -15075,8 +15135,18 @@ fn parse_plain_cell(
                 } else {
                     match item.para {
                         StoryPara::Table(_) => return Err(unsupported()),
-                        StoryPara::Empty(flow) => paras.push(CellPara::Empty(flow)),
-                        StoryPara::Text(text) => paras.push(CellPara::Text(text)),
+                        StoryPara::Empty(flow) => {
+                            if flow.pbdr.is_some() {
+                                return Err(unsupported());
+                            }
+                            paras.push(CellPara::Empty(flow));
+                        }
+                        StoryPara::Text(text) => {
+                            if text.pbdr.is_some() {
+                                return Err(unsupported());
+                            }
+                            paras.push(CellPara::Text(text));
+                        }
                         StoryPara::Image(img) => paras.push(CellPara::Image(img)),
                         StoryPara::Mixed(mixed) => paras.push(CellPara::Mixed(mixed)),
                     }
@@ -15405,6 +15475,242 @@ fn push_page_border_rules(page: &mut Page, page_w: i64, page_h: i64, borders: Pa
             side.color,
         );
     }
+}
+
+fn reject_unmeasured_pbdr_stacks(line: &PendingText) -> Result<(), Error> {
+    if line.pbdr.is_none() {
+        return Ok(());
+    }
+    if line.list_marker.is_some()
+        || line.shd_fill.is_some()
+        || line.highlight.is_some()
+        || line.underline != UnderlineKind::None
+        || line.strike != StrikeKind::None
+        || line.char_spacing_twip != 0
+        || line.w_scale_pct != 100
+        || line.vert_align != VertAlign::Baseline
+        || line.word_wrap_off
+        || line.has_no_break_hyphen
+        || line.has_soft_hyphen
+        || line.contextual_spacing
+        || line.text.contains('\t')
+        || line.text.contains('\n')
+        || line.text.contains('\u{0c}')
+        || line.text.contains('\u{0e}')
+        || !matches!(
+            line.line,
+            LineSpacing::Auto {
+                two_hundred_fortieths: 240
+            }
+        )
+    {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn push_para_border_rules(
+    page: &mut Page,
+    box_left: i64,
+    box_right: i64,
+    y0: i64,
+    typo_box_bottom: i64,
+    borders: ParaBorders,
+) {
+    let y1 = typo_box_bottom.saturating_add(borders.bottom_pad());
+    let left_outer = borders.left.map(|side| {
+        box_left
+            .saturating_sub(side.space_twip)
+            .saturating_sub(PBDR_LR_INSET_TWIP)
+            .saturating_sub(side.sz_twip)
+    });
+    let right_outer = borders.right.map(|side| {
+        box_right
+            .saturating_add(side.space_twip)
+            .saturating_add(PBDR_LR_INSET_TWIP)
+            .saturating_add(side.sz_twip)
+    });
+    if let Some(side) = borders.top {
+        let left = left_outer.unwrap_or_else(|| {
+            box_left
+                .saturating_sub(side.space_twip)
+                .saturating_sub(side.sz_twip)
+        });
+        let right = right_outer.unwrap_or_else(|| {
+            box_right
+                .saturating_add(side.space_twip)
+                .saturating_add(side.sz_twip)
+        });
+        push_border_rule(
+            page,
+            left,
+            y0,
+            right.saturating_sub(left),
+            side.sz_twip,
+            side.color,
+        );
+    }
+    if let Some(side) = borders.bottom {
+        let left = left_outer.unwrap_or_else(|| {
+            box_left
+                .saturating_sub(side.space_twip)
+                .saturating_sub(side.sz_twip)
+        });
+        let right = right_outer.unwrap_or_else(|| {
+            box_right
+                .saturating_add(side.space_twip)
+                .saturating_add(side.sz_twip)
+        });
+        push_border_rule(
+            page,
+            left,
+            y1.saturating_sub(side.sz_twip),
+            right.saturating_sub(left),
+            side.sz_twip,
+            side.color,
+        );
+    }
+    let v_bot = if borders.bottom.is_some() {
+        y1
+    } else {
+        typo_box_bottom
+    };
+    if let Some(side) = borders.left {
+        let outer = left_outer.unwrap_or(box_left);
+        push_border_rule(
+            page,
+            outer,
+            y0,
+            side.sz_twip,
+            v_bot.saturating_sub(y0),
+            side.color,
+        );
+    }
+    if let Some(side) = borders.right {
+        let outer = right_outer
+            .map(|r| r.saturating_sub(side.sz_twip))
+            .unwrap_or(box_right);
+        push_border_rule(
+            page,
+            outer,
+            y0,
+            side.sz_twip,
+            v_bot.saturating_sub(y0),
+            side.color,
+        );
+    }
+}
+
+fn parse_para_borders(el: &Element) -> Result<Option<ParaBorders>, Error> {
+    if el.attrs.iter().any(|(name, _)| !local_of(name).is_empty() && local_of(name) != "val") {
+        // pBdr itself has no measured attrs; unexpected attrs stay NI.
+        if !el.attrs.is_empty() {
+            return Err(unsupported());
+        }
+    }
+    if !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    let mut out = ParaBorders {
+        top: None,
+        left: None,
+        bottom: None,
+        right: None,
+    };
+    let mut seen = [false; 4];
+    for side in el.element_children() {
+        match side.local_name() {
+            "top" | "left" | "bottom" | "right" => {
+                let idx = match side.local_name() {
+                    "top" => 0,
+                    "left" => 1,
+                    "bottom" => 2,
+                    "right" => 3,
+                    _ => return Err(unsupported()),
+                };
+                if seen[idx] {
+                    return Err(unsupported());
+                }
+                seen[idx] = true;
+                let parsed = parse_para_border_side(side)?;
+                match idx {
+                    0 => out.top = parsed,
+                    1 => out.left = parsed,
+                    2 => out.bottom = parsed,
+                    3 => out.right = parsed,
+                    _ => return Err(unsupported()),
+                }
+            }
+            "between" | "bar" => {
+                // Official between/bar pBdr was not measured in this batch.
+                match parse_para_border_side(side)? {
+                    None => {}
+                    Some(_) => return Err(unsupported()),
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if out.top.is_none() && out.left.is_none() && out.bottom.is_none() && out.right.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(out))
+}
+
+fn parse_para_border_side(el: &Element) -> Result<Option<PageBorderSide>, Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut val = None;
+    let mut sz = None;
+    let mut space = None;
+    let mut color = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "sz" => sz = Some(value.as_str()),
+            "space" => space = Some(value.as_str()),
+            "color" => color = Some(value.as_str()),
+            _ => return Err(unsupported()),
+        }
+    }
+    let val = val.ok_or_else(unsupported)?;
+    if val == "nil" || val == "none" {
+        if sz.is_some() || space.is_some() || color.is_some() {
+            return Err(unsupported());
+        }
+        return Ok(None);
+    }
+    if val != "single" {
+        return Err(unsupported());
+    }
+    let sz_raw = sz.ok_or_else(unsupported)?;
+    let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
+    if sz_eighths <= 0 {
+        return Err(unsupported());
+    }
+    let sz_twip = sz_eighths.saturating_mul(20) / 8;
+    if sz_twip <= 0 {
+        return Err(unsupported());
+    }
+    let space_pt: i64 = match space {
+        Some(raw) => raw.parse().map_err(|_| unsupported())?,
+        None => 0,
+    };
+    if space_pt < 0 {
+        return Err(unsupported());
+    }
+    let color_raw = color.unwrap_or("auto");
+    let color = if color_raw.eq_ignore_ascii_case("auto") {
+        [0, 0, 0]
+    } else {
+        parse_rgb_hex(color_raw)?
+    };
+    Ok(Some(PageBorderSide {
+        color,
+        space_twip: space_pt.saturating_mul(20),
+        sz_twip,
+    }))
 }
 
 fn parse_pg_borders(el: &Element) -> Result<Option<PageBorders>, Error> {

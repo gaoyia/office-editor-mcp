@@ -9901,15 +9901,114 @@ fn outline_on_is_not_implemented() {
 
 #[cfg(windows)]
 #[test]
-fn paragraph_border_non_nil_is_not_implemented() {
-    // Official pBdr was a no-op only when every side is val=nil.
-    let src = create_text("pbdr-single-src", "Hello");
+fn paragraph_border_box_hello_spans_content() {
+    // Official box pBdr (sz=4 space=1) around short Hello: ink from about
+    // 92,96 to 701,117, typo still at content left. 1 px residuals stay 待审.
+    let src = create_text("pbdr-box-hello-src", "Hello");
     let doc = inject_ppr_child(
         &src,
-        "pbdr-single",
+        "pbdr-box-hello",
         concat!(
             "<w:pBdr>",
             r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(x <= 93 && x + w >= 698, "box pBdr should span the content box, ink=({x},{y},{w},{h})");
+    assert!(y <= 97 && y + h >= 116, "box pBdr vertical ink=({x},{y},{w},{h})");
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_left_only_does_not_shift_typo() {
+    // Official left-only pBdr does not shift typo y; the bar sits left of Hello.
+    let plain = create_text("pbdr-left-plain", "Hello");
+    let src = create_text("pbdr-left-hello-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "pbdr-left-hello",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (px, py, pw, ph) = ink_box(&prgb, 794, 1123);
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(x + 2 <= px, "left pBdr should add ink left of Hello: box={x} hello={px}");
+    assert!(x + w >= px + pw, "Hello ink should still be present");
+    assert!(
+        y <= py + 1 && y + h >= py + ph,
+        "left-only typo y should stay unshifted, left=({x},{y},{w},{h}) plain=({px},{py},{pw},{ph})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_top_only_shifts_typo_down() {
+    let plain = create_text("pbdr-top-plain", "Hello");
+    let src = create_text("pbdr-top-hello-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "pbdr-top-hello",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_px, py, _pw, ph) = ink_box(&prgb, 794, 1123);
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(y <= 97, "top bar should stay at the line-box top, y={y}");
+    assert!(
+        y + h > py + ph,
+        "top pBdr should shift typo down, top=({x},{y},{w},{h}) plain_y={py} h={ph}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_firstline_keeps_box_at_content_left() {
+    // Official firstLine moves typo but the box still starts at the indent content left.
+    let src = create_text("pbdr-firstline-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "pbdr-firstline",
+        concat!(
+            r#"<w:ind w:firstLine="720"/>"#,
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(x <= 93, "firstLine must not move the left border, x={x}");
+    assert!(x + w >= 698, "box still reaches content right, ink=({x},{y},{w},{h})");
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_is_not_implemented() {
+    let src = create_text("pbdr-between-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "pbdr-between",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
             "</w:pBdr>",
         ),
     );
