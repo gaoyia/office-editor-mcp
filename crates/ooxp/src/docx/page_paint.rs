@@ -3930,7 +3930,18 @@ fn paragraph_kind(
     let mut has_ruby = false;
     let mut has_comment = false;
     let mut has_sdt = false;
-    for child in p.element_children() {
+    let mut pending: Vec<&Element> = p.element_children().collect();
+    let mut i = 0;
+    while i < pending.len() {
+        let child = pending[i];
+        if child.local_name() == "dir" {
+            // Official dir=ltr is pixel-identical to omitted on a short Latin Hello.
+            accept_dir_ltr(child)?;
+            let inners: Vec<&Element> = child.element_children().collect();
+            pending.splice(i..=i, inners);
+            continue;
+        }
+        i += 1;
         match child.local_name() {
             "pPr" => {
                 parse_plain_ppr(child, &mut indent, &mut flow)?;
@@ -5696,7 +5707,17 @@ fn push_para_parts_with_fields(
     floats: &mut Vec<PendingFloat>,
 ) -> Result<(), Error> {
     let mut open: Option<(String, bool, String)> = None;
-    for child in p.element_children() {
+    let mut pending: Vec<&Element> = p.element_children().collect();
+    let mut i = 0;
+    while i < pending.len() {
+        let child = pending[i];
+        if child.local_name() == "dir" {
+            accept_dir_ltr(child)?;
+            let inners: Vec<&Element> = child.element_children().collect();
+            pending.splice(i..=i, inners);
+            continue;
+        }
+        i += 1;
         match child.local_name() {
             "pPr" => {}
             "oMath" => {
@@ -6533,6 +6554,16 @@ fn reject_unmeasured_ppr_noops(
 }
 
 
+fn accept_dir_ltr(el: &Element) -> Result<(), Error> {
+    if el.attrs.iter().any(|(name, _)| local_of(name) != "val") {
+        return Err(unsupported());
+    }
+    match el.attr_local("val").unwrap_or("") {
+        "ltr" => Ok(()),
+        _ => Err(unsupported()),
+    }
+}
+
 fn ignore_bookmark(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
@@ -6804,6 +6835,77 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                     return Err(unsupported());
                 }
             }
+            "cnfStyle" => {
+                // Official body-para cnfStyle, including a firstRow bit, is a no-op
+                // on a short Latin Hello. Table conditional packing is not invented.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    if value.len() != 12 || !value.bytes().all(|b| b == b'0' || b == b'1') {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            "divId" => {
+                // Official divId is a no-op on a short Hello without web div layout.
+                // webSettings div packing is not invented.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    let n: i64 = value.parse().map_err(|_| unsupported())?;
+                    if n < 0 {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            "framePr" => {
+                // Official dropCap=none with no other attrs is a no-op. Other framePr,
+                // including a wrap-around frame that was identical on this short Hello,
+                // is not invented as general framed layout.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_drop = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "dropCap" {
+                        return Err(unsupported());
+                    }
+                    if seen_drop {
+                        return Err(unsupported());
+                    }
+                    seen_drop = true;
+                    if value != "none" {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen_drop {
+                    return Err(unsupported());
+                }
+            }
             "pBdr" => {
                 // Official all-nil top/left/bottom/right is pixel-identical to omitted.
                 for side in child.element_children() {
@@ -6956,6 +7058,62 @@ fn parse_plain_rpr(
             // On packing (outline ink is taller and hollow) was measured and is not invented.
             "outline" | "shadow" | "emboss" | "imprint" => {
                 if parse_on_off(child, true)? {
+                    return Err(unsupported());
+                }
+            }
+            "eastAsianLayout" => {
+                // Official vert=0 combine=0 is a no-op on a short Latin Hello.
+                // Combined or vertical packing is not invented.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_vert = false;
+                let mut seen_combine = false;
+                for (name, value) in child.attrs.iter() {
+                    let off = match value.as_str() {
+                        "1" | "true" | "on" => false,
+                        "0" | "false" | "off" => true,
+                        _ => return Err(unsupported()),
+                    };
+                    match local_of(name) {
+                        "vert" => {
+                            if seen_vert || !off {
+                                return Err(unsupported());
+                            }
+                            seen_vert = true;
+                        }
+                        "combine" => {
+                            if seen_combine || !off {
+                                return Err(unsupported());
+                            }
+                            seen_combine = true;
+                        }
+                        _ => return Err(unsupported()),
+                    }
+                }
+                if !seen_vert || !seen_combine {
+                    return Err(unsupported());
+                }
+            }
+            "bdr" => {
+                // Official run bdr val=nil is pixel-identical to omitted.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    if value != "nil" {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen_val {
                     return Err(unsupported());
                 }
             }

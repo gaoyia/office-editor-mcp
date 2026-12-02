@@ -8950,3 +8950,83 @@ fn paragraph_border_non_nil_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_frame_noops_match_plain_hello() {
+    // Official Export of these on a short unwrapped 11 pt Latin Hello is
+    // pixel-identical to omitted, so the library ignores them the same way.
+    let base = create_text("frame-noop-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        ("cnfstyle-zero", r#"<w:cnfStyle w:val="000000000000"/>"#),
+        ("cnfstyle-firstrow", r#"<w:cnfStyle w:val="100000000000"/>"#),
+        ("divid-0", r#"<w:divId w:val="0"/>"#),
+        ("divid-1", r#"<w:divId w:val="1"/>"#),
+        ("framepr-dropcap-none", r#"<w:framePr w:dropCap="none"/>"#),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = inject_ppr_child(&src, tag, child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(child));
+        assert_eq!(rgb, base_rgb, "pPr no-op should match Hello: {child}");
+    }
+    for (tag, rpr) in [
+        ("ealayout-off", r#"<w:eastAsianLayout w:vert="0" w:combine="0"/>"#),
+        ("rbdr-nil", r#"<w:bdr w:val="nil"/>"#),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                &format!("<w:rPr>{rpr}</w:rPr><w:t>Hello</w:t>"),
+                1,
+            )
+        });
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(rgb, base_rgb, "rPr no-op should match Hello: {rpr}");
+    }
+    let src = create_text("dir-ltr-src", "Hello");
+    let doc = rewrite_document_xml(&src, "dir-ltr", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:dir w:val="ltr"><w:r><w:t>Hello</w:t></w:r></w:dir>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, base_rgb, "dir=ltr should match Hello");
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_wrap_is_not_implemented() {
+    // Official wrap-around frame was identical on a short Hello, but general
+    // framed layout is not invented from that fixture alone.
+    let src = create_text("framepr-wrap-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "framepr-wrap",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+            r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn dir_rtl_is_not_implemented() {
+    let src = create_text("dir-rtl-src", "Hello");
+    let doc = rewrite_document_xml(&src, "dir-rtl", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:dir w:val="rtl"><w:r><w:t>Hello</w:t></w:r></w:dir>"#,
+            1,
+        )
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
