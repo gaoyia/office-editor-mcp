@@ -6671,6 +6671,67 @@ fn ignore_cell_merge(el: &Element) -> Result<(), Error> {
 }
 
 
+
+fn accept_textbox_tight_wrap(el: &Element) -> Result<(), Error> {
+    // Official Export of these values on a short body Hello is a no-op.
+    // Tight wrap inside a text box is not invented.
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut seen = false;
+    for (name, value) in el.attrs.iter() {
+        if local_of(name) != "val" || seen {
+            return Err(unsupported());
+        }
+        seen = true;
+        match value.as_str() {
+            "none" | "allLines" | "firstAndLastLine" | "firstLineOnly" | "lastLineOnly" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    if !seen {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn accept_shd_clear_or_nil(el: &Element) -> Result<(), Error> {
+    // Official clear/nil shd (optional fill=auto only) is a no-op on a short Hello.
+    // Applied shade fills and fill height are not invented.
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut seen_val = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => {
+                if seen_val || (value != "clear" && value != "nil") {
+                    return Err(unsupported());
+                }
+                seen_val = true;
+            }
+            "fill" => {
+                if value != "auto" {
+                    return Err(unsupported());
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if !seen_val {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
+    // Official empty tabs on a short Hello is a no-op. Custom tab packing is not invented.
+    if !el.attrs.is_empty() || el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 fn accept_num_pr_noop(el: &Element) -> Result<(), Error> {
     // Official Export of numPr without a numId on a short Latin Hello is a no-op.
     // A numId would apply list packing and is not invented. fitText was measured
@@ -7334,6 +7395,9 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
             // Paragraph-mark rPr does not paint body runs. Official color and 16 pt
             // on the mark are pixel-identical to omitted on a short Latin Hello.
             "numPr" => accept_num_pr_noop(child)?,
+            "textboxTightWrap" => accept_textbox_tight_wrap(child)?,
+            "shd" => accept_shd_clear_or_nil(child)?,
+            "tabs" => accept_empty_tabs(child)?,
             "pPrChange" => {
                 // Official Export ignores historic pPr; property-change packing is not invented.
                 accept_track_change(child)?;
@@ -7628,6 +7692,14 @@ fn parse_plain_rpr(
                     seen = true;
                 }
                 if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "shd" => accept_shd_clear_or_nil(child)?,
+            "oMath" => {
+                // Official oMath val=0 on a short Latin Hello is pixel-identical to omitted.
+                // On packing is not invented.
+                if parse_on_off(child, true)? {
                     return Err(unsupported());
                 }
             }
@@ -12074,6 +12146,14 @@ fn parse_plain_table(
                         }
                         "tblStyleRowBandSize" | "tblStyleColBandSize" => {}
                         "tblPrChange" => ignore_pr_change(p, "tblPr")?,
+                        "bidiVisual" => {
+                            // Official bidiVisual val=0 on a short one-cell Hello table is
+                            // pixel-identical to omitted. On packing moves the table and is
+                            // not invented.
+                            if parse_on_off(p, true)? {
+                                return Err(unsupported());
+                            }
+                        }
                         _ => return Err(unsupported()),
                     }
                 }

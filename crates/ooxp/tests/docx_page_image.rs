@@ -9504,3 +9504,70 @@ fn official_latin_numpr_wcs_noops_match_plain_hello() {
         assert_eq!(rgb, base_rgb, "wCs no-op should match Hello: {tag}");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_tightwrap_shd_tabs_omath_bidivisual_off_noops() {
+    // Official Export of these on a short unwrapped 11 pt Latin Hello (and of
+    // bidiVisual val=0 on a short one-cell Hello table) is pixel-identical to
+    // omitted. Applied shade fills, custom tabs, oMath on, and bidiVisual on
+    // (official moves that table to the right) are not invented.
+    let base = create_text("tightwrap-shd-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        ("tightwrap-none", r#"<w:textboxTightWrap w:val="none"/>"#),
+        ("tightwrap-alllines", r#"<w:textboxTightWrap w:val="allLines"/>"#),
+        (
+            "tightwrap-firstlast",
+            r#"<w:textboxTightWrap w:val="firstAndLastLine"/>"#,
+        ),
+        (
+            "tightwrap-first",
+            r#"<w:textboxTightWrap w:val="firstLineOnly"/>"#,
+        ),
+        (
+            "tightwrap-last",
+            r#"<w:textboxTightWrap w:val="lastLineOnly"/>"#,
+        ),
+        ("ppr-shd-clear", r#"<w:shd w:val="clear"/>"#),
+        ("ppr-shd-clear-auto", r#"<w:shd w:val="clear" w:fill="auto"/>"#),
+        ("ppr-shd-nil", r#"<w:shd w:val="nil"/>"#),
+        ("tabs-empty", "<w:tabs/>"),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = inject_ppr_child(&src, tag, child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(child));
+        assert_eq!(rgb, base_rgb, "pPr no-op should match Hello: {tag}");
+    }
+    let run = "<w:r><w:t>Hello</w:t></w:r>";
+    for (tag, wrapped) in [
+        (
+            "rpr-shd-clear-auto",
+            r#"<w:r><w:rPr><w:shd w:val="clear" w:fill="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "rpr-omath-off",
+            r#"<w:r><w:rPr><w:oMath w:val="0"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| xml.replacen(run, wrapped, 1));
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, base_rgb, "rPr no-op should match Hello: {tag}");
+    }
+    let table_base = create_table("bidivisual-base", vec![vec!["Hello"]]);
+    let (_, _, table_rgb) = decode_png(&export(&table_base, "page:1").unwrap());
+    let table_src = create_table("bidivisual-off-src", vec![vec!["Hello"]]);
+    let table_doc = rewrite_document_xml(&table_src, "bidivisual-off", |xml| {
+        xml.replacen(
+            "</w:tblPr>",
+            r#"<w:bidiVisual w:val="0"/></w:tblPr>"#,
+            1,
+        )
+    });
+    let (_, _, table_got) = decode_png(&export(&table_doc, "page:1").expect("bidiVisual off"));
+    assert_eq!(
+        table_got, table_rgb,
+        "bidiVisual val=0 no-op should match the one-cell Hello table"
+    );
+}
