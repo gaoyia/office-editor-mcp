@@ -1760,6 +1760,219 @@ fn float_tight_without_polygon_wraps_like_square() {
 }
 
 
+
+#[cfg(windows)]
+fn float_square_right_para(tag: &str, text: &str, fmt: serde_json::Value) -> PathBuf {
+    let src = create_text(tag, text);
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let wrapped = apply_float_wrap(
+        &pic,
+        "square",
+        json!({ "alignH": "right", "alignV": "top" }),
+    );
+    if fmt.as_object().map(|m| m.is_empty()).unwrap_or(true) {
+        return wrapped;
+    }
+    let pid = first_para_id(&wrapped);
+    let mut op = json!({ "op": "setParaFormat", "id": pid });
+    if let Some(map) = fmt.as_object() {
+        for (k, v) in map {
+            op[k] = v.clone();
+        }
+    }
+    apply_ops(&wrapped, json!([op]))
+}
+
+#[cfg(windows)]
+fn float_top_and_bottom_para(tag: &str, text: &str, fmt: serde_json::Value) -> PathBuf {
+    let src = create_text(tag, text);
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let wrapped = apply_float_wrap(&pic, "topAndBottom", json!({ "offsetX": 0, "offsetY": 0 }));
+    let pid = first_para_id(&wrapped);
+    let mut op = json!({ "op": "setParaFormat", "id": pid });
+    if let Some(map) = fmt.as_object() {
+        for (k, v) in map {
+            op[k] = v.clone();
+        }
+    }
+    apply_ops(&wrapped, json!([op]))
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_plus_square_wrap_shifts_short_letter() {
+    // Official typo origin 144.03; ink starts at 144.
+    let doc = float_square_right_para("firstline-a-sq", "A", json!({ "firstLine": 720 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert_eq!((ix, iy, iw, ih), (144, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_plus_square_wrap_uses_first_and_rest_boxes() {
+    let doc = float_square_right_para(
+        "firstline-wrap-sq",
+        WRAP11,
+        json!({ "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_indent_plus_square_wrap_uses_first_and_rest_boxes() {
+    let doc = float_square_right_para(
+        "hanging-wrap-sq",
+        WRAP11,
+        json!({ "left": 720, "hanging": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_only_plus_square_wrap_enters_the_left_page_margin() {
+    let doc = float_square_right_para("hanging-only-wrap-sq", WRAP11, json!({ "hanging": 720 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 48);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn left_plus_first_line_plus_square_wrap_stacks() {
+    let doc = float_square_right_para(
+        "left-firstline-wrap-sq",
+        WRAP11,
+        json!({ "left": 720, "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 192);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn left_plus_right_indent_plus_square_wrap_keeps_later_lines_at_left() {
+    let doc = float_square_right_para(
+        "left-right-wrap-sq",
+        WRAP11,
+        json!({ "left": 720, "right": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn center_align_plus_square_wrap_shifts_short_letter() {
+    // Official typo 354.63 in the left square gap; ink starts at 355.
+    let doc = float_square_right_para("jc-center-a-sq", "A", json!({ "align": "center" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert_eq!((ix, iy, iw, ih), (355, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn right_align_plus_square_wrap_shifts_short_letter() {
+    // Official typo 613.41 at the right of the left square gap; ink starts at 613.
+    let doc = float_square_right_para("jc-right-a-sq", "A", json!({ "align": "right" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert_eq!((ix, iy, iw, ih), (613, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn center_align_plus_square_wrap_centers_each_typo_line_in_its_gap() {
+    let doc = float_square_right_para("jc-center-wrap-sq", WRAP11, json!({ "align": "center" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 105);
+    assert_text_starts_at(&rgb, 114, 132, 219);
+}
+
+#[cfg(windows)]
+#[test]
+fn right_align_plus_square_wrap_aligns_each_typo_line_in_its_gap() {
+    let doc = float_square_right_para("jc-right-wrap-sq", WRAP11, json!({ "align": "right" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 115);
+    assert_text_starts_at(&rgb, 114, 132, 342);
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_plus_center_plus_square_wrap_uses_first_and_rest_gaps() {
+    let doc = float_square_right_para(
+        "jc-firstline-center-wrap-sq",
+        WRAP11,
+        json!({ "align": "center", "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 156);
+    assert_text_starts_at(&rgb, 114, 132, 192);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_indent_plus_center_plus_square_wrap_uses_first_and_rest_gaps() {
+    let doc = float_square_right_para(
+        "jc-hanging-center-wrap-sq",
+        WRAP11,
+        json!({ "align": "center", "left": 720, "hanging": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 105);
+    assert_text_starts_at(&rgb, 114, 132, 243);
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_plus_top_and_bottom_keeps_the_first_line_box() {
+    // Official typo 144.03 after the picture; first typo line still uses firstLine.
+    let doc = float_top_and_bottom_para("firstline-a-tb", "A", json!({ "firstLine": 720 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert_eq!((ix, iw, ih), (144, 9, 9));
+    assert!(iy >= 128, "text should start below the picture, iy={iy}");
+}
+
+#[cfg(windows)]
+#[test]
+fn center_align_plus_top_and_bottom_uses_the_full_content_box() {
+    // Official typo 392.71, ink at 393, same as center without a side gap.
+    let doc = float_top_and_bottom_para("jc-center-a-tb", "A", json!({ "align": "center" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert_eq!((ix, iw, ih), (393, 9, 9));
+    assert!(iy >= 128, "text should start below the picture, iy={iy}");
+}
+
 #[cfg(windows)]
 fn insert_wrap_polygon(src: &std::path::Path, tag: &str, pts: &[(i64, i64)]) -> PathBuf {
     rewrite_document_xml(src, tag, |xml| {
