@@ -8,6 +8,7 @@
 //! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。首行/悬挂/右缩进已按官方 Export 画出：首行起点为 left+firstLine 或 left-hanging（可进入页左边距，但不得为负），其余行在 left，可排宽度同时减去 right；与浮动图绕排同时出现已画；用在混排/图/表段上还不画。正文段落对齐已按官方 Export 画出 left/start/center/right：每条 typo 行在其可排宽度内独立对齐（居中为多余宽度的一半，右对齐为全部多余宽度；可与已覆盖的左/首行/悬挂/右缩进叠用）。与浮动图绕排同时出现已画。both/distribute 等仍不画。正文 run 斜体（w:i / 匹配的 iCs）已按官方 Export 用斜体字形量宽并绘制，可与加粗叠用；显式 val=0 仍为正体，i 与 iCs 冲突还不画。正文手动换行（w:br，省略 type 或 textWrapping）已按官方 Export 画出：在同一段内强制开始下一条 typo 行，行距与自动换行相同；首 typo 行仍走首行框，换行后的行走其余框，并可与已覆盖的左/右缩进和 left/start/center/right 对齐叠用。与浮动图绕排同时出现还不画。w:cr 已按与省略 type 的 w:br 相同排法画出。w:br type=page 已按官方 Export 另起一页，续行走其余框（首行缩进只作用于段内第一条 typo 行），可与已覆盖的左/首行/悬挂缩进叠用；与居中/右对齐或浮动绕排同时出现还不画。w:br type=column 在单栏节（省略 cols 或 num=1）已按与 type=page 相同排法画出。等宽两栏（w:cols num=2，省略 space 或 space=720）已按官方 Export 画出：栏宽为（内容区宽 − 栏距）/ 2，栏距默认 720 twip；无分栏符时短段留在第一栏；type=column 把续行走同一页第二栏顶（续行走其余框），可与已覆盖的左/首行/悬挂缩进叠用。三栏及以上、不等宽、栏线、栏底自动流入下一栏、最后一栏的 type=column、栏内自动换行超出、与居中/右对齐或浮动绕排同时出现，还不画。正文默认制表位（w:tab）已按官方 Export 画出：省略 defaultTabStop 时以内容区左缘起每 420 twip 一档，显式 defaultTabStop 按其值分档；tab 跳到严格大于当前 typo 终点的下一档，可与已覆盖的左/首行/悬挂缩进叠用。与居中/右对齐、右缩进、自动换行超出、浮动绕排、自定义 w:tabs，或与手动换行/分页同时出现，还不画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点；前文整段字框超过一行宽度还不画，不发明多行换行迭代。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 已按官方 21600 坐标系画出：多边形缩放到图框，按 typo 行带取轮廓后再与图框并集并加上 dist（多边形不能把排斥区收到图框以内；21600 满框矩形与 square 相同）。已测凸包与 L 形上 tight 与 through 画法相同，不发明二者差异。坐标超出 0..21600 仍不画。positionV 相对段落的居中/底对齐已按官方 Export 与顶对齐同位置画出，不发明按段高下移。水平/垂直合并（gridSpan/vMerge/hMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；hMerge（restart/continue，省略 val 视为 continue）已按官方 Export 画出：继续格不单独占列（若某列全是 continue 则去掉该列宽），锚格填色与文字铺满合并框，继续格的填色与文字不画。显式格级 tcBorders 的 single/nil 正交四边（sz 2/4/8）已按官方画出：未点名的边继承表边，共享边在任一侧为开时画，格上 nil 只关掉自己那一侧，不能单独打掉邻居或表内框仍开的线。带 themeColor 的表样式、非 single 边框、表样式条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
+use std::collections::HashMap;
 use std::io::Cursor;
 
 use crate::error::{Error, ErrorKind, IdReason};
@@ -17,6 +18,7 @@ use crate::xlsx::Face;
 use crate::xml::{self, Element, Node};
 
 use super::export::ExportedMedia;
+use super::numbering;
 use super::styles;
 
 /// Calibri 单倍行距倍数：本机 calibri.ttf 的 hhea / OS/2 typo / win 行框之和均为 **2500**，
@@ -1011,7 +1013,7 @@ fn hf_story(
     for child in root.element_children() {
         match child.local_name() {
             "p" => {
-                story.push(paragraph_kind(pkg, part, child, dpi, defaults, field_ctx)?);
+                story.push(paragraph_kind(pkg, part, child, dpi, defaults, field_ctx, None)?);
             }
             "tbl" => {
                 story.push(StoryItem {
@@ -1874,6 +1876,7 @@ fn layout_story(
                                 content_right,
                                 y,
                                 dpi,
+                                i == 0,
                             )?;
                             y = y.saturating_add(adv);
                             at_page_top = false;
@@ -1910,6 +1913,7 @@ fn layout_story(
                         content_right,
                         y,
                         dpi,
+                        i == 0,
                     )?;
                     y = y.saturating_add(adv);
                     at_page_top = false;
@@ -2238,7 +2242,11 @@ fn place_text_row(
     content_right: i64,
     y: i64,
     dpi: RenderDpi,
+    first_typo: bool,
 ) -> Result<(), Error> {
+    if first_typo {
+        place_list_marker(page, line, typo_left, y, content_w)?;
+    }
     if let Some(color) = line.shd_fill {
         let width = content_right.saturating_sub(origin_left);
         let height = line_advance_spaced(line.sz, line.line)?;
@@ -2429,6 +2437,7 @@ fn layout_page_break_text(
                 content_right,
                 *y,
                 dpi,
+                si == 0 && i == 0,
             )?;
             *y = y.saturating_add(adv);
             *at_page_top = false;
@@ -2565,6 +2574,7 @@ fn layout_column_break_text(
             base_first_left.saturating_add(base_first_w),
             *y,
             dpi,
+            si == 0,
         )?;
         *y = y.saturating_add(adv);
         *at_page_top = false;
@@ -3472,6 +3482,135 @@ fn indent_boxes(
     Ok((first_left, rest_left, first_w, rest_w))
 }
 
+#[derive(Clone)]
+struct ListMarker {
+    text: String,
+    fonts: RunFonts,
+    hanging_twip: i64,
+}
+
+struct NumberingState {
+    doc: Option<xml::Document>,
+    next: HashMap<u32, u32>,
+}
+
+impl NumberingState {
+    fn load(pkg: &Package, doc_part: &str) -> Result<Self, Error> {
+        Ok(Self {
+            doc: numbering::load_part(pkg, doc_part)?,
+            next: HashMap::new(),
+        })
+    }
+
+    fn take_level(&mut self, num_id: u32, ilvl: u32) -> Result<numbering::PaintLevel, Error> {
+        let root = self.doc.as_ref().map(|d| &d.root).ok_or_else(unsupported)?;
+        let level = numbering::paint_level(root, num_id, ilvl).ok_or_else(unsupported)?;
+        if level.has_lvl_override || level.has_extra {
+            return Err(unsupported());
+        }
+        if ilvl != 0 {
+            // Outline / deeper levels were not official-exported in this batch.
+            return Err(unsupported());
+        }
+        match level.num_fmt.as_str() {
+            "bullet" | "decimal" => {}
+            _ => return Err(unsupported()),
+        }
+        match level.lvl_jc.as_str() {
+            "" | "left" => {}
+            _ => return Err(unsupported()),
+        }
+        if level.left_twip < 0 || level.hanging_twip < 0 {
+            return Err(unsupported());
+        }
+        Ok(level)
+    }
+}
+
+fn format_list_marker(num_fmt: &str, lvl_text: &str, n: u32) -> Result<String, Error> {
+    match num_fmt {
+        "bullet" => {
+            // Official Export of the library's ilvl=0 bullet (lvlText U+F0B7,
+            // Symbol) paints U+2022 in SymbolMT. Other bullet glyphs are not invented.
+            if lvl_text == "\u{F0B7}" {
+                Ok("\u{2022}".to_string())
+            } else {
+                Err(unsupported())
+            }
+        }
+        "decimal" => {
+            if lvl_text.contains("%2") || !lvl_text.contains("%1") {
+                return Err(unsupported());
+            }
+            Ok(lvl_text.replace("%1", &n.to_string()))
+        }
+        _ => Err(unsupported()),
+    }
+}
+
+fn apply_list_pack(
+    numbering: &mut NumberingState,
+    num_id: u32,
+    ilvl: u32,
+    indent: &mut i64,
+    flow: &ParaFlow,
+    body_fonts: &RunFonts,
+) -> Result<ListMarker, Error> {
+    if *indent != 0 || flow.indent_first_delta != 0 || flow.indent_right != 0 {
+        // Merging a para w:ind with the numbering level indent was not measured.
+        return Err(unsupported());
+    }
+    let level = numbering.take_level(num_id, ilvl)?;
+    let n = *numbering.next.entry(num_id).or_insert(level.start);
+    numbering.next.insert(num_id, n.saturating_add(1));
+    let text = format_list_marker(&level.num_fmt, &level.lvl_text, n)?;
+    let fonts = if let Some(name) = level.marker_ascii_font {
+        RunFonts {
+            ascii: name,
+            east_asia: body_fonts.east_asia.clone(),
+        }
+    } else {
+        body_fonts.clone()
+    };
+    *indent = level.left_twip;
+    Ok(ListMarker {
+        text,
+        fonts,
+        hanging_twip: level.hanging_twip,
+    })
+}
+
+fn place_list_marker(
+    page: &mut Page,
+    line: &PendingText,
+    typo_left: i64,
+    y: i64,
+    content_w: i64,
+) -> Result<(), Error> {
+    let Some(marker) = line.list_marker.as_ref() else {
+        return Ok(());
+    };
+    let left_twip = typo_left.saturating_sub(marker.hanging_twip);
+    if left_twip < 0 {
+        return Err(unsupported());
+    }
+    page.texts.push(TextLine {
+        text: marker.text.clone(),
+        sz: line.sz,
+        left_twip,
+        top_twip: y,
+        body_w_twip: content_w,
+        fonts: marker.fonts.clone(),
+        color: line.color,
+        bold: line.bold,
+        italic: line.italic,
+        super_script: false,
+        char_spacing_twip: 0,
+        w_scale_pct: 100,
+    });
+    Ok(())
+}
+
 /// Official body/cell packing: each typo line is left/center/right
 /// aligned independently inside its content box.
 fn align_text_left(
@@ -3564,6 +3703,7 @@ struct PendingText {
     w_scale_pct: u32,
     word_wrap_off: bool,
     contextual_spacing: bool,
+    list_marker: Option<ListMarker>,
 }
 
 /// OOXML `w:spacing/@w:line` + `@w:lineRule`。缺省 `auto/240` 与历史单倍行距相同。
@@ -3607,6 +3747,9 @@ struct ParaFlow {
     text_dir_tbrl: bool,
     /// Paragraph shd val=clear with an RGB fill, painted on typo line boxes.
     shd_fill: Option<[u8; 3]>,
+    /// numId from numPr; 0 means unbind. None means no numbering.
+    num_id: Option<u32>,
+    ilvl: u32,
 }
 
 impl Default for ParaFlow {
@@ -3630,6 +3773,8 @@ impl Default for ParaFlow {
             text_align_shift: false,
             text_dir_tbrl: false,
             shd_fill: None,
+            num_id: None,
+            ilvl: 0,
         }
     }
 }
@@ -3919,6 +4064,7 @@ fn body_sections<'a>(
     dpi: RenderDpi,
     defaults: &RunFonts,
 ) -> Result<Vec<(Vec<StoryItem>, &'a Element)>, Error> {
+    let mut numbering = NumberingState::load(pkg, doc_part)?;
     let mut sections: Vec<(Vec<StoryItem>, &'a Element)> = Vec::new();
     let mut current: Vec<StoryItem> = Vec::new();
     let mut final_sect: Option<&'a Element> = None;
@@ -3938,7 +4084,9 @@ fn body_sections<'a>(
                 if final_sect.is_some() {
                     return Err(unsupported());
                 }
-                current.push(paragraph_kind(pkg, doc_part, child, dpi, defaults, None)?);
+                current.push(paragraph_kind(
+                    pkg, doc_part, child, dpi, defaults, None, Some(&mut numbering),
+                )?);
                 if let Some(sect) = para_sect_pr(child) {
                     sections.push((std::mem::take(&mut current), sect));
                 }
@@ -3961,7 +4109,7 @@ fn body_sections<'a>(
                 if sdt_contains_sect_pr(child) {
                     return Err(unsupported());
                 }
-                push_block_sdt(pkg, doc_part, child, dpi, defaults, &mut current)?;
+                push_block_sdt(pkg, doc_part, child, dpi, defaults, &mut current, &mut numbering)?;
             }
             "sectPr" => {
                 if final_sect.is_some() || index + 1 != children.len() {
@@ -4003,7 +4151,15 @@ fn paragraph_kind(
     dpi: RenderDpi,
     defaults: &RunFonts,
     field_ctx: Option<&FieldCtx>,
+    numbering: Option<&mut NumberingState>,
 ) -> Result<StoryItem, Error> {
+    let mut local_numbering;
+    let numbering = if let Some(state) = numbering {
+        state
+    } else {
+        local_numbering = NumberingState::load(pkg, doc_part)?;
+        &mut local_numbering
+    };
     let mut indent = 0i64;
     let mut flow = ParaFlow::default();
     let mut style_run = StyleRunDefaults::default();
@@ -4112,6 +4268,9 @@ fn paragraph_kind(
     });
     reject_unmeasured_ppr_noops(&flow, &parts, indent)?;
     if parts.is_empty() {
+        if flow.num_id.filter(|&id| id > 0).is_some() {
+            return Err(unsupported());
+        }
         return Ok(StoryItem {
             para: StoryPara::Empty(flow),
             floats,
@@ -4196,6 +4355,20 @@ fn paragraph_kind(
                 }
             }
         }
+        let mut list_marker = None;
+        if flow.num_id.filter(|&id| id > 0).is_some() {
+            if !floats.is_empty() {
+                // Numbering plus float wrap was not official-exported.
+                return Err(unsupported());
+            }
+            match flow.jc {
+                None | Some(AlignPara::Left) => {}
+                _ => return Err(unsupported()),
+            }
+            if !matches!(parts.first(), Some(InlinePart::Text { .. })) {
+                return Err(unsupported());
+            }
+        }
         let para = match parts.pop().ok_or_else(unsupported)? {
             InlinePart::Text {
                 text,
@@ -4215,7 +4388,18 @@ fn paragraph_kind(
                 vert_align,
                 w_scale_pct,
                 ..
-            } => StoryPara::Text(PendingText {
+            } => {
+                if let Some(num_id) = flow.num_id.filter(|&id| id > 0) {
+                    list_marker = Some(apply_list_pack(
+                        numbering,
+                        num_id,
+                        flow.ilvl,
+                        &mut indent,
+                        &flow,
+                        &fonts,
+                    )?);
+                }
+                StoryPara::Text(PendingText {
                 text,
                 sz: line_sz,
                 indent_twip: indent,
@@ -4248,7 +4432,9 @@ fn paragraph_kind(
                 w_scale_pct,
                 word_wrap_off: flow.word_wrap_off,
                 contextual_spacing: flow.contextual_spacing,
-            }),
+                list_marker,
+            })
+            }
             InlinePart::Image {
                 cx_emu,
                 cy_emu,
@@ -4278,6 +4464,10 @@ fn paragraph_kind(
             | InlinePart::Control { .. } => return Err(unsupported()),
         };
         return Ok(StoryItem { para, floats });
+    }
+    if flow.num_id.filter(|&id| id > 0).is_some() {
+        // Mixed-run numbering was not official-exported.
+        return Err(unsupported());
     }
     if flow.indent_first_delta != 0 || flow.indent_right != 0 {
         return Err(unsupported());
@@ -4761,7 +4951,7 @@ fn load_note_defs(
         for child in el.element_children() {
             match child.local_name() {
                 "p" => {
-                    let mut item = paragraph_kind(pkg, part.as_str(), child, dpi, defaults, None)?;
+                    let mut item = paragraph_kind(pkg, part.as_str(), child, dpi, defaults, None, None)?;
                     bind_self_note_refs(&mut item.para, kind, &id);
                     if !item.floats.is_empty() {
                         return Err(unsupported());
@@ -6901,13 +7091,14 @@ fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-fn accept_num_pr_noop(el: &Element) -> Result<(), Error> {
+fn accept_num_pr(el: &Element, flow: &mut ParaFlow) -> Result<(), Error> {
     // Official Export of numPr without a numId on a short Latin Hello is a no-op.
-    // A numId would apply list packing and is not invented. fitText was measured
-    // and is not invented.
+    // A numId applies list packing from numbering.xml.
     if !el.attrs.is_empty() {
         return Err(unsupported());
     }
+    let mut num_id: Option<u32> = None;
+    let mut ilvl: Option<u32> = None;
     for child in el.element_children() {
         match child.local_name() {
             "ilvl" => {
@@ -6916,9 +7107,31 @@ fn accept_num_pr_noop(el: &Element) -> Result<(), Error> {
                 }
                 let mut seen = false;
                 for (name, value) in child.attrs.iter() {
-                    if local_of(name) != "val" || seen || value != "0" {
+                    if local_of(name) != "val" || seen {
                         return Err(unsupported());
                     }
+                    let n: u32 = value.parse().map_err(|_| unsupported())?;
+                    if n > 8 {
+                        return Err(unsupported());
+                    }
+                    // Without a numId, only ilvl=0 stays the official no-op.
+                    ilvl = Some(n);
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "numId" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    num_id = Some(value.parse().map_err(|_| unsupported())?);
                     seen = true;
                 }
                 if !seen {
@@ -6954,6 +7167,13 @@ fn accept_num_pr_noop(el: &Element) -> Result<(), Error> {
             }
             _ => return Err(unsupported()),
         }
+    }
+    if let Some(id) = num_id {
+        flow.num_id = Some(id);
+        flow.ilvl = ilvl.unwrap_or(0);
+    } else if ilvl.is_some_and(|n| n != 0) {
+        // Official ilvl-only no-op was measured only for val=0.
+        return Err(unsupported());
     }
     Ok(())
 }
@@ -7567,7 +7787,7 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
             }
             // Paragraph-mark rPr does not paint body runs. Official color and 16 pt
             // on the mark are pixel-identical to omitted on a short Latin Hello.
-            "numPr" => accept_num_pr_noop(child)?,
+            "numPr" => accept_num_pr(child, flow)?,
             "textboxTightWrap" => accept_textbox_tight_wrap(child)?,
             "shd" => flow.shd_fill = parse_para_shd(child)?,
             "tabs" => accept_empty_tabs(child)?,
@@ -10566,6 +10786,10 @@ fn layout_text_with_floats(
     dpi: RenderDpi,
     n_cols: i64,
 ) -> Result<(), Error> {
+    if line.list_marker.is_some() {
+        // Numbering plus float wrap was not official-exported.
+        return Err(unsupported());
+    }
     let special = typo_special(line);
     if n_cols > 1
         && (line.text.contains('\u{0c}') || line.text.contains('\u{0e}'))
@@ -13258,7 +13482,7 @@ fn parse_plain_cell(
                 }
             }
             "p" => {
-                let item = paragraph_kind(pkg, doc_part, child, dpi, defaults, None)?;
+                let item = paragraph_kind(pkg, doc_part, child, dpi, defaults, None, None)?;
                 if !item.floats.is_empty() {
                     match item.para {
                         StoryPara::Empty(flow) => {
@@ -14140,6 +14364,7 @@ fn push_block_sdt<'a>(
     dpi: RenderDpi,
     defaults: &RunFonts,
     story: &mut Vec<StoryItem>,
+    numbering: &mut NumberingState,
 ) -> Result<(), Error> {
     let kind = super::sdt::classify(sdt).ok_or_else(unsupported)?;
     if !sdt_kind_supported(kind) {
@@ -14148,12 +14373,12 @@ fn push_block_sdt<'a>(
     let content = sdt.child_by_local("sdtContent").ok_or_else(unsupported)?;
     for child in content.element_children() {
         match child.local_name() {
-            "p" => story.push(paragraph_kind(pkg, doc_part, child, dpi, defaults, None)?),
+            "p" => story.push(paragraph_kind(pkg, doc_part, child, dpi, defaults, None, Some(numbering))?),
             "tbl" => story.push(StoryItem {
                 para: StoryPara::Table(parse_plain_table(pkg, doc_part, child, dpi, defaults, 0)?),
                 floats: Vec::new(),
             }),
-            "sdt" => push_block_sdt(pkg, doc_part, child, dpi, defaults, story)?,
+            "sdt" => push_block_sdt(pkg, doc_part, child, dpi, defaults, story, numbering)?,
             "bookmarkStart" | "bookmarkEnd" | "commentRangeStart" | "commentRangeEnd" => {}
             _ => return Err(unsupported()),
         }

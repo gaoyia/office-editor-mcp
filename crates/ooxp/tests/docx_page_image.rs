@@ -10764,3 +10764,142 @@ fn demo_hyperlink_rid_tooltip_paints_as_plain_text() {
     let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
     assert_eq!(lrgb, prgb, "hyperlink should match unwrapped plain text");
 }
+
+#[cfg(windows)]
+#[test]
+fn demo_bullet_numid_ilvl0_marker_at_hanging_body_at_left() {
+    // Official typo: Symbol bullet at 120 (margin+360), body at 144 (margin+720).
+    let src = tmp("demo-bullet-num");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "bullet" }, { "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "Hello", "num": 1, "ilvl": 0 },
+                { "text": "World", "num": 1, "ilvl": 0 }
+            ]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 120);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+    assert_text_starts_at(&rgb, 114, 132, 120);
+    assert_text_starts_at_from(&rgb, 114, 132, 130, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_decimal_numid_ilvl0_increments_and_hangs() {
+    // Official typo: "1." "2." "3." "4." at 120, body at 144, incrementing per numId.
+    let src = tmp("demo-decimal-num");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "Alpha", "num": 1, "ilvl": 0 },
+                { "text": "Bravo", "num": 1, "ilvl": 0 },
+                { "text": "Charlie", "num": 1, "ilvl": 0 },
+                { "text": "Delta", "num": 1, "ilvl": 0 }
+            ]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 120);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+    assert_text_starts_at(&rgb, 114, 132, 120);
+    assert_text_starts_at_from(&rgb, 114, 132, 130, 144);
+    assert_text_starts_at(&rgb, 132, 150, 120);
+    assert_text_starts_at_from(&rgb, 132, 150, 130, 144);
+    assert_text_starts_at(&rgb, 150, 168, 120);
+    assert_text_starts_at_from(&rgb, 150, 168, 130, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_decimal_numid_two_matches_num2_instance() {
+    // Demo package defines bullet as num:1 and decimal as num:2.
+    let a = tmp("demo-decimal-only");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": a.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "Hello", "num": 1, "ilvl": 0 },
+                { "text": "World", "num": 1, "ilvl": 0 }
+            ]
+        }
+    }));
+    let b = tmp("demo-decimal-num2");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": b.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "bullet" }, { "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "Hello", "num": 2, "ilvl": 0 },
+                { "text": "World", "num": 2, "ilvl": 0 }
+            ]
+        }
+    }));
+    let (_, _, ar) = decode_png(&export(&a, "page:1").unwrap());
+    let (_, _, br) = decode_png(&export(&b, "page:1").unwrap());
+    assert_eq!(ar, br, "decimal num:1-only and num:2 in a two-definition package should paint the same typo");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_bullet_numid_wrapped_continuation_starts_at_left_indent() {
+    // Official typo: first line bullet at 120 and body at 144; wrapped line at 144, no marker.
+    let src = tmp("demo-bullet-wrap");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "bullet" }],
+            "paragraphs": [{
+                "text": "Hello wrapping list item that should continue onto a second typo line under the hanging indent.",
+                "num": 1,
+                "ilvl": 0
+            }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 120);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_bullet_numid_east_asia_items_use_hanging_and_left() {
+    // Official typo of the webpage demo list: bullet at 120, 宋体 body at 144.
+    let src = tmp("demo-bullet-ea");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "bullet" }, { "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "完成企业版订阅的续费流程改造，目标把续费率提升至 92%。", "num": 1, "ilvl": 0 },
+                { "text": "在华东与华南新增 3 个区域交付中心，缩短实施周期。", "num": 1, "ilvl": 0 },
+                { "text": "把毛利率口径统一到财务新准则，并在 12 月完成回溯调整。", "num": 1, "ilvl": 0 },
+                { "text": "建立季度滚动预测机制，减少一次性预算偏差。", "num": 1, "ilvl": 0 }
+            ]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 120);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+    assert_text_starts_at(&rgb, 114, 132, 120);
+    assert_text_starts_at_from(&rgb, 114, 132, 130, 144);
+}

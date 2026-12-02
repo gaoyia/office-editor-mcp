@@ -576,3 +576,136 @@ pub(crate) fn apply_set_para_numbering(
     dirty.insert(part_name, ());
     Ok(())
 }
+
+/// Layout-facing level packing from numbering.xml. Extra or override flags
+/// stay NI in the painter; this only reports what the part contains.
+#[derive(Debug, Clone)]
+pub struct PaintLevel {
+    pub num_fmt: String,
+    pub lvl_text: String,
+    pub start: u32,
+    pub lvl_jc: String,
+    pub left_twip: i64,
+    pub hanging_twip: i64,
+    pub marker_ascii_font: Option<String>,
+    pub has_lvl_override: bool,
+    pub has_extra: bool,
+}
+
+pub fn load_part(pkg: &Package, doc_part: &str) -> Result<Option<Document>, Error> {
+    let Some(part) = numbering_part(pkg, doc_part)? else {
+        return Ok(None);
+    };
+    Ok(Some(xml::parse(pkg.get(&part)?)?))
+}
+
+pub fn paint_level(root: &Element, num_id: u32, ilvl: u32) -> Option<PaintLevel> {
+    let num = collect_num_els(root)
+        .into_iter()
+        .find(|n| parse_id_attr(n, "numId") == Some(num_id))?;
+    let has_lvl_override = num.children_by_local("lvlOverride").into_iter().next().is_some();
+    let abstract_id = num
+        .child_by_local("abstractNumId")
+        .and_then(|e| parse_id_attr(e, "val"))?;
+    let abs = find_abstract(root, abstract_id)?;
+    let lvl = abs
+        .children_by_local("lvl")
+        .into_iter()
+        .find(|e| parse_id_attr(e, "ilvl") == Some(ilvl))?;
+    let mut has_extra = false;
+    for child in lvl.element_children() {
+        match child.local_name() {
+            "start" | "numFmt" | "lvlText" | "lvlJc" | "pPr" | "rPr" => {}
+            _ => has_extra = true,
+        }
+    }
+    let (left_twip, hanging_twip, ind_extra) = parse_lvl_ind(lvl);
+    has_extra |= ind_extra;
+    let (marker_ascii_font, rpr_extra) = parse_lvl_marker_font(lvl);
+    has_extra |= rpr_extra;
+    Some(PaintLevel {
+        num_fmt: child_val(lvl, "numFmt").unwrap_or_default(),
+        lvl_text: child_val(lvl, "lvlText").unwrap_or_default(),
+        start: child_val(lvl, "start")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1),
+        lvl_jc: child_val(lvl, "lvlJc").unwrap_or_default(),
+        left_twip,
+        hanging_twip,
+        marker_ascii_font,
+        has_lvl_override,
+        has_extra,
+    })
+}
+
+fn parse_lvl_ind(lvl: &Element) -> (i64, i64, bool) {
+    let Some(ppr) = lvl.child_by_local("pPr") else {
+        return (0, 0, false);
+    };
+    let mut extra = ppr.element_children().any(|c| c.local_name() != "ind");
+    let Some(ind) = ppr.child_by_local("ind") else {
+        return (0, 0, extra);
+    };
+    if ind.element_children().next().is_some() {
+        extra = true;
+    }
+    let mut left = 0i64;
+    let mut hanging = 0i64;
+    for (name, value) in ind.attrs.iter() {
+        let local = name.rsplit(':').next().unwrap_or(name);
+        match local {
+            "left" | "start" => {
+                if let Ok(n) = value.parse() {
+                    left = n;
+                } else {
+                    extra = true;
+                }
+            }
+            "hanging" => {
+                if let Ok(n) = value.parse() {
+                    hanging = n;
+                } else {
+                    extra = true;
+                }
+            }
+            _ => extra = true,
+        }
+    }
+    (left, hanging, extra)
+}
+
+fn parse_lvl_marker_font(lvl: &Element) -> (Option<String>, bool) {
+    let Some(rpr) = lvl.child_by_local("rPr") else {
+        return (None, false);
+    };
+    let mut extra = false;
+    let mut font = None;
+    for child in rpr.element_children() {
+        if child.local_name() != "rFonts" {
+            extra = true;
+            continue;
+        }
+        if child.element_children().next().is_some() {
+            extra = true;
+        }
+        for (name, value) in child.attrs.iter() {
+            let local = name.rsplit(':').next().unwrap_or(name);
+            match local {
+                "ascii" | "hAnsi" => {
+                    if font.as_deref().is_some_and(|f| f != value) {
+                        extra = true;
+                    } else {
+                        font = Some(value.to_string());
+                    }
+                }
+                "hint" => {
+                    if value != "default" {
+                        extra = true;
+                    }
+                }
+                _ => extra = true,
+            }
+        }
+    }
+    (font, extra)
+}
