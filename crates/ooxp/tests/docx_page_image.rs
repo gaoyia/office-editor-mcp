@@ -11413,3 +11413,156 @@ fn demo_word_cycle_smartart_other_count_stays_ni() {
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
 
+
+
+#[cfg(windows)]
+fn demo_word_xref_doc(
+    tag: &str,
+    title: &str,
+    prefix: Option<&str>,
+    kind: &str,
+    ruby: bool,
+) -> PathBuf {
+    let src = tmp(tag);
+    let mut target = json!({ "text": title, "bookmarks": [{ "name": "cover" }] });
+    if tag.contains("heading") {
+        target["style"] = json!("Heading1");
+    }
+    let mut xref = json!({ "crossRefs": [{ "bookmark": "cover", "kind": kind }] });
+    if let Some(prefix) = prefix {
+        xref["runs"] = json!([{ "text": prefix }]);
+    }
+    if ruby {
+        xref["text"] = json!("经营两个字可以带拼音。");
+        xref["rubies"] = json!([{ "base": "经营", "rt": "jīng yíng" }]);
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [target, xref] }
+    }));
+    src
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_pageref_exports() {
+    // Official typo: "Hello Title" at 96/109.9, then "See page 1" at 96/127.9,
+    // default 11 pt black, no hyperlink blue or underline from \h.
+    let src = demo_word_xref_doc("demo-word-pageref", "Hello Title", Some("See page "), "page", false);
+    let (w, h, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    assert_text_starts_at_from(&rgb, 114, 135, 96, 96);
+    let mut saw_black = false;
+    let mut saw_blue = false;
+    for y in 114..135u32 {
+        for x in 96..400u32 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] < 40 && p[1] < 40 && p[2] < 40 {
+                saw_black = true;
+            }
+            if p[2] > p[0].saturating_add(40) && p[2] > p[1].saturating_add(40) && p[2] > 80 {
+                saw_blue = true;
+            }
+        }
+    }
+    assert!(saw_black, "expected black PAGEREF typography");
+    assert!(!saw_blue, "the h switch must not invent hyperlink blue");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_ref_exports_bookmark_text() {
+    // Official typo: "See Hello Title" on the second line (bookmark range text).
+    let src = demo_word_xref_doc("demo-word-ref", "Hello Title", Some("See "), "ref", false);
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    assert_text_starts_at_from(&rgb, 114, 130, 96, 96);
+    let see_hello = ink_box(&rgb, 794, 1123);
+    let page_cmp = demo_word_xref_doc("demo-word-ref-cmp", "Hello Title", Some("See page "), "page", false);
+    let (_, _, rgb2) = decode_png(&export(&page_cmp, "page:1").unwrap());
+    let see_page = ink_box(&rgb2, 794, 1123);
+    // "See Hello Title" is wider than "See page 1".
+    assert!(
+        see_hello.2 > see_page.2,
+        "REF text should be wider than PAGEREF, ref={see_hello:?} page={see_page:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_pageref_only_exports_digit() {
+    let src = demo_word_xref_doc("demo-word-pageref-only", "Hello", None, "page", false);
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let box_ = ink_box(&rgb, 794, 1123);
+    assert!(box_.1 <= 114, "Hello y {box_:?}");
+    assert_text_starts_at_from(&rgb, 114, 130, 96, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_pageref_demo_ruby_exports() {
+    let src = demo_word_xref_doc(
+        "demo-word-pageref-demo",
+        "2026 年度产品经营分析报告",
+        None,
+        "page",
+        true,
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official typo: heading, then the sentence + ruby + "1" on the next line.
+    assert_text_starts_at_from(&rgb, 96, 140, 96, 96);
+    assert_text_starts_at_from(&rgb, 114, 165, 96, 96);
+    let box_ = ink_box(&rgb, 794, 1123);
+    assert!(box_.3 >= 30, "heading + ruby line + PAGEREF should span more than one line, {box_:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_pageref_later_page_uses_printed_number() {
+    let src = tmp("demo-word-pageref-p2");
+    let mut paras = vec![json!({ "text": "See page " })];
+    for i in 0..50 {
+        paras.push(json!({ "text": format!("line {i}") }));
+    }
+    paras.push(json!({ "text": "Target", "bookmarks": [{ "name": "later" }] }));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": paras }
+    }));
+    let first = first_para_id(&src);
+    let out = src.with_file_name("demo-word-pageref-p2-applied.docx");
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [{ "op": "insertCrossRef", "id": first, "bookmark": "later", "kind": "page" }]
+    }));
+    let p1 = decode_png(&export(&out, "page:1").unwrap()).2;
+    let p2 = decode_png(&export(&out, "page:2").unwrap()).2;
+    assert_text_starts_at_from(&p1, 96, 114, 96, 96);
+    assert_text_starts_at_from(&p2, 96, 114, 96, 96);
+    // Same-page "See page 1" vs this first page "See page 2" must differ.
+    let one = demo_word_xref_doc("demo-word-pageref-p2-cmp", "Hello Title", Some("See page "), "page", false);
+    let same = decode_png(&export(&one, "page:1").unwrap()).2;
+    // Compare the first typo line crop (y 96..120) so later "line N" ink is ignored.
+    let line1 = |rgb: &[u8]| -> Vec<u8> {
+        let mut out = Vec::new();
+        for y in 96..120u32 {
+            for x in 96..400u32 {
+                out.extend_from_slice(&pixel(rgb, 794, x, y));
+            }
+        }
+        out
+    };
+    assert_ne!(line1(&p1), line1(&same), "PAGEREF must show page 2, not 1");
+}
+
