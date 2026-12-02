@@ -1330,6 +1330,222 @@ fn float_tight_without_polygon_wraps_like_square() {
     }
 }
 
+
+#[cfg(windows)]
+fn insert_wrap_polygon(src: &std::path::Path, tag: &str, pts: &[(i64, i64)]) -> PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let open = if xml.contains("<wp:wrapThrough") {
+            "<wp:wrapThrough"
+        } else if xml.contains("<wp:wrapTight") {
+            "<wp:wrapTight"
+        } else {
+            panic!("no wrapTight/through");
+        };
+        let close = if open.ends_with("Through") {
+            "</wp:wrapThrough>"
+        } else {
+            "</wp:wrapTight>"
+        };
+        let start = xml.find(open).expect("wrap tag");
+        let after_name = start + open.len();
+        let rest = &xml[after_name..];
+        let slash = rest.find("/>");
+        let gt = rest.find('>');
+        let (elem_end, self_closing) = match (slash, gt) {
+            (Some(s), Some(g)) if s < g => (after_name + s + 2, true),
+            (_, Some(g)) => (after_name + g + 1, false),
+            _ => panic!("unterminated wrap tag"),
+        };
+        let mut poly = String::from("<wp:wrapPolygon edited=\"0\">");
+        assert!(!pts.is_empty(), "empty polygon");
+        poly.push_str(&format!("<wp:start x=\"{}\" y=\"{}\"/>", pts[0].0, pts[0].1));
+        for p in &pts[1..] {
+            poly.push_str(&format!("<wp:lineTo x=\"{}\" y=\"{}\"/>", p.0, p.1));
+        }
+        poly.push_str("</wp:wrapPolygon>");
+        if self_closing {
+            let open_src = &xml[start..elem_end];
+            let opened = format!("{}>{}{}", &open_src[..open_src.len() - 2], poly, close);
+            format!("{}{}{}", &xml[..start], opened, &xml[elem_end..])
+        } else {
+            let close_at = xml[elem_end..].find(close).expect("close") + elem_end;
+            format!("{}{}{}", &xml[..close_at], poly, &xml[close_at..])
+        }
+    })
+}
+
+#[cfg(windows)]
+const POLY_RECT_21600: &[(i64, i64)] = &[
+    (0, 0),
+    (21600, 0),
+    (21600, 21600),
+    (0, 21600),
+    (0, 0),
+];
+#[cfg(windows)]
+const POLY_TRI_RIGHT: &[(i64, i64)] = &[(0, 0), (21600, 0), (0, 21600), (0, 0)];
+#[cfg(windows)]
+const POLY_HALF: &[(i64, i64)] = &[
+    (0, 0),
+    (10800, 0),
+    (10800, 21600),
+    (0, 21600),
+    (0, 0),
+];
+#[cfg(windows)]
+const POLY_L: &[(i64, i64)] = &[
+    (0, 0),
+    (10800, 0),
+    (10800, 10800),
+    (21600, 10800),
+    (21600, 21600),
+    (0, 21600),
+    (0, 0),
+];
+
+#[cfg(windows)]
+fn float_poly_doc(tag: &str, wrap: &str, pts: &[(i64, i64)]) -> PathBuf {
+    let text = format!("{WRAP11} {WRAP11} {WRAP11} {WRAP11}");
+    let src = create_text(tag, &text);
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 1_219_200
+        }]),
+    );
+    let wrapped = apply_float_wrap(&pic, wrap, json!({ "alignH": "left", "alignV": "top" }));
+    insert_wrap_polygon(&wrapped, &format!("{tag}-poly"), pts)
+}
+
+#[cfg(windows)]
+fn first_text_x(rgb: &[u8], y0: u32, y1: u32) -> u32 {
+    for x in 0..794u32 {
+        for y in y0..y1 {
+            let p = pixel(rgb, 794, x, y);
+            if p != [255, 255, 255] && p != FIXTURE_RED {
+                return x;
+            }
+        }
+    }
+    panic!("no text ink in y={y0}..{y1}");
+}
+
+#[cfg(windows)]
+fn assert_text_starts_at(rgb: &[u8], y0: u32, y1: u32, origin: u32) {
+    let x = first_text_x(rgb, y0, y1);
+    // Grid-fit may put the first glyph ink 1 px to the right of the typo origin.
+    assert!(
+        x == origin || x == origin + 1,
+        "text x in y={y0}..{y1}: got {x}, expected {origin} or {}",
+        origin + 1
+    );
+    for xx in 0..origin {
+        for y in y0..y1 {
+            let p = pixel(rgb, 794, xx, y);
+            if p != [255, 255, 255] && p != FIXTURE_RED {
+                panic!("text ink left of origin at ({xx},{y}), origin={origin}");
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn float_tight_rect21600_wraps_like_square() {
+    let doc = float_poly_doc("float-poly-rect", "tight", POLY_RECT_21600);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(
+        ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED),
+        (96, 96, 64, 128)
+    );
+    // Square wrap: text starts at 96+64+12 = 172 on every typo line beside the picture.
+    assert_text_starts_at(&rgb, 96, 114, 172);
+    assert_text_starts_at(&rgb, 114, 132, 172);
+    assert_text_starts_at(&rgb, 132, 150, 172);
+}
+
+#[cfg(windows)]
+#[test]
+fn float_tight_triangle_right_follows_contour() {
+    let doc = float_poly_doc("float-poly-tri", "tight", POLY_TRI_RIGHT);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(
+        ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED),
+        (96, 96, 64, 128)
+    );
+    // Official: first typo line stays at the square edge (172); the second follows
+    // the hypotenuse (163); later lines clamp to the picture's right edge (160).
+    assert_text_starts_at(&rgb, 96, 114, 172);
+    assert_text_starts_at(&rgb, 114, 132, 163);
+    assert_text_starts_at(&rgb, 132, 150, 160);
+    assert_text_starts_at(&rgb, 150, 167, 160);
+}
+
+#[cfg(windows)]
+#[test]
+fn float_tight_half_clamps_to_picture_edge() {
+    let doc = float_poly_doc("float-poly-half", "tight", POLY_HALF);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(
+        ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED),
+        (96, 96, 64, 128)
+    );
+    // Half-width polygon + dist still cannot shrink the exclusion inside the picture.
+    assert_text_starts_at(&rgb, 96, 114, 160);
+    assert_text_starts_at(&rgb, 114, 132, 160);
+    assert_text_starts_at(&rgb, 132, 150, 160);
+}
+
+#[cfg(windows)]
+#[test]
+fn float_tight_l_shape_narrow_then_square() {
+    let doc = float_poly_doc("float-poly-l", "tight", POLY_L);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(
+        ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED),
+        (96, 96, 64, 128)
+    );
+    // Upper half of the L is inset (clamped to 160); a typo band that includes the
+    // mid step, and the wide lower half, return to the square edge (172).
+    assert_text_starts_at(&rgb, 96, 114, 160);
+    assert_text_starts_at(&rgb, 114, 132, 160);
+    assert_text_starts_at(&rgb, 132, 150, 160);
+    assert_text_starts_at(&rgb, 150, 167, 172);
+    assert_text_starts_at(&rgb, 167, 185, 172);
+}
+
+#[cfg(windows)]
+#[test]
+fn float_through_triangle_matches_tight() {
+    let tight = float_poly_doc("float-poly-tri-t", "tight", POLY_TRI_RIGHT);
+    let through = float_poly_doc("float-poly-tri-u", "through", POLY_TRI_RIGHT);
+    let a = decode_png(&export(&tight, "page:1").unwrap()).2;
+    let b = decode_png(&export(&through, "page:1").unwrap()).2;
+    assert_eq!(a, b);
+}
+
+#[cfg(windows)]
+#[test]
+fn float_tight_emu_polygon_stays_unsupported() {
+    let doc = float_poly_doc(
+        "float-poly-emu",
+        "tight",
+        &[
+            (0, 0),
+            (609_600, 0),
+            (609_600, 1_219_200),
+            (0, 1_219_200),
+            (0, 0),
+        ],
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
 #[cfg(windows)]
 fn set_pos_v_paragraph(src: &std::path::Path, tag: &str) -> PathBuf {
     rewrite_document_xml(src, tag, |xml| {
