@@ -7796,3 +7796,78 @@ fn left_indent_page_break_keeps_both_pages_in_the_left_box() {
     assert_text_starts_at(&rgb1, 96, 114, 144);
     assert_text_starts_at(&rgb2, 96, 114, 144);
 }
+
+#[cfg(windows)]
+#[test]
+fn column_break_in_a_single_column_section_starts_a_new_page() {
+    // Official: type=column with omitted cols paints like type=page.
+    let src = create_text("colbr-ab-src", "A\nB");
+    let doc = replace_document_xml(&src, "colbr-ab", "<w:br/>", r#"<w:br w:type="column"/>"#);
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_column_break_continues_in_the_rest_box() {
+    // Official: firstLine 720, page 1 Hello at 144, page 2 World at 96.
+    let src = para_indent_doc(
+        "firstline-col-br-src",
+        "Hello\nWorld",
+        json!({ "firstLine": 720 }),
+    );
+    let doc = replace_document_xml(
+        &src,
+        "firstline-col-br",
+        "<w:br/>",
+        r#"<w:br w:type="column"/>"#,
+    );
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 144);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_column_break_continues_in_the_hanging_box() {
+    // Official: left 720 + hanging 720, page 1 Hello at 96, page 2 World at 144.
+    let src = para_indent_doc(
+        "hanging-col-br-src",
+        "Hello\nWorld",
+        json!({ "left": 720, "hanging": 720 }),
+    );
+    let doc = replace_document_xml(
+        &src,
+        "hanging-col-br",
+        "<w:br/>",
+        r#"<w:br w:type="column"/>"#,
+    );
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn left_indent_column_break_keeps_both_pages_in_the_left_box() {
+    // Official: left 720, Hello and World both at 144.
+    let src = para_indent_doc(
+        "leftind-col-br-src",
+        "Hello\nWorld",
+        json!({ "left": 720 }),
+    );
+    let doc = replace_document_xml(
+        &src,
+        "leftind-col-br",
+        "<w:br/>",
+        r#"<w:br w:type="column"/>"#,
+    );
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 144);
+    assert_text_starts_at(&rgb2, 96, 114, 144);
+}
