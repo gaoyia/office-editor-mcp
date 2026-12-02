@@ -8054,6 +8054,7 @@ fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -
         margin_left: 0.0,
         first_indent: 0.0,
         alpha: 255,
+        spc_px: 0.0,
     }
 }
 
@@ -11356,21 +11357,50 @@ fn paint_text_block(
                     open_slide_face(line, name).map(|face| face.line_height())
                 })
                 .fold(0.0f64, f64::max);
-            for (name, span) in spans {
-                let Some(face) = open_slide_face(line, &name) else {
-                    continue;
-                };
-                let draw_top = cursor_y + (line_ascent - face.line_height());
-                // 幻灯片独立路径：Windows 单元格基线，不改图表共用的 typographic draw。
-                face.draw_slide(&span, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
-                    let cov = if line.alpha == 255 {
-                        cov
-                    } else {
-                        ((u16::from(cov) * u16::from(line.alpha) + 127) / 255) as u8
+            if line.spc_px <= 0.0 {
+                for (name, span) in spans {
+                    let Some(face) = open_slide_face(line, &name) else {
+                        continue;
                     };
-                    blend(rgb, width, height, cx, cy, ink, cov);
-                });
-                cursor_x += face.width(&span);
+                    let draw_top = cursor_y + (line_ascent - face.line_height());
+                    // 幻灯片独立路径：Windows 单元格基线，不改图表共用的 typographic draw。
+                    face.draw_slide(&span, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
+                        let cov = if line.alpha == 255 {
+                            cov
+                        } else {
+                            ((u16::from(cov) * u16::from(line.alpha) + 127) / 255) as u8
+                        };
+                        blend(rgb, width, height, cx, cy, ink, cov);
+                    });
+                    cursor_x += face.width(&span);
+                }
+            } else {
+                let mut chars = Vec::new();
+                for (name, span) in &spans {
+                    for ch in span.chars() {
+                        chars.push((name.as_str(), ch));
+                    }
+                }
+                let last = chars.len().saturating_sub(1);
+                for (index, (name, ch)) in chars.iter().enumerate() {
+                    let Some(face) = open_slide_face(line, name) else {
+                        continue;
+                    };
+                    let glyph = ch.to_string();
+                    let draw_top = cursor_y + (line_ascent - face.line_height());
+                    face.draw_slide(&glyph, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
+                        let cov = if line.alpha == 255 {
+                            cov
+                        } else {
+                            ((u16::from(cov) * u16::from(line.alpha) + 127) / 255) as u8
+                        };
+                        blend(rgb, width, height, cx, cy, ink, cov);
+                    });
+                    cursor_x += face.width(&glyph);
+                    if index != last {
+                        cursor_x += line.spc_px;
+                    }
+                }
             }
         }
         cursor_y += em;
@@ -11395,6 +11425,7 @@ struct TextLine {
     margin_left: f64,
     first_indent: f64,
     alpha: u8,
+    spc_px: f64,
 }
 
 
@@ -11558,6 +11589,15 @@ fn text_line(
         .and_then(|fill| solid_fill_rgba(pkg, part, fill))
         .or(default_color)
         .unwrap_or(([0, 0, 0], 255));
+    // Official non-negative rPr spc (hundredths of a point) is typo-advance
+    // plus that spacing after each character except the last. Negative spacing
+    // is not invented.
+    let spc_px = rpr
+        .and_then(|el| el.attr("spc"))
+        .and_then(|raw| raw.parse::<f64>().ok())
+        .filter(|val| *val >= 0.0)
+        .map(|val| dpi.pt_to_px_font(val / 100.0))
+        .unwrap_or(0.0);
     TextLine {
         text,
         px: dpi.pt_to_px_font((sz / 100.0) as f64) as f32,
@@ -11575,6 +11615,7 @@ fn text_line(
         margin_left: 0.0,
         first_indent: 0.0,
         alpha,
+        spc_px,
     }
 }
 
@@ -11718,14 +11759,19 @@ fn face_spans(line: &TextLine, text: &str) -> Vec<(String, String)> {
 }
 
 fn piece_width(line: &TextLine, text: &str) -> f64 {
-    face_spans(line, text)
+    let typo: f64 = face_spans(line, text)
         .into_iter()
         .map(|(name, span)| {
             open_slide_face(line, &name)
                 .map(|face| face.width(&span))
                 .unwrap_or(0.0)
         })
-        .sum()
+        .sum();
+    if line.spc_px <= 0.0 {
+        typo
+    } else {
+        typo + line.spc_px * text.chars().count().saturating_sub(1) as f64
+    }
 }
 
 fn line_em(line: &TextLine) -> f64 {
@@ -18879,6 +18925,7 @@ mod tests {
             margin_left: 0.0,
             first_indent: 0.0,
             alpha: 255,
+            spc_px: 0.0,
         };
         assert!((line_em(&line(24.0)) - 28.8).abs() < 1e-9);
         assert!((line_em(&line(48.0)) - 57.6).abs() < 1e-9);
@@ -19776,6 +19823,7 @@ mod tests {
             margin_left: 0.0,
             first_indent: 0.0,
             alpha: 255,
+            spc_px: 0.0,
         };
         let office_first = [
             (12.0, 5),

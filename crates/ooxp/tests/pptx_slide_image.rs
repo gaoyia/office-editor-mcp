@@ -20947,3 +20947,81 @@ fn official_bu_char_is_typo_prepend() {
         assert_eq!(got, base_rgb, "no-op {tag}");
     }
 }
+
+#[test]
+fn official_rpr_spc_is_typo_advance() {
+    // Official non-negative rPr spc (hundredths of a point) on a short
+    // unwrapped text-box Hello is typo-advance plus that spacing after each
+    // character except the last. spc=0 is a no-op. Negative spacing is not
+    // invented.
+    let base_src = tmp("rpr-spc-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let (w, base_rgb) = export_slide_png(&base_src, "rpr-spc-base-out");
+    let zero = tmp("rpr-spc-0-painted");
+    rewrite_slide(&base_src, &zero, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" spc="0""#, 1)
+    });
+    let (_, zero_rgb) = export_slide_png(&zero, "rpr-spc-0-out");
+    assert_eq!(zero_rgb, base_rgb, "spc=0 should match omitted");
+
+    fn ink_box(rgb: &[u8], w: u32) -> (u32, u32, u32, u32) {
+        let h = (rgb.len() / 3 / w as usize) as u32;
+        let mut x0 = w;
+        let mut x1 = 0u32;
+        let mut y0 = h;
+        let mut y1 = 0u32;
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                if rgb[i] < 250 || rgb[i + 1] < 250 || rgb[i + 2] < 250 {
+                    x0 = x0.min(x);
+                    x1 = x1.max(x);
+                    y0 = y0.min(y);
+                    y1 = y1.max(y);
+                }
+            }
+        }
+        (x0, y0, x1, y1)
+    }
+    let (bx0, by0, bx1, by1) = ink_box(&base_rgb, w);
+    // Integer-pixel official gaps: 300->4px, 600->8px, 1200->16px; Hello has 4 gaps.
+    for (tag, spc, gap_px) in [("spc-300", "300", 4.0), ("spc-600", "600", 8.0), ("spc-1200", "1200", 16.0)]
+    {
+        let painted = tmp(&format!("rpr-{tag}-painted"));
+        rewrite_slide(&base_src, &painted, |xml| {
+            xml.replacen(r#"sz="1800""#, &format!(r#"sz="1800" spc="{spc}""#), 1)
+        });
+        let (_, got) = export_slide_png(&painted, &format!("rpr-{tag}-out"));
+        // First letter stays: the first 12 px of baseline ink match.
+        let h_end = bx0 + 12;
+        for y in by0..=by1 {
+            for x in bx0..=h_end {
+                let i = ((y * w + x) * 3) as usize;
+                assert_eq!(
+                    &got[i..i + 3],
+                    &base_rgb[i..i + 3],
+                    "first letter moved at {tag} ({x},{y})"
+                );
+            }
+        }
+        let (_, _, x1, _) = ink_box(&got, w);
+        let expected = (bx1 as f64 + gap_px * 4.0).round() as u32;
+        assert_eq!(x1, expected, "ink right for {tag}");
+    }
+}
