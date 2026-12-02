@@ -21213,3 +21213,76 @@ fn official_rpr_baseline_is_12pt_with_typo_y_shift() {
         assert_eq!(got, expected, "{tag} should match 12 pt Hello shifted by {dy}");
     }
 }
+
+#[test]
+fn official_ppr_defrpr_is_used_when_run_has_no_rpr() {
+    // Official pPr defRPr on a short unwrapped text-box Hello with no run rPr
+    // is typo-identical to the same attributes on a:rPr. An explicit run rPr
+    // wins. lstStyle inheritance and merging missing attributes are not
+    // invented.
+    let base_src = tmp("defrpr-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let (_, base_rgb) = export_slide_png(&base_src, "defrpr-base-out");
+
+    let lit_src = tmp("defrpr-lit2400-src");
+    rewrite_slide(&base_src, &lit_src, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="2400""#, 1)
+    });
+    let (_, lit_rgb) = export_slide_png(&lit_src, "defrpr-lit2400-out");
+    assert_ne!(lit_rgb, base_rgb, "24 pt control should differ from 18 pt");
+
+    let def_src = tmp("defrpr-norunrpr-src");
+    rewrite_slide(&base_src, &def_src, |xml| {
+        xml.replacen(
+            "<a:p>",
+            concat!(
+                "<a:p><a:pPr>",
+                r#"<a:defRPr lang="zh-CN" dirty="0" sz="2400">"#,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+                r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+                "</a:pPr>",
+            ),
+            1,
+        )
+        .replacen(
+            r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+            "<a:r><a:t>Hello</a:t></a:r>",
+            1,
+        )
+    });
+    let (_, def_rgb) = export_slide_png(&def_src, "defrpr-norunrpr-out");
+    assert_eq!(def_rgb, lit_rgb, "pPr defRPr without run rPr should match 24 pt rPr");
+
+    let win_src = tmp("defrpr-withrpr-src");
+    rewrite_slide(&base_src, &win_src, |xml| {
+        xml.replacen(
+            "<a:p>",
+            concat!(
+                "<a:p><a:pPr>",
+                r#"<a:defRPr lang="zh-CN" dirty="0" sz="2400">"#,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+                r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+                "</a:pPr>",
+            ),
+            1,
+        )
+    });
+    let (_, win_rgb) = export_slide_png(&win_src, "defrpr-withrpr-out");
+    assert_eq!(win_rgb, base_rgb, "explicit run rPr should win over defRPr");
+}

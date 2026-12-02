@@ -11543,7 +11543,13 @@ fn para_lines(
             "r" | "fld" => {
                 if let Some(t) = child.child_by_local("t") {
                     if rpr.is_none() {
-                        rpr = child.child_by_local("rPr");
+                        // Official pPr defRPr is typo-identical to the same
+                        // attributes on a:rPr when the run has no rPr. An
+                        // explicit run rPr wins. lstStyle and merged missing
+                        // attributes are not invented.
+                        rpr = child
+                            .child_by_local("rPr")
+                            .or_else(|| ppr.and_then(|el| el.child_by_local("defRPr")));
                     }
                     text.push_str(&t.text_content());
                 }
