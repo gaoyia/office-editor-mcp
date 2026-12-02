@@ -11739,11 +11739,103 @@ fn demo_word_highlight_green_stays_ni() {
 
 #[cfg(windows)]
 #[test]
-fn demo_word_underline_single_stays_ni() {
+fn demo_word_underline_single_hello_exports() {
+    let plain = create_text("demo-word-ul-single-plain", "Hello");
     let src = demo_word_typo_doc("demo-word-ul-single", json!([
         { "text": "Hello", "underline": "single" }
     ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let bb = ink_box(&b, 794, 1123);
+    assert!(
+        bb.3 + 1 >= ba.3,
+        "single underline should not shrink the typo box, plain={ba:?} ul={bb:?}"
+    );
+    // Official 11 pt Calibri mid +1.58 pt below typo baseline. Library default-face
+    // typo ascent can sit a few px higher; do not overfit that residual.
+    let base = ba.1 + ba.3;
+    let y0 = base.saturating_sub(2);
+    let y1 = base.saturating_add(8).min(1123);
+    let mut extra = 0u32;
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 15,
+        "expected single-underline ink near typo bottom, extra={extra} band={y0}..{y1} plain={ba:?} ul={bb:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_underline_double_stays_ni() {
+    let src = demo_word_typo_doc("demo-word-ul-double", json!([
+        { "text": "Hello", "underline": "double" }
+    ]));
     assert!(export(&src, "page:1").is_err(), "other underline styles stay NI");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_strike_hello_exports() {
+    let plain = create_text("demo-word-strike-plain", "Hello");
+    let src = demo_word_typo_doc("demo-word-strike-hello", json!([
+        { "text": "Hello", "strike": true }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let mut extra = 0u32;
+    for y in ba.1..ba.1 + ba.3 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 15,
+        "expected strike ink through the typo, extra={extra} plain={ba:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_dstrike_has_more_bar_ink_than_strike() {
+    let plain = create_text("demo-word-dstrike-plain", "Hello");
+    let single = demo_word_typo_doc("demo-word-strike-cmp", json!([
+        { "text": "Hello", "strike": true }
+    ]));
+    let double = demo_word_typo_doc("demo-word-dstrike-hello", json!([
+        { "text": "Hello", "dstrike": true }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, s) = decode_png(&export(&single, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&double, "page:1").unwrap());
+    let ba = ink_box(&a, 794, 1123);
+    let mut extra_s = 0u32;
+    let mut extra_d = 0u32;
+    for y in ba.1.saturating_sub(2)..(ba.1 + ba.3 + 2).min(1123) {
+        for x in 90..140u32 {
+            if pixel(&s, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_s += 1;
+            }
+            if pixel(&d, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_d += 1;
+            }
+        }
+    }
+    assert!(
+        extra_d > extra_s + 8,
+        "dstrike should add two bars, strike extra={extra_s} dstrike extra={extra_d}"
+    );
 }
 
 

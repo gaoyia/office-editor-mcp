@@ -256,6 +256,7 @@ struct TextLine {
     /// Official `w:w/@w:val` percent; 100 is unscaled typo advance.
     w_scale_pct: u32,
     underline: UnderlineKind,
+    strike: StrikeKind,
 }
 
 #[derive(Clone)]
@@ -2092,6 +2093,7 @@ enum MixedSeg {
         w_scale_pct: u32,
         highlight: Option<[u8; 3]>,
         underline: UnderlineKind,
+    strike: StrikeKind,
     },
     Image {
         left_twip: i64,
@@ -2377,6 +2379,7 @@ fn place_text_row(
                 char_spacing_twip: 0,
                 w_scale_pct: line.w_scale_pct,
             underline: UnderlineKind::None,
+            strike: StrikeKind::None,
             });
         }
         return Ok(());
@@ -2427,6 +2430,7 @@ fn place_text_row(
         char_spacing_twip: line.char_spacing_twip,
         w_scale_pct: line.w_scale_pct,
         underline: line.underline,
+        strike: line.strike,
     });
     Ok(())
 }
@@ -3004,6 +3008,7 @@ fn wrap_mixed_lines(
                 w_scale_pct,
                 highlight,
                 underline,
+                strike,
                 ..
             } => {
                 let adv = line_advance_spaced(*line_sz, mixed.line)?;
@@ -3015,7 +3020,7 @@ fn wrap_mixed_lines(
                     if *vert_align != VertAlign::Baseline && rest != *text {
                         return Err(unsupported());
                     }
-                    if (*w_scale_pct != 100 || *char_spacing_twip != 0 || *underline != UnderlineKind::None || highlight.is_some())
+                    if (*w_scale_pct != 100 || *char_spacing_twip != 0 || *underline != UnderlineKind::None || *strike != StrikeKind::None || highlight.is_some())
                         && rest != *text
                     {
                         // Wrapping a scaled, spaced, highlighted, or waved run was not official-exported.
@@ -3027,6 +3032,7 @@ fn wrap_mixed_lines(
                                 || *w_scale_pct != 100
                                 || *char_spacing_twip != 0
                                 || *underline != UnderlineKind::None
+                                || *strike != StrikeKind::None
                                 || highlight.is_some()
                             {
                                 return Err(unsupported());
@@ -3061,6 +3067,7 @@ fn wrap_mixed_lines(
                                 w_scale_pct: *w_scale_pct,
                                 highlight: *highlight,
                                 underline: *underline,
+                    strike: *strike,
                             });
                             x = x.saturating_add(tw);
                             height = height.max(adv);
@@ -3132,6 +3139,7 @@ fn place_mixed_line(
                 w_scale_pct,
                 highlight,
                 underline,
+                strike,
                 ..
             } => {
                 if let Some(fill) = highlight {
@@ -3186,6 +3194,7 @@ fn place_mixed_line(
                     char_spacing_twip: *char_spacing_twip,
                     w_scale_pct: *w_scale_pct,
                     underline: *underline,
+                    strike: *strike,
                 });
             }
             MixedSeg::Image {
@@ -3262,6 +3271,7 @@ fn place_mixed_line(
                             char_spacing_twip: 0,
                             w_scale_pct: 100,
                         underline: UnderlineKind::None,
+            strike: StrikeKind::None,
                         });
                     }
                 }
@@ -3319,6 +3329,7 @@ fn place_mixed_line(
                         char_spacing_twip: 0,
                         w_scale_pct: 100,
                     underline: UnderlineKind::None,
+            strike: StrikeKind::None,
                     });
                 }
             }
@@ -3749,6 +3760,7 @@ fn place_list_marker(
         char_spacing_twip: 0,
         w_scale_pct: 100,
     underline: UnderlineKind::None,
+            strike: StrikeKind::None,
     });
     Ok(())
 }
@@ -3845,6 +3857,7 @@ struct PendingText {
     w_scale_pct: u32,
     highlight: Option<[u8; 3]>,
     underline: UnderlineKind,
+    strike: StrikeKind,
     word_wrap_off: bool,
     contextual_spacing: bool,
     list_marker: Option<ListMarker>,
@@ -4074,6 +4087,7 @@ enum InlinePart {
         w_scale_pct: u32,
         highlight: Option<[u8; 3]>,
         underline: UnderlineKind,
+    strike: StrikeKind,
     },
     NoteRef {
         kind: super::para::NoteKind,
@@ -4552,6 +4566,7 @@ fn paragraph_kind(
                 w_scale_pct,
                 highlight,
                 underline,
+                strike,
                 ..
             } => {
                 if let Some(num_id) = flow.num_id.filter(|&id| id > 0) {
@@ -4597,6 +4612,7 @@ fn paragraph_kind(
                 w_scale_pct,
                 highlight,
                 underline,
+                strike,
                 word_wrap_off: flow.word_wrap_off,
                 contextual_spacing: flow.contextual_spacing,
                 list_marker,
@@ -4668,15 +4684,17 @@ fn paragraph_kind(
                 w_scale_pct,
                 highlight,
                 underline,
+                strike,
                 ..
             } if *char_spacing_twip != 0
                 || *w_scale_pct != 100
                 || highlight.is_some()
                 || *underline != UnderlineKind::None
+                || *strike != StrikeKind::None
         )
     }) {
         // Official Export paints a short non-wrapping left mixed line of
-        // w:w, spacing (including negative), wave underline, and highlight.
+        // w:w, spacing (including negative), wave/single underline, strike, and highlight.
         match flow.jc {
             None | Some(AlignPara::Left) => {}
             _ => return Err(unsupported()),
@@ -4861,6 +4879,14 @@ enum VertAlign {
 enum UnderlineKind {
     None,
     Wave,
+    Single,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StrikeKind {
+    None,
+    Single,
+    Double,
 }
 
 fn vert_align_top_twip(
@@ -5420,6 +5446,7 @@ fn place_note_def(
                     char_spacing_twip: 0,
                     w_scale_pct: text.w_scale_pct,
                 underline: UnderlineKind::None,
+            strike: StrikeKind::None,
                 });
                 *y = y.saturating_add(adv).saturating_add(text.after_twip.max(0));
             }
@@ -5525,6 +5552,7 @@ fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Result<Vec<Inli
                     w_scale_pct: 100,
                 highlight: None,
                 underline: UnderlineKind::None,
+            strike: StrikeKind::None,
                 });
             }
             other => out.push(other.clone()),
@@ -5744,6 +5772,7 @@ fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<InlinePart>
                         w_scale_pct: 100,
                     highlight: None,
                     underline: UnderlineKind::None,
+            strike: StrikeKind::None,
                     });
                 }
             }
@@ -6040,6 +6069,7 @@ fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 w_scale_pct,
                 highlight,
                 underline,
+                strike,
                 ..
             },
             InlinePart::Text {
@@ -6062,6 +6092,7 @@ fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 w_scale_pct: w_scale_pct2,
                 highlight: highlight2,
                 underline: underline2,
+                strike: strike2,
                 ..
             },
         ) => {
@@ -6085,6 +6116,7 @@ fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && w_scale_pct == w_scale_pct2
                 && highlight == highlight2
                 && underline == underline2
+                && strike == strike2
         }
         _ => false,
     }
@@ -6135,6 +6167,7 @@ fn push_resolved_text(
     w_scale_pct: u32,
     highlight: Option<[u8; 3]>,
     underline: UnderlineKind,
+    strike: StrikeKind,
 ) -> Result<(), Error> {
     if text.chars().any(|ch| ch.is_control() && ch != '\n' && ch != '\t' && ch != '\u{0c}' && ch != '\u{0e}') {
         return Err(unsupported());
@@ -6181,7 +6214,25 @@ fn push_resolved_text(
     {
         return Err(unsupported());
     }
-    if (w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None)
+    if (underline == UnderlineKind::Wave || underline == UnderlineKind::Single)
+        && strike != StrikeKind::None
+    {
+        // Official strike/underline together was not measured; do not invent a stack.
+        return Err(unsupported());
+    }
+    if strike != StrikeKind::None
+        && (w_scale_pct != 100
+            || caps
+            || small_caps
+            || vert_align != VertAlign::Baseline
+            || vanish)
+    {
+        return Err(unsupported());
+    }
+    if (w_scale_pct != 100
+        || highlight.is_some()
+        || underline != UnderlineKind::None
+        || strike != StrikeKind::None)
         && (text.contains('\t')
             || text.contains('\n')
             || text.contains('\u{0c}')
@@ -6227,6 +6278,7 @@ fn push_resolved_text(
         w_scale_pct,
         highlight,
         underline,
+        strike,
     });
     Ok(())
 }
@@ -6278,6 +6330,7 @@ fn push_small_caps_parts(
             w_scale_pct: 100,
         highlight: None,
         underline: UnderlineKind::None,
+            strike: StrikeKind::None,
         });
     };
     for ch in text.chars() {
@@ -6325,7 +6378,7 @@ fn emit_field_part(
         let text = resolve_field_instr(instr, cached, ctx)?;
         push_resolved_text(
             parts, text, sz, fonts, color, color_set, bold, bold_set, italic, italic_set, sz_set, fonts_set,
-            false, 0, false, false, VertAlign::Baseline, false, false, 100, None, UnderlineKind::None,
+            false, 0, false, false, VertAlign::Baseline, false, false, 100, None, UnderlineKind::None, StrikeKind::None,
         )
     } else {
         let _ = resolve_field_instr(
@@ -6486,6 +6539,7 @@ fn push_para_parts_with_fields(
                 let mut w_scale_pct = 100u32;
                 let mut highlight = None;
                 let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
                 let mut pending_text = String::new();
@@ -6513,6 +6567,7 @@ fn push_para_parts_with_fields(
                             &mut w_scale_pct,
                             &mut highlight,
                             &mut underline,
+        &mut strike,
                         )?,
                         "fldChar" => {
                             handled_field = true;
@@ -6588,7 +6643,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike,
                                 )?;
                                 saw_text = false;
                             }
@@ -6627,7 +6682,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike,
                                 )?;
                                 saw_text = false;
                             }
@@ -6686,7 +6741,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike,
                                 )?;
                                 saw_text = false;
                             }
@@ -6727,7 +6782,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike,
                                 )?;
                                 saw_text = false;
                             }
@@ -6751,7 +6806,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike,
                                 )?;
                                 saw_text = false;
                             }
@@ -6775,7 +6830,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike,
                                 )?;
                                 saw_text = false;
                             }
@@ -6875,7 +6930,7 @@ fn push_para_parts_with_fields(
                         italic_set,
                         sz_set,
                         fonts_set,
-                        caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline,
+                        caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike,
                     )?;
                 }
             }
@@ -6915,6 +6970,7 @@ fn push_run_parts(
     let mut w_scale_pct = 100u32;
                 let mut highlight = None;
                 let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
     let _has_no_break_hyphen = false;
     let _has_soft_hyphen = false;
     let mut pending_text = String::new();
@@ -6941,6 +6997,7 @@ fn push_run_parts(
                 &mut w_scale_pct,
                 &mut highlight,
                 &mut underline,
+        &mut strike,
             )?,
             "t" => {
                 saw_text = true;
@@ -6973,6 +7030,7 @@ fn push_run_parts(
                             w_scale_pct: 100,
                         highlight: None,
                         underline: UnderlineKind::None,
+            strike: StrikeKind::None,
                         });
                     }
                     saw_text = false;
@@ -7025,6 +7083,7 @@ fn push_run_parts(
                 w_scale_pct: 100,
             highlight: None,
             underline: UnderlineKind::None,
+            strike: StrikeKind::None,
             });
         }
     }
@@ -8213,6 +8272,7 @@ fn parse_plain_rpr(
     w_scale_pct: &mut u32,
     highlight: &mut Option<[u8; 3]>,
     underline: &mut UnderlineKind,
+    strike: &mut StrikeKind,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
     let mut bold_cs: Option<bool> = None;
@@ -8366,6 +8426,22 @@ fn parse_plain_rpr(
                     return Err(unsupported());
                 }
             }
+            "strike" => {
+                if parse_on_off(child, true)? {
+                    if *strike == StrikeKind::Double {
+                        return Err(unsupported());
+                    }
+                    *strike = StrikeKind::Single;
+                }
+            }
+            "dstrike" => {
+                if parse_on_off(child, true)? {
+                    if *strike == StrikeKind::Single {
+                        return Err(unsupported());
+                    }
+                    *strike = StrikeKind::Double;
+                }
+            }
             "em" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
@@ -8423,6 +8499,7 @@ fn parse_plain_rpr(
                     seen = true;
                     *underline = match value.as_str() {
                         "wave" => UnderlineKind::Wave,
+                        "single" => UnderlineKind::Single,
                         "none" => UnderlineKind::None,
                         _ => return Err(unsupported()),
                     };
@@ -8601,6 +8678,21 @@ fn parse_plain_rpr(
         if *sz != DEFAULT_SZ && *sz != 28 {
             return Err(unsupported());
         }
+        if *w_scale_pct != 100
+            || *caps
+            || *small_caps
+            || *vert_align != VertAlign::Baseline
+            || *vanish
+        {
+            return Err(unsupported());
+        }
+    }
+    if (*underline == UnderlineKind::Wave || *underline == UnderlineKind::Single)
+        && *strike != StrikeKind::None
+    {
+        return Err(unsupported());
+    }
+    if *strike != StrikeKind::None {
         if *w_scale_pct != 100
             || *caps
             || *small_caps
@@ -8966,6 +9058,7 @@ fn place_comment_balloons(
                     char_spacing_twip: 0,
                     w_scale_pct: 100,
                 underline: UnderlineKind::None,
+            strike: StrikeKind::None,
                 });
                 ty = ty.saturating_add(author_adv);
             }
@@ -8987,6 +9080,7 @@ fn place_comment_balloons(
                     char_spacing_twip: 0,
                     w_scale_pct: 100,
                 underline: UnderlineKind::None,
+            strike: StrikeKind::None,
                 });
                 ty = ty.saturating_add(text_adv);
             }
@@ -9236,6 +9330,7 @@ fn paint_text(
             });
         }
         paint_wave_underline(rgb, width, height, line, &ascii, dpi)?;
+    paint_run_bars(rgb, width, height, line, &ascii, dpi)?;
         return Ok(());
     }
     let x0 = x;
@@ -9254,6 +9349,7 @@ fn paint_text(
         prefix.push(ch);
     }
     paint_wave_underline(rgb, width, height, line, &ascii, dpi)?;
+    paint_run_bars(rgb, width, height, line, &ascii, dpi)?;
     Ok(())
 }
 
@@ -9333,6 +9429,126 @@ fn paint_wave_underline(
 
 /// Official wave slots: 11 pt Calibri mid+0.97 amp 0.74; 14 pt Calibri-leading mid+1.80 amp 0.96.
 /// Other sizes interpolate those two official points (face residuals are not overfitted).
+
+fn paint_run_bars(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    line: &TextLine,
+    ascii: &Face,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if line.strike == StrikeKind::None && line.underline != UnderlineKind::Single {
+        return Ok(());
+    }
+    let spacing_px = f64::from(line.char_spacing_twip as i32) * f64::from(dpi.get()) / 1440.0;
+    let scale_x = f64::from(line.w_scale_pct) / 100.0;
+    let east = if line.fonts.east_asia == line.fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(
+            line.sz,
+            dpi,
+            &line.fonts.east_asia,
+            line.bold,
+            line.italic,
+        )?)
+    };
+    let n_chars = line.text.chars().count() as f64;
+    let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x + spacing_px * n_chars;
+    if tw <= 0.0 {
+        return Ok(());
+    }
+    let x0 = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
+    let top = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
+    let baseline = top + ascii.typo_ascent_px();
+    let dpi_f = f64::from(dpi.get());
+    let x1 = x0 + tw;
+    if line.strike != StrikeKind::None {
+        let (mid_pt, th_pt) = strike_slot_pt(line.sz);
+        let mid = baseline + mid_pt * dpi_f / 72.0;
+        let th = th_pt * dpi_f / 72.0;
+        match line.strike {
+            StrikeKind::Single => fill_rect_aa(rgb, width, height, x0, mid - th / 2.0, x1, mid + th / 2.0, line.color),
+            StrikeKind::Double => {
+                fill_rect_aa(rgb, width, height, x0, mid - th - th / 2.0, x1, mid - th + th / 2.0, line.color);
+                fill_rect_aa(rgb, width, height, x0, mid + th - th / 2.0, x1, mid + th + th / 2.0, line.color);
+            }
+            StrikeKind::None => {}
+        }
+    }
+    if line.underline == UnderlineKind::Single {
+        let (mid_pt, th_pt) = underline_single_slot_pt(line.sz);
+        let mid = baseline + mid_pt * dpi_f / 72.0;
+        let th = th_pt * dpi_f / 72.0;
+        fill_rect_aa(rgb, width, height, x0, mid - th / 2.0, x1, mid + th / 2.0, line.color);
+    }
+    Ok(())
+}
+
+fn strike_slot_pt(sz: u32) -> (f64, f64) {
+    // Official 11 pt: mid -2.40, thickness 0.72; 14 pt: mid -3.02, thickness 0.96 (from typo baseline).
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        (-2.40, 0.72)
+    } else if (pt - 14.0).abs() < 0.01 {
+        (-3.02, 0.96)
+    } else {
+        let t = (pt - 11.0) / 3.0;
+        (-2.40 + t * (-0.62), 0.72 + t * 0.24)
+    }
+}
+
+fn underline_single_slot_pt(sz: u32) -> (f64, f64) {
+    // Official 11 pt: mid +1.58, thickness 0.72; 14 pt: mid +2.04, thickness 0.96 (from typo baseline).
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        (1.58, 0.72)
+    } else if (pt - 14.0).abs() < 0.01 {
+        (2.04, 0.96)
+    } else {
+        let t = (pt - 11.0) / 3.0;
+        (1.58 + t * 0.46, 0.72 + t * 0.24)
+    }
+}
+
+fn fill_rect_aa(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    color: [u8; 3],
+) {
+    let (x0, x1) = if x1 >= x0 { (x0, x1) } else { (x1, x0) };
+    let (y0, y1) = if y1 >= y0 { (y0, y1) } else { (y1, y0) };
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let xi0 = x0.floor() as i32;
+    let yi0 = y0.floor() as i32;
+    let xi1 = x1.ceil() as i32;
+    let yi1 = y1.ceil() as i32;
+    for y in yi0..yi1 {
+        for x in xi0..xi1 {
+            let ox = overlap_1d(x as f64, x as f64 + 1.0, x0, x1);
+            let oy = overlap_1d(y as f64, y as f64 + 1.0, y0, y1);
+            let cov = (ox * oy * 255.0).round() as i32;
+            if cov > 0 {
+                blend(rgb, width, height, x, y, color, cov.clamp(0, 255) as u8);
+            }
+        }
+    }
+}
+
+fn overlap_1d(a0: f64, a1: f64, b0: f64, b1: f64) -> f64 {
+    let lo = a0.max(b0);
+    let hi = a1.min(b1);
+    (hi - lo).max(0.0)
+}
+
 fn wave_slot_pt(sz: u32) -> (f64, f64) {
     let pt = f64::from(sz) / 2.0;
     if (pt - 11.0).abs() < 0.01 {
@@ -10104,6 +10320,7 @@ fn render_text_watermark(
     let mut w_scale_pct = 100u32;
                 let mut highlight = None;
                 let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
     let mut saw_rpr = false;
     for child in content.element_children() {
         match child.local_name() {
@@ -10138,6 +10355,7 @@ fn render_text_watermark(
                                             &mut w_scale_pct,
                                             &mut highlight,
                                             &mut underline,
+        &mut strike,
                                         )?;
                                         saw_rpr = true;
                                     }
@@ -10170,6 +10388,7 @@ fn render_text_watermark(
                                             &mut w_scale_pct,
                                             &mut highlight,
                                             &mut underline,
+        &mut strike,
                                         )?;
                                         saw_rpr = true;
                                     }
@@ -10187,7 +10406,7 @@ fn render_text_watermark(
         }
     }
     let _ = saw_rpr;
-    if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None {
+    if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None {
         return Err(unsupported());
     }
     if text.is_empty() {
@@ -11663,6 +11882,7 @@ fn push_pending_float_text(
         char_spacing_twip: line.char_spacing_twip,
         w_scale_pct: line.w_scale_pct,
     underline: UnderlineKind::None,
+            strike: StrikeKind::None,
     });
     Ok(())
 }
@@ -11688,6 +11908,7 @@ fn mixed_text_allows_unwrapped_float(mixed: &PendingMixed) -> Result<(), Error> 
                 w_scale_pct,
                 highlight,
                 underline,
+                strike,
                 ..
             } => {
                 if text.contains('\t')
@@ -11702,6 +11923,7 @@ fn mixed_text_allows_unwrapped_float(mixed: &PendingMixed) -> Result<(), Error> 
                     || *has_soft_hyphen
                     || *w_scale_pct != 100
                     || *underline != UnderlineKind::None
+                    || *strike != StrikeKind::None
                     || highlight.is_some()
                 {
                     return Err(unsupported());
@@ -12104,6 +12326,7 @@ fn layout_special_or_tab_with_floats(
                 char_spacing_twip: 0,
                 w_scale_pct: line.w_scale_pct,
             underline: UnderlineKind::None,
+            strike: StrikeKind::None,
             });
         }
     }
@@ -12826,6 +13049,7 @@ fn place_table_cells(
                             char_spacing_twip: 0,
                             w_scale_pct: line.w_scale_pct,
                         underline: UnderlineKind::None,
+            strike: StrikeKind::None,
                         });
                         y = y.saturating_add(adv);
                     }
@@ -13305,6 +13529,7 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
     let mut w_scale_pct = 100u32;
                 let mut highlight = None;
                 let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -13325,8 +13550,9 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
         &mut w_scale_pct,
         &mut highlight,
         &mut underline,
+        &mut strike,
     )?;
-    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None {
+    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None {
         return Err(unsupported());
     }
     if bold_set {
@@ -15194,6 +15420,7 @@ fn apply_style_rpr(rpr: &Element, run: &mut StyleRunDefaults) -> Result<(), Erro
     let mut w_scale_pct = 100u32;
                 let mut highlight = None;
                 let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -15214,8 +15441,9 @@ fn apply_style_rpr(rpr: &Element, run: &mut StyleRunDefaults) -> Result<(), Erro
         &mut w_scale_pct,
         &mut highlight,
         &mut underline,
+        &mut strike,
     )?;
-    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None
+    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None
     {
         return Err(unsupported());
     }
@@ -15340,6 +15568,7 @@ fn first_sdt_run_style(
     let mut w_scale_pct = 100u32;
                 let mut highlight = None;
                 let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
     for child in content.element_children() {
         if child.local_name() != "r" {
             continue;
@@ -15366,8 +15595,9 @@ fn first_sdt_run_style(
                     &mut w_scale_pct,
                     &mut highlight,
                     &mut underline,
+        &mut strike,
                 )?;
-                if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None {
+                if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None {
                     return Err(unsupported());
                 }
             }
@@ -15428,6 +15658,7 @@ fn push_inline_picture_sdt(
                             let mut w_scale_pct = 100u32;
                 let mut highlight = None;
                 let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
                             parse_plain_rpr(
                                 g,
                                 &mut sz,
@@ -15448,8 +15679,9 @@ fn push_inline_picture_sdt(
                                 &mut w_scale_pct,
                                 &mut highlight,
                                 &mut underline,
+        &mut strike,
                             )?;
-                            if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None {
+                            if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None {
                                 return Err(unsupported());
                             }
                         }
