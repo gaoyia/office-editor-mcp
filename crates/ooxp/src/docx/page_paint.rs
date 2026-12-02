@@ -3849,7 +3849,16 @@ fn body_sections<'a>(
     let mut sections: Vec<(Vec<StoryItem>, &'a Element)> = Vec::new();
     let mut current: Vec<StoryItem> = Vec::new();
     let mut final_sect: Option<&'a Element> = None;
-    let children: Vec<&'a Element> = body.element_children().collect();
+    let mut work: Vec<&'a Element> = body.element_children().collect();
+    let mut i = 0;
+    while i < work.len() {
+        if let Some(flat) = unwrap_block_markup(work[i])? {
+            work.splice(i..=i, flat);
+            continue;
+        }
+        i += 1;
+    }
+    let children = work;
     for (index, child) in children.iter().copied().enumerate() {
         match child.local_name() {
             "p" => {
@@ -3952,6 +3961,16 @@ fn paragraph_kind(
             "bookmarkStart" | "bookmarkEnd" => ignore_bookmark(child)?,
             "moveFromRangeStart" | "moveFromRangeEnd" | "moveToRangeStart" | "moveToRangeEnd" => {
                 ignore_move_range(child)?;
+            }
+            "customXmlInsRangeStart"
+            | "customXmlInsRangeEnd"
+            | "customXmlDelRangeStart"
+            | "customXmlDelRangeEnd"
+            | "customXmlMoveFromRangeStart"
+            | "customXmlMoveFromRangeEnd"
+            | "customXmlMoveToRangeStart"
+            | "customXmlMoveToRangeEnd" => {
+                ignore_custom_xml_range(child)?;
             }
             "proofErr" => ignore_proof_err(child)?,
             _ => return Err(unsupported()),
@@ -5767,6 +5786,16 @@ fn push_para_parts_with_fields(
             "moveFromRangeStart" | "moveFromRangeEnd" | "moveToRangeStart" | "moveToRangeEnd" => {
                 ignore_move_range(child)?;
             }
+            "customXmlInsRangeStart"
+            | "customXmlInsRangeEnd"
+            | "customXmlDelRangeStart"
+            | "customXmlDelRangeEnd"
+            | "customXmlMoveFromRangeStart"
+            | "customXmlMoveFromRangeEnd"
+            | "customXmlMoveToRangeStart"
+            | "customXmlMoveToRangeEnd" => {
+                ignore_custom_xml_range(child)?;
+            }
             "proofErr" => ignore_proof_err(child)?,
             "fldSimple" => {
                 if open.is_some() {
@@ -6611,6 +6640,23 @@ fn unwrap_inline_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>,
         }
         "smartTag" | "customXml" => {
             accept_named_wrapper(el, &["uri", "element"])?;
+            let pr_name = if el.local_name() == "smartTag" {
+                "smartTagPr"
+            } else {
+                "customXmlPr"
+            };
+            let mut out = Vec::new();
+            for child in el.element_children() {
+                if child.local_name() == pr_name {
+                    accept_wrapper_pr(child)?;
+                } else {
+                    out.push(child);
+                }
+            }
+            out
+        }
+        "hyperlink" => {
+            accept_hyperlink_anchor(el)?;
             el.element_children().collect()
         }
         "ins" | "moveTo" => {
@@ -6624,6 +6670,119 @@ fn unwrap_inline_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>,
         }
         _ => return Ok(None),
     }))
+}
+
+
+fn accept_wrapper_pr(el: &Element) -> Result<(), Error> {
+    if !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    for child in el.element_children() {
+        if child.local_name() != "attr" || child.element_children().next().is_some() {
+            return Err(unsupported());
+        }
+        let mut name = false;
+        let mut val = false;
+        for (n, value) in child.attrs.iter() {
+            match local_of(n) {
+                "name" if !value.is_empty() && !name => name = true,
+                "val" if !val => val = true,
+                _ => return Err(unsupported()),
+            }
+        }
+        if !name || !val {
+            return Err(unsupported());
+        }
+    }
+    Ok(())
+}
+
+fn accept_hyperlink_anchor(el: &Element) -> Result<(), Error> {
+    let mut anchor = false;
+    for (n, value) in el.attrs.iter() {
+        match local_of(n) {
+            "anchor" if !value.is_empty() && !anchor => anchor = true,
+            _ => return Err(unsupported()),
+        }
+    }
+    if !anchor {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn unwrap_block_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>, Error> {
+    Ok(Some(match el.local_name() {
+        "ins" | "moveTo" => {
+            accept_track_change(el)?;
+            block_track_paragraphs(el)?
+        }
+        "moveFrom" => {
+            // Official Export omits block moveFrom text; markup paint is not invented.
+            // Block-level del was official-unopenable and is not invented.
+            accept_track_change(el)?;
+            let _ = block_track_paragraphs(el)?;
+            Vec::new()
+        }
+        _ => return Ok(None),
+    }))
+}
+
+fn block_track_paragraphs<'a>(el: &'a Element) -> Result<Vec<&'a Element>, Error> {
+    let kids: Vec<&'a Element> = el.element_children().collect();
+    if kids.is_empty() || kids.iter().any(|child| child.local_name() != "p") {
+        return Err(unsupported());
+    }
+    Ok(kids)
+}
+
+fn ignore_custom_xml_range(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    match el.local_name() {
+        "customXmlInsRangeStart"
+        | "customXmlDelRangeStart"
+        | "customXmlMoveFromRangeStart"
+        | "customXmlMoveToRangeStart" => {
+            let mut id = false;
+            for (n, value) in el.attrs.iter() {
+                match local_of(n) {
+                    "id" => {
+                        if id || value.is_empty() {
+                            return Err(unsupported());
+                        }
+                        id = true;
+                    }
+                    "author" | "date" => {}
+                    _ => return Err(unsupported()),
+                }
+            }
+            if !id {
+                return Err(unsupported());
+            }
+        }
+        "customXmlInsRangeEnd"
+        | "customXmlDelRangeEnd"
+        | "customXmlMoveFromRangeEnd"
+        | "customXmlMoveToRangeEnd" => {
+            let mut id = false;
+            for (n, value) in el.attrs.iter() {
+                if local_of(n) != "id" {
+                    return Err(unsupported());
+                }
+                if id || value.is_empty() {
+                    return Err(unsupported());
+                }
+                id = true;
+            }
+            if !id {
+                return Err(unsupported());
+            }
+        }
+        _ => return Err(unsupported()),
+    }
+    Ok(())
 }
 
 fn ignore_move_range(el: &Element) -> Result<(), Error> {

@@ -9184,3 +9184,102 @@ fn official_latin_movefrom_omits_text() {
         "moveFrom Hello should paint no ink"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_cxrange_noops_match_plain_hello() {
+    // Official Export of these on a short unwrapped 11 pt Latin Hello is
+    // pixel-identical to omitted and shows no revision chrome or typography.
+    let base = create_text("cxrange-noop-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let run = "<w:r><w:t>Hello</w:t></w:r>";
+    let tc = r#"w:id="0" w:author="Author" w:date="2026-12-02T00:00:00Z""#;
+    let attr = r#"<w:attr w:name="n" w:val="v"/>"#;
+    for (tag, wrapped) in [
+        (
+            "cx-ins-range",
+            format!(
+                r#"<w:customXmlInsRangeStart {tc}/>{run}<w:customXmlInsRangeEnd w:id="0"/>"#
+            ),
+        ),
+        (
+            "cx-del-range",
+            format!(
+                r#"<w:customXmlDelRangeStart {tc}/>{run}<w:customXmlDelRangeEnd w:id="0"/>"#
+            ),
+        ),
+        (
+            "cx-movefrom-range",
+            format!(
+                r#"<w:customXmlMoveFromRangeStart {tc}/>{run}<w:customXmlMoveFromRangeEnd w:id="0"/>"#
+            ),
+        ),
+        (
+            "cx-moveto-range",
+            format!(
+                r#"<w:customXmlMoveToRangeStart {tc}/>{run}<w:customXmlMoveToRangeEnd w:id="0"/>"#
+            ),
+        ),
+        (
+            "customxml-pr",
+            format!(
+                r#"<w:customXml w:uri="http://example.com" w:element="tag"><w:customXmlPr>{attr}</w:customXmlPr>{run}</w:customXml>"#
+            ),
+        ),
+        (
+            "smarttag-pr",
+            format!(
+                r#"<w:smartTag w:uri="http://example.com" w:element="tag"><w:smartTagPr>{attr}</w:smartTagPr>{run}</w:smartTag>"#
+            ),
+        ),
+        (
+            "hyperlink-anchor",
+            format!(r#"<w:hyperlink w:anchor="sec1">{run}</w:hyperlink>"#),
+        ),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| xml.replacen(run, &wrapped, 1));
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(&wrapped));
+        assert_eq!(rgb, base_rgb, "cx/pr/hyperlink no-op should match Hello: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn official_latin_block_ins_moveto_match_plain_hello() {
+    let base = create_text("block-ins-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let tc = r#"w:id="0" w:author="Author" w:date="2026-12-02T00:00:00Z""#;
+    for tag in ["ins", "moveTo"] {
+        let src = create_text(&format!("block-{tag}-src"), "Hello");
+        let open = format!("<{tag} {tc}>");
+        let close = format!("</{tag}>");
+        let doc = rewrite_document_xml(&src, &format!("block-{tag}"), |xml| {
+            xml.replacen("<w:p", &(open + "<w:p"), 1)
+                .replacen("</w:p>", &("</w:p>".to_string() + &close), 1)
+        });
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, base_rgb, "block {tag} should match Hello");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn official_latin_block_movefrom_omits_text() {
+    // Official Export of block moveFrom Hello is a blank page: no ink, no marks.
+    // Block-level del was official-unopenable and is not invented.
+    let src = create_text("block-movefrom-src", "Hello");
+    let doc = rewrite_document_xml(&src, "block-movefrom", |xml| {
+        xml.replacen(
+            "<w:p",
+            r#"<w:moveFrom w:id="0" w:author="Author" w:date="2026-12-02T00:00:00Z"><w:p"#,
+            1,
+        )
+        .replacen("</w:p>", "</w:p></w:moveFrom>", 1)
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(
+        rgb.chunks(3).all(|px| px == [255, 255, 255]),
+        "block moveFrom Hello should paint no ink"
+    );
+}
