@@ -3919,6 +3919,10 @@ fn paragraph_kind(
                     | InlinePart::Control { .. }
             )
         })
+        && !matches!(
+            parts.first(),
+            Some(InlinePart::Text { vert_align, .. }) if *vert_align == VertAlign::SameBaseline
+        )
     {
         if (flow.indent_first_delta != 0 || flow.indent_right != 0)
             && !matches!(
@@ -4193,12 +4197,16 @@ fn super_sz(sz: u32) -> u32 {
 /// Official default 11 pt only: superscript baseline is raised 4 pt, subscript lowered 1 pt.
 const VERT_ALIGN_SUPER_RAISE_TWIP: i64 = 80;
 const VERT_ALIGN_SUB_LOWER_TWIP: i64 = 20;
+/// Official default 11 pt only: small-caps lowercase is 9 pt (18 half-points), not 80% or super_sz.
+const SMALL_CAPS_SZ: u32 = 18;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VertAlign {
     Baseline,
     Super,
     Sub,
+    /// Shrunk small-caps glyphs keep the body typo baseline (no 80/20 twip shift).
+    SameBaseline,
 }
 
 fn vert_align_top_twip(
@@ -4215,8 +4223,12 @@ fn vert_align_top_twip(
         VertAlign::Baseline => return Ok(body_top_twip),
         VertAlign::Super => -VERT_ALIGN_SUPER_RAISE_TWIP,
         VertAlign::Sub => VERT_ALIGN_SUB_LOWER_TWIP,
+        VertAlign::SameBaseline => 0,
     };
     if body_sz != DEFAULT_SZ {
+        return Err(unsupported());
+    }
+    if align == VertAlign::SameBaseline && paint_sz != SMALL_CAPS_SZ {
         return Err(unsupported());
     }
     let body = open_run_face(body_sz, dpi, &fonts.ascii, bold, italic)?;
@@ -5335,6 +5347,7 @@ fn push_resolved_text(
     has_soft_hyphen: bool,
     vert_align: VertAlign,
     vanish: bool,
+    small_caps: bool,
 ) -> Result<(), Error> {
     if text.chars().any(|ch| ch.is_control() && ch != '\n' && ch != '\t' && ch != '\u{0c}' && ch != '\u{0e}') {
         return Err(unsupported());
@@ -5352,9 +5365,23 @@ fn push_resolved_text(
         return Ok(());
     }
     if vert_align != VertAlign::Baseline
-        && (caps || char_spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen)
+        && (caps || char_spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen || small_caps)
     {
         return Err(unsupported());
+    }
+    if small_caps && (caps || char_spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen) {
+        return Err(unsupported());
+    }
+    if small_caps {
+        if sz != DEFAULT_SZ {
+            return Err(unsupported());
+        }
+        if text.contains('\t') || text.contains('\n') || text.contains('\u{0c}') || text.contains('\u{0e}') {
+            return Err(unsupported());
+        }
+        return push_small_caps_parts(
+            parts, &text, fonts, color, color_set, bold, bold_set, italic, italic_set, sz_set, fonts_set,
+        );
     }
     let text = if caps { apply_caps_ascii(&text)? } else { text };
     let (paint_sz, line_sz) = if vert_align == VertAlign::Baseline {
@@ -5384,6 +5411,77 @@ fn push_resolved_text(
     Ok(())
 }
 
+fn push_small_caps_parts(
+    parts: &mut Vec<InlinePart>,
+    text: &str,
+    fonts: &RunFonts,
+    color: [u8; 3],
+    color_set: bool,
+    bold: bool,
+    bold_set: bool,
+    italic: bool,
+    italic_set: bool,
+    sz_set: bool,
+    fonts_set: bool,
+) -> Result<(), Error> {
+    // Official 11 pt: already-uppercase ASCII stays 11 pt; lowercase ASCII becomes
+    // uppercase at 9 pt on the same typo baseline; a space stays 11 pt.
+    let mut buf = String::new();
+    let mut buf_small = false;
+    let flush = |parts: &mut Vec<InlinePart>, buf: &mut String, small: bool| {
+        if buf.is_empty() {
+            return;
+        }
+        let chunk = std::mem::take(buf);
+        parts.push(InlinePart::Text {
+            text: chunk,
+            sz: if small { SMALL_CAPS_SZ } else { DEFAULT_SZ },
+            fonts: fonts.clone(),
+            color,
+            color_set,
+            bold,
+            bold_set,
+            italic,
+            italic_set,
+            sz_set,
+            fonts_set,
+            super_script: false,
+            line_sz: DEFAULT_SZ,
+            char_spacing_twip: 0,
+            has_no_break_hyphen: false,
+            has_soft_hyphen: false,
+            vert_align: if small {
+                VertAlign::SameBaseline
+            } else {
+                VertAlign::Baseline
+            },
+        });
+    };
+    for ch in text.chars() {
+        if ch.is_ascii_lowercase() {
+            if !buf.is_empty() && !buf_small {
+                flush(parts, &mut buf, false);
+            }
+            buf.push(ch.to_ascii_uppercase());
+            buf_small = true;
+        } else if ch.is_ascii_uppercase() || ch == ' ' {
+            if !buf.is_empty() && buf_small {
+                flush(parts, &mut buf, true);
+            }
+            buf.push(ch);
+            buf_small = false;
+        } else if ch.is_alphabetic() {
+            // Non-ASCII letters were not official-exported.
+            return Err(unsupported());
+        } else {
+            // Digits and punctuation were not official-exported.
+            return Err(unsupported());
+        }
+    }
+    flush(parts, &mut buf, buf_small);
+    Ok(())
+}
+
 fn emit_field_part(
     parts: &mut Vec<InlinePart>,
     instr: &str,
@@ -5404,7 +5502,7 @@ fn emit_field_part(
         let text = resolve_field_instr(instr, cached, ctx)?;
         push_resolved_text(
             parts, text, sz, fonts, color, color_set, bold, bold_set, italic, italic_set, sz_set, fonts_set,
-            false, 0, false, false, VertAlign::Baseline, false,
+            false, 0, false, false, VertAlign::Baseline, false, false,
         )
     } else {
         let _ = resolve_field_instr(
@@ -5531,6 +5629,7 @@ fn push_para_parts_with_fields(
                 let mut spacing_twip = 0i64;
                 let mut vert_align = VertAlign::Baseline;
                 let mut vanish = false;
+                let mut small_caps = false;
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
                 let mut pending_text = String::new();
@@ -5554,6 +5653,7 @@ fn push_para_parts_with_fields(
                             &mut spacing_twip,
                             &mut vert_align,
                             &mut vanish,
+                            &mut small_caps,
                         )?,
                         "fldChar" => {
                             handled_field = true;
@@ -5629,7 +5729,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps,
                                 )?;
                                 saw_text = false;
                             }
@@ -5668,7 +5768,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps,
                                 )?;
                                 saw_text = false;
                             }
@@ -5727,7 +5827,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps,
                                 )?;
                                 saw_text = false;
                             }
@@ -5768,7 +5868,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps,
                                 )?;
                                 saw_text = false;
                             }
@@ -5792,7 +5892,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps,
                                 )?;
                                 saw_text = false;
                             }
@@ -5816,7 +5916,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps,
                                 )?;
                                 saw_text = false;
                             }
@@ -5898,7 +5998,7 @@ fn push_para_parts_with_fields(
                         _ => return Err(unsupported()),
                     }
                 }
-                if handled_field && (caps || spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen || vert_align != VertAlign::Baseline || vanish) {
+                if handled_field && (caps || spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen || vert_align != VertAlign::Baseline || vanish || small_caps) {
                     return Err(unsupported());
                 }
                 if !handled_field && saw_text {
@@ -5915,7 +6015,7 @@ fn push_para_parts_with_fields(
                         italic_set,
                         sz_set,
                         fonts_set,
-                        caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
+                        caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps,
                     )?;
                 }
             }
@@ -5951,6 +6051,7 @@ fn push_run_parts(
     let mut spacing_twip = 0i64;
     let mut vert_align = VertAlign::Baseline;
     let mut vanish = false;
+    let mut small_caps = false;
     let _has_no_break_hyphen = false;
     let _has_soft_hyphen = false;
     let mut pending_text = String::new();
@@ -5973,6 +6074,7 @@ fn push_run_parts(
                 &mut spacing_twip,
                 &mut vert_align,
                 &mut vanish,
+                &mut small_caps,
             )?,
             "t" => {
                 saw_text = true;
@@ -6260,6 +6362,7 @@ fn parse_plain_rpr(
     spacing_twip: &mut i64,
     vert_align: &mut VertAlign,
     vanish: &mut bool,
+    small_caps: &mut bool,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
     let mut bold_cs: Option<bool> = None;
@@ -6314,6 +6417,7 @@ fn parse_plain_rpr(
             }
             "vanish" => *vanish = parse_on_off(child, true)?,
             "caps" => *caps = parse_on_off(child, true)?,
+            "smallCaps" => *small_caps = parse_on_off(child, true)?,
             "vertAlign" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
@@ -6408,8 +6512,22 @@ fn parse_plain_rpr(
             return Err(unsupported());
         }
     }
-    if *vanish && (*caps || *spacing_twip != 0 || *vert_align != VertAlign::Baseline) {
+    if *vanish && (*caps || *spacing_twip != 0 || *vert_align != VertAlign::Baseline || *small_caps) {
         return Err(unsupported());
+    }
+    if *small_caps {
+        if *sz != DEFAULT_SZ {
+            return Err(unsupported());
+        }
+        if *caps || *spacing_twip != 0 || *vert_align != VertAlign::Baseline {
+            return Err(unsupported());
+        }
+        if *italic_set && *italic {
+            return Err(unsupported());
+        }
+        if *bold_set && *bold {
+            return Err(unsupported());
+        }
     }
     Ok(())
 }
@@ -7686,6 +7804,7 @@ fn render_text_watermark(
     let mut spacing_twip = 0i64;
     let mut vert_align = VertAlign::Baseline;
     let mut vanish = false;
+    let mut small_caps = false;
     let mut saw_rpr = false;
     for child in content.element_children() {
         match child.local_name() {
@@ -7716,6 +7835,7 @@ fn render_text_watermark(
                                             &mut spacing_twip,
                                             &mut vert_align,
                                             &mut vanish,
+                                            &mut small_caps,
                                         )?;
                                         saw_rpr = true;
                                     }
@@ -7744,6 +7864,7 @@ fn render_text_watermark(
                                             &mut spacing_twip,
                                             &mut vert_align,
                                             &mut vanish,
+                                            &mut small_caps,
                                         )?;
                                         saw_rpr = true;
                                     }
@@ -7761,7 +7882,7 @@ fn render_text_watermark(
         }
     }
     let _ = saw_rpr;
-    if vert_align != VertAlign::Baseline || vanish {
+    if vert_align != VertAlign::Baseline || vanish || small_caps {
         return Err(unsupported());
     }
     if text.is_empty() {
@@ -9899,6 +10020,7 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
     let mut spacing_twip = 0i64;
     let mut vert_align = VertAlign::Baseline;
     let mut vanish = false;
+    let mut small_caps = false;
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -9915,8 +10037,9 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
         &mut spacing_twip,
         &mut vert_align,
         &mut vanish,
+        &mut small_caps,
     )?;
-    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish {
+    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps {
         return Err(unsupported());
     }
     if bold_set {
@@ -11367,6 +11490,7 @@ fn first_sdt_run_style(
     let mut spacing_twip = 0i64;
     let mut vert_align = VertAlign::Baseline;
     let mut vanish = false;
+    let mut small_caps = false;
     for child in content.element_children() {
         if child.local_name() != "r" {
             continue;
@@ -11389,8 +11513,9 @@ fn first_sdt_run_style(
                     &mut spacing_twip,
                     &mut vert_align,
                     &mut vanish,
+                    &mut small_caps,
                 )?;
-                if vert_align != VertAlign::Baseline || vanish {
+                if vert_align != VertAlign::Baseline || vanish || small_caps {
                     return Err(unsupported());
                 }
             }
@@ -11447,6 +11572,7 @@ fn push_inline_picture_sdt(
                             let mut spacing_twip = 0i64;
                             let mut vert_align = VertAlign::Baseline;
                             let mut vanish = false;
+                            let mut small_caps = false;
                             parse_plain_rpr(
                                 g,
                                 &mut sz,
@@ -11463,8 +11589,9 @@ fn push_inline_picture_sdt(
                                 &mut spacing_twip,
                                 &mut vert_align,
                                 &mut vanish,
+                                &mut small_caps,
                             )?;
-                            if vert_align != VertAlign::Baseline || vanish {
+                            if vert_align != VertAlign::Baseline || vanish || small_caps {
                                 return Err(unsupported());
                             }
                         }

@@ -8328,3 +8328,83 @@ fn web_hidden_is_still_painted_on_export() {
         "webHidden should be wider than Hello, hidden_right={right} hello_right={base_right}"
     );
 }
+
+
+#[cfg(windows)]
+#[test]
+fn small_caps_hello_keeps_uppercase_and_shrinks_lowercase() {
+    // Official 11 pt: H stays 11 pt at typo 96; ELLO is 9 pt starting at the typo end of H (105.15).
+    let src = create_text("smallcaps-hello-src", "Hello");
+    let doc = rewrite_document_xml(&src, "smallcaps-hello", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:rPr><w:smallCaps/></w:rPr><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 105, 105);
+    let base = create_text("smallcaps-hello-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    assert!(
+        sy >= by,
+        "9 pt letters should not rise above the 11 pt body top, body_y={by} small_y={sy}"
+    );
+    assert!(
+        sy + sh <= by + bh + 1,
+        "small-caps should keep the body baseline, body_bot={} small_bot={}",
+        by + bh,
+        sy + sh
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_abc_paints_nine_point_uppercase() {
+    // Official: abc becomes ABC all at 9 pt, typo 96 / y 109.92 (same baseline, shorter glyphs).
+    let src = create_text("smallcaps-abc-src", "abc");
+    let doc = rewrite_document_xml(&src, "smallcaps-abc", |xml| {
+        xml.replacen(
+            "<w:t>abc</w:t>",
+            "<w:rPr><w:smallCaps/></w:rPr><w:t>abc</w:t>",
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let eleven = create_text("smallcaps-abc-11", "ABC");
+    let (_, _, eleven_rgb) = decode_png(&export(&eleven, "page:1").unwrap());
+    let (_, ey, _, eh) = ink_box(&eleven_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    assert!(
+        sh < eh,
+        "9 pt small-caps should be shorter than 11 pt ABC, eleven_h={eh} small_h={sh}"
+    );
+    // 9 pt and 11 pt caps can share the same first ink row at 96 dpi; the shorter
+    // cell is proven by height, and the typo baseline by not dropping past 11 pt.
+    assert!(
+        sy + sh <= ey + eh + 1,
+        "9 pt ink should not drop past the 11 pt baseline, eleven_bot={} small_bot={}",
+        ey + eh,
+        sy + sh
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_at_16pt_is_not_implemented() {
+    // Official size is measured at default 11 pt only; other sizes stay NI.
+    let src = create_text("smallcaps-16pt-src", "Hello");
+    let doc = rewrite_document_xml(&src, "smallcaps-16pt", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:smallCaps/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
