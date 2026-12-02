@@ -21354,3 +21354,154 @@ fn official_lststyle_lvl1ppr_defrpr_is_used_when_run_has_no_rpr() {
     let (_, win_rgb) = export_slide_png(&win_src, "lst-lvl1-withrpr-out");
     assert_eq!(win_rgb, base_rgb, "explicit run rPr should win over lstStyle lvl1pPr defRPr");
 }
+
+#[test]
+fn official_partial_run_rpr_merges_missing_sz_fill_latin_from_defrpr() {
+    // Official typo: a partial run rPr wins on attributes it writes; missing
+    // sz, solidFill, or latin are filled from pPr defRPr or lstStyle lvl1pPr
+    // defRPr and are typo-identical to the completed rPr. Official defPPr
+    // remains a no-op. Unmeasured attributes are not merged.
+    let base_src = tmp("partial-defrpr-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let (_, base_rgb) = export_slide_png(&base_src, "partial-defrpr-base-out");
+
+    let lit2400_src = tmp("partial-defrpr-lit2400-src");
+    rewrite_slide(&base_src, &lit2400_src, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="2400""#, 1)
+    });
+    let (_, lit2400_rgb) = export_slide_png(&lit2400_src, "partial-defrpr-lit2400-out");
+    assert_ne!(lit2400_rgb, base_rgb, "24 pt control should differ from 18 pt");
+
+    let lit_red_src = tmp("partial-defrpr-litred-src");
+    rewrite_slide(&base_src, &lit_red_src, |xml| {
+        xml.replacen(r#"val="000000""#, r#"val="FF0000""#, 1)
+    });
+    let (_, lit_red_rgb) = export_slide_png(&lit_red_src, "partial-defrpr-litred-out");
+    assert_ne!(lit_red_rgb, base_rgb, "red control should differ from black");
+
+    let lit_arial_src = tmp("partial-defrpr-litarial-src");
+    rewrite_slide(&base_src, &lit_arial_src, |xml| {
+        xml.replacen(r#"typeface="Calibri""#, r#"typeface="Arial""#, 1)
+    });
+    let (_, lit_arial_rgb) = export_slide_png(&lit_arial_src, "partial-defrpr-litarial-out");
+    assert_ne!(lit_arial_rgb, base_rgb, "Arial control should differ from Calibri");
+
+    let run_full = concat!(
+        r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+    );
+    let run_nosz = concat!(
+        r#"<a:r><a:rPr lang="zh-CN" dirty="0">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+    );
+    let run_empty = r#"<a:r><a:rPr/><a:t>Hello</a:t></a:r>"#;
+    let run_attrs = r#"<a:r><a:rPr lang="zh-CN" dirty="0"/><a:t>Hello</a:t></a:r>"#;
+    let run_szonly = r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800"/><a:t>Hello</a:t></a:r>"#;
+    let run_nofill = concat!(
+        r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+    );
+    let run_nolatin = concat!(
+        r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+    );
+    let defrpr_2400 = concat!(
+        r#"<a:defRPr lang="zh-CN" dirty="0" sz="2400">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+    );
+    let defrpr_red = concat!(
+        r#"<a:defRPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+    );
+    let defrpr_arial = concat!(
+        r#"<a:defRPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Arial"/><a:ea typeface="宋体"/></a:defRPr>"#,
+    );
+
+    let nosz_src = tmp("partial-defrpr-ppr-nosz-src");
+    rewrite_slide(&base_src, &nosz_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{defrpr_2400}</a:pPr>"), 1)
+            .replacen(run_full, run_nosz, 1)
+    });
+    let (_, nosz_rgb) = export_slide_png(&nosz_src, "partial-defrpr-ppr-nosz-out");
+    assert_eq!(nosz_rgb, lit2400_rgb, "missing run sz should take pPr defRPr sz");
+
+    let lst_nosz_src = tmp("partial-defrpr-lst-nosz-src");
+    rewrite_slide(&base_src, &lst_nosz_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:lvl1pPr>{defrpr_2400}</a:lvl1pPr></a:lstStyle>"), 1)
+            .replacen(run_full, run_nosz, 1)
+    });
+    let (_, lst_nosz_rgb) = export_slide_png(&lst_nosz_src, "partial-defrpr-lst-nosz-out");
+    assert_eq!(lst_nosz_rgb, lit2400_rgb, "missing run sz should take lstStyle lvl1pPr defRPr sz");
+
+    let empty_src = tmp("partial-defrpr-emptyrpr-src");
+    rewrite_slide(&base_src, &empty_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{defrpr_2400}</a:pPr>"), 1)
+            .replacen(run_full, run_empty, 1)
+    });
+    let (_, empty_rgb) = export_slide_png(&empty_src, "partial-defrpr-emptyrpr-out");
+    assert_eq!(empty_rgb, lit2400_rgb, "empty run rPr should take pPr defRPr sz");
+
+    let attrs_src = tmp("partial-defrpr-attrsonly-src");
+    rewrite_slide(&base_src, &attrs_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{defrpr_2400}</a:pPr>"), 1)
+            .replacen(run_full, run_attrs, 1)
+    });
+    let (_, attrs_rgb) = export_slide_png(&attrs_src, "partial-defrpr-attrsonly-out");
+    assert_eq!(attrs_rgb, lit2400_rgb, "run rPr without sz should take pPr defRPr sz");
+
+    let szonly_src = tmp("partial-defrpr-szonly-src");
+    rewrite_slide(&base_src, &szonly_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{defrpr_2400}</a:pPr>"), 1)
+            .replacen(run_full, run_szonly, 1)
+    });
+    let (_, szonly_rgb) = export_slide_png(&szonly_src, "partial-defrpr-szonly-out");
+    assert_eq!(szonly_rgb, base_rgb, "run sz should win over defRPr sz");
+    assert_ne!(szonly_rgb, lit2400_rgb, "run sz=1800 must not take defRPr 2400");
+
+    let nofill_src = tmp("partial-defrpr-nofill-src");
+    rewrite_slide(&base_src, &nofill_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{defrpr_red}</a:pPr>"), 1)
+            .replacen(run_full, run_nofill, 1)
+    });
+    let (_, nofill_rgb) = export_slide_png(&nofill_src, "partial-defrpr-nofill-out");
+    assert_eq!(nofill_rgb, lit_red_rgb, "missing run solidFill should take pPr defRPr fill");
+
+    let nolatin_src = tmp("partial-defrpr-nolatin-src");
+    rewrite_slide(&base_src, &nolatin_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{defrpr_arial}</a:pPr>"), 1)
+            .replacen(run_full, run_nolatin, 1)
+    });
+    let (_, nolatin_rgb) = export_slide_png(&nolatin_src, "partial-defrpr-nolatin-out");
+    assert_eq!(nolatin_rgb, lit_arial_rgb, "missing run latin should take pPr defRPr latin");
+
+    let defp_src = tmp("partial-defrpr-defppr-src");
+    rewrite_slide(&base_src, &defp_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:defPPr>{defrpr_2400}</a:defPPr></a:lstStyle>"), 1)
+            .replacen(run_full, run_nosz, 1)
+    });
+    let (_, defp_rgb) = export_slide_png(&defp_src, "partial-defrpr-defppr-out");
+    assert_ne!(defp_rgb, lit2400_rgb, "lstStyle defPPr defRPr must not be invented as typo");
+}

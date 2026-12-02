@@ -11547,6 +11547,7 @@ fn para_lines(
             pkg,
             part,
             default_color,
+            typo_def_rpr(ppr, lst),
         ));
     };
     for child in para.element_children() {
@@ -11556,11 +11557,14 @@ fn para_lines(
                     if rpr.is_none() {
                         // Official pPr defRPr, then lstStyle lvl1pPr defRPr
                         // (default level 0), is typo-identical to the same
-                        // attributes on a:rPr when the run has no rPr. An
-                        // explicit run rPr wins. Official lstStyle defPPr
-                        // defRPr was a no-op on this fixture and is not
-                        // invented. Other list levels and merged missing
-                        // attributes are not invented.
+                        // attributes on a:rPr when the run has no rPr.
+                        // A partial run rPr still wins on attributes it
+                        // writes; missing sz, solidFill, or latin are filled
+                        // from that same defRPr (official typo-identical to
+                        // the completed rPr). Official lstStyle defPPr
+                        // defRPr was a no-op and is not invented. Other
+                        // list levels and unmeasured merged attributes are
+                        // not invented.
                         rpr = child
                             .child_by_local("rPr")
                             .or_else(|| ppr.and_then(|el| el.child_by_local("defRPr")))
@@ -11595,6 +11599,39 @@ fn para_line(pkg: &Package, part: &str, para: &Element, dpi: RenderDpi) -> Optio
     para_lines(pkg, part, para, dpi, None, None).into_iter().next()
 }
 
+
+fn typo_def_rpr<'a>(ppr: Option<&'a Element>, lst: Option<&'a Element>) -> Option<&'a Element> {
+    ppr.and_then(|el| el.child_by_local("defRPr"))
+        .or_else(|| lst_lvl1_def_rpr(lst, ppr))
+}
+
+fn typo_rpr_attr<'a>(
+    rpr: Option<&'a Element>,
+    fallback: Option<&'a Element>,
+    name: &str,
+) -> Option<&'a str> {
+    rpr.and_then(|el| el.attr(name))
+        .or_else(|| fallback.and_then(|el| el.attr(name)))
+}
+
+fn typo_rpr_child<'a>(
+    rpr: Option<&'a Element>,
+    fallback: Option<&'a Element>,
+    name: &str,
+) -> Option<&'a Element> {
+    rpr.and_then(|el| el.child_by_local(name))
+        .or_else(|| fallback.and_then(|el| el.child_by_local(name)))
+}
+
+fn typo_typeface(rpr: Option<&Element>, fallback: Option<&Element>, slot: &str) -> String {
+    let face = typeface(rpr, slot);
+    if face.is_empty() {
+        typeface(fallback, slot)
+    } else {
+        face
+    }
+}
+
 fn text_line(
     text: String,
     rpr: Option<&Element>,
@@ -11603,9 +11640,12 @@ fn text_line(
     pkg: &Package,
     part: &str,
     default_color: Option<([u8; 3], u8)>,
+    fallback: Option<&Element>,
 ) -> TextLine {
-    let sz = rpr
-        .and_then(|el| el.attr("sz"))
+    // Official typo: missing run sz / solidFill / latin are filled from
+    // pPr defRPr or lstStyle lvl1pPr defRPr (not defPPr). Present run
+    // attributes still win. Other unmeasured attributes are not merged.
+    let sz = typo_rpr_attr(rpr, fallback, "sz")
         .and_then(|raw| raw.parse::<f32>().ok())
         .unwrap_or(1800.0);
     let bold = rpr
@@ -11615,8 +11655,7 @@ fn text_line(
         .and_then(|el| el.attr("i"))
         .is_some_and(|v| v == "1" || v == "true");
     let cap = rpr.and_then(|el| el.attr("cap")).unwrap_or("");
-    let (color, alpha) = rpr
-        .and_then(|el| el.child_by_local("solidFill"))
+    let (color, alpha) = typo_rpr_child(rpr, fallback, "solidFill")
         .and_then(|fill| solid_fill_rgba(pkg, part, fill))
         .or(default_color)
         .unwrap_or(([0, 0, 0], 255));
@@ -11692,7 +11731,7 @@ fn text_line(
         bold,
         italic,
         color,
-        latin: typeface(rpr, "latin"),
+        latin: typo_typeface(rpr, fallback, "latin"),
         ea: typeface(rpr, "ea"),
         cs: typeface(rpr, "cs"),
         sym: typeface(rpr, "sym"),
