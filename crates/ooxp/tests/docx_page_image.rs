@@ -9684,8 +9684,10 @@ fn rtl_on_is_not_implemented() {
 
 #[cfg(windows)]
 #[test]
-fn em_dot_is_not_implemented() {
-    // Official em=dot is per-letter offsets, not a single center-of-advance rule.
+fn em_dot_hello_exports_and_extends_ink_below() {
+    // Official em=dot paints one SimSun U+FF0E per letter; typo origins of
+    // the letters are unchanged. The typo origin of U+FF0E is not at
+    // typo-advance/2 (a Face ink-center offset is used instead).
     let src = create_text("em-dot-src", "Hello");
     let doc = rewrite_document_xml(&src, "em-dot", |xml| {
         xml.replacen(
@@ -9694,8 +9696,49 @@ fn em_dot_is_not_implemented() {
             1,
         )
     });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let plain = create_text("em-dot-plain", "Hello");
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let (_, py, _, ph) = ink_box(&prgb, 794, 1123);
+    assert_eq!(sy, py);
+    assert!(sh > ph, "em=dot marks extend ink below the letters: {sh} vs {ph}");
+}
+
+#[cfg(windows)]
+#[test]
+fn em_dot_wrap_exports() {
+    let body = "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ";
+    let src = create_text("em-dot-wrap-src", body);
+    let doc = rewrite_document_xml(&src, "em-dot-wrap", |xml| {
+        xml.replacen(
+            &format!("<w:t>{body}</w:t>"),
+            &format!(r#"<w:rPr><w:em w:val="dot"/></w:rPr><w:t>{body}</w:t>"#),
+            1,
+        )
+    });
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let (_, _, _, h) = ink_box(&rgb, 794, 1123);
+    assert!(h > 24, "wrapped em=dot should occupy more than one typo line, ink height {h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn em_other_values_are_not_implemented() {
+    for val in ["comma", "circle", "underDot"] {
+        let src = create_text(&format!("em-{val}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, &format!("em-{val}"), |xml| {
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                &format!(r#"<w:rPr><w:em w:val="{val}"/></w:rPr><w:t>Hello</w:t>"#),
+                1,
+            )
+        });
+        let err = export(&doc, "page:1").unwrap_err();
+        assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "{val}");
+    }
 }
 
 #[cfg(windows)]

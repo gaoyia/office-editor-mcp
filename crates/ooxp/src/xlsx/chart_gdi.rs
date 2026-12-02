@@ -285,6 +285,16 @@ mod win {
             (above.max(0.0), below.max(0.0))
         }
 
+        /// Horizontal ink-center of `ch` relative to the typo origin, in pixels.
+        /// None when the glyph has no ink.
+        pub fn typo_ink_center_x(&self, ch: char) -> Option<f64> {
+            let m = self.metrics(ch)?;
+            if m.black_box_x == 0 || m.black_box_y == 0 {
+                return None;
+            }
+            Some(f64::from(m.glyph_origin_x) + f64::from(m.black_box_x) / 2.0)
+        }
+
         fn measure_layout(&self, text: &str) -> Option<f64> {
             self.measure_string(text, false)
         }
@@ -3286,6 +3296,13 @@ impl Face {
         match &self.inner {
             FaceInner::Gdi(face) => face.typo_ink_vertical(text),
             FaceInner::Soft(face) => face.typo_ink_vertical(text),
+        }
+    }
+
+    pub fn typo_ink_center_x(&self, ch: char) -> Option<f64> {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.typo_ink_center_x(ch),
+            FaceInner::Soft(face) => face.typo_ink_center_x(ch),
         }
     }
 

@@ -109,6 +109,16 @@ impl Face {
         (above.max(0.0), below.max(0.0))
     }
 
+    /// Horizontal ink-center of `ch` relative to the typo origin, in pixels.
+    /// None when the glyph has no ink.
+    pub fn typo_ink_center_x(&self, ch: char) -> Option<f64> {
+        let m = self.font.metrics(ch, self.px);
+        if m.width == 0 || m.height == 0 {
+            return None;
+        }
+        Some(m.xmin as f64 + m.width as f64 / 2.0)
+    }
+
     pub fn cell_pad(&self) -> f64 {
         self.pad
     }
