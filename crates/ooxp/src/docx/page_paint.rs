@@ -1627,7 +1627,7 @@ fn layout_story(
                                 n_cols,
                             )?;
                             y = y.saturating_add(lead);
-                            place_mixed_line(pages.last_mut().ok_or_else(unsupported)?, &line, y)?;
+                            place_mixed_line(pages.last_mut().ok_or_else(unsupported)?, &line, y, dpi)?;
                             y = y.saturating_add(line.height_twip);
                             at_page_top = false;
                         }
@@ -1670,7 +1670,7 @@ fn layout_story(
                         n_cols,
                     )?;
                     y = y.saturating_add(lead);
-                    place_mixed_line(pages.last_mut().ok_or_else(unsupported)?, &line, y)?;
+                    place_mixed_line(pages.last_mut().ok_or_else(unsupported)?, &line, y, dpi)?;
                     y = y.saturating_add(line.height_twip);
                     at_page_top = false;
                 }
@@ -1681,7 +1681,8 @@ fn layout_story(
                     && (line.text.contains('\n')
                         || line.text.contains('\t')
                         || line.text.contains('\u{0c}')
-                        || line.text.contains('\u{0e}'))
+                        || line.text.contains('\u{0e}')
+                        || line.vert_align != VertAlign::Baseline)
                 {
                     // Official first/hanging/right plus float wrap, and br/tab
                     // / page-break plus float wrap, were not measured.
@@ -1768,8 +1769,8 @@ fn layout_story(
                 if n == 0 {
                     return Err(unsupported());
                 }
-                if n_cols > 1 && n > 1 {
-                    // Wrap overflow inside a column was not official-exported.
+                if n_cols > 1 && (n > 1 || line.vert_align != VertAlign::Baseline) {
+                    // Wrap overflow inside a column, or vertAlign plus columns, was not official-exported.
                     return Err(unsupported());
                 }
                 let adv = line_advance_spaced(line.sz, line.line)?;
@@ -1964,6 +1965,8 @@ enum MixedSeg {
         bold: bool,
         italic: bool,
         super_script: bool,
+        line_sz: u32,
+        vert_align: VertAlign,
     },
     Image {
         left_twip: i64,
@@ -2106,12 +2109,20 @@ fn typo_rows_of_text(
         if line.text.contains('\n') {
             return Err(unsupported());
         }
-        if line.char_spacing_twip != 0 || line.has_no_break_hyphen || line.has_soft_hyphen {
+        if line.char_spacing_twip != 0
+            || line.has_no_break_hyphen
+            || line.has_soft_hyphen
+            || line.vert_align != VertAlign::Baseline
+        {
             return Err(unsupported());
         }
         return Ok(vec![line.text.clone()]);
     }
-    if line.char_spacing_twip != 0 || line.has_no_break_hyphen || line.has_soft_hyphen {
+    if line.char_spacing_twip != 0
+        || line.has_no_break_hyphen
+        || line.has_soft_hyphen
+        || line.vert_align != VertAlign::Baseline
+    {
         let w = typo_width_spaced(
             &line.text,
             line.sz,
@@ -2124,7 +2135,7 @@ fn typo_rows_of_text(
         if w <= first_w {
             return Ok(vec![line.text.clone()]);
         }
-        // Wrapping plus character spacing or hyphen marks was not official-exported.
+        // Wrapping plus character spacing, hyphen marks, or vertAlign was not official-exported.
         return Err(unsupported());
     }
     wrap_text_lines_var(
@@ -2167,7 +2178,11 @@ fn place_text_row(
         if line.indent_right != 0 {
             return Err(unsupported());
         }
-        if line.char_spacing_twip != 0 || line.has_no_break_hyphen || line.has_soft_hyphen {
+        if line.char_spacing_twip != 0
+            || line.has_no_break_hyphen
+            || line.has_soft_hyphen
+            || line.vert_align != VertAlign::Baseline
+        {
             return Err(unsupported());
         }
         let segs = tab_segments(
@@ -2213,11 +2228,29 @@ fn place_text_row(
         line.italic,
         line.jc,
     )?;
+    let (paint_sz, top_twip) = if line.vert_align == VertAlign::Baseline {
+        (line.sz, y)
+    } else {
+        let paint_sz = super_sz(line.sz);
+        (
+            paint_sz,
+            vert_align_top_twip(
+                y,
+                line.sz,
+                paint_sz,
+                line.vert_align,
+                &line.fonts,
+                dpi,
+                line.bold,
+                line.italic,
+            )?,
+        )
+    };
     page.texts.push(TextLine {
         text: row.to_string(),
-        sz: line.sz,
+        sz: paint_sz,
         left_twip,
-        top_twip: y,
+        top_twip,
         body_w_twip: content_w,
         fonts: line.fonts.clone(),
         color: line.color,
@@ -2546,6 +2579,23 @@ fn wrap_mixed_lines(
     content_w: i64,
     dpi: RenderDpi,
 ) -> Result<Vec<MixedLine>, Error> {
+    let has_vert = mixed.parts.iter().any(|part| {
+        matches!(
+            part,
+            InlinePart::Text {
+                vert_align,
+                ..
+            } if *vert_align != VertAlign::Baseline
+        )
+    });
+    if has_vert
+        && mixed
+            .parts
+            .iter()
+            .any(|part| !matches!(part, InlinePart::Text { .. }))
+    {
+        return Err(unsupported());
+    }
     let mut lines: Vec<MixedLine> = Vec::new();
     let mut segs: Vec<MixedSeg> = Vec::new();
     let mut x = 0i64;
@@ -2728,14 +2778,23 @@ fn wrap_mixed_lines(
                 italic,
                 super_script,
                 line_sz,
+                vert_align,
                 ..
             } => {
                 let adv = line_advance_spaced(*line_sz, mixed.line)?;
                 let mut rest = text.clone();
                 while !rest.is_empty() {
                     let avail = content_w.saturating_sub(x);
+                    // A later script run on the same typo line (mixed x+2) is official.
+                    // Wrapping a vertAlign run onto a later typo line was not official-exported.
+                    if *vert_align != VertAlign::Baseline && rest != *text {
+                        return Err(unsupported());
+                    }
                     match fit_text_chunk(&rest, *sz, fonts, avail, dpi, *bold, *italic)? {
                         None if x > 0 => {
+                            if *vert_align != VertAlign::Baseline {
+                                return Err(unsupported());
+                            }
                             flush(&mut lines, &mut segs, &mut x, &mut height);
                         }
                         None => return Err(unsupported()),
@@ -2758,6 +2817,8 @@ fn wrap_mixed_lines(
                                 bold: *bold,
                                 italic: *italic,
                                 super_script: *super_script,
+                                line_sz: *line_sz,
+                                vert_align: *vert_align,
                             });
                             x = x.saturating_add(tw.max(0));
                             height = height.max(adv);
@@ -2779,7 +2840,12 @@ fn wrap_mixed_lines(
     Ok(lines)
 }
 
-fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<(), Error> {
+fn place_mixed_line(
+    page: &mut Page,
+    line: &MixedLine,
+    top_twip: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
     for seg in &line.segs {
         match seg {
             MixedSeg::Text {
@@ -2792,15 +2858,36 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                 bold,
                 italic,
                 super_script,
+                line_sz,
+                vert_align,
                 ..
             } => {
                 let adv = line_advance_twip(*sz)?;
                 // 与行盒底对齐，使文字靠近同行图的底（接近 Word 基线对齐）。
-                // 上标贴行顶，避免与正文同一基线。
+                // 注引用上标贴行顶，避免与正文同一基线。
+                // 正文 vertAlign 按官方 11 磅基线位移，不用注引的行顶路径。
                 // 同行有公式或注音时按 ascent 对齐，避免基础字被整行抬高后压到行底。
                 let stacking = line_has_stacking(line);
                 let top = if *super_script {
                     top_twip
+                } else if *vert_align != VertAlign::Baseline {
+                    let body_adv = line_advance_twip(*line_sz)?;
+                    let body_top = if stacking {
+                        let a = (body_adv * 4) / 5;
+                        top_twip.saturating_add(mixed_line_ascent(line).saturating_sub(a).max(0))
+                    } else {
+                        top_twip.saturating_add(line.height_twip.saturating_sub(body_adv).max(0))
+                    };
+                    vert_align_top_twip(
+                        body_top,
+                        *line_sz,
+                        *sz,
+                        *vert_align,
+                        fonts,
+                        dpi,
+                        *bold,
+                        *italic,
+                    )?
                 } else if stacking {
                     let a = (adv * 4) / 5;
                     top_twip.saturating_add(mixed_line_ascent(line).saturating_sub(a).max(0))
@@ -2991,10 +3078,23 @@ fn mixed_segs_ascent(segs: &[MixedSeg]) -> i64 {
             MixedSeg::Math { layout, .. } => ascent = ascent.max(layout.ascent_twip),
             MixedSeg::Ruby { layout, .. } => ascent = ascent.max(layout.ascent_twip),
             MixedSeg::Text {
-                sz, super_script, ..
+                sz,
+                super_script,
+                line_sz,
+                vert_align,
+                ..
             } => {
-                if let Ok(adv) = line_advance_twip(*sz) {
-                    let a = if *super_script { adv } else { (adv * 4) / 5 };
+                let metric_sz = if *vert_align != VertAlign::Baseline {
+                    *line_sz
+                } else {
+                    *sz
+                };
+                if let Ok(adv) = line_advance_twip(metric_sz) {
+                    let a = if *super_script {
+                        line_advance_twip(*sz).unwrap_or(adv)
+                    } else {
+                        (adv * 4) / 5
+                    };
                     ascent = ascent.max(a);
                 }
             }
@@ -3022,10 +3122,23 @@ fn mixed_segs_below(segs: &[MixedSeg]) -> i64 {
                 below = below.max(layout.height_twip.saturating_sub(layout.ascent_twip))
             }
             MixedSeg::Text {
-                sz, super_script, ..
+                sz,
+                super_script,
+                line_sz,
+                vert_align,
+                ..
             } => {
-                if let Ok(adv) = line_advance_twip(*sz) {
-                    let a = if *super_script { adv } else { (adv * 4) / 5 };
+                let metric_sz = if *vert_align != VertAlign::Baseline {
+                    *line_sz
+                } else {
+                    *sz
+                };
+                if let Ok(adv) = line_advance_twip(metric_sz) {
+                    let a = if *super_script {
+                        line_advance_twip(*sz).unwrap_or(adv)
+                    } else {
+                        (adv * 4) / 5
+                    };
                     below = below.max(adv.saturating_sub(a));
                 }
             }
@@ -3313,6 +3426,7 @@ struct PendingText {
     char_spacing_twip: i64,
     has_no_break_hyphen: bool,
     has_soft_hyphen: bool,
+    vert_align: VertAlign,
 }
 
 /// OOXML `w:spacing/@w:line` + `@w:lineRule`。缺省 `auto/240` 与历史单倍行距相同。
@@ -3506,6 +3620,7 @@ enum InlinePart {
         char_spacing_twip: i64,
         has_no_break_hyphen: bool,
         has_soft_hyphen: bool,
+        vert_align: VertAlign,
     },
     NoteRef {
         kind: super::para::NoteKind,
@@ -3839,11 +3954,16 @@ fn paragraph_kind(
             char_spacing_twip,
             has_no_break_hyphen,
             has_soft_hyphen,
+            vert_align,
             text,
             ..
         }) = parts.first()
         {
-            if *char_spacing_twip != 0 || *has_no_break_hyphen || *has_soft_hyphen {
+            if *char_spacing_twip != 0
+                || *has_no_break_hyphen
+                || *has_soft_hyphen
+                || *vert_align != VertAlign::Baseline
+            {
                 match flow.jc {
                     None | Some(AlignPara::Left) => {}
                     _ => return Err(unsupported()),
@@ -3862,7 +3982,6 @@ fn paragraph_kind(
         let para = match parts.pop().ok_or_else(unsupported)? {
             InlinePart::Text {
                 text,
-                sz,
                 fonts,
                 color,
                 color_set,
@@ -3875,10 +3994,12 @@ fn paragraph_kind(
                 char_spacing_twip,
                 has_no_break_hyphen,
                 has_soft_hyphen,
+                line_sz,
+                vert_align,
                 ..
             } => StoryPara::Text(PendingText {
                 text,
-                sz,
+                sz: line_sz,
                 indent_twip: indent,
                 before_twip: flow.before,
                 after_twip: flow.after,
@@ -3904,6 +4025,7 @@ fn paragraph_kind(
                 char_spacing_twip,
                 has_no_break_hyphen,
                 has_soft_hyphen,
+                vert_align,
             }),
             InlinePart::Image {
                 cx_emu,
@@ -3945,11 +4067,45 @@ fn paragraph_kind(
                 has_no_break_hyphen,
                 has_soft_hyphen,
                 ..
-            } if *char_spacing_twip != 0 || *has_no_break_hyphen || *has_soft_hyphen
+            } if *char_spacing_twip != 0
+                || *has_no_break_hyphen
+                || *has_soft_hyphen
         )
     }) {
         // Mixed-run packing around caps/spacing or hyphen marks was not official-exported.
         return Err(unsupported());
+    }
+    let has_vert = parts.iter().any(|part| {
+        matches!(
+            part,
+            InlinePart::Text {
+                vert_align,
+                ..
+            } if *vert_align != VertAlign::Baseline
+        )
+    });
+    if has_vert {
+        match flow.jc {
+            None | Some(AlignPara::Left) => {}
+            _ => return Err(unsupported()),
+        }
+        if !floats.is_empty()
+            || parts
+                .iter()
+                .any(|part| !matches!(part, InlinePart::Text { .. }))
+            || parts.iter().any(|part| {
+                matches!(
+                    part,
+                    InlinePart::Text { text, .. }
+                        if text.contains('\t')
+                            || text.contains('\n')
+                            || text.contains('\u{0c}')
+                            || text.contains('\u{0e}')
+                )
+            })
+        {
+            return Err(unsupported());
+        }
     }
     Ok(StoryItem {
         para: StoryPara::Mixed(PendingMixed {
@@ -4032,6 +4188,44 @@ const SEP_GAP_AFTER_TWIP: i64 = 60;
 
 fn super_sz(sz: u32) -> u32 {
     (sz * 2 / 3).max(8)
+}
+
+/// Official default 11 pt only: superscript baseline is raised 4 pt, subscript lowered 1 pt.
+const VERT_ALIGN_SUPER_RAISE_TWIP: i64 = 80;
+const VERT_ALIGN_SUB_LOWER_TWIP: i64 = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VertAlign {
+    Baseline,
+    Super,
+    Sub,
+}
+
+fn vert_align_top_twip(
+    body_top_twip: i64,
+    body_sz: u32,
+    paint_sz: u32,
+    align: VertAlign,
+    fonts: &RunFonts,
+    dpi: RenderDpi,
+    bold: bool,
+    italic: bool,
+) -> Result<i64, Error> {
+    let shift = match align {
+        VertAlign::Baseline => return Ok(body_top_twip),
+        VertAlign::Super => -VERT_ALIGN_SUPER_RAISE_TWIP,
+        VertAlign::Sub => VERT_ALIGN_SUB_LOWER_TWIP,
+    };
+    if body_sz != DEFAULT_SZ {
+        return Err(unsupported());
+    }
+    let body = open_run_face(body_sz, dpi, &fonts.ascii, bold, italic)?;
+    let script = open_run_face(paint_sz, dpi, &fonts.ascii, bold, italic)?;
+    let dpi_f = dpi.get();
+    let body_top_px = body_top_twip as f64 * dpi_f / 1440.0;
+    let top_px = body_top_px + body.typo_ascent_px() - script.typo_ascent_px()
+        + (shift as f64) * dpi_f / 1440.0;
+    Ok((top_px * 1440.0 / dpi_f).round() as i64)
 }
 
 fn para_note_refs(para: &StoryPara) -> Vec<(super::para::NoteKind, String)> {
@@ -4565,7 +4759,7 @@ fn place_note_def(
                 let left_base = margin_left.saturating_add(mixed.indent_twip.max(0));
                 let lines = wrap_mixed_lines(mixed, left_base, content_w, dpi)?;
                 for line in &lines {
-                    place_mixed_line(page, line, *y)?;
+                    place_mixed_line(page, line, *y, dpi)?;
                     *y = y.saturating_add(line.height_twip);
                 }
                 *y = y.saturating_add(mixed.after_twip.max(0));
@@ -4657,6 +4851,7 @@ fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Result<Vec<Inli
                     char_spacing_twip: 0,
                     has_no_break_hyphen: false,
                     has_soft_hyphen: false,
+                    vert_align: VertAlign::Baseline,
                 });
             }
             other => out.push(other.clone()),
@@ -4872,6 +5067,7 @@ fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<InlinePart>
                         char_spacing_twip: 0,
                         has_no_break_hyphen: false,
                         has_soft_hyphen: false,
+                        vert_align: VertAlign::Baseline,
                     });
                 }
             }
@@ -5053,6 +5249,7 @@ fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 char_spacing_twip,
                 has_no_break_hyphen,
                 has_soft_hyphen,
+                vert_align,
                 ..
             },
             InlinePart::Text {
@@ -5071,6 +5268,7 @@ fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 char_spacing_twip: spacing2,
                 has_no_break_hyphen: nobr2,
                 has_soft_hyphen: soft2,
+                vert_align: vert_align2,
                 ..
             },
         ) => {
@@ -5090,6 +5288,7 @@ fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && char_spacing_twip == spacing2
                 && has_no_break_hyphen == nobr2
                 && has_soft_hyphen == soft2
+                && vert_align == vert_align2
         }
         _ => false,
     }
@@ -5134,6 +5333,7 @@ fn push_resolved_text(
     char_spacing_twip: i64,
     has_no_break_hyphen: bool,
     has_soft_hyphen: bool,
+    vert_align: VertAlign,
 ) -> Result<(), Error> {
     if text.chars().any(|ch| ch.is_control() && ch != '\n' && ch != '\t' && ch != '\u{0c}' && ch != '\u{0e}') {
         return Err(unsupported());
@@ -5141,10 +5341,20 @@ fn push_resolved_text(
     if text.is_empty() {
         return Ok(());
     }
+    if vert_align != VertAlign::Baseline
+        && (caps || char_spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen)
+    {
+        return Err(unsupported());
+    }
     let text = if caps { apply_caps_ascii(&text)? } else { text };
+    let (paint_sz, line_sz) = if vert_align == VertAlign::Baseline {
+        (sz, sz)
+    } else {
+        (super_sz(sz), sz)
+    };
     parts.push(InlinePart::Text {
         text,
-        sz,
+        sz: paint_sz,
         fonts: fonts.clone(),
         color,
         color_set,
@@ -5155,10 +5365,11 @@ fn push_resolved_text(
         sz_set,
         fonts_set,
         super_script: false,
-        line_sz: sz,
+        line_sz,
         char_spacing_twip,
         has_no_break_hyphen,
         has_soft_hyphen,
+        vert_align,
     });
     Ok(())
 }
@@ -5183,7 +5394,7 @@ fn emit_field_part(
         let text = resolve_field_instr(instr, cached, ctx)?;
         push_resolved_text(
             parts, text, sz, fonts, color, color_set, bold, bold_set, italic, italic_set, sz_set, fonts_set,
-            false, 0, false, false,
+            false, 0, false, false, VertAlign::Baseline,
         )
     } else {
         let _ = resolve_field_instr(
@@ -5308,6 +5519,7 @@ fn push_para_parts_with_fields(
                 let mut fonts_set = false;
                 let mut caps = false;
                 let mut spacing_twip = 0i64;
+                let mut vert_align = VertAlign::Baseline;
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
                 let mut pending_text = String::new();
@@ -5329,6 +5541,7 @@ fn push_para_parts_with_fields(
                             &mut fonts_set,
                             &mut caps,
                             &mut spacing_twip,
+                            &mut vert_align,
                         )?,
                         "fldChar" => {
                             handled_field = true;
@@ -5404,7 +5617,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
                                 )?;
                                 saw_text = false;
                             }
@@ -5443,7 +5656,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
                                 )?;
                                 saw_text = false;
                             }
@@ -5502,7 +5715,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
                                 )?;
                                 saw_text = false;
                             }
@@ -5543,7 +5756,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
                                 )?;
                                 saw_text = false;
                             }
@@ -5567,7 +5780,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
                                 )?;
                                 saw_text = false;
                             }
@@ -5591,7 +5804,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
                                 )?;
                                 saw_text = false;
                             }
@@ -5673,7 +5886,7 @@ fn push_para_parts_with_fields(
                         _ => return Err(unsupported()),
                     }
                 }
-                if handled_field && (caps || spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen) {
+                if handled_field && (caps || spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen || vert_align != VertAlign::Baseline) {
                     return Err(unsupported());
                 }
                 if !handled_field && saw_text {
@@ -5690,7 +5903,7 @@ fn push_para_parts_with_fields(
                         italic_set,
                         sz_set,
                         fonts_set,
-                        caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
+                        caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
                     )?;
                 }
             }
@@ -5724,6 +5937,7 @@ fn push_run_parts(
     let mut fonts_set = false;
     let mut caps = false;
     let mut spacing_twip = 0i64;
+    let mut vert_align = VertAlign::Baseline;
     let _has_no_break_hyphen = false;
     let _has_soft_hyphen = false;
     let mut pending_text = String::new();
@@ -5744,6 +5958,7 @@ fn push_run_parts(
                 &mut fonts_set,
                 &mut caps,
                 &mut spacing_twip,
+                &mut vert_align,
             )?,
             "t" => {
                 saw_text = true;
@@ -5772,6 +5987,7 @@ fn push_run_parts(
                             char_spacing_twip: 0,
                             has_no_break_hyphen: false,
                             has_soft_hyphen: false,
+                            vert_align: VertAlign::Baseline,
                         });
                     }
                     saw_text = false;
@@ -5820,6 +6036,7 @@ fn push_run_parts(
                 char_spacing_twip: 0,
                 has_no_break_hyphen: false,
                 has_soft_hyphen: false,
+                vert_align: VertAlign::Baseline,
             });
         }
     }
@@ -6027,6 +6244,7 @@ fn parse_plain_rpr(
     fonts_set: &mut bool,
     caps: &mut bool,
     spacing_twip: &mut i64,
+    vert_align: &mut VertAlign,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
     let mut bold_cs: Option<bool> = None;
@@ -6076,6 +6294,30 @@ fn parse_plain_rpr(
             "noProof" => {}
             "lang" => {}
             "caps" => *caps = parse_on_off(child, true)?,
+            "vertAlign" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    *vert_align = match value.as_str() {
+                        "baseline" => VertAlign::Baseline,
+                        "superscript" => VertAlign::Super,
+                        "subscript" => VertAlign::Sub,
+                        _ => return Err(unsupported()),
+                    };
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
             "spacing" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
@@ -6129,6 +6371,20 @@ fn parse_plain_rpr(
     }
     if let Some(other) = sz_cs {
         if other != *sz {
+            return Err(unsupported());
+        }
+    }
+    if *vert_align != VertAlign::Baseline {
+        if *sz != DEFAULT_SZ {
+            return Err(unsupported());
+        }
+        if *caps || *spacing_twip != 0 {
+            return Err(unsupported());
+        }
+        if *italic_set && *italic {
+            return Err(unsupported());
+        }
+        if *bold_set && *bold {
             return Err(unsupported());
         }
     }
@@ -7405,6 +7661,7 @@ fn render_text_watermark(
     let mut fonts_set = false;
     let mut caps = false;
     let mut spacing_twip = 0i64;
+    let mut vert_align = VertAlign::Baseline;
     let mut saw_rpr = false;
     for child in content.element_children() {
         match child.local_name() {
@@ -7433,6 +7690,7 @@ fn render_text_watermark(
                                             &mut fonts_set,
                                             &mut caps,
                                             &mut spacing_twip,
+                                            &mut vert_align,
                                         )?;
                                         saw_rpr = true;
                                     }
@@ -7459,6 +7717,7 @@ fn render_text_watermark(
                                             &mut fonts_set,
                                             &mut caps,
                                             &mut spacing_twip,
+                                            &mut vert_align,
                                         )?;
                                         saw_rpr = true;
                                     }
@@ -7476,6 +7735,9 @@ fn render_text_watermark(
         }
     }
     let _ = saw_rpr;
+    if vert_align != VertAlign::Baseline {
+        return Err(unsupported());
+    }
     if text.is_empty() {
         return Err(unsupported());
     }
@@ -9033,8 +9295,8 @@ fn cell_nested_table_height(
 fn mixed_line_cell_height(line: &MixedLine, spacing: LineSpacing) -> Result<i64, Error> {
     let mut h = line.height_twip;
     for seg in &line.segs {
-        if let MixedSeg::Text { sz, .. } = seg {
-            h = h.max(cell_line_box_spaced(*sz, spacing)?);
+        if let MixedSeg::Text { line_sz, .. } = seg {
+            h = h.max(cell_line_box_spaced(*line_sz, spacing)?);
         }
     }
     Ok(h.max(1))
@@ -9208,7 +9470,7 @@ fn place_table_cells(
                             height_twip: h,
                             segs: line.segs,
                         };
-                        place_mixed_line(page, &placed, y)?;
+                        place_mixed_line(page, &placed, y, dpi)?;
                         y = y.saturating_add(h);
                     }
                     y = y.saturating_add(mixed.after_twip.max(0));
@@ -9609,6 +9871,7 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
     let mut fonts_set = bits.fonts.is_some();
     let mut caps = false;
     let mut spacing_twip = 0i64;
+    let mut vert_align = VertAlign::Baseline;
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -9623,8 +9886,9 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
         &mut fonts_set,
         &mut caps,
         &mut spacing_twip,
+        &mut vert_align,
     )?;
-    if caps || spacing_twip != 0 {
+    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline {
         return Err(unsupported());
     }
     if bold_set {
@@ -11073,6 +11337,7 @@ fn first_sdt_run_style(
     let mut fonts_set = false;
     let mut caps = false;
     let mut spacing_twip = 0i64;
+    let mut vert_align = VertAlign::Baseline;
     for child in content.element_children() {
         if child.local_name() != "r" {
             continue;
@@ -11093,7 +11358,11 @@ fn first_sdt_run_style(
                     &mut fonts_set,
                     &mut caps,
                     &mut spacing_twip,
+                    &mut vert_align,
                 )?;
+                if vert_align != VertAlign::Baseline {
+                    return Err(unsupported());
+                }
             }
         }
         break;
@@ -11146,6 +11415,7 @@ fn push_inline_picture_sdt(
                             let mut fonts_set = false;
                             let mut caps = false;
                             let mut spacing_twip = 0i64;
+                            let mut vert_align = VertAlign::Baseline;
                             parse_plain_rpr(
                                 g,
                                 &mut sz,
@@ -11160,7 +11430,11 @@ fn push_inline_picture_sdt(
                                 &mut fonts_set,
                                 &mut caps,
                                 &mut spacing_twip,
+                                &mut vert_align,
                             )?;
+                            if vert_align != VertAlign::Baseline {
+                                return Err(unsupported());
+                            }
                         }
                         "drawing" => {
                             match parse_drawing(pkg, doc_part, g, dpi)? {

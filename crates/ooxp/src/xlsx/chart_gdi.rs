@@ -995,6 +995,10 @@ mod win {
         /// Typographic ascent (OUTLINETEXTMETRIC otmAscent). Cambria Math
         /// `TEXTMETRIC.tmAscent` uses the huge WinAscent box and would drop
         /// MATH size-variant glyphs by tens of pixels.
+        pub fn typo_ascent_px(&self) -> f64 {
+            self.typo_ascent()
+        }
+
         fn typo_ascent(&self) -> f64 {
             unsafe {
                 let size = GetOutlineTextMetricsW(self.dc, 0, std::ptr::null_mut());
@@ -3072,6 +3076,13 @@ impl Face {
         match &self.inner {
             FaceInner::Gdi(face) => face.typo_width(text),
             FaceInner::Soft(face) => face.typo_width(text),
+        }
+    }
+
+    pub fn typo_ascent_px(&self) -> f64 {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.typo_ascent_px(),
+            FaceInner::Soft(face) => face.typo_ascent_px(),
         }
     }
 

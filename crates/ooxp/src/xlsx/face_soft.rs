@@ -79,6 +79,10 @@ impl Face {
         self.width(text)
     }
 
+    pub fn typo_ascent_px(&self) -> f64 {
+        self.ascent
+    }
+
     pub fn typo_width(&self, text: &str) -> f64 {
         self.width(text)
     }

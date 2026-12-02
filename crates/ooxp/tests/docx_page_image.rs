@@ -8072,3 +8072,119 @@ fn run_spacing_120_adds_eight_px_after_each_character() {
     assert_text_starts_at(&rgb, 96, 114, 96);
     assert_text_starts_at_from(&rgb, 96, 114, 106, 113);
 }
+
+
+#[cfg(windows)]
+fn with_vert_align(src: &std::path::Path, tag: &str, val: &str) -> PathBuf {
+    let needle = "<w:t>Hello</w:t>";
+    let markup = format!(
+        r#"<w:rPr><w:vertAlign w:val="{val}"/></w:rPr><w:t>Hello</w:t>"#
+    );
+    rewrite_document_xml(src, tag, move |xml| xml.replacen(needle, &markup, 1))
+}
+
+#[cfg(windows)]
+#[test]
+fn superscript_default_11pt_paints_smaller_and_raised() {
+    // Official 11 pt: script size floor(22*2/3)=14 hp (7 pt); typo baseline raised 4 pt (80 twip).
+    let src = create_text("super-hello-src", "Hello");
+    let doc = with_vert_align(&src, "super-hello", "superscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let base = create_text("super-hello-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        b_bot > s_bot + 2,
+        "superscript ink bottom should be raised ~4 pt, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert!(
+        b_bot <= s_bot + 8,
+        "do not use footnote line-top placement, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert!(
+        sh + 1 < bh,
+        "script glyphs should be smaller than the 11 pt body, body_h={bh} script_h={sh}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn subscript_default_11pt_paints_smaller_and_lowered() {
+    // Official 11 pt: typo baseline lowered 1 pt (20 twip); size is 7 pt like superscript.
+    let src = create_text("sub-hello-src", "Hello");
+    let doc = with_vert_align(&src, "sub-hello", "subscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let base = create_text("sub-hello-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        s_bot >= b_bot,
+        "subscript ink should not be raised, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        s_bot <= b_bot + 4,
+        "subscript lower is ~1 pt, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        sh + 1 < bh,
+        "script glyphs should be smaller than the 11 pt body, body_h={bh} script_h={sh}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_x_superscript_2_starts_at_x_typo_end() {
+    // Official: x at 96 / y 109.92 (11 pt), 2 at 102.43 / y 104.64 (7 pt); no extra kerning.
+    let src = create_text("x-super-2-src", "x2");
+    let doc = rewrite_document_xml(&src, "x-super-2", |xml| {
+        xml.replacen(
+            "<w:t>x2</w:t>",
+            r#"<w:t>x</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 102, 102);
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_x_subscript_2_starts_at_x_typo_end() {
+    // Official: 2 starts at the typo end of x (102.43) on the lowered baseline.
+    let src = create_text("x-sub-2-src", "x2");
+    let doc = rewrite_document_xml(&src, "x-sub-2", |xml| {
+        xml.replacen(
+            "<w:t>x2</w:t>",
+            r#"<w:t>x</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 102, 102);
+}
+
+#[cfg(windows)]
+#[test]
+fn superscript_at_16pt_is_not_implemented() {
+    // Official y-offset is not a single rule across sizes; other sizes stay NI.
+    let src = create_text("super-16pt-src", "Hello");
+    let doc = rewrite_document_xml(&src, "super-16pt", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
