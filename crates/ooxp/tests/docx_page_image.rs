@@ -8408,3 +8408,95 @@ fn small_caps_at_16pt_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+
+#[cfg(windows)]
+#[test]
+fn w_200_doubles_typo_advances_at_the_same_baseline() {
+    // Official 11 pt w:w val=200: typo advances ×2 at the same baseline (e at 114.28).
+    // Font size stays 11 pt; do not invent the official PDF reported 15.61 pt.
+    let src = create_text("w-200-src", "Hello");
+    let doc = rewrite_document_xml(&src, "w-200", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:w w:val="200"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    // Official typo origin stays 96; left sidebearing also scales, so first ink is at 98.
+    let first = first_text_x(&rgb, 96, 114);
+    assert!(
+        (96..=98).contains(&first),
+        "scaled first ink should stay near typo 96, got {first}"
+    );
+    for xx in 0..96u32 {
+        for y in 96..114u32 {
+            if pixel(&rgb, 794, xx, y) != [255, 255, 255] {
+                panic!("text ink left of typo origin at ({xx},{y})");
+            }
+        }
+    }
+    assert_text_starts_at_from(&rgb, 96, 114, 114, 114);
+    let base = create_text("w-200-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (bx, by, bw, bh) = ink_box(&base_rgb, 794, 1123);
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(w > bw + 10, "val=200 should be wider, base_w={bw} w={w}");
+    assert!(
+        (y as i32 - by as i32).abs() <= 1,
+        "same typo baseline, base_y={by} y={y}"
+    );
+    assert!(
+        (h as i32 - bh as i32).abs() <= 2,
+        "11 pt height should stay, base_h={bh} h={h}"
+    );
+    let _ = (bx, x);
+}
+
+#[cfg(windows)]
+#[test]
+fn w_50_halves_typo_advances_at_the_same_baseline() {
+    // Official 11 pt w:w val=50: typo advances ×0.5 at the same baseline (e at 100.66).
+    // Font size stays 11 pt; do not invent the official PDF reported 7.81 pt.
+    let src = create_text("w-50-src", "Hello");
+    let doc = rewrite_document_xml(&src, "w-50", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:w w:val="50"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 100, 100);
+    let base = create_text("w-50-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, bw, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(w + 10 < bw, "val=50 should be narrower, base_w={bw} w={w}");
+    assert!(
+        (y as i32 - by as i32).abs() <= 1,
+        "same typo baseline, base_y={by} y={y}"
+    );
+    assert!(
+        (h as i32 - bh as i32).abs() <= 2,
+        "11 pt height should stay, base_h={bh} h={h}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn w_200_at_16pt_is_not_implemented() {
+    // Official typo scale is measured at default 11 pt only; other sizes stay NI.
+    let src = create_text("w-200-16pt-src", "Hello");
+    let doc = rewrite_document_xml(&src, "w-200-16pt", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:w w:val="200"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}

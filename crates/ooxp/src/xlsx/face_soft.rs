@@ -144,6 +144,28 @@ impl Face {
         self.paint(text, x, top, color, blend);
     }
 
+    pub fn draw_hscaled(
+        &self,
+        text: &str,
+        x: f64,
+        top: f64,
+        scale_x: f64,
+        color: [u8; 3],
+        mut blend: impl FnMut(i32, i32, [u8; 3], u8),
+    ) {
+        if !scale_x.is_finite() || scale_x <= 0.0 {
+            return;
+        }
+        if (scale_x - 1.0).abs() < 1e-12 {
+            self.draw(text, x, top, color, blend);
+            return;
+        }
+        self.paint(text, x, top, color, |px, py, color, cov| {
+            let sx = x + (f64::from(px) - x) * scale_x;
+            blend(sx.round() as i32, py, color, cov);
+        });
+    }
+
     pub fn draw_glyph(
         &self,
         gid: u16,
