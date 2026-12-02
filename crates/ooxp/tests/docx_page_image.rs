@@ -421,6 +421,132 @@ fn second_paragraph_left_indent_shifts_x() {
 }
 
 #[cfg(windows)]
+fn para_indent_doc(tag: &str, text: &str, fmt: serde_json::Value) -> PathBuf {
+    let src = create_text(tag, text);
+    let pid = first_para_id(&src);
+    let mut op = json!({ "op": "setParaFormat", "id": pid });
+    if let Some(map) = fmt.as_object() {
+        for (k, v) in map {
+            op[k] = v.clone();
+        }
+    }
+    apply_ops(&src, json!([op]))
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_shifts_short_letter() {
+    // Official Export: firstLine=720 twip (48px) starts the only typo line at 144.
+    let doc = para_indent_doc("firstline-a", "A", json!({ "firstLine": 720 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box(&rgb, 794, 1123);
+    assert_eq!((ix, iy, iw, ih), (144, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_applies_only_to_first_typo_line() {
+    let doc = para_indent_doc("firstline-wrap", WRAP11, json!({ "firstLine": 720 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_indent_applies_to_later_typo_lines() {
+    // Official: left=720 hanging=720 keeps the first typo line at the margin
+    // and starts later lines at 144.
+    let doc = para_indent_doc(
+        "hanging-wrap",
+        WRAP11,
+        json!({ "left": 720, "hanging": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_only_enters_the_left_page_margin() {
+    // Official: hanging=720 with left omitted starts the first typo line at 48
+    // (margin 96 minus 48) and later lines at 96.
+    let doc = para_indent_doc("hanging-only", WRAP11, json!({ "hanging": 720 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 48);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn right_indent_does_not_move_short_left_aligned_letter() {
+    let doc = para_indent_doc("right-a", "A", json!({ "right": 720 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box(&rgb, 794, 1123);
+    assert_eq!((ix, iy, iw, ih), (96, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn right_indent_shortens_the_first_wrapped_line() {
+    let plain = create_text("right-wrap-plain", WRAP11);
+    let doc = para_indent_doc("right-wrap", WRAP11, json!({ "right": 720 }));
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    // Official content right is 698-48=650. First-line ink must stop before that
+    // and earlier than the unindented control.
+    let mut plain_x1 = 0u32;
+    let mut right_x1 = 0u32;
+    for x in (0..794).rev() {
+        for y in 96..114 {
+            if pixel(&prgb, 794, x, y) != [255, 255, 255] && plain_x1 == 0 {
+                plain_x1 = x;
+            }
+            if pixel(&rgb, 794, x, y) != [255, 255, 255] && right_x1 == 0 {
+                right_x1 = x;
+            }
+        }
+        if plain_x1 > 0 && right_x1 > 0 {
+            break;
+        }
+    }
+    assert!(
+        right_x1 < 650 && plain_x1.saturating_sub(right_x1) >= 30,
+        "right indent should shorten the first typo line, plain_x1={plain_x1} right_x1={right_x1}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn left_plus_first_line_indent_stacks() {
+    // Official: left=720 firstLine=720 starts the first typo line at 192
+    // and later lines at 144.
+    let doc = para_indent_doc(
+        "left-firstline-wrap",
+        WRAP11,
+        json!({ "left": 720, "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 192);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn left_plus_right_indent_keeps_later_lines_at_left() {
+    let doc = para_indent_doc(
+        "left-right-wrap",
+        WRAP11,
+        json!({ "left": 720, "right": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
 #[test]
 fn auto_double_line_spacing_grows_second_paragraph() {
     let src = tmp("line-auto-src");

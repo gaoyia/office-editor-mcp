@@ -2,10 +2,10 @@
 //! 宽高按节的 `w:pgSz`，按请求 DPI 将 twip×dpi/1440 四舍五入。省略或 96 时与历史 `twip×96/1440` 像素一致。
 //! 磅与 EMU 也按请求 DPI 原生换算（磅×dpi/72；嵌入图 extent 为 EMU×dpi/914400 截断，与历史 96 dpi 截断一致）。
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
-//! 单节或多节（nextPage 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
+//! 单节或多节（nextPage 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进、首行/悬挂/右缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
 //! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；页眉 VML（w:pict）文字路径水印（position:absolute，按样式宽高放在页边距左上与页眉顶距，按 textpath 字号勾边，宽度超出时压进形状宽度；不发明页心居中、旋转或冲蚀填充）已画；其它 VML pict 仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制、大小写罗马数字、大小写字母与芝加哥编号按节 footnotePr/endnotePr 的 numFmt 画出；仅写在 settings 上的 numFmt 官方仍画十进制，不按 settings 发明。脚注跟引用同页，超出一页则不拆条、整页 NI）。其它编号格式、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵、普通数学斜体、重音、横条、极限、方程阵列、前置上下标、斜线分式、无杠分式、幻影、边框、自定义括号、公式 box 与 groupChr）已画；其它 OMML 结构仍 NI。官方 Word 16 把省略 pos 的 m:bar 画成未移动基础字下方的下横线（与显式 pos=bot 相同）；显式 pos=top 画上横线。不把缺省画成上横线。官方 Word 16 把 limLow 画成未移动基础字下方居中的脚本级极限，把 limUpp 画成基础字上方居中的脚本级极限。不发明括号。官方 Word 16 把 eqArr 画成基础字号的多行堆叠，各行在最宽行的字框宽度上水平居中。不发明括号或对齐标记排法。官方 Word 16 把 sPre 的脚本级上下标画在未移动基础字左侧，按较宽脚本的字框右对齐并紧贴基础框；竖直位移与后置上下标相同。不发明括号。官方 Word 16 把 noBar 分式画成与有杠分式相同的上下堆叠并水平居中，但没有分数线，也不加横线左右留白；lin 分式把分子、分数斜线 U+2044 与分母排在同一基线上；skw 分式用同一斜线，分子上移、分母下移，并与斜线有少量重叠。不发明自定义括号。官方 Word 16 把缺省幻影画成可见的内部公式并保留字框；show=0 时保留字框但不画内容；zeroWid 把占用宽度视为 0。官方 Word 16 把 borderBox 画成紧贴内容墨迹、线粗与分式横线相同的四边框，隐藏的边不加线也不留那一侧的留白。自定义括号按官方排法画出：官方 Word 16 把省略 begChr/endChr 的括号画成圆括号，把省略 sepChr 的分隔符画成竖线且后面不加空格；显式逗号或分号分隔符后面跟一个空格。官方缺省 m:box 按内部公式画出，不加框。官方 Word 16 把缺省或 pos=bot 的 groupChr 画在与未移动基础字同一字框基线上，并把分组符在基础字框上居中；选用字框宽度不超过基础字的最大 Cambria Math MATH 横向上下标尺寸变体，若所有变体都更宽则保留缺省字形。pos=top 把脚本级基础字画在基础字号上括号下方，竖直位移为 MATH StretchStackBottomShiftDown。不发明比尺寸变体更大的字形拼接，也不发明 8 磅脚本字号。官方 Word 16 把缺省重音画在未移动的基础字上方（省略 chr 时用组合音调 U+0302，显式 m:chr 用该字符）；组合音调原点在整个基础框右沿，间距型音调在基础框上居中。不发明宽基础上的拉伸音调变体。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter；rightVertical 把注音放在基础字右侧的字号列宽里，按字形宽度向下推进并相对基础字竖直居中，字母按顺时针 90°／GDI escapement -90 画出）已画；复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节、节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
-//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点；前文整段字框超过一行宽度还不画，不发明多行换行迭代。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 已按官方 21600 坐标系画出：多边形缩放到图框，按 typo 行带取轮廓后再与图框并集并加上 dist（多边形不能把排斥区收到图框以内；21600 满框矩形与 square 相同）。已测凸包与 L 形上 tight 与 through 画法相同，不发明二者差异。坐标超出 0..21600 仍不画。positionV 相对段落的居中/底对齐已按官方 Export 与顶对齐同位置画出，不发明按段高下移。水平/垂直合并（gridSpan/vMerge/hMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；hMerge（restart/continue，省略 val 视为 continue）已按官方 Export 画出：继续格不单独占列（若某列全是 continue 则去掉该列宽），锚格填色与文字铺满合并框，继续格的填色与文字不画。显式格级 tcBorders 的 single/nil 正交四边（sz 2/4/8）已按官方画出：未点名的边继承表边，共享边在任一侧为开时画，格上 nil 只关掉自己那一侧，不能单独打掉邻居或表内框仍开的线。带 themeColor 的表样式、非 single 边框、表样式条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
+//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。首行/悬挂/右缩进已按官方 Export 画出：首行起点为 left+firstLine 或 left-hanging（可进入页左边距，但不得为负），其余行在 left，可排宽度同时减去 right；与浮动图绕排同时出现，或用在混排/图/表段上，还不画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点；前文整段字框超过一行宽度还不画，不发明多行换行迭代。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 已按官方 21600 坐标系画出：多边形缩放到图框，按 typo 行带取轮廓后再与图框并集并加上 dist（多边形不能把排斥区收到图框以内；21600 满框矩形与 square 相同）。已测凸包与 L 形上 tight 与 through 画法相同，不发明二者差异。坐标超出 0..21600 仍不画。positionV 相对段落的居中/底对齐已按官方 Export 与顶对齐同位置画出，不发明按段高下移。水平/垂直合并（gridSpan/vMerge/hMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；hMerge（restart/continue，省略 val 视为 continue）已按官方 Export 画出：继续格不单独占列（若某列全是 continue 则去掉该列宽），锚格填色与文字铺满合并框，继续格的填色与文字不画。显式格级 tcBorders 的 single/nil 正交四边（sz 2/4/8）已按官方画出：未点名的边继承表边，共享边在任一侧为开时画，格上 nil 只关掉自己那一侧，不能单独打掉邻居或表内框仍开的线。带 themeColor 的表样式、非 single 边框、表样式条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
 use std::io::Cursor;
@@ -968,10 +968,13 @@ fn para_first_need(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i64,
             .max(0)
             .saturating_add(line_advance_spaced(DEFAULT_SZ, flow.line)?)),
         StoryPara::Text(line) => {
-            let content_w = body_w.saturating_sub(line.indent_twip.max(0));
-            if content_w <= 0 {
-                return Err(unsupported());
-            }
+            let _ = indent_boxes(
+                0,
+                body_w,
+                line.indent_twip,
+                line.indent_first_delta,
+                line.indent_right,
+            )?;
             Ok(line
                 .before_twip
                 .max(0)
@@ -1006,12 +1009,22 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
             .saturating_add(line_advance_spaced(DEFAULT_SZ, flow.line)?)
             .saturating_add(flow.after.max(0))),
         StoryPara::Text(line) => {
-            let content_w = body_w.saturating_sub(line.indent_twip.max(0));
-            if content_w <= 0 {
-                return Err(unsupported());
-            }
-            let rows =
-                wrap_text_lines(&line.text, line.sz, content_w, dpi, &line.fonts, line.bold)?;
+            let (_, _, first_w, rest_w) = indent_boxes(
+                0,
+                body_w,
+                line.indent_twip,
+                line.indent_first_delta,
+                line.indent_right,
+            )?;
+            let rows = wrap_text_lines_var(
+                &line.text,
+                line.sz,
+                first_w,
+                rest_w,
+                dpi,
+                &line.fonts,
+                line.bold,
+            )?;
             let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
             if n <= 0 {
                 return Err(unsupported());
@@ -1517,16 +1530,22 @@ fn layout_story(
                     )?;
                     continue;
                 }
-                let content_w = body_w.saturating_sub(line.indent_twip.max(0));
-                if content_w <= 0 {
-                    return Err(unsupported());
-                }
-                let left_twip = margin_left.saturating_add(line.indent_twip);
-                if left_twip < 0 {
-                    return Err(unsupported());
-                }
-                let rows =
-                    wrap_text_lines(&line.text, line.sz, content_w, dpi, &line.fonts, line.bold)?;
+                let (first_left, rest_left, first_w, rest_w) = indent_boxes(
+                    margin_left,
+                    body_w,
+                    line.indent_twip,
+                    line.indent_first_delta,
+                    line.indent_right,
+                )?;
+                let rows = wrap_text_lines_var(
+                    &line.text,
+                    line.sz,
+                    first_w,
+                    rest_w,
+                    dpi,
+                    &line.fonts,
+                    line.bold,
+                )?;
                 let n = rows.len();
                 if n == 0 {
                     return Err(unsupported());
@@ -1566,6 +1585,11 @@ fn layout_story(
                                 lead.saturating_add(adv),
                             )?;
                             y = y.saturating_add(lead);
+                            let (left_twip, content_w) = if i == 0 {
+                                (first_left, first_w)
+                            } else {
+                                (rest_left, rest_w)
+                            };
                             pages
                                 .last_mut()
                                 .ok_or_else(unsupported)?
@@ -1600,6 +1624,11 @@ fn layout_story(
                         lead.saturating_add(adv),
                     )?;
                     y = y.saturating_add(lead);
+                    let (left_twip, content_w) = if i == 0 {
+                        (first_left, first_w)
+                    } else {
+                        (rest_left, rest_w)
+                    };
                     pages
                         .last_mut()
                         .ok_or_else(unsupported)?
@@ -2386,6 +2415,62 @@ fn wrap_text_lines(
     Ok(lines)
 }
 
+
+fn wrap_text_lines_var(
+    text: &str,
+    sz: u32,
+    first_w: i64,
+    rest_w: i64,
+    dpi: RenderDpi,
+    fonts: &RunFonts,
+    bold: bool,
+) -> Result<Vec<String>, Error> {
+    if first_w == rest_w {
+        return wrap_text_lines(text, sz, first_w, dpi, fonts, bold);
+    }
+    let first_rows = wrap_text_lines(text, sz, first_w, dpi, fonts, bold)?;
+    let first_line = first_rows[0].clone();
+    if first_rows.len() == 1 {
+        return Ok(first_rows);
+    }
+    let rest = &text[first_line.len()..];
+    if rest.is_empty() {
+        return Ok(vec![first_line]);
+    }
+    let mut rest_rows = wrap_text_lines(rest, sz, rest_w, dpi, fonts, bold)?;
+    let mut out = vec![first_line];
+    out.append(&mut rest_rows);
+    Ok(out)
+}
+
+/// Official packing: first typo line starts at origin+left+first_delta
+/// (firstLine positive, hanging negative; may enter the left page margin
+/// but must stay non-negative). Later lines start at origin+left. The
+/// content right edge is origin+width-right.
+fn indent_boxes(
+    origin_left: i64,
+    origin_width: i64,
+    left: i64,
+    first_delta: i64,
+    right: i64,
+) -> Result<(i64, i64, i64, i64), Error> {
+    if right < 0 {
+        return Err(unsupported());
+    }
+    let rest_left = origin_left.saturating_add(left);
+    let first_left = rest_left.saturating_add(first_delta);
+    if first_left < 0 || rest_left < 0 {
+        return Err(unsupported());
+    }
+    let content_right = origin_left.saturating_add(origin_width).saturating_sub(right);
+    let first_w = content_right.saturating_sub(first_left);
+    let rest_w = content_right.saturating_sub(rest_left);
+    if first_w <= 0 || rest_w <= 0 {
+        return Err(unsupported());
+    }
+    Ok((first_left, rest_left, first_w, rest_w))
+}
+
 fn typo_width_mixed(text: &str, ascii: &Face, east: Option<&Face>) -> f64 {
     text.chars()
         .map(|ch| face_for_char(ch, ascii, east).typo_width(&ch.to_string()))
@@ -2428,6 +2513,8 @@ struct PendingText {
     sz_set: bool,
     fonts_set: bool,
     jc: Option<AlignPara>,
+    indent_first_delta: i64,
+    indent_right: i64,
 }
 
 /// OOXML `w:spacing/@w:line` + `@w:lineRule`。缺省 `auto/240` 与历史单倍行距相同。
@@ -2456,6 +2543,9 @@ struct ParaFlow {
     keep_lines: bool,
     widow_control: bool,
     jc: Option<AlignPara>,
+    /// firstLine (positive) or -hanging. First typo line starts at left + this delta.
+    indent_first_delta: i64,
+    indent_right: i64,
 }
 
 impl Default for ParaFlow {
@@ -2469,6 +2559,8 @@ impl Default for ParaFlow {
             keep_lines: false,
             widow_control: true,
             jc: None,
+            indent_first_delta: 0,
+            indent_right: 0,
         }
     }
 }
@@ -2890,6 +2982,16 @@ fn paragraph_kind(
             )
         })
     {
+        if (flow.indent_first_delta != 0 || flow.indent_right != 0)
+            && !matches!(
+                parts.first(),
+                Some(InlinePart::Text { .. }) if parts.len() == 1
+            )
+        {
+            // Official first/hanging/right packing is measured for plain text
+            // paragraphs. Do not invent it on mixed/image/table-like runs.
+            return Err(unsupported());
+        }
         let para = match parts.pop().ok_or_else(unsupported)? {
             InlinePart::Text {
                 text,
@@ -2921,6 +3023,8 @@ fn paragraph_kind(
                 sz_set,
                 fonts_set,
                 jc: flow.jc,
+                indent_first_delta: flow.indent_first_delta,
+                indent_right: flow.indent_right,
                 super_script: false,
             }),
             InlinePart::Image {
@@ -2951,6 +3055,9 @@ fn paragraph_kind(
             | InlinePart::Control { .. } => return Err(unsupported()),
         };
         return Ok(StoryItem { para, floats });
+    }
+    if flow.indent_first_delta != 0 || flow.indent_right != 0 {
+        return Err(unsupported());
     }
     Ok(StoryItem {
         para: StoryPara::Mixed(PendingMixed {
@@ -4674,10 +4781,26 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                     let local = local_of(name);
                     match local {
                         "left" | "start" => *indent = parse_twip(value)?,
-                        "right" | "end" | "hanging" | "firstLine" => {
-                            if parse_twip(value)? != 0 {
+                        "right" | "end" => {
+                            let n = parse_twip(value)?;
+                            if n < 0 {
                                 return Err(unsupported());
                             }
+                            flow.indent_right = n;
+                        }
+                        "firstLine" => {
+                            let n = parse_twip(value)?;
+                            if n < 0 || flow.indent_first_delta < 0 {
+                                return Err(unsupported());
+                            }
+                            flow.indent_first_delta = n;
+                        }
+                        "hanging" => {
+                            let n = parse_twip(value)?;
+                            if n < 0 || flow.indent_first_delta > 0 {
+                                return Err(unsupported());
+                            }
+                            flow.indent_first_delta = -n;
                         }
                         "leftChars" | "rightChars" | "startChars" | "endChars" | "hangingChars"
                         | "firstLineChars" => {
@@ -7056,6 +7179,10 @@ fn layout_text_with_floats(
     page_bottom: i64,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if line.indent_first_delta != 0 || line.indent_right != 0 {
+        // Official first/hanging/right plus float wrap was not measured.
+        return Err(unsupported());
+    }
     let content_w = body_w.saturating_sub(line.indent_twip.max(0));
     if content_w <= 0 {
         return Err(unsupported());
@@ -7504,9 +7631,23 @@ fn cell_paras_height(
                     .saturating_add(flow.after.max(0));
             }
             CellPara::Text(line) => {
-                let content_w = inner_cell_width(col_w, table, line.indent_twip)?;
-                let rows =
-                    wrap_text_lines(&line.text, line.sz, content_w, dpi, &line.fonts, line.bold)?;
+                let inner = inner_cell_width(col_w, table, 0)?;
+                let (_, _, first_w, rest_w) = indent_boxes(
+                    0,
+                    inner,
+                    line.indent_twip,
+                    line.indent_first_delta,
+                    line.indent_right,
+                )?;
+                let rows = wrap_text_lines_var(
+                    &line.text,
+                    line.sz,
+                    first_w,
+                    rest_w,
+                    dpi,
+                    &line.fonts,
+                    line.bold,
+                )?;
                 let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
                 if n <= 0 {
                     return Err(unsupported());
@@ -7728,24 +7869,35 @@ fn place_table_cells(
                         .saturating_add(flow.after.max(0));
                 }
                 CellPara::Text(line) => {
-                    let content_w = inner_cell_width(col_w, table, line.indent_twip)?;
-                    let base_left = cell_left
-                        .saturating_add(table.margin_left.max(0))
-                        .saturating_add(line.indent_twip.max(0));
-                    let rows = wrap_text_lines(
+                    let inner = inner_cell_width(col_w, table, 0)?;
+                    let origin_left = cell_left.saturating_add(table.margin_left.max(0));
+                    let (first_left, rest_left, first_w, rest_w) = indent_boxes(
+                        origin_left,
+                        inner,
+                        line.indent_twip,
+                        line.indent_first_delta,
+                        line.indent_right,
+                    )?;
+                    let rows = wrap_text_lines_var(
                         &line.text,
                         line.sz,
-                        content_w,
+                        first_w,
+                        rest_w,
                         dpi,
                         &line.fonts,
                         line.bold,
                     )?;
                     let adv = cell_line_box_spaced(line.sz, line.line)?;
                     y = y.saturating_add(line.before_twip.max(0));
-                    for row_text in rows {
+                    for (i, row_text) in rows.into_iter().enumerate() {
                         if y.saturating_add(adv) > cell_bottom {
                             break;
                         }
+                        let (base_left, content_w) = if i == 0 {
+                            (first_left, first_w)
+                        } else {
+                            (rest_left, rest_w)
+                        };
                         let text_w =
                             typo_width_twip(&row_text, line.sz, &line.fonts, dpi, line.bold)?;
                         let left_twip = match line.jc.unwrap_or(AlignPara::Left) {
