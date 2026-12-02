@@ -548,6 +548,133 @@ fn left_plus_right_indent_keeps_later_lines_at_left() {
 
 #[cfg(windows)]
 #[test]
+fn center_align_shifts_short_letter() {
+    // Official Export: "A" typo width 9px in a 602px content box starts at 393
+    // (96 + (602-9)/2). Official ink is 8-9 wide at the same origin.
+    let doc = para_indent_doc("jc-center-a", "A", json!({ "align": "center" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box(&rgb, 794, 1123);
+    assert_eq!((ix, iy, iw, ih), (393, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn right_align_shifts_short_letter() {
+    // Official: right-aligned "A" starts at 689 (content right 698 minus typo 9).
+    let doc = para_indent_doc("jc-right-a", "A", json!({ "align": "right" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box(&rgb, 794, 1123);
+    assert_eq!((ix, iy, iw, ih), (689, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn center_align_centers_each_wrapped_line() {
+    // Official packing: each typo line is centered in the same content box.
+    let doc = para_indent_doc("jc-center-wrap", WRAP11, json!({ "align": "center" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 100);
+    assert_text_starts_at(&rgb, 114, 132, 300);
+}
+
+#[cfg(windows)]
+#[test]
+fn right_align_shifts_each_wrapped_line() {
+    let doc = para_indent_doc("jc-right-wrap", WRAP11, json!({ "align": "right" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 104);
+    assert_text_starts_at(&rgb, 114, 132, 503);
+}
+
+#[cfg(windows)]
+#[test]
+fn left_indent_plus_center_align_stacks() {
+    // Official: left=720 narrows the box; "A" starts at 417, wrap first/later
+    // typo lines are centered in that narrower box (later line is wider
+    // because the first line wraps earlier).
+    let short = para_indent_doc(
+        "jc-leftind-center-a",
+        "A",
+        json!({ "align": "center", "left": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&short, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box(&rgb, 794, 1123);
+    assert_eq!((ix, iy, iw, ih), (417, 101, 9, 9));
+    let doc = para_indent_doc(
+        "jc-leftind-center-wrap",
+        WRAP11,
+        json!({ "align": "center", "left": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 146);
+    assert_text_starts_at(&rgb, 114, 132, 301);
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_plus_center_uses_first_and_rest_boxes() {
+    // Official: first typo line centered in the firstLine box, later lines
+    // centered in the full left box.
+    let doc = para_indent_doc(
+        "jc-firstline-center-wrap",
+        WRAP11,
+        json!({ "align": "center", "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 146);
+    assert_text_starts_at(&rgb, 114, 132, 277);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_indent_plus_center_uses_first_and_rest_boxes() {
+    // Official: first typo line centered in the full box at the margin,
+    // later lines centered in the hanging (left) box.
+    let doc = para_indent_doc(
+        "jc-hanging-center-wrap",
+        WRAP11,
+        json!({ "align": "center", "left": 720, "hanging": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 100);
+    assert_text_starts_at(&rgb, 114, 132, 324);
+}
+
+#[cfg(windows)]
+#[test]
+fn right_indent_plus_center_narrows_the_content_box() {
+    let doc = para_indent_doc(
+        "jc-rightind-center-wrap",
+        WRAP11,
+        json!({ "align": "center", "right": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 98);
+    assert_text_starts_at(&rgb, 114, 132, 253);
+}
+
+#[cfg(windows)]
+#[test]
+fn left_or_first_line_plus_right_align_uses_content_right() {
+    // Official: short right-aligned "A" still ends at content right 698
+    // (starts at 689) when left or firstLine indent only shrinks the first
+    // box from the left.
+    for (tag, fmt) in [
+        ("jc-leftind-right-a", json!({ "align": "right", "left": 720 })),
+        (
+            "jc-firstline-right-a",
+            json!({ "align": "right", "firstLine": 720 }),
+        ),
+    ] {
+        let doc = para_indent_doc(tag, "A", fmt);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+        let (ix, iy, iw, ih) = ink_box(&rgb, 794, 1123);
+        assert_eq!((ix, iy, iw, ih), (689, 101, 9, 9), "tag={tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 fn auto_double_line_spacing_grows_second_paragraph() {
     let src = tmp("line-auto-src");
     run_ok(json!({
