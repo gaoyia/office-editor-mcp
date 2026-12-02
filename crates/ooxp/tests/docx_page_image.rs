@@ -9644,3 +9644,29 @@ fn official_latin_trpr_tcpr_shd_color_auto_noops() {
         assert_eq!(got, table_rgb, "tcPr no-op should match the one-cell Hello table: {tag}");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_tr_hidden_jc_left_start_noops() {
+    // Official Export of hidden on or off, and of row jc left/start, on a short
+    // first/only-page one-cell Hello table is pixel-identical to omitted (the
+    // hidden row is still painted). Row jc center/right, a default-looking
+    // tcMar or tblCellMar, and tblCellSpacing 0 were measured and are not
+    // invented.
+    let table_base = create_table("tr-hidden-jc-base", vec![vec!["Hello"]]);
+    let (_, _, table_rgb) = decode_png(&export(&table_base, "page:1").unwrap());
+    let cases: &[(&str, &str)] = &[
+        ("tr-hidden-off", r#"<w:hidden w:val="0"/>"#),
+        ("tr-hidden-on", "<w:hidden/>"),
+        ("tr-jc-left", r#"<w:jc w:val="left"/>"#),
+        ("tr-jc-start", r#"<w:jc w:val="start"/>"#),
+    ];
+    for (tag, child) in cases {
+        let src = create_table(&format!("{tag}-src"), vec![vec!["Hello"]]);
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen("<w:tr>", &format!("<w:tr><w:trPr>{child}</w:trPr>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(got, table_rgb, "trPr no-op should match the one-cell Hello table: {tag}");
+    }
+}

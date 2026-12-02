@@ -12330,6 +12330,33 @@ fn parse_plain_row(
                             // packing are not invented.
                             let _ = parse_on_off(p, true)?;
                         }
+                        "hidden" => {
+                            // Official hidden on or off still paints this short
+                            // one-cell Hello row. Hidden-row packing is not invented.
+                            let _ = parse_on_off(p, true)?;
+                        }
+                        "jc" => {
+                            // Official left/start is a no-op on this short auto
+                            // one-cell Hello table. center/right move the table
+                            // and are not invented.
+                            if p.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut seen = false;
+                            for (name, value) in p.attrs.iter() {
+                                if local_of(name) != "val" || seen {
+                                    return Err(unsupported());
+                                }
+                                seen = true;
+                                match value.as_str() {
+                                    "left" | "start" => {}
+                                    _ => return Err(unsupported()),
+                                }
+                            }
+                            if !seen {
+                                return Err(unsupported());
+                            }
+                        }
                         "cnfStyle" => {}
                         "trPrChange" => ignore_pr_change(p, "trPr")?,
                         _ => return Err(unsupported()),
