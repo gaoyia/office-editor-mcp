@@ -9291,8 +9291,9 @@ fn w_50_halves_typo_advances_at_the_same_baseline() {
 
 #[cfg(windows)]
 #[test]
-fn w_200_at_16pt_is_not_implemented() {
-    // Official typo scale is measured at default 11 pt only; other sizes stay NI.
+fn w_200_at_16pt_doubles_typo_advances_at_the_same_baseline() {
+    // Official w:w is horizontal scale only (measured at 11 pt and 22 pt).
+    // The same transform applies at 16 pt; do not invent a vertical size change.
     let src = create_text("w-200-16pt-src", "Hello");
     let doc = rewrite_document_xml(&src, "w-200-16pt", |xml| {
         xml.replacen(
@@ -9301,8 +9302,27 @@ fn w_200_at_16pt_is_not_implemented() {
             1,
         )
     });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let base_src = create_text("w-200-16pt-base-src", "Hello");
+    let base = rewrite_document_xml(&base_src, "w-200-16pt-base", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, bw, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(w > bw + 10, "val=200 at 16 pt should be wider, base_w={bw} w={w}");
+    assert!(
+        (y as i32 - by as i32).abs() <= 1,
+        "same typo top, base_y={by} y={y}"
+    );
+    assert!(
+        (h as i32 - bh as i32).abs() <= 2,
+        "height unchanged, base_h={bh} h={h}"
+    );
 }
 
 #[cfg(windows)]
@@ -11565,4 +11585,165 @@ fn demo_word_pageref_later_page_uses_printed_number() {
     };
     assert_ne!(line1(&p1), line1(&same), "PAGEREF must show page 2, not 1");
 }
+
+#[cfg(windows)]
+fn demo_word_typo_doc(tag: &str, runs: serde_json::Value) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "runs": runs }] }
+    }));
+    src
+}
+
+#[cfg(windows)]
+fn yellow_box(rgb: &[u8]) -> Option<(u32, u32, u32, u32)> {
+    let mut minx = 794u32;
+    let mut miny = 1123u32;
+    let mut maxx = 0u32;
+    let mut maxy = 0u32;
+    let mut any = false;
+    for y in 0..1123u32 {
+        for x in 0..794u32 {
+            let p = pixel(rgb, 794, x, y);
+            if p[0] > 200 && p[1] > 200 && p[2] < 80 {
+                any = true;
+                minx = minx.min(x);
+                miny = miny.min(y);
+                maxx = maxx.max(x);
+                maxy = maxy.max(y);
+            }
+        }
+    }
+    if any {
+        Some((minx, miny, maxx, maxy))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_scale_sz44_exports() {
+    // Official typo (pt): 窄 72.0, 正 83.1, 宽 105.0, y=99.6; widths 0.5x/1x/2x; height unscaled.
+    let src = demo_word_typo_doc("demo-word-scale-sz44", json!([
+        { "text": "窄", "scale": 50, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "1F4E79" },
+        { "text": "正", "scale": 100, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "2E75B6" },
+        { "text": "宽", "scale": 200, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "C00000" }
+    ]));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let b = ink_box(&rgb, 794, 1123);
+    assert!(b.0 <= 97, "scale line should start at the left margin, {b:?}");
+    // Official ink right ~197. Three characters at 22 pt with 0.5+1+2 scale ~ 22*3.5 pt ~ 103 px.
+    assert!(b.2 >= 90 && b.2 <= 120, "scaled 窄正宽 width should be about 100 px, {b:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_spacing_neg20_is_tighter_than_plus120() {
+    let wide = demo_word_typo_doc("demo-word-spc120", json!([
+        { "text": "密密密", "spacing": 120, "sz": 28, "color": "1F4E79" }
+    ]));
+    let tight = demo_word_typo_doc("demo-word-spc-neg20", json!([
+        { "text": "密密密", "spacing": -20, "sz": 28, "color": "33475B" }
+    ]));
+    let (_, _, w) = decode_png(&export(&wide, "page:1").unwrap());
+    let (_, _, t) = decode_png(&export(&tight, "page:1").unwrap());
+    let bw = ink_box(&w, 794, 1123);
+    let bt = ink_box(&t, 794, 1123);
+    assert!(
+        bt.2 + 8 < bw.2,
+        "negative spacing should tighten typo width, tight={bt:?} wide={bw:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_highlight_yellow_hello_fills_the_line_box() {
+    // Official highlight (pt): (72.02, 72.0, 95.18, 85.46) => (96, 96, 127, 114) at 96 dpi.
+    let src = demo_word_typo_doc("demo-word-hl-yellow", json!([
+        { "text": "Hello", "highlight": "yellow" }
+    ]));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let yb = yellow_box(&rgb).expect("expected yellow highlight fill");
+    assert!(yb.0 <= 97 && yb.1 <= 97, "highlight should start at the first-line box, {yb:?}");
+    assert!(yb.2 >= 120 && yb.3 >= 110, "highlight should cover Hello typo, {yb:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_underline_wave_hello_exports() {
+    let plain = create_text("demo-word-wave-plain", "Hello");
+    let src = demo_word_typo_doc("demo-word-wave-hello", json!([
+        { "text": "Hello", "underline": "wave" }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let bb = ink_box(&b, 794, 1123);
+    assert!(
+        bb.3 >= ba.3,
+        "wave underline should not shrink the typo box, plain={ba:?} wave={bb:?}"
+    );
+    // Official 11 pt Calibri: typo baseline ~82.44 pt (110 px), wave mid +0.97 pt.
+    // Library default-face typo ascent can sit 1-3 px higher; do not overfit that residual.
+    // Assert extra ink versus the plain typo, near the typo baseline.
+    let base = ba.1 + ba.3;
+    let y0 = base.saturating_sub(4);
+    let y1 = base.saturating_add(8).min(1123);
+    let mut extra = 0u32;
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 20,
+        "expected wave ink near the typo baseline, extra={extra} band={y0}..{y1} plain={ba:?} wave={bb:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_p24_combo_exports() {
+    let src = demo_word_typo_doc("demo-word-p24-combo", json!([
+        { "text": "窄", "scale": 50, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "1F4E79" },
+        { "text": "正", "scale": 100, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "2E75B6" },
+        { "text": "宽", "scale": 200, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "C00000" },
+        { "text": "  疏", "spacing": 120, "sz": 28, "underline": "wave", "color": "1F4E79" },
+        { "text": "密", "spacing": -20, "sz": 28, "color": "33475B" },
+        { "text": " 黄", "highlight": "yellow", "sz": 28, "bold": true }
+    ]));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let b = ink_box(&rgb, 794, 1123);
+    assert!(b.0 <= 97, "p24 typo should start at the left margin, {b:?}");
+    assert!(b.2 >= 150, "p24 combo typo should span the scaled and spaced runs, {b:?}");
+    let yb = yellow_box(&rgb).expect("p24 yellow highlight");
+    assert!(yb.3 >= 130, "p24 highlight uses the mixed 22+14 line box, {yb:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_highlight_green_stays_ni() {
+    let src = demo_word_typo_doc("demo-word-hl-green", json!([
+        { "text": "Hello", "highlight": "green" }
+    ]));
+    assert!(export(&src, "page:1").is_err(), "unofficial highlight colors stay NI");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_underline_single_stays_ni() {
+    let src = demo_word_typo_doc("demo-word-ul-single", json!([
+        { "text": "Hello", "underline": "single" }
+    ]));
+    assert!(export(&src, "page:1").is_err(), "other underline styles stay NI");
+}
+
 
