@@ -9104,3 +9104,83 @@ fn bdo_rtl_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_move_noops_match_plain_hello() {
+    // Official Export of these on a short unwrapped 11 pt Latin Hello is
+    // pixel-identical to omitted and shows no revision chrome.
+    let base = create_text("move-noop-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let run = "<w:r><w:t>Hello</w:t></w:r>";
+    let tc = r#"w:id="0" w:author="Author" w:date="2026-12-02T00:00:00Z""#;
+    for (tag, wrapped) in [
+        ("moveto-hello", format!("<w:moveTo {tc}>{run}</w:moveTo>")),
+        (
+            "moveto-range",
+            format!(
+                r#"<w:moveToRangeStart {tc} w:name="move1"/>{run}<w:moveToRangeEnd w:id="0"/>"#
+            ),
+        ),
+        (
+            "movefrom-range",
+            format!(
+                r#"<w:moveFromRangeStart {tc} w:name="move1"/>{run}<w:moveFromRangeEnd w:id="0"/>"#
+            ),
+        ),
+        (
+            "rprchange-empty",
+            format!(
+                r#"<w:r><w:rPr><w:rPrChange {tc}><w:rPr/></w:rPrChange></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        ),
+        (
+            "rprchange-old-bold",
+            format!(
+                r#"<w:r><w:rPr><w:rPrChange {tc}><w:rPr><w:b/></w:rPr></w:rPrChange></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        ),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| xml.replacen(run, &wrapped, 1));
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(&wrapped));
+        assert_eq!(rgb, base_rgb, "move/change no-op should match Hello: {tag}");
+    }
+    for (tag, child) in [
+        (
+            "pprchange-empty",
+            format!(r#"<w:pPrChange {tc}><w:pPr/></w:pPrChange>"#),
+        ),
+        (
+            "pprchange-old-right",
+            format!(r#"<w:pPrChange {tc}><w:pPr><w:jc w:val="right"/></w:pPr></w:pPrChange>"#),
+        ),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = inject_ppr_child(&src, tag, &child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(&child));
+        assert_eq!(rgb, base_rgb, "pPrChange no-op should match Hello: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn official_latin_movefrom_omits_text() {
+    // Official Export of wrapper moveFrom Hello is a blank page: no ink, no marks.
+    let src = create_text("movefrom-hello-src", "Hello");
+    let doc = rewrite_document_xml(&src, "movefrom-hello", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            concat!(
+                r#"<w:moveFrom w:id="0" w:author="Author" w:date="2026-12-02T00:00:00Z">"#,
+                r#"<w:r><w:t>Hello</w:t></w:r></w:moveFrom>"#,
+            ),
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(
+        rgb.chunks(3).all(|px| px == [255, 255, 255]),
+        "moveFrom Hello should paint no ink"
+    );
+}

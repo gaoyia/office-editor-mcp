@@ -3950,6 +3950,9 @@ fn paragraph_kind(
             "commentRangeStart" | "commentRangeEnd" => has_comment = true,
             "sdt" => has_sdt = true,
             "bookmarkStart" | "bookmarkEnd" => ignore_bookmark(child)?,
+            "moveFromRangeStart" | "moveFromRangeEnd" | "moveToRangeStart" | "moveToRangeEnd" => {
+                ignore_move_range(child)?;
+            }
             "proofErr" => ignore_proof_err(child)?,
             _ => return Err(unsupported()),
         }
@@ -5761,6 +5764,9 @@ fn push_para_parts_with_fields(
                 push_inline_sdt(pkg, doc_part, child, dpi, defaults, parts, floats)?;
             }
             "bookmarkStart" | "bookmarkEnd" => ignore_bookmark(child)?,
+            "moveFromRangeStart" | "moveFromRangeEnd" | "moveToRangeStart" | "moveToRangeEnd" => {
+                ignore_move_range(child)?;
+            }
             "proofErr" => ignore_proof_err(child)?,
             "fldSimple" => {
                 if open.is_some() {
@@ -6607,17 +6613,57 @@ fn unwrap_inline_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>,
             accept_named_wrapper(el, &["uri", "element"])?;
             el.element_children().collect()
         }
-        "ins" => {
+        "ins" | "moveTo" => {
             accept_track_change(el)?;
             el.element_children().collect()
         }
-        "del" => {
-            // Official Export omits deleted text; markup paint is not invented.
+        "del" | "moveFrom" => {
+            // Official Export omits deleted and moveFrom text; markup paint is not invented.
             accept_track_change(el)?;
             Vec::new()
         }
         _ => return Ok(None),
     }))
+}
+
+fn ignore_move_range(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    match el.local_name() {
+        "moveFromRangeStart" | "moveToRangeStart" => {
+            let mut id = false;
+            let mut name = false;
+            for (n, _) in el.attrs.iter() {
+                match local_of(n) {
+                    "id" => id = true,
+                    "name" => name = true,
+                    "author" | "date" => {}
+                    _ => return Err(unsupported()),
+                }
+            }
+            if !id || !name {
+                return Err(unsupported());
+            }
+        }
+        "moveFromRangeEnd" | "moveToRangeEnd" => {
+            let mut id = false;
+            for (n, _) in el.attrs.iter() {
+                if local_of(n) != "id" {
+                    return Err(unsupported());
+                }
+                if id {
+                    return Err(unsupported());
+                }
+                id = true;
+            }
+            if !id {
+                return Err(unsupported());
+            }
+        }
+        _ => return Err(unsupported()),
+    }
+    Ok(())
 }
 
 fn ignore_bookmark(el: &Element) -> Result<(), Error> {
@@ -7016,6 +7062,15 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
             }
             // Paragraph-mark rPr does not paint body runs. Official color and 16 pt
             // on the mark are pixel-identical to omitted on a short Latin Hello.
+            "pPrChange" => {
+                // Official Export ignores historic pPr; property-change packing is not invented.
+                accept_track_change(child)?;
+                let mut kids = child.element_children();
+                let inner = kids.next().ok_or_else(unsupported)?;
+                if kids.next().is_some() || inner.local_name() != "pPr" {
+                    return Err(unsupported());
+                }
+            }
             "rPr" => {}
             "sectPr" => {}
             _ => return Err(unsupported()),
@@ -7288,6 +7343,15 @@ fn parse_plain_rpr(
                 | "DefaultParagraphFont" => {}
                 _ => return Err(unsupported()),
             },
+            "rPrChange" => {
+                // Official Export ignores historic rPr; property-change packing is not invented.
+                accept_track_change(child)?;
+                let mut kids = child.element_children();
+                let inner = kids.next().ok_or_else(unsupported)?;
+                if kids.next().is_some() || inner.local_name() != "rPr" {
+                    return Err(unsupported());
+                }
+            }
             _ => return Err(unsupported()),
         }
     }
