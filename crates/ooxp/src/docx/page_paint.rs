@@ -3934,10 +3934,7 @@ fn paragraph_kind(
     let mut i = 0;
     while i < pending.len() {
         let child = pending[i];
-        if child.local_name() == "dir" {
-            // Official dir=ltr is pixel-identical to omitted on a short Latin Hello.
-            accept_dir_ltr(child)?;
-            let inners: Vec<&Element> = child.element_children().collect();
+        if let Some(inners) = unwrap_inline_markup(child)? {
             pending.splice(i..=i, inners);
             continue;
         }
@@ -5711,9 +5708,7 @@ fn push_para_parts_with_fields(
     let mut i = 0;
     while i < pending.len() {
         let child = pending[i];
-        if child.local_name() == "dir" {
-            accept_dir_ltr(child)?;
-            let inners: Vec<&Element> = child.element_children().collect();
+        if let Some(inners) = unwrap_inline_markup(child)? {
             pending.splice(i..=i, inners);
             continue;
         }
@@ -6562,6 +6557,67 @@ fn accept_dir_ltr(el: &Element) -> Result<(), Error> {
         "ltr" => Ok(()),
         _ => Err(unsupported()),
     }
+}
+
+fn accept_named_wrapper(el: &Element, required: &[&str]) -> Result<(), Error> {
+    let mut seen = vec![false; required.len()];
+    for (name, value) in el.attrs.iter() {
+        let local = local_of(name);
+        match required.iter().position(|item| *item == local) {
+            Some(i) if !value.is_empty() && !seen[i] => seen[i] = true,
+            _ => return Err(unsupported()),
+        }
+    }
+    if seen.iter().any(|ok| !*ok) {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn accept_track_change(el: &Element) -> Result<(), Error> {
+    let mut seen_id = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "id" => {
+                if seen_id || value.is_empty() {
+                    return Err(unsupported());
+                }
+                seen_id = true;
+            }
+            "author" | "date" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    if !seen_id {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// Official Export of these wrappers on a short Latin Hello is a no-op, except
+/// `del`, which official omits entirely (no revision chrome). `bdo` rtl packing
+/// was measured and is not invented.
+fn unwrap_inline_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>, Error> {
+    Ok(Some(match el.local_name() {
+        "dir" | "bdo" => {
+            accept_dir_ltr(el)?;
+            el.element_children().collect()
+        }
+        "smartTag" | "customXml" => {
+            accept_named_wrapper(el, &["uri", "element"])?;
+            el.element_children().collect()
+        }
+        "ins" => {
+            accept_track_change(el)?;
+            el.element_children().collect()
+        }
+        "del" => {
+            // Official Export omits deleted text; markup paint is not invented.
+            accept_track_change(el)?;
+            Vec::new()
+        }
+        _ => return Ok(None),
+    }))
 }
 
 fn ignore_bookmark(el: &Element) -> Result<(), Error> {

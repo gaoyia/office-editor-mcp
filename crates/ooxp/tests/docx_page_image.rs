@@ -9030,3 +9030,77 @@ fn dir_rtl_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_rev_noops_match_plain_hello() {
+    // Official Export of these wrappers on a short unwrapped 11 pt Latin Hello
+    // is pixel-identical to omitted and shows no revision chrome.
+    let base = create_text("rev-noop-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let run = "<w:r><w:t>Hello</w:t></w:r>";
+    for (tag, wrapped) in [
+        (
+            "smarttag-hello",
+            format!(
+                r#"<w:smartTag w:uri="urn:schemas-microsoft-com:office:smarttags" w:element="place">{run}</w:smartTag>"#
+            ),
+        ),
+        (
+            "ins-hello",
+            format!(
+                r#"<w:ins w:id="0" w:author="Author" w:date="2026-12-02T00:00:00Z">{run}</w:ins>"#
+            ),
+        ),
+        (
+            "customxml-hello",
+            format!(
+                r#"<w:customXml w:uri="http://example.com/custom" w:element="item">{run}</w:customXml>"#
+            ),
+        ),
+        ("bdo-ltr", format!(r#"<w:bdo w:val="ltr">{run}</w:bdo>"#)),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| xml.replacen(run, &wrapped, 1));
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(&wrapped));
+        assert_eq!(rgb, base_rgb, "wrapper no-op should match Hello: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn official_latin_del_omits_text() {
+    // Official Export of a deleted Hello is a blank page: no ink, no revision marks.
+    let src = create_text("del-hello-src", "Hello");
+    let doc = rewrite_document_xml(&src, "del-hello", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            concat!(
+                r#"<w:del w:id="0" w:author="Author" w:date="2026-12-02T00:00:00Z">"#,
+                r#"<w:r><w:delText>Hello</w:delText></w:r></w:del>"#,
+            ),
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(
+        rgb.chunks(3).all(|px| px == [255, 255, 255]),
+        "deleted Hello should paint no ink"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn bdo_rtl_is_not_implemented() {
+    // Official bdo=rtl reversed the Hello glyphs; packing is not invented.
+    let src = create_text("bdo-rtl-src", "Hello");
+    let doc = rewrite_document_xml(&src, "bdo-rtl", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>Hello</w:t></w:r></w:bdo>"#,
+            1,
+        )
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
