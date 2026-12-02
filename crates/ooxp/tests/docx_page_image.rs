@@ -7984,3 +7984,91 @@ fn two_col_hanging_column_break_uses_hanging_box_in_column_two() {
     assert_text_starts_at(&rgb, 96, 114, 96);
     assert_text_starts_at_from(&rgb, 96, 114, 180, 469);
 }
+
+#[cfg(windows)]
+#[test]
+fn no_break_hyphen_paints_as_a_hyphen() {
+    // Official: w:noBreakHyphen in A + hyphen + B is identical to "A-B" at 96 dpi.
+    // A at 96, B at 108.99. Wrapping at that hyphen was not official-exported.
+    let src = create_text("nobr-hyphen-src", "AB");
+    let doc = rewrite_document_xml(&src, "nobr-hyphen", |xml| {
+        xml.replacen("<w:t>AB</w:t>", "<w:t>A</w:t><w:noBreakHyphen/><w:t>B</w:t>", 1)
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let hyphen = create_text("hyphen-ab-ctrl", "A-B");
+    let (_, _, rgb2) = decode_png(&export(&hyphen, "page:1").unwrap());
+    assert_eq!(rgb, rgb2, "noBreakHyphen must paint identically to A-B on a short line");
+}
+
+#[cfg(windows)]
+#[test]
+fn soft_hyphen_is_omitted_when_the_line_does_not_wrap() {
+    // Official: Hel + softHyphen + lo is pixel-identical to Hello when the line does not wrap.
+    let src = create_text("soft-hyphen-src", "Hello");
+    let doc = rewrite_document_xml(&src, "soft-hyphen", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:t>Hel</w:t><w:softHyphen/><w:t>lo</w:t>",
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn caps_paints_uppercase_at_the_same_typo_origin() {
+    // Official: w:caps turns Hello into HELLO at the same 11 pt origin 96 / y 109.92.
+    let src = create_text("caps-hello-src", "Hello");
+    let doc = rewrite_document_xml(&src, "caps-hello", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:rPr><w:caps/></w:rPr><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    // Official ink of HELLO extends to x=133; "Hello" only to 126.
+    assert!(
+        first_text_x_from(&rgb, 96, 114, 128) <= 133,
+        "uppercase ink should reach the official HELLO right edge"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn run_spacing_60_adds_four_px_after_each_character() {
+    // Official: w:spacing val=60 (4 px at 96 dpi) after each typo advance.
+    // H stays at 96; e moves from 105.16 to 109.13.
+    let src = create_text("charspace-60-src", "Hello");
+    let doc = rewrite_document_xml(&src, "charspace-60", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:spacing w:val="60"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 106, 109);
+}
+
+#[cfg(windows)]
+#[test]
+fn run_spacing_120_adds_eight_px_after_each_character() {
+    // Official: w:spacing val=120 (8 px). H at 96, e at 113.14.
+    let src = create_text("charspace-120-src", "Hello");
+    let doc = rewrite_document_xml(&src, "charspace-120", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:spacing w:val="120"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 106, 113);
+}

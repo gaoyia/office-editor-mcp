@@ -259,6 +259,7 @@ struct TextLine {
     bold: bool,
     italic: bool,
     super_script: bool,
+    char_spacing_twip: i64,
 }
 
 #[derive(Clone)]
@@ -2105,7 +2106,26 @@ fn typo_rows_of_text(
         if line.text.contains('\n') {
             return Err(unsupported());
         }
+        if line.char_spacing_twip != 0 || line.has_no_break_hyphen || line.has_soft_hyphen {
+            return Err(unsupported());
+        }
         return Ok(vec![line.text.clone()]);
+    }
+    if line.char_spacing_twip != 0 || line.has_no_break_hyphen || line.has_soft_hyphen {
+        let w = typo_width_spaced(
+            &line.text,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+            line.char_spacing_twip,
+        )?;
+        if w <= first_w {
+            return Ok(vec![line.text.clone()]);
+        }
+        // Wrapping plus character spacing or hyphen marks was not official-exported.
+        return Err(unsupported());
     }
     wrap_text_lines_var(
         &line.text,
@@ -2147,6 +2167,9 @@ fn place_text_row(
         if line.indent_right != 0 {
             return Err(unsupported());
         }
+        if line.char_spacing_twip != 0 || line.has_no_break_hyphen || line.has_soft_hyphen {
+            return Err(unsupported());
+        }
         let segs = tab_segments(
             row,
             typo_left,
@@ -2171,6 +2194,7 @@ fn place_text_row(
                 bold: line.bold,
                 italic: line.italic,
                 super_script: false,
+                char_spacing_twip: 0,
             });
         }
         return Ok(());
@@ -2200,6 +2224,7 @@ fn place_text_row(
         bold: line.bold,
         italic: line.italic,
         super_script: false,
+        char_spacing_twip: line.char_spacing_twip,
     });
     Ok(())
 }
@@ -2456,6 +2481,34 @@ fn typo_width_twip(
     };
     let px = typo_width_mixed(text, &ascii, east.as_ref());
     Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
+}
+
+fn typo_width_spaced(
+    text: &str,
+    sz: u32,
+    fonts: &RunFonts,
+    dpi: RenderDpi,
+    bold: bool,
+    italic: bool,
+    spacing_twip: i64,
+) -> Result<i64, Error> {
+    let base = typo_width_twip(text, sz, fonts, dpi, bold, italic)?;
+    let n = i64::try_from(text.chars().count()).map_err(|_| unsupported())?;
+    Ok(base.saturating_add(spacing_twip.saturating_mul(n)))
+}
+
+fn apply_caps_ascii(text: &str) -> Result<String, Error> {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_ascii_alphabetic() {
+            out.push(ch.to_ascii_uppercase());
+        } else if ch.is_alphabetic() {
+            return Err(unsupported());
+        } else {
+            out.push(ch);
+        }
+    }
+    Ok(out)
 }
 
 fn fit_text_chunk(
@@ -2765,6 +2818,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                     bold: *bold,
                     italic: *italic,
                     super_script: *super_script,
+                    char_spacing_twip: 0,
                 });
             }
             MixedSeg::Image {
@@ -2838,6 +2892,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                             bold: *bold,
                             italic: *italic,
                             super_script: false,
+                            char_spacing_twip: 0,
                         });
                     }
                 }
@@ -2892,6 +2947,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                         bold: *bold,
                         italic: *italic,
                         super_script: false,
+                        char_spacing_twip: 0,
                     });
                 }
             }
@@ -3254,6 +3310,9 @@ struct PendingText {
     indent_first_delta: i64,
     indent_right: i64,
     tab_stop_twip: i64,
+    char_spacing_twip: i64,
+    has_no_break_hyphen: bool,
+    has_soft_hyphen: bool,
 }
 
 /// OOXML `w:spacing/@w:line` + `@w:lineRule`。缺省 `auto/240` 与历史单倍行距相同。
@@ -3444,6 +3503,9 @@ enum InlinePart {
         fonts_set: bool,
         super_script: bool,
         line_sz: u32,
+        char_spacing_twip: i64,
+        has_no_break_hyphen: bool,
+        has_soft_hyphen: bool,
     },
     NoteRef {
         kind: super::para::NoteKind,
@@ -3773,6 +3835,30 @@ fn paragraph_kind(
                 }
             }
         }
+        if let Some(InlinePart::Text {
+            char_spacing_twip,
+            has_no_break_hyphen,
+            has_soft_hyphen,
+            text,
+            ..
+        }) = parts.first()
+        {
+            if *char_spacing_twip != 0 || *has_no_break_hyphen || *has_soft_hyphen {
+                match flow.jc {
+                    None | Some(AlignPara::Left) => {}
+                    _ => return Err(unsupported()),
+                }
+                if flow.indent_right != 0
+                    || text.contains('\t')
+                    || text.contains('\n')
+                    || text.contains('\u{0c}')
+                    || text.contains('\u{0e}')
+                    || !floats.is_empty()
+                {
+                    return Err(unsupported());
+                }
+            }
+        }
         let para = match parts.pop().ok_or_else(unsupported)? {
             InlinePart::Text {
                 text,
@@ -3786,6 +3872,9 @@ fn paragraph_kind(
                 italic_set,
                 sz_set,
                 fonts_set,
+                char_spacing_twip,
+                has_no_break_hyphen,
+                has_soft_hyphen,
                 ..
             } => StoryPara::Text(PendingText {
                 text,
@@ -3812,6 +3901,9 @@ fn paragraph_kind(
                 indent_right: flow.indent_right,
                 tab_stop_twip: parse_default_tab_stop(pkg, doc_part)?,
                 super_script: false,
+                char_spacing_twip,
+                has_no_break_hyphen,
+                has_soft_hyphen,
             }),
             InlinePart::Image {
                 cx_emu,
@@ -3843,6 +3935,20 @@ fn paragraph_kind(
         return Ok(StoryItem { para, floats });
     }
     if flow.indent_first_delta != 0 || flow.indent_right != 0 {
+        return Err(unsupported());
+    }
+    if parts.iter().any(|part| {
+        matches!(
+            part,
+            InlinePart::Text {
+                char_spacing_twip,
+                has_no_break_hyphen,
+                has_soft_hyphen,
+                ..
+            } if *char_spacing_twip != 0 || *has_no_break_hyphen || *has_soft_hyphen
+        )
+    }) {
+        // Mixed-run packing around caps/spacing or hyphen marks was not official-exported.
         return Err(unsupported());
     }
     Ok(StoryItem {
@@ -4449,6 +4555,7 @@ fn place_note_def(
                     bold: text.bold,
                     italic: text.italic,
                     super_script: text.super_script,
+                    char_spacing_twip: 0,
                 });
                 *y = y.saturating_add(adv).saturating_add(text.after_twip.max(0));
             }
@@ -4547,6 +4654,9 @@ fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Result<Vec<Inli
                     fonts_set: *fonts_set,
                     super_script: true,
                     line_sz: *sz,
+                    char_spacing_twip: 0,
+                    has_no_break_hyphen: false,
+                    has_soft_hyphen: false,
                 });
             }
             other => out.push(other.clone()),
@@ -4759,6 +4869,9 @@ fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<InlinePart>
                         fonts_set: *fonts_set,
                         super_script: false,
                         line_sz: *sz,
+                        char_spacing_twip: 0,
+                        has_no_break_hyphen: false,
+                        has_soft_hyphen: false,
                     });
                 }
             }
@@ -4937,6 +5050,9 @@ fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 fonts_set,
                 super_script,
                 line_sz,
+                char_spacing_twip,
+                has_no_break_hyphen,
+                has_soft_hyphen,
                 ..
             },
             InlinePart::Text {
@@ -4952,6 +5068,9 @@ fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 fonts_set: fonts_set2,
                 super_script: super_script2,
                 line_sz: line_sz2,
+                char_spacing_twip: spacing2,
+                has_no_break_hyphen: nobr2,
+                has_soft_hyphen: soft2,
                 ..
             },
         ) => {
@@ -4968,6 +5087,9 @@ fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && fonts_set == fonts_set2
                 && super_script == super_script2
                 && line_sz == line_sz2
+                && char_spacing_twip == spacing2
+                && has_no_break_hyphen == nobr2
+                && has_soft_hyphen == soft2
         }
         _ => false,
     }
@@ -5008,6 +5130,10 @@ fn push_resolved_text(
     italic_set: bool,
     sz_set: bool,
     fonts_set: bool,
+    caps: bool,
+    char_spacing_twip: i64,
+    has_no_break_hyphen: bool,
+    has_soft_hyphen: bool,
 ) -> Result<(), Error> {
     if text.chars().any(|ch| ch.is_control() && ch != '\n' && ch != '\t' && ch != '\u{0c}' && ch != '\u{0e}') {
         return Err(unsupported());
@@ -5015,6 +5141,7 @@ fn push_resolved_text(
     if text.is_empty() {
         return Ok(());
     }
+    let text = if caps { apply_caps_ascii(&text)? } else { text };
     parts.push(InlinePart::Text {
         text,
         sz,
@@ -5029,6 +5156,9 @@ fn push_resolved_text(
         fonts_set,
         super_script: false,
         line_sz: sz,
+        char_spacing_twip,
+        has_no_break_hyphen,
+        has_soft_hyphen,
     });
     Ok(())
 }
@@ -5053,6 +5183,7 @@ fn emit_field_part(
         let text = resolve_field_instr(instr, cached, ctx)?;
         push_resolved_text(
             parts, text, sz, fonts, color, color_set, bold, bold_set, italic, italic_set, sz_set, fonts_set,
+            false, 0, false, false,
         )
     } else {
         let _ = resolve_field_instr(
@@ -5175,6 +5306,10 @@ fn push_para_parts_with_fields(
                 let mut italic_set = false;
                 let mut sz_set = false;
                 let mut fonts_set = false;
+                let mut caps = false;
+                let mut spacing_twip = 0i64;
+                let mut has_no_break_hyphen = false;
+                let mut has_soft_hyphen = false;
                 let mut pending_text = String::new();
                 let mut saw_text = false;
                 let mut handled_field = false;
@@ -5192,6 +5327,8 @@ fn push_para_parts_with_fields(
                             &mut italic_set,
                             &mut sz_set,
                             &mut fonts_set,
+                            &mut caps,
+                            &mut spacing_twip,
                         )?,
                         "fldChar" => {
                             handled_field = true;
@@ -5267,6 +5404,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
                                 )?;
                                 saw_text = false;
                             }
@@ -5305,6 +5443,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
                                 )?;
                                 saw_text = false;
                             }
@@ -5363,6 +5502,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
                                 )?;
                                 saw_text = false;
                             }
@@ -5403,6 +5543,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
                                 )?;
                                 saw_text = false;
                             }
@@ -5426,6 +5567,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
                                 )?;
                                 saw_text = false;
                             }
@@ -5449,6 +5591,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
                                 )?;
                                 saw_text = false;
                             }
@@ -5500,11 +5643,38 @@ fn push_para_parts_with_fields(
                             pending_text.push('\t');
                             saw_text = true;
                         }
-                        "noBreakHyphen" | "softHyphen" | "sym" | "object" => {
+                        "noBreakHyphen" => {
+                            if open.is_some() || handled_field {
+                                return Err(unsupported());
+                            }
+                            if grandchild.element_children().next().is_some()
+                                || !grandchild.attrs.is_empty()
+                            {
+                                return Err(unsupported());
+                            }
+                            pending_text.push('-');
+                            has_no_break_hyphen = true;
+                            saw_text = true;
+                        }
+                        "softHyphen" => {
+                            if open.is_some() || handled_field {
+                                return Err(unsupported());
+                            }
+                            if grandchild.element_children().next().is_some()
+                                || !grandchild.attrs.is_empty()
+                            {
+                                return Err(unsupported());
+                            }
+                            has_soft_hyphen = true;
+                        }
+                        "sym" | "object" => {
                             return Err(unsupported())
                         }
                         _ => return Err(unsupported()),
                     }
+                }
+                if handled_field && (caps || spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen) {
+                    return Err(unsupported());
                 }
                 if !handled_field && saw_text {
                     push_resolved_text(
@@ -5520,6 +5690,7 @@ fn push_para_parts_with_fields(
                         italic_set,
                         sz_set,
                         fonts_set,
+                        caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen,
                     )?;
                 }
             }
@@ -5551,6 +5722,10 @@ fn push_run_parts(
     let mut italic_set = false;
     let mut sz_set = false;
     let mut fonts_set = false;
+    let mut caps = false;
+    let mut spacing_twip = 0i64;
+    let _has_no_break_hyphen = false;
+    let _has_soft_hyphen = false;
     let mut pending_text = String::new();
     let mut saw_text = false;
     for child in run.element_children() {
@@ -5567,6 +5742,8 @@ fn push_run_parts(
                 &mut italic_set,
                 &mut sz_set,
                 &mut fonts_set,
+                &mut caps,
+                &mut spacing_twip,
             )?,
             "t" => {
                 saw_text = true;
@@ -5592,6 +5769,9 @@ fn push_run_parts(
                             fonts_set,
                             super_script: false,
                             line_sz: sz,
+                            char_spacing_twip: 0,
+                            has_no_break_hyphen: false,
+                            has_soft_hyphen: false,
                         });
                     }
                     saw_text = false;
@@ -5637,6 +5817,9 @@ fn push_run_parts(
                 fonts_set,
                 super_script: false,
                 line_sz: sz,
+                char_spacing_twip: 0,
+                has_no_break_hyphen: false,
+                has_soft_hyphen: false,
             });
         }
     }
@@ -5842,6 +6025,8 @@ fn parse_plain_rpr(
     italic_set: &mut bool,
     sz_set: &mut bool,
     fonts_set: &mut bool,
+    caps: &mut bool,
+    spacing_twip: &mut i64,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
     let mut bold_cs: Option<bool> = None;
@@ -5890,6 +6075,30 @@ fn parse_plain_rpr(
             "iCs" => italic_cs = Some(parse_on_off(child, true)?),
             "noProof" => {}
             "lang" => {}
+            "caps" => *caps = parse_on_off(child, true)?,
+            "spacing" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    let n = parse_twip(value)?;
+                    if n < 0 {
+                        return Err(unsupported());
+                    }
+                    *spacing_twip = n;
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
             "rStyle" => match child.attr_local("val").unwrap_or("") {
                 "FootnoteReference" | "EndnoteReference" | "FootnoteText" | "EndnoteText"
                 | "CommentReference" | "CommentText" => {}
@@ -6224,6 +6433,7 @@ fn place_comment_balloons(
                     bold: true,
                     italic: false,
                     super_script: false,
+                    char_spacing_twip: 0,
                 });
                 ty = ty.saturating_add(author_adv);
             }
@@ -6242,6 +6452,7 @@ fn place_comment_balloons(
                     bold: false,
                     italic: false,
                     super_script: false,
+                    char_spacing_twip: 0,
                 });
                 ty = ty.saturating_add(text_adv);
             }
@@ -6440,40 +6651,60 @@ fn paint_text(
         )?)
     };
     let body_w = f64::from(twip_px_unclamped(line.body_w_twip, dpi)?);
-    if typo_width_mixed(&line.text, &ascii, east.as_ref()) > body_w {
+    let spacing_px = f64::from(line.char_spacing_twip as i32) * f64::from(dpi.get()) / 1440.0;
+    let n_chars = line.text.chars().count() as f64;
+    if typo_width_mixed(&line.text, &ascii, east.as_ref()) + spacing_px * n_chars > body_w {
         return Err(unsupported());
     }
     let mut x = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
     let y = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
-    let mut buf = String::new();
-    let mut current_is_ea: Option<bool> = None;
-    for ch in line.text.chars() {
-        let is_ea = is_east_asia_char(ch);
-        if current_is_ea != Some(is_ea) && !buf.is_empty() {
+    if line.char_spacing_twip == 0 {
+        let mut buf = String::new();
+        let mut current_is_ea: Option<bool> = None;
+        for ch in line.text.chars() {
+            let is_ea = is_east_asia_char(ch);
+            if current_is_ea != Some(is_ea) && !buf.is_empty() {
+                let face = if current_is_ea == Some(true) {
+                    east.as_ref().unwrap_or(&ascii)
+                } else {
+                    &ascii
+                };
+                let adv = face.typo_width(&buf);
+                face.draw(&buf, x, y, line.color, |px, py, color, cov| {
+                    blend(rgb, width, height, px, py, color, cov);
+                });
+                x += adv;
+                buf.clear();
+            }
+            current_is_ea = Some(is_ea);
+            buf.push(ch);
+        }
+        if !buf.is_empty() {
             let face = if current_is_ea == Some(true) {
                 east.as_ref().unwrap_or(&ascii)
             } else {
                 &ascii
             };
-            let adv = face.typo_width(&buf);
             face.draw(&buf, x, y, line.color, |px, py, color, cov| {
                 blend(rgb, width, height, px, py, color, cov);
             });
-            x += adv;
-            buf.clear();
         }
-        current_is_ea = Some(is_ea);
-        buf.push(ch);
+        return Ok(());
     }
-    if !buf.is_empty() {
-        let face = if current_is_ea == Some(true) {
+    let x0 = x;
+    let mut prefix = String::new();
+    for (i, ch) in line.text.chars().enumerate() {
+        let face = if is_east_asia_char(ch) {
             east.as_ref().unwrap_or(&ascii)
         } else {
             &ascii
         };
-        face.draw(&buf, x, y, line.color, |px, py, color, cov| {
+        let xch = x0 + typo_width_mixed(&prefix, &ascii, east.as_ref()) + spacing_px * (i as f64);
+        let s = ch.to_string();
+        face.draw(&s, xch, y, line.color, |px, py, color, cov| {
             blend(rgb, width, height, px, py, color, cov);
         });
+        prefix.push(ch);
     }
     Ok(())
 }
@@ -7172,6 +7403,8 @@ fn render_text_watermark(
     let mut italic_set = false;
     let mut sz_set = false;
     let mut fonts_set = false;
+    let mut caps = false;
+    let mut spacing_twip = 0i64;
     let mut saw_rpr = false;
     for child in content.element_children() {
         match child.local_name() {
@@ -7198,6 +7431,8 @@ fn render_text_watermark(
                                             &mut italic_set,
                                             &mut sz_set,
                                             &mut fonts_set,
+                                            &mut caps,
+                                            &mut spacing_twip,
                                         )?;
                                         saw_rpr = true;
                                     }
@@ -7222,6 +7457,8 @@ fn render_text_watermark(
                                             &mut italic_set,
                                             &mut sz_set,
                                             &mut fonts_set,
+                                            &mut caps,
+                                            &mut spacing_twip,
                                         )?;
                                         saw_rpr = true;
                                     }
@@ -8247,6 +8484,7 @@ fn layout_text_with_floats(
                             bold: line.bold,
                             italic: line.italic,
                             super_script: false,
+                            char_spacing_twip: 0,
                         });
                     rest = tail.trim_start().to_string();
                     consumed = true;
@@ -8904,6 +9142,7 @@ fn place_table_cells(
                             bold: line.bold,
                             italic: line.italic,
                             super_script: false,
+                            char_spacing_twip: 0,
                         });
                         y = y.saturating_add(adv);
                     }
@@ -9368,6 +9607,8 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
     let mut italic_set = bits.italic.is_some();
     let mut sz_set = bits.sz.is_some();
     let mut fonts_set = bits.fonts.is_some();
+    let mut caps = false;
+    let mut spacing_twip = 0i64;
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -9380,7 +9621,12 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
         &mut italic_set,
         &mut sz_set,
         &mut fonts_set,
+        &mut caps,
+        &mut spacing_twip,
     )?;
+    if caps || spacing_twip != 0 {
+        return Err(unsupported());
+    }
     if bold_set {
         bits.bold = Some(bold);
     }
@@ -10825,6 +11071,8 @@ fn first_sdt_run_style(
     let mut italic_set = false;
     let mut sz_set = false;
     let mut fonts_set = false;
+    let mut caps = false;
+    let mut spacing_twip = 0i64;
     for child in content.element_children() {
         if child.local_name() != "r" {
             continue;
@@ -10843,6 +11091,8 @@ fn first_sdt_run_style(
                     &mut italic_set,
                     &mut sz_set,
                     &mut fonts_set,
+                    &mut caps,
+                    &mut spacing_twip,
                 )?;
             }
         }
@@ -10894,6 +11144,8 @@ fn push_inline_picture_sdt(
                             let mut italic_set = false;
                             let mut sz_set = false;
                             let mut fonts_set = false;
+                            let mut caps = false;
+                            let mut spacing_twip = 0i64;
                             parse_plain_rpr(
                                 g,
                                 &mut sz,
@@ -10906,6 +11158,8 @@ fn push_inline_picture_sdt(
                                 &mut italic_set,
                                 &mut sz_set,
                                 &mut fonts_set,
+                                &mut caps,
+                                &mut spacing_twip,
                             )?;
                         }
                         "drawing" => {
