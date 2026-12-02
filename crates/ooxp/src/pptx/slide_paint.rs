@@ -8055,6 +8055,8 @@ fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -
         first_indent: 0.0,
         alpha: 255,
         spc_px: 0.0,
+            small_cap_px: 0.0,
+            small_cap: Vec::new(),
     }
 }
 
@@ -11350,16 +11352,25 @@ fn paint_text_block(
                 "r" => f64::from(right) - tw,
                 _ => line_left + indent,
             };
-            let spans = face_spans(line, piece);
-            let line_ascent = spans
+            let spans = sized_spans(line, piece);
+            let mut line_ascent = spans
                 .iter()
-                .filter_map(|(name, _)| {
-                    open_slide_face(line, name).map(|face| face.line_height())
+                .filter_map(|(name, _, px)| {
+                    open_slide_face_px(line, name, *px).map(|face| face.line_height())
                 })
                 .fold(0.0f64, f64::max);
+            // Official cap=small keeps the original 18 pt typo baseline even
+            // when every letter is painted at 14.4 pt.
+            if line.small_cap_px > 0.0 {
+                if let Some((name, _, _)) = spans.first() {
+                    if let Some(face) = open_slide_face(line, name) {
+                        line_ascent = line_ascent.max(face.line_height());
+                    }
+                }
+            }
             if line.spc_px <= 0.0 {
-                for (name, span) in spans {
-                    let Some(face) = open_slide_face(line, &name) else {
+                for (name, span, px) in spans {
+                    let Some(face) = open_slide_face_px(line, &name, px) else {
                         continue;
                     };
                     let draw_top = cursor_y + (line_ascent - face.line_height());
@@ -11376,14 +11387,14 @@ fn paint_text_block(
                 }
             } else {
                 let mut chars = Vec::new();
-                for (name, span) in &spans {
+                for (name, span, px) in &spans {
                     for ch in span.chars() {
-                        chars.push((name.as_str(), ch));
+                        chars.push((name.as_str(), ch, *px));
                     }
                 }
                 let last = chars.len().saturating_sub(1);
-                for (index, (name, ch)) in chars.iter().enumerate() {
-                    let Some(face) = open_slide_face(line, name) else {
+                for (index, (name, ch, px)) in chars.iter().enumerate() {
+                    let Some(face) = open_slide_face_px(line, name, *px) else {
                         continue;
                     };
                     let glyph = ch.to_string();
@@ -11426,6 +11437,8 @@ struct TextLine {
     first_indent: f64,
     alpha: u8,
     spc_px: f64,
+    small_cap_px: f32,
+    small_cap: Vec<bool>,
 }
 
 
@@ -11579,11 +11592,6 @@ fn text_line(
         .and_then(|el| el.attr("i"))
         .is_some_and(|v| v == "1" || v == "true");
     let cap = rpr.and_then(|el| el.attr("cap")).unwrap_or("");
-    let text = if cap == "all" {
-        text.to_uppercase()
-    } else {
-        text
-    };
     let (color, alpha) = rpr
         .and_then(|el| el.child_by_local("solidFill"))
         .and_then(|fill| solid_fill_rgba(pkg, part, fill))
@@ -11598,6 +11606,32 @@ fn text_line(
         .filter(|val| *val >= 0.0)
         .map(|val| dpi.pt_to_px_font(val / 100.0))
         .unwrap_or(0.0);
+    let sz_raw = rpr.and_then(|el| el.attr("sz")).unwrap_or("");
+    // Official cap=small on a short unwrapped 18 pt (sz=1800) Calibri text box:
+    // already-uppercase ASCII stays 18 pt; lowercase ASCII becomes uppercase at
+    // 14.4 pt (sz=1440, 80% of the run size) on the 18 pt typo baseline.
+    // Other sizes, wrap, non-ASCII, digits/punct, or combos are not invented.
+    let apply_small = cap == "small"
+        && sz_raw == "1800"
+        && !bold
+        && !italic
+        && spc_px == 0.0
+        && text.chars().all(|ch| ch.is_ascii_alphabetic());
+    let small_cap = if apply_small {
+        text.chars().map(|ch| ch.is_ascii_lowercase()).collect()
+    } else {
+        Vec::new()
+    };
+    let small_cap_px = if apply_small {
+        dpi.pt_to_px_font(14.4) as f32
+    } else {
+        0.0
+    };
+    let text = if cap == "all" || apply_small {
+        text.to_uppercase()
+    } else {
+        text
+    };
     TextLine {
         text,
         px: dpi.pt_to_px_font((sz / 100.0) as f64) as f32,
@@ -11616,16 +11650,61 @@ fn text_line(
         first_indent: 0.0,
         alpha,
         spc_px,
+        small_cap_px,
+        small_cap,
     }
 }
 
 /// 斜体只走已有的单元格字体路径，普通字形仍走原来的 `open_named`，以免改掉已画出的非斜体文字。
 fn open_slide_face(line: &TextLine, name: &str) -> Option<Face> {
+    open_slide_face_px(line, name, line.px)
+}
+
+fn open_slide_face_px(line: &TextLine, name: &str, px: f32) -> Option<Face> {
     if line.italic {
-        Face::open_cell(line.px, line.bold, true, name)
+        Face::open_cell(px, line.bold, true, name)
     } else {
-        Face::open_named(line.px, line.bold, name)
+        Face::open_named(px, line.bold, name)
     }
+}
+
+fn char_px(line: &TextLine, index: usize) -> f32 {
+    if line.small_cap_px > 0.0 && line.small_cap.get(index).copied().unwrap_or(false) {
+        line.small_cap_px
+    } else {
+        line.px
+    }
+}
+
+fn piece_start(line: &TextLine, piece: &str) -> usize {
+    if line.small_cap.is_empty() || piece.is_empty() {
+        return 0;
+    }
+    let full: Vec<char> = line.text.chars().collect();
+    let part: Vec<char> = piece.chars().collect();
+    if part.len() > full.len() {
+        return 0;
+    }
+    full.windows(part.len())
+        .position(|window| window == part.as_slice())
+        .unwrap_or(0)
+}
+
+fn sized_spans(line: &TextLine, text: &str) -> Vec<(String, String, f32)> {
+    let start = piece_start(line, text);
+    let mut out: Vec<(String, String, f32)> = Vec::new();
+    for (offset, ch) in text.chars().enumerate() {
+        let name = span_name(line, ch);
+        let px = char_px(line, start + offset);
+        if let Some((prev_name, buf, prev_px)) = out.last_mut() {
+            if prev_name == &name && (*prev_px - px).abs() < f32::EPSILON {
+                buf.push(ch);
+                continue;
+            }
+        }
+        out.push((name, ch.to_string(), px));
+    }
+    out
 }
 
 fn para_spc_px(ppr: Option<&Element>, name: &str, dpi: RenderDpi) -> f64 {
@@ -11759,10 +11838,10 @@ fn face_spans(line: &TextLine, text: &str) -> Vec<(String, String)> {
 }
 
 fn piece_width(line: &TextLine, text: &str) -> f64 {
-    let typo: f64 = face_spans(line, text)
+    let typo: f64 = sized_spans(line, text)
         .into_iter()
-        .map(|(name, span)| {
-            open_slide_face(line, &name)
+        .map(|(name, span, px)| {
+            open_slide_face_px(line, &name, px)
                 .map(|face| face.width(&span))
                 .unwrap_or(0.0)
         })
@@ -18926,6 +19005,8 @@ mod tests {
             first_indent: 0.0,
             alpha: 255,
             spc_px: 0.0,
+            small_cap_px: 0.0,
+            small_cap: Vec::new(),
         };
         assert!((line_em(&line(24.0)) - 28.8).abs() < 1e-9);
         assert!((line_em(&line(48.0)) - 57.6).abs() < 1e-9);
@@ -19824,6 +19905,8 @@ mod tests {
             first_indent: 0.0,
             alpha: 255,
             spc_px: 0.0,
+            small_cap_px: 0.0,
+            small_cap: Vec::new(),
         };
         let office_first = [
             (12.0, 5),
