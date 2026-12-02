@@ -1380,10 +1380,7 @@ fn layout_story(
         bind(&pages, &mut resolved_store, &item.para)?;
         let para = resolved_store.as_ref().unwrap_or(&item.para);
         if !item.floats.is_empty()
-            && matches!(
-                para,
-                StoryPara::Image(_) | StoryPara::Mixed(_) | StoryPara::Table(_)
-            )
+            && matches!(para, StoryPara::Image(_) | StoryPara::Table(_))
         {
             return Err(unsupported());
         }
@@ -1561,6 +1558,27 @@ fn layout_story(
                 at_page_top = false;
             }
             StoryPara::Mixed(mixed) => {
+                if !item.floats.is_empty() || !wrap_boxes.is_empty() {
+                    let fn_limit = body_limit(&pages);
+                    layout_mixed_with_floats(
+                        mixed,
+                        &item.floats,
+                        &mut wrap_boxes,
+                        &mut pages,
+                        &mut y,
+                        &mut at_page_top,
+                        margin_left,
+                        margin_top,
+                        body_w,
+                        body_h,
+                        page_w,
+                        page_h,
+                        fn_limit,
+                        dpi,
+                        n_cols,
+                    )?;
+                    continue;
+                }
                 let content_w = body_w.saturating_sub(mixed.indent_twip.max(0));
                 if content_w <= 0 {
                     return Err(unsupported());
@@ -4235,10 +4253,9 @@ fn paragraph_kind(
             None | Some(AlignPara::Left) => {}
             _ => return Err(unsupported()),
         }
-        if !floats.is_empty()
-            || parts
-                .iter()
-                .any(|part| !matches!(part, InlinePart::Text { .. }))
+        if parts
+            .iter()
+            .any(|part| !matches!(part, InlinePart::Text { .. }))
             || parts.iter().any(|part| {
                 matches!(
                     part,
@@ -10319,6 +10336,135 @@ fn push_pending_float_text(
         char_spacing_twip: line.char_spacing_twip,
         w_scale_pct: line.w_scale_pct,
     });
+    Ok(())
+}
+
+fn mixed_text_allows_unwrapped_float(mixed: &PendingMixed) -> Result<(), Error> {
+    if mixed.indent_twip != 0 || mixed.word_wrap_off {
+        // Official first/hanging/right or left indent plus mixed+float, and
+        // wordWrap off plus float, were not measured.
+        return Err(unsupported());
+    }
+    if mixed.parts.is_empty() {
+        return Err(unsupported());
+    }
+    let mut saw_small = false;
+    for part in &mixed.parts {
+        match part {
+            InlinePart::Text {
+                text,
+                char_spacing_twip,
+                has_no_break_hyphen,
+                has_soft_hyphen,
+                vert_align,
+                w_scale_pct,
+                ..
+            } => {
+                if text.contains('\t')
+                    || text.contains('\n')
+                    || text.contains('\u{0c}')
+                    || text.contains('\u{0e}')
+                {
+                    return Err(unsupported());
+                }
+                if *char_spacing_twip != 0
+                    || *has_no_break_hyphen
+                    || *has_soft_hyphen
+                    || *w_scale_pct != 100
+                {
+                    return Err(unsupported());
+                }
+                match *vert_align {
+                    VertAlign::Baseline => {}
+                    VertAlign::SameBaseline => saw_small = true,
+                    VertAlign::Super | VertAlign::Sub => return Err(unsupported()),
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if !saw_small {
+        // Unwrapped smallCaps is the official-exported mixed+float case.
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn layout_mixed_with_floats(
+    mixed: &PendingMixed,
+    floats: &[PendingFloat],
+    wrap_boxes: &mut Vec<WrapBox>,
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    margin_left: i64,
+    margin_top: i64,
+    body_w: i64,
+    body_h: i64,
+    page_w: i64,
+    page_h: i64,
+    page_bottom: i64,
+    dpi: RenderDpi,
+    n_cols: i64,
+) -> Result<(), Error> {
+    if n_cols > 1 {
+        return Err(unsupported());
+    }
+    mixed_text_allows_unwrapped_float(mixed)?;
+    let adv = line_advance_spaced(DEFAULT_SZ, mixed.line)?;
+    let first_lead = mixed.before_twip.max(0);
+    ensure_space(
+        pages,
+        y,
+        at_page_top,
+        margin_top,
+        page_bottom,
+        first_lead.saturating_add(adv),
+    )?;
+    *y = y.saturating_add(first_lead);
+    let page_index = current_page(pages);
+    place_floats(
+        floats,
+        *y,
+        pages.last_mut().ok_or_else(unsupported)?,
+        page_index,
+        wrap_boxes,
+        page_w,
+        page_h,
+        margin_left,
+        margin_top,
+        body_w,
+        body_h,
+        dpi,
+        0,
+    )?;
+    let first_left = margin_left;
+    let first_w = body_w;
+    let gaps = prepare_float_typo_line(
+        wrap_boxes,
+        pages,
+        y,
+        at_page_top,
+        true,
+        first_left,
+        first_left,
+        first_w,
+        first_w,
+        margin_top,
+        page_bottom,
+        adv,
+    )?;
+    let (gx, gw) = gaps[0];
+    let lines = wrap_mixed_lines(mixed, gx, gw, dpi)?;
+    if lines.len() != 1 {
+        // Official wrapping of smallCaps plus float wrap was not measured.
+        return Err(unsupported());
+    }
+    let line = &lines[0];
+    place_mixed_line(pages.last_mut().ok_or_else(unsupported)?, line, *y, dpi)?;
+    *y = y.saturating_add(line.height_twip);
+    *at_page_top = false;
+    *y = y.saturating_add(mixed.after_twip.max(0));
     Ok(())
 }
 

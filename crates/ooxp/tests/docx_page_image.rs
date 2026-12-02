@@ -2407,8 +2407,8 @@ fn vanish_mid_plus_square_wrap_omits_the_hidden_run() {
 
 #[cfg(windows)]
 #[test]
-fn small_caps_plus_square_wrap_is_not_implemented() {
-    // smallCaps splits into mixed 11 pt / 9 pt runs; mixed+float was not official-measured here.
+fn small_caps_plus_square_wrap_keeps_uppercase_and_shrinks_lowercase() {
+    // Official typo: H 11 pt at 96.03; ELLO 9 pt at 105.15, same typo baseline, beside the float.
     let src = create_text("smallcaps-hello-sq-src", "Hello");
     let typo = rewrite_document_xml(&src, "smallcaps-hello-sq-typo", |xml| {
         xml.replacen(
@@ -2418,8 +2418,18 @@ fn small_caps_plus_square_wrap_is_not_implemented() {
         )
     });
     let doc = float_square_right_src("smallcaps-hello-sq", &typo, json!({}));
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 105, 105);
+    let base = float_square_right_para("smallcaps-hello-sq-base", "Hello", json!({}));
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box_excluding(&base_rgb, 794, 1123, FIXTURE_RED);
+    let (_, sy, _, sh) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert!(
+        sy >= by,
+        "9 pt letters should not rise above the 11 pt body top, body_y={by} small_y={sy}"
+    );
+    let _ = (bh, sh);
 }
 
 #[cfg(windows)]
