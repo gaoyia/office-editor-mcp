@@ -11207,7 +11207,7 @@ fn cell_lines(
     dpi: RenderDpi,
 ) -> Vec<TextLine> {
     let rpr = run_rpr(para);
-    para_lines(pkg, part, para, dpi, None)
+    para_lines(pkg, part, para, dpi, None, None)
         .into_iter()
         .map(|mut line| {
             if line.latin.is_empty() {
@@ -11285,7 +11285,7 @@ fn paint_tx(
     let default_color = style_font_rgba(pkg, part, sp);
     let mut lines: Vec<TextLine> = Vec::new();
     for para in tx.element_children().filter(|el| el.local_name() == "p") {
-        lines.extend(para_lines(pkg, part, para, dpi, default_color));
+        lines.extend(para_lines(pkg, part, para, dpi, default_color, tx.child_by_local("lstStyle")));
     }
     paint_text_block(
         &lines,
@@ -11493,12 +11493,23 @@ fn bullet_char_prefix(ppr: Option<&Element>) -> Option<String> {
     ch
 }
 
+
+fn lst_lvl1_def_rpr<'a>(lst: Option<&'a Element>, ppr: Option<&Element>) -> Option<&'a Element> {
+    let lvl = ppr.and_then(|el| el.attr("lvl")).unwrap_or("0");
+    if lvl != "0" {
+        return None;
+    }
+    lst.and_then(|el| el.child_by_local("lvl1pPr"))
+        .and_then(|el| el.child_by_local("defRPr"))
+}
+
 fn para_lines(
     pkg: &Package,
     part: &str,
     para: &Element,
     dpi: RenderDpi,
     default_color: Option<([u8; 3], u8)>,
+    lst: Option<&Element>,
 ) -> Vec<TextLine> {
     let ppr = para.child_by_local("pPr");
     let align = ppr
@@ -11543,13 +11554,17 @@ fn para_lines(
             "r" | "fld" => {
                 if let Some(t) = child.child_by_local("t") {
                     if rpr.is_none() {
-                        // Official pPr defRPr is typo-identical to the same
+                        // Official pPr defRPr, then lstStyle lvl1pPr defRPr
+                        // (default level 0), is typo-identical to the same
                         // attributes on a:rPr when the run has no rPr. An
-                        // explicit run rPr wins. lstStyle and merged missing
+                        // explicit run rPr wins. Official lstStyle defPPr
+                        // defRPr was a no-op on this fixture and is not
+                        // invented. Other list levels and merged missing
                         // attributes are not invented.
                         rpr = child
                             .child_by_local("rPr")
-                            .or_else(|| ppr.and_then(|el| el.child_by_local("defRPr")));
+                            .or_else(|| ppr.and_then(|el| el.child_by_local("defRPr")))
+                            .or_else(|| lst_lvl1_def_rpr(lst, ppr));
                     }
                     text.push_str(&t.text_content());
                 }
@@ -11577,7 +11592,7 @@ fn para_lines(
 
 #[cfg(test)]
 fn para_line(pkg: &Package, part: &str, para: &Element, dpi: RenderDpi) -> Option<TextLine> {
-    para_lines(pkg, part, para, dpi, None).into_iter().next()
+    para_lines(pkg, part, para, dpi, None, None).into_iter().next()
 }
 
 fn text_line(
@@ -18902,7 +18917,7 @@ mod tests {
         let doc = crate::xml::parse(xml.as_bytes()).unwrap();
         let pkg = Package::create();
         let part = "ppt/slides/slide1.xml";
-        let lines = para_lines(&pkg, part, &doc.root, RenderDpi::DEFAULT, None);
+        let lines = para_lines(&pkg, part, &doc.root, RenderDpi::DEFAULT, None, None);
         assert_eq!(
             lines
                 .iter()

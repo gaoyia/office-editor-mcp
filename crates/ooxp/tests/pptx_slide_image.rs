@@ -21286,3 +21286,71 @@ fn official_ppr_defrpr_is_used_when_run_has_no_rpr() {
     let (_, win_rgb) = export_slide_png(&win_src, "defrpr-withrpr-out");
     assert_eq!(win_rgb, base_rgb, "explicit run rPr should win over defRPr");
 }
+
+#[test]
+fn official_lststyle_lvl1ppr_defrpr_is_used_when_run_has_no_rpr() {
+    // Official lstStyle lvl1pPr defRPr on a short unwrapped text-box Hello
+    // with no run rPr and no pPr defRPr is typo-identical to the same
+    // attributes on a:rPr. An explicit run rPr wins. Official defPPr defRPr
+    // was a no-op and is not invented. Other list levels are not invented.
+    let base_src = tmp("lst-defrpr-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let (_, base_rgb) = export_slide_png(&base_src, "lst-defrpr-base-out");
+
+    let lit_src = tmp("lst-defrpr-lit2400-src");
+    rewrite_slide(&base_src, &lit_src, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="2400""#, 1)
+    });
+    let (_, lit_rgb) = export_slide_png(&lit_src, "lst-defrpr-lit2400-out");
+    assert_ne!(lit_rgb, base_rgb, "24 pt control should differ from 18 pt");
+
+    let defrpr = concat!(
+        r#"<a:defRPr lang="zh-CN" dirty="0" sz="2400">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+    );
+    let run = concat!(
+        r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+    );
+
+    let lvl_src = tmp("lst-lvl1-norunrpr-src");
+    rewrite_slide(&base_src, &lvl_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:lvl1pPr>{defrpr}</a:lvl1pPr></a:lstStyle>"), 1)
+            .replacen(run, "<a:r><a:t>Hello</a:t></a:r>", 1)
+    });
+    let (_, lvl_rgb) = export_slide_png(&lvl_src, "lst-lvl1-norunrpr-out");
+    assert_eq!(lvl_rgb, lit_rgb, "lstStyle lvl1pPr defRPr without run rPr should match 24 pt rPr");
+
+    let defp_src = tmp("lst-defppr-norunrpr-src");
+    rewrite_slide(&base_src, &defp_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:defPPr>{defrpr}</a:defPPr></a:lstStyle>"), 1)
+            .replacen(run, "<a:r><a:t>Hello</a:t></a:r>", 1)
+    });
+    let (_, defp_rgb) = export_slide_png(&defp_src, "lst-defppr-norunrpr-out");
+    assert_ne!(defp_rgb, lit_rgb, "lstStyle defPPr defRPr must not be invented as typo");
+
+    let win_src = tmp("lst-lvl1-withrpr-src");
+    rewrite_slide(&base_src, &win_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:lvl1pPr>{defrpr}</a:lvl1pPr></a:lstStyle>"), 1)
+    });
+    let (_, win_rgb) = export_slide_png(&win_src, "lst-lvl1-withrpr-out");
+    assert_eq!(win_rgb, base_rgb, "explicit run rPr should win over lstStyle lvl1pPr defRPr");
+}
