@@ -5,7 +5,7 @@
 //! 单节或多节（nextPage 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进、首行/悬挂/右缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
 //! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；页眉 VML（w:pict）文字路径水印（position:absolute，按样式宽高放在页边距左上与页眉顶距，按 textpath 字号勾边，宽度超出时压进形状宽度；不发明页心居中、旋转或冲蚀填充）已画；其它 VML pict 仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制、大小写罗马数字、大小写字母与芝加哥编号按节 footnotePr/endnotePr 的 numFmt 画出；仅写在 settings 上的 numFmt 官方仍画十进制，不按 settings 发明。脚注跟引用同页，超出一页则不拆条、整页 NI）。其它编号格式、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵、普通数学斜体、重音、横条、极限、方程阵列、前置上下标、斜线分式、无杠分式、幻影、边框、自定义括号、公式 box 与 groupChr）已画；其它 OMML 结构仍 NI。官方 Word 16 把省略 pos 的 m:bar 画成未移动基础字下方的下横线（与显式 pos=bot 相同）；显式 pos=top 画上横线。不把缺省画成上横线。官方 Word 16 把 limLow 画成未移动基础字下方居中的脚本级极限，把 limUpp 画成基础字上方居中的脚本级极限。不发明括号。官方 Word 16 把 eqArr 画成基础字号的多行堆叠，各行在最宽行的字框宽度上水平居中。不发明括号或对齐标记排法。官方 Word 16 把 sPre 的脚本级上下标画在未移动基础字左侧，按较宽脚本的字框右对齐并紧贴基础框；竖直位移与后置上下标相同。不发明括号。官方 Word 16 把 noBar 分式画成与有杠分式相同的上下堆叠并水平居中，但没有分数线，也不加横线左右留白；lin 分式把分子、分数斜线 U+2044 与分母排在同一基线上；skw 分式用同一斜线，分子上移、分母下移，并与斜线有少量重叠。不发明自定义括号。官方 Word 16 把缺省幻影画成可见的内部公式并保留字框；show=0 时保留字框但不画内容；zeroWid 把占用宽度视为 0。官方 Word 16 把 borderBox 画成紧贴内容墨迹、线粗与分式横线相同的四边框，隐藏的边不加线也不留那一侧的留白。自定义括号按官方排法画出：官方 Word 16 把省略 begChr/endChr 的括号画成圆括号，把省略 sepChr 的分隔符画成竖线且后面不加空格；显式逗号或分号分隔符后面跟一个空格。官方缺省 m:box 按内部公式画出，不加框。官方 Word 16 把缺省或 pos=bot 的 groupChr 画在与未移动基础字同一字框基线上，并把分组符在基础字框上居中；选用字框宽度不超过基础字的最大 Cambria Math MATH 横向上下标尺寸变体，若所有变体都更宽则保留缺省字形。pos=top 把脚本级基础字画在基础字号上括号下方，竖直位移为 MATH StretchStackBottomShiftDown。不发明比尺寸变体更大的字形拼接，也不发明 8 磅脚本字号。官方 Word 16 把缺省重音画在未移动的基础字上方（省略 chr 时用组合音调 U+0302，显式 m:chr 用该字符）；组合音调原点在整个基础框右沿，间距型音调在基础框上居中。不发明宽基础上的拉伸音调变体。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter；rightVertical 把注音放在基础字右侧的字号列宽里，按字形宽度向下推进并相对基础字竖直居中，字母按顺时针 90°／GDI escapement -90 画出）已画；复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节、节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
-//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。首行/悬挂/右缩进已按官方 Export 画出：首行起点为 left+firstLine 或 left-hanging（可进入页左边距，但不得为负），其余行在 left，可排宽度同时减去 right；与浮动图绕排同时出现，或用在混排/图/表段上，还不画。正文段落对齐已按官方 Export 画出 left/start/center/right：每条 typo 行在其可排宽度内独立对齐（居中为多余宽度的一半，右对齐为全部多余宽度；可与已覆盖的左/首行/悬挂/右缩进叠用）。与浮动图绕排同时出现还不画。both/distribute 等仍不画。正文 run 斜体（w:i / 匹配的 iCs）已按官方 Export 用斜体字形量宽并绘制，可与加粗叠用；显式 val=0 仍为正体，i 与 iCs 冲突还不画。正文手动换行（w:br，省略 type 或 textWrapping）已按官方 Export 画出：在同一段内强制开始下一条 typo 行，行距与自动换行相同；首 typo 行仍走首行框，换行后的行走其余框，并可与已覆盖的左/右缩进和 left/start/center/right 对齐叠用。与浮动图绕排同时出现还不画。w:cr 已按与省略 type 的 w:br 相同排法画出。w:br type=page 已按官方 Export 另起一页，续行走其余框（首行缩进只作用于段内第一条 typo 行），可与已覆盖的左/首行/悬挂缩进叠用；与居中/右对齐或浮动绕排同时出现还不画。w:br type=column 在单栏节（省略 cols 或 num=1）已按与 type=page 相同排法画出。多栏节还不画。正文默认制表位（w:tab）已按官方 Export 画出：省略 defaultTabStop 时以内容区左缘起每 420 twip 一档，显式 defaultTabStop 按其值分档；tab 跳到严格大于当前 typo 终点的下一档，可与已覆盖的左/首行/悬挂缩进叠用。与居中/右对齐、右缩进、自动换行超出、浮动绕排、自定义 w:tabs，或与手动换行/分页同时出现，还不画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点；前文整段字框超过一行宽度还不画，不发明多行换行迭代。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 已按官方 21600 坐标系画出：多边形缩放到图框，按 typo 行带取轮廓后再与图框并集并加上 dist（多边形不能把排斥区收到图框以内；21600 满框矩形与 square 相同）。已测凸包与 L 形上 tight 与 through 画法相同，不发明二者差异。坐标超出 0..21600 仍不画。positionV 相对段落的居中/底对齐已按官方 Export 与顶对齐同位置画出，不发明按段高下移。水平/垂直合并（gridSpan/vMerge/hMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；hMerge（restart/continue，省略 val 视为 continue）已按官方 Export 画出：继续格不单独占列（若某列全是 continue 则去掉该列宽），锚格填色与文字铺满合并框，继续格的填色与文字不画。显式格级 tcBorders 的 single/nil 正交四边（sz 2/4/8）已按官方画出：未点名的边继承表边，共享边在任一侧为开时画，格上 nil 只关掉自己那一侧，不能单独打掉邻居或表内框仍开的线。带 themeColor 的表样式、非 single 边框、表样式条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
+//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。首行/悬挂/右缩进已按官方 Export 画出：首行起点为 left+firstLine 或 left-hanging（可进入页左边距，但不得为负），其余行在 left，可排宽度同时减去 right；与浮动图绕排同时出现，或用在混排/图/表段上，还不画。正文段落对齐已按官方 Export 画出 left/start/center/right：每条 typo 行在其可排宽度内独立对齐（居中为多余宽度的一半，右对齐为全部多余宽度；可与已覆盖的左/首行/悬挂/右缩进叠用）。与浮动图绕排同时出现还不画。both/distribute 等仍不画。正文 run 斜体（w:i / 匹配的 iCs）已按官方 Export 用斜体字形量宽并绘制，可与加粗叠用；显式 val=0 仍为正体，i 与 iCs 冲突还不画。正文手动换行（w:br，省略 type 或 textWrapping）已按官方 Export 画出：在同一段内强制开始下一条 typo 行，行距与自动换行相同；首 typo 行仍走首行框，换行后的行走其余框，并可与已覆盖的左/右缩进和 left/start/center/right 对齐叠用。与浮动图绕排同时出现还不画。w:cr 已按与省略 type 的 w:br 相同排法画出。w:br type=page 已按官方 Export 另起一页，续行走其余框（首行缩进只作用于段内第一条 typo 行），可与已覆盖的左/首行/悬挂缩进叠用；与居中/右对齐或浮动绕排同时出现还不画。w:br type=column 在单栏节（省略 cols 或 num=1）已按与 type=page 相同排法画出。等宽两栏（w:cols num=2，省略 space 或 space=720）已按官方 Export 画出：栏宽为（内容区宽 − 栏距）/ 2，栏距默认 720 twip；无分栏符时短段留在第一栏；type=column 把续行走同一页第二栏顶（续行走其余框），可与已覆盖的左/首行/悬挂缩进叠用。三栏及以上、不等宽、栏线、栏底自动流入下一栏、最后一栏的 type=column、栏内自动换行超出、与居中/右对齐或浮动绕排同时出现，还不画。正文默认制表位（w:tab）已按官方 Export 画出：省略 defaultTabStop 时以内容区左缘起每 420 twip 一档，显式 defaultTabStop 按其值分档；tab 跳到严格大于当前 typo 终点的下一档，可与已覆盖的左/首行/悬挂缩进叠用。与居中/右对齐、右缩进、自动换行超出、浮动绕排、自定义 w:tabs，或与手动换行/分页同时出现，还不画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点；前文整段字框超过一行宽度还不画，不发明多行换行迭代。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 已按官方 21600 坐标系画出：多边形缩放到图框，按 typo 行带取轮廓后再与图框并集并加上 dist（多边形不能把排斥区收到图框以内；21600 满框矩形与 square 相同）。已测凸包与 L 形上 tight 与 through 画法相同，不发明二者差异。坐标超出 0..21600 仍不画。positionV 相对段落的居中/底对齐已按官方 Export 与顶对齐同位置画出，不发明按段高下移。水平/垂直合并（gridSpan/vMerge/hMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；hMerge（restart/continue，省略 val 视为 continue）已按官方 Export 画出：继续格不单独占列（若某列全是 continue 则去掉该列宽），锚格填色与文字铺满合并框，继续格的填色与文字不画。显式格级 tcBorders 的 single/nil 正交四边（sz 2/4/8）已按官方画出：未点名的边继承表边，共享边在任一侧为开时画，格上 nil 只关掉自己那一侧，不能单独打掉邻居或表内框仍开的线。带 themeColor 的表样式、非 single 边框、表样式条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
 use std::io::Cursor;
@@ -322,6 +322,8 @@ struct SectGeom {
     left: i64,
     body_w: i64,
     body_h: i64,
+    n_cols: i64,
+    col_space: i64,
     width_px: u32,
     height_px: u32,
     page_start: i64,
@@ -356,6 +358,8 @@ fn parse_sect_geom(
     let width_px = twip_px(page_w, dpi)?;
     let height_px = twip_px(page_h, dpi)?;
     let page_start = sect_page_start_or(sect, running_page_no)?;
+    let (n_cols, col_space) = parse_sect_cols(sect)?;
+    let _ = col_width_twip(body_w, n_cols, col_space)?;
     Ok(SectGeom {
         page_w,
         page_h,
@@ -363,10 +367,78 @@ fn parse_sect_geom(
         left,
         body_w,
         body_h,
+        n_cols,
+        col_space,
         width_px,
         height_px,
         page_start,
     })
+}
+
+const DEFAULT_TWO_COL_SPACE_TWIP: i64 = 720;
+
+fn parse_sect_cols(sect: &Element) -> Result<(i64, i64), Error> {
+    let Some(el) = sect.child_by_local("cols") else {
+        return Ok((1, 0));
+    };
+    parse_sect_cols_child(el)
+}
+
+fn parse_sect_cols_child(el: &Element) -> Result<(i64, i64), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    if el
+        .attrs
+        .iter()
+        .any(|(name, _)| local_of(name) != "num" && local_of(name) != "space")
+    {
+        return Err(unsupported());
+    }
+    let n = match el.attr_local("num").unwrap_or("1") {
+        "1" => 1,
+        "2" => 2,
+        _ => return Err(unsupported()),
+    };
+    let space = match el.attr_local("space") {
+        None if n == 1 => 0,
+        None => DEFAULT_TWO_COL_SPACE_TWIP,
+        Some(raw) if n == 2 => {
+            let s = parse_twip(raw)?;
+            if s != DEFAULT_TWO_COL_SPACE_TWIP {
+                return Err(unsupported());
+            }
+            s
+        }
+        _ => return Err(unsupported()),
+    };
+    Ok((n, space))
+}
+
+
+fn col_width_twip(body_w: i64, n_cols: i64, col_space: i64) -> Result<i64, Error> {
+    if n_cols <= 0 {
+        return Err(unsupported());
+    }
+    if n_cols == 1 {
+        if col_space != 0 {
+            return Err(unsupported());
+        }
+        return Ok(body_w);
+    }
+    let gaps = n_cols.saturating_sub(1).saturating_mul(col_space);
+    if body_w <= gaps {
+        return Err(unsupported());
+    }
+    let remain = body_w - gaps;
+    if remain % n_cols != 0 {
+        return Err(unsupported());
+    }
+    let w = remain / n_cols;
+    if w <= 0 {
+        return Err(unsupported());
+    }
+    Ok(w)
 }
 
 fn sect_break_starts_next_page(sect: &Element) -> Result<bool, Error> {
@@ -412,6 +484,8 @@ fn layout_document_sections(
             geom.top,
             geom.body_w,
             geom.body_h,
+            geom.n_cols,
+            geom.col_space,
             geom.page_w,
             geom.page_h,
             dpi,
@@ -722,6 +796,8 @@ fn layout_header_part(
         header_top,
         body_w,
         avail,
+        1,
+        0,
         page_w,
         page_h,
         dpi,
@@ -771,6 +847,8 @@ fn layout_footer_part(
         0,
         body_w,
         page_h,
+        1,
+        0,
         page_w,
         page_h,
         dpi,
@@ -943,6 +1021,39 @@ fn start_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &mut bool, ma
     *at_page_top = true;
 }
 
+fn start_new_page_in_story(
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    margin_top: i64,
+    n_cols: i64,
+) -> Result<(), Error> {
+    if n_cols > 1 {
+        // Auto overflow from the bottom of a column, and a new page
+        // inside a multi-column section, were not official-exported.
+        return Err(unsupported());
+    }
+    start_new_page(pages, y, at_page_top, margin_top);
+    Ok(())
+}
+
+fn ensure_space_in_story(
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    margin_top: i64,
+    page_bottom: i64,
+    need: i64,
+    n_cols: i64,
+) -> Result<(), Error> {
+    let n = pages.len();
+    ensure_space(pages, y, at_page_top, margin_top, page_bottom, need)?;
+    if n_cols > 1 && pages.len() != n {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 fn para_page_break_before(para: &StoryPara) -> bool {
     match para {
         StoryPara::Empty(flow) => flow.page_break_before,
@@ -1099,6 +1210,8 @@ fn layout_body_pages(
     margin_top: i64,
     body_w: i64,
     body_h: i64,
+    n_cols: i64,
+    col_space: i64,
     page_w: i64,
     page_h: i64,
     dpi: RenderDpi,
@@ -1118,6 +1231,9 @@ fn layout_body_pages(
                     .any(|(k, _)| *k == super::para::NoteKind::Endnote)
             })
         });
+    if n_cols > 1 && (has_fields || has_own_notes || has_endnotes) {
+        return Err(unsupported());
+    }
     if !has_fields && !has_own_notes && !has_endnotes {
         return layout_story(
             story,
@@ -1125,6 +1241,8 @@ fn layout_body_pages(
             margin_top,
             body_w,
             body_h,
+            n_cols,
+            col_space,
             page_w,
             page_h,
             dpi,
@@ -1148,6 +1266,8 @@ fn layout_body_pages(
             margin_top,
             body_w,
             body_h,
+            n_cols,
+            col_space,
             page_w,
             page_h,
             dpi,
@@ -1204,6 +1324,8 @@ fn layout_story(
     margin_top: i64,
     body_w: i64,
     body_h: i64,
+    n_cols: i64,
+    col_space: i64,
     page_w: i64,
     page_h: i64,
     dpi: RenderDpi,
@@ -1223,11 +1345,21 @@ fn layout_story(
         let i = pages.len().saturating_sub(1);
         page_bottom.saturating_sub(*fn_reserves.get(i).unwrap_or(&0))
     };
+    let paint_w = col_width_twip(body_w, n_cols, col_space)?;
+    let mut col_i = 0i64;
+    let mut col_left = margin_left;
     let mut y = margin_top;
     let mut at_page_top = true;
     let mut wrap_boxes: Vec<WrapBox> = Vec::new();
 
     for (idx, item) in story.iter().enumerate() {
+        if n_cols > 1 && col_i > 0 {
+            // A later paragraph in column 2 was not official-exported.
+            return Err(unsupported());
+        }
+        if n_cols > 1 && !item.floats.is_empty() {
+            return Err(unsupported());
+        }
         let mut resolved_store: Option<StoryPara> = None;
         let mut next_store: Option<StoryPara> = None;
         let bind = |pages: &[Page],
@@ -1249,7 +1381,7 @@ fn layout_story(
             return Err(unsupported());
         }
         if para_page_break_before(para) {
-            start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+            start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
             bind(&pages, &mut resolved_store, &item.para)?;
         }
         let para = resolved_store.as_ref().unwrap_or(&item.para);
@@ -1258,13 +1390,13 @@ fn layout_story(
                 bind(&pages, &mut next_store, &next.para)?;
                 let next_para = next_store.as_ref().unwrap_or(&next.para);
                 if !para_page_break_before(next_para) {
-                    let this_h = para_block_height(&resolve_notes_para(para, plan)?, body_w, dpi)?;
+                    let this_h = para_block_height(&resolve_notes_para(para, plan)?, paint_w, dpi)?;
                     let next_first =
-                        para_first_need(&resolve_notes_para(next_para, plan)?, body_w, dpi)?;
+                        para_first_need(&resolve_notes_para(next_para, plan)?, paint_w, dpi)?;
                     let group = this_h.saturating_add(next_first);
                     if y.saturating_add(group) > body_limit(&pages) && !at_page_top {
                         if margin_top.saturating_add(group) <= body_limit(&pages) {
-                            start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                            start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
                             bind(&pages, &mut resolved_store, &item.para)?;
                         }
                     }
@@ -1274,6 +1406,24 @@ fn layout_story(
         let para = resolved_store.as_ref().unwrap_or(&item.para);
         let notes_owned = resolve_notes_para(para, plan)?;
         let para = &notes_owned;
+        if n_cols > 1 {
+            if para_page_break_before(para) {
+                return Err(unsupported());
+            }
+            match para {
+                StoryPara::Text(line) => {
+                    if line.indent_right != 0 || line.text.contains('\t') {
+                        return Err(unsupported());
+                    }
+                    match line.jc {
+                        None | Some(AlignPara::Left) => {}
+                        _ => return Err(unsupported()),
+                    }
+                }
+                StoryPara::Empty(_) => {}
+                _ => return Err(unsupported()),
+            }
+        }
         let note_page_at = pages.len();
         match para {
             StoryPara::Empty(flow) => {
@@ -1285,17 +1435,18 @@ fn layout_story(
                         && !at_page_top
                         && margin_top.saturating_add(total) <= body_limit(&pages)
                     {
-                        start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                        start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
                     }
                 }
                 let fn_limit = body_limit(&pages);
-                ensure_space(
+                ensure_space_in_story(
                     &mut pages,
                     &mut y,
                     &mut at_page_top,
                     margin_top,
                     fn_limit,
                     before_use.saturating_add(adv),
+                    n_cols,
                 )?;
                 // 换页后段前仍计（文档首页/段起始与 Word COM 一致；见 first-before 探针）。
                 y = y.saturating_add(before_use);
@@ -1322,13 +1473,14 @@ fn layout_story(
                 let before_use = img.before_twip.max(0);
                 let h_twip = emu_twip(img.cy_emu)?;
                 let fn_limit = body_limit(&pages);
-                ensure_space(
+                ensure_space_in_story(
                     &mut pages,
                     &mut y,
                     &mut at_page_top,
                     margin_top,
                     fn_limit,
                     before_use.saturating_add(h_twip),
+                    n_cols,
                 )?;
                 let before_use = img.before_twip.max(0);
                 y = y.saturating_add(before_use);
@@ -1364,13 +1516,14 @@ fn layout_story(
                     return Err(unsupported());
                 }
                 let fn_limit = body_limit(&pages);
-                ensure_space(
+                ensure_space_in_story(
                     &mut pages,
                     &mut y,
                     &mut at_page_top,
                     margin_top,
                     fn_limit,
                     table_h,
+                    n_cols,
                 )?;
                 bind(&pages, &mut resolved_store, &item.para)?;
                 let para = resolved_store.as_ref().unwrap_or(&item.para);
@@ -1434,7 +1587,7 @@ fn layout_story(
                 let mut moved = false;
                 if keep_lines && !fits_here && !at_page_top {
                     if margin_top.saturating_add(total) <= body_limit(&pages) {
-                        start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                        start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
                         moved = true;
                     }
                 } else if widow_control && lines.len() >= 2 && !fits_here {
@@ -1453,23 +1606,24 @@ fn layout_story(
                         && !at_page_top
                         && margin_top.saturating_add(total) <= body_limit(&pages)
                     {
-                        start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                        start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
                         moved = true;
                     } else if fit == n - 1 {
                         let take_here = n - 2;
                         for (i, line) in lines.into_iter().enumerate() {
                             if i == take_here {
-                                start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                                start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
                             }
                             let lead = if i == 0 { first_lead } else { 0 };
                             let fn_limit = body_limit(&pages);
-                            ensure_space(
+                            ensure_space_in_story(
                                 &mut pages,
                                 &mut y,
                                 &mut at_page_top,
                                 margin_top,
                                 fn_limit,
                                 lead.saturating_add(line.height_twip),
+                                n_cols,
                             )?;
                             y = y.saturating_add(lead);
                             place_mixed_line(pages.last_mut().ok_or_else(unsupported)?, &line, y)?;
@@ -1486,7 +1640,7 @@ fn layout_story(
                     if y.saturating_add(need) > body_limit(&pages)
                         && margin_top.saturating_add(need) <= body_limit(&pages)
                     {
-                        start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                        start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
                         moved = true;
                     }
                 }
@@ -1505,13 +1659,14 @@ fn layout_story(
                 for (i, line) in lines.into_iter().enumerate() {
                     let lead = if i == 0 { first_lead } else { 0 };
                     let fn_limit = body_limit(&pages);
-                    ensure_space(
+                    ensure_space_in_story(
                         &mut pages,
                         &mut y,
                         &mut at_page_top,
                         margin_top,
                         fn_limit,
                         lead.saturating_add(line.height_twip),
+                        n_cols,
                     )?;
                     y = y.saturating_add(lead);
                     place_mixed_line(pages.last_mut().ok_or_else(unsupported)?, &line, y)?;
@@ -1552,19 +1707,41 @@ fn layout_story(
                     continue;
                 }
                 let (first_left, rest_left, first_w, rest_w) = indent_boxes(
-                    margin_left,
-                    body_w,
+                    col_left,
+                    paint_w,
                     line.indent_twip,
                     line.indent_first_delta,
                     line.indent_right,
                 )?;
                 let content_right = first_left.saturating_add(first_w);
                 if line.text.contains('\u{0c}') || line.text.contains('\u{0e}') {
-                    // Multi-column sections stay NI. In a single-column
-                    // section official Export paints type=column like type=page.
                     if line.text.contains('\u{0c}') && line.text.contains('\u{0e}') {
                         return Err(unsupported());
                     }
+                    if n_cols > 1 {
+                        if line.text.contains('\u{0c}') {
+                            // type=page plus a multi-column section was not official-exported.
+                            return Err(unsupported());
+                        }
+                        layout_column_break_text(
+                            line,
+                            &mut col_i,
+                            n_cols,
+                            margin_left,
+                            paint_w,
+                            col_space,
+                            &mut col_left,
+                            margin_top,
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            &body_limit,
+                            dpi,
+                        )?;
+                        continue;
+                    }
+                    // In a single-column section official Export paints
+                    // type=column like type=page.
                     let mapped = line.text.replace('\u{0e}', "\u{0c}");
                     let mut mapped_line = line.clone();
                     mapped_line.text = mapped;
@@ -1575,7 +1752,7 @@ fn layout_story(
                         first_w,
                         rest_w,
                         content_right,
-                        margin_left,
+                        col_left,
                         margin_top,
                         &mut pages,
                         &mut y,
@@ -1590,6 +1767,10 @@ fn layout_story(
                 if n == 0 {
                     return Err(unsupported());
                 }
+                if n_cols > 1 && n > 1 {
+                    // Wrap overflow inside a column was not official-exported.
+                    return Err(unsupported());
+                }
                 let adv = line_advance_spaced(line.sz, line.line)?;
                 let first_lead = line.before_twip.max(0);
                 let total = first_lead.saturating_add(
@@ -1598,7 +1779,7 @@ fn layout_story(
                 let fit = lines_fitting_now(y, first_lead, adv, n, body_limit(&pages));
                 if line.keep_lines && fit < n && !at_page_top {
                     if margin_top.saturating_add(total) <= body_limit(&pages) {
-                        start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                        start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
                     }
                 } else if line.widow_control && n >= 2 && fit < n {
                     if fit == 1
@@ -1606,23 +1787,24 @@ fn layout_story(
                         && margin_top.saturating_add(total) <= body_limit(&pages)
                     {
                         // 孤行：第一行不能单独留在页底。
-                        start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                        start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
                     } else if fit == n - 1 {
                         // 寡行：最后一行不能单独落到下页；先放下 n-2 行再分页。
                         let take_here = n - 2;
                         for (i, row) in rows.into_iter().enumerate() {
                             if i == take_here {
-                                start_new_page(&mut pages, &mut y, &mut at_page_top, margin_top);
+                                start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
                             }
                             let lead = if i == 0 { first_lead } else { 0 };
                             let fn_limit = body_limit(&pages);
-                            ensure_space(
+                            ensure_space_in_story(
                                 &mut pages,
                                 &mut y,
                                 &mut at_page_top,
                                 margin_top,
                                 fn_limit,
                                 lead.saturating_add(adv),
+                                n_cols,
                             )?;
                             y = y.saturating_add(lead);
                             let (base_left, content_w) = if i == 0 {
@@ -1651,13 +1833,14 @@ fn layout_story(
                 for (i, row) in rows.into_iter().enumerate() {
                     let lead = if i == 0 { first_lead } else { 0 };
                     let fn_limit = body_limit(&pages);
-                    ensure_space(
+                    ensure_space_in_story(
                         &mut pages,
                         &mut y,
                         &mut at_page_top,
                         margin_top,
                         fn_limit,
                         lead.saturating_add(adv),
+                        n_cols,
                     )?;
                     y = y.saturating_add(lead);
                     let (base_left, content_w) = if i == 0 {
@@ -2118,6 +2301,141 @@ fn layout_page_break_text(
     *y = y.saturating_add(line.after_twip.max(0));
     Ok(())
 }
+
+fn start_new_column(
+    col_i: &mut i64,
+    n_cols: i64,
+    page_margin_left: i64,
+    col_w: i64,
+    col_space: i64,
+    col_left: &mut i64,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    margin_top: i64,
+) -> Result<(), Error> {
+    if *col_i + 1 >= n_cols {
+        // type=column in the last column (next-page behavior) was not official-exported.
+        return Err(unsupported());
+    }
+    *col_i += 1;
+    *col_left = page_margin_left.saturating_add((*col_i).saturating_mul(col_w.saturating_add(col_space)));
+    *y = margin_top;
+    *at_page_top = true;
+    Ok(())
+}
+
+fn layout_column_break_text(
+    line: &PendingText,
+    col_i: &mut i64,
+    n_cols: i64,
+    page_margin_left: i64,
+    col_w: i64,
+    col_space: i64,
+    col_left: &mut i64,
+    margin_top: i64,
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    body_limit: &dyn Fn(&[Page]) -> i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if line.text.contains('\t') || line.text.contains('\u{0c}') || line.text.contains('\n') {
+        return Err(unsupported());
+    }
+    match line.jc {
+        None | Some(AlignPara::Left) => {}
+        _ => return Err(unsupported()),
+    }
+    if line.indent_right != 0 {
+        return Err(unsupported());
+    }
+    if line.text.starts_with('\u{0e}') || line.text.ends_with('\u{0e}') {
+        return Err(unsupported());
+    }
+    let sections: Vec<&str> = line.text.split('\u{0e}').collect();
+    if sections.len() < 2 || sections.iter().any(|s| s.is_empty()) {
+        return Err(unsupported());
+    }
+    let adv = line_advance_spaced(line.sz, line.line)?;
+    for (si, section) in sections.iter().enumerate() {
+        if si > 0 {
+            start_new_column(
+                col_i,
+                n_cols,
+                page_margin_left,
+                col_w,
+                col_space,
+                col_left,
+                y,
+                at_page_top,
+                margin_top,
+            )?;
+        }
+        let (first_left, rest_left, first_w, rest_w) = indent_boxes(
+            *col_left,
+            col_w,
+            line.indent_twip,
+            line.indent_first_delta,
+            line.indent_right,
+        )?;
+        let (base_first_left, base_first_w) = if si == 0 {
+            (first_left, first_w)
+        } else {
+            (rest_left, rest_w)
+        };
+        let rows = wrap_text_lines_var(
+            section,
+            line.sz,
+            base_first_w,
+            rest_w,
+            dpi,
+            &line.fonts,
+            line.bold,
+            line.italic,
+        )?;
+        if rows.len() != 1 {
+            // Wrap overflow inside a column, or wrapping plus a column
+            // break, was not official-exported.
+            return Err(unsupported());
+        }
+        let first_lead = if si == 0 {
+            line.before_twip.max(0)
+        } else {
+            0
+        };
+        let row = &rows[0];
+        let fn_limit = body_limit(pages);
+        let n_pages = pages.len();
+        ensure_space(
+            pages,
+            y,
+            at_page_top,
+            margin_top,
+            fn_limit,
+            first_lead.saturating_add(adv),
+        )?;
+        if pages.len() != n_pages {
+            return Err(unsupported());
+        }
+        *y = y.saturating_add(first_lead);
+        place_text_row(
+            pages.last_mut().ok_or_else(unsupported)?,
+            line,
+            row,
+            base_first_left,
+            base_first_w,
+            *col_left,
+            base_first_left.saturating_add(base_first_w),
+            *y,
+            dpi,
+        )?;
+        *y = y.saturating_add(adv);
+        *at_page_top = false;
+    }
+    *y = y.saturating_add(line.after_twip.max(0));
+    Ok(())
+}
+
 
 fn typo_width_twip(
     text: &str,
@@ -5651,10 +5969,7 @@ fn sect_is_plain(sect: &Element, _has_text: bool) -> bool {
                 let val = child.attr_local("val").unwrap_or("top");
                 val == "top"
             }
-            "cols" => {
-                child.attr_local("num").unwrap_or("1") == "1"
-                    && child.element_children().next().is_none()
-            }
+            "cols" => parse_sect_cols_child(child).is_ok(),
             "footnotePr" | "endnotePr" => sect_note_pr_is_plain(child),
             _ => false,
         })

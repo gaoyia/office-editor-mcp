@@ -7871,3 +7871,116 @@ fn left_indent_column_break_keeps_both_pages_in_the_left_box() {
     assert_text_starts_at(&rgb1, 96, 114, 144);
     assert_text_starts_at(&rgb2, 96, 114, 144);
 }
+
+#[cfg(windows)]
+fn set_sect_cols(src: &std::path::Path, tag: &str, cols_xml: &str) -> PathBuf {
+    let cols_xml = cols_xml.to_string();
+    rewrite_document_xml(src, tag, move |xml| {
+        assert!(xml.contains("<w:sectPr>"), "missing sectPr");
+        assert!(!xml.contains("<w:cols"), "already has cols");
+        xml.replacen("<w:sectPr>", &format!("<w:sectPr>{cols_xml}"), 1)
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn two_col_short_paragraphs_stay_in_column_one() {
+    // Official: num=2, no column break, A at 96 then B at 96 on the next typo line.
+    let src = tmp("two-col-ab-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "A" }, { "text": "B" }] }
+    }));
+    let doc = set_sect_cols(&src, "two-col-ab", r#"<w:cols w:num="2"/>"#);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn two_col_column_break_starts_at_column_two() {
+    // Official: A at 96, B at 420.89 (6313 twip, rounds to 421).
+    let src = create_text("two-col-colbr-src", "A\nB");
+    let br = replace_document_xml(&src, "two-col-colbr-br", "<w:br/>", r#"<w:br w:type="column"/>"#);
+    let doc = set_sect_cols(&br, "two-col-colbr", r#"<w:cols w:num="2"/>"#);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 110, 421);
+}
+
+#[cfg(windows)]
+#[test]
+fn two_col_omitted_space_matches_explicit_720() {
+    let src = create_text("two-col-space-colbr-src", "A\nB");
+    let br = replace_document_xml(
+        &src,
+        "two-col-space-colbr-br",
+        "<w:br/>",
+        r#"<w:br w:type="column"/>"#,
+    );
+    let doc = set_sect_cols(&br, "two-col-space-colbr", r#"<w:cols w:num="2" w:space="720"/>"#);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 110, 421);
+}
+
+#[cfg(windows)]
+#[test]
+fn two_col_hello_column_break_starts_world_in_column_two() {
+    let src = create_text("two-col-hello-colbr-src", "Hello\nWorld");
+    let br = replace_document_xml(
+        &src,
+        "two-col-hello-colbr-br",
+        "<w:br/>",
+        r#"<w:br w:type="column"/>"#,
+    );
+    let doc = set_sect_cols(&br, "two-col-hello-colbr", r#"<w:cols w:num="2"/>"#);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 180, 421);
+}
+
+#[cfg(windows)]
+#[test]
+fn two_col_firstline_column_break_uses_rest_box_in_column_two() {
+    // Official: Hello at 144 in col1 first-line box, World at 420.89 in col2 rest box.
+    let src = para_indent_doc(
+        "two-col-firstline-colbr-src",
+        "Hello\nWorld",
+        json!({ "firstLine": 720 }),
+    );
+    let br = replace_document_xml(
+        &src,
+        "two-col-firstline-colbr-br",
+        "<w:br/>",
+        r#"<w:br w:type="column"/>"#,
+    );
+    let doc = set_sect_cols(&br, "two-col-firstline-colbr", r#"<w:cols w:num="2"/>"#);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at_from(&rgb, 96, 114, 200, 421);
+}
+
+#[cfg(windows)]
+#[test]
+fn two_col_hanging_column_break_uses_hanging_box_in_column_two() {
+    // Official: Hello at 96, World at 468.89 (col2 left + 48).
+    let src = para_indent_doc(
+        "two-col-hanging-colbr-src",
+        "Hello\nWorld",
+        json!({ "left": 720, "hanging": 720 }),
+    );
+    let br = replace_document_xml(
+        &src,
+        "two-col-hanging-colbr-br",
+        "<w:br/>",
+        r#"<w:br w:type="column"/>"#,
+    );
+    let doc = set_sect_cols(&br, "two-col-hanging-colbr", r#"<w:cols w:num="2"/>"#);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 180, 469);
+}
