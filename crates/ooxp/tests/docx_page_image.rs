@@ -9417,12 +9417,14 @@ fn text_alignment_center_with_exact_line_is_not_implemented() {
 
 #[cfg(windows)]
 #[test]
-fn outline_lvl_1_is_not_implemented() {
-    // Official outlineLvl was measured at val=0 only.
+fn outline_lvl_1_is_ignored_on_plain_hello() {
+    // Official Export does not paint outline packing; val=1 is a no-op on a short Hello.
+    let base = create_text("outline-1-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
     let src = create_text("outline-1-src", "Hello");
     let doc = inject_ppr_child(&src, "outline-1", r#"<w:outlineLvl w:val="1"/>"#);
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, base_rgb, "outlineLvl=1 should match omitted Hello");
 }
 
 #[cfg(windows)]
@@ -9550,12 +9552,24 @@ fn em_dot_is_not_implemented() {
 
 #[cfg(windows)]
 #[test]
-fn pstyle_heading1_is_not_implemented() {
-    // Official pStyle was measured at Normal only.
+fn pstyle_heading1_on_created_hello_applies_style() {
+    // create_text packages already include Heading1; applying pStyle paints its rPr/pPr.
     let src = create_text("pstyle-h1-src", "Hello");
     let doc = inject_ppr_child(&src, "pstyle-h1", r#"<w:pStyle w:val="Heading1"/>"#);
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let plain = tmp("pstyle-h1-plain");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "document": { "paragraphs": [{ "runs": [{ "text": "Hello", "bold": true, "sz": 32 }] }] }
+    }));
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let (_, py, _, ph) = ink_box(&prgb, 794, 1123);
+    assert_eq!(sh, ph);
+    assert_eq!(sy, py + 16);
 }
 
 #[cfg(windows)]
@@ -10580,4 +10594,173 @@ fn official_latin_headers_tblppr_noops() {
         let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
         assert_eq!(got, table_rgb, "tblpPr no-op should match the one-cell Hello table: {tag}");
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_page_borders_single_rgb_frame_keeps_hello() {
+    // Official Export at 96 dpi: space=18pt is 24 px from the page edge;
+    // sz=12 (1.5 pt) is a 2 px 1F4E79 stroke. Hello typo is unshifted.
+    let src = tmp("demo-pgborders");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "Hello" }],
+            "pageBorders": {
+                "offsetFrom": "page",
+                "top": { "val": "single", "sz": 12, "space": 18, "color": "1F4E79" },
+                "left": { "val": "single", "sz": 12, "space": 18, "color": "1F4E79" },
+                "bottom": { "val": "single", "sz": 12, "space": 18, "color": "1F4E79" },
+                "right": { "val": "single", "sz": 12, "space": 18, "color": "1F4E79" }
+            }
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let border = [0x1Fu8, 0x4E, 0x79];
+    assert_eq!(pixel(&rgb, 794, 24, 24), border);
+    assert_eq!(pixel(&rgb, 794, 25, 24), border);
+    assert_eq!(pixel(&rgb, 794, 24, 25), border);
+    assert_eq!(pixel(&rgb, 794, 768, 24), border);
+    assert_eq!(pixel(&rgb, 794, 24, 1097), border);
+    assert_eq!(pixel(&rgb, 794, 768, 1097), border);
+    let (bx, by, bw, bh) = ink_box_of_color(&rgb, 794, 1123, border);
+    assert_eq!((bx, by), (24, 24));
+    assert!(bw >= 744 && bw <= 747, "border width {bw}");
+    assert!(bh >= 1073 && bh <= 1076, "border height {bh}");
+    let hello = create_text("demo-pgborders-hello", "Hello");
+    let (_, _, href) = decode_png(&export(&hello, "page:1").unwrap());
+    let (hx, hy, hw, hh) = ink_box(&href, 794, 1123);
+    let (ix, iy, iw, ih) = ink_box_excluding(&rgb, 794, 1123, border);
+    assert_eq!((ix, iy, iw, ih), (hx, hy, hw, hh));
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_para_shd_clear_rgb_fills_typo_line() {
+    // Official typo Hello stays at the default origin; fill is EAF1FB across
+    // the content width and the 240-twip typo line (96..112 at 96 dpi).
+    let src = tmp("demo-shd-hello");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "Hello", "shd": { "fill": "EAF1FB" } }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0xEAu8, 0xF1, 0xFB];
+    assert_eq!(pixel(&rgb, 794, 96, 96), fill);
+    assert_eq!(pixel(&rgb, 794, 400, 104), fill);
+    assert_eq!(pixel(&rgb, 794, 697, 111), fill);
+    assert_eq!(pixel(&rgb, 794, 400, 130), [255, 255, 255]);
+    let (fx, fy, fw, fh) = ink_box_of_color(&rgb, 794, 1123, fill);
+    assert_eq!((fx, fy), (96, 96));
+    assert!(fw >= 600 && fw <= 604, "fill width {fw}");
+    // Official solid fill is 17 px (96..=112); library typo line 268 twip rounds to 18 px.
+    assert!(fh == 16 || fh == 17 || fh == 18, "fill height {fh}");
+    assert_text_starts_at(&rgb, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_para_shd_mixed_runs_still_fill_wrapped_lines() {
+    let src = tmp("demo-shd-mixed");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{
+                "runs": [
+                    { "text": "阅读提示  ", "bold": true, "sz": 21, "color": "1F4E79" },
+                    { "text": "本文档由一份 JSON 请求整包生成。前五章是经营分析，第六章集中演示公式、图示、环形图、字距、拼音、控件、脚注、批注和交叉引用。未调用 Office。", "sz": 21, "color": "33475B" }
+                ],
+                "shd": { "fill": "EAF1FB" }
+            }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0xEAu8, 0xF1, 0xFB];
+    // Sample the right of the content band so East-Asian glyphs do not hide the fill.
+    assert_eq!(pixel(&rgb, 794, 600, 96), fill);
+    assert_eq!(pixel(&rgb, 794, 600, 120), fill);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_heading1_applies_style_size_bold_and_before_spacing() {
+    // Official Heading1 Hello is 16 pt bold with before=240 even on the first
+    // page (16 px below a same-size paragraph that has no style spacing).
+    let styled = tmp("demo-h1");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": styled.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello", "style": "Heading1" }] }
+    }));
+    let plain = tmp("demo-h1-plain");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "document": { "paragraphs": [{ "runs": [{ "text": "Hello", "bold": true, "sz": 32 }] }] }
+    }));
+    let (_, _, srgb) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (sx, sy, sw, sh) = ink_box(&srgb, 794, 1123);
+    let (px, py, pw, ph) = ink_box(&prgb, 794, 1123);
+    assert_eq!(sx, px);
+    assert_eq!(sw, pw);
+    assert_eq!(sh, ph);
+    assert_eq!(sy, py + 16, "Heading1 before=240 should lower typo by 16 px, styled_y={sy} plain_y={py}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_heading2_applies_style_size_and_before_spacing() {
+    let styled = tmp("demo-h2");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": styled.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello", "style": "Heading2" }] }
+    }));
+    let plain = tmp("demo-h2-plain");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "document": { "paragraphs": [{ "runs": [{ "text": "Hello", "bold": true, "sz": 26 }] }] }
+    }));
+    let (_, _, srgb) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, sy, _, sh) = ink_box(&srgb, 794, 1123);
+    let (_, py, _, ph) = ink_box(&prgb, 794, 1123);
+    assert_eq!(sh, ph);
+    assert_eq!(sy, py + 16, "Heading2 before=240 should lower typo by 16 px, styled_y={sy} plain_y={py}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_hyperlink_rid_tooltip_paints_as_plain_text() {
+    // Official Export unwraps r:id+tooltip hyperlinks; no underline or theme color.
+    let linked = tmp("demo-link");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": linked.to_string_lossy(),
+        "document": {
+            "paragraphs": [{
+                "text": "See ",
+                "hyperlinks": [{ "text": "Hello", "url": "https://example.com", "tooltip": "tip" }]
+            }]
+        }
+    }));
+    let plain = create_text("demo-link-plain", "See Hello");
+    let (_, _, lrgb) = decode_png(&export(&linked, "page:1").unwrap());
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    assert_eq!(lrgb, prgb, "hyperlink should match unwrapped plain text");
 }

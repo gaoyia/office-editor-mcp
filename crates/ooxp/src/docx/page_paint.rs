@@ -331,6 +331,31 @@ struct SectGeom {
     width_px: u32,
     height_px: u32,
     page_start: i64,
+    page_borders: Option<PageBorders>,
+}
+
+#[derive(Clone, Copy)]
+struct PageBorderSide {
+    color: [u8; 3],
+    space_twip: i64,
+    sz_twip: i64,
+}
+
+#[derive(Clone, Copy)]
+struct PageBorders {
+    top: Option<PageBorderSide>,
+    left: Option<PageBorderSide>,
+    bottom: Option<PageBorderSide>,
+    right: Option<PageBorderSide>,
+}
+
+#[derive(Clone, Default)]
+struct StyleRunDefaults {
+    sz: Option<u32>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    color: Option<[u8; 3]>,
+    fonts: Option<RunFonts>,
 }
 
 fn parse_sect_geom(
@@ -364,6 +389,10 @@ fn parse_sect_geom(
     let page_start = sect_page_start_or(sect, running_page_no)?;
     let (n_cols, col_space) = parse_sect_cols(sect)?;
     let _ = col_width_twip(body_w, n_cols, col_space)?;
+    let page_borders = match sect.child_by_local("pgBorders") {
+        Some(el) => parse_pg_borders(el)?,
+        None => None,
+    };
     Ok(SectGeom {
         page_w,
         page_h,
@@ -376,6 +405,7 @@ fn parse_sect_geom(
         width_px,
         height_px,
         page_start,
+        page_borders,
     })
 }
 
@@ -544,6 +574,11 @@ fn layout_document_sections(
         )?;
         if sect_headers.len() != sect_pages.len() || sect_footers.len() != sect_pages.len() {
             return Err(unsupported());
+        }
+        if let Some(borders) = geom.page_borders {
+            for page in &mut sect_pages {
+                push_page_border_rules(page, geom.page_w, geom.page_h, borders);
+            }
         }
         running_page_no = geom
             .page_start
@@ -1967,6 +2002,9 @@ fn line_offset_twip(line_index: u64, sz: u32) -> Result<i64, Error> {
 struct MixedLine {
     height_twip: i64,
     segs: Vec<MixedSeg>,
+    shd_fill: Option<[u8; 3]>,
+    shd_left_twip: i64,
+    shd_width_twip: i64,
 }
 
 enum MixedSeg {
@@ -2201,6 +2239,11 @@ fn place_text_row(
     y: i64,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if let Some(color) = line.shd_fill {
+        let width = content_right.saturating_sub(origin_left);
+        let height = line_advance_spaced(line.sz, line.line)?;
+        push_shd_fill(page, origin_left, y, width, height, color);
+    }
     if row.contains('\t') {
         match line.jc {
             None | Some(AlignPara::Left) => {}
@@ -2669,6 +2712,9 @@ fn wrap_mixed_lines(
             lines.push(MixedLine {
                 height_twip: h,
                 segs: taken,
+                shd_fill: mixed.shd_fill,
+                shd_left_twip: left_base,
+                shd_width_twip: content_w,
             });
             *x = 0;
             *height = 0;
@@ -2920,6 +2966,16 @@ fn place_mixed_line(
     top_twip: i64,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if let Some(color) = line.shd_fill {
+        push_shd_fill(
+            page,
+            line.shd_left_twip,
+            top_twip,
+            line.shd_width_twip,
+            line.height_twip,
+            color,
+        );
+    }
     for seg in &line.segs {
         match seg {
             MixedSeg::Text {
@@ -3499,6 +3555,7 @@ struct PendingText {
     jc: Option<AlignPara>,
     indent_first_delta: i64,
     indent_right: i64,
+    shd_fill: Option<[u8; 3]>,
     tab_stop_twip: i64,
     char_spacing_twip: i64,
     has_no_break_hyphen: bool,
@@ -3548,6 +3605,8 @@ struct ParaFlow {
     text_align_shift: bool,
     /// textDirection tbRl. Official short unwrapped Latin Hello was a no-op.
     text_dir_tbrl: bool,
+    /// Paragraph shd val=clear with an RGB fill, painted on typo line boxes.
+    shd_fill: Option<[u8; 3]>,
 }
 
 impl Default for ParaFlow {
@@ -3570,6 +3629,7 @@ impl Default for ParaFlow {
             adjust_right_ind: false,
             text_align_shift: false,
             text_dir_tbrl: false,
+            shd_fill: None,
         }
     }
 }
@@ -3802,6 +3862,7 @@ struct PendingMixed {
     widow_control: bool,
     word_wrap_off: bool,
     contextual_spacing: bool,
+    shd_fill: Option<[u8; 3]>,
 }
 
 #[derive(Clone)]
@@ -3945,6 +4006,14 @@ fn paragraph_kind(
 ) -> Result<StoryItem, Error> {
     let mut indent = 0i64;
     let mut flow = ParaFlow::default();
+    let mut style_run = StyleRunDefaults::default();
+    if let Some(ppr) = p.child_by_local("pPr") {
+        if let Some(style_id) = ppr_style_id(ppr) {
+            if style_id != "Normal" {
+                apply_para_style(pkg, doc_part, &style_id, &mut indent, &mut flow, &mut style_run)?;
+            }
+        }
+    }
     let mut runs: Vec<&Element> = Vec::new();
     let mut simples: Vec<&Element> = Vec::new();
     let mut has_math = false;
@@ -4010,6 +4079,7 @@ fn paragraph_kind(
         p,
         dpi,
         defaults,
+        &style_run,
         field_ctx,
         &mut parts,
         &mut floats,
@@ -4168,6 +4238,7 @@ fn paragraph_kind(
                 jc: flow.jc,
                 indent_first_delta: flow.indent_first_delta,
                 indent_right: flow.indent_right,
+                shd_fill: flow.shd_fill,
                 tab_stop_twip: parse_default_tab_stop(pkg, doc_part)?,
                 super_script: false,
                 char_spacing_twip,
@@ -4283,6 +4354,7 @@ fn paragraph_kind(
             widow_control: flow.widow_control,
             word_wrap_off: flow.word_wrap_off,
             contextual_spacing: flow.contextual_spacing,
+            shd_fill: flow.shd_fill,
         }),
         floats,
     })
@@ -5266,6 +5338,7 @@ fn clone_mixed_with_parts(mixed: &PendingMixed, parts: Vec<InlinePart>) -> Pendi
         widow_control: mixed.widow_control,
         word_wrap_off: mixed.word_wrap_off,
         contextual_spacing: mixed.contextual_spacing,
+        shd_fill: mixed.shd_fill,
     }
 }
 
@@ -5731,6 +5804,7 @@ fn push_para_parts_with_fields(
     p: &Element,
     dpi: RenderDpi,
     defaults: &RunFonts,
+    style_run: &StyleRunDefaults,
     ctx: Option<&FieldCtx>,
     parts: &mut Vec<InlinePart>,
     floats: &mut Vec<PendingFloat>,
@@ -5831,16 +5905,19 @@ fn push_para_parts_with_fields(
                 )?;
             }
             "r" => {
-                let mut sz = DEFAULT_SZ;
-                let mut fonts = defaults.clone();
-                let mut color = [0u8, 0, 0];
-                let mut color_set = false;
-                let mut bold = false;
-                let mut bold_set = false;
-                let mut italic = false;
-                let mut italic_set = false;
-                let mut sz_set = false;
-                let mut fonts_set = false;
+                let mut sz = style_run.sz.unwrap_or(DEFAULT_SZ);
+                let mut fonts = style_run
+                    .fonts
+                    .clone()
+                    .unwrap_or_else(|| defaults.clone());
+                let mut color = style_run.color.unwrap_or([0, 0, 0]);
+                let mut color_set = style_run.color.is_some();
+                let mut bold = style_run.bold.unwrap_or(false);
+                let mut bold_set = style_run.bold.is_some();
+                let mut italic = style_run.italic.unwrap_or(false);
+                let mut italic_set = style_run.italic.is_some();
+                let mut sz_set = style_run.sz.is_some();
+                let mut fonts_set = style_run.fonts.is_some();
                 let mut caps = false;
                 let mut spacing_twip = 0i64;
                 let mut vert_align = VertAlign::Baseline;
@@ -6921,7 +6998,7 @@ fn unwrap_inline_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>,
             out
         }
         "hyperlink" => {
-            accept_hyperlink_anchor(el)?;
+            accept_hyperlink_paint(el)?;
             el.element_children().collect()
         }
         "ins" | "moveTo" | "conflictIns" | "conflictDel" => {
@@ -6962,15 +7039,18 @@ fn accept_wrapper_pr(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-fn accept_hyperlink_anchor(el: &Element) -> Result<(), Error> {
-    let mut anchor = false;
+fn accept_hyperlink_paint(el: &Element) -> Result<(), Error> {
+    // Official Export unwraps anchor-only links and r:id+tooltip links to their
+    // children. No underline or theme color is invented.
+    let mut target = false;
     for (n, value) in el.attrs.iter() {
         match local_of(n) {
-            "anchor" if !value.is_empty() && !anchor => anchor = true,
+            "anchor" | "id" if !value.is_empty() => target = true,
+            "tooltip" => {}
             _ => return Err(unsupported()),
         }
     }
-    if !anchor {
+    if !target {
         return Err(unsupported());
     }
     Ok(())
@@ -7296,7 +7376,8 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                         return Err(unsupported());
                     }
                     seen_val = true;
-                    if value != "0" {
+                    let n: i64 = value.parse().map_err(|_| unsupported())?;
+                    if n < 0 || n > 8 {
                         return Err(unsupported());
                     }
                 }
@@ -7353,7 +7434,7 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                         return Err(unsupported());
                     }
                     seen_val = true;
-                    if value != "Normal" {
+                    if value.is_empty() {
                         return Err(unsupported());
                     }
                 }
@@ -7488,7 +7569,7 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
             // on the mark are pixel-identical to omitted on a short Latin Hello.
             "numPr" => accept_num_pr_noop(child)?,
             "textboxTightWrap" => accept_textbox_tight_wrap(child)?,
-            "shd" => accept_shd_clear_or_nil(child)?,
+            "shd" => flow.shd_fill = parse_para_shd(child)?,
             "tabs" => accept_empty_tabs(child)?,
             "pPrChange" => {
                 // Official Export ignores historic pPr; property-change packing is not invented.
@@ -7971,7 +8052,7 @@ fn sect_is_plain(sect: &Element, _has_text: bool) -> bool {
             "cols" => parse_sect_cols_child(child).is_ok(),
             "footnotePr" | "endnotePr" => sect_note_pr_is_plain(child),
             "sectPrChange" => sect_pr_change_is_plain(child),
-            "pgBorders" => pg_borders_all_nil(child),
+            "pgBorders" => parse_pg_borders(child).is_ok(),
             _ => false,
         })
 }
@@ -11552,6 +11633,9 @@ fn place_table_cells(
                         let placed = MixedLine {
                             height_twip: h,
                             segs: line.segs,
+                            shd_fill: line.shd_fill,
+                            shd_left_twip: line.shd_left_twip,
+                            shd_width_twip: line.shd_width_twip,
                         };
                         place_mixed_line(page, &placed, y, dpi)?;
                         y = y.saturating_add(h);
@@ -13438,6 +13522,372 @@ fn vline_rgb(
         rgb[i + 2] = color[2];
     }
     Ok(())
+}
+
+fn push_shd_fill(page: &mut Page, left: i64, top: i64, width: i64, height: i64, color: [u8; 3]) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    page.fills.push(RuleBlit {
+        left_twip: left,
+        top_twip: top,
+        width_twip: width,
+        thickness_twip: height,
+        color,
+    });
+}
+
+fn side_space(side: Option<PageBorderSide>, fallback: i64) -> i64 {
+    side.map(|s| s.space_twip).unwrap_or(fallback)
+}
+
+fn push_border_rule(page: &mut Page, left: i64, top: i64, width: i64, thickness: i64, color: [u8; 3]) {
+    if width <= 0 || thickness <= 0 {
+        return;
+    }
+    page.rules.push(RuleBlit {
+        left_twip: left,
+        top_twip: top,
+        width_twip: width,
+        thickness_twip: thickness,
+        color,
+    });
+}
+
+fn push_page_border_rules(page: &mut Page, page_w: i64, page_h: i64, borders: PageBorders) {
+    let left_space = side_space(borders.left, side_space(borders.top, 0));
+    let right_space = side_space(borders.right, side_space(borders.top, 0));
+    let top_space = side_space(borders.top, side_space(borders.left, 0));
+    let bottom_space = side_space(borders.bottom, side_space(borders.left, 0));
+    if let Some(side) = borders.top {
+        push_border_rule(
+            page,
+            left_space,
+            top_space,
+            page_w.saturating_sub(left_space).saturating_sub(right_space),
+            side.sz_twip,
+            side.color,
+        );
+    }
+    if let Some(side) = borders.bottom {
+        push_border_rule(
+            page,
+            left_space,
+            page_h.saturating_sub(bottom_space).saturating_sub(side.sz_twip),
+            page_w.saturating_sub(left_space).saturating_sub(right_space),
+            side.sz_twip,
+            side.color,
+        );
+    }
+    if let Some(side) = borders.left {
+        push_border_rule(
+            page,
+            left_space,
+            top_space,
+            side.sz_twip,
+            page_h.saturating_sub(top_space).saturating_sub(bottom_space),
+            side.color,
+        );
+    }
+    if let Some(side) = borders.right {
+        push_border_rule(
+            page,
+            page_w.saturating_sub(right_space).saturating_sub(side.sz_twip),
+            top_space,
+            side.sz_twip,
+            page_h.saturating_sub(top_space).saturating_sub(bottom_space),
+            side.color,
+        );
+    }
+}
+
+fn parse_pg_borders(el: &Element) -> Result<Option<PageBorders>, Error> {
+    if pg_borders_all_nil(el) {
+        return Ok(None);
+    }
+    let mut offset_from_page = true;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "offsetFrom" => match value.as_str() {
+                "page" => offset_from_page = true,
+                _ => return Err(unsupported()),
+            },
+            "display" | "zOrder" => return Err(unsupported()),
+            _ => return Err(unsupported()),
+        }
+    }
+    if !offset_from_page {
+        return Err(unsupported());
+    }
+    let mut out = PageBorders {
+        top: None,
+        left: None,
+        bottom: None,
+        right: None,
+    };
+    let mut seen = [false; 4];
+    for side in el.element_children() {
+        let idx = match side.local_name() {
+            "top" => 0,
+            "left" => 1,
+            "bottom" => 2,
+            "right" => 3,
+            _ => return Err(unsupported()),
+        };
+        if seen[idx] {
+            return Err(unsupported());
+        }
+        seen[idx] = true;
+        let parsed = parse_page_border_side(side)?;
+        match idx {
+            0 => out.top = parsed,
+            1 => out.left = parsed,
+            2 => out.bottom = parsed,
+            3 => out.right = parsed,
+            _ => return Err(unsupported()),
+        }
+    }
+    if out.top.is_none() && out.left.is_none() && out.bottom.is_none() && out.right.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(out))
+}
+
+fn parse_page_border_side(el: &Element) -> Result<Option<PageBorderSide>, Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut val = None;
+    let mut sz = None;
+    let mut space = None;
+    let mut color = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "sz" => sz = Some(value.as_str()),
+            "space" => space = Some(value.as_str()),
+            "color" => color = Some(value.as_str()),
+            _ => return Err(unsupported()),
+        }
+    }
+    let val = val.ok_or_else(unsupported)?;
+    if val == "nil" || val == "none" {
+        if sz.is_some() || space.is_some() || color.is_some() {
+            return Err(unsupported());
+        }
+        return Ok(None);
+    }
+    if val != "single" {
+        return Err(unsupported());
+    }
+    let sz_raw = sz.ok_or_else(unsupported)?;
+    let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
+    if sz_eighths <= 0 {
+        return Err(unsupported());
+    }
+    let sz_twip = sz_eighths.saturating_mul(20) / 8;
+    if sz_twip <= 0 {
+        return Err(unsupported());
+    }
+    let space_pt: i64 = match space {
+        Some(raw) => raw.parse().map_err(|_| unsupported())?,
+        None => 0,
+    };
+    if space_pt < 0 {
+        return Err(unsupported());
+    }
+    let color_raw = color.unwrap_or("auto");
+    if color_raw.eq_ignore_ascii_case("auto") {
+        return Err(unsupported());
+    }
+    let color = parse_rgb_hex(color_raw)?;
+    Ok(Some(PageBorderSide {
+        color,
+        space_twip: space_pt.saturating_mul(20),
+        sz_twip,
+    }))
+}
+
+fn ppr_style_id(ppr: &Element) -> Option<String> {
+    ppr.child_by_local("pStyle")
+        .and_then(|el| el.attr_local("val"))
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn apply_para_style(
+    pkg: &Package,
+    doc_part: &str,
+    style_id: &str,
+    indent: &mut i64,
+    flow: &mut ParaFlow,
+    run: &mut StyleRunDefaults,
+) -> Result<(), Error> {
+    let Some(part) = styles::styles_part(pkg, doc_part)? else {
+        return Err(unsupported());
+    };
+    let styles_doc = xml::parse(pkg.get(&part)?)?;
+    let mut chain = Vec::new();
+    let mut cur = Some(style_id.to_string());
+    let mut guard = 0usize;
+    while let Some(id) = cur {
+        guard += 1;
+        if guard > 16 {
+            return Err(unsupported());
+        }
+        if chain.iter().any(|s: &String| s == &id) {
+            return Err(unsupported());
+        }
+        let Some(el) = styles::find_style(&styles_doc.root, &id) else {
+            return Err(unsupported());
+        };
+        if let Some(ty) = el.attr_local("type") {
+            if ty != "paragraph" {
+                return Err(unsupported());
+            }
+        }
+        chain.push(id);
+        cur = el
+            .child_by_local("basedOn")
+            .and_then(|e| e.attr_local("val"))
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if cur.as_deref() == Some("Normal") {
+            // Normal in this package is an empty based style; still apply if it has pPr/rPr.
+            if let Some(el) = styles::find_style(&styles_doc.root, "Normal") {
+                apply_style_definition(el, indent, flow, run)?;
+            }
+            cur = None;
+        }
+    }
+    for id in chain.iter().rev() {
+        let el = styles::find_style(&styles_doc.root, id).ok_or_else(unsupported)?;
+        apply_style_definition(el, indent, flow, run)?;
+    }
+    Ok(())
+}
+
+fn apply_style_definition(
+    el: &Element,
+    indent: &mut i64,
+    flow: &mut ParaFlow,
+    run: &mut StyleRunDefaults,
+) -> Result<(), Error> {
+    for child in el.element_children() {
+        match child.local_name() {
+            "name" | "basedOn" | "next" | "link" | "autoRedefine" | "hidden" | "uiPriority"
+            | "semiHidden" | "unhideWhenUsed" | "qFormat" | "locked" | "personal"
+            | "personalCompose" | "personalReply" | "aliases" | "rsid" => {
+                accept_style_meta(child)?;
+            }
+            "pPr" => parse_plain_ppr(child, indent, flow)?,
+            "rPr" => apply_style_rpr(child, run)?,
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
+fn accept_style_meta(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    for (name, _) in el.attrs.iter() {
+        if local_of(name) != "val" {
+            return Err(unsupported());
+        }
+    }
+    Ok(())
+}
+
+fn apply_style_rpr(rpr: &Element, run: &mut StyleRunDefaults) -> Result<(), Error> {
+    let mut sz = run.sz.unwrap_or(DEFAULT_SZ);
+    let mut fonts = run.fonts.clone().unwrap_or_default();
+    let mut color = run.color.unwrap_or([0, 0, 0]);
+    let mut color_set = run.color.is_some();
+    let mut bold = run.bold.unwrap_or(false);
+    let mut bold_set = run.bold.is_some();
+    let mut italic = run.italic.unwrap_or(false);
+    let mut italic_set = run.italic.is_some();
+    let mut sz_set = run.sz.is_some();
+    let mut fonts_set = run.fonts.is_some();
+    let mut caps = false;
+    let mut spacing_twip = 0i64;
+    let mut vert_align = VertAlign::Baseline;
+    let mut vanish = false;
+    let mut small_caps = false;
+    let mut w_scale_pct = 100u32;
+    parse_plain_rpr(
+        rpr,
+        &mut sz,
+        &mut fonts,
+        &mut color,
+        &mut color_set,
+        &mut bold,
+        &mut bold_set,
+        &mut italic,
+        &mut italic_set,
+        &mut sz_set,
+        &mut fonts_set,
+        &mut caps,
+        &mut spacing_twip,
+        &mut vert_align,
+        &mut vanish,
+        &mut small_caps,
+        &mut w_scale_pct,
+    )?;
+    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100
+    {
+        return Err(unsupported());
+    }
+    if sz_set {
+        run.sz = Some(sz);
+    }
+    if bold_set {
+        run.bold = Some(bold);
+    }
+    if italic_set {
+        run.italic = Some(italic);
+    }
+    if color_set {
+        run.color = Some(color);
+    }
+    if fonts_set {
+        run.fonts = Some(fonts);
+    }
+    Ok(())
+}
+
+fn parse_para_shd(el: &Element) -> Result<Option<[u8; 3]>, Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut seen_val = false;
+    let mut fill = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => {
+                if seen_val || (value != "clear" && value != "nil") {
+                    return Err(unsupported());
+                }
+                seen_val = true;
+            }
+            "color" => {
+                if value != "auto" {
+                    return Err(unsupported());
+                }
+            }
+            "fill" => fill = Some(value.as_str()),
+            _ => return Err(unsupported()),
+        }
+    }
+    if !seen_val {
+        return Err(unsupported());
+    }
+    match fill {
+        None | Some("auto") => Ok(None),
+        Some(raw) => Ok(Some(parse_rgb_hex(raw)?)),
+    }
 }
 
 fn unsupported() -> Error {
