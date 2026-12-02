@@ -21505,3 +21505,126 @@ fn official_partial_run_rpr_merges_missing_sz_fill_latin_from_defrpr() {
     let (_, defp_rgb) = export_slide_png(&defp_src, "partial-defrpr-defppr-out");
     assert_ne!(defp_rgb, lit2400_rgb, "lstStyle defPPr defRPr must not be invented as typo");
 }
+
+#[test]
+fn official_partial_run_rpr_merges_missing_cap_baseline_spc_bold_italic_from_defrpr() {
+    // Official typo: missing run cap, baseline, spc, b, or i are filled from
+    // pPr defRPr or lstStyle lvl1pPr defRPr and are typo-identical to the
+    // completed rPr. Explicit run off values (b=0, i=0, cap=none, spc=0)
+    // still win. Official defPPr remains a no-op. ea is not invented.
+    let base_src = tmp("partial2-defrpr-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let (_, base_rgb) = export_slide_png(&base_src, "partial2-defrpr-base-out");
+
+    let run_full = concat!(
+        r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+    );
+    let defrpr = |extra: &str| {
+        format!(
+            concat!(
+                r#"<a:defRPr lang="zh-CN" dirty="0" sz="1800" {extra}>"#,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+                r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+            ),
+            extra = extra
+        )
+    };
+
+    let lit_of = |tag: &str, open: &str| {
+        let src = tmp(&format!("partial2-defrpr-lit-{tag}-src"));
+        rewrite_slide(&base_src, &src, |xml| xml.replacen(r#"<a:rPr lang="zh-CN" dirty="0" sz="1800">"#, open, 1));
+        let (_, rgb) = export_slide_png(&src, &format!("partial2-defrpr-lit-{tag}-out"));
+        rgb
+    };
+    let lit_cap = lit_of("cap", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" cap="small">"#);
+    let lit_base = lit_of("base", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" baseline="30000">"#);
+    let lit_spc = lit_of("spc", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" spc="300">"#);
+    let lit_bold = lit_of("bold", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" b="1">"#);
+    let lit_italic = lit_of("italic", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" i="1">"#);
+    assert_ne!(lit_cap, base_rgb);
+    assert_ne!(lit_base, base_rgb);
+    assert_ne!(lit_spc, base_rgb);
+    assert_ne!(lit_bold, base_rgb);
+    assert_ne!(lit_italic, base_rgb);
+
+    let merge_ppr = |tag: &str, extra: &str, expect: &[u8], msg: &str| {
+        let src = tmp(&format!("partial2-defrpr-ppr-{tag}-src"));
+        let inner = defrpr(extra);
+        rewrite_slide(&base_src, &src, |xml| {
+            xml.replacen("<a:p>", &format!("<a:p><a:pPr>{inner}</a:pPr>"), 1)
+        });
+        let (_, rgb) = export_slide_png(&src, &format!("partial2-defrpr-ppr-{tag}-out"));
+        assert_eq!(rgb, expect, "{msg}");
+    };
+    merge_ppr("cap", r#"cap="small""#, &lit_cap, "missing run cap should take pPr defRPr cap=small");
+    merge_ppr("base", r#"baseline="30000""#, &lit_base, "missing run baseline should take pPr defRPr baseline");
+    merge_ppr("spc", r#"spc="300""#, &lit_spc, "missing run spc should take pPr defRPr spc");
+    merge_ppr("bold", r#"b="1""#, &lit_bold, "missing run b should take pPr defRPr b=1");
+    merge_ppr("italic", r#"i="1""#, &lit_italic, "missing run i should take pPr defRPr i=1");
+
+    let lst_src = tmp("partial2-defrpr-lst-bold-src");
+    let bold_def = defrpr(r#"b="1""#);
+    rewrite_slide(&base_src, &lst_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:lvl1pPr>{bold_def}</a:lvl1pPr></a:lstStyle>"), 1)
+    });
+    let (_, lst_rgb) = export_slide_png(&lst_src, "partial2-defrpr-lst-bold-out");
+    assert_eq!(lst_rgb, lit_bold, "missing run b should take lstStyle lvl1pPr defRPr b=1");
+
+    let defp_src = tmp("partial2-defrpr-defppr-bold-src");
+    rewrite_slide(&base_src, &defp_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:defPPr>{bold_def}</a:defPPr></a:lstStyle>"), 1)
+    });
+    let (_, defp_rgb) = export_slide_png(&defp_src, "partial2-defrpr-defppr-bold-out");
+    assert_eq!(defp_rgb, base_rgb, "lstStyle defPPr defRPr must remain a no-op");
+    assert_ne!(defp_rgb, lit_bold);
+
+    let empty_src = tmp("partial2-defrpr-empty-bold-src");
+    rewrite_slide(&base_src, &empty_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{bold_def}</a:pPr>"), 1)
+            .replacen(run_full, r#"<a:r><a:rPr/><a:t>Hello</a:t></a:r>"#, 1)
+    });
+    let (_, empty_rgb) = export_slide_png(&empty_src, "partial2-defrpr-empty-bold-out");
+    assert_eq!(empty_rgb, lit_bold, "empty run rPr should take pPr defRPr b=1");
+
+    let off_of = |tag: &str, run_extra: &str, def_extra: &str, not_lit: &[u8], msg: &str| {
+        let src = tmp(&format!("partial2-defrpr-off-{tag}-src"));
+        let inner = defrpr(def_extra);
+        let run = format!(
+            concat!(
+                r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800" {extra}>"#,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+                r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+            ),
+            extra = run_extra
+        );
+        rewrite_slide(&base_src, &src, |xml| {
+            xml.replacen("<a:p>", &format!("<a:p><a:pPr>{inner}</a:pPr>"), 1)
+                .replacen(run_full, &run, 1)
+        });
+        let (_, rgb) = export_slide_png(&src, &format!("partial2-defrpr-off-{tag}-out"));
+        assert_eq!(rgb, base_rgb, "{msg}");
+        assert_ne!(rgb, not_lit);
+    };
+    off_of("b0", r#"b="0""#, r#"b="1""#, &lit_bold, "explicit run b=0 should win over defRPr b=1");
+    off_of("i0", r#"i="0""#, r#"i="1""#, &lit_italic, "explicit run i=0 should win over defRPr i=1");
+    off_of("capnone", r#"cap="none""#, r#"cap="small""#, &lit_cap, "explicit run cap=none should win over defRPr cap=small");
+    off_of("spc0", r#"spc="0""#, r#"spc="300""#, &lit_spc, "explicit run spc=0 should win over defRPr spc=300");
+}

@@ -11559,12 +11559,13 @@ fn para_lines(
                         // (default level 0), is typo-identical to the same
                         // attributes on a:rPr when the run has no rPr.
                         // A partial run rPr still wins on attributes it
-                        // writes; missing sz, solidFill, or latin are filled
-                        // from that same defRPr (official typo-identical to
-                        // the completed rPr). Official lstStyle defPPr
-                        // defRPr was a no-op and is not invented. Other
-                        // list levels and unmeasured merged attributes are
-                        // not invented.
+                        // writes, including explicit off values; missing
+                        // sz, solidFill, latin, cap, baseline, spc, b, or i
+                        // are filled from that same defRPr (official
+                        // typo-identical to the completed rPr). Official
+                        // lstStyle defPPr defRPr was a no-op and is not
+                        // invented. Other list levels and unmeasured
+                        // merged attributes (including ea) are not invented.
                         rpr = child
                             .child_by_local("rPr")
                             .or_else(|| ppr.and_then(|el| el.child_by_local("defRPr")))
@@ -11642,19 +11643,17 @@ fn text_line(
     default_color: Option<([u8; 3], u8)>,
     fallback: Option<&Element>,
 ) -> TextLine {
-    // Official typo: missing run sz / solidFill / latin are filled from
-    // pPr defRPr or lstStyle lvl1pPr defRPr (not defPPr). Present run
-    // attributes still win. Other unmeasured attributes are not merged.
+    // Official typo: missing run sz / solidFill / latin / cap / baseline /
+    // spc / b / i are filled from pPr defRPr or lstStyle lvl1pPr defRPr
+    // (not defPPr). Present run attributes still win, including explicit
+    // off values (b=0, i=0, cap=none, spc=0). ea and other unmeasured
+    // attributes are not merged.
     let sz = typo_rpr_attr(rpr, fallback, "sz")
         .and_then(|raw| raw.parse::<f32>().ok())
         .unwrap_or(1800.0);
-    let bold = rpr
-        .and_then(|el| el.attr("b"))
-        .is_some_and(|v| v == "1" || v == "true");
-    let italic = rpr
-        .and_then(|el| el.attr("i"))
-        .is_some_and(|v| v == "1" || v == "true");
-    let cap = rpr.and_then(|el| el.attr("cap")).unwrap_or("");
+    let bold = typo_rpr_attr(rpr, fallback, "b").is_some_and(|v| v == "1" || v == "true");
+    let italic = typo_rpr_attr(rpr, fallback, "i").is_some_and(|v| v == "1" || v == "true");
+    let cap = typo_rpr_attr(rpr, fallback, "cap").unwrap_or("");
     let (color, alpha) = typo_rpr_child(rpr, fallback, "solidFill")
         .and_then(|fill| solid_fill_rgba(pkg, part, fill))
         .or(default_color)
@@ -11662,13 +11661,12 @@ fn text_line(
     // Official non-negative rPr spc (hundredths of a point) is typo-advance
     // plus that spacing after each character except the last. Negative spacing
     // is not invented.
-    let spc_px = rpr
-        .and_then(|el| el.attr("spc"))
+    let spc_px = typo_rpr_attr(rpr, fallback, "spc")
         .and_then(|raw| raw.parse::<f64>().ok())
         .filter(|val| *val >= 0.0)
         .map(|val| dpi.pt_to_px_font(val / 100.0))
         .unwrap_or(0.0);
-    let sz_raw = rpr.and_then(|el| el.attr("sz")).unwrap_or("");
+    let sz_raw = typo_rpr_attr(rpr, fallback, "sz").unwrap_or("");
     // Official cap=small on a short unwrapped 18 pt (sz=1800) Calibri text box:
     // already-uppercase ASCII stays 18 pt; lowercase ASCII becomes uppercase at
     // 14.4 pt (sz=1440, 80% of the run size) on the 18 pt typo baseline.
@@ -11701,8 +11699,7 @@ fn text_line(
     // is 1 px less down than that when the rounded offset is not 0.
     // val 0 and ±1 are official no-ops. Other sizes, wrap, or combos are
     // not invented; a general vertAlign y formula is not invented.
-    let baseline = rpr
-        .and_then(|el| el.attr("baseline"))
+    let baseline = typo_rpr_attr(rpr, fallback, "baseline")
         .and_then(|raw| raw.parse::<i32>().ok());
     let apply_baseline = cap.is_empty()
         && !apply_small
