@@ -5,7 +5,7 @@
 //! 单节或多节（nextPage 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进、首行/悬挂/右缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
 //! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；页眉 VML（w:pict）文字路径水印（position:absolute，按样式宽高放在页边距左上与页眉顶距，按 textpath 字号勾边，宽度超出时压进形状宽度；不发明页心居中、旋转或冲蚀填充）已画；其它 VML pict 仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制、大小写罗马数字、大小写字母与芝加哥编号按节 footnotePr/endnotePr 的 numFmt 画出；仅写在 settings 上的 numFmt 官方仍画十进制，不按 settings 发明。脚注跟引用同页，超出一页则不拆条、整页 NI）。其它编号格式、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵、普通数学斜体、重音、横条、极限、方程阵列、前置上下标、斜线分式、无杠分式、幻影、边框、自定义括号、公式 box 与 groupChr）已画；其它 OMML 结构仍 NI。官方 Word 16 把省略 pos 的 m:bar 画成未移动基础字下方的下横线（与显式 pos=bot 相同）；显式 pos=top 画上横线。不把缺省画成上横线。官方 Word 16 把 limLow 画成未移动基础字下方居中的脚本级极限，把 limUpp 画成基础字上方居中的脚本级极限。不发明括号。官方 Word 16 把 eqArr 画成基础字号的多行堆叠，各行在最宽行的字框宽度上水平居中。不发明括号或对齐标记排法。官方 Word 16 把 sPre 的脚本级上下标画在未移动基础字左侧，按较宽脚本的字框右对齐并紧贴基础框；竖直位移与后置上下标相同。不发明括号。官方 Word 16 把 noBar 分式画成与有杠分式相同的上下堆叠并水平居中，但没有分数线，也不加横线左右留白；lin 分式把分子、分数斜线 U+2044 与分母排在同一基线上；skw 分式用同一斜线，分子上移、分母下移，并与斜线有少量重叠。不发明自定义括号。官方 Word 16 把缺省幻影画成可见的内部公式并保留字框；show=0 时保留字框但不画内容；zeroWid 把占用宽度视为 0。官方 Word 16 把 borderBox 画成紧贴内容墨迹、线粗与分式横线相同的四边框，隐藏的边不加线也不留那一侧的留白。自定义括号按官方排法画出：官方 Word 16 把省略 begChr/endChr 的括号画成圆括号，把省略 sepChr 的分隔符画成竖线且后面不加空格；显式逗号或分号分隔符后面跟一个空格。官方缺省 m:box 按内部公式画出，不加框。官方 Word 16 把缺省或 pos=bot 的 groupChr 画在与未移动基础字同一字框基线上，并把分组符在基础字框上居中；选用字框宽度不超过基础字的最大 Cambria Math MATH 横向上下标尺寸变体，若所有变体都更宽则保留缺省字形。pos=top 把脚本级基础字画在基础字号上括号下方，竖直位移为 MATH StretchStackBottomShiftDown。不发明比尺寸变体更大的字形拼接，也不发明 8 磅脚本字号。官方 Word 16 把缺省重音画在未移动的基础字上方（省略 chr 时用组合音调 U+0302，显式 m:chr 用该字符）；组合音调原点在整个基础框右沿，间距型音调在基础框上居中。不发明宽基础上的拉伸音调变体。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter；rightVertical 把注音放在基础字右侧的字号列宽里，按字形宽度向下推进并相对基础字竖直居中，字母按顺时针 90°／GDI escapement -90 画出）已画；复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节、节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
-//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。首行/悬挂/右缩进已按官方 Export 画出：首行起点为 left+firstLine 或 left-hanging（可进入页左边距，但不得为负），其余行在 left，可排宽度同时减去 right；与浮动图绕排同时出现，或用在混排/图/表段上，还不画。正文段落对齐已按官方 Export 画出 left/start/center/right：每条 typo 行在其可排宽度内独立对齐（居中为多余宽度的一半，右对齐为全部多余宽度；可与已覆盖的左/首行/悬挂/右缩进叠用）。与浮动图绕排同时出现还不画。both/distribute 等仍不画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点；前文整段字框超过一行宽度还不画，不发明多行换行迭代。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 已按官方 21600 坐标系画出：多边形缩放到图框，按 typo 行带取轮廓后再与图框并集并加上 dist（多边形不能把排斥区收到图框以内；21600 满框矩形与 square 相同）。已测凸包与 L 形上 tight 与 through 画法相同，不发明二者差异。坐标超出 0..21600 仍不画。positionV 相对段落的居中/底对齐已按官方 Export 与顶对齐同位置画出，不发明按段高下移。水平/垂直合并（gridSpan/vMerge/hMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；hMerge（restart/continue，省略 val 视为 continue）已按官方 Export 画出：继续格不单独占列（若某列全是 continue 则去掉该列宽），锚格填色与文字铺满合并框，继续格的填色与文字不画。显式格级 tcBorders 的 single/nil 正交四边（sz 2/4/8）已按官方画出：未点名的边继承表边，共享边在任一侧为开时画，格上 nil 只关掉自己那一侧，不能单独打掉邻居或表内框仍开的线。带 themeColor 的表样式、非 single 边框、表样式条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
+//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。首行/悬挂/右缩进已按官方 Export 画出：首行起点为 left+firstLine 或 left-hanging（可进入页左边距，但不得为负），其余行在 left，可排宽度同时减去 right；与浮动图绕排同时出现，或用在混排/图/表段上，还不画。正文段落对齐已按官方 Export 画出 left/start/center/right：每条 typo 行在其可排宽度内独立对齐（居中为多余宽度的一半，右对齐为全部多余宽度；可与已覆盖的左/首行/悬挂/右缩进叠用）。与浮动图绕排同时出现还不画。both/distribute 等仍不画。正文 run 斜体（w:i / 匹配的 iCs）已按官方 Export 用斜体字形量宽并绘制，可与加粗叠用；显式 val=0 仍为正体，i 与 iCs 冲突还不画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点；前文整段字框超过一行宽度还不画，不发明多行换行迭代。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 已按官方 21600 坐标系画出：多边形缩放到图框，按 typo 行带取轮廓后再与图框并集并加上 dist（多边形不能把排斥区收到图框以内；21600 满框矩形与 square 相同）。已测凸包与 L 形上 tight 与 through 画法相同，不发明二者差异。坐标超出 0..21600 仍不画。positionV 相对段落的居中/底对齐已按官方 Export 与顶对齐同位置画出，不发明按段高下移。水平/垂直合并（gridSpan/vMerge/hMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；hMerge（restart/continue，省略 val 视为 continue）已按官方 Export 画出：继续格不单独占列（若某列全是 continue 则去掉该列宽），锚格填色与文字铺满合并框，继续格的填色与文字不画。显式格级 tcBorders 的 single/nil 正交四边（sz 2/4/8）已按官方画出：未点名的边继承表边，共享边在任一侧为开时画，格上 nil 只关掉自己那一侧，不能单独打掉邻居或表内框仍开的线。带 themeColor 的表样式、非 single 边框、表样式条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
 use std::io::Cursor;
@@ -257,6 +257,7 @@ struct TextLine {
     fonts: RunFonts,
     color: [u8; 3],
     bold: bool,
+    italic: bool,
     super_script: bool,
 }
 
@@ -270,6 +271,7 @@ struct RotatedTextLine {
     fonts: RunFonts,
     color: [u8; 3],
     bold: bool,
+    italic: bool,
     escapement_deg: f64,
 }
 
@@ -1024,6 +1026,7 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
                 dpi,
                 &line.fonts,
                 line.bold,
+                line.italic,
             )?;
             let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
             if n <= 0 {
@@ -1545,6 +1548,7 @@ fn layout_story(
                     dpi,
                     &line.fonts,
                     line.bold,
+                    line.italic,
                 )?;
                 let n = rows.len();
                 if n == 0 {
@@ -1598,6 +1602,7 @@ fn layout_story(
                                 &line.fonts,
                                 dpi,
                                 line.bold,
+                                line.italic,
                                 line.jc,
                             )?;
                             pages
@@ -1613,6 +1618,7 @@ fn layout_story(
                                     fonts: line.fonts.clone(),
                                     color: line.color,
                                     bold: line.bold,
+                                    italic: line.italic,
                                     super_script: false,
                                 });
                             y = y.saturating_add(adv);
@@ -1647,6 +1653,7 @@ fn layout_story(
                         &line.fonts,
                         dpi,
                         line.bold,
+                        line.italic,
                         line.jc,
                     )?;
                     pages
@@ -1662,6 +1669,7 @@ fn layout_story(
                             fonts: line.fonts.clone(),
                             color: line.color,
                             bold: line.bold,
+                            italic: line.italic,
                             super_script: false,
                         });
                     y = y.saturating_add(adv);
@@ -1766,6 +1774,7 @@ enum MixedSeg {
         body_w_twip: i64,
         color: [u8; 3],
         bold: bool,
+        italic: bool,
         super_script: bool,
     },
     Image {
@@ -1785,6 +1794,7 @@ enum MixedSeg {
         fonts: RunFonts,
         color: [u8; 3],
         bold: bool,
+        italic: bool,
     },
     CommentStart {
         #[allow(dead_code)]
@@ -1808,6 +1818,7 @@ enum MixedSeg {
         fonts: RunFonts,
         color: [u8; 3],
         bold: bool,
+        italic: bool,
     },
 }
 
@@ -1817,12 +1828,13 @@ fn typo_width_twip(
     fonts: &RunFonts,
     dpi: RenderDpi,
     bold: bool,
+    italic: bool,
 ) -> Result<i64, Error> {
-    let ascii = open_run_face(sz, dpi, &fonts.ascii, bold)?;
+    let ascii = open_run_face(sz, dpi, &fonts.ascii, bold, italic)?;
     let east = if fonts.east_asia == fonts.ascii {
         None
     } else {
-        Some(open_run_face(sz, dpi, &fonts.east_asia, bold)?)
+        Some(open_run_face(sz, dpi, &fonts.east_asia, bold, italic)?)
     };
     let px = typo_width_mixed(text, &ascii, east.as_ref());
     Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
@@ -1835,6 +1847,7 @@ fn fit_text_chunk(
     avail_twip: i64,
     dpi: RenderDpi,
     bold: bool,
+    italic: bool,
 ) -> Result<Option<(String, String)>, Error> {
     if text.is_empty() {
         return Ok(Some((String::new(), String::new())));
@@ -1842,7 +1855,7 @@ fn fit_text_chunk(
     if avail_twip <= 0 {
         return Ok(None);
     }
-    let rows = match wrap_text_lines(text, sz, avail_twip, dpi, fonts, bold) {
+    let rows = match wrap_text_lines(text, sz, avail_twip, dpi, fonts, bold, italic) {
         Err(_) => return Ok(None),
         Ok(rows) => rows,
     };
@@ -1947,10 +1960,11 @@ fn wrap_mixed_lines(
                 fonts,
                 color,
                 bold,
+                italic,
             } => {
                 let fonts = fonts.clone();
                 let layout = super::ruby_paint::layout_ruby(spec, |text, sz| {
-                    let w = typo_width_twip(text, sz, &fonts, dpi, *bold)?;
+                    let w = typo_width_twip(text, sz, &fonts, dpi, *bold, *italic)?;
                     let h = line_advance_twip(sz)?;
                     Ok((w, h))
                 })?;
@@ -1968,6 +1982,7 @@ fn wrap_mixed_lines(
                     fonts,
                     color: *color,
                     bold: *bold,
+                    italic: *italic,
                 });
                 x = x.saturating_add(w);
                 height = height.max(h);
@@ -1996,12 +2011,13 @@ fn wrap_mixed_lines(
                 fonts,
                 color,
                 bold,
+                italic,
             } => {
                 let adv = line_advance_twip(*sz)?;
                 let (text_w, fonts) = if text.is_empty() {
                     (0, fonts.clone())
                 } else {
-                    typo_width_control(text, *sz, fonts, dpi, *bold)?
+                    typo_width_control(text, *sz, fonts, dpi, *bold, *italic)?
                 };
                 let inner_w = text_w.max(CONTROL_MIN_W_TWIP);
                 let w = inner_w
@@ -2026,6 +2042,7 @@ fn wrap_mixed_lines(
                     fonts,
                     color: *color,
                     bold: *bold,
+                    italic: *italic,
                 });
                 x = x.saturating_add(w);
                 height = height.max(h);
@@ -2037,6 +2054,7 @@ fn wrap_mixed_lines(
                 fonts,
                 color,
                 bold,
+                italic,
                 super_script,
                 line_sz,
                 ..
@@ -2045,7 +2063,7 @@ fn wrap_mixed_lines(
                 let mut rest = text.clone();
                 while !rest.is_empty() {
                     let avail = content_w.saturating_sub(x);
-                    match fit_text_chunk(&rest, *sz, fonts, avail, dpi, *bold)? {
+                    match fit_text_chunk(&rest, *sz, fonts, avail, dpi, *bold, *italic)? {
                         None if x > 0 => {
                             flush(&mut lines, &mut segs, &mut x, &mut height);
                         }
@@ -2058,7 +2076,7 @@ fn wrap_mixed_lines(
                                 }
                                 return Err(unsupported());
                             }
-                            let tw = typo_width_twip(&chunk, *sz, fonts, dpi, *bold)?;
+                            let tw = typo_width_twip(&chunk, *sz, fonts, dpi, *bold, *italic)?;
                             segs.push(MixedSeg::Text {
                                 text: chunk,
                                 sz: *sz,
@@ -2067,6 +2085,7 @@ fn wrap_mixed_lines(
                                 body_w_twip: avail.max(0),
                                 color: *color,
                                 bold: *bold,
+                                italic: *italic,
                                 super_script: *super_script,
                             });
                             x = x.saturating_add(tw.max(0));
@@ -2100,6 +2119,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                 body_w_twip,
                 color,
                 bold,
+                italic,
                 super_script,
                 ..
             } => {
@@ -2125,6 +2145,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                     fonts: fonts.clone(),
                     color: *color,
                     bold: *bold,
+                    italic: *italic,
                     super_script: *super_script,
                 });
             }
@@ -2167,6 +2188,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                 fonts,
                 color,
                 bold,
+                italic,
             } => {
                 let top = ruby_seg_top(line, layout, top_twip);
                 if top < 0 {
@@ -2183,6 +2205,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                             fonts: fonts.clone(),
                             color: *color,
                             bold: *bold,
+                            italic: *italic,
                             escapement_deg: g.escapement_deg,
                         });
                     } else {
@@ -2195,6 +2218,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                             fonts: fonts.clone(),
                             color: *color,
                             bold: *bold,
+                            italic: *italic,
                             super_script: false,
                         });
                     }
@@ -2224,6 +2248,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                 fonts,
                 color,
                 bold,
+                italic,
             } => {
                 let top =
                     top_twip.saturating_add(line.height_twip.saturating_sub(*height_twip).max(0));
@@ -2247,6 +2272,7 @@ fn place_mixed_line(page: &mut Page, line: &MixedLine, top_twip: i64) -> Result<
                         fonts: fonts.clone(),
                         color: *color,
                         bold: *bold,
+                        italic: *italic,
                         super_script: false,
                     });
                 }
@@ -2362,12 +2388,13 @@ fn wrap_text_lines(
     dpi: RenderDpi,
     fonts: &RunFonts,
     bold: bool,
+    italic: bool,
 ) -> Result<Vec<String>, Error> {
-    let ascii = open_run_face(sz, dpi, &fonts.ascii, bold)?;
+    let ascii = open_run_face(sz, dpi, &fonts.ascii, bold, italic)?;
     let east = if fonts.east_asia == fonts.ascii {
         None
     } else {
-        Some(open_run_face(sz, dpi, &fonts.east_asia, bold)?)
+        Some(open_run_face(sz, dpi, &fonts.east_asia, bold, italic)?)
     };
     let max_w = f64::from(twip_px_unclamped(body_w_twip, dpi)?);
     if typo_width_mixed(text, &ascii, east.as_ref()) <= max_w {
@@ -2444,11 +2471,12 @@ fn wrap_text_lines_var(
     dpi: RenderDpi,
     fonts: &RunFonts,
     bold: bool,
+    italic: bool,
 ) -> Result<Vec<String>, Error> {
     if first_w == rest_w {
-        return wrap_text_lines(text, sz, first_w, dpi, fonts, bold);
+        return wrap_text_lines(text, sz, first_w, dpi, fonts, bold, italic);
     }
-    let first_rows = wrap_text_lines(text, sz, first_w, dpi, fonts, bold)?;
+    let first_rows = wrap_text_lines(text, sz, first_w, dpi, fonts, bold, italic)?;
     let first_line = first_rows[0].clone();
     if first_rows.len() == 1 {
         return Ok(first_rows);
@@ -2457,7 +2485,7 @@ fn wrap_text_lines_var(
     if rest.is_empty() {
         return Ok(vec![first_line]);
     }
-    let mut rest_rows = wrap_text_lines(rest, sz, rest_w, dpi, fonts, bold)?;
+    let mut rest_rows = wrap_text_lines(rest, sz, rest_w, dpi, fonts, bold, italic)?;
     let mut out = vec![first_line];
     out.append(&mut rest_rows);
     Ok(out)
@@ -2501,12 +2529,13 @@ fn align_text_left(
     fonts: &RunFonts,
     dpi: RenderDpi,
     bold: bool,
+    italic: bool,
     jc: Option<AlignPara>,
 ) -> Result<i64, Error> {
     match jc.unwrap_or(AlignPara::Left) {
         AlignPara::Left => Ok(base_left),
         AlignPara::Center | AlignPara::Right => {
-            let text_w = typo_width_twip(text, sz, fonts, dpi, bold)?;
+            let text_w = typo_width_twip(text, sz, fonts, dpi, bold, italic)?;
             let extra = content_w.saturating_sub(text_w).max(0);
             Ok(match jc.unwrap_or(AlignPara::Left) {
                 AlignPara::Center => base_left.saturating_add(extra / 2),
@@ -2531,11 +2560,21 @@ fn face_for_char<'a>(ch: char, ascii: &'a Face, east: Option<&'a Face>) -> &'a F
     }
 }
 
-fn open_run_face(sz: u32, dpi: RenderDpi, name: &str, bold: bool) -> Result<Face, Error> {
+fn open_run_face(
+    sz: u32,
+    dpi: RenderDpi,
+    name: &str,
+    bold: bool,
+    italic: bool,
+) -> Result<Face, Error> {
     reject_theme_font(name)?;
     let pt = (sz as f32) / 2.0;
     let px = dpi.pt_to_px_font(f64::from(pt)) as f32;
-    Face::open_named(px, bold, name).ok_or_else(unsupported)
+    if italic {
+        Face::open_cell_dpi(px, bold, true, name, f64::from(dpi.get())).ok_or_else(unsupported)
+    } else {
+        Face::open_named(px, bold, name).ok_or_else(unsupported)
+    }
 }
 
 #[derive(Clone)]
@@ -2556,6 +2595,8 @@ struct PendingText {
     color_set: bool,
     bold: bool,
     bold_set: bool,
+    italic: bool,
+    italic_set: bool,
     sz_set: bool,
     fonts_set: bool,
     jc: Option<AlignPara>,
@@ -2745,6 +2786,8 @@ enum InlinePart {
         color_set: bool,
         bold: bool,
         bold_set: bool,
+        italic: bool,
+        italic_set: bool,
         sz_set: bool,
         fonts_set: bool,
         super_script: bool,
@@ -2759,6 +2802,8 @@ enum InlinePart {
         color_set: bool,
         bold: bool,
         bold_set: bool,
+        italic: bool,
+        italic_set: bool,
         sz_set: bool,
         fonts_set: bool,
     },
@@ -2771,6 +2816,8 @@ enum InlinePart {
         color_set: bool,
         bold: bool,
         bold_set: bool,
+        italic: bool,
+        italic_set: bool,
         sz_set: bool,
         fonts_set: bool,
     },
@@ -2792,6 +2839,7 @@ enum InlinePart {
         fonts: RunFonts,
         color: [u8; 3],
         bold: bool,
+        italic: bool,
     },
     CommentStart {
         id: String,
@@ -2808,6 +2856,7 @@ enum InlinePart {
         fonts: RunFonts,
         color: [u8; 3],
         bold: bool,
+        italic: bool,
     },
 }
 
@@ -3047,6 +3096,8 @@ fn paragraph_kind(
                 color_set,
                 bold,
                 bold_set,
+                italic,
+                italic_set,
                 sz_set,
                 fonts_set,
                 ..
@@ -3066,6 +3117,8 @@ fn paragraph_kind(
                 color_set,
                 bold,
                 bold_set,
+                italic,
+                italic_set,
                 sz_set,
                 fonts_set,
                 jc: flow.jc,
@@ -3707,6 +3760,7 @@ fn place_note_def(
                     fonts: text.fonts.clone(),
                     color: text.color,
                     bold: text.bold,
+                    italic: text.italic,
                     super_script: text.super_script,
                 });
                 *y = y.saturating_add(adv).saturating_add(text.after_twip.max(0));
@@ -3785,6 +3839,8 @@ fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Result<Vec<Inli
                 color_set,
                 bold,
                 bold_set,
+                italic,
+                italic_set,
                 sz_set,
                 fonts_set,
             } => {
@@ -3798,6 +3854,8 @@ fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Result<Vec<Inli
                     color_set: *color_set,
                     bold: *bold,
                     bold_set: *bold_set,
+                    italic: *italic,
+                    italic_set: *italic_set,
                     sz_set: *sz_set,
                     fonts_set: *fonts_set,
                     super_script: true,
@@ -3993,6 +4051,8 @@ fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<InlinePart>
                 color_set,
                 bold,
                 bold_set,
+                italic,
+                italic_set,
                 sz_set,
                 fonts_set,
             } => {
@@ -4006,6 +4066,8 @@ fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<InlinePart>
                         color_set: *color_set,
                         bold: *bold,
                         bold_set: *bold_set,
+                        italic: *italic,
+                        italic_set: *italic_set,
                         sz_set: *sz_set,
                         fonts_set: *fonts_set,
                         super_script: false,
@@ -4181,6 +4243,8 @@ fn push_resolved_text(
     color_set: bool,
     bold: bool,
     bold_set: bool,
+    italic: bool,
+    italic_set: bool,
     sz_set: bool,
     fonts_set: bool,
 ) -> Result<(), Error> {
@@ -4198,6 +4262,8 @@ fn push_resolved_text(
         color_set,
         bold,
         bold_set,
+        italic,
+        italic_set,
         sz_set,
         fonts_set,
         super_script: false,
@@ -4217,13 +4283,15 @@ fn emit_field_part(
     color_set: bool,
     bold: bool,
     bold_set: bool,
+    italic: bool,
+    italic_set: bool,
     sz_set: bool,
     fonts_set: bool,
 ) -> Result<(), Error> {
     if let Some(ctx) = ctx {
         let text = resolve_field_instr(instr, cached, ctx)?;
         push_resolved_text(
-            parts, text, sz, fonts, color, color_set, bold, bold_set, sz_set, fonts_set,
+            parts, text, sz, fonts, color, color_set, bold, bold_set, italic, italic_set, sz_set, fonts_set,
         )
     } else {
         let _ = resolve_field_instr(
@@ -4244,6 +4312,8 @@ fn emit_field_part(
             color_set,
             bold,
             bold_set,
+            italic,
+            italic_set,
             sz_set,
             fonts_set,
         });
@@ -4329,6 +4399,8 @@ fn push_para_parts_with_fields(
                     false,
                     false,
                     false,
+                    false,
+                    false,
                 )?;
             }
             "r" => {
@@ -4338,6 +4410,8 @@ fn push_para_parts_with_fields(
                 let mut color_set = false;
                 let mut bold = false;
                 let mut bold_set = false;
+                let mut italic = false;
+                let mut italic_set = false;
                 let mut sz_set = false;
                 let mut fonts_set = false;
                 let mut pending_text = String::new();
@@ -4353,6 +4427,8 @@ fn push_para_parts_with_fields(
                             &mut color_set,
                             &mut bold,
                             &mut bold_set,
+                            &mut italic,
+                            &mut italic_set,
                             &mut sz_set,
                             &mut fonts_set,
                         )?,
@@ -4381,7 +4457,7 @@ fn push_para_parts_with_fields(
                                     };
                                     emit_field_part(
                                         parts, &instr, &cached, ctx, sz, &fonts, color, color_set,
-                                        bold, bold_set, sz_set, fonts_set,
+                                        bold, bold_set, italic, italic_set, sz_set, fonts_set,
                                     )?;
                                 }
                                 _ => return Err(unsupported()),
@@ -4426,6 +4502,8 @@ fn push_para_parts_with_fields(
                                     color_set,
                                     bold,
                                     bold_set,
+                                    italic,
+                                    italic_set,
                                     sz_set,
                                     fonts_set,
                                 )?;
@@ -4462,6 +4540,8 @@ fn push_para_parts_with_fields(
                                     color_set,
                                     bold,
                                     bold_set,
+                                    italic,
+                                    italic_set,
                                     sz_set,
                                     fonts_set,
                                 )?;
@@ -4518,6 +4598,8 @@ fn push_para_parts_with_fields(
                                     color_set,
                                     bold,
                                     bold_set,
+                                    italic,
+                                    italic_set,
                                     sz_set,
                                     fonts_set,
                                 )?;
@@ -4532,6 +4614,8 @@ fn push_para_parts_with_fields(
                                 color_set,
                                 bold,
                                 bold_set,
+                                italic,
+                                italic_set,
                                 sz_set,
                                 fonts_set,
                             });
@@ -4554,6 +4638,8 @@ fn push_para_parts_with_fields(
                                     color_set,
                                     bold,
                                     bold_set,
+                                    italic,
+                                    italic_set,
                                     sz_set,
                                     fonts_set,
                                 )?;
@@ -4575,6 +4661,8 @@ fn push_para_parts_with_fields(
                                     color_set,
                                     bold,
                                     bold_set,
+                                    italic,
+                                    italic_set,
                                     sz_set,
                                     fonts_set,
                                 )?;
@@ -4596,6 +4684,8 @@ fn push_para_parts_with_fields(
                                     color_set,
                                     bold,
                                     bold_set,
+                                    italic,
+                                    italic_set,
                                     sz_set,
                                     fonts_set,
                                 )?;
@@ -4621,6 +4711,8 @@ fn push_para_parts_with_fields(
                         color_set,
                         bold,
                         bold_set,
+                        italic,
+                        italic_set,
                         sz_set,
                         fonts_set,
                     )?;
@@ -4650,6 +4742,8 @@ fn push_run_parts(
     let mut color_set = false;
     let mut bold = false;
     let mut bold_set = false;
+    let mut italic = false;
+    let mut italic_set = false;
     let mut sz_set = false;
     let mut fonts_set = false;
     let mut pending_text = String::new();
@@ -4664,6 +4758,8 @@ fn push_run_parts(
                 &mut color_set,
                 &mut bold,
                 &mut bold_set,
+                &mut italic,
+                &mut italic_set,
                 &mut sz_set,
                 &mut fonts_set,
             )?,
@@ -4685,6 +4781,8 @@ fn push_run_parts(
                             color_set,
                             bold,
                             bold_set,
+                            italic,
+                            italic_set,
                             sz_set,
                             fonts_set,
                             super_script: false,
@@ -4728,6 +4826,8 @@ fn push_run_parts(
                 color_set,
                 bold,
                 bold_set,
+                italic,
+                italic_set,
                 sz_set,
                 fonts_set,
                 super_script: false,
@@ -4756,6 +4856,7 @@ fn ruby_part(
         fonts: fonts.clone(),
         color,
         bold,
+        italic: false,
     })
 }
 
@@ -4932,11 +5033,14 @@ fn parse_plain_rpr(
     color_set: &mut bool,
     bold: &mut bool,
     bold_set: &mut bool,
+    italic: &mut bool,
+    italic_set: &mut bool,
     sz_set: &mut bool,
     fonts_set: &mut bool,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
     let mut bold_cs: Option<bool> = None;
+    let mut italic_cs: Option<bool> = None;
     for child in rpr.element_children() {
         match child.local_name() {
             "sz" => {
@@ -4974,6 +5078,11 @@ fn parse_plain_rpr(
                 *bold_set = true;
             }
             "bCs" => bold_cs = Some(parse_on_off(child, true)?),
+            "i" => {
+                *italic = parse_on_off(child, true)?;
+                *italic_set = true;
+            }
+            "iCs" => italic_cs = Some(parse_on_off(child, true)?),
             "noProof" => {}
             "lang" => {}
             "rStyle" => match child.attr_local("val").unwrap_or("") {
@@ -4992,6 +5101,16 @@ fn parse_plain_rpr(
         } else {
             *bold = other;
             *bold_set = true;
+        }
+    }
+    if let Some(other) = italic_cs {
+        if *italic_set {
+            if other != *italic {
+                return Err(unsupported());
+            }
+        } else {
+            *italic = other;
+            *italic_set = true;
         }
     }
     if let Some(other) = sz_cs {
@@ -5224,11 +5343,11 @@ fn place_comment_balloons(
             };
             let body = def.text.clone();
             let author_rows =
-                wrap_text_lines(&author, COMMENT_AUTHOR_SZ, inner_w, dpi, &fonts, true)?;
+                wrap_text_lines(&author, COMMENT_AUTHOR_SZ, inner_w, dpi, &fonts, true, false)?;
             let text_rows = if body.trim().is_empty() {
                 Vec::new()
             } else {
-                wrap_text_lines(&body, COMMENT_TEXT_SZ, inner_w, dpi, &fonts, false)?
+                wrap_text_lines(&body, COMMENT_TEXT_SZ, inner_w, dpi, &fonts, false, false)?
             };
             let author_adv = line_advance_twip(COMMENT_AUTHOR_SZ)?;
             let text_adv = line_advance_twip(COMMENT_TEXT_SZ)?;
@@ -5289,7 +5408,7 @@ fn place_comment_balloons(
             let mut ty = y.saturating_add(COMMENT_PAD_TWIP);
             let tx = box_left.saturating_add(COMMENT_PAD_TWIP);
             for row in author_rows {
-                let tw = typo_width_twip(&row, COMMENT_AUTHOR_SZ, &fonts, dpi, true)?
+                let tw = typo_width_twip(&row, COMMENT_AUTHOR_SZ, &fonts, dpi, true, false)?
                     .saturating_add(20)
                     .max(inner_w);
                 page.texts.push(TextLine {
@@ -5301,12 +5420,13 @@ fn place_comment_balloons(
                     fonts: fonts.clone(),
                     color: [120, 50, 0],
                     bold: true,
+                    italic: false,
                     super_script: false,
                 });
                 ty = ty.saturating_add(author_adv);
             }
             for row in text_rows {
-                let tw = typo_width_twip(&row, COMMENT_TEXT_SZ, &fonts, dpi, false)?
+                let tw = typo_width_twip(&row, COMMENT_TEXT_SZ, &fonts, dpi, false, false)?
                     .saturating_add(20)
                     .max(inner_w);
                 page.texts.push(TextLine {
@@ -5318,6 +5438,7 @@ fn place_comment_balloons(
                     fonts: fonts.clone(),
                     color: [0, 0, 0],
                     bold: false,
+                    italic: false,
                     super_script: false,
                 });
                 ty = ty.saturating_add(text_adv);
@@ -5504,7 +5625,7 @@ fn paint_text(
     line: &TextLine,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    let ascii = open_run_face(line.sz, dpi, &line.fonts.ascii, line.bold)?;
+    let ascii = open_run_face(line.sz, dpi, &line.fonts.ascii, line.bold, line.italic)?;
     let east = if line.fonts.east_asia == line.fonts.ascii {
         None
     } else {
@@ -5513,6 +5634,7 @@ fn paint_text(
             dpi,
             &line.fonts.east_asia,
             line.bold,
+            line.italic,
         )?)
     };
     let body_w = f64::from(twip_px_unclamped(line.body_w_twip, dpi)?);
@@ -5561,7 +5683,7 @@ fn paint_rotated_text(
     line: &RotatedTextLine,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    let ascii = open_run_face(line.sz, dpi, &line.fonts.ascii, line.bold)?;
+    let ascii = open_run_face(line.sz, dpi, &line.fonts.ascii, line.bold, line.italic)?;
     let east = if line.fonts.east_asia == line.fonts.ascii {
         None
     } else {
@@ -5570,6 +5692,7 @@ fn paint_rotated_text(
             dpi,
             &line.fonts.east_asia,
             line.bold,
+            line.italic,
         )?)
     };
     let body_w = f64::from(twip_px_unclamped(line.body_w_twip, dpi)?);
@@ -6118,7 +6241,7 @@ fn render_vml_outlined_textpath(
     if !sz.is_finite() || sz < 1.0 || sz > 512.0 {
         return Err(unsupported());
     }
-    let face = open_run_face(sz as u32, dpi, font, false)?;
+    let face = open_run_face(sz as u32, dpi, font, false, false)?;
     let natural = face.typo_width(text);
     if !natural.is_finite() || natural <= 0.0 {
         return Err(unsupported());
@@ -6243,6 +6366,8 @@ fn render_text_watermark(
     let mut color_set = false;
     let mut bold = false;
     let mut bold_set = false;
+    let mut italic = false;
+    let mut italic_set = false;
     let mut sz_set = false;
     let mut fonts_set = false;
     let mut saw_rpr = false;
@@ -6267,6 +6392,8 @@ fn render_text_watermark(
                                             &mut color_set,
                                             &mut bold,
                                             &mut bold_set,
+                                            &mut italic,
+                                            &mut italic_set,
                                             &mut sz_set,
                                             &mut fonts_set,
                                         )?;
@@ -6289,6 +6416,8 @@ fn render_text_watermark(
                                             &mut color_set,
                                             &mut bold,
                                             &mut bold_set,
+                                            &mut italic,
+                                            &mut italic_set,
                                             &mut sz_set,
                                             &mut fonts_set,
                                         )?;
@@ -6331,9 +6460,9 @@ fn render_text_watermark(
         return Err(unsupported());
     }
     let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
-    let ascii = open_run_face(sz, dpi, &fonts.ascii, bold)?;
+    let ascii = open_run_face(sz, dpi, &fonts.ascii, bold, italic)?;
     let east = if text.chars().any(is_east_asia_char) {
-        Some(open_run_face(sz, dpi, &fonts.east_asia, bold)?)
+        Some(open_run_face(sz, dpi, &fonts.east_asia, bold, italic)?)
     } else {
         None
     };
@@ -6684,7 +6813,7 @@ fn attach_precede(
 }
 
 fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede, Error> {
-    let mut texts: Vec<(&str, u32, &RunFonts, bool)> = Vec::new();
+    let mut texts: Vec<(&str, u32, &RunFonts, bool, bool)> = Vec::new();
     for part in parts {
         match part {
             InlinePart::Text {
@@ -6692,10 +6821,11 @@ fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede
                 sz,
                 fonts,
                 bold,
+                italic,
                 ..
             } => {
                 if !text.is_empty() {
-                    texts.push((text, *sz, fonts, *bold));
+                    texts.push((text, *sz, fonts, *bold, *italic));
                 }
             }
             InlinePart::CommentStart { .. }
@@ -6717,10 +6847,10 @@ fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede
         });
     }
     let mut full_twip = 0i64;
-    for (text, sz, fonts, bold) in &texts {
-        full_twip = full_twip.saturating_add(typo_width_twip(text, *sz, fonts, dpi, *bold)?);
+    for (text, sz, fonts, bold, italic) in &texts {
+        full_twip = full_twip.saturating_add(typo_width_twip(text, *sz, fonts, dpi, *bold, *italic)?);
     }
-    let (last_text, last_sz, last_fonts, last_bold) = texts[texts.len() - 1];
+    let (last_text, last_sz, last_fonts, last_bold, last_italic) = texts[texts.len() - 1];
     let mut last_chars = last_text.chars();
     let last = last_chars.next_back();
     let prefix: String = last_chars.collect();
@@ -6728,16 +6858,16 @@ fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede
         0
     } else if prefix.is_empty() {
         let mut before = 0i64;
-        for (text, sz, fonts, bold) in &texts[..texts.len() - 1] {
-            before = before.saturating_add(typo_width_twip(text, *sz, fonts, dpi, *bold)?);
+        for (text, sz, fonts, bold, italic) in &texts[..texts.len() - 1] {
+            before = before.saturating_add(typo_width_twip(text, *sz, fonts, dpi, *bold, *italic)?);
         }
         before
     } else {
         let mut before = 0i64;
-        for (text, sz, fonts, bold) in &texts[..texts.len() - 1] {
-            before = before.saturating_add(typo_width_twip(text, *sz, fonts, dpi, *bold)?);
+        for (text, sz, fonts, bold, italic) in &texts[..texts.len() - 1] {
+            before = before.saturating_add(typo_width_twip(text, *sz, fonts, dpi, *bold, *italic)?);
         }
-        before.saturating_add(typo_width_twip(&prefix, last_sz, last_fonts, dpi, last_bold)?)
+        before.saturating_add(typo_width_twip(&prefix, last_sz, last_fonts, dpi, last_bold, last_italic)?)
     };
     Ok(FloatPrecede::Simple {
         full_twip,
@@ -7298,7 +7428,7 @@ fn layout_text_with_floats(
             if rest.is_empty() {
                 break;
             }
-            match fit_text_chunk(&rest, line.sz, &line.fonts, gw, dpi, line.bold)? {
+            match fit_text_chunk(&rest, line.sz, &line.fonts, gw, dpi, line.bold, line.italic)? {
                 Some((prefix, tail)) if !prefix.is_empty() => {
                     pages
                         .last_mut()
@@ -7313,6 +7443,7 @@ fn layout_text_with_floats(
                             fonts: line.fonts.clone(),
                             color: line.color,
                             bold: line.bold,
+                            italic: line.italic,
                             super_script: false,
                         });
                     rest = tail.trim_start().to_string();
@@ -7697,6 +7828,7 @@ fn cell_paras_height(
                     dpi,
                     &line.fonts,
                     line.bold,
+                    line.italic,
                 )?;
                 let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
                 if n <= 0 {
@@ -7936,6 +8068,7 @@ fn place_table_cells(
                         dpi,
                         &line.fonts,
                         line.bold,
+                        line.italic,
                     )?;
                     let adv = cell_line_box_spaced(line.sz, line.line)?;
                     y = y.saturating_add(line.before_twip.max(0));
@@ -7949,7 +8082,7 @@ fn place_table_cells(
                             (rest_left, rest_w)
                         };
                         let text_w =
-                            typo_width_twip(&row_text, line.sz, &line.fonts, dpi, line.bold)?;
+                            typo_width_twip(&row_text, line.sz, &line.fonts, dpi, line.bold, line.italic)?;
                         let left_twip = match line.jc.unwrap_or(AlignPara::Left) {
                             AlignPara::Left => base_left,
                             AlignPara::Center => base_left
@@ -7967,6 +8100,7 @@ fn place_table_cells(
                             fonts: line.fonts.clone(),
                             color: line.color,
                             bold: line.bold,
+                            italic: line.italic,
                             super_script: false,
                         });
                         y = y.saturating_add(adv);
@@ -8115,6 +8249,7 @@ impl Default for FillSpec {
 struct CellStyleBits {
     fill: FillSpec,
     bold: Option<bool>,
+    italic: Option<bool>,
     color: Option<[u8; 3]>,
     sz: Option<u32>,
     fonts: Option<RunFonts>,
@@ -8427,6 +8562,8 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
     let mut color_set = bits.color.is_some();
     let mut bold = bits.bold.unwrap_or(false);
     let mut bold_set = bits.bold.is_some();
+    let mut italic = bits.italic.unwrap_or(false);
+    let mut italic_set = bits.italic.is_some();
     let mut sz_set = bits.sz.is_some();
     let mut fonts_set = bits.fonts.is_some();
     parse_plain_rpr(
@@ -8437,11 +8574,16 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
         &mut color_set,
         &mut bold,
         &mut bold_set,
+        &mut italic,
+        &mut italic_set,
         &mut sz_set,
         &mut fonts_set,
     )?;
     if bold_set {
         bits.bold = Some(bold);
+    }
+    if italic_set {
+        bits.italic = Some(italic);
     }
     if color_set {
         bits.color = Some(color);
@@ -8656,6 +8798,11 @@ fn apply_style_to_cell(cell: &mut PendingCellBuild, bits: &CellStyleBits) {
                         text.bold = bold;
                     }
                 }
+                if !text.italic_set {
+                    if let Some(italic) = bits.italic {
+                        text.italic = italic;
+                    }
+                }
                 if !text.color_set {
                     if let Some(color) = bits.color {
                         text.color = color;
@@ -8680,6 +8827,8 @@ fn apply_style_to_cell(cell: &mut PendingCellBuild, bits: &CellStyleBits) {
                     if let InlinePart::Text {
                         bold,
                         bold_set,
+                        italic,
+                        italic_set,
                         color,
                         color_set,
                         sz,
@@ -8691,6 +8840,8 @@ fn apply_style_to_cell(cell: &mut PendingCellBuild, bits: &CellStyleBits) {
                     | InlinePart::Field {
                         bold,
                         bold_set,
+                        italic,
+                        italic_set,
                         color,
                         color_set,
                         sz,
@@ -8703,6 +8854,11 @@ fn apply_style_to_cell(cell: &mut PendingCellBuild, bits: &CellStyleBits) {
                         if !*bold_set {
                             if let Some(v) = bits.bold {
                                 *bold = v;
+                            }
+                        }
+                        if !*italic_set {
+                            if let Some(v) = bits.italic {
+                                *italic = v;
                             }
                         }
                         if !*color_set {
@@ -9814,8 +9970,9 @@ fn typo_width_control(
     fonts: &RunFonts,
     dpi: RenderDpi,
     bold: bool,
+    italic: bool,
 ) -> Result<(i64, RunFonts), Error> {
-    if let Ok(w) = typo_width_twip(text, sz, fonts, dpi, bold) {
+    if let Ok(w) = typo_width_twip(text, sz, fonts, dpi, bold, italic) {
         return Ok((w, fonts.clone()));
     }
     for name in ["Segoe UI Symbol", "Segoe UI", "Calibri"] {
@@ -9823,7 +9980,7 @@ fn typo_width_control(
             ascii: name.into(),
             east_asia: name.into(),
         };
-        if let Ok(w) = typo_width_twip(text, sz, &fallback, dpi, bold) {
+        if let Ok(w) = typo_width_twip(text, sz, &fallback, dpi, bold, italic) {
             return Ok((w, fallback));
         }
     }
@@ -9862,6 +10019,8 @@ fn first_sdt_run_style(
     let mut color_set = false;
     let mut bold = false;
     let mut bold_set = false;
+    let mut italic = false;
+    let mut italic_set = false;
     let mut sz_set = false;
     let mut fonts_set = false;
     for child in content.element_children() {
@@ -9878,6 +10037,8 @@ fn first_sdt_run_style(
                     &mut color_set,
                     &mut bold,
                     &mut bold_set,
+                    &mut italic,
+                    &mut italic_set,
                     &mut sz_set,
                     &mut fonts_set,
                 )?;
@@ -9927,6 +10088,8 @@ fn push_inline_picture_sdt(
                             let mut color_set = false;
                             let mut bold = false;
                             let mut bold_set = false;
+                            let mut italic = false;
+                            let mut italic_set = false;
                             let mut sz_set = false;
                             let mut fonts_set = false;
                             parse_plain_rpr(
@@ -9937,6 +10100,8 @@ fn push_inline_picture_sdt(
                                 &mut color_set,
                                 &mut bold,
                                 &mut bold_set,
+                                &mut italic,
+                                &mut italic_set,
                                 &mut sz_set,
                                 &mut fonts_set,
                             )?;
@@ -10003,6 +10168,7 @@ fn push_inline_sdt(
         fonts,
         color,
         bold,
+        italic: false,
     });
     Ok(())
 }

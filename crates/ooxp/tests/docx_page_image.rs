@@ -433,6 +433,20 @@ fn para_indent_doc(tag: &str, text: &str, fmt: serde_json::Value) -> PathBuf {
     apply_ops(&src, json!([op]))
 }
 
+
+#[cfg(windows)]
+fn italic_run_doc(tag: &str, text: &str, fmt: serde_json::Value) -> PathBuf {
+    let src = create_text(tag, text);
+    let pid = first_para_id(&src);
+    let mut op = json!({ "op": "setRunFormat", "id": format!("{pid}/run:1") });
+    if let Some(map) = fmt.as_object() {
+        for (k, v) in map {
+            op[k] = v.clone();
+        }
+    }
+    apply_ops(&src, json!([op]))
+}
+
 #[cfg(windows)]
 #[test]
 fn first_line_indent_shifts_short_letter() {
@@ -671,6 +685,70 @@ fn left_or_first_line_plus_right_align_uses_content_right() {
         let (ix, iy, iw, ih) = ink_box(&rgb, 794, 1123);
         assert_eq!((ix, iy, iw, ih), (689, 101, 9, 9), "tag={tag}");
     }
+}
+
+
+#[cfg(windows)]
+#[test]
+fn italic_shifts_short_letter_left_of_roman() {
+    // Official Export: italic Calibri "A" ink starts at 95 (1px italic
+    // overhang) versus roman at 96, same typo width class 9px.
+    let roman = create_text("it-roman-a", "A");
+    let doc = italic_run_doc("it-italic-a", "A", json!({ "italic": true }));
+    let (_, _, rrgb) = decode_png(&export(&roman, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rrgb, 794, 1123), (96, 101, 9, 9));
+    assert_eq!(ink_box(&rgb, 794, 1123), (95, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn italic_off_stays_roman() {
+    let doc = italic_run_doc("it-italic-off-a", "A", json!({ "italic": false }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (96, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn italic_bold_short_letter_is_wider() {
+    // Official: italic+bold "A" is 10px wide, still starting at 95.
+    let doc = italic_run_doc(
+        "it-italic-bold-a",
+        "A",
+        json!({ "italic": true, "bold": true }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), (95, 101, 10, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn italic_wrap_breaks_earlier_than_roman() {
+    // Official: italic typo is wider, so the first wrapped line ends at 680
+    // versus roman 685. Later-line leftover starts at the left margin.
+    let roman = create_text("it-roman-wrap", WRAP11);
+    let doc = italic_run_doc("it-italic-wrap", WRAP11, json!({ "italic": true }));
+    let (_, _, rrgb) = decode_png(&export(&roman, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let mut roman_x1 = 0u32;
+    let mut italic_x1 = 0u32;
+    for x in (0..794).rev() {
+        for y in 96..114 {
+            if pixel(&rrgb, 794, x, y) != [255, 255, 255] && roman_x1 == 0 {
+                roman_x1 = x;
+            }
+            if pixel(&rgb, 794, x, y) != [255, 255, 255] && italic_x1 == 0 {
+                italic_x1 = x;
+            }
+        }
+        if roman_x1 > 0 && italic_x1 > 0 {
+            break;
+        }
+    }
+    assert_eq!(italic_x1, 680);
+    assert_eq!(roman_x1, 685);
+    assert_text_starts_at(&rgb, 114, 132, 96);
 }
 
 #[cfg(windows)]
