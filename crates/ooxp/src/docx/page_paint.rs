@@ -6659,7 +6659,7 @@ fn unwrap_inline_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>,
             accept_hyperlink_anchor(el)?;
             el.element_children().collect()
         }
-        "ins" | "moveTo" => {
+        "ins" | "moveTo" | "conflictIns" | "conflictDel" => {
             accept_track_change(el)?;
             el.element_children().collect()
         }
@@ -7621,6 +7621,46 @@ fn local_of(name: &str) -> &str {
         .unwrap_or(name)
 }
 
+fn sect_pr_change_is_plain(el: &Element) -> bool {
+    if accept_track_change(el).is_err() {
+        return false;
+    }
+    let kids: Vec<&Element> = el.element_children().collect();
+    // Official Export ignores the historic sectPr; packing of those properties is not invented.
+    kids.len() == 1 && kids[0].local_name() == "sectPr"
+}
+
+fn pg_borders_all_nil(el: &Element) -> bool {
+    if !el.attrs.is_empty() {
+        return false;
+    }
+    let mut seen = [false; 4];
+    for side in el.element_children() {
+        let idx = match side.local_name() {
+            "top" => 0,
+            "left" => 1,
+            "bottom" => 2,
+            "right" => 3,
+            _ => return false,
+        };
+        if seen[idx] || side.element_children().next().is_some() {
+            return false;
+        }
+        let mut seen_val = false;
+        for (name, value) in side.attrs.iter() {
+            if local_of(name) != "val" || seen_val || value != "nil" {
+                return false;
+            }
+            seen_val = true;
+        }
+        if !seen_val {
+            return false;
+        }
+        seen[idx] = true;
+    }
+    seen.iter().all(|&ok| ok)
+}
+
 fn sect_is_plain(sect: &Element, _has_text: bool) -> bool {
     sect.element_children()
         .all(|child| match child.local_name() {
@@ -7637,6 +7677,8 @@ fn sect_is_plain(sect: &Element, _has_text: bool) -> bool {
             }
             "cols" => parse_sect_cols_child(child).is_ok(),
             "footnotePr" | "endnotePr" => sect_note_pr_is_plain(child),
+            "sectPrChange" => sect_pr_change_is_plain(child),
+            "pgBorders" => pg_borders_all_nil(child),
             _ => false,
         })
 }

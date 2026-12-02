@@ -9283,3 +9283,69 @@ fn official_latin_block_movefrom_omits_text() {
         "block moveFrom Hello should paint no ink"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_sectprchange_noops_match_plain_hello() {
+    // Official Export ignores historic sectPr and shows no revision chrome.
+    let base = create_text("sectprchange-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let tc = r#"w:id="0" w:author="Author" w:date="2026-12-02T00:00:00Z""#;
+    let old_mar = concat!(
+        r#"<w:pgMar w:top="2880" w:right="2880" w:bottom="2880" "#,
+        r#"w:left="2880" w:header="708" w:footer="708" w:gutter="0"/>"#,
+    );
+    for (tag, historic) in [
+        ("sectprchange-empty", ""),
+        ("sectprchange-old-margin", old_mar),
+        ("sectprchange-old-cols", r#"<w:cols w:num="2"/>"#),
+    ] {
+        let child = format!("<w:sectPrChange {tc}><w:sectPr>{historic}</w:sectPr></w:sectPrChange>");
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            let at = xml
+                .rfind("</w:sectPr>")
+                .expect("body sectPr");
+            format!("{}{}{}", &xml[..at], child, &xml[at..])
+        });
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(&child));
+        assert_eq!(rgb, base_rgb, "sectPrChange no-op should match Hello: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn official_latin_pgborders_nil_matches_plain_hello() {
+    let base = create_text("pgborders-nil-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let child = concat!(
+        "<w:pgBorders>",
+        r#"<w:top w:val="nil"/><w:left w:val="nil"/>"#,
+        r#"<w:bottom w:val="nil"/><w:right w:val="nil"/>"#,
+        "</w:pgBorders>",
+    );
+    let src = create_text("pgborders-nil-src", "Hello");
+    let doc = rewrite_document_xml(&src, "pgborders-nil", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!("{}{}{}", &xml[..at], child, &xml[at..])
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, base_rgb, "all-nil pgBorders should match Hello");
+}
+
+#[cfg(windows)]
+#[test]
+fn official_latin_conflict_ins_del_match_plain_hello() {
+    // Official Export unwraps both; conflictDel still paints Hello, unlike del.
+    let base = create_text("conflict-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let run = "<w:r><w:t>Hello</w:t></w:r>";
+    let tc = r#"w:id="0" w:author="Author" w:date="2026-12-02T00:00:00Z""#;
+    for tag in ["conflictIns", "conflictDel"] {
+        let wrapped = format!("<{tag} {tc}>{run}</{tag}>");
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| xml.replacen(run, &wrapped, 1));
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, base_rgb, "{tag} should match Hello");
+    }
+}
