@@ -9571,3 +9571,76 @@ fn official_latin_tightwrap_shd_tabs_omath_bidivisual_off_noops() {
         "bidiVisual val=0 no-op should match the one-cell Hello table"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_trpr_tcpr_shd_color_auto_noops() {
+    // Official Export of clear/nil shd with color=auto on a short Hello, and of
+    // these trPr/tcPr marks on a short first/only-page one-cell Hello table, is
+    // pixel-identical to omitted. Header-row repeating, row-split packing,
+    // in-cell wrap packing, tcFitText on, and other text directions are not
+    // invented.
+    let base = create_text("shd-color-auto-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        ("ppr-shd-clear-color-auto", r#"<w:shd w:val="clear" w:color="auto"/>"#),
+        ("ppr-shd-nil-color-auto", r#"<w:shd w:val="nil" w:color="auto"/>"#),
+        (
+            "ppr-shd-clear-fill-color-auto",
+            r#"<w:shd w:val="clear" w:fill="auto" w:color="auto"/>"#,
+        ),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = inject_ppr_child(&src, tag, child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(child));
+        assert_eq!(rgb, base_rgb, "pPr shd color=auto no-op should match Hello: {tag}");
+    }
+    let run = "<w:r><w:t>Hello</w:t></w:r>";
+    let src = create_text("rpr-shd-color-auto-src", "Hello");
+    let doc = rewrite_document_xml(&src, "rpr-shd-clear-fill-color-auto", |xml| {
+        xml.replacen(
+            run,
+            r#"<w:r><w:rPr><w:shd w:val="clear" w:fill="auto" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect("rPr shd"));
+    assert_eq!(rgb, base_rgb, "rPr shd color=auto no-op should match Hello");
+
+    let table_base = create_table("trpr-tcpr-base", vec![vec!["Hello"]]);
+    let (_, _, table_rgb) = decode_png(&export(&table_base, "page:1").unwrap());
+    let tr_cases: &[(&str, &str)] = &[
+        ("tr-cantsplit-off", r#"<w:cantSplit w:val="0"/>"#),
+        ("tr-cantsplit-on", "<w:cantSplit/>"),
+        ("tr-tblheader-off", r#"<w:tblHeader w:val="0"/>"#),
+        ("tr-tblheader-on", "<w:tblHeader/>"),
+    ];
+    for (tag, child) in tr_cases {
+        let src = create_table(&format!("{tag}-src"), vec![vec!["Hello"]]);
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen("<w:tr>", &format!("<w:tr><w:trPr>{child}</w:trPr>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(got, table_rgb, "trPr no-op should match the one-cell Hello table: {tag}");
+    }
+    let tc_cases: &[(&str, &str)] = &[
+        ("tc-hidemark-off", r#"<w:hideMark w:val="0"/>"#),
+        ("tc-hidemark-on", "<w:hideMark/>"),
+        ("tc-nowrap-off", r#"<w:noWrap w:val="0"/>"#),
+        ("tc-nowrap-on", "<w:noWrap/>"),
+        (
+            "tc-shd-clear-color-auto",
+            r#"<w:shd w:val="clear" w:fill="auto" w:color="auto"/>"#,
+        ),
+        ("tc-fittext-off", r#"<w:tcFitText w:val="0"/>"#),
+        ("tc-textdir-lrtb", r#"<w:textDirection w:val="lrTb"/>"#),
+    ];
+    for (tag, child) in tc_cases {
+        let src = create_table(&format!("{tag}-src"), vec![vec!["Hello"]]);
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen("</w:tcPr>", &format!("{child}</w:tcPr>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(got, table_rgb, "tcPr no-op should match the one-cell Hello table: {tag}");
+    }
+}

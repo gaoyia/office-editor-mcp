@@ -6696,7 +6696,7 @@ fn accept_textbox_tight_wrap(el: &Element) -> Result<(), Error> {
 }
 
 fn accept_shd_clear_or_nil(el: &Element) -> Result<(), Error> {
-    // Official clear/nil shd (optional fill=auto only) is a no-op on a short Hello.
+    // Official clear/nil shd (optional fill=auto and/or color=auto) is a no-op on a short Hello.
     // Applied shade fills and fill height are not invented.
     if el.element_children().next().is_some() {
         return Err(unsupported());
@@ -6710,7 +6710,7 @@ fn accept_shd_clear_or_nil(el: &Element) -> Result<(), Error> {
                 }
                 seen_val = true;
             }
-            "fill" => {
+            "fill" | "color" => {
                 if value != "auto" {
                     return Err(unsupported());
                 }
@@ -12324,7 +12324,13 @@ fn parse_plain_row(
                         "gridAfter" | "gridBefore" | "wAfter" | "wBefore" => {
                             return Err(unsupported())
                         }
-                        "tblHeader" | "cantSplit" | "cnfStyle" => {}
+                        "tblHeader" | "cantSplit" => {
+                            // Official on or off is a no-op on a short first/only-page
+                            // one-cell Hello table. Header-row repeating and split
+                            // packing are not invented.
+                            let _ = parse_on_off(p, true)?;
+                        }
+                        "cnfStyle" => {}
                         "trPrChange" => ignore_pr_change(p, "trPr")?,
                         _ => return Err(unsupported()),
                     }
@@ -12459,10 +12465,41 @@ fn parse_plain_cell(
                             });
                         }
                         "tcBorders" => borders = Some(parse_cell_borders(p)?),
-                        "tcMar" | "noWrap" | "textDirection" | "tcFitText" => {
-                            return Err(unsupported());
+                        "tcMar" => return Err(unsupported()),
+                        "noWrap" => {
+                            // Official on or off is a no-op on a short unwrapped
+                            // one-cell Hello. Wrap packing when a line would wrap
+                            // is not invented.
+                            let _ = parse_on_off(p, true)?;
                         }
-                        "hideMark" | "cnfStyle" => {}
+                        "tcFitText" => {
+                            // Official val=0 is a no-op on a short one-cell Hello.
+                            // On packing is not invented.
+                            if parse_on_off(p, true)? {
+                                return Err(unsupported());
+                            }
+                        }
+                        "textDirection" => {
+                            // Official lrTb in a short one-cell Hello is a no-op.
+                            // Other values are not invented.
+                            if p.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut seen = false;
+                            for (name, value) in p.attrs.iter() {
+                                if local_of(name) != "val" || seen || value != "lrTb" {
+                                    return Err(unsupported());
+                                }
+                                seen = true;
+                            }
+                            if !seen {
+                                return Err(unsupported());
+                            }
+                        }
+                        "hideMark" => {
+                            let _ = parse_on_off(p, true)?;
+                        }
+                        "cnfStyle" => {}
                         "tcPrChange" => ignore_pr_change(p, "tcPr")?,
                         "cellIns" | "cellDel" => ignore_cell_track(p)?,
                         "cellMerge" => ignore_cell_merge(p)?,
