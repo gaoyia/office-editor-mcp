@@ -10903,3 +10903,171 @@ fn demo_bullet_numid_east_asia_items_use_hanging_and_left() {
     assert_text_starts_at(&rgb, 114, 132, 120);
     assert_text_starts_at_from(&rgb, 114, 132, 130, 144);
 }
+
+#[cfg(windows)]
+fn demo_table_doc(tag: &str, table: serde_json::Value) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }], "tables": [table] }
+    }));
+    src
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_table_sz6_colored_borders_export() {
+    // Official 96 dpi sz=6 (3/4 pt) and sz=4 (1/2 pt) are both ~1 px lines.
+    // Packing matches the sz=4 table; thickness AA is not overfitted.
+    let cols = json!([1800, 1800]);
+    let cells = json!([["A", "B"], ["C", "D"]]);
+    let sz4 = demo_table_doc("demo-tbl-sz4", json!({
+        "after": 1,
+        "cols": cols,
+        "cells": cells,
+        "borders": {
+            "top": { "val": "single", "sz": 4, "color": "000000" },
+            "left": { "val": "single", "sz": 4, "color": "000000" },
+            "bottom": { "val": "single", "sz": 4, "color": "000000" },
+            "right": { "val": "single", "sz": 4, "color": "000000" },
+            "insideH": { "val": "single", "sz": 4, "color": "000000" },
+            "insideV": { "val": "single", "sz": 4, "color": "000000" }
+        }
+    }));
+    let sz6 = demo_table_doc("demo-tbl-sz6", json!({
+        "after": 1,
+        "cols": cols,
+        "cells": cells,
+        "borders": {
+            "top": { "val": "single", "sz": 6, "color": "9DB7D6" },
+            "left": { "val": "single", "sz": 6, "color": "9DB7D6" },
+            "bottom": { "val": "single", "sz": 6, "color": "9DB7D6" },
+            "right": { "val": "single", "sz": 6, "color": "9DB7D6" },
+            "insideH": { "val": "single", "sz": 4, "color": "C9D8EC" },
+            "insideV": { "val": "single", "sz": 4, "color": "C9D8EC" }
+        }
+    }));
+    let (_, _, a) = decode_png(&export(&sz4, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&sz6, "page:1").unwrap());
+    // Official typo of A is ~97 (flush + 1 px typo residual). Scan from
+    // inside the first cell so the left grid is not mistaken for the glyph.
+    // sz=6 packing matches sz=4; thickness AA is not overfitted.
+    assert_text_starts_at_from(&a, 118, 132, 97, 97);
+    assert_text_starts_at_from(&b, 118, 132, 97, 97);
+    assert_text_starts_at_from(&a, 118, 132, 217, 217);
+    assert_text_starts_at_from(&b, 118, 132, 217, 217);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_table_width_pct_5000_is_full_content_width() {
+    // Official typo: 5000 pct = 100% of the content width; columns scale
+    // from 2600/1800/1800/1800 to fill the body (first typo ~97, next ~292).
+    let src = demo_table_doc("demo-tbl-pct", json!({
+        "after": 1,
+        "cols": [2600, 1800, 1800, 1800],
+        "cells": [
+            ["A", "B", "C", "D"],
+            ["E", "F", "G", "H"],
+            ["I", "J", "K", "L"],
+            ["M", "N", "O", "P"],
+            ["Q", "R", "S", "T"]
+        ],
+        "width": { "type": "pct", "w": 5000 }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official typo: A 96.99, B 292.39, C 427.61, D 562.97.
+    assert_text_starts_at_from(&rgb, 118, 132, 97, 97);
+    assert_text_starts_at_from(&rgb, 118, 132, 292, 292);
+    assert_text_starts_at_from(&rgb, 118, 132, 427, 427);
+    assert_text_starts_at_from(&rgb, 118, 132, 562, 562);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_table_jc_center_shifts_grid_into_the_content_box() {
+    // Official typo of an 8000 twip grid on A4 content (9026 twip): first
+    // cell at ~131 (margin + (body-table)/2).
+    let src = demo_table_doc("demo-tbl-center", json!({
+        "after": 1,
+        "cols": [2600, 1800, 1800, 1800],
+        "cells": [
+            ["A", "B", "C", "D"],
+            ["E", "F", "G", "H"],
+            ["I", "J", "K", "L"],
+            ["M", "N", "O", "P"],
+            ["Q", "R", "S", "T"]
+        ],
+        "align": "center"
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official typo: A 130.91, B 304.23.
+    assert_text_starts_at_from(&rgb, 118, 132, 130, 130);
+    assert_text_starts_at_from(&rgb, 118, 132, 304, 304);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_table_webpage_example_exports_with_style_pct_and_sz6() {
+    let src = tmp("demo-tbl-full");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "Hello" }],
+            "styles": [{ "styleId": "TableGrid", "type": "table", "name": "Table Grid" }],
+            "tables": [{
+                "after": 1,
+                "style": "style:TableGrid",
+                "align": "center",
+                "width": { "type": "pct", "w": 5000 },
+                "cols": [2600, 1800, 1800, 1800],
+                "cellMar": { "top": 100, "bottom": 100, "left": 120, "right": 120 },
+                "look": { "firstRow": true, "bandedRows": true, "firstColumn": false },
+                "borders": {
+                    "top": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                    "left": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                    "bottom": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                    "right": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                    "insideH": { "val": "single", "sz": 4, "color": "C9D8EC" },
+                    "insideV": { "val": "single", "sz": 4, "color": "C9D8EC" }
+                },
+                "cellFormats": [
+                    { "r": 1, "c": 1, "fill": "D9E2F3", "vAlign": "center" },
+                    { "r": 1, "c": 2, "fill": "D9E2F3", "vAlign": "center" },
+                    { "r": 1, "c": 3, "fill": "D9E2F3", "vAlign": "center" },
+                    { "r": 1, "c": 4, "fill": "D9E2F3", "vAlign": "center" },
+                    { "r": 3, "c": 1, "fill": "F5F8FD" },
+                    { "r": 3, "c": 2, "fill": "F5F8FD" },
+                    { "r": 3, "c": 3, "fill": "F5F8FD" },
+                    { "r": 3, "c": 4, "fill": "F5F8FD" },
+                    { "r": 5, "c": 1, "fill": "F5F8FD" },
+                    { "r": 5, "c": 2, "fill": "F5F8FD" },
+                    { "r": 5, "c": 3, "fill": "F5F8FD" },
+                    { "r": 5, "c": 4, "fill": "F5F8FD" }
+                ],
+                "cells": [
+                    ["指标", "2025 年", "2026 年", "同比变化"],
+                    ["营业收入（万元）", "8,420", "10,760", "+27.8%"],
+                    ["毛利率", "41.2%", "44.6%", "+3.4 pt"],
+                    ["活跃客户（万）", "12.4", "16.9", "+36.3%"],
+                    ["净推荐值 NPS", "42", "51", "+9"]
+                ]
+            }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official typo: 指标 104.67, 2025 299.91 (100% width + cellMar left 120).
+    // Header typo y ~136.51, ink ~124..140. Scan inside the cell, past the grid.
+    assert_text_starts_at_from(&rgb, 124, 140, 104, 104);
+    assert_text_starts_at_from(&rgb, 124, 140, 299, 299);
+    // Header fill D9E2F3 (~217,226,243) between first and second header cells.
+    let px = pixel(&rgb, 794, 200, 130);
+    assert!(
+        px[0] < 240 && px[1] < 245 && px[2] > 200 && px[2] > px[0],
+        "header fill should be bluish D9E2F3-like, got {px:?}"
+    );
+}

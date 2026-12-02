@@ -1573,24 +1573,20 @@ fn layout_story(
                 let StoryPara::Table(table) = &notes_owned else {
                     return Err(unsupported());
                 };
-                let row_heights = table_row_heights(table, dpi)?;
-                let left_twip = margin_left.saturating_add(table.indent_twip.max(0));
-                let table_w: i64 = table.col_widths.iter().copied().sum();
-                if table_w > body_w.saturating_sub(table.indent_twip.max(0)) {
-                    return Err(unsupported());
-                }
+                let (left_twip, laid) = laid_out_table(table, margin_left, body_w)?;
+                let row_heights = table_row_heights(&laid, dpi)?;
                 let page = pages.last_mut().ok_or_else(unsupported)?;
                 page.tables.push(TableBlit {
                     left_twip,
                     top_twip: y,
-                    col_widths: table.col_widths.clone(),
+                    col_widths: laid.col_widths.clone(),
                     row_heights: row_heights.clone(),
-                    fills: table.fills.clone(),
-                    borders: table.borders,
-                    merges: table.merges.clone(),
-                    cell_borders: table.cell_borders.clone(),
+                    fills: laid.fills.clone(),
+                    borders: laid.borders,
+                    merges: laid.merges.clone(),
+                    cell_borders: laid.cell_borders.clone(),
                 });
-                place_table_cells(table, left_twip, y, &row_heights, dpi, page)?;
+                place_table_cells(&laid, left_twip, y, &row_heights, dpi, page)?;
                 y = y.saturating_add(table_h);
                 at_page_top = false;
             }
@@ -4013,6 +4009,9 @@ struct PendingMixed {
 #[derive(Clone)]
 struct PendingTable {
     indent_twip: i64,
+    /// tblW type=pct in fiftieths of a percent (5000 = 100% of content width).
+    width_pct: Option<i64>,
+    jc: Option<AlignPara>,
     col_widths: Vec<i64>,
     margin_top: i64,
     margin_left: i64,
@@ -5201,20 +5200,20 @@ fn place_note_def(
                 *y = y.saturating_add(mixed.after_twip.max(0));
             }
             StoryPara::Table(table) => {
-                let row_heights = table_row_heights(table, dpi)?;
+                let (left, laid) = laid_out_table(table, margin_left, body_w)?;
+                let row_heights = table_row_heights(&laid, dpi)?;
                 let table_h: i64 = row_heights.iter().copied().sum();
-                let left = margin_left.saturating_add(table.indent_twip.max(0));
                 page.tables.push(TableBlit {
                     left_twip: left,
                     top_twip: *y,
-                    col_widths: table.col_widths.clone(),
+                    col_widths: laid.col_widths.clone(),
                     row_heights: row_heights.clone(),
-                    fills: table.fills.clone(),
-                    borders: table.borders,
-                    merges: table.merges.clone(),
-                    cell_borders: table.cell_borders.clone(),
+                    fills: laid.fills.clone(),
+                    borders: laid.borders,
+                    merges: laid.merges.clone(),
+                    cell_borders: laid.cell_borders.clone(),
                 });
-                place_table_cells(table, left, *y, &row_heights, dpi, page)?;
+                place_table_cells(&laid, left, *y, &row_heights, dpi, page)?;
                 *y = y.saturating_add(table_h);
             }
             StoryPara::Image(img) => {
@@ -5571,6 +5570,8 @@ fn resolve_table(table: &PendingTable, ctx: &FieldCtx) -> Result<PendingTable, E
     }
     Ok(PendingTable {
         indent_twip: table.indent_twip,
+        width_pct: table.width_pct,
+        jc: table.jc,
         col_widths: table.col_widths.clone(),
         margin_top: table.margin_top,
         margin_left: table.margin_left,
@@ -12215,7 +12216,11 @@ fn parse_border_edge(el: &Element) -> Result<BorderEdge, Error> {
                 parse_rgb_hex(color)?
             };
             let sz = el.attr_local("sz").unwrap_or("4");
-            if sz != "4" && sz != "2" && sz != "8" {
+            let sz_eighths: i64 = sz.parse().map_err(|_| unsupported())?;
+            // Official 96 dpi single borders at sz=4 (1/2 pt) and sz=6 (3/4 pt)
+            // are both ~1 px. Thickness beyond the 1 px line is table-line AA
+            // and is not invented.
+            if sz_eighths <= 0 {
                 return Err(unsupported());
             }
             Ok(BorderEdge {
@@ -12984,6 +12989,81 @@ fn resolved_v_edge(tbl: &TableBlit, x_index: usize, row: usize) -> BorderEdge {
     )
 }
 
+
+/// Official packing: tblW type=pct is fiftieths of a percent of the
+/// section content width (5000 = 100%). Columns keep their relative
+/// widths; the last column absorbs the remainder. jc=center shifts the
+/// table by (content_width - table_width) / 2. tblInd plus center was
+/// not measured.
+fn table_cols_and_left(
+    table: &PendingTable,
+    margin_left: i64,
+    body_w: i64,
+) -> Result<(i64, Vec<i64>), Error> {
+    let mut cols = table.col_widths.clone();
+    let sum: i64 = cols.iter().copied().sum();
+    if sum <= 0 {
+        return Err(unsupported());
+    }
+    if let Some(pct) = table.width_pct {
+        if pct <= 0 || body_w <= 0 {
+            return Err(unsupported());
+        }
+        let target = body_w.saturating_mul(pct) / 5000;
+        if target <= 0 {
+            return Err(unsupported());
+        }
+        if target != sum {
+            let mut acc = 0i64;
+            let last = cols.len().saturating_sub(1);
+            for (i, col) in cols.iter_mut().enumerate() {
+                if i == last {
+                    *col = target.saturating_sub(acc);
+                } else {
+                    *col = col.saturating_mul(target) / sum;
+                    acc = acc.saturating_add(*col);
+                }
+            }
+            if cols.iter().any(|&w| w <= 0) {
+                return Err(unsupported());
+            }
+        }
+    }
+    let table_w: i64 = cols.iter().copied().sum();
+    if table_w <= 0 {
+        return Err(unsupported());
+    }
+    let indent = match table.jc {
+        Some(AlignPara::Center) => {
+            if table.indent_twip != 0 {
+                return Err(unsupported());
+            }
+            let rest = body_w.saturating_sub(table_w);
+            if rest < 0 {
+                return Err(unsupported());
+            }
+            rest / 2
+        }
+        Some(AlignPara::Right) => return Err(unsupported()),
+        None | Some(AlignPara::Left) => table.indent_twip,
+    };
+    if table_w > body_w.saturating_sub(indent.max(0)) {
+        return Err(unsupported());
+    }
+    Ok((margin_left.saturating_add(indent.max(0)), cols))
+}
+
+fn laid_out_table(
+    table: &PendingTable,
+    margin_left: i64,
+    body_w: i64,
+) -> Result<(i64, PendingTable), Error> {
+    let (left, cols) = table_cols_and_left(table, margin_left, body_w)?;
+    let mut laid = table.clone();
+    laid.col_widths = cols;
+    Ok((left, laid))
+}
+
 fn parse_plain_table(
     pkg: &Package,
     doc_part: &str,
@@ -13006,6 +13086,8 @@ fn parse_plain_table(
     let mut margin_bottom = 0i64;
     let mut margin_right = 0i64;
     let mut tbl_w_auto = true;
+    let mut width_pct: Option<i64> = None;
+    let mut tbl_jc: Option<AlignPara> = None;
     let mut col_widths: Vec<i64> = Vec::new();
     let mut borders = BorderSet::all_off();
     let mut saw_borders = false;
@@ -13019,17 +13101,47 @@ fn parse_plain_table(
             "tblPr" => {
                 for p in child.element_children() {
                     match p.local_name() {
-                        "jc" => {}
+                        "jc" => {
+                            if p.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut seen = false;
+                            for (name, value) in p.attrs.iter() {
+                                if local_of(name) != "val" || seen {
+                                    return Err(unsupported());
+                                }
+                                seen = true;
+                                let jc = parse_jc_val(value)?;
+                                // Official right/end table packing was not measured.
+                                if matches!(jc, AlignPara::Right) {
+                                    return Err(unsupported());
+                                }
+                                tbl_jc = Some(jc);
+                            }
+                            if !seen {
+                                return Err(unsupported());
+                            }
+                        }
                         "tblLook" => {
                             look = parse_tbl_look(p)?;
                             saw_look = true;
                         }
                         "tblW" => {
                             // 缺省或 type=auto：列宽认各列一致的 dxa tcW（Word 会忽略过期 tblGrid）。
+                            // type=pct 的 w 是百分之五十为单位：5000 = 内容宽的 100%。
+                            // 列比例在 layout 时按内容宽缩放，这里仍可先走 auto/dxa 的列宽来源。
                             let ty = p.attr_local("type").unwrap_or("auto");
                             match ty {
                                 "auto" => tbl_w_auto = true,
                                 "dxa" => tbl_w_auto = false,
+                                "pct" => {
+                                    let w = p.attr_local("w").ok_or_else(unsupported)?;
+                                    let n: i64 = w.parse().map_err(|_| unsupported())?;
+                                    if n <= 0 {
+                                        return Err(unsupported());
+                                    }
+                                    width_pct = Some(n);
+                                }
                                 _ => return Err(unsupported()),
                             }
                         }
@@ -13192,6 +13304,8 @@ fn parse_plain_table(
     }
     Ok(PendingTable {
         indent_twip: indent,
+        width_pct,
+        jc: tbl_jc,
         col_widths,
         margin_top,
         margin_left,
@@ -13585,9 +13699,10 @@ fn border_is_single_black(el: &Element) -> Result<bool, Error> {
             if !(color.eq_ignore_ascii_case("auto") || color.eq_ignore_ascii_case("000000")) {
                 return Err(unsupported());
             }
-            // sz 缺省或 4（建表骨架）；其它粗细本切片 NI，避免假称通用。
+            // sz 缺省或正的八分之一磅；96dpi 下 4 与 6 官方都是约 1 像素。
             let sz = el.attr_local("sz").unwrap_or("4");
-            if sz != "4" && sz != "2" && sz != "8" {
+            let sz_eighths: i64 = sz.parse().map_err(|_| unsupported())?;
+            if sz_eighths <= 0 {
                 // 允许常见细线 2/4/8（¼/½/1 pt）；都画成 1px 黑（oracle 半磅=1px）。
                 return Err(unsupported());
             }
