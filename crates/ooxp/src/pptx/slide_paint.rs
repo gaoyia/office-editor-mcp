@@ -8057,6 +8057,7 @@ fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -
         spc_px: 0.0,
             small_cap_px: 0.0,
             small_cap: Vec::new(),
+            baseline_dy: 0.0,
     }
 }
 
@@ -11373,7 +11374,7 @@ fn paint_text_block(
                     let Some(face) = open_slide_face_px(line, &name, px) else {
                         continue;
                     };
-                    let draw_top = cursor_y + (line_ascent - face.line_height());
+                    let draw_top = cursor_y + (line_ascent - face.line_height()) + line.baseline_dy;
                     // 幻灯片独立路径：Windows 单元格基线，不改图表共用的 typographic draw。
                     face.draw_slide(&span, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
                         let cov = if line.alpha == 255 {
@@ -11398,7 +11399,7 @@ fn paint_text_block(
                         continue;
                     };
                     let glyph = ch.to_string();
-                    let draw_top = cursor_y + (line_ascent - face.line_height());
+                    let draw_top = cursor_y + (line_ascent - face.line_height()) + line.baseline_dy;
                     face.draw_slide(&glyph, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
                         let cov = if line.alpha == 255 {
                             cov
@@ -11439,6 +11440,7 @@ struct TextLine {
     spc_px: f64,
     small_cap_px: f32,
     small_cap: Vec<bool>,
+    baseline_dy: f64,
 }
 
 
@@ -11632,9 +11634,40 @@ fn text_line(
     } else {
         text
     };
+    // Official non-zero a:rPr/@baseline on a short unwrapped 18 pt (sz=1800)
+    // Calibri text box (measured |val| 1000-50000) paints at 12 pt (sz=1200,
+    // 2/3 of the run size) using the 12 pt typo origin, then shifts by
+    // -round(val/100000 * 18pt * 96/72) pixels. For a negative val, official
+    // is 1 px less down than that when the rounded offset is not 0.
+    // val 0 and ±1 are official no-ops. Other sizes, wrap, or combos are
+    // not invented; a general vertAlign y formula is not invented.
+    let baseline = rpr
+        .and_then(|el| el.attr("baseline"))
+        .and_then(|raw| raw.parse::<i32>().ok());
+    let apply_baseline = cap.is_empty()
+        && !apply_small
+        && sz_raw == "1800"
+        && !bold
+        && !italic
+        && spc_px == 0.0
+        && text.chars().all(|ch| ch.is_ascii_alphabetic())
+        && baseline.is_some_and(|val| {
+            let abs = val.unsigned_abs();
+            (1000..=50000).contains(&abs)
+        });
+    let (px, baseline_dy) = if apply_baseline {
+        let val = baseline.unwrap() as f64;
+        let mut dy = -(val / 100000.0 * 18.0 * 96.0 / 72.0).round();
+        if val < 0.0 && dy > 0.0 {
+            dy -= 1.0;
+        }
+        (dpi.pt_to_px_font(12.0) as f32, dy)
+    } else {
+        (dpi.pt_to_px_font((sz / 100.0) as f64) as f32, 0.0)
+    };
     TextLine {
         text,
-        px: dpi.pt_to_px_font((sz / 100.0) as f64) as f32,
+        px,
         bold,
         italic,
         color,
@@ -11652,6 +11685,7 @@ fn text_line(
         spc_px,
         small_cap_px,
         small_cap,
+        baseline_dy,
     }
 }
 
@@ -19007,6 +19041,7 @@ mod tests {
             spc_px: 0.0,
             small_cap_px: 0.0,
             small_cap: Vec::new(),
+            baseline_dy: 0.0,
         };
         assert!((line_em(&line(24.0)) - 28.8).abs() < 1e-9);
         assert!((line_em(&line(48.0)) - 57.6).abs() < 1e-9);
@@ -19907,6 +19942,7 @@ mod tests {
             spc_px: 0.0,
             small_cap_px: 0.0,
             small_cap: Vec::new(),
+            baseline_dy: 0.0,
         };
         let office_first = [
             (12.0, 5),

@@ -21137,3 +21137,79 @@ fn official_rpr_cap_small_is_18pt_and_1440_on_18pt_baseline() {
     assert!(sy0 > ly0, "all-small should sit on the 18 pt baseline, got top {sy0} vs {ly0}");
     assert!(sy1 > ly1, "all-small bottom should be lower than 14.4 pt HELLO, got {sy1} vs {ly1}");
 }
+
+#[test]
+fn official_rpr_baseline_is_12pt_with_typo_y_shift() {
+    // Official non-zero a:rPr/@baseline on a short unwrapped 18 pt (sz=1800)
+    // Calibri Hello (measured |val| 1000-50000) is typo-identical to literal
+    // 12 pt Hello plus a vertical shift: -round(val/100000 * 18pt * 96/72)
+    // pixels, and 1 px less down when val is negative and that rounded offset
+    // is not 0. val 0 and ±1 are no-ops. Other sizes or a general vertAlign
+    // y formula are not invented.
+    let base_src = tmp("rpr-baseline-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let (w, base_rgb) = export_slide_png(&base_src, "rpr-baseline-base-out");
+    for (tag, attr) in [("bl-0", r#"sz="1800" baseline="0""#), ("bl-1", r#"sz="1800" baseline="1""#), ("bl-n1", r#"sz="1800" baseline="-1""#)]
+    {
+        let painted = tmp(&format!("rpr-{tag}-src"));
+        rewrite_slide(&base_src, &painted, |xml| {
+            xml.replacen(r#"sz="1800""#, attr, 1)
+        });
+        let (_, got) = export_slide_png(&painted, &format!("rpr-{tag}-out"));
+        assert_eq!(got, base_rgb, "{tag} should match omitted 18 pt Hello");
+    }
+
+    let lit_src = tmp("rpr-baseline-lit12-src");
+    rewrite_slide(&base_src, &lit_src, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1200""#, 1)
+    });
+    let (_, lit_rgb) = export_slide_png(&lit_src, "rpr-baseline-lit12-out");
+    let h = (lit_rgb.len() / 3 / w as usize) as u32;
+
+    fn shift_down(rgb: &[u8], w: u32, h: u32, dy: i32) -> Vec<u8> {
+        let mut out = vec![255u8; rgb.len()];
+        for y in 0..h as i32 {
+            let sy = y - dy;
+            if sy < 0 || sy >= h as i32 {
+                continue;
+            }
+            let dst = (y as usize * w as usize) * 3;
+            let src = (sy as usize * w as usize) * 3;
+            out[dst..dst + w as usize * 3].copy_from_slice(&rgb[src..src + w as usize * 3]);
+        }
+        out
+    }
+
+    for (tag, attr, dy) in [
+        ("bl-1000", r#"sz="1800" baseline="1000""#, 0),
+        ("bl-30000", r#"sz="1800" baseline="30000""#, -7),
+        ("bl-40000", r#"sz="1800" baseline="40000""#, -10),
+        ("bl-n1000", r#"sz="1800" baseline="-1000""#, 0),
+        ("bl-n25000", r#"sz="1800" baseline="-25000""#, 5),
+        ("bl-n40000", r#"sz="1800" baseline="-40000""#, 9),
+    ] {
+        let painted = tmp(&format!("rpr-{tag}-src"));
+        rewrite_slide(&base_src, &painted, |xml| {
+            xml.replacen(r#"sz="1800""#, attr, 1)
+        });
+        let (_, got) = export_slide_png(&painted, &format!("rpr-{tag}-out"));
+        let expected = shift_down(&lit_rgb, w, h, dy);
+        assert_eq!(got, expected, "{tag} should match 12 pt Hello shifted by {dy}");
+    }
+}
