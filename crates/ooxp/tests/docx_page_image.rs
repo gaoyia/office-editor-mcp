@@ -11215,3 +11215,201 @@ fn demo_word_themed_col_chart_uses_theme_accents() {
     }
     assert!(saw_a1 && saw_a2, "expected theme accents 1F4E79/2E75B6, a1={saw_a1} a2={saw_a2}");
 }
+
+
+#[cfg(windows)]
+fn demo_word_cycle_doc(
+    tag: &str,
+    points: &[&str],
+    cx: i64,
+    cy: i64,
+    caption: Option<&str>,
+    theme: Option<serde_json::Value>,
+    hello: bool,
+) -> PathBuf {
+    let src = tmp(tag);
+    let smart = json!({
+        "layout": "cycle",
+        "kind": "inline",
+        "cx": cx,
+        "cy": cy,
+        "points": points.iter().map(|t| json!({ "text": t })).collect::<Vec<_>>()
+    });
+    let mut para = json!({ "smartArts": [smart] });
+    if let Some(caption) = caption {
+        para["runs"] = json!([{ "text": caption, "sz": 20, "color": "44546A" }]);
+    }
+    let mut paragraphs = Vec::new();
+    if hello {
+        paragraphs.push(json!({ "text": "Hello" }));
+    }
+    paragraphs.push(para);
+    let mut document = json!({ "paragraphs": paragraphs });
+    if let Some(theme) = theme {
+        document["theme"] = theme;
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": document
+    }));
+    src
+}
+
+fn accent_near(p: [u8; 3], target: [u8; 3], tol: i16) -> bool {
+    (p[0] as i16 - target[0] as i16).abs() <= tol
+        && (p[1] as i16 - target[1] as i16).abs() <= tol
+        && (p[2] as i16 - target[2] as i16).abs() <= tol
+}
+
+fn region_has_fill(rgb: &[u8], page_w: u32, x0: u32, y0: u32, x1: u32, y1: u32, target: [u8; 3]) -> bool {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if accent_near(pixel(rgb, page_w, x, y), target, 18) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn region_has_light_text(rgb: &[u8], page_w: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> bool {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = pixel(rgb, page_w, x, y);
+            if p[0] > 200 && p[1] > 200 && p[2] > 200 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_smartart_exports() {
+    // Official typo: Hello at 96/110, then a 576x259 2x2 of 5:3 rectangles
+    // (side pad ~79, gap 20, nodes ~199x119) with default accent1 ~21,96,130
+    // and white Latin labels. The 576 px object wraps to the next line.
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle",
+        &["A", "B", "C", "D"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let (w, h, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let fill = [0x15, 0x60, 0x82];
+    // Official node corners at ~ (175,119)-(374,238) and (394,119)-(593,238).
+    assert!(region_has_fill(&rgb, 794, 175, 119, 200, 140, fill), "node A fill");
+    assert!(region_has_fill(&rgb, 794, 394, 119, 420, 140, fill), "node B fill");
+    assert!(region_has_fill(&rgb, 794, 175, 258, 200, 280, fill), "node C fill");
+    assert!(region_has_fill(&rgb, 794, 394, 258, 420, 280, fill), "node D fill");
+    // Gap between A and B stays page white (not a cycle arrow).
+    let mid = pixel(&rgb, 794, 384, 178);
+    assert!(mid[0] > 240 && mid[1] > 240 && mid[2] > 240, "no arrow in gap, got {mid:?}");
+    assert!(region_has_light_text(&rgb, 794, 240, 150, 310, 220), "white label in node A");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_smartart_demo_theme_exports() {
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle-theme",
+        &["订阅", "交付", "续费", "预测"],
+        5486400,
+        2468880,
+        Some("图 2  经营闭环"),
+        Some(json!({
+            "colors": {
+                "accent1": "1F4E79",
+                "accent2": "2E75B6",
+                "accent3": "C00000",
+                "accent4": "5B6B7B",
+                "accent5": "9DB7D6",
+                "accent6": "EAF1FB"
+            },
+            "fonts": { "minorEa": "微软雅黑", "majorEa": "微软雅黑" }
+        })),
+        false,
+    );
+    let (w, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(w, 794);
+    // Caption typo y ~127, then the 2x2 starts near y=118+one line.
+    assert_text_starts_at_from(&rgb, 96, 130, 96, 96);
+    let fill = [0x1F, 0x4E, 0x79];
+    assert!(region_has_fill(&rgb, 794, 175, 136, 200, 160, fill), "themed node A");
+    assert!(region_has_fill(&rgb, 794, 394, 136, 420, 160, fill), "themed node B");
+    assert!(region_has_fill(&rgb, 794, 175, 276, 200, 300, fill), "themed node C");
+    assert!(region_has_light_text(&rgb, 794, 210, 180, 280, 250), "white CJK label");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_smartart_square_packs_2x2() {
+    // Official 576x576: 2x2 fill-width, pad_y ~110, nodes ~274x165, gap ~27.
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle-square",
+        &["A", "B", "C", "D"],
+        5486400,
+        5486400,
+        None,
+        None,
+        true,
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0x15, 0x60, 0x82];
+    // After Hello (~114) + pad_y ~110, first row starts near y=224.
+    assert!(region_has_fill(&rgb, 794, 96, 224, 120, 250, fill), "square A flush left");
+    assert!(region_has_fill(&rgb, 794, 400, 224, 430, 250, fill), "square B");
+    assert!(region_has_fill(&rgb, 794, 96, 416, 120, 440, fill), "square C");
+    // Top vertical pad stays page white.
+    let pad = pixel(&rgb, 794, 200, 150);
+    assert!(pad[0] > 240 && pad[1] > 240 && pad[2] > 240, "vertical pad, got {pad:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_smartart_narrow_packs_1x4() {
+    // Official 259x576: 1x4 stack, side pad ~23, nodes ~213x128, gap ~21.
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle-narrow",
+        &["A", "B", "C", "D"],
+        2468880,
+        5486400,
+        None,
+        None,
+        true,
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0x15, 0x60, 0x82];
+    assert!(region_has_fill(&rgb, 794, 119, 118, 140, 140, fill), "narrow A");
+    assert!(region_has_fill(&rgb, 794, 119, 267, 140, 290, fill), "narrow B");
+    assert!(region_has_fill(&rgb, 794, 119, 416, 140, 440, fill), "narrow C");
+    assert!(region_has_fill(&rgb, 794, 119, 566, 140, 590, fill), "narrow D");
+    // Only one column: a point to the right of the column stays white.
+    let right = pixel(&rgb, 794, 350, 180);
+    assert!(right[0] > 240 && right[1] > 240 && right[2] > 240, "no second column, got {right:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_smartart_other_count_stays_ni() {
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle-3",
+        &["A", "B", "C"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let err = export(&src, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+

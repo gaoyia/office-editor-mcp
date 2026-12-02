@@ -9022,9 +9022,9 @@ fn blend_rgba(dst: &mut [u8], width: u32, height: u32, x: i32, y: i32, color: [u
         return;
     }
     for k in 0..3 {
-        let src = u16::from(color[k]) * src_a;
-        let keep = u16::from(dst[i + k]) * dst_a * (255 - src_a) / 255;
-        dst[i + k] = ((src + keep + out_a / 2) / out_a) as u8;
+        let src = u32::from(color[k]) * u32::from(src_a);
+        let keep = u32::from(dst[i + k]) * u32::from(dst_a) * u32::from(255 - src_a) / 255;
+        dst[i + k] = ((src + keep + u32::from(out_a) / 2) / u32::from(out_a)) as u8;
     }
     dst[i + 3] = out_a as u8;
 }
@@ -9744,6 +9744,381 @@ fn try_decode_hosted_chart(
     Ok(Some(rgba))
 }
 
+
+/// Word-hosted dgm diagram in wp:inline/anchor. Official Word 16 Export of
+/// cache-less 4-node cycle SmartArt (cycle2) is usable: 5:3 rectangles in a
+/// 2x2 or 1x4 (or 4x1) grid, theme accent1 fill, lt1/white text, no arrows,
+/// no ellipses, and no visible outer frame (the 0.14 pt PDF hairline is not
+/// painted at 96 dpi). Do not reuse the PPT circular-ellipse+arrow fallback,
+/// and do not invent an SVG rasterizer or official-blank output. Other
+/// layouts or node counts stay NI; a present-but-unpaintable diagram fails
+/// the page (do not silently skip).
+fn try_decode_hosted_smartart(
+    pkg: &Package,
+    doc_part: &str,
+    frame: &Element,
+    width_px: u32,
+    height_px: u32,
+    dpi: RenderDpi,
+) -> Result<Option<Vec<u8>>, Error> {
+    let Some(data) = find_local_desc(frame, "graphicData") else {
+        return Ok(None);
+    };
+    let uri = data
+        .attr("uri")
+        .or_else(|| data.attr_local("uri"))
+        .unwrap_or("");
+    if !crate::smartart::is_diagram_uri(uri) {
+        return Ok(None);
+    }
+    let ids = crate::smartart::rel_ids(frame);
+    let dm = ids
+        .dm
+        .filter(|s| !s.is_empty())
+        .ok_or_else(unsupported)?;
+    let data_part = opc::resolve_id(pkg, doc_part, &dm).map_err(|_| unsupported())?;
+    let bytes = pkg.get(&data_part).map_err(|_| unsupported())?;
+    let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
+    let texts = diagram_visible_texts(&doc.root);
+    if texts.is_empty() {
+        return Err(unsupported());
+    }
+    let layout = ids
+        .lo
+        .as_deref()
+        .and_then(|lo| crate::smartart::unique_id_of(pkg, doc_part, lo))
+        .as_deref()
+        .and_then(crate::smartart::family_of);
+    if layout != Some(crate::smartart::LayoutKind::Cycle) || texts.len() != 4 {
+        return Err(unsupported());
+    }
+    if width_px == 0 || height_px == 0 {
+        return Err(unsupported());
+    }
+    if u64::from(width_px).saturating_mul(u64::from(height_px)) > MAX_PX.saturating_mul(MAX_PX)
+    {
+        return Err(unsupported());
+    }
+    let boxes = word_cycle4_boxes(width_px as i32, height_px as i32).ok_or_else(unsupported)?;
+    if boxes.len() != 4 {
+        return Err(unsupported());
+    }
+    let fill = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, "accent1")
+        .unwrap_or([0x15, 0x60, 0x82]);
+    let text_color = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, "lt1")
+        .unwrap_or([255, 255, 255]);
+    let fonts = word_diagram_fonts(pkg);
+    let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
+    for (text, (bx, by, bw, bh)) in texts.iter().zip(boxes) {
+        fill_rect_rgba(
+            &mut rgba,
+            width_px,
+            height_px,
+            bx,
+            by,
+            bx + bw,
+            by + bh,
+            fill,
+        );
+        if !text.is_empty() {
+            paint_word_cycle_node_text(
+                &mut rgba,
+                width_px,
+                height_px,
+                dpi,
+                bx,
+                by,
+                bw,
+                bh,
+                text,
+                &fonts,
+                text_color,
+            )?;
+        }
+    }
+    Ok(Some(rgba))
+}
+
+fn diagram_visible_texts(root: &Element) -> Vec<String> {
+    let Some(lst) = crate::xml::find_by_local(root, "ptLst") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for pt in lst.element_children() {
+        if pt.local_name() != "pt" {
+            continue;
+        }
+        let typ = pt.attr_local("type").unwrap_or("node");
+        if typ != "node" && typ != "asst" {
+            continue;
+        }
+        let text = pt
+            .child_by_local("t")
+            .map(collect_diagram_t)
+            .unwrap_or_default();
+        out.push(text);
+    }
+    out
+}
+
+fn collect_diagram_t(t: &Element) -> String {
+    let mut out = String::new();
+    for n in &t.children {
+        if let Node::Element(e) = n {
+            collect_diagram_t_br(e, &mut out);
+        }
+    }
+    out
+}
+
+fn collect_diagram_t_br(el: &Element, out: &mut String) {
+    match el.local_name() {
+        "t" => {
+            out.push_str(&el.text_content());
+            return;
+        }
+        "br" => out.push('\n'),
+        _ => {}
+    }
+    for n in &el.children {
+        if let Node::Element(e) = n {
+            collect_diagram_t_br(e, out);
+        }
+    }
+}
+
+fn word_diagram_fonts(pkg: &Package) -> RunFonts {
+    let mut fonts = RunFonts::default();
+    let Ok(bytes) = pkg.get("/word/theme/theme1.xml") else {
+        return fonts;
+    };
+    let Ok(doc) = xml::parse(bytes) else {
+        return fonts;
+    };
+    let Some(minor) = find_local_desc(&doc.root, "minorFont") else {
+        return fonts;
+    };
+    if let Some(latin) = minor
+        .child_by_local("latin")
+        .and_then(|e| e.attr_local("typeface"))
+    {
+        if reject_theme_font(latin).is_ok() {
+            fonts.ascii = latin.to_string();
+        }
+    }
+    if let Some(ea) = minor
+        .child_by_local("ea")
+        .and_then(|e| e.attr_local("typeface"))
+    {
+        if reject_theme_font(ea).is_ok() {
+            fonts.east_asia = ea.to_string();
+        }
+    }
+    fonts
+}
+
+/// Official-measured packing for a 4-node Word cycle with no drawing cache:
+/// each node is a 5:3 rectangle, gap = node_h/6, and the grid (2x2 fill-height,
+/// 2x2 fill-width, 1x4 fill-height, or 4x1 fill-width) that fits and yields
+/// the largest node area is used. Measured on official Export of 576x259,
+/// 576x576, 259x576, and 480x288 fixtures.
+fn word_cycle4_boxes(w: i32, h: i32) -> Option<Vec<(i32, i32, i32, i32)>> {
+    let w = w as f64;
+    let h = h as f64;
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let mut best: Option<(f64, f64, f64, f64, f64, i32, i32)> = None;
+    let consider = |nw: f64,
+                    nh: f64,
+                    gap: f64,
+                    pad_x: f64,
+                    pad_y: f64,
+                    cols: i32,
+                    rows: i32,
+                    best: &mut Option<(f64, f64, f64, f64, f64, i32, i32)>| {
+        if nw <= 1.0 || nh <= 1.0 || gap < 0.0 {
+            return;
+        }
+        if pad_x < -0.51 || pad_y < -0.51 {
+            return;
+        }
+        let area = nw * nh;
+        if best
+            .as_ref()
+            .map(|(bnw, bnh, _, _, _, _, _)| area > bnw * bnh + 0.5)
+            .unwrap_or(true)
+        {
+            *best = Some((nw, nh, gap, pad_x.max(0.0), pad_y.max(0.0), cols, rows));
+        }
+    };
+    // 2x2, fill height: node_h = 6h/13, gap = h/13.
+    {
+        let gap = h / 13.0;
+        let nh = 6.0 * h / 13.0;
+        let nw = nh * 5.0 / 3.0;
+        let pad_x = (w - (2.0 * nw + gap)) / 2.0;
+        consider(nw, nh, gap, pad_x, 0.0, 2, 2, &mut best);
+    }
+    // 2x2, fill width: node_w = 10w/21, gap = w/21.
+    {
+        let gap = w / 21.0;
+        let nw = 10.0 * w / 21.0;
+        let nh = nw * 3.0 / 5.0;
+        let pad_y = (h - (2.0 * nh + gap)) / 2.0;
+        consider(nw, nh, gap, 0.0, pad_y, 2, 2, &mut best);
+    }
+    // 1x4, fill height: node_h = 2h/9, gap = h/27.
+    {
+        let gap = h / 27.0;
+        let nh = 2.0 * h / 9.0;
+        let nw = nh * 5.0 / 3.0;
+        let pad_x = (w - nw) / 2.0;
+        consider(nw, nh, gap, pad_x, 0.0, 1, 4, &mut best);
+    }
+    // 4x1, fill width: node_w = 2w/9, gap = w/27.
+    {
+        let gap = w / 27.0;
+        let nw = 2.0 * w / 9.0;
+        let nh = nw * 3.0 / 5.0;
+        let pad_y = (h - nh) / 2.0;
+        consider(nw, nh, gap, 0.0, pad_y, 4, 1, &mut best);
+    }
+    let (nw, nh, gap, pad_x, pad_y, cols, rows) = best?;
+    let mut out = Vec::with_capacity(4);
+    for r in 0..rows {
+        for c in 0..cols {
+            let x0 = pad_x + f64::from(c) * (nw + gap);
+            let y0 = pad_y + f64::from(r) * (nh + gap);
+            let x = x0.round() as i32;
+            let y = y0.round() as i32;
+            let rw = ((x0 + nw).round() as i32 - x).max(1);
+            let rh = ((y0 + nh).round() as i32 - y).max(1);
+            out.push((x, y, rw, rh));
+        }
+    }
+    Some(out)
+}
+
+fn fill_rect_rgba(
+    dst: &mut [u8],
+    width: u32,
+    height: u32,
+    x1: i32,
+    y1: i32,
+    x2: i32,
+    y2: i32,
+    color: [u8; 3],
+) {
+    let x1 = x1.max(0);
+    let y1 = y1.max(0);
+    let x2 = x2.min(width as i32);
+    let y2 = y2.min(height as i32);
+    if x2 <= x1 || y2 <= y1 {
+        return;
+    }
+    for y in y1..y2 {
+        for x in x1..x2 {
+            let i = (y as usize * width as usize + x as usize) * 4;
+            dst[i..i + 3].copy_from_slice(&color);
+            dst[i + 3] = 255;
+        }
+    }
+}
+
+fn paint_word_cycle_node_text(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    text: &str,
+    fonts: &RunFonts,
+    color: [u8; 3],
+) -> Result<(), Error> {
+    if bw <= 0 || bh <= 0 || text.is_empty() {
+        return Ok(());
+    }
+    // Official Latin 48 pt in a 119 px node is 0.4 * node_h points. Shrink
+    // to stay inside the rectangle; face/size residuals (DengXian vs library
+    // default, official 40 pt 微软雅黑 on two-character nodes) are not overfitted.
+    let mut sz = ((0.8 * f64::from(bh)).round() as u32).max(2);
+    if sz % 2 == 1 {
+        sz += 1;
+    }
+    let pad = ((0.08 * f64::from(bw.min(bh))).round() as i32).max(2);
+    let inner_w = f64::from((bw - pad * 2).max(1));
+    let inner_h = f64::from((bh - pad * 2).max(1));
+    let mut ascii = open_run_face(sz, dpi, &fonts.ascii, false, false)?;
+    let mut east = if fonts.east_asia == fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(sz, dpi, &fonts.east_asia, false, false)?)
+    };
+    let metrics = |ascii: &Face, east: Option<&Face>| -> (f64, f64) {
+        let tw = typo_width_mixed(text, ascii, east);
+        let face = text
+            .chars()
+            .next()
+            .map(|ch| face_for_char(ch, ascii, east))
+            .unwrap_or(ascii);
+        let body = face.typo_ascent_px() + face.descent();
+        (tw, body)
+    };
+    let (mut tw, mut body) = metrics(&ascii, east.as_ref());
+    while sz > 4 && (tw > inner_w || body > inner_h) {
+        sz -= 2;
+        ascii = open_run_face(sz, dpi, &fonts.ascii, false, false)?;
+        east = if fonts.east_asia == fonts.ascii {
+            None
+        } else {
+            Some(open_run_face(sz, dpi, &fonts.east_asia, false, false)?)
+        };
+        let m = metrics(&ascii, east.as_ref());
+        tw = m.0;
+        body = m.1;
+    }
+    let face0 = text
+        .chars()
+        .next()
+        .map(|ch| face_for_char(ch, &ascii, east.as_ref()))
+        .unwrap_or(&ascii);
+    let ascent = face0.typo_ascent_px();
+    let descent = face0.descent();
+    let mut x = f64::from(bx) + (f64::from(bw) - tw) / 2.0;
+    let y = f64::from(by) + f64::from(bh) / 2.0 + ascent / 2.0 - descent / 2.0;
+    let mut buf = String::new();
+    let mut current_is_ea: Option<bool> = None;
+    let mut flush = |buf: &mut String, is_ea: bool, x: &mut f64| {
+        let face = if is_ea {
+            east.as_ref().unwrap_or(&ascii)
+        } else {
+            &ascii
+        };
+        let adv = face.typo_width(buf);
+        face.draw(buf, *x, y, color, |px, py, color, cov| {
+            blend_rgba(rgba, width, height, px, py, color, cov);
+        });
+        *x += adv;
+        buf.clear();
+    };
+    for ch in text.chars() {
+        let is_ea = is_east_asia_char(ch);
+        if current_is_ea != Some(is_ea) && !buf.is_empty() {
+            flush(&mut buf, current_is_ea.unwrap_or(false), &mut x);
+        }
+        current_is_ea = Some(is_ea);
+        buf.push(ch);
+    }
+    if !buf.is_empty() {
+        flush(&mut buf, current_is_ea.unwrap_or(false), &mut x);
+    }
+    Ok(())
+}
+
 fn decode_pic_frame(
     pkg: &Package,
     doc_part: &str,
@@ -9775,6 +10150,9 @@ fn decode_pic_frame(
         }
     }
     if let Some(rgba) = try_decode_hosted_chart(pkg, doc_part, frame, width_px, height_px, dpi)? {
+        return Ok((cx, cy, width_px, height_px, rgba));
+    }
+    if let Some(rgba) = try_decode_hosted_smartart(pkg, doc_part, frame, width_px, height_px, dpi)? {
         return Ok((cx, cy, width_px, height_px, rgba));
     }
     let pic = find_local_desc(frame, "pic").ok_or_else(unsupported)?;
