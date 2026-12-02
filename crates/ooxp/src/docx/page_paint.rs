@@ -3938,6 +3938,8 @@ fn paragraph_kind(
             "ruby" => has_ruby = true,
             "commentRangeStart" | "commentRangeEnd" => has_comment = true,
             "sdt" => has_sdt = true,
+            "bookmarkStart" | "bookmarkEnd" => ignore_bookmark(child)?,
+            "proofErr" => ignore_proof_err(child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -5739,6 +5741,8 @@ fn push_para_parts_with_fields(
                 }
                 push_inline_sdt(pkg, doc_part, child, dpi, defaults, parts, floats)?;
             }
+            "bookmarkStart" | "bookmarkEnd" => ignore_bookmark(child)?,
+            "proofErr" => ignore_proof_err(child)?,
             "fldSimple" => {
                 if open.is_some() {
                     return Err(unsupported());
@@ -6142,6 +6146,7 @@ fn push_para_parts_with_fields(
                             }
                             has_soft_hyphen = true;
                         }
+                        "lastRenderedPageBreak" => ignore_last_rendered_page_break(grandchild)?,
                         "sym" | "object" => {
                             return Err(unsupported())
                         }
@@ -6495,7 +6500,79 @@ fn reject_unmeasured_ppr_noops(
     Ok(())
 }
 
+
+fn ignore_bookmark(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    match el.local_name() {
+        "bookmarkStart" => {
+            let mut id = false;
+            let mut name = false;
+            for (n, _) in el.attrs.iter() {
+                match local_of(n) {
+                    "id" => id = true,
+                    "name" => name = true,
+                    _ => return Err(unsupported()),
+                }
+            }
+            if !id || !name {
+                return Err(unsupported());
+            }
+        }
+        "bookmarkEnd" => {
+            let mut id = false;
+            for (n, _) in el.attrs.iter() {
+                if local_of(n) != "id" {
+                    return Err(unsupported());
+                }
+                if id {
+                    return Err(unsupported());
+                }
+                id = true;
+            }
+            if !id {
+                return Err(unsupported());
+            }
+        }
+        _ => return Err(unsupported()),
+    }
+    Ok(())
+}
+
+fn ignore_proof_err(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut seen = false;
+    for (n, v) in el.attrs.iter() {
+        if local_of(n) != "type" {
+            return Err(unsupported());
+        }
+        if seen {
+            return Err(unsupported());
+        }
+        seen = true;
+        match v.as_str() {
+            "spellStart" | "spellEnd" | "gramStart" | "gramEnd" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    if !seen {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn ignore_last_rendered_page_break(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() || !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Result<(), Error> {
+    let mut mirror_indents = false;
     for child in ppr.element_children() {
         match child.local_name() {
             "ind" => {
@@ -6661,12 +6738,50 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                     return Err(unsupported());
                 }
             }
+            "suppressAutoHyphens" | "suppressLineNumbers" => {
+                let _ = parse_on_off(child, true)?;
+            }
+            "mirrorIndents" => {
+                mirror_indents = parse_on_off(child, true)?;
+            }
+            "bidi" => {
+                // Official bidi=off is pixel-identical to omitted. On (RTL pack)
+                // was measured and is not invented.
+                if parse_on_off(child, true)? {
+                    return Err(unsupported());
+                }
+            }
+            "pStyle" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    if value != "Normal" {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
             // Paragraph-mark rPr does not paint body runs. Official color and 16 pt
             // on the mark are pixel-identical to omitted on a short Latin Hello.
             "rPr" => {}
             "sectPr" => {}
             _ => return Err(unsupported()),
         }
+    }
+    if mirror_indents && (*indent != 0 || flow.indent_right != 0 || flow.indent_first_delta != 0) {
+        // Official mirrorIndents is a no-op only on a no-indent left Hello.
+        return Err(unsupported());
     }
     Ok(())
 }
@@ -6738,6 +6853,35 @@ fn parse_plain_rpr(
             "lang" => {}
             "snapToGrid" => {
                 let _ = parse_on_off(child, true)?;
+            }
+            "rtl" => {
+                // Official rtl=off is pixel-identical to omitted. On (a different
+                // font and baseline) was measured and is not invented.
+                if parse_on_off(child, true)? {
+                    return Err(unsupported());
+                }
+            }
+            "em" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    // Official em=none is a no-op. Other values, including dot, stay NI.
+                    if value != "none" {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
             }
             // Official ExportAsFixedFormat still paints webHidden text.
             "webHidden" => {

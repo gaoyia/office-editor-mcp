@@ -8620,3 +8620,150 @@ fn outline_lvl_1_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_markup_noops_match_plain_hello() {
+    // Official Export of these on a short unwrapped 11 pt Latin Hello is
+    // pixel-identical to omitted, so the library ignores them the same way.
+    let base = create_text("markup-noop-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let children = [
+        r#"<w:suppressAutoHyphens w:val="0"/>"#,
+        r#"<w:suppressAutoHyphens w:val="1"/>"#,
+        r#"<w:suppressLineNumbers w:val="0"/>"#,
+        r#"<w:suppressLineNumbers w:val="1"/>"#,
+        r#"<w:mirrorIndents w:val="0"/>"#,
+        r#"<w:mirrorIndents w:val="1"/>"#,
+        r#"<w:bidi w:val="0"/>"#,
+        r#"<w:pStyle w:val="Normal"/>"#,
+    ];
+    for (i, child) in children.iter().enumerate() {
+        let src = create_text(&format!("markup-ppr-{i}-src"), "Hello");
+        let doc = inject_ppr_child(&src, &format!("markup-ppr-{i}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(child));
+        assert_eq!(rgb, base_rgb, "pPr no-op should match Hello: {child}");
+    }
+    let src = create_text("markup-bookmark-src", "Hello");
+    let doc = rewrite_document_xml(&src, "markup-bookmark", |xml| {
+        xml.replacen(
+            "<w:r>",
+            r#"<w:bookmarkStart w:id="0" w:name="bm1"/><w:r>"#,
+            1,
+        )
+        .replacen("</w:p>", r#"<w:bookmarkEnd w:id="0"/></w:p>"#, 1)
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, base_rgb, "bookmark marks should match Hello");
+
+    let src = create_text("markup-spell-src", "Hello");
+    let doc = rewrite_document_xml(&src, "markup-spell", |xml| {
+        xml.replacen(
+            "<w:r>",
+            r#"<w:proofErr w:type="spellStart"/><w:r>"#,
+            1,
+        )
+        .replacen("</w:p>", r#"<w:proofErr w:type="spellEnd"/></w:p>"#, 1)
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, base_rgb, "proofErr spell marks should match Hello");
+
+    let src = create_text("markup-lrpb-src", "Hello");
+    let doc = rewrite_document_xml(&src, "markup-lrpb", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:lastRenderedPageBreak/><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, base_rgb, "lastRenderedPageBreak should match Hello");
+
+    let src = create_text("markup-rtl0-src", "Hello");
+    let doc = rewrite_document_xml(&src, "markup-rtl0", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:rtl w:val="0"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, base_rgb, "rtl off should match Hello");
+
+    let src = create_text("markup-emnone-src", "Hello");
+    let doc = rewrite_document_xml(&src, "markup-emnone", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="none"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, base_rgb, "em=none should match Hello");
+}
+
+#[cfg(windows)]
+#[test]
+fn bidi_on_is_not_implemented() {
+    // Official bidi on packs Hello at the right of the content box; do not invent it.
+    let src = create_text("bidi-on-src", "Hello");
+    let doc = inject_ppr_child(&src, "bidi-on", "<w:bidi/>");
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn rtl_on_is_not_implemented() {
+    // Official rtl on used a ~9.96 pt face and a lower baseline; do not invent it.
+    let src = create_text("rtl-on-src", "Hello");
+    let doc = rewrite_document_xml(&src, "rtl-on", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:rPr><w:rtl/></w:rPr><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn em_dot_is_not_implemented() {
+    // Official em=dot is per-letter offsets, not a single center-of-advance rule.
+    let src = create_text("em-dot-src", "Hello");
+    let doc = rewrite_document_xml(&src, "em-dot", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="dot"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn pstyle_heading1_is_not_implemented() {
+    // Official pStyle was measured at Normal only.
+    let src = create_text("pstyle-h1-src", "Hello");
+    let doc = inject_ppr_child(&src, "pstyle-h1", r#"<w:pStyle w:val="Heading1"/>"#);
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn mirror_indents_with_left_indent_is_not_implemented() {
+    // Official mirrorIndents is a no-op only on a no-indent left Hello.
+    let src = create_text("mirror-ind-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "mirror-ind",
+        r#"<w:ind w:left="720"/><w:mirrorIndents/>"#,
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
