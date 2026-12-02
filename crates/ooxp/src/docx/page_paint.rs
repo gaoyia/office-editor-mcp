@@ -6670,6 +6670,64 @@ fn ignore_cell_merge(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
+
+fn accept_num_pr_noop(el: &Element) -> Result<(), Error> {
+    // Official Export of numPr without a numId on a short Latin Hello is a no-op.
+    // A numId would apply list packing and is not invented. fitText was measured
+    // and is not invented.
+    if !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    for child in el.element_children() {
+        match child.local_name() {
+            "ilvl" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen || value != "0" {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "numberingChange" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_id = false;
+                for (name, value) in child.attrs.iter() {
+                    match local_of(name) {
+                        "id" => {
+                            if seen_id || value.is_empty() {
+                                return Err(unsupported());
+                            }
+                            seen_id = true;
+                        }
+                        "author" | "date" | "original" => {}
+                        _ => return Err(unsupported()),
+                    }
+                }
+                if !seen_id {
+                    return Err(unsupported());
+                }
+            }
+            "ins" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                accept_track_change(child)?;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
 fn accept_tbl_pr_ex_noop(el: &Element) -> Result<(), Error> {
     if !el.attrs.is_empty() {
         return Err(unsupported());
@@ -7275,6 +7333,7 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
             }
             // Paragraph-mark rPr does not paint body runs. Official color and 16 pt
             // on the mark are pixel-identical to omitted on a short Latin Hello.
+            "numPr" => accept_num_pr_noop(child)?,
             "pPrChange" => {
                 // Official Export ignores historic pPr; property-change packing is not invented.
                 accept_track_change(child)?;
@@ -7556,6 +7615,22 @@ fn parse_plain_rpr(
                 | "DefaultParagraphFont" => {}
                 _ => return Err(unsupported()),
             },
+            "wCs" => {
+                // Official wCs on a short Latin Hello (cs off) is pixel-identical to omitted.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen || value.is_empty() {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
             "rPrChange" => {
                 // Official Export ignores historic rPr; property-change packing is not invented.
                 accept_track_change(child)?;

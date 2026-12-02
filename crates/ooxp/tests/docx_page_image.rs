@@ -9452,3 +9452,55 @@ fn official_latin_table_prchange_noops_match_plain_table() {
         assert_eq!(rgb, base_rgb, "table change no-op should match baseline table: {tag}");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_numpr_wcs_noops_match_plain_hello() {
+    // Official Export of these on a short unwrapped 11 pt Latin Hello is
+    // pixel-identical to omitted: no revision chrome and no list marker.
+    // A numId would apply numbering and is not invented. fitText was measured
+    // and is not invented.
+    let base = create_text("numpr-wcs-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let tc = r#"w:id="0" w:author="Author" w:date="2026-12-02T00:00:00Z""#;
+    for (tag, child) in [
+        ("numpr-empty", "<w:numPr/>".to_string()),
+        (
+            "numpr-change-only",
+            format!("<w:numPr><w:numberingChange {tc}/></w:numPr>"),
+        ),
+        (
+            "numpr-change-original",
+            format!(r#"<w:numPr><w:numberingChange {tc} w:original="1"/></w:numPr>"#),
+        ),
+        (
+            "numpr-ins-only",
+            format!("<w:numPr><w:ins {tc}/></w:numPr>"),
+        ),
+        (
+            "numpr-ilvl-only",
+            r#"<w:numPr><w:ilvl w:val="0"/></w:numPr>"#.to_string(),
+        ),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = inject_ppr_child(&src, tag, &child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(&child));
+        assert_eq!(rgb, base_rgb, "numPr no-op should match Hello: {tag}");
+    }
+    let run = "<w:r><w:t>Hello</w:t></w:r>";
+    for (tag, wrapped) in [
+        (
+            "rpr-wcs-22",
+            r#"<w:r><w:rPr><w:wCs w:val="22"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "rpr-wcs-32",
+            r#"<w:r><w:rPr><w:wCs w:val="32"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| xml.replacen(run, wrapped, 1));
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, base_rgb, "wCs no-op should match Hello: {tag}");
+    }
+}
