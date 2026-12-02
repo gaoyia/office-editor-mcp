@@ -6672,20 +6672,31 @@ fn accept_tblp_pr_noop(el: &Element) -> Result<(), Error> {
 
 fn accept_background_auto(el: &Element) -> Result<(), Error> {
     // Official color=auto on a short Hello (and on a one-cell Hello table page)
-    // is a no-op. FFFFFF has a 1-channel official-PDF edge residual and is not
-    // invented. Colored backgrounds are not invented.
+    // is a no-op. Official empty background, themeColor=none, and color=auto
+    // plus themeColor=none on a short Hello are also no-ops. FFFFFF has a
+    // 1-channel official-PDF edge residual and is not invented. Colored
+    // backgrounds and other themeColor values are not invented.
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
-    let mut seen = false;
+    let mut color = None;
+    let mut theme = None;
     for (name, value) in el.attrs.iter() {
-        if local_of(name) != "color" || seen || value != "auto" {
-            return Err(unsupported());
+        match local_of(name) {
+            "color" => {
+                if color.is_some() || value != "auto" {
+                    return Err(unsupported());
+                }
+                color = Some(value);
+            }
+            "themeColor" => {
+                if theme.is_some() || value != "none" {
+                    return Err(unsupported());
+                }
+                theme = Some(value);
+            }
+            _ => return Err(unsupported()),
         }
-        seen = true;
-    }
-    if !seen {
-        return Err(unsupported());
     }
     Ok(())
 }

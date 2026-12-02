@@ -9714,6 +9714,33 @@ fn official_latin_background_auto_and_tr_ins_noops() {
 
 #[cfg(windows)]
 #[test]
+fn official_latin_background_empty_and_themecolor_none_noops() {
+    // Official Export of an empty background, themeColor=none, and color=auto
+    // plus themeColor=none on a short unwrapped default 11 pt Latin Hello is
+    // pixel-identical to omitted. Other themeColor values and background
+    // children are not invented.
+    let base = create_text("bg-empty-hello-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let cases: &[(&str, &str)] = &[
+        ("bg-empty", "<w:background/>"),
+        ("bg-themeColor-none", r#"<w:background w:themeColor="none"/>"#),
+        (
+            "bg-auto-themeColor-none",
+            r#"<w:background w:color="auto" w:themeColor="none"/>"#,
+        ),
+    ];
+    for (tag, bg) in cases {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen("<w:body>", &format!("{bg}<w:body>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(got, base_rgb, "background no-op should match Hello: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 fn official_latin_headers_tblppr_noops() {
     // Official Export of cell headers (omitted val, empty val, or val=h1),
     // an empty tblpPr, and the measured zero tblpPr on a short first/only-page
