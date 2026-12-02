@@ -52,6 +52,29 @@ impl FracType {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarPos {
+    Top,
+    Bot,
+}
+
+impl BarPos {
+    fn as_xml(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bot => "bot",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "top" => Some(Self::Top),
+            "bot" => Some(Self::Bot),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum MathNode {
     Text {
@@ -94,6 +117,9 @@ pub enum MathNode {
     },
     Delim {
         args: Vec<Vec<MathNode>>,
+        beg_chr: Option<String>,
+        end_chr: Option<String>,
+        sep_chr: Option<String>,
     },
     Func {
         f_name: Vec<MathNode>,
@@ -107,6 +133,7 @@ pub enum MathNode {
         e: Vec<MathNode>,
     },
     Bar {
+        pos: Option<BarPos>,
         e: Vec<MathNode>,
     },
     LimLow {
@@ -134,6 +161,14 @@ pub enum MathNode {
         hide_bot: Option<bool>,
         hide_left: Option<bool>,
         hide_right: Option<bool>,
+    },
+    Box {
+        e: Vec<MathNode>,
+    },
+    GroupChr {
+        chr: Option<String>,
+        pos: Option<BarPos>,
+        e: Vec<MathNode>,
     },
     Other {
         name: String,
@@ -279,8 +314,16 @@ impl MathNode {
                 nary.push_element(wrap_slot("m:e", e));
                 nary
             }
-            Self::Delim { args } => {
+            Self::Delim {
+                args,
+                beg_chr,
+                end_chr,
+                sep_chr,
+            } => {
                 let mut d = Element::new("m:d");
+                if let Some(pr) = delim_pr(beg_chr, end_chr, sep_chr) {
+                    d.push_element(pr);
+                }
                 for a in args {
                     d.push_element(wrap_slot("m:e", a));
                 }
@@ -315,8 +358,15 @@ impl MathNode {
                 acc.push_element(wrap_slot("m:e", e));
                 acc
             }
-            Self::Bar { e } => {
+            Self::Bar { pos, e } => {
                 let mut bar = Element::new("m:bar");
+                if let Some(pos) = pos {
+                    let mut pr = Element::new("m:barPr");
+                    let mut p = Element::new("m:pos");
+                    p.set_attr("m:val", pos.as_xml());
+                    pr.push_element(p);
+                    bar.push_element(pr);
+                }
                 bar.push_element(wrap_slot("m:e", e));
                 bar
             }
@@ -374,6 +424,19 @@ impl MathNode {
                 }
                 box_el.push_element(wrap_slot("m:e", e));
                 box_el
+            }
+            Self::Box { e } => {
+                let mut box_el = Element::new("m:box");
+                box_el.push_element(wrap_slot("m:e", e));
+                box_el
+            }
+            Self::GroupChr { chr, pos, e } => {
+                let mut el = Element::new("m:groupChr");
+                if let Some(pr) = group_chr_pr(chr.as_deref(), *pos) {
+                    el.push_element(pr);
+                }
+                el.push_element(wrap_slot("m:e", e));
+                el
             }
             Self::Other { .. } => math::new_math_run(""),
         }
@@ -504,6 +567,9 @@ fn read_node(el: &Element) -> MathNode {
                 .filter(|c| c.local_name() == "e")
                 .map(read_seq)
                 .collect(),
+            beg_chr: pr_val(el, "dPr", "begChr"),
+            end_chr: pr_val(el, "dPr", "endChr"),
+            sep_chr: pr_val(el, "dPr", "sepChr"),
         },
         "func" => MathNode::Func {
             f_name: slot_nodes(el, "fName"),
@@ -526,6 +592,7 @@ fn read_node(el: &Element) -> MathNode {
             e: slot_nodes(el, "e"),
         },
         "bar" => MathNode::Bar {
+            pos: pr_bar_pos(el),
             e: slot_nodes(el, "e"),
         },
         "limLow" => MathNode::LimLow {
@@ -558,6 +625,14 @@ fn read_node(el: &Element) -> MathNode {
             hide_left: pr_flag_opt(el, "borderBoxPr", "hideLeft"),
             hide_right: pr_flag_opt(el, "borderBoxPr", "hideRight"),
         },
+        "box" => MathNode::Box {
+            e: slot_nodes(el, "e"),
+        },
+        "groupChr" => MathNode::GroupChr {
+            chr: pr_chr(el, "groupChrPr"),
+            pos: pr_group_pos(el),
+            e: slot_nodes(el, "e"),
+        },
         name => MathNode::Other {
             name: name.to_string(),
             text: math::math_text(el),
@@ -578,10 +653,81 @@ fn read_frac_type(el: &Element) -> FracType {
 }
 
 fn pr_chr(el: &Element, pr: &str) -> Option<String> {
+    pr_val(el, pr, "chr")
+}
+
+fn pr_val(el: &Element, pr: &str, name: &str) -> Option<String> {
     el.child_by_local(pr)
-        .and_then(|pr| pr.child_by_local("chr"))
+        .and_then(|pr| pr.child_by_local(name))
         .and_then(|c| c.attr_local("val"))
         .map(|s| s.to_string())
+}
+
+fn delim_pr(
+    beg_chr: &Option<String>,
+    end_chr: &Option<String>,
+    sep_chr: &Option<String>,
+) -> Option<Element> {
+    let mut pr = Element::new("m:dPr");
+    let mut has = false;
+    for (name, val) in [
+        ("m:begChr", beg_chr),
+        ("m:endChr", end_chr),
+        ("m:sepChr", sep_chr),
+    ] {
+        if let Some(c) = val {
+            let mut el = Element::new(name);
+            el.set_attr("m:val", c.as_str());
+            pr.push_element(el);
+            has = true;
+        }
+    }
+    has.then_some(pr)
+}
+
+fn pr_bar_pos(el: &Element) -> Option<BarPos> {
+    el.child_by_local("barPr")
+        .and_then(|pr| pr.child_by_local("pos"))
+        .and_then(|p| p.attr_local("val"))
+        .and_then(BarPos::parse)
+}
+
+fn pr_group_pos(el: &Element) -> Option<BarPos> {
+    el.child_by_local("groupChrPr")
+        .and_then(|pr| pr.child_by_local("pos"))
+        .and_then(|p| p.attr_local("val"))
+        .and_then(BarPos::parse)
+}
+
+fn group_chr_pr(chr: Option<&str>, pos: Option<BarPos>) -> Option<Element> {
+    if chr.is_none() && pos.is_none() {
+        return None;
+    }
+    let mut pr = Element::new("m:groupChrPr");
+    if let Some(c) = chr {
+        let mut ch = Element::new("m:chr");
+        ch.set_attr("m:val", c);
+        pr.push_element(ch);
+    }
+    if let Some(pos) = pos {
+        let mut p = Element::new("m:pos");
+        p.set_attr("m:val", pos.as_xml());
+        pr.push_element(p);
+    }
+    Some(pr)
+}
+
+fn optional_bar_pos(v: Option<&Value>, path: &str) -> Result<Option<BarPos>, Error> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => BarPos::parse(s).map(Some).ok_or_else(|| {
+            Error::with_path(ErrorKind::InvalidMathExprType { got: s.clone() }, path)
+        }),
+        Some(_) => Err(Error::with_path(
+            ErrorKind::InvalidMathExprType { got: "pos".into() },
+            path,
+        )),
+    }
 }
 
 fn pr_flag(el: &Element, pr: &str, flag: &str) -> bool {
@@ -688,10 +834,29 @@ fn node_to_json(n: &MathNode) -> Value {
             o.insert("e".into(), json!(nodes_to_json(e)));
             Value::Object(o)
         }
-        MathNode::Delim { args } => json!({
-            "type": "delim",
-            "args": args.iter().map(|a| nodes_to_json(a)).collect::<Vec<_>>(),
-        }),
+        MathNode::Delim {
+            args,
+            beg_chr,
+            end_chr,
+            sep_chr,
+        } => {
+            let mut o = Map::new();
+            o.insert("type".into(), json!("delim"));
+            if let Some(c) = beg_chr {
+                o.insert("begChr".into(), json!(c));
+            }
+            if let Some(c) = end_chr {
+                o.insert("endChr".into(), json!(c));
+            }
+            if let Some(c) = sep_chr {
+                o.insert("sepChr".into(), json!(c));
+            }
+            o.insert(
+                "args".into(),
+                json!(args.iter().map(|a| nodes_to_json(a)).collect::<Vec<_>>()),
+            );
+            Value::Object(o)
+        }
         MathNode::Func { f_name, e } => json!({
             "type": "func",
             "fName": nodes_to_json(f_name),
@@ -717,7 +882,15 @@ fn node_to_json(n: &MathNode) -> Value {
             o.insert("e".into(), json!(nodes_to_json(e)));
             Value::Object(o)
         }
-        MathNode::Bar { e } => json!({ "type": "bar", "e": nodes_to_json(e) }),
+        MathNode::Bar { pos, e } => {
+            let mut o = Map::new();
+            o.insert("type".into(), json!("bar"));
+            if let Some(pos) = pos {
+                o.insert("pos".into(), json!(pos.as_xml()));
+            }
+            o.insert("e".into(), json!(nodes_to_json(e)));
+            Value::Object(o)
+        }
         MathNode::LimLow { e, lim } => json!({
             "type": "limLow",
             "e": nodes_to_json(e),
@@ -763,6 +936,22 @@ fn node_to_json(n: &MathNode) -> Value {
             insert_opt_bool(&mut o, "hideBot", *hide_bot);
             insert_opt_bool(&mut o, "hideLeft", *hide_left);
             insert_opt_bool(&mut o, "hideRight", *hide_right);
+            o.insert("e".into(), json!(nodes_to_json(e)));
+            Value::Object(o)
+        }
+        MathNode::Box { e } => json!({
+            "type": "box",
+            "e": nodes_to_json(e),
+        }),
+        MathNode::GroupChr { chr, pos, e } => {
+            let mut o = Map::new();
+            o.insert("type".into(), json!("groupChr"));
+            if let Some(c) = chr {
+                o.insert("chr".into(), json!(c));
+            }
+            if let Some(pos) = pos {
+                o.insert("pos".into(), json!(pos.as_xml()));
+            }
             o.insert("e".into(), json!(nodes_to_json(e)));
             Value::Object(o)
         }
@@ -968,7 +1157,7 @@ fn parse_node(v: &Value, path: &str) -> Result<MathNode, Error> {
             })
         }
         "delim" => {
-            deny_node_keys(obj, path, &["type", "args"])?;
+            deny_node_keys(obj, path, &["type", "args", "begChr", "endChr", "sepChr"])?;
             let args_v = obj.get("args").ok_or_else(|| {
                 Error::with_path(
                     ErrorKind::MissingField {
@@ -1002,7 +1191,12 @@ fn parse_node(v: &Value, path: &str) -> Result<MathNode, Error> {
                     true,
                 )?);
             }
-            Ok(MathNode::Delim { args })
+            Ok(MathNode::Delim {
+                args,
+                beg_chr: optional_str(obj.get("begChr"), &format!("{path}.begChr"))?,
+                end_chr: optional_str(obj.get("endChr"), &format!("{path}.endChr"))?,
+                sep_chr: optional_str(obj.get("sepChr"), &format!("{path}.sepChr"))?,
+            })
         }
         "func" => {
             deny_node_keys(obj, path, &["type", "fName", "e"])?;
@@ -1025,8 +1219,9 @@ fn parse_node(v: &Value, path: &str) -> Result<MathNode, Error> {
             })
         }
         "bar" => {
-            deny_node_keys(obj, path, &["type", "e"])?;
+            deny_node_keys(obj, path, &["type", "pos", "e"])?;
             Ok(MathNode::Bar {
+                pos: optional_bar_pos(obj.get("pos"), &format!("{path}.pos"))?,
                 e: require_slot(obj, path, "e")?,
             })
         }
@@ -1079,6 +1274,20 @@ fn parse_node(v: &Value, path: &str) -> Result<MathNode, Error> {
                 hide_bot: parse_opt_node_bool(obj, path, "hideBot")?,
                 hide_left: parse_opt_node_bool(obj, path, "hideLeft")?,
                 hide_right: parse_opt_node_bool(obj, path, "hideRight")?,
+            })
+        }
+        "box" => {
+            deny_node_keys(obj, path, &["type", "e"])?;
+            Ok(MathNode::Box {
+                e: require_slot(obj, path, "e")?,
+            })
+        }
+        "groupChr" => {
+            deny_node_keys(obj, path, &["type", "chr", "pos", "e"])?;
+            Ok(MathNode::GroupChr {
+                chr: optional_str(obj.get("chr"), &format!("{path}.chr"))?,
+                pos: optional_bar_pos(obj.get("pos"), &format!("{path}.pos"))?,
+                e: require_slot(obj, path, "e")?,
             })
         }
         other => Err(Error::with_path(

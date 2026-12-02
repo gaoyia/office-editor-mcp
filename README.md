@@ -45,7 +45,7 @@ Production use and commercial use require a commercial license from the author. 
 | `exportSparklineImage` | Draw one xlsx line sparkline, or one non-negative column sparkline, to PNG by sparkline group id. The package is unchanged, and the pixels do not enter inspect |
 | `exportSheetImage` | Draw an xlsx worksheet's used range to PNG by sheet id. The package is unchanged, and the pixels do not enter inspect |
 | `exportSlideImage` | Draw a slide's background, shapes, text, the covered chart subset (including stacked, doughnut, and radar), and table by slide id. The package is unchanged, and the pixels do not enter inspect |
-| `exportPageImage` | Draw one docx page that has no text to a PNG by page id. The package is unchanged, and the pixels do not enter inspect |
+| `exportPageImage` | Draw one docx page to a PNG by page id, including covered Latin or East Asian text, tables, OMML formulas, and inline PNG. Variants it still cannot draw fail the page. The package is unchanged, and the pixels do not enter inspect |
 | `layoutCheck` | Read-only check of shape geometry on each pptx slide. It returns bounding boxes, overflow, overlap, and a text-overflow estimate. It does not write a file or render a picture |
 | `help` | Look up how to fill an action, an operation, or a field |
 

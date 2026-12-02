@@ -4781,6 +4781,21 @@ fn table_band_col_without_band_row_alternates_columns() {
     assert_eq!(pixel(&band, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
 }
 
+
+#[test]
+fn table_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-band-both", 3, 3, |xml| {
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    // 表头仍是主题色；偶数正文行整行 60%；奇数正文行只有偶数列 60%，奇数列 80%。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0x4F, 0x81, 0xBD]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+}
+
 fn letter_table_cells(rows: usize, cols: usize) -> Vec<Vec<serde_json::Value>> {
     vec![vec![json!({ "text": "H" }); cols]; rows]
 }
@@ -5037,6 +5052,20 @@ fn table_medium_style1_band_col_uses_80_white_columns() {
 }
 
 #[test]
+fn table_medium_style1_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-ms1-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{B301B821-A1FF-4177-AEE7-76D212191A09}");
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [233, 237, 244]);
+}
+
+#[test]
 fn table_medium_style1_header_text_is_light() {
     let (w, empty) = export_table_style_id(
         "style-ms1-header-text-empty",
@@ -5141,6 +5170,79 @@ fn table_medium_style4_base_follows_theme_dk1_tints() {
 }
 
 #[test]
+fn table_medium_style4_first_row_off_starts_bands_at_row_zero() {
+    let (w, rgb) = export_style_table_slide("style-ms4-nofirst", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        xml.replacen("firstRow=\"1\"", "firstRow=\"0\"", 1)
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+}
+
+#[test]
+fn table_medium_style4_band_row_off_uses_80_tint_on_every_row() {
+    let (w, rgb) = export_style_table_slide("style-ms4-noband", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        xml.replacen("bandRow=\"1\"", "bandRow=\"0\"", 1)
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [233, 237, 244]);
+}
+
+#[test]
+fn table_medium_style4_base_first_row_off_starts_dk1_bands_at_row_zero() {
+    let (w, rgb) = export_style_table_slide("style-ms4-base-nofirst", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{D7AC3CCA-C797-4891-BE02-D94E43425B78}");
+        xml.replacen("firstRow=\"1\"", "firstRow=\"0\"", 1)
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [203, 203, 203]);
+}
+
+#[test]
+fn table_medium_style4_band_col_without_band_row_alternates_columns() {
+    let (w, rgb) = export_style_table_slide("style-ms4-bandcol", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        let xml = xml.replacen("bandRow=\"1\"", "bandRow=\"0\"", 1);
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+}
+
+#[test]
+fn table_medium_style4_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-ms4-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+}
+
+#[test]
+fn table_medium_style4_nofirst_band_row_and_band_col_starts_at_row0() {
+    let (w, rgb) = export_style_table_slide("style-ms4-nofirst-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, "{69CF1AB2-1976-4502-BF36-3FF5EA218861}");
+        let xml = inject_tblpr_attr(xml, "firstRow", "0");
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+}
+
+#[test]
 fn table_medium_style4_accent1_paints_half_accent_grid() {
     let (w, rgb) = export_table_style_id(
         "style-ms4-accent1-grid",
@@ -5186,6 +5288,578 @@ fn table_medium_style1_base_paints_half_dk1_grid() {
     assert_eq!(pixel(&rgb, w, 192 + 40, 160), [115, 115, 115]);
 }
 
+const LIGHT_STYLE_1_BASE: &str = "{9D7B26C5-4107-4FEC-AEDC-1716B250A1EF}";
+const LIGHT_STYLE_1_ACCENT1: &str = "{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}";
+const LIGHT_STYLE_1_ACCENT2: &str = "{0E3FDE45-AF77-4B5C-9715-49D594BDF05E}";
+const LIGHT_STYLE_2_BASE: &str = "{7E9639D4-E3E2-4D34-9284-5A2195B3D0D7}";
+const LIGHT_STYLE_2_ACCENT1: &str = "{69012ECD-51FC-41F1-AA8D-1B2483CD663E}";
+const LIGHT_STYLE_2_ACCENT2: &str = "{72833802-FEF1-4C79-8D5D-14CF1EAF98D9}";
+const LIGHT_STYLE_3_BASE: &str = "{616DA210-FB5B-4158-B5E0-FEB733F419BA}";
+const LIGHT_STYLE_3_ACCENT1: &str = "{BC89EF96-8CEA-46FF-86C4-4CE0E7609802}";
+const LIGHT_STYLE_3_ACCENT2: &str = "{5DA37D80-6434-44D0-A028-1B22A696006F}";
+const MEDIUM_STYLE_3_BASE: &str = "{8EC20E35-A176-4012-BC5E-935CFFF8708E}";
+const MEDIUM_STYLE_3_ACCENT1: &str = "{6E25E649-3F16-4E02-A733-19D2CDBF48F0}";
+const MEDIUM_STYLE_3_ACCENT2: &str = "{85BE263C-DBD7-4A20-BB59-AAB30ACAA65A}";
+
+#[test]
+fn table_light_style1_base_uses_20pct_band_and_outer_horizontals() {
+    let (w, rgb) = export_table_style_id("style-ls1-base", LIGHT_STYLE_1_BASE);
+    // 表头不填色，露出缺省白页；首条正文带是 20% dk1 source-over。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // 2px 50% 主题槽横线：上下外框和表头底边；正文带之间没有内横线，也没有竖线。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [102, 102, 102]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 64 + 20), [204, 204, 204]);
+}
+
+#[test]
+fn table_light_style1_accent1_follows_theme_accent1() {
+    let (w, rgb) = export_table_style_id("style-ls1-accent1", LIGHT_STYLE_1_ACCENT1);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [220, 230, 242]);
+}
+
+#[test]
+fn table_light_style1_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-ls1-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_1_ACCENT1);
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [220, 230, 242]);
+}
+
+#[test]
+fn table_light_style1_accent2_follows_theme_accent2() {
+    let (w, rgb) = export_table_style_id("style-ls1-accent2", LIGHT_STYLE_1_ACCENT2);
+    // 20% accent2 (192,80,77) source-over 白页。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [242, 220, 219]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style1_header_text_stays_black() {
+    let (w, empty) = export_table_style_id("style-ls1-header-text-empty", LIGHT_STYLE_1_ACCENT1);
+    let (w2, painted) = export_style_table_slide_letters("style-ls1-header-text", |xml| {
+        inject_table_style_id(xml, LIGHT_STYLE_1_ACCENT1)
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 8;
+    let y1 = 96 + 64 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert!(empty_white > 20, "empty header should stay unfilled, white={empty_white}");
+    assert!(text_black > 20, "header text should stay black, black={text_black}");
+}
+
+#[test]
+fn table_light_style2_base_uses_solid_header_and_ms1_grid() {
+    let (w, rgb) = export_table_style_id("style-ls2-base", LIGHT_STYLE_2_BASE);
+    // 表头实心 dk1，正文即使打开 bandRow 也不填色。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // 2px 50% 主题槽：外框 + 全部横线，无竖向内线。表头内的横线叠在实心槽上仍是本色。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 64 + 20), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 64 + 20), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style2_accent1_follows_theme_accent1() {
+    let (w, rgb) = export_table_style_id("style-ls2-accent1", LIGHT_STYLE_2_ACCENT1);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style2_accent2_follows_theme_accent2() {
+    let (w, rgb) = export_table_style_id("style-ls2-accent2", LIGHT_STYLE_2_ACCENT2);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [223, 167, 166]);
+}
+
+#[test]
+fn table_light_style2_header_text_is_light() {
+    let (w, empty) = export_table_style_id("style-ls2-header-text-empty", LIGHT_STYLE_2_ACCENT1);
+    let (w2, painted) = export_style_table_slide_letters("style-ls2-header-text", |xml| {
+        inject_table_style_id(xml, LIGHT_STYLE_2_ACCENT1)
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 8;
+    let y1 = 96 + 64 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let empty_accent = count_color(&empty, w, x0, y0, x1, y1, [79, 129, 189]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_white, 0, "empty header should stay accent, white={empty_white}");
+    assert!(empty_accent > 20, "empty header should stay accent, accent={empty_accent}");
+    assert!(text_white > 20, "header text should be light, white={text_white}");
+    assert_eq!(text_black, 0, "header text should not stay black, black={text_black}");
+}
+
+#[test]
+fn table_light_style3_base_uses_20pct_band_full_grid_and_solid_header_bar() {
+    let (w, rgb) = export_table_style_id("style-ls3-base", LIGHT_STYLE_3_BASE);
+    // 填色与 Light Style 1 相同：表头不填，偶数正文行 20% dk1。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // 完整 2px 50% 网格，外框和横竖内线都画；表头底边是 2px 实心主题槽，覆盖 50% 网格。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [102, 102, 102]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 64 + 20), [127, 127, 127]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 64 + 20), [102, 102, 102]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [102, 102, 102]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [102, 102, 102]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 20), [127, 127, 127]);
+}
+
+#[test]
+fn table_light_style3_accent1_follows_theme_accent1() {
+    let (w, rgb) = export_table_style_id("style-ls3-accent1", LIGHT_STYLE_3_ACCENT1);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [167, 192, 222]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [150, 180, 216]);
+}
+
+#[test]
+fn table_light_style3_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-ls3-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [220, 230, 242]);
+}
+
+#[test]
+fn table_light_style3_accent2_follows_theme_accent2() {
+    let (w, rgb) = export_table_style_id("style-ls3-accent2", LIGHT_STYLE_3_ACCENT2);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [242, 220, 219]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [192, 80, 77]);
+}
+
+#[test]
+fn table_light_style3_header_text_stays_black() {
+    let (w, empty) = export_table_style_id("style-ls3-header-text-empty", LIGHT_STYLE_3_ACCENT1);
+    let (w2, painted) = export_style_table_slide_letters("style-ls3-header-text", |xml| {
+        inject_table_style_id(xml, LIGHT_STYLE_3_ACCENT1)
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 8;
+    let y1 = 96 + 64 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    assert!(empty_white > 20, "empty header should stay unfilled, white={empty_white}");
+    assert!(text_black > 20, "header text should stay black, black={text_black}");
+    // 表头底是白的，浅色计数只用来排除误开了浅色字。
+    let _ = text_white;
+}
+
+#[test]
+fn table_light_style1_last_row_keeps_fill_and_adds_50pct_top_bar() {
+    let (w, rgb) = export_style_table_slide("style-ls1-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_1_BASE);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // Official lastRow top is the existing LS1 50% 2px centered grid.
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [102, 102, 102]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [127, 127, 127]);
+}
+
+#[test]
+fn table_light_style1_accent1_last_row_uses_accent_50pct_bar() {
+    let (w, rgb) = export_style_table_slide("style-ls1-accent1-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_1_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [150, 180, 216]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [167, 192, 222]);
+}
+
+#[test]
+fn table_light_style2_last_row_uses_header_slot_double_bar() {
+    let (w, rgb) = export_style_table_slide("style-ls2-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_2_BASE);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // Official lastRow top: 1px header-slot lines at grid-2 and grid+1, 2px gap
+    // shows existing fill. Do not invent the official 1px AA fringes.
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 2), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 + 1), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 1), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style2_accent1_last_row_uses_accent_double_bar() {
+    let (w, rgb) = export_style_table_slide("style-ls2-accent1-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_2_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 2), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 + 1), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 1), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style3_last_row_uses_header_slot_double_bar() {
+    let (w, rgb) = export_style_table_slide("style-ls3-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_3_BASE);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 2), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 + 1), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 1), [204, 204, 204]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style3_accent1_last_row_uses_accent_double_bar() {
+    let (w, rgb) = export_style_table_slide("style-ls3-accent1-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 2), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 + 1), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224 - 1), [220, 230, 242]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [255, 255, 255]);
+}
+
+#[test]
+fn table_light_style2_last_row_text_is_bold_black() {
+    let (w, empty) = export_style_table_slide("style-ls2-lastrow-text-empty", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_2_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    let (w2, painted) = export_style_table_slide_letters("style-ls2-lastrow-text", |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_2_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 128 + 8;
+    let y1 = 96 + 192 - 8;
+    let empty_black = count_color(&empty, w, x0, y0, x1, y1, [0, 0, 0]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_black, 0, "empty last row should stay unfilled, black={empty_black}");
+    assert!(text_black > 20, "last row text should stay black, black={text_black}");
+}
+
+#[test]
+fn table_light_style3_last_row_text_is_bold_black() {
+    let (w, empty) = export_style_table_slide("style-ls3-lastrow-text-empty", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    let (w2, painted) = export_style_table_slide_letters("style-ls3-lastrow-text", |xml| {
+        let xml = inject_table_style_id(xml, LIGHT_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 128 + 8;
+    let y1 = 96 + 192 - 8;
+    let empty_black = count_color(&empty, w, x0, y0, x1, y1, [0, 0, 0]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_black, 0, "empty last row should stay unfilled, black={empty_black}");
+    assert!(text_black > 20, "last row text should stay black, black={text_black}");
+}
+
+#[test]
+fn table_medium_style3_base_uses_dk1_header_fixed_body_and_black_bars() {
+    let (w, rgb) = export_table_style_id("style-ms3-base", MEDIUM_STYLE_3_BASE);
+    // 表头实心 dk1；正文偶数行固定 80% dk1 tint，奇数行白。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // 2px 实心 dk1 条在上下外框和表头底边；正文没有内横线，也没有竖线。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 287), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 288), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [231, 231, 231]);
+}
+
+#[test]
+fn table_medium_style3_accent1_keeps_dk1_body_bands() {
+    let (w, rgb) = export_table_style_id("style-ms3-accent1", MEDIUM_STYLE_3_ACCENT1);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // Accent 变体的三条边仍是 dk1，不是主题槽色。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 287), [0, 0, 0]);
+}
+
+#[test]
+fn table_medium_style3_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-ms3-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [231, 231, 231]);
+}
+
+#[test]
+fn table_medium_style3_last_row_keeps_white_fill_and_dk1_double_bar() {
+    let (w, rgb) = export_style_table_slide("style-ms3-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
+    // 官方末行顶边：格线上下各 1px 实心 dk1，中间 2px 露出已有填色。不发明外侧抗锯齿。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 2), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 1), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 1), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128), [255, 255, 255]);
+}
+
+#[test]
+fn table_medium_style3_first_col_uses_header_slot_fill() {
+    let (w, rgb) = export_style_table_slide("style-ms3-firstcol", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "firstCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [255, 255, 255]);
+}
+
+#[test]
+fn table_medium_style3_last_col_mirrors_first_col_fill() {
+    let (w, rgb) = export_style_table_slide("style-ms3-lastcol", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_BASE);
+        inject_tblpr_attr(xml, "lastCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 64 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [255, 255, 255]);
+}
+
+#[test]
+fn table_medium_style3_last_row_text_is_bold_black() {
+    let (w, empty) = export_style_table_slide("style-ms3-lastrow-text-empty", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    let (w2, painted) = export_style_table_slide_letters("style-ms3-lastrow-text", |xml| {
+        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 128 + 8;
+    let y1 = 96 + 192 - 8;
+    let empty_black = count_color(&empty, w, x0, y0, x1, y1, [0, 0, 0]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    assert_eq!(empty_black, 0, "empty last row should stay white, black={empty_black}");
+    assert!(text_black > 20, "last row text should stay black, black={text_black}");
+    // 末行底是白的，浅色计数只用来排除误开了浅色字作为主色。
+    let _ = text_white;
+}
+
+#[test]
+fn table_medium_style3_first_col_text_is_bold_light() {
+    let (w, empty) = export_style_table_slide("style-ms3-firstcol-text-empty", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "firstCol", "1")
+    });
+    let (w2, painted) = export_style_table_slide_letters("style-ms3-firstcol-text", |xml| {
+        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
+        inject_tblpr_attr(xml, "firstCol", "1")
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 64 + 8;
+    let y1 = 96 + 128 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_white, 0, "empty first col should stay accent, white={empty_white}");
+    assert!(text_white > 20, "first col text should be light, white={text_white}");
+    assert_eq!(text_black, 0, "first col text should not stay black, black={text_black}");
+}
+
+#[test]
+fn table_medium_style3_first_col_and_last_row_last_row_fill_wins_corner() {
+    let (w, rgb) = export_style_table_slide("style-ms3-firstcol-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
+        let xml = inject_tblpr_attr(xml, "firstCol", "1");
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [79, 129, 189]);
+    // Official lastRow fill (white) wins the firstCol corner; the dk1 double
+    // top bar is unchanged.
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 2), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 1), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 1), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 - 2), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 1), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 - 1), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128), [255, 255, 255]);
+}
+
+#[test]
+fn table_medium_style3_last_col_and_last_row_last_row_fill_wins_corner() {
+    let (w, rgb) = export_style_table_slide("style-ms3-lastcol-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_BASE);
+        let xml = inject_tblpr_attr(xml, "lastCol", "1");
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 64 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 2), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 1), [0, 0, 0]);
+}
+
+#[test]
+fn table_medium_style3_first_col_last_row_corner_text_is_bold_black() {
+    let (w, empty) = export_style_table_slide("style-ms3-firstcol-lastrow-text-empty", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
+        let xml = inject_tblpr_attr(xml, "firstCol", "1");
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    let (w2, painted) = export_style_table_slide_letters("style-ms3-firstcol-lastrow-text", |xml| {
+        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
+        let xml = inject_tblpr_attr(xml, "firstCol", "1");
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 128 + 8;
+    let y1 = 96 + 192 - 8;
+    let empty_black = count_color(&empty, w, x0, y0, x1, y1, [0, 0, 0]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_black, 0, "empty last-row corner should stay white, black={empty_black}");
+    assert!(text_black > 20, "last-row corner text should stay black, black={text_black}");
+}
+
+#[test]
+fn table_medium_style3_accent2_follows_theme_accent2_header() {
+    let (w, rgb) = export_table_style_id("style-ms3-accent2", MEDIUM_STYLE_3_ACCENT2);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [0, 0, 0]);
+}
+
+#[test]
+fn table_medium_style3_header_text_is_light() {
+    let (w, empty) = export_table_style_id("style-ms3-header-text-empty", MEDIUM_STYLE_3_ACCENT1);
+    let (w2, painted) = export_style_table_slide_letters("style-ms3-header-text", |xml| {
+        inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1)
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 8;
+    let y1 = 96 + 64 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let empty_accent = count_color(&empty, w, x0, y0, x1, y1, [79, 129, 189]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_white, 0, "empty header should stay accent, white={empty_white}");
+    assert!(empty_accent > 20, "empty header should stay accent, accent={empty_accent}");
+    assert!(text_white > 20, "header text should be light, white={text_white}");
+    assert_eq!(text_black, 0, "header text should not stay black, black={text_black}");
+}
+
 #[test]
 fn table_medium_style2_base_paints_half_white_grid_and_keeps_header_bar() {
     let (w, rgb) = export_medium_style2_id(
@@ -5212,7 +5886,254 @@ fn table_no_style_table_grid_reuses_default_grid() {
     assert_eq!(default, grid, "Table Grid should match the no-style default grid");
 }
 
+const DARK_STYLE_1_BASE: &str = "{E8034E78-7F5D-4C2E-B375-FC64B27BC917}";
+const DARK_STYLE_1_ACCENT1: &str = "{125E5076-3810-47DD-B79F-674D7AD40C01}";
+const DARK_STYLE_1_ACCENT2: &str = "{37CE84F3-28C3-443E-9E96-99CF82512B78}";
 const DARK_STYLE_2_BASE: &str = "{5202B0CA-FC54-4496-8BCA-5EF66A818D29}";
+const DARK_STYLE_2_ACCENT_12: &str = "{0660B408-B3CF-4A94-85FC-2B1E0A45F4A2}";
+const DARK_STYLE_2_ACCENT_34: &str = "{91EBBBCC-DAD2-459C-BE2E-F6DE35CF9A28}";
+
+#[test]
+fn table_dark_style1_base_uses_dk1_header_60_80_bands_and_white_bar() {
+    let (w, rgb) = export_table_style_id("style-dk1-base", DARK_STYLE_1_BASE);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [231, 231, 231]);
+    // 表头底边 2px 实心白条；没有竖线和正文内横线，也没有上下外框条。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 95), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 223), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 224), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 287), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 191, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [203, 203, 203]);
+}
+
+#[test]
+fn table_dark_style1_accent1_shades_body_toward_black() {
+    let (w, rgb) = export_table_style_id("style-dk1-accent1", DARK_STYLE_1_ACCENT1);
+    // 表头仍是 dk1，不是 accent1。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [61, 102, 150]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 160), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [61, 102, 150]);
+}
+
+#[test]
+fn table_dark_style1_accent2_follows_theme_accent2_body() {
+    let (w, rgb) = export_table_style_id("style-dk1-accent2", DARK_STYLE_1_ACCENT2);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [153, 62, 60]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 159), [255, 255, 255]);
+}
+
+#[test]
+fn table_dark_style1_header_and_body_text_are_light() {
+    let (w, empty) = export_table_style_id("style-dk1-text-empty", DARK_STYLE_1_ACCENT1);
+    let (w2, painted) = export_style_table_slide_letters("style-dk1-text", |xml| {
+        inject_table_style_id(xml, DARK_STYLE_1_ACCENT1)
+    });
+    assert_eq!(w, w2);
+    let header = (192 + 8, 96 + 8, 192 + 96 - 8, 96 + 64 - 8);
+    let body = (192 + 8, 96 + 64 + 8, 192 + 96 - 8, 96 + 128 - 8);
+    let last = (192 + 8, 96 + 128 + 8, 192 + 96 - 8, 96 + 192 - 8);
+    let empty_header_white = count_color(&empty, w, header.0, header.1, header.2, header.3, [255, 255, 255]);
+    let header_white = count_color(&painted, w, header.0, header.1, header.2, header.3, [255, 255, 255]);
+    let body_white = count_color(&painted, w, body.0, body.1, body.2, body.3, [255, 255, 255]);
+    let body_black = count_color(&painted, w, body.0, body.1, body.2, body.3, [0, 0, 0]);
+    let last_white = count_color(&painted, w, last.0, last.1, last.2, last.3, [255, 255, 255]);
+    let last_black = count_color(&painted, w, last.0, last.1, last.2, last.3, [0, 0, 0]);
+    assert_eq!(empty_header_white, 0, "empty header should stay dk1, white={empty_header_white}");
+    assert!(header_white > 20, "header text should be light, white={header_white}");
+    assert!(body_white > 20, "body text should be light, white={body_white}");
+    assert_eq!(body_black, 0, "body text should not stay black, black={body_black}");
+    assert!(last_white > 20, "last body text should be light, white={last_white}");
+    assert_eq!(last_black, 0, "last body text should not stay black, black={last_black}");
+}
+
+#[test]
+fn table_dark_style1_first_col_uses_40_tint_and_inner_white_bar() {
+    let (w, rgb) = export_style_table_slide("style-dk1-firstcol", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_1_BASE);
+        inject_tblpr_attr(xml, "firstCol", "1")
+    });
+    // 表头仍是 dk1；正文首列改为 40% tint；其它列保持 60%/80% 带。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [170, 170, 170]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [170, 170, 170]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [231, 231, 231]);
+    // 首列右侧 2px 实心白条：从表头底边画到表底，不穿过表头。
+    assert_eq!(pixel(&rgb, w, 287, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 287, 159), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 288, 160), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 287, 287), [255, 255, 255]);
+}
+
+#[test]
+fn table_dark_style1_last_col_mirrors_first_col_bar() {
+    let (w, rgb) = export_style_table_slide("style-dk1-lastcol", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_1_BASE);
+        inject_tblpr_attr(xml, "lastCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 64 + 20), [170, 170, 170]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [170, 170, 170]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 383, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 384, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 383, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 384, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 383, 287), [255, 255, 255]);
+}
+
+#[test]
+fn table_dark_style1_accent1_first_col_uses_band1_shade() {
+    let (w, rgb) = export_style_table_slide("style-dk1-a1-firstcol", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_1_ACCENT1);
+        inject_tblpr_attr(xml, "firstCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [61, 102, 150]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [61, 102, 150]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 128 + 20), [255, 255, 255]);
+}
+
+#[test]
+fn table_dark_style1_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-dk1-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_1_BASE);
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [203, 203, 203]);
+}
+
+#[test]
+fn table_dark_style1_accent1_band_row_and_band_col_uses_or_of_shade() {
+    let (w, rgb) = export_style_table_slide("style-dk1-a1-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_1_ACCENT1);
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [61, 102, 150]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [61, 102, 150]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [61, 102, 150]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [79, 129, 189]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [61, 102, 150]);
+}
+
+#[test]
+fn table_dark_style1_last_row_uses_40_tint_and_white_top_bar() {
+    let (w, rgb) = export_style_table_slide("style-dk1-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_1_BASE);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [170, 170, 170]);
+    // 官方末行顶边：以格线为中线的 2 像素实心白条。不发明外侧抗锯齿。
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 1), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 2), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 1), [170, 170, 170]);
+}
+
+#[test]
+fn table_dark_style1_accent1_last_row_uses_60_shade_and_white_top_bar() {
+    let (w, rgb) = export_style_table_slide("style-dk1-a1-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_1_ACCENT1);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [61, 102, 150]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [49, 84, 125]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 1), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 2), [61, 102, 150]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 1), [49, 84, 125]);
+}
+
+#[test]
+fn table_dark_style1_last_row_text_is_bold_light() {
+    let (w, empty) = export_style_table_slide("style-dk1-lastrow-text-empty", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_1_BASE);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    let (w2, painted) = export_style_table_slide_letters("style-dk1-lastrow-text", |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_1_BASE);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(w, w2);
+    let x0 = 192 + 8;
+    let x1 = 192 + 96 - 8;
+    let y0 = 96 + 128 + 8;
+    let y1 = 96 + 192 - 8;
+    let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
+    let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
+    assert_eq!(empty_white, 0, "empty last row should stay 40% tint, white={empty_white}");
+    assert!(text_white > 20, "last row text should be light, white={text_white}");
+    assert_eq!(text_black, 0, "last row text should not be black, black={text_black}");
+}
+
+#[test]
+fn table_dark_style1_first_col_and_last_row_last_row_fill_wins_corner() {
+    let (w, rgb) = export_style_table_slide("style-dk1-firstcol-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_1_ACCENT1);
+        let xml = inject_tblpr_attr(xml, "firstCol", "1");
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [61, 102, 150]);
+    // Official lastRow fill wins the firstCol corner; the inner white bar
+    // stops at the lastRow top bar and does not cross the last row.
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [49, 84, 125]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [49, 84, 125]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 287, 96 + 128 + 20), [49, 84, 125]);
+    assert_eq!(pixel(&rgb, w, 288, 96 + 128 + 20), [49, 84, 125]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 1), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128), [255, 255, 255]);
+}
+
+#[test]
+fn table_dark_style1_last_col_and_last_row_last_row_fill_wins_corner() {
+    let (w, rgb) = export_style_table_slide("style-dk1-lastcol-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_1_ACCENT1);
+        let xml = inject_tblpr_attr(xml, "lastCol", "1");
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 64 + 20), [61, 102, 150]);
+    // Official lastRow fill wins the lastCol corner; the inner white bar
+    // stops at the lastRow top bar and does not cross the last row.
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [49, 84, 125]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [49, 84, 125]);
+    assert_eq!(pixel(&rgb, w, 384 - 1, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 384, 96 + 64 + 20), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 384 - 1, 96 + 128 + 20), [49, 84, 125]);
+    assert_eq!(pixel(&rgb, w, 384, 96 + 128 + 20), [49, 84, 125]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 - 1), [255, 255, 255]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128), [255, 255, 255]);
+}
 
 #[test]
 fn table_dark_style2_base_uses_dk1_header_and_60_80_bands() {
@@ -5236,6 +6157,11 @@ fn table_dark_style2_first_col_and_last_row_do_not_recolor_cells() {
     });
     assert_eq!(w, w2);
     assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 20), [231, 231, 231]);
+    // 官方 lastRow 顶边：格线上下各 1px 实心 dk1，中间 2px 露出已有填色。不发明外侧抗锯齿。
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 2), [0, 0, 0]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 + 1), [0, 0, 0]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128 - 1), [203, 203, 203]);
+    assert_eq!(pixel(&last, w, 192 + 40, 96 + 128), [231, 231, 231]);
 }
 
 #[test]
@@ -5249,6 +6175,20 @@ fn table_dark_style2_band_col_uses_60_80_columns() {
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [203, 203, 203]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [231, 231, 231]);
     assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 64 + 20), [203, 203, 203]);
+}
+
+#[test]
+fn table_dark_style2_band_row_and_band_col_uses_or_of_band1() {
+    let (w, rgb) = export_style_table_slide("style-dk2-band-both", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_2_BASE);
+        inject_tblpr_attr(xml, "bandCol", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [203, 203, 203]);
+    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [231, 231, 231]);
+    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [203, 203, 203]);
 }
 
 #[test]
@@ -5301,6 +6241,37 @@ fn table_dark_style2_last_row_text_stays_bold_black() {
         text_black > plain_black,
         "last-row text should be bolder than body, bold={text_black} plain={plain_black}"
     );
+}
+
+
+#[test]
+fn table_dark_style2_accent12_uses_accent2_header_and_accent1_bands() {
+    let (w, rgb) = export_table_style_id("style-dk2-a12", DARK_STYLE_2_ACCENT_12);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [233, 237, 244]);
+}
+
+#[test]
+fn table_dark_style2_accent34_uses_accent4_header_and_accent3_bands() {
+    let (w, rgb) = export_table_style_id("style-dk2-a34", DARK_STYLE_2_ACCENT_34);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [128, 100, 162]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [222, 231, 209]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [239, 243, 234]);
+}
+
+#[test]
+fn table_dark_style2_accent12_last_row_bar_stays_dk1() {
+    let (w, rgb) = export_style_table_slide("style-dk2-a12-lastrow", 3, 3, |xml| {
+        let xml = inject_table_style_id(xml, DARK_STYLE_2_ACCENT_12);
+        inject_tblpr_attr(xml, "lastRow", "1")
+    });
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [192, 80, 77]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [233, 237, 244]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 2), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 1), [0, 0, 0]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 1), [208, 216, 232]);
+    assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128), [233, 237, 244]);
 }
 
 fn style_rect_deck(tag: &str, text: Option<&str>) -> PathBuf {
@@ -19941,3 +20912,719 @@ fn inject_smartart_drawing_cache(mid: &std::path::Path, tag: &str) -> PathBuf {
     dest
 }
 
+#[test]
+fn official_bu_char_is_typo_prepend() {
+    // Official typo-prepend of buChar (no added space) on a short unwrapped
+    // text-box Hello. buFont typeface=Calibri is a no-op versus the run font.
+    // empty pPr and buNone are official no-ops. buAutoNum is not invented.
+    let cases: &[(&str, &str, &str)] = &[
+        ("buchar-bullet", r#"<a:buChar char="•"/>"#, "•Hello"),
+        ("buchar-hyphen", r#"<a:buChar char="-"/>"#, "-Hello"),
+        (
+            "buchar-font",
+            r#"<a:buFont typeface="Calibri"/><a:buChar char="•"/>"#,
+            "•Hello",
+        ),
+    ];
+    for (tag, children, literal) in cases {
+        let src = text_shape_deck(&format!("{tag}-src"), "Hello");
+        let painted = tmp(&format!("{tag}-painted"));
+        rewrite_slide(&src, &painted, |xml| with_first_ppr(xml, "", children));
+        let (_, got) = export_slide_png(&painted, &format!("{tag}-out"));
+        let lit = text_shape_deck(&format!("{tag}-lit-src"), literal);
+        let (_, want) = export_slide_png(&lit, &format!("{tag}-lit-out"));
+        assert_eq!(got, want, "buChar typo-prepend {tag}");
+    }
+    let base = text_shape_deck("buchar-base", "Hello");
+    let (_, base_rgb) = export_slide_png(&base, "buchar-base-out");
+    for (tag, children) in [
+        ("ppr-empty", ""),
+        ("bunone", "<a:buNone/>"),
+    ] {
+        let painted = tmp(&format!("{tag}-painted"));
+        rewrite_slide(&base, &painted, |xml| with_first_ppr(xml, "", children));
+        let (_, got) = export_slide_png(&painted, &format!("{tag}-out"));
+        assert_eq!(got, base_rgb, "no-op {tag}");
+    }
+}
+
+#[test]
+fn official_rpr_spc_is_typo_advance() {
+    // Official non-negative rPr spc (hundredths of a point) on a short
+    // unwrapped text-box Hello is typo-advance plus that spacing after each
+    // character except the last. spc=0 is a no-op. Negative spacing is not
+    // invented.
+    let base_src = tmp("rpr-spc-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let (w, base_rgb) = export_slide_png(&base_src, "rpr-spc-base-out");
+    let zero = tmp("rpr-spc-0-painted");
+    rewrite_slide(&base_src, &zero, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" spc="0""#, 1)
+    });
+    let (_, zero_rgb) = export_slide_png(&zero, "rpr-spc-0-out");
+    assert_eq!(zero_rgb, base_rgb, "spc=0 should match omitted");
+
+    fn ink_box(rgb: &[u8], w: u32) -> (u32, u32, u32, u32) {
+        let h = (rgb.len() / 3 / w as usize) as u32;
+        let mut x0 = w;
+        let mut x1 = 0u32;
+        let mut y0 = h;
+        let mut y1 = 0u32;
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                if rgb[i] < 250 || rgb[i + 1] < 250 || rgb[i + 2] < 250 {
+                    x0 = x0.min(x);
+                    x1 = x1.max(x);
+                    y0 = y0.min(y);
+                    y1 = y1.max(y);
+                }
+            }
+        }
+        (x0, y0, x1, y1)
+    }
+    let (bx0, by0, bx1, by1) = ink_box(&base_rgb, w);
+    // Integer-pixel official gaps: 300->4px, 600->8px, 1200->16px; Hello has 4 gaps.
+    for (tag, spc, gap_px) in [("spc-300", "300", 4.0), ("spc-600", "600", 8.0), ("spc-1200", "1200", 16.0)]
+    {
+        let painted = tmp(&format!("rpr-{tag}-painted"));
+        rewrite_slide(&base_src, &painted, |xml| {
+            xml.replacen(r#"sz="1800""#, &format!(r#"sz="1800" spc="{spc}""#), 1)
+        });
+        let (_, got) = export_slide_png(&painted, &format!("rpr-{tag}-out"));
+        // First letter stays: the first 12 px of baseline ink match.
+        let h_end = bx0 + 12;
+        for y in by0..=by1 {
+            for x in bx0..=h_end {
+                let i = ((y * w + x) * 3) as usize;
+                assert_eq!(
+                    &got[i..i + 3],
+                    &base_rgb[i..i + 3],
+                    "first letter moved at {tag} ({x},{y})"
+                );
+            }
+        }
+        let (_, _, x1, _) = ink_box(&got, w);
+        let expected = (bx1 as f64 + gap_px * 4.0).round() as u32;
+        assert_eq!(x1, expected, "ink right for {tag}");
+    }
+}
+
+#[test]
+fn official_rpr_cap_small_is_18pt_and_1440_on_18pt_baseline() {
+    // Official cap=small on a short unwrapped 18 pt (sz=1800) Calibri text box
+    // keeps already-uppercase ASCII at 18 pt and paints former lowercase ASCII
+    // as uppercase 14.4 pt (sz=1440) on the 18 pt typo baseline. Other sizes,
+    // wrap, non-ASCII, digits/punct, or combos are not invented.
+    let base_src = tmp("rpr-cap-small-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let (w, base_rgb) = export_slide_png(&base_src, "rpr-cap-small-base-out");
+
+    let hello_upper = tmp("rpr-cap-small-HELLO-src");
+    rewrite_slide(&base_src, &hello_upper, |xml| {
+        xml.replacen("<a:t>Hello</a:t>", "<a:t>HELLO</a:t>", 1)
+    });
+    let (_, upper_rgb) = export_slide_png(&hello_upper, "rpr-cap-small-HELLO-out");
+
+    let cap_all = tmp("rpr-cap-all-src");
+    rewrite_slide(&base_src, &cap_all, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" cap="all""#, 1)
+    });
+    let (_, cap_all_rgb) = export_slide_png(&cap_all, "rpr-cap-all-out");
+    assert_eq!(cap_all_rgb, upper_rgb, "cap=all should match literal HELLO");
+
+    let cap_small_upper = tmp("rpr-cap-small-on-HELLO-src");
+    rewrite_slide(&hello_upper, &cap_small_upper, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" cap="small""#, 1)
+    });
+    let (_, cap_small_upper_rgb) = export_slide_png(&cap_small_upper, "rpr-cap-small-on-HELLO-out");
+    assert_eq!(
+        cap_small_upper_rgb, upper_rgb,
+        "cap=small on already-uppercase HELLO should match 18 pt HELLO"
+    );
+
+    fn ink_box(rgb: &[u8], w: u32) -> (u32, u32, u32, u32) {
+        let h = (rgb.len() / 3 / w as usize) as u32;
+        let mut x0 = w;
+        let mut x1 = 0u32;
+        let mut y0 = h;
+        let mut y1 = 0u32;
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                if rgb[i] < 250 || rgb[i + 1] < 250 || rgb[i + 2] < 250 {
+                    x0 = x0.min(x);
+                    x1 = x1.max(x);
+                    y0 = y0.min(y);
+                    y1 = y1.max(y);
+                }
+            }
+        }
+        (x0, y0, x1, y1)
+    }
+
+    let cap_small_hello = tmp("rpr-cap-small-Hello-src");
+    rewrite_slide(&base_src, &cap_small_hello, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" cap="small""#, 1)
+    });
+    let (_, hello_rgb) = export_slide_png(&cap_small_hello, "rpr-cap-small-Hello-out");
+    let (bx0, by0, bx1, by1) = ink_box(&base_rgb, w);
+    let (_, _, ux1, _) = ink_box(&upper_rgb, w);
+    let (hx0, hy0, hx1, hy1) = ink_box(&hello_rgb, w);
+    // First letter H stays 18 pt: the first 12 px of 18 pt H match.
+    let h_end = bx0 + 12;
+    for y in by0.min(hy0)..=by1.max(hy1) {
+        for x in bx0.min(hx0)..=h_end {
+            let i = ((y * w + x) * 3) as usize;
+            assert_eq!(
+                &hello_rgb[i..i + 3],
+                &upper_rgb[i..i + 3],
+                "first letter moved for cap=small Hello at ({x},{y})"
+            );
+        }
+    }
+    assert!(hx1 > bx1, "cap=small Hello should be wider than Hello, got {hx1} vs {bx1}");
+    assert!(hx1 < ux1, "cap=small Hello should be narrower than 18 pt HELLO, got {hx1} vs {ux1}");
+
+    let lit_1440 = tmp("rpr-cap-small-lit-1440-src");
+    rewrite_slide(&hello_upper, &lit_1440, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1440""#, 1)
+    });
+    let (_, lit_rgb) = export_slide_png(&lit_1440, "rpr-cap-small-lit-1440-out");
+    let (lx0, ly0, lx1, ly1) = ink_box(&lit_rgb, w);
+
+    let cap_small_lower = tmp("rpr-cap-small-hello-src");
+    rewrite_slide(&base_src, &cap_small_lower, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" cap="small""#, 1)
+            .replacen("<a:t>Hello</a:t>", "<a:t>hello</a:t>", 1)
+    });
+    let (_, lower_rgb) = export_slide_png(&cap_small_lower, "rpr-cap-small-hello-out");
+    let (sx0, sy0, sx1, sy1) = ink_box(&lower_rgb, w);
+    assert_eq!(sx1 - sx0, lx1 - lx0, "all-small width should match 14.4 pt HELLO");
+    assert_eq!(sx0, lx0, "all-small should start at the same typo origin");
+    assert!(sy0 > ly0, "all-small should sit on the 18 pt baseline, got top {sy0} vs {ly0}");
+    assert!(sy1 > ly1, "all-small bottom should be lower than 14.4 pt HELLO, got {sy1} vs {ly1}");
+}
+
+#[test]
+fn official_rpr_baseline_is_12pt_with_typo_y_shift() {
+    // Official non-zero a:rPr/@baseline on a short unwrapped 18 pt (sz=1800)
+    // Calibri Hello (measured |val| 1000-50000) is typo-identical to literal
+    // 12 pt Hello plus a vertical shift: -round(val/100000 * 18pt * 96/72)
+    // pixels, and 1 px less down when val is negative and that rounded offset
+    // is not 0. val 0 and ±1 are no-ops. Other sizes or a general vertAlign
+    // y formula are not invented.
+    let base_src = tmp("rpr-baseline-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let (w, base_rgb) = export_slide_png(&base_src, "rpr-baseline-base-out");
+    for (tag, attr) in [("bl-0", r#"sz="1800" baseline="0""#), ("bl-1", r#"sz="1800" baseline="1""#), ("bl-n1", r#"sz="1800" baseline="-1""#)]
+    {
+        let painted = tmp(&format!("rpr-{tag}-src"));
+        rewrite_slide(&base_src, &painted, |xml| {
+            xml.replacen(r#"sz="1800""#, attr, 1)
+        });
+        let (_, got) = export_slide_png(&painted, &format!("rpr-{tag}-out"));
+        assert_eq!(got, base_rgb, "{tag} should match omitted 18 pt Hello");
+    }
+
+    let lit_src = tmp("rpr-baseline-lit12-src");
+    rewrite_slide(&base_src, &lit_src, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1200""#, 1)
+    });
+    let (_, lit_rgb) = export_slide_png(&lit_src, "rpr-baseline-lit12-out");
+    let h = (lit_rgb.len() / 3 / w as usize) as u32;
+
+    fn shift_down(rgb: &[u8], w: u32, h: u32, dy: i32) -> Vec<u8> {
+        let mut out = vec![255u8; rgb.len()];
+        for y in 0..h as i32 {
+            let sy = y - dy;
+            if sy < 0 || sy >= h as i32 {
+                continue;
+            }
+            let dst = (y as usize * w as usize) * 3;
+            let src = (sy as usize * w as usize) * 3;
+            out[dst..dst + w as usize * 3].copy_from_slice(&rgb[src..src + w as usize * 3]);
+        }
+        out
+    }
+
+    for (tag, attr, dy) in [
+        ("bl-1000", r#"sz="1800" baseline="1000""#, 0),
+        ("bl-30000", r#"sz="1800" baseline="30000""#, -7),
+        ("bl-40000", r#"sz="1800" baseline="40000""#, -10),
+        ("bl-n1000", r#"sz="1800" baseline="-1000""#, 0),
+        ("bl-n25000", r#"sz="1800" baseline="-25000""#, 5),
+        ("bl-n40000", r#"sz="1800" baseline="-40000""#, 9),
+    ] {
+        let painted = tmp(&format!("rpr-{tag}-src"));
+        rewrite_slide(&base_src, &painted, |xml| {
+            xml.replacen(r#"sz="1800""#, attr, 1)
+        });
+        let (_, got) = export_slide_png(&painted, &format!("rpr-{tag}-out"));
+        let expected = shift_down(&lit_rgb, w, h, dy);
+        assert_eq!(got, expected, "{tag} should match 12 pt Hello shifted by {dy}");
+    }
+}
+
+#[test]
+fn official_ppr_defrpr_is_used_when_run_has_no_rpr() {
+    // Official pPr defRPr on a short unwrapped text-box Hello with no run rPr
+    // is typo-identical to the same attributes on a:rPr. An explicit run rPr
+    // wins. lstStyle inheritance and merging missing attributes are not
+    // invented.
+    let base_src = tmp("defrpr-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let (_, base_rgb) = export_slide_png(&base_src, "defrpr-base-out");
+
+    let lit_src = tmp("defrpr-lit2400-src");
+    rewrite_slide(&base_src, &lit_src, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="2400""#, 1)
+    });
+    let (_, lit_rgb) = export_slide_png(&lit_src, "defrpr-lit2400-out");
+    assert_ne!(lit_rgb, base_rgb, "24 pt control should differ from 18 pt");
+
+    let def_src = tmp("defrpr-norunrpr-src");
+    rewrite_slide(&base_src, &def_src, |xml| {
+        xml.replacen(
+            "<a:p>",
+            concat!(
+                "<a:p><a:pPr>",
+                r#"<a:defRPr lang="zh-CN" dirty="0" sz="2400">"#,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+                r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+                "</a:pPr>",
+            ),
+            1,
+        )
+        .replacen(
+            r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+            "<a:r><a:t>Hello</a:t></a:r>",
+            1,
+        )
+    });
+    let (_, def_rgb) = export_slide_png(&def_src, "defrpr-norunrpr-out");
+    assert_eq!(def_rgb, lit_rgb, "pPr defRPr without run rPr should match 24 pt rPr");
+
+    let win_src = tmp("defrpr-withrpr-src");
+    rewrite_slide(&base_src, &win_src, |xml| {
+        xml.replacen(
+            "<a:p>",
+            concat!(
+                "<a:p><a:pPr>",
+                r#"<a:defRPr lang="zh-CN" dirty="0" sz="2400">"#,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+                r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+                "</a:pPr>",
+            ),
+            1,
+        )
+    });
+    let (_, win_rgb) = export_slide_png(&win_src, "defrpr-withrpr-out");
+    assert_eq!(win_rgb, base_rgb, "explicit run rPr should win over defRPr");
+}
+
+#[test]
+fn official_lststyle_lvl1ppr_defrpr_is_used_when_run_has_no_rpr() {
+    // Official lstStyle lvl1pPr defRPr on a short unwrapped text-box Hello
+    // with no run rPr and no pPr defRPr is typo-identical to the same
+    // attributes on a:rPr. An explicit run rPr wins. Official defPPr defRPr
+    // was a no-op and is not invented. Other list levels are not invented.
+    let base_src = tmp("lst-defrpr-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let (_, base_rgb) = export_slide_png(&base_src, "lst-defrpr-base-out");
+
+    let lit_src = tmp("lst-defrpr-lit2400-src");
+    rewrite_slide(&base_src, &lit_src, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="2400""#, 1)
+    });
+    let (_, lit_rgb) = export_slide_png(&lit_src, "lst-defrpr-lit2400-out");
+    assert_ne!(lit_rgb, base_rgb, "24 pt control should differ from 18 pt");
+
+    let defrpr = concat!(
+        r#"<a:defRPr lang="zh-CN" dirty="0" sz="2400">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+    );
+    let run = concat!(
+        r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+    );
+
+    let lvl_src = tmp("lst-lvl1-norunrpr-src");
+    rewrite_slide(&base_src, &lvl_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:lvl1pPr>{defrpr}</a:lvl1pPr></a:lstStyle>"), 1)
+            .replacen(run, "<a:r><a:t>Hello</a:t></a:r>", 1)
+    });
+    let (_, lvl_rgb) = export_slide_png(&lvl_src, "lst-lvl1-norunrpr-out");
+    assert_eq!(lvl_rgb, lit_rgb, "lstStyle lvl1pPr defRPr without run rPr should match 24 pt rPr");
+
+    let defp_src = tmp("lst-defppr-norunrpr-src");
+    rewrite_slide(&base_src, &defp_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:defPPr>{defrpr}</a:defPPr></a:lstStyle>"), 1)
+            .replacen(run, "<a:r><a:t>Hello</a:t></a:r>", 1)
+    });
+    let (_, defp_rgb) = export_slide_png(&defp_src, "lst-defppr-norunrpr-out");
+    assert_ne!(defp_rgb, lit_rgb, "lstStyle defPPr defRPr must not be invented as typo");
+
+    let win_src = tmp("lst-lvl1-withrpr-src");
+    rewrite_slide(&base_src, &win_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:lvl1pPr>{defrpr}</a:lvl1pPr></a:lstStyle>"), 1)
+    });
+    let (_, win_rgb) = export_slide_png(&win_src, "lst-lvl1-withrpr-out");
+    assert_eq!(win_rgb, base_rgb, "explicit run rPr should win over lstStyle lvl1pPr defRPr");
+}
+
+#[test]
+fn official_partial_run_rpr_merges_missing_sz_fill_latin_from_defrpr() {
+    // Official typo: a partial run rPr wins on attributes it writes; missing
+    // sz, solidFill, or latin are filled from pPr defRPr or lstStyle lvl1pPr
+    // defRPr and are typo-identical to the completed rPr. Official defPPr
+    // remains a no-op. Unmeasured attributes are not merged.
+    let base_src = tmp("partial-defrpr-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let (_, base_rgb) = export_slide_png(&base_src, "partial-defrpr-base-out");
+
+    let lit2400_src = tmp("partial-defrpr-lit2400-src");
+    rewrite_slide(&base_src, &lit2400_src, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="2400""#, 1)
+    });
+    let (_, lit2400_rgb) = export_slide_png(&lit2400_src, "partial-defrpr-lit2400-out");
+    assert_ne!(lit2400_rgb, base_rgb, "24 pt control should differ from 18 pt");
+
+    let lit_red_src = tmp("partial-defrpr-litred-src");
+    rewrite_slide(&base_src, &lit_red_src, |xml| {
+        xml.replacen(r#"val="000000""#, r#"val="FF0000""#, 1)
+    });
+    let (_, lit_red_rgb) = export_slide_png(&lit_red_src, "partial-defrpr-litred-out");
+    assert_ne!(lit_red_rgb, base_rgb, "red control should differ from black");
+
+    let lit_arial_src = tmp("partial-defrpr-litarial-src");
+    rewrite_slide(&base_src, &lit_arial_src, |xml| {
+        xml.replacen(r#"typeface="Calibri""#, r#"typeface="Arial""#, 1)
+    });
+    let (_, lit_arial_rgb) = export_slide_png(&lit_arial_src, "partial-defrpr-litarial-out");
+    assert_ne!(lit_arial_rgb, base_rgb, "Arial control should differ from Calibri");
+
+    let run_full = concat!(
+        r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+    );
+    let run_nosz = concat!(
+        r#"<a:r><a:rPr lang="zh-CN" dirty="0">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+    );
+    let run_empty = r#"<a:r><a:rPr/><a:t>Hello</a:t></a:r>"#;
+    let run_attrs = r#"<a:r><a:rPr lang="zh-CN" dirty="0"/><a:t>Hello</a:t></a:r>"#;
+    let run_szonly = r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800"/><a:t>Hello</a:t></a:r>"#;
+    let run_nofill = concat!(
+        r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+    );
+    let run_nolatin = concat!(
+        r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+    );
+    let defrpr_2400 = concat!(
+        r#"<a:defRPr lang="zh-CN" dirty="0" sz="2400">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+    );
+    let defrpr_red = concat!(
+        r#"<a:defRPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+    );
+    let defrpr_arial = concat!(
+        r#"<a:defRPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Arial"/><a:ea typeface="宋体"/></a:defRPr>"#,
+    );
+
+    let nosz_src = tmp("partial-defrpr-ppr-nosz-src");
+    rewrite_slide(&base_src, &nosz_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{defrpr_2400}</a:pPr>"), 1)
+            .replacen(run_full, run_nosz, 1)
+    });
+    let (_, nosz_rgb) = export_slide_png(&nosz_src, "partial-defrpr-ppr-nosz-out");
+    assert_eq!(nosz_rgb, lit2400_rgb, "missing run sz should take pPr defRPr sz");
+
+    let lst_nosz_src = tmp("partial-defrpr-lst-nosz-src");
+    rewrite_slide(&base_src, &lst_nosz_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:lvl1pPr>{defrpr_2400}</a:lvl1pPr></a:lstStyle>"), 1)
+            .replacen(run_full, run_nosz, 1)
+    });
+    let (_, lst_nosz_rgb) = export_slide_png(&lst_nosz_src, "partial-defrpr-lst-nosz-out");
+    assert_eq!(lst_nosz_rgb, lit2400_rgb, "missing run sz should take lstStyle lvl1pPr defRPr sz");
+
+    let empty_src = tmp("partial-defrpr-emptyrpr-src");
+    rewrite_slide(&base_src, &empty_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{defrpr_2400}</a:pPr>"), 1)
+            .replacen(run_full, run_empty, 1)
+    });
+    let (_, empty_rgb) = export_slide_png(&empty_src, "partial-defrpr-emptyrpr-out");
+    assert_eq!(empty_rgb, lit2400_rgb, "empty run rPr should take pPr defRPr sz");
+
+    let attrs_src = tmp("partial-defrpr-attrsonly-src");
+    rewrite_slide(&base_src, &attrs_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{defrpr_2400}</a:pPr>"), 1)
+            .replacen(run_full, run_attrs, 1)
+    });
+    let (_, attrs_rgb) = export_slide_png(&attrs_src, "partial-defrpr-attrsonly-out");
+    assert_eq!(attrs_rgb, lit2400_rgb, "run rPr without sz should take pPr defRPr sz");
+
+    let szonly_src = tmp("partial-defrpr-szonly-src");
+    rewrite_slide(&base_src, &szonly_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{defrpr_2400}</a:pPr>"), 1)
+            .replacen(run_full, run_szonly, 1)
+    });
+    let (_, szonly_rgb) = export_slide_png(&szonly_src, "partial-defrpr-szonly-out");
+    assert_eq!(szonly_rgb, base_rgb, "run sz should win over defRPr sz");
+    assert_ne!(szonly_rgb, lit2400_rgb, "run sz=1800 must not take defRPr 2400");
+
+    let nofill_src = tmp("partial-defrpr-nofill-src");
+    rewrite_slide(&base_src, &nofill_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{defrpr_red}</a:pPr>"), 1)
+            .replacen(run_full, run_nofill, 1)
+    });
+    let (_, nofill_rgb) = export_slide_png(&nofill_src, "partial-defrpr-nofill-out");
+    assert_eq!(nofill_rgb, lit_red_rgb, "missing run solidFill should take pPr defRPr fill");
+
+    let nolatin_src = tmp("partial-defrpr-nolatin-src");
+    rewrite_slide(&base_src, &nolatin_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{defrpr_arial}</a:pPr>"), 1)
+            .replacen(run_full, run_nolatin, 1)
+    });
+    let (_, nolatin_rgb) = export_slide_png(&nolatin_src, "partial-defrpr-nolatin-out");
+    assert_eq!(nolatin_rgb, lit_arial_rgb, "missing run latin should take pPr defRPr latin");
+
+    let defp_src = tmp("partial-defrpr-defppr-src");
+    rewrite_slide(&base_src, &defp_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:defPPr>{defrpr_2400}</a:defPPr></a:lstStyle>"), 1)
+            .replacen(run_full, run_nosz, 1)
+    });
+    let (_, defp_rgb) = export_slide_png(&defp_src, "partial-defrpr-defppr-out");
+    assert_ne!(defp_rgb, lit2400_rgb, "lstStyle defPPr defRPr must not be invented as typo");
+}
+
+#[test]
+fn official_partial_run_rpr_merges_missing_cap_baseline_spc_bold_italic_from_defrpr() {
+    // Official typo: missing run cap, baseline, spc, b, or i are filled from
+    // pPr defRPr or lstStyle lvl1pPr defRPr and are typo-identical to the
+    // completed rPr. Explicit run off values (b=0, i=0, cap=none, spc=0)
+    // still win. Official defPPr remains a no-op. ea is not invented.
+    let base_src = tmp("partial2-defrpr-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    let (_, base_rgb) = export_slide_png(&base_src, "partial2-defrpr-base-out");
+
+    let run_full = concat!(
+        r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+    );
+    let defrpr = |extra: &str| {
+        format!(
+            concat!(
+                r#"<a:defRPr lang="zh-CN" dirty="0" sz="1800" {extra}>"#,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+                r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+            ),
+            extra = extra
+        )
+    };
+
+    let lit_of = |tag: &str, open: &str| {
+        let src = tmp(&format!("partial2-defrpr-lit-{tag}-src"));
+        rewrite_slide(&base_src, &src, |xml| xml.replacen(r#"<a:rPr lang="zh-CN" dirty="0" sz="1800">"#, open, 1));
+        let (_, rgb) = export_slide_png(&src, &format!("partial2-defrpr-lit-{tag}-out"));
+        rgb
+    };
+    let lit_cap = lit_of("cap", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" cap="small">"#);
+    let lit_base = lit_of("base", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" baseline="30000">"#);
+    let lit_spc = lit_of("spc", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" spc="300">"#);
+    let lit_bold = lit_of("bold", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" b="1">"#);
+    let lit_italic = lit_of("italic", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" i="1">"#);
+    assert_ne!(lit_cap, base_rgb);
+    assert_ne!(lit_base, base_rgb);
+    assert_ne!(lit_spc, base_rgb);
+    assert_ne!(lit_bold, base_rgb);
+    assert_ne!(lit_italic, base_rgb);
+
+    let merge_ppr = |tag: &str, extra: &str, expect: &[u8], msg: &str| {
+        let src = tmp(&format!("partial2-defrpr-ppr-{tag}-src"));
+        let inner = defrpr(extra);
+        rewrite_slide(&base_src, &src, |xml| {
+            xml.replacen("<a:p>", &format!("<a:p><a:pPr>{inner}</a:pPr>"), 1)
+        });
+        let (_, rgb) = export_slide_png(&src, &format!("partial2-defrpr-ppr-{tag}-out"));
+        assert_eq!(rgb, expect, "{msg}");
+    };
+    merge_ppr("cap", r#"cap="small""#, &lit_cap, "missing run cap should take pPr defRPr cap=small");
+    merge_ppr("base", r#"baseline="30000""#, &lit_base, "missing run baseline should take pPr defRPr baseline");
+    merge_ppr("spc", r#"spc="300""#, &lit_spc, "missing run spc should take pPr defRPr spc");
+    merge_ppr("bold", r#"b="1""#, &lit_bold, "missing run b should take pPr defRPr b=1");
+    merge_ppr("italic", r#"i="1""#, &lit_italic, "missing run i should take pPr defRPr i=1");
+
+    let lst_src = tmp("partial2-defrpr-lst-bold-src");
+    let bold_def = defrpr(r#"b="1""#);
+    rewrite_slide(&base_src, &lst_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:lvl1pPr>{bold_def}</a:lvl1pPr></a:lstStyle>"), 1)
+    });
+    let (_, lst_rgb) = export_slide_png(&lst_src, "partial2-defrpr-lst-bold-out");
+    assert_eq!(lst_rgb, lit_bold, "missing run b should take lstStyle lvl1pPr defRPr b=1");
+
+    let defp_src = tmp("partial2-defrpr-defppr-bold-src");
+    rewrite_slide(&base_src, &defp_src, |xml| {
+        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:defPPr>{bold_def}</a:defPPr></a:lstStyle>"), 1)
+    });
+    let (_, defp_rgb) = export_slide_png(&defp_src, "partial2-defrpr-defppr-bold-out");
+    assert_eq!(defp_rgb, base_rgb, "lstStyle defPPr defRPr must remain a no-op");
+    assert_ne!(defp_rgb, lit_bold);
+
+    let empty_src = tmp("partial2-defrpr-empty-bold-src");
+    rewrite_slide(&base_src, &empty_src, |xml| {
+        xml.replacen("<a:p>", &format!("<a:p><a:pPr>{bold_def}</a:pPr>"), 1)
+            .replacen(run_full, r#"<a:r><a:rPr/><a:t>Hello</a:t></a:r>"#, 1)
+    });
+    let (_, empty_rgb) = export_slide_png(&empty_src, "partial2-defrpr-empty-bold-out");
+    assert_eq!(empty_rgb, lit_bold, "empty run rPr should take pPr defRPr b=1");
+
+    let off_of = |tag: &str, run_extra: &str, def_extra: &str, not_lit: &[u8], msg: &str| {
+        let src = tmp(&format!("partial2-defrpr-off-{tag}-src"));
+        let inner = defrpr(def_extra);
+        let run = format!(
+            concat!(
+                r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800" {extra}>"#,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+                r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:rPr><a:t>Hello</a:t></a:r>"#,
+            ),
+            extra = run_extra
+        );
+        rewrite_slide(&base_src, &src, |xml| {
+            xml.replacen("<a:p>", &format!("<a:p><a:pPr>{inner}</a:pPr>"), 1)
+                .replacen(run_full, &run, 1)
+        });
+        let (_, rgb) = export_slide_png(&src, &format!("partial2-defrpr-off-{tag}-out"));
+        assert_eq!(rgb, base_rgb, "{msg}");
+        assert_ne!(rgb, not_lit);
+    };
+    off_of("b0", r#"b="0""#, r#"b="1""#, &lit_bold, "explicit run b=0 should win over defRPr b=1");
+    off_of("i0", r#"i="0""#, r#"i="1""#, &lit_italic, "explicit run i=0 should win over defRPr i=1");
+    off_of("capnone", r#"cap="none""#, r#"cap="small""#, &lit_cap, "explicit run cap=none should win over defRPr cap=small");
+    off_of("spc0", r#"spc="0""#, r#"spc="300""#, &lit_spc, "explicit run spc=0 should win over defRPr spc=300");
+}

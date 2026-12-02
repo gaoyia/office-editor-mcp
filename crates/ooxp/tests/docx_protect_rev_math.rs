@@ -592,15 +592,40 @@ fn math_jc_phant_border_box_brk() {
     );
     assert_eq!(tree4["maths"][0]["jc"], "left");
 
-    let err_box = apply_err(
+    let boxed = seq_path("mj-box", "docx");
+    apply(
         &src,
+        &boxed,
         json!([{
             "op": "insertMath",
             "id": p1,
+            "kind": "display",
             "expr": [{ "type": "box", "e": [{ "type": "text", "text": "x" }] }]
         }]),
     );
-    assert_eq!(err_box.code(), ErrorCode::InvalidField);
+    let tree_box = inspect(&boxed, json!({ "from": 1, "maxParas": 20, "maths": true }));
+    assert_eq!(tree_box["maths"][0]["expr"][0]["type"], "box");
+    let xml_box = part_text(&boxed, "word/document.xml");
+    assert!(xml_box.contains("m:box"), "{xml_box}");
+
+    let grouped = seq_path("mj-groupchr", "docx");
+    apply(
+        &src,
+        &grouped,
+        json!([{
+            "op": "insertMath",
+            "id": p1,
+            "kind": "display",
+            "expr": [{ "type": "groupChr", "e": [{ "type": "text", "text": "x" }] }]
+        }]),
+    );
+    let tree_g = inspect(
+        &grouped,
+        json!({ "from": 1, "maxParas": 20, "maths": true }),
+    );
+    assert_eq!(tree_g["maths"][0]["expr"][0]["type"], "groupChr");
+    let xml_g = part_text(&grouped, "word/document.xml");
+    assert!(xml_g.contains("m:groupChr"), "{xml_g}");
 }
 
 #[test]

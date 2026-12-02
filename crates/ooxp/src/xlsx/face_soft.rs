@@ -79,8 +79,34 @@ impl Face {
         self.width(text)
     }
 
+    pub fn typo_ascent_px(&self) -> f64 {
+        self.ascent
+    }
+
     pub fn typo_width(&self, text: &str) -> f64 {
         self.width(text)
+    }
+
+    /// Tight ink extents of `text` relative to the typo baseline, in pixels:
+    /// (above, below). Spaces and empty glyphs contribute nothing.
+    pub fn typo_ink_vertical(&self, text: &str) -> (f64, f64) {
+        let mut above = 0.0;
+        let mut below = 0.0;
+        for ch in text.chars() {
+            let m = self.font.metrics(ch, self.px);
+            if m.width == 0 || m.height == 0 {
+                continue;
+            }
+            let top = f64::from(m.height as i32 + m.ymin);
+            let bot = -f64::from(m.ymin);
+            if top > above {
+                above = top;
+            }
+            if bot > below {
+                below = bot;
+            }
+        }
+        (above.max(0.0), below.max(0.0))
     }
 
     pub fn cell_pad(&self) -> f64 {
@@ -116,6 +142,58 @@ impl Face {
         blend: impl FnMut(i32, i32, [u8; 3], u8),
     ) {
         self.paint(text, x, top, color, blend);
+    }
+
+    pub fn draw_hscaled(
+        &self,
+        text: &str,
+        x: f64,
+        top: f64,
+        scale_x: f64,
+        color: [u8; 3],
+        mut blend: impl FnMut(i32, i32, [u8; 3], u8),
+    ) {
+        if !scale_x.is_finite() || scale_x <= 0.0 {
+            return;
+        }
+        if (scale_x - 1.0).abs() < 1e-12 {
+            self.draw(text, x, top, color, blend);
+            return;
+        }
+        self.paint(text, x, top, color, |px, py, color, cov| {
+            let sx = x + (f64::from(px) - x) * scale_x;
+            blend(sx.round() as i32, py, color, cov);
+        });
+    }
+
+    pub fn draw_glyph(
+        &self,
+        gid: u16,
+        x: f64,
+        top: f64,
+        color: [u8; 3],
+        mut blend: impl FnMut(i32, i32, [u8; 3], u8),
+    ) {
+        if gid >= self.font.glyph_count() {
+            return;
+        }
+        let (metrics, bitmap) = self.font.rasterize_indexed(gid, self.px);
+        if metrics.width == 0 || metrics.height == 0 {
+            return;
+        }
+        let baseline = top + self.ascent;
+        for row in 0..metrics.height {
+            for col in 0..metrics.width {
+                let cov = bitmap[row * metrics.width + col];
+                if cov == 0 {
+                    continue;
+                }
+                let gx = x + f64::from(metrics.xmin) + f64::from(col as u32);
+                let gy = baseline - f64::from(metrics.height as i32 + metrics.ymin)
+                    + f64::from(row as u32);
+                blend(gx.round() as i32, gy.round() as i32, color, cov);
+            }
+        }
     }
 
     pub fn draw_slide(
@@ -657,7 +735,10 @@ mod tests {
                 assert!(cw > 0 && ch > 0);
                 let chart_colors = signature_colors(&crgb);
                 let sheet_colors = signature_colors(&rgb);
-                let overlap = chart_colors.iter().filter(|c| sheet_colors.contains(*c)).count();
+                let overlap = chart_colors
+                    .iter()
+                    .filter(|c| sheet_colors.contains(*c))
+                    .count();
                 assert!(
                     overlap >= 3,
                     "总览 sheet PNG should contain the embedded chart colors, overlap={overlap} chart={cw}x{ch} sheet={w}x{h}"
@@ -697,5 +778,4 @@ mod tests {
             })
             .count()
     }
-
 }

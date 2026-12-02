@@ -605,7 +605,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "ooxp"
-version = "0.1.7"
+version = "0.2.0"
 dependencies = [
  "base64",
  "fontdue",
@@ -620,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "ooxp-cli"
-version = "0.1.7"
+version = "0.2.0"
 dependencies = [
  "clap",
  "ooxp",
@@ -629,7 +629,7 @@ dependencies = [
 
 [[package]]
 name = "ooxp-wasm"
-version = "0.1.7"
+version = "0.2.0"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",

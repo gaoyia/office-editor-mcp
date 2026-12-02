@@ -14,6 +14,7 @@ pub(crate) enum RubyAlign {
     Right,
     DistributeLetter,
     DistributeSpace,
+    RightVertical,
 }
 
 #[derive(Clone)]
@@ -33,6 +34,9 @@ pub(crate) struct RubyGlyph {
     pub left_twip: i64,
     pub top_twip: i64,
     pub body_w_twip: i64,
+    /// GDI escapement degrees (counter-clockwise). 0 is upright;
+    /// -90 is official rightVertical (clockwise 90, reading down).
+    pub escapement_deg: f64,
 }
 
 #[derive(Clone)]
@@ -122,7 +126,7 @@ fn parse_align(el: &Element) -> Result<RubyAlign, Error> {
         "right" => Ok(RubyAlign::Right),
         "distributeLetter" => Ok(RubyAlign::DistributeLetter),
         "distributeSpace" => Ok(RubyAlign::DistributeSpace),
-        "rightVertical" => Err(unsupported()),
+        "rightVertical" => Ok(RubyAlign::RightVertical),
         _ => Err(unsupported()),
     }
 }
@@ -175,6 +179,9 @@ pub(crate) fn layout_ruby(
     spec: &RubySpec,
     measure: impl Fn(&str, u32) -> Result<(i64, i64), Error>,
 ) -> Result<RubyLayout, Error> {
+    if spec.align == RubyAlign::RightVertical {
+        return layout_ruby_right_vertical(spec, measure);
+    }
     let (base_w, base_adv) = measure(&spec.base, spec.hps_base)?;
     let (rt_w, rt_adv) = measure(&spec.rt, spec.hps)?;
     if base_w <= 0 || rt_w <= 0 || base_adv <= 0 || rt_adv <= 0 {
@@ -225,6 +232,7 @@ pub(crate) fn layout_ruby(
                 left_twip: x,
                 top_twip: rt_top,
                 body_w_twip: cw.max(1),
+                escapement_deg: 0.0,
             });
             x = x.saturating_add(cw);
             if i + 1 < chars.len() {
@@ -238,6 +246,7 @@ pub(crate) fn layout_ruby(
             left_twip: base_left,
             top_twip: base_top,
             body_w_twip: base_w,
+            escapement_deg: 0.0,
         });
     } else {
         width = base_w.max(rt_w);
@@ -249,6 +258,7 @@ pub(crate) fn layout_ruby(
             left_twip: rt_left,
             top_twip: rt_top,
             body_w_twip: rt_w,
+            escapement_deg: 0.0,
         });
         glyphs.push(RubyGlyph {
             text: spec.base.clone(),
@@ -256,6 +266,7 @@ pub(crate) fn layout_ruby(
             left_twip: base_left,
             top_twip: base_top,
             body_w_twip: base_w,
+            escapement_deg: 0.0,
         });
     }
     Ok(RubyLayout {
@@ -263,6 +274,63 @@ pub(crate) fn layout_ruby(
         height_twip: height.max(1),
         ascent_twip: ascent.max(1),
         glyphs,
+    })
+}
+
+/// Official rightVertical: a font-em-wide column to the right of the base,
+/// phonetic glyphs rotated 90 degrees clockwise (GDI escapement -90) and
+/// stacked by typographic width, vertically centered on the base.
+fn layout_ruby_right_vertical(
+    spec: &RubySpec,
+    measure: impl Fn(&str, u32) -> Result<(i64, i64), Error>,
+) -> Result<RubyLayout, Error> {
+    let (base_w, base_adv) = measure(&spec.base, spec.hps_base)?;
+    let col_w = i64::from(spec.hps).saturating_mul(10);
+    let mut rt_h = 0i64;
+    for ch in spec.rt.chars() {
+        let (cw, _) = measure(&ch.to_string(), spec.hps)?;
+        if cw <= 0 {
+            return Err(unsupported());
+        }
+        rt_h = rt_h.saturating_add(cw);
+    }
+    if base_w <= 0 || col_w <= 0 || base_adv <= 0 || rt_h <= 0 {
+        return Err(unsupported());
+    }
+    let width = base_w.saturating_add(col_w);
+    let height = base_adv.max(rt_h);
+    let base_top = (height.saturating_sub(base_adv)) / 2;
+    let rt_top = (height.saturating_sub(rt_h)) / 2;
+    let base_ascent = (base_adv * 4) / 5;
+    let ascent = base_top.saturating_add(base_ascent);
+    if base_top < 0 || rt_top < 0 || ascent <= 0 {
+        return Err(unsupported());
+    }
+    Ok(RubyLayout {
+        width_twip: width,
+        height_twip: height.max(1),
+        ascent_twip: ascent.max(1),
+        glyphs: vec![
+            RubyGlyph {
+                text: spec.base.clone(),
+                sz: spec.hps_base,
+                left_twip: 0,
+                top_twip: base_top,
+                body_w_twip: base_w,
+                escapement_deg: 0.0,
+            },
+            RubyGlyph {
+                text: spec.rt.clone(),
+                sz: spec.hps,
+                // typographic top-left origin sits at the right edge of the
+                // em column so a -90 escapement extends left into the column
+                // and down the stack, matching official Word.
+                left_twip: base_w.saturating_add(col_w),
+                top_twip: rt_top,
+                body_w_twip: rt_h,
+                escapement_deg: -90.0,
+            },
+        ],
     })
 }
 
@@ -279,5 +347,6 @@ fn align_offset(align: RubyAlign, box_w: i64, item_w: i64, is_base: bool) -> i64
                 extra / 2
             }
         }
+        RubyAlign::RightVertical => extra / 2,
     }
 }

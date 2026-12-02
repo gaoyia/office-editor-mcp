@@ -3851,7 +3851,7 @@ xlsx / pptx 的 drawing 公式框见 [xlsx 分册](json-contract-xlsx.md#insertm
 | `delim` | `m:d` | `args`：至少一组节点数组，每组一个 `m:e` |
 | `func` | `m:func` | `fName`、`e` |
 | `mat` | `m:m` | `rows[]`，每项 `{ "cells": [ 节点数组, … ] }`，各行列数相同 |
-| `acc` / `bar` | 同名 | `e`；`acc` 可选 `chr` |
+| `acc` / `bar` | 同名 | `e`；`acc` 可选 `chr`；`bar` 可选 `pos`（`top` / `bot`；省略时官方画下横线，与 `bot` 相同） |
 | `limLow` / `limUpp` | 同名 | `e`、`lim` |
 | `eqArr` | `m:eqArr` | `rows`：节点数组的数组 |
 | `phant` | `m:phant` | `e`；可选布尔 `show` / `zeroWid` / `zeroAsc` / `zeroDesc` / `transp`，有则写 `phantPr` |

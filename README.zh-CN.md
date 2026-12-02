@@ -45,7 +45,7 @@
 | `exportSparklineImage` | 按迷你图组 id 把一条折线或非负柱形画成 PNG。不改包，像素不进 inspect |
 | `exportSheetImage` | 按工作表 id 把已用区域画成 PNG。不改包，像素不进 inspect |
 | `exportSlideImage` | 按幻灯片 id 把页底、形状、文字、已覆盖的图表子集（含堆积/圆环/雷达等）和表写成图。不改包，像素不进 inspect |
-| `exportPageImage` | 按页 id 把 docx 里没有字的一页写成 PNG。不改包，像素不进 inspect |
+| `exportPageImage` | 按页 id 把 Word 页写成 PNG。已覆盖拉丁或东亚文字、表、OMML 公式和 inline PNG 等；画不了的仍让整页失败。不改包，像素不进 inspect |
 | `layoutCheck` | 只读检查 pptx 每页形状的几何，返回包围盒、越界、重叠与文字溢出估算。不写文件，也不生成图片 |
 | `help` | 查动作、操作和字段怎么填 |
 

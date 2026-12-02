@@ -8054,6 +8054,10 @@ fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -
         margin_left: 0.0,
         first_indent: 0.0,
         alpha: 255,
+        spc_px: 0.0,
+            small_cap_px: 0.0,
+            small_cap: Vec::new(),
+            baseline_dy: 0.0,
     }
 }
 
@@ -8625,7 +8629,19 @@ fn paint_table(
     let style4 = medium_style4_look(tbl);
     let accent_s4 = style4.and_then(|_| medium_style4_accent_color(pkg, tbl));
     let style_dk2 = dark_style2_look(tbl);
-    let accent_dk2 = style_dk2.and_then(|_| dark_style2_accent_color(pkg, tbl));
+    let colors_dk2 = style_dk2.and_then(|_| dark_style2_colors(pkg, tbl));
+    let style_ls1 = light_style1_look(tbl);
+    let accent_ls1 = style_ls1.and_then(|_| light_style1_accent_color(pkg, tbl));
+    let style_ls2 = light_style2_look(tbl);
+    let accent_ls2 = style_ls2.and_then(|_| light_style2_accent_color(pkg, tbl));
+    let style_ls3 = light_style3_look(tbl);
+    let accent_ls3 = style_ls3.and_then(|_| light_style3_accent_color(pkg, tbl));
+    let style_ms3 = medium_style3_look(tbl);
+    let accent_ms3 = style_ms3.and_then(|_| medium_style3_accent_color(pkg, tbl));
+    let dk1_ms3 = style_ms3.and_then(|_| theme_scheme_color(pkg, "dk1"));
+    let style_dk1 = dark_style1_look(tbl);
+    let accent_dk1 = style_dk1.and_then(|_| dark_style1_accent_color(pkg, tbl));
+    let dk1_dk1 = style_dk1.and_then(|_| theme_scheme_color(pkg, "dk1"));
     let rows: Vec<&Element> = tbl
         .element_children()
         .filter(|el| el.local_name() == "tr")
@@ -8696,11 +8712,63 @@ fn paint_table(
             fill_rect(rgb, width, height, px, py, cw, ch, color);
         } else if let Some(color) = dark_style2_cell_fill(
             style_dk2,
-            accent_dk2,
+            colors_dk2,
             span.row,
             span.col,
             grid.cells.len(),
             xs.len().saturating_sub(1),
+        ) {
+            fill_rect(rgb, width, height, px, py, cw, ch, color);
+        } else if light_style2_header_cell(style_ls2, span.row) {
+            if let Some(color) = accent_ls2 {
+                fill_rect(rgb, width, height, px, py, cw, ch, color);
+            }
+        } else if light_style1_band_cell(style_ls1, span.row, span.col) {
+            if let Some(color) = accent_ls1 {
+                blend_rect(
+                    rgb,
+                    width,
+                    height,
+                    px,
+                    py,
+                    cw,
+                    ch,
+                    color,
+                    LIGHT_STYLE_1_BAND_ALPHA,
+                );
+            }
+        } else if light_style1_band_cell(style_ls3, span.row, span.col) {
+            if let Some(color) = accent_ls3 {
+                blend_rect(
+                    rgb,
+                    width,
+                    height,
+                    px,
+                    py,
+                    cw,
+                    ch,
+                    color,
+                    LIGHT_STYLE_1_BAND_ALPHA,
+                );
+            }
+        } else if let Some(color) = medium_style3_cell_fill(
+            style_ms3,
+            accent_ms3,
+            dk1_ms3,
+            span.row,
+            span.col,
+            xs.len().saturating_sub(1),
+            grid.cells.len(),
+        ) {
+            fill_rect(rgb, width, height, px, py, cw, ch, color);
+        } else if let Some(color) = dark_style1_cell_fill(
+            style_dk1,
+            accent_dk1,
+            dk1_dk1,
+            span.row,
+            span.col,
+            xs.len().saturating_sub(1),
+            grid.cells.len(),
         ) {
             fill_rect(rgb, width, height, px, py, cw, ch, color);
         }
@@ -8711,6 +8779,58 @@ fn paint_table(
         }
         if look.last_row {
             paint_medium_style2_last_row_top_bar(rgb, width, height, &xs, &ys, dpi, &grid);
+        }
+    }
+    if style_ms3.is_some_and(|look| look.first_row && look.band_row) {
+        if let Some(color) = dk1_ms3 {
+            paint_medium_style3_dk1_bars(rgb, width, height, &xs, &ys, dpi, &grid, color);
+            if style_ms3.is_some_and(|look| look.last_row) {
+                paint_medium_style1_last_row_top_bar(
+                    rgb, width, height, &xs, &ys, dpi, &grid, color,
+                );
+            }
+        }
+    }
+    if let Some(look) = style_dk1 {
+        if look.first_row && look.band_row {
+            paint_dark_style1_header_bottom_bar(rgb, width, height, &xs, &ys, dpi, &grid);
+            if look.last_row {
+                paint_dark_style1_white_h_bar(
+                    rgb,
+                    width,
+                    height,
+                    &xs,
+                    &ys,
+                    dpi,
+                    &grid,
+                    ys.len().saturating_sub(2),
+                );
+            }
+            if look.first_col {
+                paint_dark_style1_inner_col_bar(
+                    rgb, width, height, &xs, &ys, dpi, &grid, 1, look.last_row,
+                );
+            }
+            if look.last_col && xs.len() >= 3 {
+                paint_dark_style1_inner_col_bar(
+                    rgb,
+                    width,
+                    height,
+                    &xs,
+                    &ys,
+                    dpi,
+                    &grid,
+                    xs.len() - 2,
+                    look.last_row,
+                );
+            }
+        }
+    }
+    if style_dk2.is_some_and(|look| look.last_row) {
+        if let Some(colors) = colors_dk2 {
+            paint_medium_style1_last_row_top_bar(
+                rgb, width, height, &xs, &ys, dpi, &grid, colors.bar,
+            );
         }
     }
     if should_paint_default_table_grid(tbl) {
@@ -8760,6 +8880,90 @@ fn paint_table(
                 );
             }
         }
+    } else if let Some(color) = accent_ls2 {
+        if !table_has_explicit_cell_line(tbl) {
+            let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
+            let mut horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
+            // Official lastRow top is the Medium Style 1 double bar in the
+            // header-slot color, not the 50% insideH grid and not a fixed dk1 bar.
+            let ls2_last_row_top = style_ls2
+                .is_some_and(|look| look.first_row && look.band_row && look.last_row)
+                && ys.len() >= 3;
+            if ls2_last_row_top {
+                let edge_index = ys.len() - 2;
+                if edge_index < horizontal_runs.len() {
+                    horizontal_runs[edge_index] = Vec::new();
+                }
+            }
+            paint_default_table_grid(
+                rgb,
+                width,
+                height,
+                &xs,
+                &ys,
+                dpi,
+                &vertical_runs,
+                &horizontal_runs,
+                color,
+                false,
+            );
+            if ls2_last_row_top {
+                paint_medium_style1_last_row_top_bar(
+                    rgb, width, height, &xs, &ys, dpi, &grid, color,
+                );
+            }
+        }
+    } else if let Some(color) = accent_ls3 {
+        if !table_has_explicit_cell_line(tbl) {
+            let vertical_runs = default_grid_vertical_runs(&grid, &ys, xs.len());
+            let mut horizontal_runs = default_grid_horizontal_runs(&grid, &xs, ys.len());
+            // Official lastRow top replaces the 50% insideH line with the
+            // Medium Style 1 double bar in the header-slot color, not a fixed dk1 bar.
+            let ls3_last_row_top = style_ls3
+                .is_some_and(|look| look.first_row && look.band_row && look.last_row)
+                && ys.len() >= 3;
+            if ls3_last_row_top {
+                let edge_index = ys.len() - 2;
+                if edge_index < horizontal_runs.len() {
+                    horizontal_runs[edge_index] = Vec::new();
+                }
+            }
+            paint_default_table_grid(
+                rgb,
+                width,
+                height,
+                &xs,
+                &ys,
+                dpi,
+                &vertical_runs,
+                &horizontal_runs,
+                color,
+                true,
+            );
+            if style_ls3.is_some_and(|look| look.first_row) {
+                paint_light_style3_header_bottom_bar(rgb, width, height, &xs, &ys, dpi, &grid, color);
+            }
+            if ls3_last_row_top {
+                paint_medium_style1_last_row_top_bar(
+                    rgb, width, height, &xs, &ys, dpi, &grid, color,
+                );
+            }
+        }
+    } else if let Some(color) = accent_ls1 {
+        if !table_has_explicit_cell_line(tbl) {
+            paint_light_style1_grid(
+                rgb,
+                width,
+                height,
+                &xs,
+                &ys,
+                dpi,
+                &grid,
+                color,
+                style_ls1.is_some_and(|look| look.first_row),
+                style_ls1.is_some_and(|look| look.last_row),
+            );
+        }
     }
     paint_explicit_table_borders(pkg, part, &grid, &xs, &ys, dpi, rgb, width, height);
     for span in &grid.spans {
@@ -8779,7 +8983,17 @@ fn paint_table(
                 grid.cells.len(),
                 xs.len().saturating_sub(1),
             ) || medium_style1_header_text(style1, span.row)
-                || dark_style2_header_text(style_dk2, span.row),
+                || dark_style2_header_text(style_dk2, span.row)
+                || light_style2_header_text(style_ls2, span.row)
+                || medium_style3_header_text(style_ms3, span.row)
+                || medium_style3_side_text(
+                    style_ms3,
+                    span.row,
+                    span.col,
+                    grid.cells.len(),
+                    xs.len().saturating_sub(1),
+                )
+                || dark_style1_header_text(style_dk1, span.row),
             medium_style1_emphasis_bold(
                 style1,
                 span.row,
@@ -8792,7 +9006,18 @@ fn paint_table(
                 span.col,
                 grid.cells.len(),
                 xs.len().saturating_sub(1),
-            ),
+            ) || dark_style1_emphasis_bold(style_dk1, span.row, grid.cells.len())
+                || medium_style3_emphasis_bold(
+                    style_ms3,
+                    span.row,
+                    span.col,
+                    grid.cells.len(),
+                    xs.len().saturating_sub(1),
+                )
+                || light_style_last_row_bold(style_ls1, span.row, grid.cells.len())
+                || light_style_last_row_bold(style_ls2, span.row, grid.cells.len())
+                || light_style_last_row_bold(style_ls3, span.row, grid.cells.len()),
+            dark_style1_light_text(style_dk1, span.row),
             px,
             py,
             cw,
@@ -9794,13 +10019,53 @@ fn medium_style4_scheme(id: &str) -> Option<&'static str> {
 
 /// MS-OE376 Dark Style 2 底样式。官方锁定：表头等于 dk1 本色，正文带是已有 60%/80% 线性 sRGB tint，无白条。
 /// firstCol / lastRow / lastCol 不改填色。双槽 Accent 变体不发明。
-const DARK_STYLE_2_SCHEMES: &[(&str, &str)] = &[
-    ("{5202B0CA-FC54-4496-8BCA-5EF66A818D29}", "dk1"),
+const DARK_STYLE_2_SCHEMES: &[(&str, &str, &str)] = &[
+    // MS-OE376: 底样式两槽都是 dk1；Accent 变体表头/正文用一对 accent，末行顶边仍是 dk1。
+    ("{5202B0CA-FC54-4496-8BCA-5EF66A818D29}", "dk1", "dk1"),
+    ("{0660B408-B3CF-4A94-85FC-2B1E0A45F4A2}", "accent2", "accent1"),
+    ("{91EBBBCC-DAD2-459C-BE2E-F6DE35CF9A28}", "accent4", "accent3"),
+    ("{46F890A9-2807-4EBB-B81D-B2AA78EC7F39}", "accent6", "accent5"),
 ];
 
-fn dark_style2_scheme(id: &str) -> Option<&'static str> {
+fn dark_style2_scheme(id: &str) -> Option<(&'static str, &'static str)> {
     let id = id.trim();
     DARK_STYLE_2_SCHEMES
+        .iter()
+        .find(|(guid, _, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, header, body)| (*header, *body))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DarkStyle2Colors {
+    header: [u8; 3],
+    body: [u8; 3],
+    bar: [u8; 3],
+}
+
+/// MS-OE376 Light Style 1：底样式用 tx1/dk1，Accent 1–6 把 tx1 换成对应 accent。
+/// 官方锁定（firstRow+bandRow）：表头和奇数正文行不填色（露出页底）；
+/// 偶数正文行把主题槽以 20%（alpha=20000）sRGB source-over 叠在已有页底上。
+/// 无单元格显式边线时，复用已有 2px、50% source-over 网格，颜色为主题槽，
+/// 只画上下外框横线和表头底边横线，不画竖线，也不画其它横向内线。
+/// firstRow=0 / bandRow=0、firstCol / lastRow / lastCol 以及 Themed 家族不发明。
+/// Dark Style 1 见各自方案，不走这条横线网格。
+/// Medium Style 3 见各自方案，不走这条横线网格。
+/// Light Style 2 / 3 见各自方案，不走这条横线网格。
+const LIGHT_STYLE_1_SCHEMES: &[(&str, &str)] = &[
+    ("{3B4B98B0-60AC-42C2-AFA5-B58CD77FA1E5}", "accent1"),
+    ("{0E3FDE45-AF77-4B5C-9715-49D594BDF05E}", "accent2"),
+    ("{C083E6E3-FA7D-4D7B-A595-EF9225AFEA82}", "accent3"),
+    ("{D27102A9-8310-4765-A935-A1911B00CA55}", "accent4"),
+    ("{5FD0F851-EC5A-4D38-B0AD-8093EC10F338}", "accent5"),
+    ("{68D230F3-CF80-4859-8CE7-A43EE81993B5}", "accent6"),
+    ("{9D7B26C5-4107-4FEC-AEDC-1716B250A1EF}", "dk1"),
+];
+
+const LIGHT_STYLE_1_BAND_ALPHA: u8 = 51; // 20% = OOXML alpha 20000
+
+fn light_style1_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    LIGHT_STYLE_1_SCHEMES
         .iter()
         .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
         .map(|(_, slot)| *slot)
@@ -9874,8 +10139,32 @@ fn medium_style4_look(tbl: &Element) -> Option<MediumStyle2Look> {
     table_style_look(tbl, medium_style4_scheme)
 }
 
+fn dark_style2_known_id(id: &str) -> Option<&'static str> {
+    dark_style2_scheme(id).map(|_| "dk2")
+}
+
 fn dark_style2_look(tbl: &Element) -> Option<MediumStyle2Look> {
-    table_style_look(tbl, dark_style2_scheme)
+    table_style_look(tbl, dark_style2_known_id)
+}
+
+fn light_style1_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, light_style1_scheme)
+}
+
+fn light_style2_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, light_style2_scheme)
+}
+
+fn light_style3_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, light_style3_scheme)
+}
+
+fn medium_style3_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, medium_style3_scheme)
+}
+
+fn dark_style1_look(tbl: &Element) -> Option<MediumStyle2Look> {
+    table_style_look(tbl, dark_style1_scheme)
 }
 
 fn table_style_look(
@@ -9928,12 +10217,78 @@ fn medium_style4_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
     theme_scheme_color(pkg, medium_style4_scheme(&id)?)
 }
 
-fn dark_style2_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+fn dark_style2_colors(pkg: &Package, tbl: &Element) -> Option<DarkStyle2Colors> {
     let id = tbl
         .child_by_local("tblPr")?
         .child_by_local("tableStyleId")?
         .text_content();
-    theme_scheme_color(pkg, dark_style2_scheme(&id)?)
+    let (header_slot, body_slot) = dark_style2_scheme(&id)?;
+    Some(DarkStyle2Colors {
+        header: theme_scheme_color(pkg, header_slot)?,
+        body: theme_scheme_color(pkg, body_slot)?,
+        bar: theme_scheme_color(pkg, "dk1")?,
+    })
+}
+
+fn light_style1_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let pr = tbl.child_by_local("tblPr")?;
+    let id = pr.child_by_local("tableStyleId")?.text_content();
+    theme_scheme_color(pkg, light_style1_scheme(&id)?)
+}
+
+/// Light Style 2：官方 firstRow+bandRow 表头填主题槽本色，正文即使打开 bandRow 也不填色。
+/// 无单元格显式边线时，网格复用已有 2px、50% 主题槽路径，拓扑与 Medium Style 1 相同：
+/// 外框和全部横线，不画竖向内线。表头在 run 没写字色时用白色。
+/// firstRow=0 / bandRow=0、firstCol / lastRow / lastCol / bandCol 不发明。
+const LIGHT_STYLE_2_SCHEMES: &[(&str, &str)] = &[
+    ("{69012ECD-51FC-41F1-AA8D-1B2483CD663E}", "accent1"),
+    ("{72833802-FEF1-4C79-8D5D-14CF1EAF98D9}", "accent2"),
+    ("{F2DE63D5-997A-4646-A377-4702673A728D}", "accent3"),
+    ("{17292A2E-F333-43FB-9621-5CBBE7FDCDCB}", "accent4"),
+    ("{5A111915-BE36-4E01-A7E5-04B1672EAD32}", "accent5"),
+    ("{912C8C85-51F0-491E-9774-3900AFEF0FD7}", "accent6"),
+    ("{7E9639D4-E3E2-4D34-9284-5A2195B3D0D7}", "dk1"),
+];
+
+fn light_style2_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    LIGHT_STYLE_2_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
+
+fn light_style2_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let pr = tbl.child_by_local("tblPr")?;
+    let id = pr.child_by_local("tableStyleId")?.text_content();
+    theme_scheme_color(pkg, light_style2_scheme(&id)?)
+}
+
+/// Light Style 3：官方 firstRow+bandRow 填色与 Light Style 1 相同（表头不填，偶数正文行 20% 叠色）。
+/// 网格复用已有 2px、50% 主题槽完整横竖路径；另在表头底边以格线为中线画 2 像素主题槽本色实条，
+/// 覆盖该处原 50% 网格。表头字色仍黑。firstRow=0 / bandRow=0 以及其它旗标不发明。
+const LIGHT_STYLE_3_SCHEMES: &[(&str, &str)] = &[
+    ("{BC89EF96-8CEA-46FF-86C4-4CE0E7609802}", "accent1"),
+    ("{5DA37D80-6434-44D0-A028-1B22A696006F}", "accent2"),
+    ("{8799B23B-EC83-4686-B30A-512413B5E67A}", "accent3"),
+    ("{ED083AE6-46FA-4A59-8FB0-9F97EB10719F}", "accent4"),
+    ("{BDBED569-4797-4DF1-A0F4-6AAB3CD982D8}", "accent5"),
+    ("{E8B1032C-EA38-4F05-BA0D-38AFFFC7BED3}", "accent6"),
+    ("{616DA210-FB5B-4158-B5E0-FEB733F419BA}", "dk1"),
+];
+
+fn light_style3_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    LIGHT_STYLE_3_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
+
+fn light_style3_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let pr = tbl.child_by_local("tblPr")?;
+    let id = pr.child_by_local("tableStyleId")?.text_content();
+    theme_scheme_color(pkg, light_style3_scheme(&id)?)
 }
 
 
@@ -9962,9 +10317,40 @@ fn tint_toward_white_linear_srgb(rgb: [u8; 3], t: f64) -> [u8; 3] {
     rgb.map(|c| linear_to_srgb8(srgb8_to_linear(c) * (1.0 - t) + t))
 }
 
+fn shade_toward_black_linear_srgb(rgb: [u8; 3], t: f64) -> [u8; 3] {
+    rgb.map(|c| linear_to_srgb8(srgb8_to_linear(c) * (1.0 - t)))
+}
+
 const MEDIUM_STYLE2_BAND1_TINT: f64 = 0.60;
 const MEDIUM_STYLE2_BAND2_TINT: f64 = 0.80;
 const MEDIUM_STYLE2_HEADER_BAR_PX: i32 = 2;
+
+fn style_body_band1(look: MediumStyle2Look, row_index: usize, col_index: usize) -> Option<bool> {
+    // Official PowerPoint 16: band1 is the even body row and/or even column.
+    // When both bandRow and bandCol are on, a cell is band1 if either strip
+    // says so (OR). Official does not paint a third blended intersection color.
+    let row_band1 = if look.band_row {
+        let body = if look.first_row {
+            row_index.checked_sub(1)?
+        } else {
+            row_index
+        };
+        Some(body % 2 == 0)
+    } else {
+        None
+    };
+    let col_band1 = if look.band_col {
+        Some(col_index % 2 == 0)
+    } else {
+        None
+    };
+    match (row_band1, col_band1) {
+        (Some(row), Some(col)) => Some(row || col),
+        (Some(row), None) => Some(row),
+        (None, Some(col)) => Some(col),
+        (None, None) => None,
+    }
+}
 
 fn medium_style2_cell_fill(
     style: Option<MediumStyle2Look>,
@@ -9988,21 +10374,8 @@ fn medium_style2_cell_fill(
     if look.last_col && col_count > 0 && col_index + 1 == col_count {
         return Some(accent);
     }
-    if look.band_row {
-        let body = if look.first_row {
-            row_index.checked_sub(1)?
-        } else {
-            row_index
-        };
-        let t = if body % 2 == 0 {
-            MEDIUM_STYLE2_BAND1_TINT
-        } else {
-            MEDIUM_STYLE2_BAND2_TINT
-        };
-        return Some(tint_toward_white_linear_srgb(accent, t));
-    }
-    if look.band_col {
-        let t = if col_index % 2 == 0 {
+    if let Some(even) = style_body_band1(look, row_index, col_index) {
+        let t = if even {
             MEDIUM_STYLE2_BAND1_TINT
         } else {
             MEDIUM_STYLE2_BAND2_TINT
@@ -10036,16 +10409,8 @@ fn medium_style1_cell_fill(
         return Some(accent);
     }
     // 官方 firstCol / lastRow / lastCol 不把格子改成主题色。
-    if look.band_row {
-        let body = if look.first_row {
-            row_index.checked_sub(1)?
-        } else {
-            row_index
-        };
-        return Some(medium_style1_band_color(accent, body % 2 == 0));
-    }
-    if look.band_col {
-        return Some(medium_style1_band_color(accent, col_index % 2 == 0));
+    if let Some(even) = style_body_band1(look, row_index, col_index) {
+        return Some(medium_style1_band_color(accent, even));
     }
     if look.first_row {
         // firstRow 开、带色关：正文为白。
@@ -10088,26 +10453,29 @@ fn medium_style4_cell_fill(
     style: Option<MediumStyle2Look>,
     accent: Option<[u8; 3]>,
     row_index: usize,
-    _col_index: usize,
+    col_index: usize,
     _row_count: usize,
     _col_count: usize,
 ) -> Option<[u8; 3]> {
     let look = style?;
     let accent = accent?;
-    // 只锁定官方已导出的 firstRow + bandRow。firstRow=0 或 bandRow=0 不发明。
-    if !look.first_row || !look.band_row {
-        return None;
-    }
-    if row_index == 0 {
+    // Official PowerPoint 16: wholeTbl / firstRow are the 80% linear-sRGB tint;
+    // band1H / band1V are the 60% tint. firstRow covers row 0; bandRow starts
+    // after the header, or at row 0 when firstRow is off. bandCol without
+    // bandRow uses the same 60%/80% on even/odd columns. Both band flags on
+    // use OR of the two band1 strips, not a third blended color.
+    if look.first_row && row_index == 0 {
         return Some(tint_toward_white_linear_srgb(accent, MEDIUM_STYLE2_BAND2_TINT));
     }
-    let body = row_index.checked_sub(1)?;
-    let t = if body % 2 == 0 {
-        MEDIUM_STYLE2_BAND1_TINT
-    } else {
-        MEDIUM_STYLE2_BAND2_TINT
-    };
-    Some(tint_toward_white_linear_srgb(accent, t))
+    if let Some(even) = style_body_band1(look, row_index, col_index) {
+        let t = if even {
+            MEDIUM_STYLE2_BAND1_TINT
+        } else {
+            MEDIUM_STYLE2_BAND2_TINT
+        };
+        return Some(tint_toward_white_linear_srgb(accent, t));
+    }
+    Some(tint_toward_white_linear_srgb(accent, MEDIUM_STYLE2_BAND2_TINT))
 }
 
 fn dark_style2_band_color(accent: [u8; 3], even: bool) -> [u8; 3] {
@@ -10121,32 +10489,24 @@ fn dark_style2_band_color(accent: [u8; 3], even: bool) -> [u8; 3] {
 
 fn dark_style2_cell_fill(
     style: Option<MediumStyle2Look>,
-    accent: Option<[u8; 3]>,
+    colors: Option<DarkStyle2Colors>,
     row_index: usize,
     col_index: usize,
     _row_count: usize,
     _col_count: usize,
 ) -> Option<[u8; 3]> {
     let look = style?;
-    let accent = accent?;
+    let colors = colors?;
     if look.first_row && row_index == 0 {
-        return Some(accent);
+        return Some(colors.header);
     }
-    // 官方 firstCol / lastRow / lastCol 不把格子改成主题色。lastRow 顶边黑条不发明。
-    if look.band_row {
-        let body = if look.first_row {
-            row_index.checked_sub(1)?
-        } else {
-            row_index
-        };
-        return Some(dark_style2_band_color(accent, body % 2 == 0));
-    }
-    if look.band_col {
-        return Some(dark_style2_band_color(accent, col_index % 2 == 0));
+    // firstCol / lastRow / lastCol 不改填色。末行顶边黑条另画，且 Accent 变体仍用 dk1。
+    if let Some(even) = style_body_band1(look, row_index, col_index) {
+        return Some(dark_style2_band_color(colors.body, even));
     }
     if look.first_row {
         // firstRow 开、带色关：正文为 80% tint。
-        return Some(tint_toward_white_linear_srgb(accent, MEDIUM_STYLE2_BAND2_TINT));
+        return Some(tint_toward_white_linear_srgb(colors.body, MEDIUM_STYLE2_BAND2_TINT));
     }
     None
 }
@@ -10163,6 +10523,453 @@ fn dark_style2_emphasis_bold(
     col_count: usize,
 ) -> bool {
     medium_style1_emphasis_bold(style, row_index, col_index, row_count, col_count)
+}
+
+fn light_style1_band_cell(style: Option<MediumStyle2Look>, row_index: usize, col_index: usize) -> bool {
+    let Some(look) = style else {
+        return false;
+    };
+    // 只锁定 firstRow+bandRow：表头不填，正文从首行之后起算，偶数行 20% 叠色。
+    // 同时打开 bandCol 时，偶数列同样叠色（与 band1 行做 OR），不发明第三种混色。
+    if !(look.first_row && look.band_row) {
+        return false;
+    }
+    style_body_band1(look, row_index, col_index).unwrap_or(false)
+}
+
+fn light_style_last_row_bold(
+    style: Option<MediumStyle2Look>,
+    row_index: usize,
+    row_count: usize,
+) -> bool {
+    // Official lastRow letters stay black and are bold. firstCol bold-only
+    // was not official-exported with letters; do not invent a side fill or
+    // a firstCol text path here.
+    style.is_some_and(|look| {
+        look.first_row
+            && look.band_row
+            && look.last_row
+            && row_count > 0
+            && row_index + 1 == row_count
+    })
+}
+
+fn light_style2_header_cell(style: Option<MediumStyle2Look>, row_index: usize) -> bool {
+    // 只锁定 firstRow+bandRow：表头填主题槽本色，不发明其它旗标下的填色。
+    style.is_some_and(|look| look.first_row && look.band_row && row_index == 0)
+}
+
+fn light_style2_header_text(style: Option<MediumStyle2Look>, row_index: usize) -> bool {
+    light_style2_header_cell(style, row_index)
+}
+
+/// Medium Style 3：官方 firstRow+bandRow 表头填主题槽本色；正文偶数行固定为 dk1 的
+/// 80% 线性 sRGB tint，奇数行为白，不随 Accent 变体改成主题槽带。没有竖线和正文内横线。
+/// 上下外框和表头底边各画 2 像素实心 dk1 条（以格线为中线）。表头用白色字。
+/// 不发明条带外侧那一像素抗锯齿或 50% 边。打开 lastRow 时末行仍白并加固定 dk1 双线；
+/// 打开 firstCol 或 lastCol 时正文侧列改为主题槽本色。同时打开侧列与 lastRow 时，
+/// 官方末行交格仍走 lastRow 白底，不改成侧列主题槽填色。firstRow=0 / bandRow=0 不发明。
+const MEDIUM_STYLE_3_SCHEMES: &[(&str, &str)] = &[
+    ("{6E25E649-3F16-4E02-A733-19D2CDBF48F0}", "accent1"),
+    ("{85BE263C-DBD7-4A20-BB59-AAB30ACAA65A}", "accent2"),
+    ("{EB344D84-9AFB-497E-A393-DC336BA19D2E}", "accent3"),
+    ("{EB9631B5-78F2-41C9-869B-9F39066F8104}", "accent4"),
+    ("{74C1A8A3-306A-4EB7-A6B1-4F7E0EB9C5D6}", "accent5"),
+    ("{2A488322-F2BA-4B5B-9748-0D474271808F}", "accent6"),
+    ("{8EC20E35-A176-4012-BC5E-935CFFF8708E}", "dk1"),
+];
+
+fn medium_style3_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    MEDIUM_STYLE_3_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
+
+fn medium_style3_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let pr = tbl.child_by_local("tblPr")?;
+    let id = pr.child_by_local("tableStyleId")?.text_content();
+    theme_scheme_color(pkg, medium_style3_scheme(&id)?)
+}
+
+fn medium_style3_cell_fill(
+    style: Option<MediumStyle2Look>,
+    header: Option<[u8; 3]>,
+    dk1: Option<[u8; 3]>,
+    row_index: usize,
+    col_index: usize,
+    col_count: usize,
+    row_count: usize,
+) -> Option<[u8; 3]> {
+    let look = style?;
+    let header = header?;
+    let dk1 = dk1?;
+    if !(look.first_row && look.band_row) {
+        return None;
+    }
+    if row_index == 0 {
+        return Some(header);
+    }
+    // Official lastRow fill is lt1 (already the odd-body color). When firstCol
+    // or lastCol is also on, official lastRow fill still wins the corner; do not
+    // paint the header-slot side fill on the last row.
+    let last = look.last_row && row_count > 0 && row_index + 1 == row_count;
+    if !last {
+        let side = (look.first_col && col_index == 0)
+            || (look.last_col && col_count > 0 && col_index + 1 == col_count);
+        if side {
+            return Some(header);
+        }
+    }
+    match style_body_band1(look, row_index, col_index) {
+        Some(true) => Some(tint_toward_white_linear_srgb(dk1, MEDIUM_STYLE2_BAND2_TINT)),
+        Some(false) => Some([255, 255, 255]),
+        None => None,
+    }
+}
+
+fn medium_style3_header_text(style: Option<MediumStyle2Look>, row_index: usize) -> bool {
+    style.is_some_and(|look| look.first_row && look.band_row && row_index == 0)
+}
+
+fn medium_style3_side_text(
+    style: Option<MediumStyle2Look>,
+    row_index: usize,
+    col_index: usize,
+    row_count: usize,
+    col_count: usize,
+) -> bool {
+    style.is_some_and(|look| {
+        look.first_row
+            && look.band_row
+            && row_index > 0
+            && !(look.last_row && row_count > 0 && row_index + 1 == row_count)
+            && ((look.first_col && col_index == 0)
+                || (look.last_col && col_count > 0 && col_index + 1 == col_count))
+    })
+}
+
+fn medium_style3_emphasis_bold(
+    style: Option<MediumStyle2Look>,
+    row_index: usize,
+    col_index: usize,
+    row_count: usize,
+    col_count: usize,
+) -> bool {
+    style.is_some_and(|look| {
+        look.first_row
+            && look.band_row
+            && ((look.last_row && row_count > 0 && row_index + 1 == row_count)
+                || (row_index > 0
+                    && !(look.last_row && row_count > 0 && row_index + 1 == row_count)
+                    && ((look.first_col && col_index == 0)
+                        || (look.last_col && col_count > 0 && col_index + 1 == col_count))))
+    })
+}
+
+fn paint_medium_style3_dk1_bars(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+) {
+    // 官方上下外框和表头底边都以格线为中线画 2 像素实心 dk1 条。不发明外侧抗锯齿。
+    if ys.len() < 2 || xs.len() < 2 {
+        return;
+    }
+    let unit = dpi.px96_to_px_native(1);
+    if unit <= 0 {
+        return;
+    }
+    let last = ys.len() - 1;
+    paint_medium_style1_h_line(rgb, width, height, xs, ys[0] - unit, 0, unit * 2, grid, color);
+    if ys.len() >= 3 {
+        paint_medium_style1_h_line(rgb, width, height, xs, ys[1] - unit, 1, unit * 2, grid, color);
+    }
+    paint_medium_style1_h_line(
+        rgb,
+        width,
+        height,
+        xs,
+        ys[last] - unit,
+        last,
+        unit * 2,
+        grid,
+        color,
+    );
+}
+
+/// Dark Style 1：官方 firstRow+bandRow 表头始终填 dk1。底样式正文带是 dk1 的 60%/80%
+/// 线性 sRGB tint；Accent 变体正文偶数行把对应 accent 向黑做 40% 线性 sRGB shade，
+/// 奇数行填 accent 本色。没有竖线和正文内横线。表头底边以格线为中线画 2 像素实心白条，
+/// 不是 Medium Style 2 的 4 像素白条。不发明条带外侧那一像素抗锯齿或 50% 边。
+/// 表头加粗并用白色；正文未写 run 填色时也用白色，不加粗。
+/// 同时打开 bandCol 时按已有带1 行或列的 OR 填色，不发明第三种混色。
+/// 打开 lastRow 时末行填 dk1 的 40% 线性 sRGB tint（底样式）或 accent 的 60%
+/// 线性 sRGB shade（Accent，对应 dml shade 40000），字仍白并加粗；末行顶边
+/// 以格线为中线画 2 像素实心白条，不发明外侧抗锯齿。
+/// firstRow=0 / bandRow=0 不发明。同时打开 firstCol/lastCol 与 lastRow 时，
+/// 末行填色仍走 lastRow，内侧白条只画到末行顶边白条，不穿过末行格子。
+const DARK_STYLE_1_SCHEMES: &[(&str, &str)] = &[
+    ("{125E5076-3810-47DD-B79F-674D7AD40C01}", "accent1"),
+    ("{37CE84F3-28C3-443E-9E96-99CF82512B78}", "accent2"),
+    ("{D03447BB-5D67-496B-8E87-E561075AD55C}", "accent3"),
+    ("{E929F9F4-4A8F-4326-A1B4-22849713DDAB}", "accent4"),
+    ("{8FD4443E-F989-4FC4-A0C8-D5A2AF1F390B}", "accent5"),
+    ("{AF606853-7671-496A-8E4F-DF71F8EC918B}", "accent6"),
+    ("{E8034E78-7F5D-4C2E-B375-FC64B27BC917}", "dk1"),
+];
+
+const DARK_STYLE_1_BAND_SHADE: f64 = 0.40;
+/// Official lastRow accent fill is dml shade 40000, mapped like tint:
+/// physical = 1.0 - (dml / 100000) = 0.60.
+const DARK_STYLE_1_LAST_ROW_SHADE: f64 = 0.60;
+
+fn dark_style1_scheme(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    DARK_STYLE_1_SCHEMES
+        .iter()
+        .find(|(guid, _)| guid.eq_ignore_ascii_case(id))
+        .map(|(_, slot)| *slot)
+}
+
+fn dark_style1_accent_color(pkg: &Package, tbl: &Element) -> Option<[u8; 3]> {
+    let pr = tbl.child_by_local("tblPr")?;
+    let id = pr.child_by_local("tableStyleId")?.text_content();
+    theme_scheme_color(pkg, dark_style1_scheme(&id)?)
+}
+
+fn dark_style1_cell_fill(
+    style: Option<MediumStyle2Look>,
+    slot: Option<[u8; 3]>,
+    dk1: Option<[u8; 3]>,
+    row_index: usize,
+    col_index: usize,
+    col_count: usize,
+    row_count: usize,
+) -> Option<[u8; 3]> {
+    let look = style?;
+    let slot = slot?;
+    let dk1 = dk1?;
+    if !(look.first_row && look.band_row) {
+        return None;
+    }
+    if row_index == 0 {
+        return Some(dk1);
+    }
+    if look.last_row && row_count > 0 && row_index + 1 == row_count {
+        return if slot != dk1 {
+            Some(shade_toward_black_linear_srgb(
+                slot,
+                DARK_STYLE_1_LAST_ROW_SHADE,
+            ))
+        } else {
+            Some(tint_toward_white_linear_srgb(dk1, DARK_STYLE_1_BAND_SHADE))
+        };
+    }
+    let side = (look.first_col && col_index == 0)
+        || (look.last_col && col_count > 0 && col_index + 1 == col_count);
+    if side {
+        return if slot != dk1 {
+            Some(shade_toward_black_linear_srgb(slot, DARK_STYLE_1_BAND_SHADE))
+        } else {
+            Some(tint_toward_white_linear_srgb(dk1, DARK_STYLE_1_BAND_SHADE))
+        };
+    }
+    match style_body_band1(look, row_index, col_index) {
+        Some(true) if slot != dk1 => {
+            Some(shade_toward_black_linear_srgb(slot, DARK_STYLE_1_BAND_SHADE))
+        }
+        Some(false) if slot != dk1 => Some(slot),
+        Some(true) => Some(tint_toward_white_linear_srgb(dk1, MEDIUM_STYLE2_BAND1_TINT)),
+        Some(false) => Some(tint_toward_white_linear_srgb(dk1, MEDIUM_STYLE2_BAND2_TINT)),
+        None => None,
+    }
+}
+
+fn dark_style1_header_text(style: Option<MediumStyle2Look>, row_index: usize) -> bool {
+    style.is_some_and(|look| look.first_row && look.band_row && row_index == 0)
+}
+
+fn dark_style1_light_text(style: Option<MediumStyle2Look>, _row_index: usize) -> bool {
+    style.is_some_and(|look| look.first_row && look.band_row)
+}
+
+fn dark_style1_emphasis_bold(
+    style: Option<MediumStyle2Look>,
+    row_index: usize,
+    row_count: usize,
+) -> bool {
+    style.is_some_and(|look| {
+        look.first_row
+            && look.band_row
+            && look.last_row
+            && row_count > 0
+            && row_index + 1 == row_count
+    })
+}
+
+fn paint_dark_style1_white_h_bar(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+    edge_index: usize,
+) {
+    // 官方沿表头底边或末行顶边以格线为中线画 2 像素实心白条。不发明外侧抗锯齿或 50% 边。
+    if edge_index == 0 || edge_index + 1 >= ys.len() || xs.len() < 2 {
+        return;
+    }
+    let unit = dpi.px96_to_px_native(1);
+    if unit <= 0 {
+        return;
+    }
+    paint_medium_style1_h_line(
+        rgb,
+        width,
+        height,
+        xs,
+        ys[edge_index] - unit,
+        edge_index,
+        unit * 2,
+        grid,
+        WHITE,
+    );
+}
+
+fn paint_dark_style1_header_bottom_bar(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+) {
+    paint_dark_style1_white_h_bar(rgb, width, height, xs, ys, dpi, grid, 1);
+}
+
+fn paint_dark_style1_inner_col_bar(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+    edge_index: usize,
+    last_row: bool,
+) {
+    // 官方沿首列右侧或末列左侧格线，以格线为中线画 2 像素实心白条。
+    // 从表头底边白条画到表底，不穿过表头格子。打开 lastRow 时只画到末行顶边白条，
+    // 不穿过末行格子。不发明外侧抗锯齿。
+    if ys.len() < 3 || edge_index == 0 || edge_index + 1 >= xs.len() {
+        return;
+    }
+    let unit = dpi.px96_to_px_native(1);
+    if unit <= 0 {
+        return;
+    }
+    let x = xs[edge_index] - unit;
+    let rows = if last_row {
+        ys.len().saturating_sub(2)
+    } else {
+        ys.len() - 1
+    };
+    let mut i = 1usize;
+    while i < rows {
+        if merge_covers_vertical_edge(grid, i, edge_index) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        while i < rows && !merge_covers_vertical_edge(grid, i, edge_index) {
+            i += 1;
+        }
+        let y0 = if start == 1 { ys[1] - unit } else { ys[start] };
+        let y1 = ys[i];
+        fill_rect(rgb, width, height, x, y0, unit * 2, y1 - y0, WHITE);
+    }
+}
+
+fn paint_light_style3_header_bottom_bar(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+) {
+    // 官方沿表头底边以格线为中线画 2 像素主题槽本色实条，覆盖该处 50% 网格。
+    // 不发明格线外侧那一像素抗锯齿。
+    if ys.len() < 3 || xs.len() < 2 {
+        return;
+    }
+    let unit = dpi.px96_to_px_native(1);
+    if unit <= 0 {
+        return;
+    }
+    paint_medium_style1_h_line(
+        rgb,
+        width,
+        height,
+        xs,
+        ys[1] - unit,
+        1,
+        unit * 2,
+        grid,
+        color,
+    );
+}
+
+fn paint_light_style1_grid(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+    grid: &TableGrid<'_>,
+    color: [u8; 3],
+    first_row: bool,
+    last_row: bool,
+) {
+    // 官方只画上下外框横线和（firstRow 打开时）表头底边横线，竖线及其它内横线都不画。
+    // 打开 lastRow 时，末行顶边也走同一条 2 像素 50% 横线（以格线为中线）。
+    let vertical_runs = vec![Vec::new(); xs.len()];
+    let mut horizontal_runs = default_grid_horizontal_runs(grid, xs, ys.len());
+    let last = horizontal_runs.len().saturating_sub(1);
+    for (i, runs) in horizontal_runs.iter_mut().enumerate() {
+        let keep_outer = i == 0 || i == last;
+        let keep_header_bottom = first_row && i == 1;
+        let keep_last_row_top = first_row && last_row && last >= 2 && i == last - 1;
+        if !keep_outer && !keep_header_bottom && !keep_last_row_top {
+            *runs = Vec::new();
+        }
+    }
+    paint_default_table_grid(
+        rgb,
+        width,
+        height,
+        xs,
+        ys,
+        dpi,
+        &vertical_runs,
+        &horizontal_runs,
+        color,
+        false,
+    );
 }
 
 fn paint_medium_style2_header_bottom_bar(
@@ -10240,8 +11047,8 @@ fn paint_medium_style1_last_row_top_bar(
     accent: [u8; 3],
 ) {
     // 官方 Medium Style 1 打开 lastRow 时，末行顶边以格线为中线画两条 1 像素主题槽本色实线，
-    // 中间 2 像素空隙露出已有填色。不是 Medium Style 2 白条，也不是 Dark Style 2 黑条，
-    // 更不是表格显式复合线的交叉转角。
+    // 中间 2 像素空隙露出已有填色。不是 Medium Style 2 白条，也不是表格显式复合线的交叉转角。
+    // Dark Style 2 末行顶边复用这条路径，颜色固定为 dk1。
     if ys.len() < 3 || xs.len() < 2 {
         return;
     }
@@ -10337,6 +11144,7 @@ fn paint_cell_text(
     fonts: &MinorFonts,
     header: bool,
     emphasis_bold: bool,
+    light_text: bool,
     x: i32,
     y: i32,
     w: i32,
@@ -10363,7 +11171,16 @@ fn paint_cell_text(
     let anchor = pr.and_then(|el| el.attr("anchor")).unwrap_or("t");
     let mut lines = Vec::new();
     for para in tx.element_children().filter(|el| el.local_name() == "p") {
-        lines.extend(cell_lines(pkg, part, para, fonts, header, emphasis_bold, dpi));
+        lines.extend(cell_lines(
+            pkg,
+            part,
+            para,
+            fonts,
+            header,
+            emphasis_bold,
+            light_text,
+            dpi,
+        ));
     }
     paint_text_block(
         &lines,
@@ -10386,10 +11203,11 @@ fn cell_lines(
     fonts: &MinorFonts,
     header: bool,
     emphasis_bold: bool,
+    light_text: bool,
     dpi: RenderDpi,
 ) -> Vec<TextLine> {
     let rpr = run_rpr(para);
-    para_lines(pkg, part, para, dpi, None)
+    para_lines(pkg, part, para, dpi, None, None)
         .into_iter()
         .map(|mut line| {
             if line.latin.is_empty() {
@@ -10401,7 +11219,8 @@ fn cell_lines(
             if (header || emphasis_bold) && rpr.and_then(|el| el.attr("b")).is_none() {
                 line.bold = true;
             }
-            if header && rpr.and_then(|el| el.child_by_local("solidFill")).is_none() {
+            if (header || light_text) && rpr.and_then(|el| el.child_by_local("solidFill")).is_none()
+            {
                 line.color = [255, 255, 255];
             }
             line
@@ -10418,7 +11237,7 @@ fn cell_line(
     header: bool,
     dpi: RenderDpi,
 ) -> Option<TextLine> {
-    cell_lines(pkg, part, para, fonts, header, false, dpi)
+    cell_lines(pkg, part, para, fonts, header, false, false, dpi)
         .into_iter()
         .next()
 }
@@ -10466,7 +11285,7 @@ fn paint_tx(
     let default_color = style_font_rgba(pkg, part, sp);
     let mut lines: Vec<TextLine> = Vec::new();
     for para in tx.element_children().filter(|el| el.local_name() == "p") {
-        lines.extend(para_lines(pkg, part, para, dpi, default_color));
+        lines.extend(para_lines(pkg, part, para, dpi, default_color, tx.child_by_local("lstStyle")));
     }
     paint_text_block(
         &lines,
@@ -10534,28 +11353,66 @@ fn paint_text_block(
                 "r" => f64::from(right) - tw,
                 _ => line_left + indent,
             };
-            let spans = face_spans(line, piece);
-            let line_ascent = spans
+            let spans = sized_spans(line, piece);
+            let mut line_ascent = spans
                 .iter()
-                .filter_map(|(name, _)| {
-                    open_slide_face(line, name).map(|face| face.line_height())
+                .filter_map(|(name, _, px)| {
+                    open_slide_face_px(line, name, *px).map(|face| face.line_height())
                 })
                 .fold(0.0f64, f64::max);
-            for (name, span) in spans {
-                let Some(face) = open_slide_face(line, &name) else {
-                    continue;
-                };
-                let draw_top = cursor_y + (line_ascent - face.line_height());
-                // 幻灯片独立路径：Windows 单元格基线，不改图表共用的 typographic draw。
-                face.draw_slide(&span, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
-                    let cov = if line.alpha == 255 {
-                        cov
-                    } else {
-                        ((u16::from(cov) * u16::from(line.alpha) + 127) / 255) as u8
+            // Official cap=small keeps the original 18 pt typo baseline even
+            // when every letter is painted at 14.4 pt.
+            if line.small_cap_px > 0.0 {
+                if let Some((name, _, _)) = spans.first() {
+                    if let Some(face) = open_slide_face(line, name) {
+                        line_ascent = line_ascent.max(face.line_height());
+                    }
+                }
+            }
+            if line.spc_px <= 0.0 {
+                for (name, span, px) in spans {
+                    let Some(face) = open_slide_face_px(line, &name, px) else {
+                        continue;
                     };
-                    blend(rgb, width, height, cx, cy, ink, cov);
-                });
-                cursor_x += face.width(&span);
+                    let draw_top = cursor_y + (line_ascent - face.line_height()) + line.baseline_dy;
+                    // 幻灯片独立路径：Windows 单元格基线，不改图表共用的 typographic draw。
+                    face.draw_slide(&span, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
+                        let cov = if line.alpha == 255 {
+                            cov
+                        } else {
+                            ((u16::from(cov) * u16::from(line.alpha) + 127) / 255) as u8
+                        };
+                        blend(rgb, width, height, cx, cy, ink, cov);
+                    });
+                    cursor_x += face.width(&span);
+                }
+            } else {
+                let mut chars = Vec::new();
+                for (name, span, px) in &spans {
+                    for ch in span.chars() {
+                        chars.push((name.as_str(), ch, *px));
+                    }
+                }
+                let last = chars.len().saturating_sub(1);
+                for (index, (name, ch, px)) in chars.iter().enumerate() {
+                    let Some(face) = open_slide_face_px(line, name, *px) else {
+                        continue;
+                    };
+                    let glyph = ch.to_string();
+                    let draw_top = cursor_y + (line_ascent - face.line_height()) + line.baseline_dy;
+                    face.draw_slide(&glyph, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
+                        let cov = if line.alpha == 255 {
+                            cov
+                        } else {
+                            ((u16::from(cov) * u16::from(line.alpha) + 127) / 255) as u8
+                        };
+                        blend(rgb, width, height, cx, cy, ink, cov);
+                    });
+                    cursor_x += face.width(&glyph);
+                    if index != last {
+                        cursor_x += line.spc_px;
+                    }
+                }
             }
         }
         cursor_y += em;
@@ -10580,6 +11437,70 @@ struct TextLine {
     margin_left: f64,
     first_indent: f64,
     alpha: u8,
+    spc_px: f64,
+    small_cap_px: f32,
+    small_cap: Vec<bool>,
+    baseline_dy: f64,
+}
+
+
+fn bullet_char_prefix(ppr: Option<&Element>) -> Option<String> {
+    // Official buChar on a short unwrapped text-box Hello is typo-identical
+    // to painting that one character immediately before the run text.
+    // buFont typeface=Calibri was a no-op versus the run font. Other bullet
+    // marks, including buAutoNum, are not invented.
+    let ppr = ppr?;
+    let mut ch = None;
+    for child in ppr.element_children() {
+        match child.local_name() {
+            "buChar" => {
+                if ch.is_some() || child.element_children().next().is_some() {
+                    return None;
+                }
+                let Some(raw) = child.attr("char") else {
+                    return None;
+                };
+                if raw.chars().count() != 1 {
+                    return None;
+                }
+                for (name, _) in child.attrs.iter() {
+                    let local = name.rsplit(':').next().unwrap_or(name);
+                    if local != "char" {
+                        return None;
+                    }
+                }
+                ch = Some(raw.to_string());
+            }
+            "buFont" => {
+                if child.element_children().next().is_some() {
+                    return None;
+                }
+                let mut typeface = None;
+                for (name, value) in child.attrs.iter() {
+                    let local = name.rsplit(':').next().unwrap_or(name);
+                    if local != "typeface" || typeface.is_some() {
+                        return None;
+                    }
+                    typeface = Some(value.as_str());
+                }
+                if typeface != Some("Calibri") {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    ch
+}
+
+
+fn lst_lvl1_def_rpr<'a>(lst: Option<&'a Element>, ppr: Option<&Element>) -> Option<&'a Element> {
+    let lvl = ppr.and_then(|el| el.attr("lvl")).unwrap_or("0");
+    if lvl != "0" {
+        return None;
+    }
+    lst.and_then(|el| el.child_by_local("lvl1pPr"))
+        .and_then(|el| el.child_by_local("defRPr"))
 }
 
 fn para_lines(
@@ -10588,6 +11509,7 @@ fn para_lines(
     para: &Element,
     dpi: RenderDpi,
     default_color: Option<([u8; 3], u8)>,
+    lst: Option<&Element>,
 ) -> Vec<TextLine> {
     let ppr = para.child_by_local("pPr");
     let align = ppr
@@ -10607,7 +11529,9 @@ fn para_lines(
         .map(|emu| emu_f(emu, dpi))
         .unwrap_or(0.0);
     let mut lines = Vec::new();
-    let mut text = String::new();
+    // Official typo-prepend of buChar (no added space) on a short unwrapped
+    // text-box line. buAutoNum and hanging-indent packing are not invented.
+    let mut text = bullet_char_prefix(ppr).unwrap_or_default();
     let mut rpr: Option<&Element> = None;
     let mut flush = |text: &mut String, rpr: &mut Option<&Element>| {
         if text.trim().is_empty() {
@@ -10623,6 +11547,7 @@ fn para_lines(
             pkg,
             part,
             default_color,
+            typo_def_rpr(ppr, lst),
         ));
     };
     for child in para.element_children() {
@@ -10630,7 +11555,21 @@ fn para_lines(
             "r" | "fld" => {
                 if let Some(t) = child.child_by_local("t") {
                     if rpr.is_none() {
-                        rpr = child.child_by_local("rPr");
+                        // Official pPr defRPr, then lstStyle lvl1pPr defRPr
+                        // (default level 0), is typo-identical to the same
+                        // attributes on a:rPr when the run has no rPr.
+                        // A partial run rPr still wins on attributes it
+                        // writes, including explicit off values; missing
+                        // sz, solidFill, latin, cap, baseline, spc, b, or i
+                        // are filled from that same defRPr (official
+                        // typo-identical to the completed rPr). Official
+                        // lstStyle defPPr defRPr was a no-op and is not
+                        // invented. Other list levels and unmeasured
+                        // merged attributes (including ea) are not invented.
+                        rpr = child
+                            .child_by_local("rPr")
+                            .or_else(|| ppr.and_then(|el| el.child_by_local("defRPr")))
+                            .or_else(|| lst_lvl1_def_rpr(lst, ppr));
                     }
                     text.push_str(&t.text_content());
                 }
@@ -10658,7 +11597,40 @@ fn para_lines(
 
 #[cfg(test)]
 fn para_line(pkg: &Package, part: &str, para: &Element, dpi: RenderDpi) -> Option<TextLine> {
-    para_lines(pkg, part, para, dpi, None).into_iter().next()
+    para_lines(pkg, part, para, dpi, None, None).into_iter().next()
+}
+
+
+fn typo_def_rpr<'a>(ppr: Option<&'a Element>, lst: Option<&'a Element>) -> Option<&'a Element> {
+    ppr.and_then(|el| el.child_by_local("defRPr"))
+        .or_else(|| lst_lvl1_def_rpr(lst, ppr))
+}
+
+fn typo_rpr_attr<'a>(
+    rpr: Option<&'a Element>,
+    fallback: Option<&'a Element>,
+    name: &str,
+) -> Option<&'a str> {
+    rpr.and_then(|el| el.attr(name))
+        .or_else(|| fallback.and_then(|el| el.attr(name)))
+}
+
+fn typo_rpr_child<'a>(
+    rpr: Option<&'a Element>,
+    fallback: Option<&'a Element>,
+    name: &str,
+) -> Option<&'a Element> {
+    rpr.and_then(|el| el.child_by_local(name))
+        .or_else(|| fallback.and_then(|el| el.child_by_local(name)))
+}
+
+fn typo_typeface(rpr: Option<&Element>, fallback: Option<&Element>, slot: &str) -> String {
+    let face = typeface(rpr, slot);
+    if face.is_empty() {
+        typeface(fallback, slot)
+    } else {
+        face
+    }
 }
 
 fn text_line(
@@ -10669,35 +11641,94 @@ fn text_line(
     pkg: &Package,
     part: &str,
     default_color: Option<([u8; 3], u8)>,
+    fallback: Option<&Element>,
 ) -> TextLine {
-    let sz = rpr
-        .and_then(|el| el.attr("sz"))
+    // Official typo: missing run sz / solidFill / latin / cap / baseline /
+    // spc / b / i are filled from pPr defRPr or lstStyle lvl1pPr defRPr
+    // (not defPPr). Present run attributes still win, including explicit
+    // off values (b=0, i=0, cap=none, spc=0). ea and other unmeasured
+    // attributes are not merged.
+    let sz = typo_rpr_attr(rpr, fallback, "sz")
         .and_then(|raw| raw.parse::<f32>().ok())
         .unwrap_or(1800.0);
-    let bold = rpr
-        .and_then(|el| el.attr("b"))
-        .is_some_and(|v| v == "1" || v == "true");
-    let italic = rpr
-        .and_then(|el| el.attr("i"))
-        .is_some_and(|v| v == "1" || v == "true");
-    let cap = rpr.and_then(|el| el.attr("cap")).unwrap_or("");
-    let text = if cap == "all" {
+    let bold = typo_rpr_attr(rpr, fallback, "b").is_some_and(|v| v == "1" || v == "true");
+    let italic = typo_rpr_attr(rpr, fallback, "i").is_some_and(|v| v == "1" || v == "true");
+    let cap = typo_rpr_attr(rpr, fallback, "cap").unwrap_or("");
+    let (color, alpha) = typo_rpr_child(rpr, fallback, "solidFill")
+        .and_then(|fill| solid_fill_rgba(pkg, part, fill))
+        .or(default_color)
+        .unwrap_or(([0, 0, 0], 255));
+    // Official non-negative rPr spc (hundredths of a point) is typo-advance
+    // plus that spacing after each character except the last. Negative spacing
+    // is not invented.
+    let spc_px = typo_rpr_attr(rpr, fallback, "spc")
+        .and_then(|raw| raw.parse::<f64>().ok())
+        .filter(|val| *val >= 0.0)
+        .map(|val| dpi.pt_to_px_font(val / 100.0))
+        .unwrap_or(0.0);
+    let sz_raw = typo_rpr_attr(rpr, fallback, "sz").unwrap_or("");
+    // Official cap=small on a short unwrapped 18 pt (sz=1800) Calibri text box:
+    // already-uppercase ASCII stays 18 pt; lowercase ASCII becomes uppercase at
+    // 14.4 pt (sz=1440, 80% of the run size) on the 18 pt typo baseline.
+    // Other sizes, wrap, non-ASCII, digits/punct, or combos are not invented.
+    let apply_small = cap == "small"
+        && sz_raw == "1800"
+        && !bold
+        && !italic
+        && spc_px == 0.0
+        && text.chars().all(|ch| ch.is_ascii_alphabetic());
+    let small_cap = if apply_small {
+        text.chars().map(|ch| ch.is_ascii_lowercase()).collect()
+    } else {
+        Vec::new()
+    };
+    let small_cap_px = if apply_small {
+        dpi.pt_to_px_font(14.4) as f32
+    } else {
+        0.0
+    };
+    let text = if cap == "all" || apply_small {
         text.to_uppercase()
     } else {
         text
     };
-    let (color, alpha) = rpr
-        .and_then(|el| el.child_by_local("solidFill"))
-        .and_then(|fill| solid_fill_rgba(pkg, part, fill))
-        .or(default_color)
-        .unwrap_or(([0, 0, 0], 255));
+    // Official non-zero a:rPr/@baseline on a short unwrapped 18 pt (sz=1800)
+    // Calibri text box (measured |val| 1000-50000) paints at 12 pt (sz=1200,
+    // 2/3 of the run size) using the 12 pt typo origin, then shifts by
+    // -round(val/100000 * 18pt * 96/72) pixels. For a negative val, official
+    // is 1 px less down than that when the rounded offset is not 0.
+    // val 0 and ±1 are official no-ops. Other sizes, wrap, or combos are
+    // not invented; a general vertAlign y formula is not invented.
+    let baseline = typo_rpr_attr(rpr, fallback, "baseline")
+        .and_then(|raw| raw.parse::<i32>().ok());
+    let apply_baseline = cap.is_empty()
+        && !apply_small
+        && sz_raw == "1800"
+        && !bold
+        && !italic
+        && spc_px == 0.0
+        && text.chars().all(|ch| ch.is_ascii_alphabetic())
+        && baseline.is_some_and(|val| {
+            let abs = val.unsigned_abs();
+            (1000..=50000).contains(&abs)
+        });
+    let (px, baseline_dy) = if apply_baseline {
+        let val = baseline.unwrap() as f64;
+        let mut dy = -(val / 100000.0 * 18.0 * 96.0 / 72.0).round();
+        if val < 0.0 && dy > 0.0 {
+            dy -= 1.0;
+        }
+        (dpi.pt_to_px_font(12.0) as f32, dy)
+    } else {
+        (dpi.pt_to_px_font((sz / 100.0) as f64) as f32, 0.0)
+    };
     TextLine {
         text,
-        px: dpi.pt_to_px_font((sz / 100.0) as f64) as f32,
+        px,
         bold,
         italic,
         color,
-        latin: typeface(rpr, "latin"),
+        latin: typo_typeface(rpr, fallback, "latin"),
         ea: typeface(rpr, "ea"),
         cs: typeface(rpr, "cs"),
         sym: typeface(rpr, "sym"),
@@ -10708,16 +11739,63 @@ fn text_line(
         margin_left: 0.0,
         first_indent: 0.0,
         alpha,
+        spc_px,
+        small_cap_px,
+        small_cap,
+        baseline_dy,
     }
 }
 
 /// 斜体只走已有的单元格字体路径，普通字形仍走原来的 `open_named`，以免改掉已画出的非斜体文字。
 fn open_slide_face(line: &TextLine, name: &str) -> Option<Face> {
+    open_slide_face_px(line, name, line.px)
+}
+
+fn open_slide_face_px(line: &TextLine, name: &str, px: f32) -> Option<Face> {
     if line.italic {
-        Face::open_cell(line.px, line.bold, true, name)
+        Face::open_cell(px, line.bold, true, name)
     } else {
-        Face::open_named(line.px, line.bold, name)
+        Face::open_named(px, line.bold, name)
     }
+}
+
+fn char_px(line: &TextLine, index: usize) -> f32 {
+    if line.small_cap_px > 0.0 && line.small_cap.get(index).copied().unwrap_or(false) {
+        line.small_cap_px
+    } else {
+        line.px
+    }
+}
+
+fn piece_start(line: &TextLine, piece: &str) -> usize {
+    if line.small_cap.is_empty() || piece.is_empty() {
+        return 0;
+    }
+    let full: Vec<char> = line.text.chars().collect();
+    let part: Vec<char> = piece.chars().collect();
+    if part.len() > full.len() {
+        return 0;
+    }
+    full.windows(part.len())
+        .position(|window| window == part.as_slice())
+        .unwrap_or(0)
+}
+
+fn sized_spans(line: &TextLine, text: &str) -> Vec<(String, String, f32)> {
+    let start = piece_start(line, text);
+    let mut out: Vec<(String, String, f32)> = Vec::new();
+    for (offset, ch) in text.chars().enumerate() {
+        let name = span_name(line, ch);
+        let px = char_px(line, start + offset);
+        if let Some((prev_name, buf, prev_px)) = out.last_mut() {
+            if prev_name == &name && (*prev_px - px).abs() < f32::EPSILON {
+                buf.push(ch);
+                continue;
+            }
+        }
+        out.push((name, ch.to_string(), px));
+    }
+    out
 }
 
 fn para_spc_px(ppr: Option<&Element>, name: &str, dpi: RenderDpi) -> f64 {
@@ -10851,14 +11929,19 @@ fn face_spans(line: &TextLine, text: &str) -> Vec<(String, String)> {
 }
 
 fn piece_width(line: &TextLine, text: &str) -> f64 {
-    face_spans(line, text)
+    let typo: f64 = sized_spans(line, text)
         .into_iter()
-        .map(|(name, span)| {
-            open_slide_face(line, &name)
+        .map(|(name, span, px)| {
+            open_slide_face_px(line, &name, px)
                 .map(|face| face.width(&span))
                 .unwrap_or(0.0)
         })
-        .sum()
+        .sum();
+    if line.spc_px <= 0.0 {
+        typo
+    } else {
+        typo + line.spc_px * text.chars().count().saturating_sub(1) as f64
+    }
 }
 
 fn line_em(line: &TextLine) -> f64 {
@@ -17870,7 +18953,7 @@ mod tests {
         let doc = crate::xml::parse(xml.as_bytes()).unwrap();
         let pkg = Package::create();
         let part = "ppt/slides/slide1.xml";
-        let lines = para_lines(&pkg, part, &doc.root, RenderDpi::DEFAULT, None);
+        let lines = para_lines(&pkg, part, &doc.root, RenderDpi::DEFAULT, None, None);
         assert_eq!(
             lines
                 .iter()
@@ -18012,6 +19095,10 @@ mod tests {
             margin_left: 0.0,
             first_indent: 0.0,
             alpha: 255,
+            spc_px: 0.0,
+            small_cap_px: 0.0,
+            small_cap: Vec::new(),
+            baseline_dy: 0.0,
         };
         assert!((line_em(&line(24.0)) - 28.8).abs() < 1e-9);
         assert!((line_em(&line(48.0)) - 57.6).abs() < 1e-9);
@@ -18909,6 +19996,10 @@ mod tests {
             margin_left: 0.0,
             first_indent: 0.0,
             alpha: 255,
+            spc_px: 0.0,
+            small_cap_px: 0.0,
+            small_cap: Vec::new(),
+            baseline_dy: 0.0,
         };
         let office_first = [
             (12.0, 5),
@@ -19133,6 +20224,31 @@ mod tests {
             medium_style2_cell_fill(band_col, Some(accent), 2, 2, 3, 3),
             Some([208, 216, 232])
         );
+        let both = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(medium_style2_cell_fill(both, Some(accent), 0, 1, 3, 3), Some(accent));
+        assert_eq!(
+            medium_style2_cell_fill(both, Some(accent), 1, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(both, Some(accent), 2, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(both, Some(accent), 2, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(both, Some(accent), 2, 2, 3, 3),
+            Some([208, 216, 232])
+        );
     }
 
     #[test]
@@ -19217,10 +20333,31 @@ mod tests {
             medium_style1_cell_fill(no_band, Some(accent), 1, 1, 3, 3),
             Some([255, 255, 255])
         );
+        let both = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(medium_style1_cell_fill(both, Some(accent), 0, 1, 3, 3), Some(accent));
+        assert_eq!(
+            medium_style1_cell_fill(both, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(both, Some(accent), 2, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(both, Some(accent), 2, 1, 3, 3),
+            Some([255, 255, 255])
+        );
     }
 
     #[test]
-    fn medium_style4_cell_fill_uses_80_header_and_60_80_bands_only_when_first_and_band() {
+    fn medium_style4_cell_fill_uses_80_header_and_60_80_bands_for_row_and_flag_variants() {
         let accent = [79, 129, 189];
         let on = Some(MediumStyle2Look {
             first_row: true,
@@ -19250,7 +20387,18 @@ mod tests {
             last_col: false,
             band_col: false,
         });
-        assert_eq!(medium_style4_cell_fill(no_band, Some(accent), 0, 1, 3, 3), None);
+        assert_eq!(
+            medium_style4_cell_fill(no_band, Some(accent), 0, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_band, Some(accent), 1, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_band, Some(accent), 2, 1, 3, 3),
+            Some([233, 237, 244])
+        );
         let no_first = Some(MediumStyle2Look {
             first_row: false,
             band_row: true,
@@ -19259,7 +20407,98 @@ mod tests {
             last_col: false,
             band_col: false,
         });
-        assert_eq!(medium_style4_cell_fill(no_first, Some(accent), 0, 1, 3, 3), None);
+        assert_eq!(
+            medium_style4_cell_fill(no_first, Some(accent), 0, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_first, Some(accent), 1, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_first, Some(accent), 2, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        let both_off = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(both_off, Some(accent), 0, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        let band_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(band_col, Some(accent), 0, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(band_col, Some(accent), 1, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(band_col, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(band_col, Some(accent), 1, 2, 3, 3),
+            Some([208, 216, 232])
+        );
+        let both = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(both, Some(accent), 0, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(both, Some(accent), 1, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(both, Some(accent), 2, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(both, Some(accent), 2, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        let no_first_both = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(no_first_both, Some(accent), 0, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_first_both, Some(accent), 1, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_first_both, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
     }
 
     #[test]
@@ -19280,7 +20519,11 @@ mod tests {
 
     #[test]
     fn dark_style2_base_cell_fill_uses_dk1_header_and_60_80_bands() {
-        let accent = [0, 0, 0];
+        let colors = Some(DarkStyle2Colors {
+            header: [0, 0, 0],
+            body: [0, 0, 0],
+            bar: [0, 0, 0],
+        });
         let on = Some(MediumStyle2Look {
             first_row: true,
             band_row: true,
@@ -19289,13 +20532,13 @@ mod tests {
             last_col: true,
             band_col: false,
         });
-        assert_eq!(dark_style2_cell_fill(on, Some(accent), 0, 1, 3, 3), Some(accent));
+        assert_eq!(dark_style2_cell_fill(on, colors, 0, 1, 3, 3), Some([0, 0, 0]));
         assert_eq!(
-            dark_style2_cell_fill(on, Some(accent), 1, 0, 3, 3),
+            dark_style2_cell_fill(on, colors, 1, 0, 3, 3),
             Some([203, 203, 203])
         );
         assert_eq!(
-            dark_style2_cell_fill(on, Some(accent), 2, 1, 3, 3),
+            dark_style2_cell_fill(on, colors, 2, 1, 3, 3),
             Some([231, 231, 231])
         );
         let band_col = Some(MediumStyle2Look {
@@ -19306,13 +20549,13 @@ mod tests {
             last_col: false,
             band_col: true,
         });
-        assert_eq!(dark_style2_cell_fill(band_col, Some(accent), 0, 1, 3, 3), Some(accent));
+        assert_eq!(dark_style2_cell_fill(band_col, colors, 0, 1, 3, 3), Some([0, 0, 0]));
         assert_eq!(
-            dark_style2_cell_fill(band_col, Some(accent), 1, 0, 3, 3),
+            dark_style2_cell_fill(band_col, colors, 1, 0, 3, 3),
             Some([203, 203, 203])
         );
         assert_eq!(
-            dark_style2_cell_fill(band_col, Some(accent), 1, 1, 3, 3),
+            dark_style2_cell_fill(band_col, colors, 1, 1, 3, 3),
             Some([231, 231, 231])
         );
         let no_band = Some(MediumStyle2Look {
@@ -19324,7 +20567,28 @@ mod tests {
             band_col: false,
         });
         assert_eq!(
-            dark_style2_cell_fill(no_band, Some(accent), 1, 1, 3, 3),
+            dark_style2_cell_fill(no_band, colors, 1, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+        let both = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(dark_style2_cell_fill(both, colors, 0, 1, 3, 3), Some([0, 0, 0]));
+        assert_eq!(
+            dark_style2_cell_fill(both, colors, 1, 1, 3, 3),
+            Some([203, 203, 203])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(both, colors, 2, 0, 3, 3),
+            Some([203, 203, 203])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(both, colors, 2, 1, 3, 3),
             Some([231, 231, 231])
         );
         let no_first = Some(MediumStyle2Look {
@@ -19336,25 +20600,49 @@ mod tests {
             band_col: false,
         });
         assert_eq!(
-            dark_style2_cell_fill(no_first, Some(accent), 0, 1, 3, 3),
+            dark_style2_cell_fill(no_first, colors, 0, 1, 3, 3),
             Some([203, 203, 203])
         );
         assert_eq!(
-            dark_style2_cell_fill(no_first, Some(accent), 1, 1, 3, 3),
+            dark_style2_cell_fill(no_first, colors, 1, 1, 3, 3),
             Some([231, 231, 231])
+        );
+        let accent = Some(DarkStyle2Colors {
+            header: [192, 80, 77],
+            body: [79, 129, 189],
+            bar: [0, 0, 0],
+        });
+        assert_eq!(
+            dark_style2_cell_fill(on, accent, 0, 1, 3, 3),
+            Some([192, 80, 77])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(on, accent, 1, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(on, accent, 2, 1, 3, 3),
+            Some([233, 237, 244])
         );
     }
 
     #[test]
-    fn dark_style2_scheme_is_only_the_base_guid() {
+    fn dark_style2_scheme_maps_base_and_dual_slot_accents() {
         assert_eq!(
             dark_style2_scheme("{5202B0CA-FC54-4496-8BCA-5EF66A818D29}"),
-            Some("dk1")
+            Some(("dk1", "dk1"))
         );
-        // 双槽 Accent 变体不发明。
         assert_eq!(
             dark_style2_scheme("{0660B408-B3CF-4A94-85FC-2B1E0A45F4A2}"),
-            None
+            Some(("accent2", "accent1"))
+        );
+        assert_eq!(
+            dark_style2_scheme("{91EBBBCC-DAD2-459C-BE2E-F6DE35CF9A28}"),
+            Some(("accent4", "accent3"))
+        );
+        assert_eq!(
+            dark_style2_scheme("{46F890A9-2807-4EBB-B81D-B2AA78EC7F39}"),
+            Some(("accent6", "accent5"))
         );
         assert_eq!(
             dark_style2_scheme("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"),
