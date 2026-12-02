@@ -5334,11 +5334,21 @@ fn push_resolved_text(
     has_no_break_hyphen: bool,
     has_soft_hyphen: bool,
     vert_align: VertAlign,
+    vanish: bool,
 ) -> Result<(), Error> {
     if text.chars().any(|ch| ch.is_control() && ch != '\n' && ch != '\t' && ch != '\u{0c}' && ch != '\u{0e}') {
         return Err(unsupported());
     }
     if text.is_empty() {
+        return Ok(());
+    }
+    if vanish {
+        // Official Export omits vanished text on a short non-wrapping line
+        // (pixel-identical to the visible neighbours only). Do not drop a tab
+        // or break inside a vanished run; wrapping at vanish was not official-exported.
+        if text.contains('\t') || text.contains('\n') || text.contains('\u{0c}') || text.contains('\u{0e}') {
+            return Err(unsupported());
+        }
         return Ok(());
     }
     if vert_align != VertAlign::Baseline
@@ -5394,7 +5404,7 @@ fn emit_field_part(
         let text = resolve_field_instr(instr, cached, ctx)?;
         push_resolved_text(
             parts, text, sz, fonts, color, color_set, bold, bold_set, italic, italic_set, sz_set, fonts_set,
-            false, 0, false, false, VertAlign::Baseline,
+            false, 0, false, false, VertAlign::Baseline, false,
         )
     } else {
         let _ = resolve_field_instr(
@@ -5520,6 +5530,7 @@ fn push_para_parts_with_fields(
                 let mut caps = false;
                 let mut spacing_twip = 0i64;
                 let mut vert_align = VertAlign::Baseline;
+                let mut vanish = false;
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
                 let mut pending_text = String::new();
@@ -5542,6 +5553,7 @@ fn push_para_parts_with_fields(
                             &mut caps,
                             &mut spacing_twip,
                             &mut vert_align,
+                            &mut vanish,
                         )?,
                         "fldChar" => {
                             handled_field = true;
@@ -5617,7 +5629,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
                                 )?;
                                 saw_text = false;
                             }
@@ -5656,7 +5668,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
                                 )?;
                                 saw_text = false;
                             }
@@ -5715,7 +5727,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
                                 )?;
                                 saw_text = false;
                             }
@@ -5756,7 +5768,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
                                 )?;
                                 saw_text = false;
                             }
@@ -5780,7 +5792,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
                                 )?;
                                 saw_text = false;
                             }
@@ -5804,7 +5816,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
                                 )?;
                                 saw_text = false;
                             }
@@ -5886,7 +5898,7 @@ fn push_para_parts_with_fields(
                         _ => return Err(unsupported()),
                     }
                 }
-                if handled_field && (caps || spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen || vert_align != VertAlign::Baseline) {
+                if handled_field && (caps || spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen || vert_align != VertAlign::Baseline || vanish) {
                     return Err(unsupported());
                 }
                 if !handled_field && saw_text {
@@ -5903,7 +5915,7 @@ fn push_para_parts_with_fields(
                         italic_set,
                         sz_set,
                         fonts_set,
-                        caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align,
+                        caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish,
                     )?;
                 }
             }
@@ -5938,6 +5950,7 @@ fn push_run_parts(
     let mut caps = false;
     let mut spacing_twip = 0i64;
     let mut vert_align = VertAlign::Baseline;
+    let mut vanish = false;
     let _has_no_break_hyphen = false;
     let _has_soft_hyphen = false;
     let mut pending_text = String::new();
@@ -5959,6 +5972,7 @@ fn push_run_parts(
                 &mut caps,
                 &mut spacing_twip,
                 &mut vert_align,
+                &mut vanish,
             )?,
             "t" => {
                 saw_text = true;
@@ -6245,6 +6259,7 @@ fn parse_plain_rpr(
     caps: &mut bool,
     spacing_twip: &mut i64,
     vert_align: &mut VertAlign,
+    vanish: &mut bool,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
     let mut bold_cs: Option<bool> = None;
@@ -6293,6 +6308,11 @@ fn parse_plain_rpr(
             "iCs" => italic_cs = Some(parse_on_off(child, true)?),
             "noProof" => {}
             "lang" => {}
+            // Official ExportAsFixedFormat still paints webHidden text.
+            "webHidden" => {
+                let _ = parse_on_off(child, true)?;
+            }
+            "vanish" => *vanish = parse_on_off(child, true)?,
             "caps" => *caps = parse_on_off(child, true)?,
             "vertAlign" => {
                 if child.element_children().next().is_some() {
@@ -6387,6 +6407,9 @@ fn parse_plain_rpr(
         if *bold_set && *bold {
             return Err(unsupported());
         }
+    }
+    if *vanish && (*caps || *spacing_twip != 0 || *vert_align != VertAlign::Baseline) {
+        return Err(unsupported());
     }
     Ok(())
 }
@@ -7662,6 +7685,7 @@ fn render_text_watermark(
     let mut caps = false;
     let mut spacing_twip = 0i64;
     let mut vert_align = VertAlign::Baseline;
+    let mut vanish = false;
     let mut saw_rpr = false;
     for child in content.element_children() {
         match child.local_name() {
@@ -7691,6 +7715,7 @@ fn render_text_watermark(
                                             &mut caps,
                                             &mut spacing_twip,
                                             &mut vert_align,
+                                            &mut vanish,
                                         )?;
                                         saw_rpr = true;
                                     }
@@ -7718,6 +7743,7 @@ fn render_text_watermark(
                                             &mut caps,
                                             &mut spacing_twip,
                                             &mut vert_align,
+                                            &mut vanish,
                                         )?;
                                         saw_rpr = true;
                                     }
@@ -7735,7 +7761,7 @@ fn render_text_watermark(
         }
     }
     let _ = saw_rpr;
-    if vert_align != VertAlign::Baseline {
+    if vert_align != VertAlign::Baseline || vanish {
         return Err(unsupported());
     }
     if text.is_empty() {
@@ -9872,6 +9898,7 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
     let mut caps = false;
     let mut spacing_twip = 0i64;
     let mut vert_align = VertAlign::Baseline;
+    let mut vanish = false;
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -9887,8 +9914,9 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
         &mut caps,
         &mut spacing_twip,
         &mut vert_align,
+        &mut vanish,
     )?;
-    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline {
+    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish {
         return Err(unsupported());
     }
     if bold_set {
@@ -11338,6 +11366,7 @@ fn first_sdt_run_style(
     let mut caps = false;
     let mut spacing_twip = 0i64;
     let mut vert_align = VertAlign::Baseline;
+    let mut vanish = false;
     for child in content.element_children() {
         if child.local_name() != "r" {
             continue;
@@ -11359,8 +11388,9 @@ fn first_sdt_run_style(
                     &mut caps,
                     &mut spacing_twip,
                     &mut vert_align,
+                    &mut vanish,
                 )?;
-                if vert_align != VertAlign::Baseline {
+                if vert_align != VertAlign::Baseline || vanish {
                     return Err(unsupported());
                 }
             }
@@ -11416,6 +11446,7 @@ fn push_inline_picture_sdt(
                             let mut caps = false;
                             let mut spacing_twip = 0i64;
                             let mut vert_align = VertAlign::Baseline;
+                            let mut vanish = false;
                             parse_plain_rpr(
                                 g,
                                 &mut sz,
@@ -11431,8 +11462,9 @@ fn push_inline_picture_sdt(
                                 &mut caps,
                                 &mut spacing_twip,
                                 &mut vert_align,
+                                &mut vanish,
                             )?;
-                            if vert_align != VertAlign::Baseline {
+                            if vert_align != VertAlign::Baseline || vanish {
                                 return Err(unsupported());
                             }
                         }

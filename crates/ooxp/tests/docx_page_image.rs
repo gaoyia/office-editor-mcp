@@ -8188,3 +8188,143 @@ fn superscript_at_16pt_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+
+#[cfg(windows)]
+#[test]
+fn color_rgb_red_paints_at_the_same_typo_origin() {
+    // Official: w:color val=FF0000 keeps Hello at typo 96 / y 109.92 and fills glyphs red.
+    let src = create_text("color-red-src", "Hello");
+    let doc = rewrite_document_xml(&src, "color-red", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:color w:val="FF0000"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let mut red = 0usize;
+    let mut other = 0usize;
+    for y in 96..114u32 {
+        for x in 96..140u32 {
+            let p = pixel(&rgb, 794, x, y);
+            if p == [255, 255, 255] {
+                continue;
+            }
+            if p[0] > p[1] && p[0] > p[2] && p[0] >= 80 {
+                red += 1;
+            } else {
+                other += 1;
+            }
+        }
+    }
+    assert!(red > 20, "expected red Hello ink, red={red} other={other}");
+    assert_eq!(other, 0, "Hello ink should be red, not gray, other={other}");
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_color_runs_have_no_extra_kerning() {
+    // Official: He + red ll + o typo starts match a single Hello (no extra kerning).
+    let src = create_text("color-mixed-src", "Hello");
+    let doc = rewrite_document_xml(&src, "color-mixed", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            concat!(
+                r#"<w:t>He</w:t></w:r>"#,
+                r#"<w:r><w:rPr><w:color w:val="FF0000"/></w:rPr><w:t>ll</w:t></w:r>"#,
+                r#"<w:r><w:t>o</w:t>"#,
+            ),
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let (_, _, _, w) = ink_box(&rgb, 794, 1123);
+    let base = create_text("color-mixed-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, _, bw) = ink_box(&base_rgb, 794, 1123);
+    assert!(
+        w == bw || w + 1 == bw || w == bw + 1,
+        "mixed color width should match Hello typo, mixed={w} hello={bw}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn vanish_mid_run_is_omitted_when_the_line_does_not_wrap() {
+    // Official: Hel + vanish(xxx) + lo is pixel-identical to Hello.
+    let src = create_text("vanish-mid-src", "Hello");
+    let doc = rewrite_document_xml(&src, "vanish-mid", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            concat!(
+                r#"<w:t>Hel</w:t></w:r>"#,
+                r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t>xxx</w:t></w:r>"#,
+                r#"<w:r><w:t>lo</w:t>"#,
+            ),
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let base = create_text("vanish-mid-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    assert_eq!(rgb, base_rgb, "vanished mid run should match Hello");
+}
+
+#[cfg(windows)]
+#[test]
+fn vanish_between_letters_is_omitted() {
+    // Official: A + vanish(xxx) + B is pixel-identical to AB.
+    let src = create_text("vanish-ab-src", "AB");
+    let doc = rewrite_document_xml(&src, "vanish-ab", |xml| {
+        xml.replacen(
+            "<w:t>AB</w:t>",
+            concat!(
+                r#"<w:t>A</w:t></w:r>"#,
+                r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t>xxx</w:t></w:r>"#,
+                r#"<w:r><w:t>B</w:t>"#,
+            ),
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let base = create_text("vanish-ab-base", "AB");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    assert_eq!(rgb, base_rgb, "vanished mid run should match AB");
+}
+
+#[cfg(windows)]
+#[test]
+fn web_hidden_is_still_painted_on_export() {
+    // Official Export still paints webHidden text: Helxxxlo ink extends to ~145.
+    let src = create_text("webhidden-mid-src", "Hello");
+    let doc = rewrite_document_xml(&src, "webhidden-mid", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            concat!(
+                r#"<w:t>Hel</w:t></w:r>"#,
+                r#"<w:r><w:rPr><w:webHidden/></w:rPr><w:t>xxx</w:t></w:r>"#,
+                r#"<w:r><w:t>lo</w:t>"#,
+            ),
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let (x, _, w, _) = ink_box(&rgb, 794, 1123);
+    let right = x + w;
+    assert!(
+        right >= 143,
+        "webHidden xxx should still paint, ink right={right}"
+    );
+    let base = create_text("webhidden-mid-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (bx, _, bw, _) = ink_box(&base_rgb, 794, 1123);
+    let base_right = bx + bw;
+    assert!(
+        right > base_right + 10,
+        "webHidden should be wider than Hello, hidden_right={right} hello_right={base_right}"
+    );
+}
