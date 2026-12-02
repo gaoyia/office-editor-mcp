@@ -6620,6 +6620,56 @@ fn accept_named_wrapper(el: &Element, required: &[&str]) -> Result<(), Error> {
 }
 
 
+
+fn accept_headers_noop(el: &Element) -> Result<(), Error> {
+    // Official headers (omitted val, empty val, or val=h1) on a short
+    // one-cell Hello table is a no-op. Accessibility header packing is
+    // not invented.
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut seen = false;
+    for (name, _value) in el.attrs.iter() {
+        if local_of(name) != "val" || seen {
+            return Err(unsupported());
+        }
+        seen = true;
+    }
+    Ok(())
+}
+
+fn accept_tblp_pr_noop(el: &Element) -> Result<(), Error> {
+    // Official empty tblpPr, or the measured zero form (distances 0,
+    // vertAnchor=text, horzAnchor=margin, tblpX/tblpY 0), is a no-op on
+    // this short first/only-page one-cell Hello table. Other floating-table
+    // packing is not invented.
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "leftFromText" | "rightFromText" | "topFromText" | "bottomFromText" | "tblpX"
+            | "tblpY" => {
+                if value != "0" {
+                    return Err(unsupported());
+                }
+            }
+            "vertAnchor" => {
+                if value != "text" {
+                    return Err(unsupported());
+                }
+            }
+            "horzAnchor" => {
+                if value != "margin" {
+                    return Err(unsupported());
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
 fn accept_background_auto(el: &Element) -> Result<(), Error> {
     // Official color=auto on a short Hello (and on a one-cell Hello table page)
     // is a no-op. FFFFFF has a 1-channel official-PDF edge residual and is not
@@ -12185,6 +12235,7 @@ fn parse_plain_table(
                                 return Err(unsupported());
                             }
                         }
+                        "tblpPr" => accept_tblp_pr_noop(p)?,
                         _ => return Err(unsupported()),
                     }
                 }
@@ -12570,6 +12621,7 @@ fn parse_plain_cell(
                         "tcPrChange" => ignore_pr_change(p, "tcPr")?,
                         "cellIns" | "cellDel" => ignore_cell_track(p)?,
                         "cellMerge" => ignore_cell_merge(p)?,
+                        "headers" => accept_headers_noop(p)?,
                         _ => return Err(unsupported()),
                     }
                 }

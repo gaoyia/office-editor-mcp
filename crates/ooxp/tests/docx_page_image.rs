@@ -9711,3 +9711,42 @@ fn official_latin_background_auto_and_tr_ins_noops() {
         "background color=auto no-op should match the one-cell Hello table"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_headers_tblppr_noops() {
+    // Official Export of cell headers (omitted val, empty val, or val=h1),
+    // an empty tblpPr, and the measured zero tblpPr on a short first/only-page
+    // one-cell Hello table is pixel-identical to omitted. Accessibility header
+    // packing and other floating-table packing are not invented.
+    let table_base = create_table("headers-tblppr-base", vec![vec!["Hello"]]);
+    let (_, _, table_rgb) = decode_png(&export(&table_base, "page:1").unwrap());
+    let header_cases: &[(&str, &str)] = &[
+        ("tc-headers-val-h1", r#"<w:headers w:val="h1"/>"#),
+        ("tc-headers-val-empty", r#"<w:headers w:val=""/>"#),
+        ("tc-headers-empty", "<w:headers/>"),
+    ];
+    for (tag, child) in header_cases {
+        let src = create_table(&format!("{tag}-src"), vec![vec!["Hello"]]);
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen("</w:tcPr>", &format!("{child}</w:tcPr>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(got, table_rgb, "headers no-op should match the one-cell Hello table: {tag}");
+    }
+    let tblppr_cases: &[(&str, &str)] = &[
+        ("tblppr-empty", "<w:tblpPr/>"),
+        (
+            "tblppr-zero",
+            r#"<w:tblpPr w:leftFromText="0" w:rightFromText="0" w:topFromText="0" w:bottomFromText="0" w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="0" w:tblpY="0"/>"#,
+        ),
+    ];
+    for (tag, child) in tblppr_cases {
+        let src = create_table(&format!("{tag}-src"), vec![vec!["Hello"]]);
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen("</w:tblPr>", &format!("{child}</w:tblPr>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(got, table_rgb, "tblpPr no-op should match the one-cell Hello table: {tag}");
+    }
+}
