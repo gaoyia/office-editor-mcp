@@ -11071,3 +11071,147 @@ fn demo_table_webpage_example_exports_with_style_pct_and_sz6() {
         "header fill should be bluish D9E2F3-like, got {px:?}"
     );
 }
+
+#[cfg(windows)]
+fn demo_word_chart_doc(tag: &str, chart: serde_json::Value, theme: Option<serde_json::Value>) -> PathBuf {
+    let src = tmp(tag);
+    let mut document = json!({
+        "paragraphs": [
+            { "text": "Hello" },
+            { "runs": [{ "text": "Chart" }], "charts": [chart] }
+        ]
+    });
+    if let Some(theme) = theme {
+        document["theme"] = theme;
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": document
+    }));
+    src
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_col_chart_exports() {
+    // Official typo: Hello at 96/110, then an inline col chart 545×230
+    // starting after "Chart" (~129), same line box; caption baseline at ~345.
+    let src = demo_word_chart_doc(
+        "demo-word-col",
+        json!({
+            "type": "col",
+            "title": "Revenue",
+            "series": [
+                { "name": "Y1", "categories": ["Q1", "Q2", "Q3", "Q4"], "values": [1820, 2010, 2160, 2430] },
+                { "name": "Y2", "categories": ["Q1", "Q2", "Q3", "Q4"], "values": [2380, 2640, 2910, 2830] }
+            ],
+            "kind": "inline",
+            "cx": 5200000,
+            "cy": 2200000
+        }),
+        None,
+    );
+    let (w, h, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    // Caption sits at the baseline of the chart line box (official typo y ~344.83).
+    assert_text_starts_at_from(&rgb, 330, 350, 90, 96);
+    // Official first-series orange / second-series teal in the default Office theme.
+    let mut saw_orange = false;
+    let mut saw_teal = false;
+    for y in 114..340 {
+        for x in 130..670 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] > 200 && p[1] < 160 && p[2] < 100 {
+                saw_orange = true;
+            }
+            if p[2] > 100 && p[2] > p[0] && p[1] < 140 && p[0] < 80 {
+                saw_teal = true;
+            }
+        }
+    }
+    assert!(saw_orange && saw_teal, "expected default col series colors, orange={saw_orange} teal={saw_teal}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_doughnut_chart_exports() {
+    let src = demo_word_chart_doc(
+        "demo-word-doughnut",
+        json!({
+            "type": "doughnut",
+            "title": "Share",
+            "kind": "inline",
+            "cx": 4572000,
+            "cy": 2743200,
+            "series": [{
+                "name": "Rev",
+                "categories": ["A", "B", "C", "D"],
+                "values": [4860, 3120, 1980, 800]
+            }]
+        }),
+        None,
+    );
+    let (w, h, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    // Official caption typo y ~401.99 under a 288 px chart.
+    assert_text_starts_at_from(&rgb, 388, 408, 90, 96);
+    let mut colorful = 0u32;
+    for y in 140..380 {
+        for x in 130..520 {
+            let p = pixel(&rgb, 794, x, y);
+            if p != [255, 255, 255] && (p[0] as i16 - p[1] as i16).abs() > 30 {
+                colorful += 1;
+            }
+        }
+    }
+    assert!(colorful > 200, "expected doughnut slices, colorful={colorful}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_themed_col_chart_uses_theme_accents() {
+    let src = demo_word_chart_doc(
+        "demo-word-col-theme",
+        json!({
+            "type": "col",
+            "title": "分季度营业收入（万元）",
+            "series": [
+                { "name": "2025 年", "categories": ["Q1", "Q2", "Q3", "Q4"], "values": [1820, 2010, 2160, 2430] },
+                { "name": "2026 年", "categories": ["Q1", "Q2", "Q3", "Q4"], "values": [2380, 2640, 2910, 2830] }
+            ],
+            "kind": "inline",
+            "cx": 5200000,
+            "cy": 2200000
+        }),
+        Some(json!({
+            "colors": {
+                "accent1": "1F4E79",
+                "accent2": "2E75B6",
+                "accent3": "C00000",
+                "accent4": "5B6B7B",
+                "accent5": "9DB7D6",
+                "accent6": "EAF1FB"
+            }
+        })),
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official demo series colors #1F4E79 and #2E75B6 (allow AA).
+    let mut saw_a1 = false;
+    let mut saw_a2 = false;
+    for y in 114..340 {
+        for x in 100..670 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] < 50 && p[1] > 60 && p[1] < 100 && p[2] > 100 {
+                saw_a1 = true;
+            }
+            if p[0] < 70 && p[1] > 90 && p[1] < 140 && p[2] > 160 {
+                saw_a2 = true;
+            }
+        }
+    }
+    assert!(saw_a1 && saw_a2, "expected theme accents 1F4E79/2E75B6, a1={saw_a1} a2={saw_a2}");
+}

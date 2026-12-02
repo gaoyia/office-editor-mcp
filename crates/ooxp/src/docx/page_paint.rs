@@ -9696,6 +9696,54 @@ fn parse_drawing(
     }
 }
 
+
+/// Word-hosted c:chart in wp:inline/anchor, painted through the existing
+/// chart path (ChartHost::Slide / read_chart_hosted). Do not use the Excel
+/// rounded-frame reader (`read_frame_with`) and do not invent plotArea
+/// manualLayout. Official Word Export of the demo col/doughnut charts has
+/// no Excel rounded frame; a light gray official-PDF outline and font
+/// face residuals are not overfitted.
+fn try_decode_hosted_chart(
+    pkg: &Package,
+    doc_part: &str,
+    frame: &Element,
+    width_px: u32,
+    height_px: u32,
+    dpi: RenderDpi,
+) -> Result<Option<Vec<u8>>, Error> {
+    let Some(data) = find_local_desc(frame, "graphicData") else {
+        return Ok(None);
+    };
+    let uri = data
+        .attr("uri")
+        .or_else(|| data.attr_local("uri"))
+        .unwrap_or("")
+        .trim_end_matches('/');
+    if uri == crate::chart::CHARTEX_NS {
+        return Err(unsupported());
+    }
+    let chart = data.child_by_local("chart");
+    if uri != crate::chart::CHART_NS && chart.is_none() {
+        return Ok(None);
+    }
+    let chart = chart.ok_or_else(unsupported)?;
+    let rid = chart
+        .attr_local("id")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(unsupported)?;
+    let part = opc::resolve_id(pkg, doc_part, rid).map_err(|_| unsupported())?;
+    let bytes = pkg.get(&part).map_err(|_| unsupported())?;
+    let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
+    let theme = pkg.get("/word/theme/theme1.xml").ok();
+    let png = crate::xlsx::render_clustered_chart_at(&doc.root, width_px, height_px, theme, dpi)
+        .map_err(|_| unsupported())?;
+    let (w, h, rgba) = decode_png(&png)?;
+    if w != width_px || h != height_px {
+        return Err(unsupported());
+    }
+    Ok(Some(rgba))
+}
+
 fn decode_pic_frame(
     pkg: &Package,
     doc_part: &str,
@@ -9725,6 +9773,9 @@ fn decode_pic_frame(
                 }
             }
         }
+    }
+    if let Some(rgba) = try_decode_hosted_chart(pkg, doc_part, frame, width_px, height_px, dpi)? {
+        return Ok((cx, cy, width_px, height_px, rgba));
     }
     let pic = find_local_desc(frame, "pic").ok_or_else(unsupported)?;
     let blip_fill = pic.child_by_local("blipFill").ok_or_else(unsupported)?;
