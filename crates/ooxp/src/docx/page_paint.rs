@@ -284,10 +284,20 @@ fn layout_of(
     root: &Element,
     dpi: RenderDpi,
 ) -> Result<Layout, Error> {
-    if root.element_children().any(|el| el.local_name() != "body") {
-        return Err(unsupported());
+    let mut body = None;
+    for child in root.element_children() {
+        match child.local_name() {
+            "body" => {
+                if body.is_some() {
+                    return Err(unsupported());
+                }
+                body = Some(child);
+            }
+            "background" => accept_background_auto(child)?,
+            _ => return Err(unsupported()),
+        }
     }
-    let body = root.child_by_local("body").ok_or_else(unsupported)?;
+    let body = body.ok_or_else(unsupported)?;
     let defaults = parse_plain_defaults(pkg, doc_part)?;
 
     let sections = body_sections(pkg, doc_part, body, dpi, &defaults)?;
@@ -6609,6 +6619,27 @@ fn accept_named_wrapper(el: &Element, required: &[&str]) -> Result<(), Error> {
     Ok(())
 }
 
+
+fn accept_background_auto(el: &Element) -> Result<(), Error> {
+    // Official color=auto on a short Hello (and on a one-cell Hello table page)
+    // is a no-op. FFFFFF has a 1-channel official-PDF edge residual and is not
+    // invented. Colored backgrounds are not invented.
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut seen = false;
+    for (name, value) in el.attrs.iter() {
+        if local_of(name) != "color" || seen || value != "auto" {
+            return Err(unsupported());
+        }
+        seen = true;
+    }
+    if !seen {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 fn accept_track_change(el: &Element) -> Result<(), Error> {
     let mut seen_id = false;
     for (name, value) in el.attrs.iter() {
@@ -12358,6 +12389,15 @@ fn parse_plain_row(
                             }
                         }
                         "cnfStyle" => {}
+                        "ins" => {
+                            // Official row ins still paints this short one-cell
+                            // Hello row and shows no revision chrome.
+                            // Official row del omits the row and is not invented.
+                            if p.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            accept_track_change(p)?;
+                        }
                         "trPrChange" => ignore_pr_change(p, "trPr")?,
                         _ => return Err(unsupported()),
                     }

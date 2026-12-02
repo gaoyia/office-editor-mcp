@@ -9670,3 +9670,44 @@ fn official_latin_tr_hidden_jc_left_start_noops() {
         assert_eq!(got, table_rgb, "trPr no-op should match the one-cell Hello table: {tag}");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_background_auto_and_tr_ins_noops() {
+    // Official Export of background color=auto on a short Hello (and on a
+    // one-cell Hello table page) is pixel-identical to omitted. Official row
+    // ins still paints that row and shows no revision chrome. FFFFFF has a
+    // 1-channel official-PDF right-edge residual, a colored background fills
+    // the page, and row del omits the row; those are not invented.
+    let base = create_text("bg-auto-hello-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let hello_src = create_text("bg-auto-hello-src", "Hello");
+    let hello_doc = rewrite_document_xml(&hello_src, "bg-auto", |xml| {
+        xml.replacen("<w:body>", r#"<w:background w:color="auto"/><w:body>"#, 1)
+    });
+    let (_, _, hello_got) = decode_png(&export(&hello_doc, "page:1").expect("background auto"));
+    assert_eq!(hello_got, base_rgb, "background color=auto no-op should match Hello");
+
+    let table_base = create_table("tr-ins-bg-base", vec![vec!["Hello"]]);
+    let (_, _, table_rgb) = decode_png(&export(&table_base, "page:1").unwrap());
+    let ins_src = create_table("tr-ins-src", vec![vec!["Hello"]]);
+    let ins_doc = rewrite_document_xml(&ins_src, "tr-ins", |xml| {
+        xml.replacen(
+            "<w:tr>",
+            r#"<w:tr><w:trPr><w:ins w:id="0" w:author="Author" w:date="2026-12-02T00:00:00Z"/></w:trPr>"#,
+            1,
+        )
+    });
+    let (_, _, ins_got) = decode_png(&export(&ins_doc, "page:1").expect("tr ins"));
+    assert_eq!(ins_got, table_rgb, "row ins no-op should match the one-cell Hello table");
+
+    let tbl_bg_src = create_table("tbl-bg-auto-src", vec![vec!["Hello"]]);
+    let tbl_bg_doc = rewrite_document_xml(&tbl_bg_src, "tbl-bg-auto", |xml| {
+        xml.replacen("<w:body>", r#"<w:background w:color="auto"/><w:body>"#, 1)
+    });
+    let (_, _, tbl_bg_got) = decode_png(&export(&tbl_bg_doc, "page:1").expect("table background auto"));
+    assert_eq!(
+        tbl_bg_got, table_rgb,
+        "background color=auto no-op should match the one-cell Hello table"
+    );
+}
