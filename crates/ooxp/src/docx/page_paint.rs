@@ -3536,6 +3536,8 @@ struct ParaFlow {
     adjust_right_ind: bool,
     /// textAlignment center/top/bottom (auto/baseline are ignored no-ops).
     text_align_shift: bool,
+    /// textDirection tbRl. Official short unwrapped Latin Hello was a no-op.
+    text_dir_tbrl: bool,
 }
 
 impl Default for ParaFlow {
@@ -3557,6 +3559,7 @@ impl Default for ParaFlow {
             contextual_spacing: false,
             adjust_right_ind: false,
             text_align_shift: false,
+            text_dir_tbrl: false,
         }
     }
 }
@@ -3951,7 +3954,7 @@ fn paragraph_kind(
         }) {
             return Err(unsupported());
         }
-        reject_unmeasured_ppr_noops(&flow, &[])?;
+        reject_unmeasured_ppr_noops(&flow, &[], indent)?;
         return Ok(StoryItem {
             para: StoryPara::Empty(flow),
             floats: Vec::new(),
@@ -3995,7 +3998,7 @@ fn paragraph_kind(
         | InlinePart::CommentRef { .. }
         | InlinePart::Control { .. } => true,
     });
-    reject_unmeasured_ppr_noops(&flow, &parts)?;
+    reject_unmeasured_ppr_noops(&flow, &parts, indent)?;
     if parts.is_empty() {
         return Ok(StoryItem {
             para: StoryPara::Empty(flow),
@@ -6445,6 +6448,7 @@ fn reject_if_word_wrap_off(off: bool, source: &str, rows: &[String]) -> Result<(
 fn reject_unmeasured_ppr_noops(
     flow: &ParaFlow,
     parts: &[InlinePart],
+    indent: i64,
 ) -> Result<(), Error> {
     let mut texts = String::new();
     let mut default_plain = true;
@@ -6494,6 +6498,34 @@ fn reject_unmeasured_ppr_noops(
             return Err(unsupported());
         }
         if !default_plain || special || text_parts != 1 {
+            return Err(unsupported());
+        }
+    }
+    if flow.text_dir_tbrl && !parts.is_empty() {
+        // Official tbRl is a no-op only on a short unwrapped default 11 pt Latin Hello.
+        if !matches!(
+            flow.line,
+            LineSpacing::Auto {
+                two_hundred_fortieths: 240
+            }
+        ) {
+            return Err(unsupported());
+        }
+        if !default_plain || special || text_parts != 1 {
+            return Err(unsupported());
+        }
+        if texts.chars().any(is_east_asia_char) {
+            return Err(unsupported());
+        }
+        if texts.contains('\t')
+            || texts.contains('\n')
+            || texts.contains('\u{0c}')
+            || texts.contains('\u{0e}')
+        {
+            return Err(unsupported());
+        }
+        let non_left = !matches!(flow.jc, None | Some(AlignPara::Left));
+        if indent != 0 || flow.indent_right != 0 || flow.indent_first_delta != 0 || non_left {
             return Err(unsupported());
         }
     }
@@ -6772,6 +6804,29 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                     return Err(unsupported());
                 }
             }
+            "textDirection" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    match value.as_str() {
+                        "lrTb" => {}
+                        "tbRl" => flow.text_dir_tbrl = true,
+                        _ => return Err(unsupported()),
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
             // Paragraph-mark rPr does not paint body runs. Official color and 16 pt
             // on the mark are pixel-identical to omitted on a short Latin Hello.
             "rPr" => {}
@@ -6861,6 +6916,38 @@ fn parse_plain_rpr(
                     return Err(unsupported());
                 }
             }
+            "cs" => {
+                // Official cs=off is pixel-identical to omitted. On (Times New Roman
+                // at ~9.96 pt and a lower baseline) was measured and is not invented.
+                if parse_on_off(child, true)? {
+                    return Err(unsupported());
+                }
+            }
+            // Official Export still paints specVanish text, like webHidden.
+            "specVanish" => {
+                let _ = parse_on_off(child, true)?;
+            }
+            "effect" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    if value != "none" {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
             "em" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
@@ -6947,7 +7034,8 @@ fn parse_plain_rpr(
             }
             "rStyle" => match child.attr_local("val").unwrap_or("") {
                 "FootnoteReference" | "EndnoteReference" | "FootnoteText" | "EndnoteText"
-                | "CommentReference" | "CommentText" => {}
+                | "CommentReference" | "CommentText"
+                | "DefaultParagraphFont" => {}
                 _ => return Err(unsupported()),
             },
             _ => return Err(unsupported()),

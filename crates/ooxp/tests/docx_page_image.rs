@@ -8767,3 +8767,98 @@ fn mirror_indents_with_left_indent_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_rpr_noops2_match_plain_hello() {
+    // Official Export of these on a short unwrapped 11 pt Latin Hello is
+    // pixel-identical to omitted, so the library ignores them the same way.
+    let base = create_text("rpr2-noop-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        ("textdir-lrtb", r#"<w:textDirection w:val="lrTb"/>"#),
+        ("textdir-tbrl", r#"<w:textDirection w:val="tbRl"/>"#),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = inject_ppr_child(&src, tag, child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(child));
+        assert_eq!(rgb, base_rgb, "pPr no-op should match Hello: {child}");
+    }
+    for (tag, rpr) in [
+        ("rstyle-dpf", r#"<w:rStyle w:val="DefaultParagraphFont"/>"#),
+        ("cs-0", r#"<w:cs w:val="0"/>"#),
+        ("specvanish-0", r#"<w:specVanish w:val="0"/>"#),
+        ("specvanish-1", "<w:specVanish/>"),
+        ("effect-none", r#"<w:effect w:val="none"/>"#),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                &format!("<w:rPr>{rpr}</w:rPr><w:t>Hello</w:t>"),
+                1,
+            )
+        });
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(rgb, base_rgb, "rPr no-op should match Hello: {rpr}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn cs_on_is_not_implemented() {
+    // Official cs on used Times New Roman at ~9.96 pt and a lower baseline.
+    let src = create_text("cs-on-src", "Hello");
+    let doc = rewrite_document_xml(&src, "cs-on", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:rPr><w:cs/></w:rPr><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn perm_range_is_not_implemented() {
+    // Official permStart/End typo origins match Hello, but extra ink appears around the glyphs.
+    let src = create_text("perm-src", "Hello");
+    let doc = rewrite_document_xml(&src, "perm", |xml| {
+        xml.replacen(
+            "<w:r>",
+            r#"<w:permStart w:id="0" w:edGrp="everyone"/><w:r>"#,
+            1,
+        )
+        .replacen("</w:p>", r#"<w:permEnd w:id="0"/></w:p>"#, 1)
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn text_direction_tbrl_with_east_asia_is_not_implemented() {
+    // Official tbRl is a no-op only on a short unwrapped Latin Hello.
+    let src = create_text("tbrl-ea-src", "你好Hello");
+    let doc = inject_ppr_child(&src, "tbrl-ea", r#"<w:textDirection w:val="tbRl"/>"#);
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn rstyle_hyperlink_is_not_implemented() {
+    // Official rStyle was measured at DefaultParagraphFont only.
+    let src = create_text("rstyle-hlink-src", "Hello");
+    let doc = rewrite_document_xml(&src, "rstyle-hlink", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
