@@ -8862,3 +8862,91 @@ fn rstyle_hyperlink_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_page_noops_match_plain_hello() {
+    // Official Export of these on a short unwrapped 11 pt Latin Hello that is
+    // the only paragraph and already at the page top is pixel-identical to omitted.
+    let base = create_text("page-noop-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        ("keep-next-0", r#"<w:keepNext w:val="0"/>"#),
+        ("keep-next-1", "<w:keepNext/>"),
+        ("keep-lines-0", r#"<w:keepLines w:val="0"/>"#),
+        ("keep-lines-1", "<w:keepLines/>"),
+        ("widow-0", r#"<w:widowControl w:val="0"/>"#),
+        ("widow-1", r#"<w:widowControl w:val="1"/>"#),
+        ("pbb-0", r#"<w:pageBreakBefore w:val="0"/>"#),
+        ("pbb-1", "<w:pageBreakBefore/>"),
+        ("suppress-overlap-0", r#"<w:suppressOverlap w:val="0"/>"#),
+        ("suppress-overlap-1", "<w:suppressOverlap/>"),
+        (
+            "pbdr-nil",
+            concat!(
+                "<w:pBdr>",
+                r#"<w:top w:val="nil"/>"#,
+                r#"<w:left w:val="nil"/>"#,
+                r#"<w:bottom w:val="nil"/>"#,
+                r#"<w:right w:val="nil"/>"#,
+                "</w:pBdr>",
+            ),
+        ),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = inject_ppr_child(&src, tag, child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(child));
+        assert_eq!(rgb, base_rgb, "pPr no-op should match Hello: {child}");
+    }
+    for (tag, rpr) in [
+        ("outline-0", r#"<w:outline w:val="0"/>"#),
+        ("shadow-0", r#"<w:shadow w:val="0"/>"#),
+        ("emboss-0", r#"<w:emboss w:val="0"/>"#),
+        ("imprint-0", r#"<w:imprint w:val="0"/>"#),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                &format!("<w:rPr>{rpr}</w:rPr><w:t>Hello</w:t>"),
+                1,
+            )
+        });
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(rgb, base_rgb, "rPr no-op should match Hello: {rpr}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_on_is_not_implemented() {
+    // Official outline on is taller and hollow; packing is not invented.
+    let src = create_text("outline-on-src", "Hello");
+    let doc = rewrite_document_xml(&src, "outline-on", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:rPr><w:outline/></w:rPr><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_non_nil_is_not_implemented() {
+    // Official pBdr was a no-op only when every side is val=nil.
+    let src = create_text("pbdr-single-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "pbdr-single",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}

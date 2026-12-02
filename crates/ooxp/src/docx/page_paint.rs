@@ -6770,7 +6770,7 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                     return Err(unsupported());
                 }
             }
-            "suppressAutoHyphens" | "suppressLineNumbers" => {
+            "suppressAutoHyphens" | "suppressLineNumbers" | "suppressOverlap" => {
                 let _ = parse_on_off(child, true)?;
             }
             "mirrorIndents" => {
@@ -6802,6 +6802,35 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                 }
                 if !seen_val {
                     return Err(unsupported());
+                }
+            }
+            "pBdr" => {
+                // Official all-nil top/left/bottom/right is pixel-identical to omitted.
+                for side in child.element_children() {
+                    match side.local_name() {
+                        "top" | "left" | "bottom" | "right" => {
+                            if side.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut seen_val = false;
+                            for (name, value) in side.attrs.iter() {
+                                if local_of(name) != "val" {
+                                    return Err(unsupported());
+                                }
+                                if seen_val {
+                                    return Err(unsupported());
+                                }
+                                seen_val = true;
+                                if value != "nil" {
+                                    return Err(unsupported());
+                                }
+                            }
+                            if !seen_val {
+                                return Err(unsupported());
+                            }
+                        }
+                        _ => return Err(unsupported()),
+                    }
                 }
             }
             "textDirection" => {
@@ -6919,6 +6948,13 @@ fn parse_plain_rpr(
             "cs" => {
                 // Official cs=off is pixel-identical to omitted. On (Times New Roman
                 // at ~9.96 pt and a lower baseline) was measured and is not invented.
+                if parse_on_off(child, true)? {
+                    return Err(unsupported());
+                }
+            }
+            // Official outline/shadow/emboss/imprint off is pixel-identical to omitted.
+            // On packing (outline ink is taller and hollow) was measured and is not invented.
+            "outline" | "shadow" | "emboss" | "imprint" => {
                 if parse_on_off(child, true)? {
                     return Err(unsupported());
                 }
