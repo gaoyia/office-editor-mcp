@@ -986,6 +986,8 @@ fn hf_story(
             _ => return Err(unsupported()),
         }
     }
+    let flagged = story.iter().any(|it| story_contextual_spacing(&it.para));
+    reject_multi_item_contextual(flagged, story.len())?;
     Ok(story)
 }
 
@@ -1150,6 +1152,7 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
                     line.italic,
                 )?
             };
+            reject_if_word_wrap_off(line.word_wrap_off, section, &rows)?;
             let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
             if n <= 0 {
                 return Err(unsupported());
@@ -2154,7 +2157,7 @@ fn typo_rows_of_text(
         // Wrapping plus character spacing, hyphen marks, vertAlign, or w:w was not official-exported.
         return Err(unsupported());
     }
-    wrap_text_lines_var(
+    let rows = wrap_text_lines_var(
         &line.text,
         line.sz,
         first_w,
@@ -2163,7 +2166,9 @@ fn typo_rows_of_text(
         &line.fonts,
         line.bold,
         line.italic,
-    )
+    )?;
+    reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
+    Ok(rows)
 }
 
 fn first_section_text(text: &str) -> &str {
@@ -2330,6 +2335,7 @@ fn layout_page_break_text(
             line.bold,
             line.italic,
         )?;
+        reject_if_word_wrap_off(line.word_wrap_off, section, &rows)?;
         let n = rows.len();
         if n == 0 {
             return Err(unsupported());
@@ -2470,6 +2476,7 @@ fn layout_column_break_text(
             line.bold,
             line.italic,
         )?;
+        reject_if_word_wrap_off(line.word_wrap_off, section, &rows)?;
         if rows.len() != 1 {
             // Wrap overflow inside a column, or wrapping plus a column
             // break, was not official-exported.
@@ -2877,6 +2884,22 @@ fn wrap_mixed_lines(
     flush(&mut lines, &mut segs, &mut x, &mut height);
     if lines.is_empty() {
         return Err(unsupported());
+    }
+    if mixed.word_wrap_off {
+        let explicit = mixed
+            .parts
+            .iter()
+            .map(|part| match part {
+                InlinePart::Text { text, .. } => text
+                    .chars()
+                    .filter(|&c| c == '\n' || c == '\u{0c}' || c == '\u{0e}')
+                    .count(),
+                _ => 0,
+            })
+            .sum::<usize>();
+        if lines.len() > explicit.max(1) {
+            return Err(unsupported());
+        }
     }
     Ok(lines)
 }
@@ -3472,6 +3495,8 @@ struct PendingText {
     has_soft_hyphen: bool,
     vert_align: VertAlign,
     w_scale_pct: u32,
+    word_wrap_off: bool,
+    contextual_spacing: bool,
 }
 
 /// OOXML `w:spacing/@w:line` + `@w:lineRule`。缺省 `auto/240` 与历史单倍行距相同。
@@ -3503,6 +3528,14 @@ struct ParaFlow {
     /// firstLine (positive) or -hanging. First typo line starts at left + this delta.
     indent_first_delta: i64,
     indent_right: i64,
+    /// Official short unwrapped 11 pt Latin Hello is pixel-identical with these on or off.
+    word_wrap_off: bool,
+    auto_space_present: bool,
+    ea_punct_present: bool,
+    contextual_spacing: bool,
+    adjust_right_ind: bool,
+    /// textAlignment center/top/bottom (auto/baseline are ignored no-ops).
+    text_align_shift: bool,
 }
 
 impl Default for ParaFlow {
@@ -3518,6 +3551,12 @@ impl Default for ParaFlow {
             jc: None,
             indent_first_delta: 0,
             indent_right: 0,
+            word_wrap_off: false,
+            auto_space_present: false,
+            ea_punct_present: false,
+            contextual_spacing: false,
+            adjust_right_ind: false,
+            text_align_shift: false,
         }
     }
 }
@@ -3746,6 +3785,8 @@ struct PendingMixed {
     keep_next: bool,
     keep_lines: bool,
     widow_control: bool,
+    word_wrap_off: bool,
+    contextual_spacing: bool,
 }
 
 #[derive(Clone)]
@@ -3787,6 +3828,7 @@ struct PendingImage {
     after_twip: i64,
     page_break_before: bool,
     keep_next: bool,
+    contextual_spacing: bool,
     cx_emu: i64,
     cy_emu: i64,
     width_px: u32,
@@ -3850,6 +3892,11 @@ fn body_sections<'a>(
     if sections.is_empty() {
         return Err(unsupported());
     }
+    let n: usize = sections.iter().map(|(items, _)| items.len()).sum();
+    let flagged = sections
+        .iter()
+        .any(|(items, _)| items.iter().any(|it| story_contextual_spacing(&it.para)));
+    reject_multi_item_contextual(flagged, n)?;
     Ok(sections)
 }
 
@@ -3902,6 +3949,7 @@ fn paragraph_kind(
         }) {
             return Err(unsupported());
         }
+        reject_unmeasured_ppr_noops(&flow, &[])?;
         return Ok(StoryItem {
             para: StoryPara::Empty(flow),
             floats: Vec::new(),
@@ -3945,6 +3993,7 @@ fn paragraph_kind(
         | InlinePart::CommentRef { .. }
         | InlinePart::Control { .. } => true,
     });
+    reject_unmeasured_ppr_noops(&flow, &parts)?;
     if parts.is_empty() {
         return Ok(StoryItem {
             para: StoryPara::Empty(flow),
@@ -4080,6 +4129,8 @@ fn paragraph_kind(
                 has_soft_hyphen,
                 vert_align,
                 w_scale_pct,
+                word_wrap_off: flow.word_wrap_off,
+                contextual_spacing: flow.contextual_spacing,
             }),
             InlinePart::Image {
                 cx_emu,
@@ -4093,6 +4144,7 @@ fn paragraph_kind(
                 after_twip: flow.after,
                 page_break_before: flow.page_break_before,
                 keep_next: flow.keep_next,
+                contextual_spacing: flow.contextual_spacing,
                 cx_emu,
                 cy_emu,
                 width_px,
@@ -4184,6 +4236,8 @@ fn paragraph_kind(
             keep_next: flow.keep_next,
             keep_lines: flow.keep_lines,
             widow_control: flow.widow_control,
+            word_wrap_off: flow.word_wrap_off,
+            contextual_spacing: flow.contextual_spacing,
         }),
         floats,
     })
@@ -5165,6 +5219,8 @@ fn clone_mixed_with_parts(mixed: &PendingMixed, parts: Vec<InlinePart>) -> Pendi
         keep_next: mixed.keep_next,
         keep_lines: mixed.keep_lines,
         widow_control: mixed.widow_control,
+        word_wrap_off: mixed.word_wrap_off,
+        contextual_spacing: mixed.contextual_spacing,
     }
 }
 
@@ -6336,6 +6392,109 @@ fn parse_on_off(el: &Element, default_when_absent_val: bool) -> Result<bool, Err
     Ok(result)
 }
 
+
+fn story_contextual_spacing(para: &StoryPara) -> bool {
+    match para {
+        StoryPara::Empty(flow) => flow.contextual_spacing,
+        StoryPara::Text(text) => text.contextual_spacing,
+        StoryPara::Image(img) => img.contextual_spacing,
+        StoryPara::Mixed(mixed) => mixed.contextual_spacing,
+        StoryPara::Table(_) => false,
+    }
+}
+
+fn cell_contextual_spacing(para: &CellPara) -> bool {
+    match para {
+        CellPara::Empty(flow) | CellPara::InCellFloat { flow, .. } => flow.contextual_spacing,
+        CellPara::Text(text) => text.contextual_spacing,
+        CellPara::Image(img) => img.contextual_spacing,
+        CellPara::Mixed(mixed) => mixed.contextual_spacing,
+        CellPara::Table(_) => false,
+    }
+}
+
+fn reject_multi_item_contextual(flagged: bool, n: usize) -> Result<(), Error> {
+    // Official contextualSpacing was measured on a single short Hello only.
+    if flagged && n > 1 {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn explicit_break_segments(text: &str) -> usize {
+    text.split(|c: char| c == '\n' || c == '\u{0c}' || c == '\u{0e}')
+        .filter(|s| !s.is_empty())
+        .count()
+        .max(1)
+}
+
+fn reject_if_word_wrap_off(off: bool, source: &str, rows: &[String]) -> Result<(), Error> {
+    // Official wordWrap on/off is pixel-identical on a short unwrapped Hello.
+    // Overflow instead of wrapping was not official-exported.
+    if off && rows.len() > explicit_break_segments(source) {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn reject_unmeasured_ppr_noops(
+    flow: &ParaFlow,
+    parts: &[InlinePart],
+) -> Result<(), Error> {
+    let mut texts = String::new();
+    let mut default_plain = true;
+    let mut special = false;
+    let mut text_parts = 0usize;
+    for part in parts {
+        match part {
+            InlinePart::Text {
+                text,
+                line_sz,
+                vert_align,
+                w_scale_pct,
+                char_spacing_twip,
+                ..
+            } => {
+                text_parts += 1;
+                texts.push_str(text);
+                if *line_sz != DEFAULT_SZ
+                    || *vert_align != VertAlign::Baseline
+                    || *w_scale_pct != 100
+                    || *char_spacing_twip != 0
+                {
+                    default_plain = false;
+                }
+            }
+            _ => special = true,
+        }
+    }
+    if (flow.auto_space_present || flow.ea_punct_present)
+        && texts.chars().any(is_east_asia_char)
+    {
+        return Err(unsupported());
+    }
+    if flow.adjust_right_ind {
+        let non_left = !matches!(flow.jc, None | Some(AlignPara::Left));
+        if flow.indent_right != 0 || non_left {
+            return Err(unsupported());
+        }
+    }
+    if flow.text_align_shift && !parts.is_empty() {
+        if !matches!(
+            flow.line,
+            LineSpacing::Auto {
+                two_hundred_fortieths: 240
+            }
+        ) {
+            return Err(unsupported());
+        }
+        if !default_plain || special || text_parts != 1 {
+            return Err(unsupported());
+        }
+    }
+    Ok(())
+}
+
 fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Result<(), Error> {
     for child in ppr.element_children() {
         match child.local_name() {
@@ -6438,6 +6597,73 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                 // Word 缺省开启孤行/寡行控制；显式 val="0" 关闭后仍导出。
                 flow.widow_control = parse_on_off(child, true)?;
             }
+            "autoSpaceDE" | "autoSpaceDN" => {
+                let _ = parse_on_off(child, true)?;
+                flow.auto_space_present = true;
+            }
+            "adjustRightInd" => {
+                flow.adjust_right_ind = parse_on_off(child, true)?;
+            }
+            "snapToGrid" => {
+                let _ = parse_on_off(child, true)?;
+            }
+            "wordWrap" => {
+                flow.word_wrap_off = !parse_on_off(child, true)?;
+            }
+            "overflowPunct" | "kinsoku" | "topLinePunct" => {
+                let _ = parse_on_off(child, true)?;
+                flow.ea_punct_present = true;
+            }
+            "contextualSpacing" => {
+                flow.contextual_spacing = parse_on_off(child, true)?;
+            }
+            "outlineLvl" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    if value != "0" {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            "textAlignment" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    match value.as_str() {
+                        "auto" | "baseline" => {}
+                        "center" | "top" | "bottom" => flow.text_align_shift = true,
+                        _ => return Err(unsupported()),
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            // Paragraph-mark rPr does not paint body runs. Official color and 16 pt
+            // on the mark are pixel-identical to omitted on a short Latin Hello.
+            "rPr" => {}
             "sectPr" => {}
             _ => return Err(unsupported()),
         }
@@ -6510,6 +6736,9 @@ fn parse_plain_rpr(
             "iCs" => italic_cs = Some(parse_on_off(child, true)?),
             "noProof" => {}
             "lang" => {}
+            "snapToGrid" => {
+                let _ = parse_on_off(child, true)?;
+            }
             // Official ExportAsFixedFormat still paints webHidden text.
             "webHidden" => {
                 let _ = parse_on_off(child, true)?;
@@ -9412,6 +9641,7 @@ fn cell_paras_height(
                     line.bold,
                     line.italic,
                 )?;
+                reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
                 let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
                 if n <= 0 {
                     return Err(unsupported());
@@ -9652,6 +9882,7 @@ fn place_table_cells(
                         line.bold,
                         line.italic,
                     )?;
+                    reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
                     let adv = cell_line_box_spaced(line.sz, line.line)?;
                     y = y.saturating_add(line.before_twip.max(0));
                     for (i, row_text) in rows.into_iter().enumerate() {
@@ -11184,6 +11415,7 @@ fn in_cell_layout_float_image(floats: &[PendingFloat]) -> Result<PendingImage, E
         after_twip: 0,
         page_break_before: false,
         keep_next: false,
+        contextual_spacing: false,
         cx_emu: f.cx_emu,
         cy_emu: f.cy_emu,
         width_px: f.width_px,
@@ -11310,6 +11542,8 @@ fn parse_plain_cell(
     if paras.is_empty() {
         return Err(unsupported());
     }
+    let flagged = paras.iter().any(cell_contextual_spacing);
+    reject_multi_item_contextual(flagged, paras.len())?;
     Ok(PendingCellBuild {
         fill,
         tc_w,

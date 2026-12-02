@@ -8500,3 +8500,123 @@ fn w_200_at_16pt_is_not_implemented() {
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+#[cfg(windows)]
+#[test]
+fn official_latin_ppr_noops_match_plain_hello() {
+    // Official Export of these on a short unwrapped 11 pt Latin Hello is
+    // pixel-identical to omitted, so the library ignores them the same way.
+    let base = create_text("ppr-noop-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let children = [
+        r#"<w:autoSpaceDE w:val="0"/>"#,
+        r#"<w:autoSpaceDE w:val="1"/>"#,
+        r#"<w:autoSpaceDN w:val="0"/>"#,
+        r#"<w:autoSpaceDN w:val="1"/>"#,
+        r#"<w:adjustRightInd w:val="0"/>"#,
+        r#"<w:adjustRightInd w:val="1"/>"#,
+        r#"<w:snapToGrid w:val="0"/>"#,
+        r#"<w:snapToGrid w:val="1"/>"#,
+        r#"<w:wordWrap w:val="1"/>"#,
+        r#"<w:wordWrap w:val="0"/>"#,
+        r#"<w:overflowPunct w:val="0"/>"#,
+        r#"<w:overflowPunct w:val="1"/>"#,
+        r#"<w:kinsoku w:val="0"/>"#,
+        r#"<w:kinsoku w:val="1"/>"#,
+        r#"<w:topLinePunct w:val="0"/>"#,
+        r#"<w:topLinePunct w:val="1"/>"#,
+        r#"<w:contextualSpacing/>"#,
+        r#"<w:outlineLvl w:val="0"/>"#,
+        r#"<w:textAlignment w:val="auto"/>"#,
+        r#"<w:textAlignment w:val="baseline"/>"#,
+        r#"<w:textAlignment w:val="center"/>"#,
+        r#"<w:textAlignment w:val="top"/>"#,
+        r#"<w:textAlignment w:val="bottom"/>"#,
+        r#"<w:rPr><w:color w:val="FF0000"/></w:rPr>"#,
+        r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr>"#,
+    ];
+    for (i, child) in children.iter().enumerate() {
+        let src = create_text(&format!("ppr-noop-{i}-src"), "Hello");
+        let doc = inject_ppr_child(&src, &format!("ppr-noop-{i}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(child));
+        assert_eq!(
+            rgb, base_rgb,
+            "official Latin no-op should match plain Hello: {child}"
+        );
+    }
+    for (tag, val) in [("snap-r-0", "0"), ("snap-r-1", "1")] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                &format!("<w:rPr><w:snapToGrid w:val=\"{val}\"/></w:rPr><w:t>Hello</w:t>"),
+                1,
+            )
+        });
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(rgb, base_rgb, "run snapToGrid val={val} should match Hello");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn autospace_with_east_asia_is_not_implemented() {
+    // Official autoSpace packing with East-Asian text was not measured.
+    let src = create_text("autospace-ea-src", "你好Hello");
+    let doc = inject_ppr_child(&src, "autospace-ea", r#"<w:autoSpaceDE w:val="1"/>"#);
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn word_wrap_off_wrapping_text_is_not_implemented() {
+    // Official wordWrap=off is identical on a short Hello; overflow instead of
+    // wrapping was not official-exported.
+    let long = "Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello";
+    let src = create_text("wordwrap-off-wrap-src", long);
+    assert!(export(&src, "page:1").is_ok());
+    let doc = inject_ppr_child(&src, "wordwrap-off-wrap", r#"<w:wordWrap w:val="0"/>"#);
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn contextual_spacing_two_paras_is_not_implemented() {
+    // Official contextualSpacing was measured on a single Hello only.
+    let src = tmp("ctx-two-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }, { "text": "World" }] }
+    }));
+    let doc = inject_ppr_child(&src, "ctx-two", r#"<w:contextualSpacing/>"#);
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn text_alignment_center_with_exact_line_is_not_implemented() {
+    // Official textAlignment center/top/bottom is a no-op only on default auto/240.
+    let src = create_text("talign-exact-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "talign-exact",
+        r#"<w:spacing w:line="480" w:lineRule="exact"/><w:textAlignment w:val="center"/>"#,
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_lvl_1_is_not_implemented() {
+    // Official outlineLvl was measured at val=0 only.
+    let src = create_text("outline-1-src", "Hello");
+    let doc = inject_ppr_child(&src, "outline-1", r#"<w:outlineLvl w:val="1"/>"#);
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
