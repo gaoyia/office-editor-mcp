@@ -5914,7 +5914,7 @@ fn paragraph_kind(
         i += 1;
         match child.local_name() {
             "pPr" => {
-                parse_plain_ppr(child, &mut indent, &mut flow)?;
+                parse_plain_ppr(child, &mut indent, &mut flow, Some((pkg, doc_part)))?;
             }
             "r" => runs.push(child),
             "fldSimple" => simples.push(child),
@@ -9964,7 +9964,12 @@ fn ignore_last_rendered_page_break(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Result<(), Error> {
+fn parse_plain_ppr(
+    ppr: &Element,
+    indent: &mut i64,
+    flow: &mut ParaFlow,
+    theme: Option<(&Package, &str)>,
+) -> Result<(), Error> {
     let mut mirror_indents = false;
     for child in ppr.element_children() {
         match child.local_name() {
@@ -10251,7 +10256,7 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
             // on the mark are pixel-identical to omitted on a short Latin Hello.
             "numPr" => accept_num_pr(child, flow)?,
             "textboxTightWrap" => accept_textbox_tight_wrap(child)?,
-            "shd" => flow.shd_fill = parse_para_shd(child)?,
+            "shd" => flow.shd_fill = parse_para_shd(child, theme)?,
             "tabs" => accept_empty_tabs(child)?,
             "pPrChange" => {
                 // Official Export ignores historic pPr; property-change packing is not invented.
@@ -15730,13 +15735,13 @@ fn attr_has_theme(el: &Element) -> bool {
 
 /// Official typo: when the package has a theme, `themeColor` wins over `val`
 /// (Office default hlink 0000FF / folHlink 800080, typo-identical to the
-/// same color written without themeColor). themeTint/themeShade are not
-/// invented. A themeless package is not given a host default theme.
+/// same color written without themeColor). themeTint/themeShade use the same
+/// HSL exact-fraction formula as themeFillTint/themeFillShade. When both tint
+/// and shade are present, tint wins (either attribute order). A themeless
+/// package is not given a host default theme. tint/shade without themeColor
+/// stay NI.
 fn parse_run_color(el: &Element, theme: Option<(&Package, &str)>) -> Result<[u8; 3], Error> {
     if el.element_children().next().is_some() {
-        return Err(unsupported());
-    }
-    if el.attr_local("themeTint").is_some() || el.attr_local("themeShade").is_some() {
         return Err(unsupported());
     }
     for (name, _) in el.attrs.iter() {
@@ -15747,10 +15752,22 @@ fn parse_run_color(el: &Element, theme: Option<(&Package, &str)>) -> Result<[u8;
             return Err(unsupported());
         }
     }
+    let tint = el.attr_local("themeTint");
+    let shade = el.attr_local("themeShade");
     if let Some(name) = el.attr_local("themeColor") {
         let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
         let slot = theme_fill_slot(name).ok_or_else(unsupported)?;
-        return crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported);
+        let mut rgb =
+            crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported)?;
+        if let Some(raw) = tint {
+            rgb = theme_fill_tint(rgb, parse_uchar_hex(raw)?);
+        } else if let Some(raw) = shade {
+            rgb = theme_fill_shade(rgb, parse_uchar_hex(raw)?);
+        }
+        return Ok(rgb);
+    }
+    if tint.is_some() || shade.is_some() {
+        return Err(unsupported());
     }
     let val = el.attr_local("val").unwrap_or("auto");
     if val.eq_ignore_ascii_case("auto") {
@@ -15991,17 +16008,15 @@ fn parse_theme_fill(
     };
     let tint = shd.attr_local("themeFillTint");
     let shade = shd.attr_local("themeFillShade");
-    // Official typo was not locked for both attributes together.
-    if tint.is_some() && shade.is_some() {
-        return Err(unsupported());
-    }
     let slot = theme_fill_slot(name).ok_or_else(unsupported)?;
     let rgb = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported)?;
-    if let Some(raw) = shade {
-        return Ok(Some(theme_fill_shade(rgb, parse_uchar_hex(raw)?)));
-    }
+    // Official typo: when both tint and shade are present, tint wins
+    // (either attribute order) on cells, paragraph shd, and run colors.
     if let Some(raw) = tint {
         return Ok(Some(theme_fill_tint(rgb, parse_uchar_hex(raw)?)));
+    }
+    if let Some(raw) = shade {
+        return Ok(Some(theme_fill_shade(rgb, parse_uchar_hex(raw)?)));
     }
     Ok(Some(rgb))
 }
@@ -18486,7 +18501,7 @@ fn apply_style_definition(
             | "personalCompose" | "personalReply" | "aliases" | "rsid" => {
                 accept_style_meta(child)?;
             }
-            "pPr" => parse_plain_ppr(child, indent, flow)?,
+            "pPr" => parse_plain_ppr(child, indent, flow, None)?,
             "rPr" => apply_style_rpr(child, run)?,
             _ => return Err(unsupported()),
         }
@@ -18574,12 +18589,16 @@ fn apply_style_rpr(rpr: &Element, run: &mut StyleRunDefaults) -> Result<(), Erro
     Ok(())
 }
 
-fn parse_para_shd(el: &Element) -> Result<Option<[u8; 3]>, Error> {
+fn parse_para_shd(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<Option<[u8; 3]>, Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
     let mut seen_val = false;
     let mut fill = None;
+    let mut has_theme = false;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "val" => {
@@ -18594,11 +18613,22 @@ fn parse_para_shd(el: &Element) -> Result<Option<[u8; 3]>, Error> {
                 }
             }
             "fill" => fill = Some(value.as_str()),
+            "themeFill" | "themeFillTint" | "themeFillShade" => has_theme = true,
             _ => return Err(unsupported()),
         }
     }
     if !seen_val {
         return Err(unsupported());
+    }
+    if has_theme {
+        // Official typo: themeFill (+ shade/tint) wins over a stale fill,
+        // typo-identical to the same color written as an explicit fill.
+        // themeFillTint/themeFillShade without themeFill stay NI.
+        if el.attr_local("themeFill").is_none() {
+            return Err(unsupported());
+        }
+        let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
+        return parse_theme_fill(pkg, doc_part, el);
     }
     match fill {
         None | Some("auto") => Ok(None),

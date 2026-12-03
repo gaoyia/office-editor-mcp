@@ -5372,12 +5372,205 @@ fn table_style_root_tcpr_theme_fill_shade_80_matches_explicit() {
 
 #[cfg(windows)]
 #[test]
-fn table_cell_theme_fill_shade_and_tint_together_stay_ni() {
+fn table_cell_theme_fill_shade_and_tint_together_tint_wins() {
     let src = themed_empty_table("cell-theme-shade-tint");
-    let doc = add_first_cell_shd(
+    let shade_first = add_first_cell_shd(
+        &src,
+        "sf",
+        r#"w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80""#,
+    );
+    let tint_first = add_first_cell_shd(
+        &src,
+        "tf",
+        r#"w:themeFill="accent1" w:themeFillTint="80" w:themeFillShade="80""#,
+    );
+    let exp = add_first_cell_shd(&src, "ex", r#"w:fill="A6BFDD""#);
+    let (_, _, a) = decode_png(&export(&shade_first, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&tint_first, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, c, "cell shade then tint typo-identical to A6BFDD");
+    assert_eq!(b, c, "cell tint then shade typo-identical to A6BFDD");
+    assert_eq!(pixel(&a, 794, 144, 123), [166, 191, 221]);
+}
+
+#[cfg(windows)]
+fn themed_hello(tag: &str) -> std::path::PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "Hello" }],
+            "theme": {}
+        }
+    }));
+    src
+}
+
+/// Official typo: run themeColor+themeShade=80 is explicit 244061 ([36,64,97]).
+/// Stale val is ignored. themeTint=80 is A6BFDD. Both shade+tint: tint wins.
+#[cfg(windows)]
+#[test]
+fn run_theme_shade_80_matches_explicit() {
+    let src = themed_hello("run-theme-shade80");
+    let doc = inject_run_rpr(
+        &src,
+        "shade",
+        r#"<w:color w:themeColor="accent1" w:themeShade="80"/>"#,
+        "Hello",
+    );
+    let stale = inject_run_rpr(
+        &src,
+        "stale",
+        r#"<w:color w:val="FF0000" w:themeColor="accent1" w:themeShade="80"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:color w:val="244061"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&stale, "page:1").unwrap());
+    assert_eq!(a, b, "run themeShade 80 typo-identical to 244061");
+    assert_eq!(c, b, "stale val does not override themeColor+themeShade");
+}
+
+#[cfg(windows)]
+#[test]
+fn run_theme_tint_80_matches_explicit() {
+    let src = themed_hello("run-theme-tint80");
+    let doc = inject_run_rpr(
+        &src,
+        "tint",
+        r#"<w:color w:themeColor="accent1" w:themeTint="80"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:color w:val="A6BFDD"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "run themeTint 80 typo-identical to A6BFDD");
+}
+
+#[cfg(windows)]
+#[test]
+fn run_theme_accent2_shade_80_matches_explicit() {
+    let src = themed_hello("run-theme-a2-s80");
+    let doc = inject_run_rpr(
+        &src,
+        "shade",
+        r#"<w:color w:themeColor="accent2" w:themeShade="80"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:color w:val="632423"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "run accent2 themeShade 80 typo-identical to 632423");
+}
+
+#[cfg(windows)]
+#[test]
+fn run_theme_shade_and_tint_together_tint_wins() {
+    let src = themed_hello("run-theme-both");
+    let shade_first = inject_run_rpr(
+        &src,
+        "sf",
+        r#"<w:color w:themeColor="accent1" w:themeShade="80" w:themeTint="80"/>"#,
+        "Hello",
+    );
+    let tint_first = inject_run_rpr(
+        &src,
+        "tf",
+        r#"<w:color w:themeColor="accent1" w:themeTint="80" w:themeShade="80"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:color w:val="A6BFDD"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&shade_first, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&tint_first, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, c, "shade then tint typo-identical to A6BFDD");
+    assert_eq!(b, c, "tint then shade typo-identical to A6BFDD");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_theme_fill_shade_80_matches_explicit() {
+    let src = themed_hello("para-theme-shade80");
+    let doc = inject_ppr_child(
         &src,
         "shd",
-        r#"w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80""#,
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/>"#,
+    );
+    let stale = inject_ppr_child(
+        &src,
+        "stale",
+        r#"<w:shd w:val="clear" w:fill="FF0000" w:themeFill="accent1" w:themeFillShade="80"/>"#,
+    );
+    let exp = inject_ppr_child(&src, "ex", r#"<w:shd w:val="clear" w:fill="244061"/>"#);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&stale, "page:1").unwrap());
+    assert_eq!(a, b, "para themeFillShade 80 typo-identical to 244061");
+    assert_eq!(c, b, "stale fill does not override themeFill+themeFillShade");
+    assert_eq!(pixel(&a, 794, 400, 104), [36, 64, 97]);
+}
+
+#[cfg(windows)]
+#[test]
+fn para_theme_fill_tint_80_matches_explicit() {
+    let src = themed_hello("para-theme-tint80");
+    let doc = inject_ppr_child(
+        &src,
+        "shd",
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80"/>"#,
+    );
+    let exp = inject_ppr_child(&src, "ex", r#"<w:shd w:val="clear" w:fill="A6BFDD"/>"#);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "para themeFillTint 80 typo-identical to A6BFDD");
+    assert_eq!(pixel(&a, 794, 400, 104), [166, 191, 221]);
+}
+
+#[cfg(windows)]
+#[test]
+fn para_theme_fill_accent1_matches_explicit() {
+    let src = themed_hello("para-theme-a1");
+    let doc = inject_ppr_child(&src, "shd", r#"<w:shd w:val="clear" w:themeFill="accent1"/>"#);
+    let exp = inject_ppr_child(&src, "ex", r#"<w:shd w:val="clear" w:fill="4F81BD"/>"#);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "para themeFill accent1 typo-identical to 4F81BD");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_theme_fill_shade_and_tint_together_tint_wins() {
+    let src = themed_hello("para-theme-both");
+    let shade_first = inject_ppr_child(
+        &src,
+        "sf",
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80"/>"#,
+    );
+    let tint_first = inject_ppr_child(
+        &src,
+        "tf",
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80" w:themeFillShade="80"/>"#,
+    );
+    let exp = inject_ppr_child(&src, "ex", r#"<w:shd w:val="clear" w:fill="A6BFDD"/>"#);
+    let (_, _, a) = decode_png(&export(&shade_first, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&tint_first, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, c, "para shade then tint typo-identical to A6BFDD");
+    assert_eq!(b, c, "para tint then shade typo-identical to A6BFDD");
+}
+
+#[cfg(windows)]
+#[test]
+fn run_themeless_theme_shade_stays_ni() {
+    let src = create_text("run-themeless-shade-src", "Hello");
+    let doc = inject_run_rpr(
+        &src,
+        "shade",
+        r#"<w:color w:themeColor="accent1" w:themeShade="80"/>"#,
+        "Hello",
     );
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
