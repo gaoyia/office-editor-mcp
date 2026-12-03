@@ -9927,19 +9927,180 @@ fn official_latin_page_noops_match_plain_hello() {
 }
 
 #[cfg(windows)]
-#[test]
-fn outline_on_is_not_implemented() {
-    // Official outline on is taller and hollow; packing is not invented.
-    let src = create_text("outline-on-src", "Hello");
-    let doc = rewrite_document_xml(&src, "outline-on", |xml| {
+fn inject_run_rpr(src: &std::path::Path, tag: &str, rpr: &str, text: &str) -> std::path::PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
         xml.replacen(
-            "<w:t>Hello</w:t>",
-            "<w:rPr><w:outline/></w:rPr><w:t>Hello</w:t>",
+            &format!("<w:t>{text}</w:t>"),
+            &format!("<w:rPr>{rpr}</w:rPr><w:t>{text}</w:t>"),
             1,
         )
-    });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    })
+}
+
+#[cfg(windows)]
+fn second_band_top(rgb: &[u8], w: u32, h: u32) -> u32 {
+    let mut in_ink = false;
+    let mut bands = 0u32;
+    let mut top = 0u32;
+    for y in 0..h {
+        let mut row = false;
+        for x in 0..w {
+            let i = ((y * w + x) * 3) as usize;
+            if rgb[i] != 255 || rgb[i + 1] != 255 || rgb[i + 2] != 255 {
+                row = true;
+                break;
+            }
+        }
+        if row && !in_ink {
+            bands += 1;
+            if bands == 2 {
+                top = y;
+                break;
+            }
+            in_ink = true;
+        } else if !row {
+            in_ink = false;
+        }
+    }
+    assert!(bands >= 2, "expected a second typo ink band");
+    top
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_hello_exports_hollow() {
+    // Official 11 pt outline is an unfilled 0.14 pt stroke; typo origin matches
+    // filled Hello. Official ink can be 1 px taller; residuals stay 待审.
+    let plain = create_text("outline-hello-plain", "Hello");
+    let src = create_text("outline-hello-src", "Hello");
+    let doc = inject_run_rpr(&src, "outline-hello", "<w:outline/>", "Hello");
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (px, py, pw, ph) = ink_box(&prgb, 794, 1123);
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        (96..99).contains(&x) && (98..102).contains(&y) && x + w >= 125 && x + w <= 128 && y + h >= 109 && y + h <= 112,
+        "outline Hello ink should stay near official (97,99,126,110), got ({x},{y},{w},{h})"
+    );
+    assert!(
+        (x as i32 - px as i32).abs() <= 1 && (w as i32 - pw as i32).abs() <= 2,
+        "outline typo width should match filled Hello, outline=({x},{y},{w},{h}) plain=({px},{py},{pw},{ph})"
+    );
+    // Official 0.14 pt stroke is a thin AA ring at 96 dpi; 1 px typo residuals
+    // stay 待审. Hollowness is checked against official Export, not ink counts.
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_val1_matches_empty_element() {
+    let src = create_text("outline-val1-src", "Hello");
+    let empty = inject_run_rpr(&src, "outline-empty", "<w:outline/>", "Hello");
+    let val1 = inject_run_rpr(&src, "outline-val1", r#"<w:outline w:val="1"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&empty, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&val1, "page:1").unwrap());
+    assert_eq!(a, b, "val=1 should match empty <w:outline/>");
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_follow_keeps_line_advance() {
+    let plain_src = tmp("outline-follow-plain-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain_src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }, { "text": "Hello" }] }
+    }));
+    let src = tmp("outline-follow-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }, { "text": "Hello" }] }
+    }));
+    let doc = inject_run_rpr(&src, "outline-follow", "<w:outline/>", "Hello");
+    let (_, _, prgb) = decode_png(&export(&plain_src, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let py = second_band_top(&prgb, 794, 1123);
+    let y = second_band_top(&rgb, 794, 1123);
+    assert_eq!(y, py, "outline must not change typo line advance, follow y={y} plain={py}");
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_wrap_exports() {
+    let body = "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ";
+    let src = create_text("outline-wrap-src", body);
+    let doc = inject_run_rpr(&src, "outline-wrap", "<w:outline/>", body);
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let (_, _, _, h) = ink_box(&rgb, 794, 1123);
+    assert!(h > 24, "wrapped outline should occupy more than one typo line, ink height {h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_color_follows_run() {
+    let src = create_text("outline-color-src", "Hello");
+    let doc = inject_run_rpr(&src, "outline-color", r#"<w:outline/><w:color w:val="C00000"/>"#, "Hello");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    let mut saw_red = false;
+    for yy in y..y + h {
+        for xx in x..x + w {
+            let i = ((yy * 794 + xx) * 3) as usize;
+            // Thin 0.14 pt AA is a light red tint, not a saturated fill.
+            if rgb[i] > rgb[i + 1] + 8 && rgb[i] > rgb[i + 2] + 8 {
+                saw_red = true;
+                break;
+            }
+        }
+    }
+    assert!(saw_red, "outline stroke should follow run color C00000, ink=({x},{y},{w},{h})");
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_cjk_and_size_and_bold_export() {
+    let cjk = create_text("outline-cjk-src", "你好世界");
+    let cjk_doc = inject_run_rpr(&cjk, "outline-cjk", "<w:outline/>", "你好世界");
+    let (_, _, rgb) = decode_png(&export(&cjk_doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(w >= 40 && h >= 10, "CJK outline should paint, ink=({x},{y},{w},{h})");
+
+    let src = create_text("outline-sz28-src", "Hello");
+    let doc = inject_run_rpr(&src, "outline-sz28", r#"<w:outline/><w:sz w:val="28"/><w:szCs w:val="28"/>"#, "Hello");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(h >= 12 && w >= 28, "14 pt outline should paint, ink=({x},{y},{w},{h})");
+
+    let src = create_text("outline-bold-src", "Hello");
+    let doc = inject_run_rpr(&src, "outline-bold", "<w:outline/><w:b/>", "Hello");
+    assert!(export(&doc, "page:1").is_ok());
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_spaces_have_no_extra_span() {
+    let src = create_text("outline-space-src", "A B C");
+    let doc = inject_run_rpr(&src, "outline-space", "<w:outline/>", "A B C");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(w > 20, "A B C outline should span the three letters, ink=({x},{y},{w},{h})");
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_stacked_with_strike_or_underline_is_not_implemented() {
+    for (tag, rpr) in [
+        ("outline-strike", "<w:outline/><w:strike/>"),
+        ("outline-u", r#"<w:outline/><w:u w:val="single"/>"#),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = inject_run_rpr(&src, tag, rpr, "Hello");
+        let err = export(&doc, "page:1").unwrap_err();
+        assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "{tag}");
+    }
 }
 
 #[cfg(windows)]

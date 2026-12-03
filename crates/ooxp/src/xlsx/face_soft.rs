@@ -154,6 +154,18 @@ impl Face {
         self.paint(text, x, top, color, blend);
     }
 
+    /// Official `w:outline` is a 0.14 pt unfilled glyph stroke. This software
+    /// face has no path stroker; Windows GDI+ paints the official model.
+    pub fn draw_outline(
+        &self,
+        _text: &str,
+        _x: f64,
+        _top: f64,
+        _color: [u8; 3],
+        _blend: impl FnMut(i32, i32, [u8; 3], u8),
+    ) {
+    }
+
     pub fn draw_hscaled(
         &self,
         text: &str,

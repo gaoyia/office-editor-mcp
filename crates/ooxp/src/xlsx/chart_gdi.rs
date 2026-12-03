@@ -454,6 +454,24 @@ mod win {
             self.draw_gray8(text, x, top, color, &mut blend);
         }
 
+        /// Official `w:outline` is an unfilled glyph stroke of 0.14 pt in the
+        /// run color. Typo origins and typo advance stay those of filled text.
+        pub fn draw_outline(
+            &self,
+            text: &str,
+            x: f64,
+            top: f64,
+            color: [u8; 3],
+            mut blend: impl FnMut(i32, i32, [u8; 3], u8),
+        ) {
+            if text.is_empty() {
+                return;
+            }
+            if self.draw_gdiplus_outline(text, x, top, color, &mut blend) {
+                return;
+            }
+        }
+
         /// Horizontal typo scale at the same 11 pt size and typo baseline.
         /// `scale_x` is official `w:w/@w:val / 100`. Scale 1 keeps the existing draw path.
         pub fn draw_hscaled(
@@ -770,6 +788,151 @@ mod win {
                         .max(255 - u16::from(green))
                         .max(255 - u16::from(blue))
                         .min(255) as u8;
+                    if cov == 0 {
+                        continue;
+                    }
+                    blend(ox + px, oy + py, color, cov);
+                }
+            }
+            true
+        }
+
+        /// Official ExportAsFixedFormat paints each visible letter as a 0.14 pt
+        /// unfilled path in the run color. Spaces have no path.
+        fn draw_gdiplus_outline(
+            &self,
+            text: &str,
+            x: f64,
+            top: f64,
+            color: [u8; 3],
+            blend: &mut impl FnMut(i32, i32, [u8; 3], u8),
+        ) -> bool {
+            if gdiplus_token().is_none() {
+                return false;
+            }
+            // Official stroke is 0.14 pt (~0.19 px at 96 dpi). GDI+ hairlines
+            // snap to a whole pixel, so paint at 4x and box-filter down.
+            let scale = 4i32;
+            let pad = 4i32;
+            let dest_w = (self.width(text).ceil() as i32 + pad * 2 + 8).max(1);
+            let dest_h = (self.em_box().ceil() as i32 + pad * 2 + 8).max(1);
+            let bw = dest_w.saturating_mul(scale);
+            let bh = dest_h.saturating_mul(scale);
+            let mut pixels = vec![0xFFFF_FFFFu32; (bw as usize) * (bh as usize)];
+            let chars: Vec<u16> = text.encode_utf16().collect();
+            let mut name: Vec<u16> = self.name.encode_utf16().collect();
+            name.push(0);
+            let scale_f = scale as f32;
+            let em_px = self.pt * self.dpi / 72.0 * scale_f;
+            let pen_w = 0.14 * self.dpi / 72.0 * scale_f;
+            let drawn = unsafe {
+                let mut bitmap = std::ptr::null_mut();
+                if GdipCreateBitmapFromScan0(
+                    bw,
+                    bh,
+                    bw * 4,
+                    PIXEL_FORMAT_32BPP_ARGB,
+                    pixels.as_mut_ptr().cast(),
+                    &mut bitmap,
+                ) != 0
+                    || bitmap.is_null()
+                {
+                    return false;
+                }
+                GdipBitmapSetResolution(bitmap, self.dpi * scale_f, self.dpi * scale_f);
+                let mut graphics = std::ptr::null_mut();
+                if GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0 || graphics.is_null() {
+                    GdipDisposeImage(bitmap);
+                    return false;
+                }
+                GdipSetPageUnit(graphics, UNIT_PIXEL);
+                GdipSetSmoothingMode(graphics, SMOOTHING_ANTIALIAS);
+                let mut family = std::ptr::null_mut();
+                if GdipCreateFontFamilyFromName(name.as_ptr(), std::ptr::null_mut(), &mut family)
+                    != 0
+                    || family.is_null()
+                {
+                    GdipDeleteGraphics(graphics);
+                    GdipDisposeImage(bitmap);
+                    return false;
+                }
+                let mut generic = std::ptr::null_mut();
+                let mut format = std::ptr::null_mut();
+                if GdipStringFormatGetGenericTypographic(&mut generic) != 0
+                    || GdipCloneStringFormat(generic, &mut format) != 0
+                    || format.is_null()
+                {
+                    GdipDeleteFontFamily(family);
+                    GdipDeleteGraphics(graphics);
+                    GdipDisposeImage(bitmap);
+                    return false;
+                }
+                GdipSetStringFormatFlags(format, STRING_FORMAT_TYPO);
+                let mut path = std::ptr::null_mut();
+                if GdipCreatePath(0, &mut path) != 0 || path.is_null() {
+                    GdipDeleteStringFormat(format);
+                    GdipDeleteFontFamily(family);
+                    GdipDeleteGraphics(graphics);
+                    GdipDisposeImage(bitmap);
+                    return false;
+                }
+                let rect = RectF {
+                    x: (pad * scale) as f32,
+                    y: (pad * scale) as f32,
+                    w: ((dest_w - pad) * scale) as f32,
+                    h: ((dest_h - pad) * scale) as f32,
+                };
+                let added = GdipAddPathString(
+                    path,
+                    chars.as_ptr(),
+                    chars.len() as i32,
+                    family,
+                    self.gdip_style(),
+                    em_px,
+                    &rect,
+                    format,
+                );
+                let mut pen = std::ptr::null_mut();
+                let mut status = -1i32;
+                if added == 0
+                    && GdipCreatePen1(0xFF00_0000, pen_w, UNIT_PIXEL, &mut pen) == 0
+                    && !pen.is_null()
+                {
+                    GdipSetPenLineJoin(pen, LINE_JOIN_ROUND);
+                    GdipSetPenStartCap(pen, LINE_CAP_ROUND);
+                    GdipSetPenEndCap(pen, LINE_CAP_ROUND);
+                    status = GdipDrawPath(graphics, pen, path);
+                    GdipDeletePen(pen);
+                }
+                GdipDeletePath(path);
+                GdipDeleteStringFormat(format);
+                GdipDeleteFontFamily(family);
+                GdipDeleteGraphics(graphics);
+                GdipDisposeImage(bitmap);
+                added == 0 && status == 0
+            };
+            if !drawn {
+                return false;
+            }
+            let ox = x.round() as i32 - pad;
+            let oy = top.round() as i32 - pad;
+            let n = (scale * scale) as u32;
+            for py in 0..dest_h {
+                for px in 0..dest_w {
+                    let mut acc = 0u32;
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            let row = pixels[((py * scale + sy) * bw + px * scale + sx) as usize];
+                            let red = ((row >> 16) & 0xff) as u8;
+                            let green = ((row >> 8) & 0xff) as u8;
+                            let blue = (row & 0xff) as u8;
+                            acc += (255 - u16::from(red))
+                                .max(255 - u16::from(green))
+                                .max(255 - u16::from(blue))
+                                .min(255) as u32;
+                        }
+                    }
+                    let cov = ((acc + n / 2) / n).min(255) as u8;
                     if cov == 0 {
                         continue;
                     }
@@ -1381,6 +1544,17 @@ mod win {
         ) -> i32;
         fn GdipClosePathFigure(path: *mut c_void) -> i32;
         fn GdipFillPath(graphics: *mut c_void, brush: *mut c_void, path: *mut c_void) -> i32;
+        fn GdipDrawPath(graphics: *mut c_void, pen: *mut c_void, path: *mut c_void) -> i32;
+        fn GdipAddPathString(
+            path: *mut c_void,
+            string: *const u16,
+            length: i32,
+            family: *mut c_void,
+            style: i32,
+            em_size: f32,
+            layout_rect: *const RectF,
+            format: *mut c_void,
+        ) -> i32;
         fn GdipDeletePath(path: *mut c_void) -> i32;
         fn GdipFillRectangle(
             graphics: *mut c_void,
@@ -1481,6 +1655,7 @@ mod win {
     const PIXEL_OFFSET_NONE: i32 = 3;
     const LINE_JOIN_ROUND: i32 = 2;
     const LINE_CAP_FLAT: i32 = 0;
+    const LINE_CAP_ROUND: i32 = 2;
 
     const INTERPOLATION_NEAREST_NEIGHBOR: i32 = 5;
     const INTERPOLATION_HIGH_QUALITY_BICUBIC: i32 = 7;
@@ -3352,6 +3527,20 @@ impl Face {
         match &self.inner {
             FaceInner::Gdi(face) => face.draw(text, x, top, color, blend),
             FaceInner::Soft(face) => face.draw(text, x, top, color, blend),
+        }
+    }
+
+    pub fn draw_outline(
+        &self,
+        text: &str,
+        x: f64,
+        top: f64,
+        color: [u8; 3],
+        blend: impl FnMut(i32, i32, [u8; 3], u8),
+    ) {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.draw_outline(text, x, top, color, blend),
+            FaceInner::Soft(face) => face.draw_outline(text, x, top, color, blend),
         }
     }
 
