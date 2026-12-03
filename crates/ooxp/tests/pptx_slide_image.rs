@@ -21374,8 +21374,10 @@ fn official_rpr_baseline_is_12pt_with_typo_y_shift() {
     // Calibri Hello (measured |val| 1000-50000) is typo-identical to literal
     // 12 pt Hello plus a vertical shift: -round(val/100000 * 18pt * 96/72)
     // pixels, and 1 px less down when val is negative and that rounded offset
-    // is not 0. val 0 and ±1 are no-ops. Other sizes or a general vertAlign
-    // y formula are not invented.
+    // is not 0. val 0 and ±1 are no-ops. Other measured sizes are covered by
+    // official_rpr_baseline_at_measured_sizes. Wrap, combos, or a general
+    // vertAlign y formula are not invented (18 pt superscript/subscript were
+    // official no-ops).
     let base_src = tmp("rpr-baseline-base-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -21442,6 +21444,107 @@ fn official_rpr_baseline_is_12pt_with_typo_y_shift() {
         let expected = shift_down(&lit_rgb, w, h, dy);
         assert_eq!(got, expected, "{tag} should match 12 pt Hello shifted by {dy}");
     }
+}
+
+#[test]
+fn official_rpr_baseline_at_measured_sizes() {
+    // Official non-zero a:rPr/@baseline on a short unwrapped Calibri Hello at
+    // measured 11/14/18/24/36 pt is typo-identical to literal round(sz*2/3)
+    // Hello plus a vertical shift: -round(val/100000 * pt * 96/72) pixels,
+    // and 1 px less down when val is negative and that rounded offset is not
+    // 0. val 0 and ±1 are no-ops. Official vertAlign superscript and subscript
+    // at 18 pt are no-ops. Wrap, other sizes, or combos are not invented.
+    fn shift_down(rgb: &[u8], w: u32, h: u32, dy: i32) -> Vec<u8> {
+        let mut out = vec![255u8; rgb.len()];
+        for y in 0..h as i32 {
+            let sy = y - dy;
+            if sy < 0 || sy >= h as i32 {
+                continue;
+            }
+            let dst = (y as usize * w as usize) * 3;
+            let src = (sy as usize * w as usize) * 3;
+            out[dst..dst + w as usize * 3].copy_from_slice(&rgb[src..src + w as usize * 3]);
+        }
+        out
+    }
+    let base_src = tmp("rpr-bl-sz-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 2743200
+                }]
+            }]
+        }
+    }));
+    for sz in [1100, 1400, 1800, 2400, 3600] {
+        let sized = tmp(&format!("rpr-bl-sz{sz}-base-src"));
+        rewrite_slide(&base_src, &sized, |xml| {
+            xml.replacen(r#"sz="1800""#, &format!(r#"sz="{sz}""#), 1)
+        });
+        let (w, base_rgb) = export_slide_png(&sized, &format!("rpr-bl-sz{sz}-base-out"));
+        for (tag, attr) in [
+            ("bl-0", format!(r#"sz="{sz}" baseline="0""#)),
+            ("bl-1", format!(r#"sz="{sz}" baseline="1""#)),
+            ("bl-n1", format!(r#"sz="{sz}" baseline="-1""#)),
+        ] {
+            let painted = tmp(&format!("rpr-bl-sz{sz}-{tag}-src"));
+            rewrite_slide(&sized, &painted, |xml| {
+                xml.replacen(&format!(r#"sz="{sz}""#), &attr, 1)
+            });
+            let (_, got) = export_slide_png(&painted, &format!("rpr-bl-sz{sz}-{tag}-out"));
+            assert_eq!(got, base_rgb, "{tag} at {sz} should match omitted Hello");
+        }
+        let two3 = ((sz * 2) as f64 / 3.0).round() as i32;
+        let lit = tmp(&format!("rpr-bl-sz{sz}-lit23-src"));
+        rewrite_slide(&sized, &lit, |xml| {
+            xml.replacen(&format!(r#"sz="{sz}""#), &format!(r#"sz="{two3}""#), 1)
+        });
+        let (_, lit_rgb) = export_slide_png(&lit, &format!("rpr-bl-sz{sz}-lit23-out"));
+        let h = (lit_rgb.len() / 3 / w as usize) as u32;
+        let pt = sz as f64 / 100.0;
+        for (tag, val) in [
+            ("bl-1000", 1000),
+            ("bl-30000", 30000),
+            ("bl-40000", 40000),
+            ("bl-n1000", -1000),
+            ("bl-n25000", -25000),
+            ("bl-n40000", -40000),
+        ] {
+            let mut dy = -((val as f64) / 100000.0 * pt * 96.0 / 72.0).round() as i32;
+            if val < 0 && dy > 0 {
+                dy -= 1;
+            }
+            let painted = tmp(&format!("rpr-bl-sz{sz}-{tag}-src"));
+            rewrite_slide(&sized, &painted, |xml| {
+                xml.replacen(&format!(r#"sz="{sz}""#), &format!(r#"sz="{sz}" baseline="{val}""#), 1)
+            });
+            let (_, got) = export_slide_png(&painted, &format!("rpr-bl-sz{sz}-{tag}-out"));
+            let expected = shift_down(&lit_rgb, w, h, dy);
+            assert_eq!(got, expected, "{tag} at {sz} should match {two3} hundredths Hello shifted by {dy}");
+        }
+    }
+    let va_super = tmp("rpr-va-super-1800-src");
+    rewrite_slide(&base_src, &va_super, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" vertAlign="superscript""#, 1)
+    });
+    let va_sub = tmp("rpr-va-sub-1800-src");
+    rewrite_slide(&base_src, &va_sub, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" vertAlign="subscript""#, 1)
+    });
+    let (_, base_18) = export_slide_png(&base_src, "rpr-va-base-1800-out");
+    let (_, super_rgb) = export_slide_png(&va_super, "rpr-va-super-1800-out");
+    let (_, sub_rgb) = export_slide_png(&va_sub, "rpr-va-sub-1800-out");
+    assert_eq!(super_rgb, base_18, "vertAlign superscript at 18 pt is an official no-op");
+    assert_eq!(sub_rgb, base_18, "vertAlign subscript at 18 pt is an official no-op");
 }
 
 #[test]

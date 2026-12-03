@@ -11840,18 +11840,20 @@ fn text_line(
     } else {
         text
     };
-    // Official non-zero a:rPr/@baseline on a short unwrapped 18 pt (sz=1800)
-    // Calibri text box (measured |val| 1000-50000) paints at 12 pt (sz=1200,
-    // 2/3 of the run size) using the 12 pt typo origin, then shifts by
-    // -round(val/100000 * 18pt * 96/72) pixels. For a negative val, official
+    // Official non-zero a:rPr/@baseline on a short unwrapped Calibri text box
+    // at measured sizes 11/14/18/24/36 pt (sz=1100/1400/1800/2400/3600) and
+    // |val| 1000-50000 paints at round(sz*2/3) hundredths, then shifts by
+    // -round(val/100000 * pt * 96/72) pixels. For a negative val, official
     // is 1 px less down than that when the rounded offset is not 0.
-    // val 0 and ±1 are official no-ops. Other sizes, wrap, or combos are
-    // not invented; a general vertAlign y formula is not invented.
+    // val 0 and ±1 are official no-ops. Official vertAlign superscript and
+    // subscript on the 18 pt fixture were no-ops. Wrap, other sizes, or
+    // combos are not invented.
     let baseline = typo_rpr_attr(rpr, fallback, "baseline")
         .and_then(|raw| raw.parse::<i32>().ok());
+    const MEASURED_BASELINE_SZ: &[&str] = &["1100", "1400", "1800", "2400", "3600"];
     let apply_baseline = cap.is_empty()
         && !apply_small
-        && sz_raw == "1800"
+        && MEASURED_BASELINE_SZ.contains(&sz_raw)
         && !bold
         && !italic
         && spc_px == 0.0
@@ -11862,11 +11864,13 @@ fn text_line(
         });
     let (px, baseline_dy) = if apply_baseline {
         let val = baseline.unwrap() as f64;
-        let mut dy = -(val / 100000.0 * 18.0 * 96.0 / 72.0).round();
+        let pt = f64::from(sz) / 100.0;
+        let mut dy = -(val / 100000.0 * pt * 96.0 / 72.0).round();
         if val < 0.0 && dy > 0.0 {
             dy -= 1.0;
         }
-        (dpi.pt_to_px_font(12.0) as f32, dy)
+        let two3 = (f64::from(sz) * 2.0 / 3.0).round() / 100.0;
+        (dpi.pt_to_px_font(two3) as f32, dy)
     } else {
         (dpi.pt_to_px_font((sz / 100.0) as f64) as f32, 0.0)
     };
