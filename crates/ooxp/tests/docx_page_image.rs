@@ -8955,6 +8955,17 @@ fn append_break_after_first_run(src: &std::path::Path, tag: &str, typ: &str) -> 
     replace_document_xml(src, tag, "</w:t></w:r>", &to)
 }
 
+fn prepend_break_in_first_run(src: &std::path::Path, tag: &str, typ: &str) -> PathBuf {
+    let to = format!(r#"<w:br w:type="{typ}"/><w:t"#);
+    replace_document_xml(src, tag, "<w:t", &to)
+}
+
+fn replace_text_with_only_break(src: &std::path::Path, tag: &str, typ: &str, text: &str) -> PathBuf {
+    let from = format!("<w:t>{text}</w:t>");
+    let to = format!(r#"<w:br w:type="{typ}"/>"#);
+    replace_document_xml(src, tag, &from, &to)
+}
+
 #[cfg(windows)]
 #[test]
 fn trailing_page_break_then_follow_starts_on_a_new_page() {
@@ -9294,6 +9305,266 @@ fn trailing_column_break_after_28pt_run_at_end_of_document_emits_a_blank_second_
     let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
     let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
     assert_text_starts_at(&rgb1, 100, 140, 96);
+    assert!(page_has_no_ink(&rgb2));
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn leading_page_break_then_a_starts_on_a_blank_first_page() {
+    // Official: leading type=page + A forces a new page even at the
+    // start of the document. Page 1 has no typo and no ink; A starts
+    // at typo 72.024, 82.44 on page 2, in the first indent box.
+    let src = tmp("lead-page-a-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = prepend_break_in_first_run(&src, "lead-page-a", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn leading_column_break_then_a_matches_leading_page() {
+    // Official: leading type=column + A in a 1-col section is typo-
+    // identical to leading type=page (A at the top of page 2, not on
+    // a reserved second typo line).
+    let src = tmp("lead-col-a-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = prepend_break_in_first_run(&src, "lead-col-a", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_then_leading_page_b_starts_b_at_the_top_of_page_two() {
+    let src = two_para_text("a-lead-page-b-src", "A", "B");
+    let doc = replace_document_xml(&src, "a-lead-page-b", "<w:t>B", "<w:br w:type=\"page\"/><w:t>B");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_then_leading_column_b_starts_b_at_the_top_of_page_two() {
+    let src = two_para_text("a-lead-col-b-src", "A", "B");
+    let doc = replace_document_xml(&src, "a-lead-col-b", "<w:t>B", "<w:br w:type=\"column\"/><w:t>B");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn only_page_break_then_a_leaves_a_blank_first_page() {
+    // Official: only type=page occupies a typo line on page 1 (space
+    // span, no ink); A starts at the top of page 2.
+    let src = two_para_text("only-page-a-src", "X", "A");
+    let doc = replace_text_with_only_break(&src, "only-page-a", "page", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn only_column_break_then_a_starts_a_on_the_second_typo_line() {
+    // Official: only type=column leaves page 1 blank of typo, reserves
+    // one typo line on page 2, and starts A at typo 95.9.
+    let src = two_para_text("only-col-a-src", "X", "A");
+    let doc = replace_text_with_only_break(&src, "only-col-a", "column", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn only_page_break_at_end_of_document_does_not_invent_a_second_page() {
+    let src = tmp("only-page-end-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "X"}] }
+    }));
+    let doc = replace_text_with_only_break(&src, "only-page-end", "page", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    let err = export(&doc, "page:2").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn only_column_break_at_end_of_document_emits_a_blank_second_page() {
+    let src = tmp("only-col-end-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "X"}] }
+    }));
+    let doc = replace_text_with_only_break(&src, "only-col-end", "column", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert!(page_has_no_ink(&rgb2));
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn leading_page_break_uses_the_first_indent_box() {
+    // Official firstLine 720: typo x 108.02 / ink ~144 on page 2.
+    let src = tmp("lead-page-a-fl-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(&src, json!([{ "op": "setParaFormat", "id": a, "firstLine": 720 }]));
+    let doc = prepend_break_in_first_run(&fmt, "lead-page-a-fl", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 96, 114, 144);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn leading_column_hanging_indent_uses_the_first_box() {
+    // Official hanging+left 720: typo x 72.024 (first box, not rest).
+    let src = tmp("lead-col-a-hang-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(
+        &src,
+        json!([{ "op": "setParaFormat", "id": a, "left": 720, "hanging": 720 }]),
+    );
+    let doc = prepend_break_in_first_run(&fmt, "lead-col-a-hang", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn leading_page_break_then_follow_stacks_on_page_two() {
+    // Official: A at typo 82.44, Follow at typo 95.9 on page 2.
+    let src = two_para_text("lead-page-a-follow-src", "A", "Follow");
+    let doc = prepend_break_in_first_run(&src, "lead-page-a-follow", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_then_only_page_break_then_b_starts_b_at_the_top_of_page_two() {
+    let src = tmp("a-pageonly-b-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "X"}, {"text": "B"}] }
+    }));
+    let doc = replace_text_with_only_break(&src, "a-pageonly-b", "page", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_then_only_column_break_then_b_starts_b_on_the_second_typo_line() {
+    let src = tmp("a-colonly-b-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "X"}, {"text": "B"}] }
+    }));
+    let doc = replace_text_with_only_break(&src, "a-colonly-b", "column", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_then_only_page_break_at_end_stays_on_one_page() {
+    let src = two_para_text("a-pageonly-end-src", "A", "X");
+    let doc = replace_text_with_only_break(&src, "a-pageonly-end", "page", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    let err = export(&doc, "page:2").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_then_only_column_break_at_end_emits_a_blank_second_page() {
+    let src = two_para_text("a-colonly-end-src", "A", "X");
+    let doc = replace_text_with_only_break(&src, "a-colonly-end", "column", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
     assert!(page_has_no_ink(&rgb2));
     let err = export(&doc, "page:3").unwrap_err();
     assert_eq!(err.code(), ErrorCode::IdNotFound);
