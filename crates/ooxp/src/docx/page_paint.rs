@@ -6177,6 +6177,7 @@ enum UnderlineKind {
     None,
     Wave,
     Single,
+    Double,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -7530,6 +7531,11 @@ fn push_resolved_text(
     if underline == UnderlineKind::Wave && sz != DEFAULT_SZ && sz != 28 {
         return Err(unsupported());
     }
+    // Official double underline was measured at 11 / 14 / 28 pt only.
+    // Do not invent interpolation: 28 pt slots do not follow an 11-14 linear extension.
+    if underline == UnderlineKind::Double && sz != DEFAULT_SZ && sz != 28 && sz != 56 {
+        return Err(unsupported());
+    }
     if underline == UnderlineKind::Wave
         && (w_scale_pct != 100
             || caps
@@ -7539,7 +7545,9 @@ fn push_resolved_text(
     {
         return Err(unsupported());
     }
-    if (underline == UnderlineKind::Wave || underline == UnderlineKind::Single)
+    if (underline == UnderlineKind::Wave
+        || underline == UnderlineKind::Single
+        || underline == UnderlineKind::Double)
         && strike != StrikeKind::None
     {
         // Official strike/underline together was not measured; do not invent a stack.
@@ -9838,6 +9846,7 @@ fn parse_plain_rpr(
                     *underline = match value.as_str() {
                         "wave" => UnderlineKind::Wave,
                         "single" => UnderlineKind::Single,
+                        "double" => UnderlineKind::Double,
                         "none" => UnderlineKind::None,
                         _ => return Err(unsupported()),
                     };
@@ -10025,7 +10034,12 @@ fn parse_plain_rpr(
             return Err(unsupported());
         }
     }
-    if (*underline == UnderlineKind::Wave || *underline == UnderlineKind::Single)
+    if *underline == UnderlineKind::Double && *sz != DEFAULT_SZ && *sz != 28 && *sz != 56 {
+        return Err(unsupported());
+    }
+    if (*underline == UnderlineKind::Wave
+        || *underline == UnderlineKind::Single
+        || *underline == UnderlineKind::Double)
         && *strike != StrikeKind::None
     {
         return Err(unsupported());
@@ -10837,7 +10851,10 @@ fn paint_run_bars(
     ascii: &Face,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if line.strike == StrikeKind::None && line.underline != UnderlineKind::Single {
+    if line.strike == StrikeKind::None
+        && line.underline != UnderlineKind::Single
+        && line.underline != UnderlineKind::Double
+    {
         return Ok(());
     }
     let spacing_px = f64::from(line.char_spacing_twip as i32) * f64::from(dpi.get()) / 1440.0;
@@ -10882,6 +10899,14 @@ fn paint_run_bars(
         let th = th_pt * dpi_f / 72.0;
         fill_rect_aa(rgb, width, height, x0, mid - th / 2.0, x1, mid + th / 2.0, line.color);
     }
+    if line.underline == UnderlineKind::Double {
+        let ((m1, t1), (m2, t2)) = underline_double_slots_pt(line.sz)?;
+        for (mid_pt, th_pt) in [(m1, t1), (m2, t2)] {
+            let mid = baseline + mid_pt * dpi_f / 72.0;
+            let th = th_pt * dpi_f / 72.0;
+            fill_rect_aa(rgb, width, height, x0, mid - th / 2.0, x1, mid + th / 2.0, line.color);
+        }
+    }
     Ok(())
 }
 
@@ -10908,6 +10933,26 @@ fn underline_single_slot_pt(sz: u32) -> (f64, f64) {
     } else {
         let t = (pt - 11.0) / 3.0;
         (1.58 + t * 0.46, 0.72 + t * 0.24)
+    }
+}
+
+fn underline_double_slots_pt(sz: u32) -> Result<((f64, f64), (f64, f64)), Error> {
+    // Official ExportAsFixedFormat PDF drawing fill rects, typo baseline.
+    // 11 pt: mids +0.78 / +2.12, thickness 0.36 each.
+    // 14 pt: mids +1.08 / +2.52, thickness 0.48 each.
+    // 28 pt: mids +2.04 / +4.44, thickness 0.96 each.
+    // Each bar is half the official single thickness at 11/14 pt, but the
+    // two mids are not typo-identical to single or to dstrike packing, and
+    // 28 pt does not follow an 11-14 linear extension. Do not invent other sizes.
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        Ok(((0.78, 0.36), (2.12, 0.36)))
+    } else if (pt - 14.0).abs() < 0.01 {
+        Ok(((1.08, 0.48), (2.52, 0.48)))
+    } else if (pt - 28.0).abs() < 0.01 {
+        Ok(((2.04, 0.96), (4.44, 0.96)))
+    } else {
+        Err(unsupported())
     }
 }
 

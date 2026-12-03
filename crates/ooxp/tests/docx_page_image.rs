@@ -13344,11 +13344,136 @@ fn demo_word_underline_single_hello_exports() {
 
 #[cfg(windows)]
 #[test]
-fn demo_word_underline_double_stays_ni() {
+fn demo_word_underline_double_hello_exports() {
+    let plain = create_text("demo-word-ul-double-plain", "Hello");
     let src = demo_word_typo_doc("demo-word-ul-double", json!([
         { "text": "Hello", "underline": "double" }
     ]));
-    assert!(export(&src, "page:1").is_err(), "other underline styles stay NI");
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let bb = ink_box(&b, 794, 1123);
+    assert!(
+        bb.3 + 1 >= ba.3,
+        "double underline should not shrink the typo box, plain={ba:?} ul={bb:?}"
+    );
+    // Official 11 pt Calibri: two bars, mids +0.78 / +2.12, thickness 0.36.
+    // Library default-face typo ascent can sit a few px higher; do not overfit that residual.
+    let base = ba.1 + ba.3;
+    let y0 = base.saturating_sub(2);
+    let y1 = base.saturating_add(10).min(1123);
+    let mut extra = 0u32;
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 20,
+        "expected double-underline ink near typo bottom, extra={extra} band={y0}..{y1} plain={ba:?} ul={bb:?}"
+    );
+    let missing = export(&src, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_underline_double_14_and_28_export() {
+    for (tag, sz) in [("demo-word-ul-double-14", 28u32), ("demo-word-ul-double-28", 56u32)] {
+        let plain = demo_word_typo_doc(&format!("{tag}-plain"), json!([
+            { "text": "Hello", "sz": sz }
+        ]));
+        let src = demo_word_typo_doc(tag, json!([
+            { "text": "Hello", "underline": "double", "sz": sz }
+        ]));
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+        let ba = ink_box(&a, 794, 1123);
+        let bb = ink_box(&b, 794, 1123);
+        assert!(
+            bb.2 >= ba.2 && bb.3 + 2 >= ba.3,
+            "{tag} should not shrink the typo box, plain={ba:?} ul={bb:?}"
+        );
+        let y0 = ba.1.saturating_sub(2);
+        let y1 = (bb.1 + bb.3 + 4).min(1123);
+        let mut extra = 0u32;
+        for y in y0..y1 {
+            for x in 90..200u32 {
+                if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                    extra += 1;
+                }
+            }
+        }
+        assert!(
+            extra >= 20,
+            "expected {tag} double-underline ink, extra={extra} plain={ba:?} ul={bb:?}"
+        );
+        let missing = export(&src, "page:2").unwrap_err();
+        assert_eq!(missing.code(), ErrorCode::IdNotFound);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_underline_double_red_uses_run_color() {
+    let src = demo_word_typo_doc("demo-word-ul-double-red", json!([
+        { "text": "Hello", "underline": "double", "color": "C00000" }
+    ]));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let mut red = 0u32;
+    for y in 96..130u32 {
+        for x in 90..140u32 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] > 140 && p[1] < 40 && p[2] < 40 {
+                red += 1;
+            }
+        }
+    }
+    assert!(red >= 10, "expected red double-underline bars, red={red}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_underline_double_firstline_shifts_x() {
+    // Official firstLine 720 starts typo and both bars at 108.02 pt (144 px at 96 dpi).
+    let src = demo_word_typo_doc("demo-word-ul-double-fl-src", json!([
+        { "text": "Hello", "underline": "double" }
+    ]));
+    let pid = first_para_id(&src);
+    let doc = apply_ops(&src, json!([{ "op": "setParaFormat", "id": pid, "firstLine": 720 }]));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 144);
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn unknown_underline_style_stays_ni() {
+    let src = create_text("ul-unknown-src", "Hello");
+    let doc = replace_document_xml(
+        &src,
+        "ul-unknown",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn unmeasured_double_underline_size_stays_ni() {
+    // Official double slots were measured at 11/14/28 pt only; do not invent 16 pt packing.
+    let src = demo_word_typo_doc("demo-word-ul-double-16", json!([
+        { "text": "Hello", "underline": "double", "sz": 32 }
+    ]));
+    let err = export(&src, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
 
 #[cfg(windows)]
