@@ -76,6 +76,70 @@ fn is_east_asia_char(ch: char) -> bool {
     )
 }
 
+/// Official autoSpaceDE / autoSpaceDN. Omitted equals on (ExportAsFixedFormat typo
+/// of a plain 你好Hello / 你好123 matches explicit val=1, not val=0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AutoSpace {
+    de: bool,
+    dn: bool,
+}
+
+impl Default for AutoSpace {
+    fn default() -> Self {
+        Self { de: true, dn: true }
+    }
+}
+
+fn is_autospace_latin_letter(ch: char) -> bool {
+    // Official typo was measured on ASCII A–Z / a–z only.
+    ch.is_ascii_alphabetic()
+}
+
+fn is_autospace_digit(ch: char) -> bool {
+    ch.is_ascii_digit()
+}
+
+fn autospace_gap_between(a: char, b: char, policy: AutoSpace) -> bool {
+    let ea_a = is_east_asia_char(a);
+    let ea_b = is_east_asia_char(b);
+    if ea_a == ea_b {
+        return false;
+    }
+    let other = if ea_a { b } else { a };
+    if policy.de && is_autospace_latin_letter(other) {
+        return true;
+    }
+    if policy.dn && is_autospace_digit(other) {
+        return true;
+    }
+    false
+}
+
+/// Official gap is 0.25 em of the run size. Measured at 11 pt (55 twip / 2.75 pt)
+/// and 16 pt (80 twip / 4 pt). A space already between the classes adds no gap.
+fn autospace_gap_twip(sz: u32) -> i64 {
+    i64::from(sz) * 10 / 4
+}
+
+fn autospace_gap_px(sz: u32, dpi: RenderDpi) -> f64 {
+    f64::from(dpi.get()) * autospace_gap_twip(sz) as f64 / 1440.0
+}
+
+fn autospace_extra_px(text: &str, sz: u32, dpi: RenderDpi, policy: AutoSpace) -> f64 {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() < 2 {
+        return 0.0;
+    }
+    let gap = autospace_gap_px(sz, dpi);
+    let mut extra = 0.0;
+    for i in 1..chars.len() {
+        if autospace_gap_between(chars[i - 1], chars[i], policy) {
+            extra += gap;
+        }
+    }
+    extra
+}
+
 fn reject_theme_font(name: &str) -> Result<(), Error> {
     if name.is_empty() || name.starts_with('+') {
         return Err(unsupported());
@@ -305,6 +369,7 @@ struct TextLine {
     justify: JustifyPaint,
     justify_gap_twip: i64,
     justify_rem: i64,
+    auto_space: AutoSpace,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -2897,6 +2962,7 @@ struct MixedLine {
     shd_fill: Option<[u8; 3]>,
     shd_left_twip: i64,
     shd_width_twip: i64,
+    auto_space: AutoSpace,
 }
 
 enum MixedSeg {
@@ -3241,6 +3307,7 @@ fn place_text_row(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: line.auto_space,
             });
         }
         return Ok(());
@@ -3359,6 +3426,7 @@ fn place_text_row(
         justify,
         justify_gap_twip,
         justify_rem,
+        auto_space: line.auto_space,
     });
     if line.em != EmKind::None {
         place_em_marks(page, line, row, left_twip, y, content_w, dpi)?;
@@ -3443,6 +3511,7 @@ fn place_em_marks(
                 outline: false,justify: JustifyPaint::None,
                 justify_gap_twip: 0,
                 justify_rem: 0,
+                auto_space: AutoSpace::default(),
             });
         }
         x = x.saturating_add(adv);
@@ -3942,6 +4011,18 @@ fn typo_width_twip(
     bold: bool,
     italic: bool,
 ) -> Result<i64, Error> {
+    typo_width_twip_as(text, sz, fonts, dpi, bold, italic, AutoSpace::default())
+}
+
+fn typo_width_twip_as(
+    text: &str,
+    sz: u32,
+    fonts: &RunFonts,
+    dpi: RenderDpi,
+    bold: bool,
+    italic: bool,
+    auto_space: AutoSpace,
+) -> Result<i64, Error> {
     if text.chars().any(|ch| ch.is_control()) {
         return Err(unsupported());
     }
@@ -3951,7 +4032,8 @@ fn typo_width_twip(
     } else {
         Some(open_run_face(sz, dpi, &fonts.east_asia, bold, italic)?)
     };
-    let px = typo_width_mixed(text, &ascii, east.as_ref());
+    let px = typo_width_mixed(text, &ascii, east.as_ref())
+        + autospace_extra_px(text, sz, dpi, auto_space);
     Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
 }
 
@@ -3973,7 +4055,8 @@ fn typo_width_twip_scaled(
     } else {
         Some(open_run_face(sz, dpi, &fonts.east_asia, bold, italic)?)
     };
-    let px = typo_width_mixed(text, &ascii, east.as_ref()) * f64::from(w_scale_pct) / 100.0;
+    let px = typo_width_mixed(text, &ascii, east.as_ref()) * f64::from(w_scale_pct) / 100.0
+        + autospace_extra_px(text, sz, dpi, AutoSpace::default());
     Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
 }
 
@@ -4124,7 +4207,7 @@ fn fit_text_chunk(
             last_space = Some(i);
         }
         let candidate: String = chars[..=i].iter().collect();
-        if typo_width_mixed(&candidate, &ascii, east.as_ref()) <= max_w {
+        if typo_width_mixed(&candidate, &ascii, east.as_ref()) + autospace_extra_px(&candidate, sz, dpi, AutoSpace::default()) <= max_w {
             i += 1;
             continue;
         }
@@ -4198,6 +4281,7 @@ fn wrap_mixed_lines(
                 shd_fill: mixed.shd_fill,
                 shd_left_twip: left_base,
                 shd_width_twip: content_w,
+                auto_space: mixed.auto_space,
             });
             *x = 0;
             *height = 0;
@@ -4561,6 +4645,7 @@ fn place_mixed_line(
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,
+                    auto_space: line.auto_space,
                 });
             }
             MixedSeg::Image {
@@ -4642,6 +4727,7 @@ fn place_mixed_line(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: line.auto_space,
                         });
                     }
                 }
@@ -4704,6 +4790,7 @@ fn place_mixed_line(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: line.auto_space,
                     });
                 }
             }
@@ -4865,7 +4952,10 @@ fn wrap_text_lines(
         Some(open_run_face(sz, dpi, &fonts.east_asia, bold, italic)?)
     };
     let max_w = f64::from(twip_px_unclamped(body_w_twip, dpi)?);
-    if typo_width_mixed(text, &ascii, east.as_ref()) <= max_w {
+    if typo_width_mixed(text, &ascii, east.as_ref())
+        + autospace_extra_px(text, sz, dpi, AutoSpace::default())
+        <= max_w
+    {
         return Ok(vec![text.to_string()]);
     }
     // ASCII 空格贪心：断在最后一个仍放得下的空格；断点空格留在上行（与 Word 16.0 一致）。
@@ -4881,7 +4971,7 @@ fn wrap_text_lines(
         }
         let end = i + 1;
         let candidate: String = chars[start..end].iter().collect();
-        if typo_width_mixed(&candidate, &ascii, east.as_ref()) <= max_w {
+        if typo_width_mixed(&candidate, &ascii, east.as_ref()) + autospace_extra_px(&candidate, sz, dpi, AutoSpace::default()) <= max_w {
             i += 1;
             continue;
         }
@@ -4903,7 +4993,7 @@ fn wrap_text_lines(
                     j += 1;
                 }
                 let word: String = chars[start..j].iter().collect();
-                if typo_width_mixed(&word, &ascii, east.as_ref()) > max_w {
+                if typo_width_mixed(&word, &ascii, east.as_ref()) + autospace_extra_px(&word, sz, dpi, AutoSpace::default()) > max_w {
                     // 整词超宽：若是东亚则按字切，拉丁词仍 NI（与历史一致）。
                     if !word.chars().any(is_east_asia_char) {
                         return Err(unsupported());
@@ -5141,6 +5231,7 @@ fn place_list_marker(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: AutoSpace::default(),
     });
     Ok(())
 }
@@ -5243,6 +5334,7 @@ struct PendingText {
     outline: bool,
     frame: Option<ParaFrame>,
     word_wrap_off: bool,
+    auto_space: AutoSpace,
     contextual_spacing: bool,
     list_marker: Option<ListMarker>,
     /// Official: a trailing type=column in a later run may use that
@@ -5282,7 +5374,7 @@ struct ParaFlow {
     indent_right: i64,
     /// Official short unwrapped 11 pt Latin Hello is pixel-identical with these on or off.
     word_wrap_off: bool,
-    auto_space_present: bool,
+    auto_space: AutoSpace,
     ea_punct_present: bool,
     contextual_spacing: bool,
     adjust_right_ind: bool,
@@ -5315,7 +5407,7 @@ impl Default for ParaFlow {
             indent_first_delta: 0,
             indent_right: 0,
             word_wrap_off: false,
-            auto_space_present: false,
+            auto_space: AutoSpace::default(),
             ea_punct_present: false,
             contextual_spacing: false,
             adjust_right_ind: false,
@@ -5564,6 +5656,7 @@ struct PendingMixed {
     keep_lines: bool,
     widow_control: bool,
     word_wrap_off: bool,
+    auto_space: AutoSpace,
     contextual_spacing: bool,
     shd_fill: Option<[u8; 3]>,
 }
@@ -6128,6 +6221,7 @@ fn paragraph_kind(
                 em,
                 outline,
                 word_wrap_off: flow.word_wrap_off,
+                auto_space: flow.auto_space,
                 contextual_spacing: flow.contextual_spacing,
                 list_marker,
                 trailing_column_empty_adv,
@@ -6308,6 +6402,7 @@ fn paragraph_kind(
             keep_lines: flow.keep_lines,
             widow_control: flow.widow_control,
             word_wrap_off: flow.word_wrap_off,
+                auto_space: flow.auto_space,
             contextual_spacing: flow.contextual_spacing,
             shd_fill: flow.shd_fill,
         }),
@@ -7045,6 +7140,7 @@ fn place_note_def(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: AutoSpace::default(),
                 });
                 *y = y.saturating_add(adv).saturating_add(text.after_twip.max(0));
             }
@@ -7398,6 +7494,7 @@ fn clone_mixed_with_parts(mixed: &PendingMixed, parts: Vec<InlinePart>) -> Pendi
         keep_lines: mixed.keep_lines,
         widow_control: mixed.widow_control,
         word_wrap_off: mixed.word_wrap_off,
+        auto_space: mixed.auto_space,
         contextual_spacing: mixed.contextual_spacing,
         shd_fill: mixed.shd_fill,
     }
@@ -9006,9 +9103,7 @@ fn reject_unmeasured_ppr_noops(
             return Err(unsupported());
         }
     }
-    if (flow.auto_space_present || flow.ea_punct_present)
-        && texts.chars().any(is_east_asia_char)
-    {
+    if flow.ea_punct_present && texts.chars().any(is_east_asia_char) {
         return Err(unsupported());
     }
     if flow.adjust_right_ind {
@@ -9801,9 +9896,11 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                 // Word 缺省开启孤行/寡行控制；显式 val="0" 关闭后仍导出。
                 flow.widow_control = parse_on_off(child, true)?;
             }
-            "autoSpaceDE" | "autoSpaceDN" => {
-                let _ = parse_on_off(child, true)?;
-                flow.auto_space_present = true;
+            "autoSpaceDE" => {
+                flow.auto_space.de = parse_on_off(child, true)?;
+            }
+            "autoSpaceDN" => {
+                flow.auto_space.dn = parse_on_off(child, true)?;
             }
             "adjustRightInd" => {
                 flow.adjust_right_ind = parse_on_off(child, true)?;
@@ -10867,6 +10964,7 @@ fn place_comment_balloons(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: AutoSpace::default(),
                 });
                 ty = ty.saturating_add(author_adv);
             }
@@ -10893,6 +10991,7 @@ fn place_comment_balloons(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: AutoSpace::default(),
                 });
                 ty = ty.saturating_add(text_adv);
             }
@@ -11104,7 +11203,9 @@ fn paint_text(
     // export for that hang.
     let measured = line.text.trim_end_matches(' ');
     let n_chars = measured.chars().count() as f64;
-    let tw = typo_width_mixed(measured, &ascii, east.as_ref()) * scale_x + spacing_px * n_chars;
+    let tw = typo_width_mixed(measured, &ascii, east.as_ref()) * scale_x
+        + autospace_extra_px(measured, line.sz, dpi, line.auto_space)
+        + spacing_px * n_chars;
     if tw > body_w {
         return Err(unsupported());
     }
@@ -11142,6 +11243,11 @@ fn paint_text(
                     });
                 }
                 x += adv;
+                if let Some(prev) = buf.chars().last() {
+                    if autospace_gap_between(prev, ch, line.auto_space) {
+                        x += autospace_gap_px(line.sz, dpi);
+                    }
+                }
                 buf.clear();
             }
             current_is_ea = Some(is_ea);
@@ -11180,10 +11286,16 @@ fn paint_text(
             justify_extra_twip_before(line, i, &chars),
             dpi,
         )?);
-        let xch = x0
+        let mut xch = x0
             + typo_width_mixed(&prefix, &ascii, east.as_ref()) * scale_x
+            + autospace_extra_px(&prefix, line.sz, dpi, line.auto_space)
             + spacing_px * (i as f64)
             + extra_px;
+        if let Some(prev) = prefix.chars().last() {
+            if autospace_gap_between(prev, *ch, line.auto_space) {
+                xch += autospace_gap_px(line.sz, dpi);
+            }
+        }
         let s = ch.to_string();
         if line.w_scale_pct != 100 {
             face.draw_hscaled(&s, xch, y, scale_x, line.color, |px, py, color, cov| {
@@ -11226,7 +11338,9 @@ fn paint_wave_underline(
         )?)
     };
     let n_chars = line.text.chars().count() as f64;
-    let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x + spacing_px * n_chars;
+    let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x
+        + autospace_extra_px(&line.text, line.sz, dpi, line.auto_space)
+        + spacing_px * n_chars;
     if tw <= 0.0 {
         return Ok(());
     }
@@ -11306,7 +11420,9 @@ fn paint_run_bars(
         )?)
     };
     let n_chars = line.text.chars().count() as f64;
-    let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x + spacing_px * n_chars;
+    let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x
+        + autospace_extra_px(&line.text, line.sz, dpi, line.auto_space)
+        + spacing_px * n_chars;
     if tw <= 0.0 {
         return Ok(());
     }
@@ -11516,7 +11632,10 @@ fn paint_rotated_text(
         )?)
     };
     let body_w = f64::from(twip_px_unclamped(line.body_w_twip, dpi)?);
-    if typo_width_mixed(&line.text, &ascii, east.as_ref()) > body_w {
+    if typo_width_mixed(&line.text, &ascii, east.as_ref())
+        + autospace_extra_px(&line.text, line.sz, dpi, AutoSpace::default())
+        > body_w
+    {
         return Err(unsupported());
     }
     let mut x = f64::from(twip_px_unclamped(line.origin_left_twip, dpi)?);
@@ -13788,6 +13907,7 @@ fn push_pending_float_text(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: line.auto_space,
     });
     Ok(())
 }
@@ -14242,6 +14362,7 @@ fn layout_special_or_tab_with_floats(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: line.auto_space,
             });
         }
     }
@@ -14989,6 +15110,7 @@ fn place_table_cells(
                             justify,
                             justify_gap_twip,
                             justify_rem,
+                            auto_space: line.auto_space,
                         });
                         y = y.saturating_add(adv);
                     }
@@ -15056,6 +15178,7 @@ fn place_table_cells(
                             shd_fill: line.shd_fill,
                             shd_left_twip: line.shd_left_twip,
                             shd_width_twip: line.shd_width_twip,
+                            auto_space: line.auto_space,
                         };
                         place_mixed_line(page, &placed, y, dpi)?;
                         y = y.saturating_add(h);

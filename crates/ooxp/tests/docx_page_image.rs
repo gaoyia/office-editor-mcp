@@ -10735,12 +10735,155 @@ fn official_latin_ppr_noops_match_plain_hello() {
 
 #[cfg(windows)]
 #[test]
-fn autospace_with_east_asia_is_not_implemented() {
-    // Official autoSpace packing with East-Asian text was not measured.
-    let src = create_text("autospace-ea-src", "你好Hello");
-    let doc = inject_ppr_child(&src, "autospace-ea", r#"<w:autoSpaceDE w:val="1"/>"#);
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+fn autospace_de_on_cjk_latin_inserts_quarter_em() {
+    // Official ExportAsFixedFormat: omitted autoSpaceDE equals val=1, not val=0.
+    // Gap is 0.25 em of the run size (11 pt → 55 twip). val=0 is flush.
+    let plain = create_text("as-cjk-lat-plain", "你好Hello");
+    let de0 = inject_ppr_child(
+        &create_text("as-cjk-lat-de0-src", "你好Hello"),
+        "as-cjk-lat-de0",
+        r#"<w:autoSpaceDE w:val="0"/>"#,
+    );
+    let de1 = inject_ppr_child(
+        &create_text("as-cjk-lat-de1-src", "你好Hello"),
+        "as-cjk-lat-de1",
+        r#"<w:autoSpaceDE w:val="1"/>"#,
+    );
+    let (_, _, p_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, z_rgb) = decode_png(&export(&de0, "page:1").unwrap());
+    let (_, _, o_rgb) = decode_png(&export(&de1, "page:1").unwrap());
+    assert_eq!(p_rgb, o_rgb, "omitted autoSpaceDE should typo-match val=1");
+    assert_ne!(p_rgb, z_rgb, "val=0 should be flush, unlike default/val=1");
+    let (_, py, pw, ph) = ink_box(&p_rgb, 794, 1123);
+    let (_, zy, zw, zh) = ink_box(&z_rgb, 794, 1123);
+    assert!((py as i32 - zy as i32).abs() <= 1, "same typo top, de0_y={zy} de1_y={py}");
+    assert!((ph as i32 - zh as i32).abs() <= 2, "same typo height, de0_h={zh} de1_h={ph}");
+    assert!(
+        pw >= zw + 3 && pw <= zw + 6,
+        "de1 should be ~0.25 em (55 twip) wider, de0_w={zw} de1_w={pw}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn autospace_dn_on_cjk_digits_inserts_quarter_em() {
+    // Official: omitted autoSpaceDN equals val=1; 0.25 em between 你好 and 123.
+    let plain = create_text("as-cjk-num-plain", "你好123");
+    let dn0 = inject_ppr_child(
+        &create_text("as-cjk-num-dn0-src", "你好123"),
+        "as-cjk-num-dn0",
+        r#"<w:autoSpaceDN w:val="0"/>"#,
+    );
+    let dn1 = inject_ppr_child(
+        &create_text("as-cjk-num-dn1-src", "你好123"),
+        "as-cjk-num-dn1",
+        r#"<w:autoSpaceDN w:val="1"/>"#,
+    );
+    let (_, _, p_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, z_rgb) = decode_png(&export(&dn0, "page:1").unwrap());
+    let (_, _, o_rgb) = decode_png(&export(&dn1, "page:1").unwrap());
+    assert_eq!(p_rgb, o_rgb, "omitted autoSpaceDN should typo-match val=1");
+    let (_, _, pw, _) = ink_box(&p_rgb, 794, 1123);
+    let (_, _, zw, _) = ink_box(&z_rgb, 794, 1123);
+    assert!(
+        pw >= zw + 3 && pw <= zw + 6,
+        "dn1 should be ~0.25 em wider, dn0_w={zw} dn1_w={pw}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn autospace_de_does_not_space_cjk_digits() {
+    // Official: autoSpaceDE does not apply at a CJK–digit boundary; only DN does.
+    let de1dn0 = inject_ppr_child(
+        &create_text("as-cjk-num-de1dn0-src", "你好123"),
+        "as-cjk-num-de1dn0",
+        r#"<w:autoSpaceDE w:val="1"/><w:autoSpaceDN w:val="0"/>"#,
+    );
+    let de0dn0 = inject_ppr_child(
+        &create_text("as-cjk-num-de0dn0-src", "你好123"),
+        "as-cjk-num-de0dn0",
+        r#"<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>"#,
+    );
+    let (_, _, a) = decode_png(&export(&de1dn0, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&de0dn0, "page:1").unwrap());
+    assert_eq!(a, b, "DE on + DN off should typo-match both off on 你好123");
+}
+
+#[cfg(windows)]
+#[test]
+fn autospace_across_existing_space_is_a_noop() {
+    // Official: a space already between Latin and CJK adds no extra 0.25 em.
+    let de0 = inject_ppr_child(
+        &create_text("as-hello-space-cjk-de0-src", "Hello 中文"),
+        "as-hello-space-cjk-de0",
+        r#"<w:autoSpaceDE w:val="0"/>"#,
+    );
+    let de1 = inject_ppr_child(
+        &create_text("as-hello-space-cjk-de1-src", "Hello 中文"),
+        "as-hello-space-cjk-de1",
+        r#"<w:autoSpaceDE w:val="1"/>"#,
+    );
+    let (_, _, a) = decode_png(&export(&de0, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&de1, "page:1").unwrap());
+    assert_eq!(a, b, "Hello 中文 should be typo-identical with DE on or off");
+}
+
+#[cfg(windows)]
+#[test]
+fn autospace_de_at_16pt_inserts_quarter_em() {
+    // Official 16 pt: 0.25 em = 80 twip / 4 pt between 你好 and Hello.
+    let de0_src = create_text("as-cjk-lat-16-de0-src", "你好Hello");
+    let de0 = rewrite_document_xml(&de0_src, "as-cjk-lat-16-de0", |xml| {
+        let xml = xml.replacen(
+            "<w:t>你好Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>你好Hello</w:t>"#,
+            1,
+        );
+        xml
+    });
+    let de0 = inject_ppr_child(&de0, "as-cjk-lat-16-de0-ppr", r#"<w:autoSpaceDE w:val="0"/>"#);
+    let de1_src = create_text("as-cjk-lat-16-de1-src", "你好Hello");
+    let de1 = rewrite_document_xml(&de1_src, "as-cjk-lat-16-de1", |xml| {
+        xml.replacen(
+            "<w:t>你好Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>你好Hello</w:t>"#,
+            1,
+        )
+    });
+    let de1 = inject_ppr_child(&de1, "as-cjk-lat-16-de1-ppr", r#"<w:autoSpaceDE w:val="1"/>"#);
+    let (_, _, z_rgb) = decode_png(&export(&de0, "page:1").unwrap());
+    let (_, _, o_rgb) = decode_png(&export(&de1, "page:1").unwrap());
+    let (_, _, zw, _) = ink_box(&z_rgb, 794, 1123);
+    let (_, _, ow, _) = ink_box(&o_rgb, 794, 1123);
+    assert!(
+        ow >= zw + 4 && ow <= zw + 8,
+        "16 pt de1 should be ~4 pt (80 twip) wider, de0_w={zw} de1_w={ow}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn autospace_de_on_cjk_lat_cjk_inserts_two_gaps() {
+    // Official 你A好: 0.25 em after 你 and before 好 (two DE boundaries).
+    let de0 = inject_ppr_child(
+        &create_text("as-cjk-lat-cjk-de0-src", "你A好"),
+        "as-cjk-lat-cjk-de0",
+        r#"<w:autoSpaceDE w:val="0"/>"#,
+    );
+    let de1 = inject_ppr_child(
+        &create_text("as-cjk-lat-cjk-de1-src", "你A好"),
+        "as-cjk-lat-cjk-de1",
+        r#"<w:autoSpaceDE w:val="1"/>"#,
+    );
+    let (_, _, z_rgb) = decode_png(&export(&de0, "page:1").unwrap());
+    let (_, _, o_rgb) = decode_png(&export(&de1, "page:1").unwrap());
+    let (_, _, zw, _) = ink_box(&z_rgb, 794, 1123);
+    let (_, _, ow, _) = ink_box(&o_rgb, 794, 1123);
+    assert!(
+        ow >= zw + 6 && ow <= zw + 10,
+        "你A好 de1 should be ~two 0.25 em gaps wider, de0_w={zw} de1_w={ow}"
+    );
 }
 
 #[cfg(windows)]
