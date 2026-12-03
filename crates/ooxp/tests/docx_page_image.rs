@@ -11529,11 +11529,117 @@ fn framepr_page_anchor_places_text_at_the_page_origin() {
 
 #[cfg(windows)]
 #[test]
-fn framepr_dropcap_drop_is_not_implemented() {
-    let src = create_text("framepr-drop-src", "Hello");
-    let doc = inject_ppr_child(&src, "framepr-drop", r#"<w:framePr w:dropCap="drop" w:lines="3"/>"#);
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+fn framepr_dropcap_alone_matches_plain() {
+    // Official drop/margin + optional lines with no wrap is typo-identical to omitted.
+    let plain = create_text("framepr-drop-alone-plain", "Hello");
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, child) in [
+        ("drop-lines3", r#"<w:framePr w:dropCap="drop" w:lines="3"/>"#),
+        ("margin-lines3", r#"<w:framePr w:dropCap="margin" w:lines="3"/>"#),
+        ("drop-nolines", r#"<w:framePr w:dropCap="drop"/>"#),
+    ] {
+        let src = create_text(&format!("framepr-{tag}-src"), "Hello");
+        let doc = inject_ppr_child(&src, &format!("framepr-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(child));
+        assert_eq!(rgb, prgb, "bare dropCap should typo-match plain Hello: {tag}");
+        let missing = export(&doc, "page:2").unwrap_err();
+        assert_eq!(missing.code(), ooxp::ErrorCode::IdNotFound);
+    }
+}
+
+const DROPCAP_AROUND: &str = concat!(
+    r#"<w:framePr w:dropCap="drop" w:lines="3" w:wrap="around""#,
+    r#" w:hSpace="720"/>"#,
+);
+
+const DROPCAP_WORDLIKE: &str = concat!(
+    r#"<w:framePr w:dropCap="drop" w:lines="3" w:wrap="around""#,
+    r#" w:vAnchor="text" w:hAnchor="text" w:hSpace="720"/>"#,
+);
+
+const DROPCAP_WORDLIKE_MARGIN: &str = concat!(
+    r#"<w:framePr w:dropCap="margin" w:lines="3" w:wrap="around""#,
+    r#" w:vAnchor="text" w:hAnchor="text" w:hSpace="720"/>"#,
+);
+
+const DROPCAP_AROUND_MARGIN_ANCHOR: &str = concat!(
+    r#"<w:framePr w:dropCap="drop" w:lines="3" w:wrap="around""#,
+    r#" w:vAnchor="margin" w:hAnchor="margin" w:x="0" w:y="0" w:hSpace="720"/>"#,
+);
+
+#[cfg(windows)]
+#[test]
+fn framepr_dropcap_follow_without_wrap_matches_plain() {
+    let plain = create_two_text("framepr-drop-follow-plain", "H", format!("ello {FRAMEPR_FOLLOW}").as_str());
+    let src = create_two_text("framepr-drop-follow-src", "H", format!("ello {FRAMEPR_FOLLOW}").as_str());
+    let doc = inject_ppr_child_at(&src, 0, "framepr-drop-follow-noop", r#"<w:framePr w:dropCap="drop" w:lines="3"/>"#);
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, prgb, "dropCap without wrap should typo-match two-para letter+follow");
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_dropcap_around_wraps_follow_on_the_first_line() {
+    // Official: H typo unshifted at 72.024,82.44 size 11.04; follow starts at
+    // 114.86 pt (~153 px) on the same baseline; line 2 returns to the margin.
+    // Letter is not enlarged; lines is not wrap height.
+    let src = create_two_text("framepr-drop-around-src", "H", format!("ello {FRAMEPR_FOLLOW}").as_str());
+    let doc = inject_ppr_child_at(&src, 0, "framepr-drop-around", DROPCAP_AROUND);
+    let (w, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    assert!(
+        has_ink_in(&rgb, w, 148, 96, 170, 114),
+        "follow typo should start near 114.86 pt (153 px) on the first typo line"
+    );
+    assert!(
+        !has_ink_in(&rgb, w, 112, 96, 140, 114),
+        "hSpace gap after the drop letter typo width should stay empty"
+    );
+    assert!(
+        has_ink_in(&rgb, w, 90, 114, 140, 132),
+        "later follow typo should return to the content margin"
+    );
+    let (x, y, bw, bh) = ink_box(&rgb, w, 1123);
+    assert!(x <= 97 && y <= 101, "drop letter should stay at the content origin, ink=({x},{y},{bw},{bh})");
+    assert!(bh < 40, "one-line wrap should be shorter than a stacked two-para block, h={bh}");
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ooxp::ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_dropcap_anchor_variants_match_around() {
+    let src = create_two_text("framepr-drop-around-base-src", "H", format!("ello {FRAMEPR_FOLLOW}").as_str());
+    let base = inject_ppr_child_at(&src, 0, "framepr-drop-around-base", DROPCAP_AROUND);
+    let (_, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        ("wordlike", DROPCAP_WORDLIKE),
+        ("wordlike-margin", DROPCAP_WORDLIKE_MARGIN),
+        ("margin-anchor", DROPCAP_AROUND_MARGIN_ANCHOR),
+    ] {
+        let src = create_two_text(&format!("framepr-drop-{tag}-src"), "H", format!("ello {FRAMEPR_FOLLOW}").as_str());
+        let doc = inject_ppr_child_at(&src, 0, &format!("framepr-drop-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, brgb, "official dropCap anchor variants should typo-match around-only: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_dropcap_unmeasured_stacks_stay_ni() {
+    let hello = create_two_text("framepr-drop-hello-wrap-src", "Hello", FRAMEPR_FOLLOW);
+    let hello_doc = inject_ppr_child_at(&hello, 0, "framepr-drop-hello-wrap", DROPCAP_AROUND);
+    let err = export(&hello_doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "multi-letter drop + wrap stays NI");
+
+    let sized = create_two_text("framepr-drop-sz66-src", "H", format!("ello {FRAMEPR_FOLLOW}").as_str());
+    let sized = rewrite_document_xml(&sized, "framepr-drop-sz66-rpr", |xml| {
+        xml.replacen("<w:t>H</w:t>", r#"<w:rPr><w:sz w:val="66"/><w:szCs w:val="66"/></w:rPr><w:t>H</w:t>"#, 1)
+    });
+    let sized_doc = inject_ppr_child_at(&sized, 0, "framepr-drop-sz66", DROPCAP_AROUND);
+    let err = export(&sized_doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "non-default sz drop + wrap stays NI");
 }
 
 #[cfg(windows)]

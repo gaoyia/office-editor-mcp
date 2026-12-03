@@ -430,12 +430,16 @@ enum FrameWrap {
 enum FrameHAnchor {
     Margin,
     Page,
+    /// Official dropCap+around typo at body start is typo-identical to margin 0.
+    Text,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FrameVAnchor {
     Margin,
     Page,
+    /// Official dropCap+around typo at body start is typo-identical to margin 0.
+    Text,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -449,6 +453,9 @@ struct ParaFrame {
     y_twip: i64,
     h_anchor: FrameHAnchor,
     v_anchor: FrameVAnchor,
+    /// Official dropCap+around with no explicit w/h uses the typo width
+    /// of the drop letter and one typo line of height. Not a lines*em box.
+    typo_extent: bool,
 }
 
 struct PendingFramePaint {
@@ -456,6 +463,8 @@ struct PendingFramePaint {
     typo_left: i64,
     typo_top: i64,
     frame_w: i64,
+    /// Official dropCap typo-extent: paint content_w may include typo-rounding slack.
+    typo_extent: bool,
     line: PendingText,
 }
 
@@ -2372,14 +2381,28 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
     let mut y_twip = None;
     let mut h_anchor = None;
     let mut v_anchor = None;
-    let mut drop_none = false;
+    let mut drop_cap = None;
+    let mut lines = None;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "dropCap" => {
-                if value != "none" {
+                if drop_cap.is_some() {
                     return Err(unsupported());
                 }
-                drop_none = true;
+                drop_cap = Some(match value.as_str() {
+                    "none" | "drop" | "margin" => value.as_str(),
+                    _ => return Err(unsupported()),
+                });
+            }
+            "lines" => {
+                if lines.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n <= 0 {
+                    return Err(unsupported());
+                }
+                lines = Some(n);
             }
             "wrap" => {
                 if wrap.is_some() {
@@ -2453,6 +2476,7 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
                 h_anchor = Some(match value.as_str() {
                     "margin" => FrameHAnchor::Margin,
                     "page" => FrameHAnchor::Page,
+                    "text" => FrameHAnchor::Text,
                     _ => return Err(unsupported()),
                 });
             }
@@ -2463,30 +2487,87 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
                 v_anchor = Some(match value.as_str() {
                     "margin" => FrameVAnchor::Margin,
                     "page" => FrameVAnchor::Page,
+                    "text" => FrameVAnchor::Text,
                     _ => return Err(unsupported()),
                 });
             }
             _ => return Err(unsupported()),
         }
     }
-    // Official dropCap=none with no other attrs is a no-op.
-    if wrap.is_none() && w_twip.is_none() && h_twip.is_none() && drop_none {
-        if h_space.is_some()
-            || v_space.is_some()
-            || x_twip.is_some()
-            || y_twip.is_some()
-            || h_anchor.is_some()
-            || v_anchor.is_some()
-        {
+    // Official typo does not use lines for letter size or wrap height.
+    let _ = lines;
+    let has_geom = wrap.is_some()
+        || w_twip.is_some()
+        || h_twip.is_some()
+        || h_space.is_some()
+        || v_space.is_some()
+        || x_twip.is_some()
+        || y_twip.is_some()
+        || h_anchor.is_some()
+        || v_anchor.is_some();
+    // Official dropCap=none, and official drop/margin with only optional
+    // lines, are typo-identical to omitted when no wrap or geometry is set.
+    if !has_geom {
+        match drop_cap {
+            Some("none") | Some("drop") | Some("margin") => return Ok(None),
+            None if lines.is_none() => return Err(unsupported()),
+            _ => return Err(unsupported()),
+        }
+    }
+    let is_drop = matches!(drop_cap, Some("drop") | Some("margin"));
+    if is_drop && w_twip.is_none() && h_twip.is_none() {
+        // Official drop/margin + wrap=around + hSpace, no explicit w/h:
+        // typo-width of the letter, one typo line tall. lines is ignored.
+        // drop vs margin, omitted anchors, margin 0,0, and text anchors
+        // are typo-identical on a first short Latin letter at the body origin.
+        let Some(FrameWrap::Around) = wrap else {
+            return Err(unsupported());
+        };
+        let Some(h_space) = h_space else {
+            return Err(unsupported());
+        };
+        if v_space.unwrap_or(0) != 0 {
             return Err(unsupported());
         }
-        return Ok(None);
+        let (h_anchor, v_anchor, x_twip, y_twip) = match (h_anchor, v_anchor, x_twip, y_twip) {
+            (None, None, None, None) => (FrameHAnchor::Margin, FrameVAnchor::Margin, 0, 0),
+            (Some(FrameHAnchor::Margin), Some(FrameVAnchor::Margin), x, y) => {
+                (FrameHAnchor::Margin, FrameVAnchor::Margin, x.unwrap_or(0), y.unwrap_or(0))
+            }
+            (Some(FrameHAnchor::Text), Some(FrameVAnchor::Text), None, None)
+            | (Some(FrameHAnchor::Text), Some(FrameVAnchor::Text), Some(0), None)
+            | (Some(FrameHAnchor::Text), Some(FrameVAnchor::Text), None, Some(0))
+            | (Some(FrameHAnchor::Text), Some(FrameVAnchor::Text), Some(0), Some(0)) => {
+                (FrameHAnchor::Margin, FrameVAnchor::Margin, 0, 0)
+            }
+            _ => return Err(unsupported()),
+        };
+        return Ok(Some(ParaFrame {
+            wrap: FrameWrap::Around,
+            w_twip: 0,
+            h_twip: 0,
+            h_space,
+            v_space: 0,
+            x_twip,
+            y_twip,
+            h_anchor,
+            v_anchor,
+            typo_extent: true,
+        }));
+    }
+    if is_drop {
+        // Official dropCap with explicit w/h or other unmeasured stacks.
+        return Err(unsupported());
     }
     let (Some(wrap), Some(w_twip), Some(h_twip), Some(x_twip), Some(y_twip), Some(h_anchor), Some(v_anchor)) =
         (wrap, w_twip, h_twip, x_twip, y_twip, h_anchor, v_anchor)
     else {
         return Err(unsupported());
     };
+    if matches!(h_anchor, FrameHAnchor::Text) || matches!(v_anchor, FrameVAnchor::Text) {
+        // General hAnchor/vAnchor=text without official drop typo-extent packing.
+        return Err(unsupported());
+    }
     Ok(Some(ParaFrame {
         wrap,
         w_twip,
@@ -2497,6 +2578,7 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
         y_twip,
         h_anchor,
         v_anchor,
+        typo_extent: false,
     }))
 }
 
@@ -2545,22 +2627,34 @@ fn stash_frame_para(
         _ => return Err(unsupported()),
     }
     let typo_left = match frame.h_anchor {
-        FrameHAnchor::Margin => margin_left.saturating_add(frame.x_twip),
+        FrameHAnchor::Margin | FrameHAnchor::Text => margin_left.saturating_add(frame.x_twip),
         FrameHAnchor::Page => frame.x_twip,
     };
     let typo_top = match frame.v_anchor {
-        FrameVAnchor::Margin => margin_top.saturating_add(frame.y_twip),
+        FrameVAnchor::Margin | FrameVAnchor::Text => margin_top.saturating_add(frame.y_twip),
         FrameVAnchor::Page => frame.y_twip,
     };
     if typo_left < 0 || typo_top < 0 {
         return Err(unsupported());
     }
-    let right = typo_left.saturating_add(frame.w_twip);
-    let bottom = typo_top.saturating_add(frame.h_twip);
+    let (frame_w, frame_h) = if frame.typo_extent {
+        official_dropcap_typo_extent(line, dpi)?
+    } else {
+        (frame.w_twip, frame.h_twip)
+    };
+    let right = typo_left.saturating_add(frame_w);
+    let bottom = typo_top.saturating_add(frame_h);
     if right > page_w || bottom > page_h {
         return Err(unsupported());
     }
-    let rows = typo_rows_of_text(line, frame.w_twip, frame.w_twip, dpi)?;
+    let row_w = if frame.typo_extent {
+        // typo_width_run and wrap_text_lines_var can differ by a twip;
+        // official drop packing uses typo width only for the wrap box.
+        frame_w.saturating_add(200)
+    } else {
+        frame_w
+    };
+    let rows = typo_rows_of_text(line, row_w, row_w, dpi)?;
     if rows.len() != 1 {
         // Official wrap was measured on a short unwrapped frame body only.
         return Err(unsupported());
@@ -2575,7 +2669,7 @@ fn stash_frame_para(
         line.w_scale_pct,
         line.char_spacing_twip,
     )?;
-    if typo_w > frame.w_twip {
+    if typo_w > frame_w {
         return Err(unsupported());
     }
     if frame.wrap != FrameWrap::None {
@@ -2602,10 +2696,51 @@ fn stash_frame_para(
         page: page_index,
         typo_left,
         typo_top,
-        frame_w: frame.w_twip,
+        frame_w,
+        typo_extent: frame.typo_extent,
         line: line.clone(),
     });
     Ok(())
+}
+
+fn official_dropcap_typo_extent(line: &PendingText, dpi: RenderDpi) -> Result<(i64, i64), Error> {
+    // Official Export of drop/margin + wrap=around + hSpace on a short
+    // default 11 pt Latin letter does not enlarge the letter, does not
+    // honor lines as wrap height, and uses the typo width of the letter
+    // (trailing paragraph-mark space excluded) plus one typo line.
+    if line.sz != DEFAULT_SZ
+        || !matches!(
+            line.line,
+            LineSpacing::Auto {
+                two_hundred_fortieths: 240
+            }
+        )
+    {
+        return Err(unsupported());
+    }
+    let visible = line.text.trim_end_matches(' ');
+    let mut chars = visible.chars();
+    let Some(ch) = chars.next() else {
+        return Err(unsupported());
+    };
+    if chars.next().is_some() || !ch.is_ascii_alphabetic() {
+        return Err(unsupported());
+    }
+    let typo_w = typo_width_run(
+        visible,
+        line.sz,
+        &line.fonts,
+        dpi,
+        line.bold,
+        line.italic,
+        line.w_scale_pct,
+        line.char_spacing_twip,
+    )?;
+    if typo_w <= 0 {
+        return Err(unsupported());
+    }
+    let typo_h = line_advance_spaced(line.sz, line.line)?;
+    Ok((typo_w, typo_h))
 }
 
 fn paint_stashed_frames(
@@ -2615,17 +2750,31 @@ fn paint_stashed_frames(
 ) -> Result<(), Error> {
     for paint in paints {
         let page = pages.get_mut(paint.page).ok_or_else(unsupported)?;
-        let rows = typo_rows_of_text(&paint.line, paint.frame_w, paint.frame_w, dpi)?;
+        let row_w = if paint.typo_extent {
+            // typo_width_run and wrap_text_lines_var can differ by a twip.
+            paint.frame_w.saturating_add(200)
+        } else {
+            paint.frame_w
+        };
+        let rows = typo_rows_of_text(&paint.line, row_w, row_w, dpi)?;
         if rows.len() != 1 {
             return Err(unsupported());
         }
         let content_right = paint.typo_left.saturating_add(paint.frame_w);
+        // typo_width_twip rounds px to twip; paint_text compares typo px
+        // to twip_px_round(body_w). A tight typo-width body box can then
+        // NI on a one-letter dropCap. Slack is paint-only; wrap stays typo_w.
+        let content_w = if paint.typo_extent {
+            paint.frame_w.saturating_add(200)
+        } else {
+            paint.frame_w
+        };
         place_text_row(
             page,
             &paint.line,
             &rows[0],
             paint.typo_left,
-            paint.frame_w,
+            content_w,
             paint.typo_left,
             content_right,
             paint.typo_top,
@@ -13987,7 +14136,7 @@ fn layout_plain_segment_with_floats(
         if !consumed {
             stalled += 1;
             if stalled > 2 {
-                return Err(unsupported());
+                        return Err(unsupported());
             }
             let page_index = current_page(pages);
             if let Some(bump) = square_bottom_bump(wrap_boxes, page_index, *y, adv) {
