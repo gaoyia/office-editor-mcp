@@ -11207,7 +11207,7 @@ fn cell_lines(
     dpi: RenderDpi,
 ) -> Vec<TextLine> {
     let rpr = run_rpr(para);
-    para_lines(pkg, part, para, dpi, None, None)
+    para_lines(pkg, part, para, dpi, None, None, false)
         .into_iter()
         .map(|mut line| {
             if line.latin.is_empty() {
@@ -11284,8 +11284,21 @@ fn paint_tx(
     let wrap_none = body.and_then(|el| el.attr("wrap")) == Some("none");
     let default_color = style_font_rgba(pkg, part, sp);
     let mut lines: Vec<TextLine> = Vec::new();
-    for para in tx.element_children().filter(|el| el.local_name() == "p") {
-        lines.extend(para_lines(pkg, part, para, dpi, default_color, tx.child_by_local("lstStyle")));
+    let paras: Vec<&Element> = tx
+        .element_children()
+        .filter(|el| el.local_name() == "p")
+        .collect();
+    let allow_autonum = paras.len() == 1;
+    for para in paras {
+        lines.extend(para_lines(
+            pkg,
+            part,
+            para,
+            dpi,
+            default_color,
+            tx.child_by_local("lstStyle"),
+            allow_autonum,
+        ));
     }
     paint_text_block(
         &lines,
@@ -11444,11 +11457,123 @@ struct TextLine {
 }
 
 
+fn roman_uc(n: u32) -> Option<String> {
+    if !(1..=3999).contains(&n) {
+        return None;
+    }
+    let vals = [
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let mut n = n;
+    let mut out = String::new();
+    for (v, s) in vals {
+        while n >= v {
+            out.push_str(s);
+            n -= v;
+        }
+    }
+    Some(out)
+}
+
+fn format_bu_autonum(typ: &str, n: u32) -> Option<String> {
+    // Official typo-prepend (no added space) on a short unwrapped single-para
+    // text box: arabicPeriod "1.Hello", arabicPlain "1Hello", romanUcPeriod
+    // "I.Hello"; startAt is that number. Other types and multi-para packing
+    // were not typo-identical to those literals and are not invented.
+    match typ {
+        "arabicPeriod" => Some(format!("{n}.")),
+        "arabicPlain" => Some(format!("{n}")),
+        "romanUcPeriod" => Some(format!("{}.", roman_uc(n)?)),
+        _ => None,
+    }
+}
+
+fn ppr_has_bu_autonum(ppr: Option<&Element>) -> bool {
+    ppr.is_some_and(|el| el.element_children().any(|c| c.local_name() == "buAutoNum"))
+}
+
+fn bu_autonum_prefix(ppr: Option<&Element>) -> Option<String> {
+    let ppr = ppr?;
+    let mut typ = None;
+    let mut start = 1u32;
+    let mut saw = false;
+    for child in ppr.element_children() {
+        match child.local_name() {
+            "buAutoNum" => {
+                if saw || child.element_children().next().is_some() {
+                    return None;
+                }
+                saw = true;
+                let mut typ_seen = false;
+                let mut start_seen = false;
+                for (name, value) in child.attrs.iter() {
+                    let local = name.rsplit(':').next().unwrap_or(name);
+                    match local {
+                        "type" => {
+                            if typ_seen || value.is_empty() {
+                                return None;
+                            }
+                            typ_seen = true;
+                            typ = Some(value.clone());
+                        }
+                        "startAt" => {
+                            if start_seen {
+                                return None;
+                            }
+                            start_seen = true;
+                            start = value.parse().ok()?;
+                            if start == 0 {
+                                return None;
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+                if typ.is_none() {
+                    return None;
+                }
+            }
+            "buFont" => {
+                if child.element_children().next().is_some() {
+                    return None;
+                }
+                let mut typeface = None;
+                for (name, value) in child.attrs.iter() {
+                    let local = name.rsplit(':').next().unwrap_or(name);
+                    if local != "typeface" || typeface.is_some() {
+                        return None;
+                    }
+                    typeface = Some(value.as_str());
+                }
+                if typeface != Some("Calibri") {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    if !saw {
+        return None;
+    }
+    format_bu_autonum(typ.as_deref()?, start)
+}
+
 fn bullet_char_prefix(ppr: Option<&Element>) -> Option<String> {
     // Official buChar on a short unwrapped text-box Hello is typo-identical
     // to painting that one character immediately before the run text.
-    // buFont typeface=Calibri was a no-op versus the run font. Other bullet
-    // marks, including buAutoNum, are not invented.
+    // buFont typeface=Calibri was a no-op versus the run font.
     let ppr = ppr?;
     let mut ch = None;
     for child in ppr.element_children() {
@@ -11510,6 +11635,7 @@ fn para_lines(
     dpi: RenderDpi,
     default_color: Option<([u8; 3], u8)>,
     lst: Option<&Element>,
+    allow_autonum: bool,
 ) -> Vec<TextLine> {
     let ppr = para.child_by_local("pPr");
     let align = ppr
@@ -11530,8 +11656,17 @@ fn para_lines(
         .unwrap_or(0.0);
     let mut lines = Vec::new();
     // Official typo-prepend of buChar (no added space) on a short unwrapped
-    // text-box line. buAutoNum and hanging-indent packing are not invented.
-    let mut text = bullet_char_prefix(ppr).unwrap_or_default();
+    // text-box line. Measured single-para buAutoNum is typo-prepended the same
+    // way; multi-para packing is not invented.
+    let mut text = if allow_autonum {
+        bu_autonum_prefix(ppr)
+            .or_else(|| bullet_char_prefix(ppr))
+            .unwrap_or_default()
+    } else if ppr_has_bu_autonum(ppr) {
+        String::new()
+    } else {
+        bullet_char_prefix(ppr).unwrap_or_default()
+    };
     let mut rpr: Option<&Element> = None;
     let mut flush = |text: &mut String, rpr: &mut Option<&Element>| {
         if text.trim().is_empty() {
@@ -11597,7 +11732,7 @@ fn para_lines(
 
 #[cfg(test)]
 fn para_line(pkg: &Package, part: &str, para: &Element, dpi: RenderDpi) -> Option<TextLine> {
-    para_lines(pkg, part, para, dpi, None, None).into_iter().next()
+    para_lines(pkg, part, para, dpi, None, None, false).into_iter().next()
 }
 
 
@@ -18953,7 +19088,7 @@ mod tests {
         let doc = crate::xml::parse(xml.as_bytes()).unwrap();
         let pkg = Package::create();
         let part = "ppt/slides/slide1.xml";
-        let lines = para_lines(&pkg, part, &doc.root, RenderDpi::DEFAULT, None, None);
+        let lines = para_lines(&pkg, part, &doc.root, RenderDpi::DEFAULT, None, None, false);
         assert_eq!(
             lines
                 .iter()

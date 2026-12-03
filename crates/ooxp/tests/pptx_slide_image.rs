@@ -20916,7 +20916,8 @@ fn inject_smartart_drawing_cache(mid: &std::path::Path, tag: &str) -> PathBuf {
 fn official_bu_char_is_typo_prepend() {
     // Official typo-prepend of buChar (no added space) on a short unwrapped
     // text-box Hello. buFont typeface=Calibri is a no-op versus the run font.
-    // empty pPr and buNone are official no-ops. buAutoNum is not invented.
+    // empty pPr and buNone are official no-ops. Measured single-para buAutoNum
+    // is typo-prepended in official_bu_autonum_is_typo_prepend.
     let cases: &[(&str, &str, &str)] = &[
         ("buchar-bullet", r#"<a:buChar char="•"/>"#, "•Hello"),
         ("buchar-hyphen", r#"<a:buChar char="-"/>"#, "-Hello"),
@@ -20946,6 +20947,119 @@ fn official_bu_char_is_typo_prepend() {
         let (_, got) = export_slide_png(&painted, &format!("{tag}-out"));
         assert_eq!(got, base_rgb, "no-op {tag}");
     }
+}
+
+fn with_two_paras(xml: String, first: &str, second: &str, ppr_children: &str) -> String {
+    let xml = xml.replacen(">Hello<", &format!(">{first}<"), 1);
+    let xml = with_first_ppr(xml, "", ppr_children);
+    let start = xml
+        .find("<a:p>")
+        .or_else(|| xml.find("<a:p "))
+        .unwrap_or_else(|| panic!("missing a:p {xml}"));
+    let rel_end = xml[start..]
+        .find("</a:p>")
+        .unwrap_or_else(|| panic!("unterminated a:p {xml}"));
+    let first_p = xml[start..start + rel_end + "</a:p>".len()].to_string();
+    let second_p = first_p.replacen(&format!(">{first}<"), &format!(">{second}<"), 1);
+    xml.replacen(&first_p, &format!("{first_p}{second_p}"), 1)
+}
+
+#[test]
+fn official_bu_autonum_is_typo_prepend() {
+    // Official typo-prepend (no added space) of measured single-para buAutoNum
+    // on a short unwrapped text-box Hello. Other types and multi-para packing
+    // are not invented; those bodies omit the number rather than invent a suffix
+    // or a second-line advance.
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "auto-arabicperiod",
+            r#"<a:buAutoNum type="arabicPeriod"/>"#,
+            "1.Hello",
+        ),
+        (
+            "auto-arabicplain",
+            r#"<a:buAutoNum type="arabicPlain"/>"#,
+            "1Hello",
+        ),
+        (
+            "auto-romanucperiod",
+            r#"<a:buAutoNum type="romanUcPeriod"/>"#,
+            "I.Hello",
+        ),
+        (
+            "auto-arabicperiod-start3",
+            r#"<a:buAutoNum type="arabicPeriod" startAt="3"/>"#,
+            "3.Hello",
+        ),
+        (
+            "auto-arabicperiod-font",
+            r#"<a:buFont typeface="Calibri"/><a:buAutoNum type="arabicPeriod"/>"#,
+            "1.Hello",
+        ),
+    ];
+    for (tag, children, literal) in cases {
+        let src = text_shape_deck(&format!("{tag}-src"), "Hello");
+        let painted = tmp(&format!("{tag}-painted"));
+        rewrite_slide(&src, &painted, |xml| with_first_ppr(xml, "", children));
+        let (_, got) = export_slide_png(&painted, &format!("{tag}-out"));
+        let lit = text_shape_deck(&format!("{tag}-lit-src"), literal);
+        let (_, want) = export_slide_png(&lit, &format!("{tag}-lit-out"));
+        assert_eq!(got, want, "buAutoNum typo-prepend {tag}");
+    }
+
+    let base = text_shape_deck("auto-base", "Hello");
+    let (_, base_rgb) = export_slide_png(&base, "auto-base-out");
+    for (tag, children, guessed) in [
+        (
+            "auto-arabicparenr",
+            r#"<a:buAutoNum type="arabicParenR"/>"#,
+            "1)Hello",
+        ),
+        (
+            "auto-romanlcperiod",
+            r#"<a:buAutoNum type="romanLcPeriod"/>"#,
+            "i.Hello",
+        ),
+        (
+            "auto-alphaucperiod",
+            r#"<a:buAutoNum type="alphaUcPeriod"/>"#,
+            "A.Hello",
+        ),
+        (
+            "auto-alphalcperiod",
+            r#"<a:buAutoNum type="alphaLcPeriod"/>"#,
+            "a.Hello",
+        ),
+    ] {
+        let painted = tmp(&format!("{tag}-painted"));
+        rewrite_slide(&base, &painted, |xml| with_first_ppr(xml, "", children));
+        let (_, got) = export_slide_png(&painted, &format!("{tag}-out"));
+        assert_eq!(got, base_rgb, "unmeasured buAutoNum omits the number {tag}");
+        let lit = text_shape_deck(&format!("{tag}-lit-src"), guessed);
+        let (_, want) = export_slide_png(&lit, &format!("{tag}-lit-out"));
+        assert_ne!(got, want, "unmeasured buAutoNum is not the guessed literal {tag}");
+    }
+
+    let two_src = text_shape_deck("auto-two-src", "Hello");
+    let two_painted = tmp("auto-two-painted");
+    rewrite_slide(&two_src, &two_painted, |xml| {
+        with_two_paras(xml, "Hello", "World", r#"<a:buAutoNum type="arabicPeriod"/>"#)
+    });
+    let (_, two_got) = export_slide_png(&two_painted, "auto-two-out");
+    let two_plain = tmp("auto-two-plain");
+    rewrite_slide(&two_src, &two_plain, |xml| with_two_paras(xml, "Hello", "World", ""));
+    let (_, two_plain_rgb) = export_slide_png(&two_plain, "auto-two-plain-out");
+    assert_eq!(
+        two_got, two_plain_rgb,
+        "two-para buAutoNum packing is not invented"
+    );
+    let two_lit = tmp("auto-two-lit");
+    rewrite_slide(&two_src, &two_lit, |xml| with_two_paras(xml, "1.Hello", "2.World", ""));
+    let (_, two_lit_rgb) = export_slide_png(&two_lit, "auto-two-lit-out");
+    assert_ne!(
+        two_got, two_lit_rgb,
+        "two-para buAutoNum is not typo-identical to 1.Hello/2.World"
+    );
 }
 
 #[test]
