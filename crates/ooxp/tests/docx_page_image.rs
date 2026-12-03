@@ -8925,6 +8925,170 @@ fn left_indent_page_break_keeps_both_pages_in_the_left_box() {
 }
 
 #[cfg(windows)]
+fn two_para_text(tag: &str, first: &str, second: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": first}, {"text": second}] }
+    }));
+    src
+}
+
+#[cfg(windows)]
+fn para_id_at(src: &std::path::Path, index: usize) -> String {
+    let RunOutput::Inspect(tree) = run_ok(json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": src.to_string_lossy(),
+        "scope": { "from": 1, "maxParas": 8 }
+    })) else {
+        panic!("inspect");
+    };
+    tree["paragraphs"][index]["id"].as_str().unwrap().to_string()
+}
+
+#[cfg(windows)]
+fn append_break_after_first_run(src: &std::path::Path, tag: &str, typ: &str) -> PathBuf {
+    let to = format!(r#"</w:t></w:r><w:r><w:br w:type="{typ}"/></w:r>"#);
+    replace_document_xml(src, tag, "</w:t></w:r>", &to)
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_then_follow_starts_on_a_new_page() {
+    // Official: trailing type=page then Follow in the same section.
+    // Follow starts at the top of page 2 as its own first typo line
+    // (72.024, 82.44), typo-identical to a plain first paragraph.
+    let src = two_para_text("trail-afollow-src", "A", "Follow");
+    let doc = append_break_after_first_run(&src, "trail-afollow", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_hello_world_follow_matches_plain_origins() {
+    // Official: Hello then trailing type=page then World as the next
+    // paragraph, both typo origins 72.024, 82.44.
+    let src = two_para_text("trail-hw-src", "Hello", "World");
+    let doc = append_break_after_first_run(&src, "trail-hw", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_at_end_of_document_does_not_invent_a_blank_page() {
+    // Official Export of A plus a trailing type=page is one page.
+    let src = create_text("trail-end-src", "A");
+    let doc = append_break_after_first_run(&src, "trail-end", "page");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let err = export(&doc, "page:2").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_then_section_does_not_invent_a_blank_page() {
+    // Official: trailing type=page on the last paragraph of section 1
+    // plus a nextPage section to B is typo-identical to nextPage alone
+    // (A then B, no blank filler page).
+    let split = two_section_doc("trail-sect-b-src", "A", "B");
+    let doc = append_break_after_first_run(&split, "trail-sect-b", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_follow_then_section_is_three_pages() {
+    // Official: A, trailing type=page, Follow (last of section 1), then B
+    // is three pages, typo at the top of each, no blank filler.
+    let src = tmp("trail-afollow-sect-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "Follow"}, {"text": "B"}] }
+    }));
+    let follow = para_id_at(&src, 1);
+    let split = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": follow, "type": "nextPage" }]),
+    );
+    let doc = append_break_after_first_run(&split, "trail-afollow-sect", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    let (_, _, rgb3) = decode_png(&export(&doc, "page:3").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    assert_text_starts_at(&rgb3, 96, 114, 96);
+    let err = export(&doc, "page:4").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_keeps_firstline_on_a_and_follow_at_the_margin() {
+    // Official: A firstLine 720 typo x 108.02 (ink 144); Follow default
+    // typo 72.024 (ink 96) as its own first typo line.
+    let src = two_para_text("trail-a-fl-src", "A", "Follow");
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(&src, json!([{ "op": "setParaFormat", "id": a, "firstLine": 720 }]));
+    let doc = append_break_after_first_run(&fmt, "trail-a-fl", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 144);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_follow_uses_its_own_firstline_box() {
+    // Official: Follow firstLine 720 typo x 108.02 (ink 144) on page 2;
+    // A stays at the default left margin.
+    let src = two_para_text("trail-fl-follow-src", "A", "Follow");
+    let follow = para_id_at(&src, 1);
+    let fmt = apply_ops(
+        &src,
+        json!([{ "op": "setParaFormat", "id": follow, "firstLine": 720 }]),
+    );
+    let doc = append_break_after_first_run(&fmt, "trail-fl-follow", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_plus_follow_is_still_unsupported() {
+    // Official trailing type=column plus a following paragraph in a
+    // single-column section is not typo-identical to type=page: Follow
+    // starts on the second typo line of the new page. Do not invent that
+    // packing here.
+    let src = two_para_text("trail-col-follow-src", "A", "Follow");
+    let doc = append_break_after_first_run(&src, "trail-col-follow", "column");
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
 #[test]
 fn column_break_in_a_single_column_section_starts_a_new_page() {
     // Official: type=column with omitted cols paints like type=page.
