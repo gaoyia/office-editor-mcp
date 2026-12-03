@@ -11382,7 +11382,7 @@ fn paint_text_block(
                     }
                 }
             }
-            if line.spc_px <= 0.0 {
+            if line.spc_px == 0.0 {
                 for (name, span, px) in spans {
                     let Some(face) = open_slide_face_px(line, &name, px) else {
                         continue;
@@ -11793,15 +11793,26 @@ fn text_line(
         .and_then(|fill| solid_fill_rgba(pkg, part, fill))
         .or(default_color)
         .unwrap_or(([0, 0, 0], 255));
-    // Official non-negative rPr spc (hundredths of a point) is typo-advance
-    // plus that spacing after each character except the last. Negative spacing
-    // is not invented.
+    let sz_raw = typo_rpr_attr(rpr, fallback, "sz").unwrap_or("");
+    // Official rPr spc (hundredths of a point) on a short unwrapped 18 pt
+    // text-box Hello is typo-advance plus that spacing after each character
+    // except the last. spc=0 is a no-op. Measured negative values down to
+    // -300 match the same typo-advance. Official -600 already diverges, and
+    // -1200 is typo-identical to -2400, so collapsing/inverted advances are
+    // not invented.
     let spc_px = typo_rpr_attr(rpr, fallback, "spc")
         .and_then(|raw| raw.parse::<f64>().ok())
-        .filter(|val| *val >= 0.0)
+        .and_then(|val| {
+            if val >= 0.0 {
+                Some(val)
+            } else if val >= -300.0 && (sz_raw == "1800" || (sz_raw.is_empty() && (sz - 1800.0).abs() < f32::EPSILON)) {
+                Some(val)
+            } else {
+                None
+            }
+        })
         .map(|val| dpi.pt_to_px_font(val / 100.0))
         .unwrap_or(0.0);
-    let sz_raw = typo_rpr_attr(rpr, fallback, "sz").unwrap_or("");
     // Official cap=small on a short unwrapped Calibri text box at measured
     // sizes 11/14/18/24/36 pt (sz=1100/1400/1800/2400/3600): already-uppercase
     // ASCII stays the run size; lowercase ASCII becomes uppercase at 80% of
@@ -12074,7 +12085,7 @@ fn piece_width(line: &TextLine, text: &str) -> f64 {
                 .unwrap_or(0.0)
         })
         .sum();
-    if line.spc_px <= 0.0 {
+    if line.spc_px == 0.0 {
         typo
     } else {
         typo + line.spc_px * text.chars().count().saturating_sub(1) as f64

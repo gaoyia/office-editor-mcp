@@ -21064,10 +21064,11 @@ fn official_bu_autonum_is_typo_prepend() {
 
 #[test]
 fn official_rpr_spc_is_typo_advance() {
-    // Official non-negative rPr spc (hundredths of a point) on a short
-    // unwrapped text-box Hello is typo-advance plus that spacing after each
-    // character except the last. spc=0 is a no-op. Negative spacing is not
-    // invented.
+    // Official rPr spc (hundredths of a point) on a short unwrapped 18 pt
+    // text-box Hello is typo-advance plus that spacing after each character
+    // except the last. spc=0 is a no-op. Measured negative values down to
+    // -300 match the same typo-advance. Official -600 diverges and -1200 is
+    // typo-identical to -2400; collapsing or inverted advances are not invented.
     let base_src = tmp("rpr-spc-base-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -21138,6 +21139,36 @@ fn official_rpr_spc_is_typo_advance() {
         let expected = (bx1 as f64 + gap_px * 4.0).round() as u32;
         assert_eq!(x1, expected, "ink right for {tag}");
     }
+
+    // Negative typo-advance, same 4 gaps. -1 is a subpixel tighten with the
+    // same ink box. Official -600 already diverges from -8px*4, so it stays NI
+    // (library omits the spacing rather than invent a clamp).
+    let (nx0, _, nx1, _) = ink_box(&base_rgb, w);
+    for (tag, spc, gap_px) in [("spc-n75", "-75", -1.0), ("spc-n150", "-150", -2.0), ("spc-n300", "-300", -4.0)]
+    {
+        let painted = tmp(&format!("rpr-{tag}-painted"));
+        rewrite_slide(&base_src, &painted, |xml| {
+            xml.replacen(r#"sz="1800""#, &format!(r#"sz="1800" spc="{spc}""#), 1)
+        });
+        let (_, got) = export_slide_png(&painted, &format!("rpr-{tag}-out"));
+        let (x0, _, x1, _) = ink_box(&got, w);
+        assert_eq!(x0, nx0, "first letter origin moved at {tag}");
+        let expected = (nx1 as f64 + gap_px * 4.0).round() as u32;
+        assert_eq!(x1, expected, "ink right for {tag}");
+    }
+    let n1 = tmp("rpr-spc-n1-painted");
+    rewrite_slide(&base_src, &n1, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" spc="-1""#, 1)
+    });
+    let (_, n1_rgb) = export_slide_png(&n1, "rpr-spc-n1-out");
+    assert_eq!(ink_box(&n1_rgb, w), ink_box(&base_rgb, w), "spc=-1 should keep the omitted ink box");
+
+    let n1200 = tmp("rpr-spc-n1200-painted");
+    rewrite_slide(&base_src, &n1200, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" spc="-1200""#, 1)
+    });
+    let (_, n1200_rgb) = export_slide_png(&n1200, "rpr-spc-n1200-out");
+    assert_eq!(n1200_rgb, base_rgb, "collapsed negative spc is not invented");
 }
 
 #[test]
