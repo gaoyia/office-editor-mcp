@@ -3411,6 +3411,10 @@ fn typo_rows_of_text(
         line.word_wrap_off,
     )?;
     reject_bidi_wrap(line, &rows)?;
+    if !matches!(line.text_align, TextAlign::None) && rows.len() > 1 {
+        // Official typo of textAlignment was measured on a short unwrapped Hello.
+        return Err(unsupported());
+    }
     Ok(rows)
 }
 
@@ -3421,6 +3425,35 @@ fn first_section_text(text: &str) -> &str {
         .split('\u{0e}')
         .next()
         .unwrap_or(text)
+}
+
+/// Official typo on default 11 pt Calibri exact line: baseline shift vs
+/// omitted textAlignment is constant across exact 240/480/720.
+/// top +10.44 pt, center +3.84 pt, bottom -1.44 pt, stored as twips.
+const TEXT_ALIGN_TOP_DY_TWIP: i64 = 209;
+const TEXT_ALIGN_CENTER_DY_TWIP: i64 = 77;
+const TEXT_ALIGN_BOTTOM_DY_TWIP: i64 = -29;
+
+fn text_align_dy_twip(line: &PendingText) -> Result<i64, Error> {
+    if matches!(line.text_align, TextAlign::None) {
+        return Ok(0);
+    }
+    if line.sz != DEFAULT_SZ {
+        return Err(unsupported());
+    }
+    match line.line {
+        LineSpacing::Auto {
+            two_hundred_fortieths: 240 | 480,
+        }
+        | LineSpacing::AtLeast(480) => Ok(0),
+        LineSpacing::Exact(_) => Ok(match line.text_align {
+            TextAlign::None => 0,
+            TextAlign::Top => TEXT_ALIGN_TOP_DY_TWIP,
+            TextAlign::Center => TEXT_ALIGN_CENTER_DY_TWIP,
+            TextAlign::Bottom => TEXT_ALIGN_BOTTOM_DY_TWIP,
+        }),
+        _ => Err(unsupported()),
+    }
 }
 
 fn place_text_row(
@@ -3436,6 +3469,7 @@ fn place_text_row(
     first_typo: bool,
     last_typo: bool,
 ) -> Result<(), Error> {
+    let y = y.saturating_add(text_align_dy_twip(line)?);
     if line.outline
         && (line.em != EmKind::None
             || line.highlight.is_some()
@@ -5584,6 +5618,15 @@ fn open_run_face(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum TextAlign {
+    #[default]
+    None,
+    Center,
+    Top,
+    Bottom,
+}
+
 #[derive(Clone)]
 struct PendingText {
     text: String,
@@ -5628,6 +5671,8 @@ struct PendingText {
     word_wrap_off: bool,
     auto_space: AutoSpace,
     contextual_spacing: bool,
+    /// Official typo of textAlignment on this line. None is omitted or a no-op.
+    text_align: TextAlign,
     para_style: Option<String>,
     list_marker: Option<ListMarker>,
     /// Official: a trailing type=column in a later run may use that
@@ -5673,8 +5718,10 @@ struct ParaFlow {
     ea_punct_present: bool,
     contextual_spacing: bool,
     adjust_right_ind: bool,
-    /// textAlignment center/top/bottom (auto/baseline are ignored no-ops).
-    text_align_shift: bool,
+    /// Official typo: textAlignment auto/baseline are no-ops.
+    /// center/top/bottom are no-ops on auto/240, auto/480, and atLeast/480;
+    /// on exact line spacing they shift the typo baseline (default 11 pt).
+    text_align: TextAlign,
     /// textDirection tbRl. Official short unwrapped Latin Hello was a no-op.
     text_dir_tbrl: bool,
     /// Paragraph shd val=clear with an RGB fill, painted on typo line boxes.
@@ -5707,7 +5754,7 @@ impl Default for ParaFlow {
             ea_punct_present: false,
             contextual_spacing: false,
             adjust_right_ind: false,
-            text_align_shift: false,
+            text_align: TextAlign::None,
             text_dir_tbrl: false,
             shd_fill: None,
             pbdr: None,
@@ -6518,6 +6565,7 @@ fn paragraph_kind(
                 word_wrap_off: flow.word_wrap_off,
                 auto_space: flow.auto_space,
                 contextual_spacing: flow.contextual_spacing,
+                text_align: flow.text_align,
                 para_style,
                 list_marker,
                 trailing_column_empty_adv,
@@ -9692,7 +9740,7 @@ fn reject_unmeasured_ppr_noops(
         if parts.is_empty() || special || text_parts != 1 {
             return Err(unsupported());
         }
-        if flow.text_dir_tbrl || flow.text_align_shift {
+        if flow.text_dir_tbrl || !matches!(flow.text_align, TextAlign::None) {
             return Err(unsupported());
         }
     }
@@ -9705,16 +9753,20 @@ fn reject_unmeasured_ppr_noops(
             return Err(unsupported());
         }
     }
-    if flow.text_align_shift && !parts.is_empty() {
-        if !matches!(
+    if !matches!(flow.text_align, TextAlign::None) && !parts.is_empty() {
+        // Official typo: center/top/bottom is a no-op on auto/240, auto/480,
+        // and atLeast/480. On exact line spacing, typo baseline shifts by a
+        // measured dy (default 11 pt short Latin). Other line rules stay NI.
+        let ok_line = matches!(
             flow.line,
             LineSpacing::Auto {
                 two_hundred_fortieths: 240
-            }
-        ) {
-            return Err(unsupported());
-        }
-        if !default_plain || special || text_parts != 1 {
+            } | LineSpacing::Auto {
+                two_hundred_fortieths: 480
+            } | LineSpacing::AtLeast(480)
+                | LineSpacing::Exact(_)
+        );
+        if !ok_line || !default_plain || special || text_parts != 1 {
             return Err(unsupported());
         }
     }
@@ -10528,7 +10580,9 @@ fn parse_plain_ppr(
                     seen_val = true;
                     match value.as_str() {
                         "auto" | "baseline" => {}
-                        "center" | "top" | "bottom" => flow.text_align_shift = true,
+                        "center" => flow.text_align = TextAlign::Center,
+                        "top" => flow.text_align = TextAlign::Top,
+                        "bottom" => flow.text_align = TextAlign::Bottom,
                         _ => return Err(unsupported()),
                     }
                 }

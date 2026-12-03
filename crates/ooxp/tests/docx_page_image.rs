@@ -12543,17 +12543,163 @@ fn contextual_spacing_four_paras_matches_official_typo() {
 
 #[cfg(windows)]
 #[test]
-fn text_alignment_center_with_exact_line_is_not_implemented() {
-    // Official textAlignment center/top/bottom is a no-op only on default auto/240.
-    let src = create_text("talign-exact-src", "Hello");
-    let doc = inject_ppr_child(
-        &src,
-        "talign-exact",
+fn text_alignment_auto_baseline_on_exact_match_omitted() {
+    // Official typo: auto/baseline textAlignment on exact 480 is typo-identical
+    // to exact 480 with textAlignment omitted.
+    let src = create_text("talign-exact-base-src", "Hello");
+    let base = inject_ppr_child(&src, "talign-exact-base", r#"<w:spacing w:line="480" w:lineRule="exact"/>"#);
+    let (_, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        (
+            "auto",
+            r#"<w:spacing w:line="480" w:lineRule="exact"/><w:textAlignment w:val="auto"/>"#,
+        ),
+        (
+            "baseline",
+            r#"<w:spacing w:line="480" w:lineRule="exact"/><w:textAlignment w:val="baseline"/>"#,
+        ),
+    ] {
+        let doc = inject_ppr_child(&src, &format!("talign-exact-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, brgb, "textAlignment {tag} on exact 480 should typo-match omitted");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn text_alignment_on_auto480_and_atleast480_is_noop() {
+    // Official typo: center/top/bottom on auto/480 or atLeast/480 is typo-identical
+    // to the same spacing without textAlignment. auto/480 itself typo-matches default Hello.
+    let hello = create_text("talign-auto480-hello", "Hello");
+    let (_, _, hello_rgb) = decode_png(&export(&hello, "page:1").unwrap());
+    let auto_base = inject_ppr_child(&hello, "talign-auto480-base", r#"<w:spacing w:line="480" w:lineRule="auto"/>"#);
+    let (_, _, auto_rgb) = decode_png(&export(&auto_base, "page:1").unwrap());
+    assert_eq!(auto_rgb, hello_rgb, "auto/480 on a short Hello typo-matches default");
+    let atleast_src = create_text("talign-atleast-src", "Hello");
+    let atleast_base = inject_ppr_child(
+        &atleast_src,
+        "talign-atleast-base",
+        r#"<w:spacing w:line="480" w:lineRule="atLeast"/>"#,
+    );
+    let (_, _, atleast_rgb) = decode_png(&export(&atleast_base, "page:1").unwrap());
+    for (tag, child) in [
+        (
+            "auto-center",
+            r#"<w:spacing w:line="480" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+        ),
+        (
+            "auto-top",
+            r#"<w:spacing w:line="480" w:lineRule="auto"/><w:textAlignment w:val="top"/>"#,
+        ),
+        (
+            "auto-bottom",
+            r#"<w:spacing w:line="480" w:lineRule="auto"/><w:textAlignment w:val="bottom"/>"#,
+        ),
+    ] {
+        let doc = inject_ppr_child(&hello, &format!("talign-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, auto_rgb, "textAlignment should typo-match auto/480: {tag}");
+    }
+    for (tag, child) in [
+        (
+            "atleast-center",
+            r#"<w:spacing w:line="480" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
+        ),
+        (
+            "atleast-top",
+            r#"<w:spacing w:line="480" w:lineRule="atLeast"/><w:textAlignment w:val="top"/>"#,
+        ),
+        (
+            "atleast-bottom",
+            r#"<w:spacing w:line="480" w:lineRule="atLeast"/><w:textAlignment w:val="bottom"/>"#,
+        ),
+    ] {
+        let doc = inject_ppr_child(&atleast_src, &format!("talign-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, atleast_rgb, "textAlignment should typo-match atLeast/480: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn text_alignment_exact_shifts_match_official_typo() {
+    // Official typo: on exact line spacing, center/top/bottom shift the
+    // typo baseline vs omitted by +3.84 / +10.44 / -1.44 pt (5 / 14 / -2 px
+    // at 96 dpi), constant across exact 240/480/720.
+    for line in [240u32, 480, 720] {
+        let src = create_text(&format!("talign-exact-{line}-src"), "Hello");
+        let base = inject_ppr_child(
+            &src,
+            &format!("talign-exact-{line}-base"),
+            &format!(r#"<w:spacing w:line="{line}" w:lineRule="exact"/>"#),
+        );
+        let (w, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+        let (_, by, _, bh) = ink_box(&brgb, w, 1123);
+        for (tag, val, dy) in [("center", "center", 5i32), ("top", "top", 14), ("bottom", "bottom", -2)] {
+            if line == 240 && tag != "center" {
+                continue;
+            }
+            let doc = inject_ppr_child(
+                &src,
+                &format!("talign-exact-{line}-{tag}"),
+                &format!(
+                    r#"<w:spacing w:line="{line}" w:lineRule="exact"/><w:textAlignment w:val="{val}"/>"#
+                ),
+            );
+            let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+            let (_, y, _, h) = ink_box(&rgb, w, 1123);
+            assert_eq!(
+                y as i32,
+                by as i32 + dy,
+                "exact {line} {tag} typo ink y should shift by {dy} px, base={by} got={y}"
+            );
+            assert_eq!(h, bh, "exact {line} {tag} typo ink height should stay the same");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn text_alignment_unmeasured_stacks_stay_ni() {
+    let src = create_text("talign-unmeasured-src", "Hello");
+    for (tag, child) in [
+        (
+            "auto-360-center",
+            r#"<w:spacing w:line="360" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+        ),
+        (
+            "atleast-720-center",
+            r#"<w:spacing w:line="720" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
+        ),
+    ] {
+        let doc = inject_ppr_child(&src, &format!("talign-unmeasured-{tag}"), child);
+        let err = export(&doc, "page:1").unwrap_err();
+        assert_eq!(
+            err.code(),
+            ooxp::ErrorCode::NotImplemented,
+            "unmeasured textAlignment stack should stay NI: {tag}"
+        );
+    }
+    let sized = rewrite_document_xml(&src, "talign-sz66-rpr", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="66"/><w:szCs w:val="66"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let sized_doc = inject_ppr_child(
+        &sized,
+        "talign-sz66-center",
         r#"<w:spacing w:line="480" w:lineRule="exact"/><w:textAlignment w:val="center"/>"#,
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let err = export(&sized_doc, "page:1").unwrap_err();
+    assert_eq!(
+        err.code(),
+        ooxp::ErrorCode::NotImplemented,
+        "non-default sz exact + textAlignment stays NI"
+    );
 }
+
 
 #[cfg(windows)]
 #[test]
