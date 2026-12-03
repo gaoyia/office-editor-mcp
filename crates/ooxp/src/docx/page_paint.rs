@@ -551,9 +551,31 @@ enum FrameVAnchor {
 enum FrameXAlign {
     Offset,
     /// Official typo: typo_left = margin + (body_w - frame_w) / 2, hAnchor=margin.
+    /// hAnchor=page uses typo_left = (page_w - frame_w) / 2; text at body origin
+    /// is typo-identical to margin.
     Center,
     /// Official typo: typo_left = margin + body_w - frame_w, hAnchor=margin.
+    /// hAnchor=page uses typo_left = page_w - frame_w.
     Right,
+    /// Official typo on the first (odd) default LTR page is typo-identical to left.
+    Inside,
+    /// Official typo on the first (odd) default LTR page is typo-identical to right.
+    Outside,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameYAlign {
+    Offset,
+    /// Official typo: typo_top = margin + (body_h - frame_h) / 2, vAnchor=margin.
+    Center,
+    /// Official typo: typo_top = margin + body_h - frame_h, vAnchor=margin.
+    Bottom,
+    /// Official typo at the body origin is typo-identical to y=0.
+    Inline,
+    /// Official typo on the first default page is typo-identical to top.
+    Inside,
+    /// Official typo on the first default page is typo-identical to bottom.
+    Outside,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -566,6 +588,7 @@ struct ParaFrame {
     x_twip: i64,
     y_twip: i64,
     x_align: FrameXAlign,
+    y_align: FrameYAlign,
     h_anchor: FrameHAnchor,
     v_anchor: FrameVAnchor,
     /// Official dropCap+around with no explicit w/h uses the typo width
@@ -2114,6 +2137,7 @@ fn layout_story(
                         margin_left,
                         margin_top,
                         body_w,
+                        body_h,
                         page_w,
                         page_h,
                         y,
@@ -2617,7 +2641,7 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
                     return Err(unsupported());
                 }
                 x_align = Some(match value.as_str() {
-                    "left" | "center" | "right" => value.as_str(),
+                    "left" | "center" | "right" | "inside" | "outside" => value.as_str(),
                     _ => return Err(unsupported()),
                 });
             }
@@ -2626,7 +2650,7 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
                     return Err(unsupported());
                 }
                 y_align = Some(match value.as_str() {
-                    "top" => value.as_str(),
+                    "top" | "center" | "bottom" | "inline" | "inside" | "outside" => value.as_str(),
                     _ => return Err(unsupported()),
                 });
             }
@@ -2717,6 +2741,7 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
             x_twip,
             y_twip,
             x_align: FrameXAlign::Offset,
+            y_align: FrameYAlign::Offset,
             h_anchor,
             v_anchor,
             typo_extent: true,
@@ -2731,30 +2756,50 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
     else {
         return Err(unsupported());
     };
-    // Official typo of hRule=exact when h is set is a no-op. auto without
-    // h is official-hash-identical to h=1440 on the short follow packing
-    // but the height would not show if follow only needs one beside-line;
-    // do not invent auto height. atLeast is unmeasured.
+    // Official typo of hRule=exact / atLeast / auto when h is set is a no-op.
+    // auto without h is official-hash-identical to h=1440 on the short follow
+    // packing, but the height would not show if follow only needs one
+    // beside-line; do not invent auto height (h remains required).
     match h_rule {
-        None | Some("exact") => {}
+        None | Some("exact") | Some("atLeast") | Some("auto") => {}
         _ => return Err(unsupported()),
     }
     let (x_twip, x_align) = match (x_twip, x_align) {
-        (Some(x), None) => (x, FrameXAlign::Offset),
+        // Official typo: when both x and xAlign are set, typo follows x.
+        (Some(x), None) | (Some(x), Some(_)) => (x, FrameXAlign::Offset),
         (None, Some("left")) => (0, FrameXAlign::Offset),
+        (None, Some("inside")) => (0, FrameXAlign::Inside),
         (None, Some("center")) => (0, FrameXAlign::Center),
         (None, Some("right")) => (0, FrameXAlign::Right),
+        (None, Some("outside")) => (0, FrameXAlign::Outside),
         _ => return Err(unsupported()),
     };
-    if !matches!(x_align, FrameXAlign::Offset) && !matches!(h_anchor, FrameHAnchor::Margin) {
-        // Official center/right typo was measured only with hAnchor=margin.
+    match (x_align, h_anchor) {
+        (FrameXAlign::Offset, _)
+        | (FrameXAlign::Center, FrameHAnchor::Margin | FrameHAnchor::Text | FrameHAnchor::Page)
+        | (FrameXAlign::Right, FrameHAnchor::Margin | FrameHAnchor::Page)
+        | (FrameXAlign::Inside | FrameXAlign::Outside, FrameHAnchor::Margin) => {}
+        // Official typo of xAlign=right + hAnchor=text was not measured.
+        _ => return Err(unsupported()),
+    }
+    let (y_twip, y_align) = match (y_twip, y_align) {
+        (Some(y), None) => (y, FrameYAlign::Offset),
+        // Official typo of y=0 + yAlign=top is typo-identical to y.
+        (Some(y), Some("top")) => (y, FrameYAlign::Offset),
+        (None, Some("top")) => (0, FrameYAlign::Offset),
+        (None, Some("inline")) => (0, FrameYAlign::Inline),
+        (None, Some("inside")) => (0, FrameYAlign::Inside),
+        (None, Some("center")) => (0, FrameYAlign::Center),
+        (None, Some("bottom")) => (0, FrameYAlign::Bottom),
+        (None, Some("outside")) => (0, FrameYAlign::Outside),
+        _ => return Err(unsupported()),
+    };
+    if matches!(y_align, FrameYAlign::Center | FrameYAlign::Bottom | FrameYAlign::Outside)
+        && !matches!(v_anchor, FrameVAnchor::Margin)
+    {
+        // Official typo of vertical center/bottom was measured only with vAnchor=margin.
         return Err(unsupported());
     }
-    let y_twip = match (y_twip, y_align) {
-        (Some(y), None) => y,
-        (None, Some("top")) => 0,
-        _ => return Err(unsupported()),
-    };
     let _ = anchor_lock;
     Ok(Some(ParaFrame {
         wrap,
@@ -2765,6 +2810,7 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
         x_twip,
         y_twip,
         x_align,
+        y_align,
         h_anchor,
         v_anchor,
         typo_extent: false,
@@ -2779,6 +2825,7 @@ fn stash_frame_para(
     margin_left: i64,
     margin_top: i64,
     body_w: i64,
+    body_h: i64,
     page_w: i64,
     page_h: i64,
     story_y: i64,
@@ -2830,28 +2877,81 @@ fn stash_frame_para(
     } else {
         (frame.w_twip, frame.h_twip)
     };
-    let typo_left = match (frame.h_anchor, frame.x_align) {
-        (FrameHAnchor::Margin | FrameHAnchor::Text, FrameXAlign::Offset) => {
-            margin_left.saturating_add(frame.x_twip)
+    if matches!(
+        frame.x_align,
+        FrameXAlign::Inside | FrameXAlign::Outside
+    ) || matches!(
+        frame.y_align,
+        FrameYAlign::Inside | FrameYAlign::Outside
+    ) {
+        // Official inside/outside typo was measured only on the first page.
+        if page_index != 0 {
+            return Err(unsupported());
         }
+    }
+    if matches!(frame.y_align, FrameYAlign::Inline)
+        && (!at_page_top || story_y != margin_top)
+    {
+        // Official yAlign=inline typo was measured only at the body origin.
+        return Err(unsupported());
+    }
+    let typo_left = match (frame.h_anchor, frame.x_align) {
+        (
+            FrameHAnchor::Margin | FrameHAnchor::Text,
+            FrameXAlign::Offset | FrameXAlign::Inside,
+        ) => margin_left.saturating_add(frame.x_twip),
         (FrameHAnchor::Page, FrameXAlign::Offset) => frame.x_twip,
-        (FrameHAnchor::Margin, FrameXAlign::Center) => {
+        (FrameHAnchor::Margin | FrameHAnchor::Text, FrameXAlign::Center) => {
             if frame_w > body_w {
                 return Err(unsupported());
             }
             margin_left.saturating_add((body_w.saturating_sub(frame_w)) / 2)
         }
-        (FrameHAnchor::Margin, FrameXAlign::Right) => {
+        (FrameHAnchor::Page, FrameXAlign::Center) => {
+            if frame_w > page_w {
+                return Err(unsupported());
+            }
+            (page_w.saturating_sub(frame_w)) / 2
+        }
+        (
+            FrameHAnchor::Margin,
+            FrameXAlign::Right | FrameXAlign::Outside,
+        ) => {
             if frame_w > body_w {
                 return Err(unsupported());
             }
             margin_left.saturating_add(body_w.saturating_sub(frame_w))
         }
+        (FrameHAnchor::Page, FrameXAlign::Right) => {
+            if frame_w > page_w {
+                return Err(unsupported());
+            }
+            page_w.saturating_sub(frame_w)
+        }
         _ => return Err(unsupported()),
     };
-    let typo_top = match frame.v_anchor {
-        FrameVAnchor::Margin | FrameVAnchor::Text => margin_top.saturating_add(frame.y_twip),
-        FrameVAnchor::Page => frame.y_twip,
+    let typo_top = match (frame.v_anchor, frame.y_align) {
+        (
+            FrameVAnchor::Margin | FrameVAnchor::Text,
+            FrameYAlign::Offset | FrameYAlign::Inline | FrameYAlign::Inside,
+        ) => margin_top.saturating_add(frame.y_twip),
+        (FrameVAnchor::Page, FrameYAlign::Offset) => frame.y_twip,
+        (FrameVAnchor::Margin, FrameYAlign::Center) => {
+            if frame_h > body_h {
+                return Err(unsupported());
+            }
+            margin_top.saturating_add((body_h.saturating_sub(frame_h)) / 2)
+        }
+        (
+            FrameVAnchor::Margin,
+            FrameYAlign::Bottom | FrameYAlign::Outside,
+        ) => {
+            if frame_h > body_h {
+                return Err(unsupported());
+            }
+            margin_top.saturating_add(body_h.saturating_sub(frame_h))
+        }
+        _ => return Err(unsupported()),
     };
     if typo_left < 0 || typo_top < 0 {
         return Err(unsupported());
