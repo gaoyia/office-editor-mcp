@@ -10567,18 +10567,124 @@ fn em_dot_wrap_exports() {
 
 #[cfg(windows)]
 #[test]
-fn em_other_values_are_not_implemented() {
-    for val in ["comma", "circle", "underDot"] {
-        let src = create_text(&format!("em-{val}-src"), "Hello");
-        let doc = rewrite_document_xml(&src, &format!("em-{val}"), |xml| {
+fn em_underdot_hello_matches_dot() {
+    // Official underDot is typo-identical to em=dot (SimSun U+FF0E, +5/13 em).
+    let src = create_text("em-underdot-src", "Hello");
+    let dot = rewrite_document_xml(&src, "em-underdot-dot", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="dot"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let under = rewrite_document_xml(&src, "em-underdot", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="underDot"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, a) = decode_png(&export(&dot, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&under, "page:1").unwrap());
+    assert_eq!(a, b, "underDot should match dot paint");
+}
+
+#[cfg(windows)]
+#[test]
+fn em_comma_hello_exports_and_extends_ink_above() {
+    let src = create_text("em-comma-src", "Hello");
+    let doc = rewrite_document_xml(&src, "em-comma", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let plain = create_text("em-comma-plain", "Hello");
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let (_, py, _, ph) = ink_box(&prgb, 794, 1123);
+    assert!(sy < py, "em=comma marks extend ink above the letters: top {sy} vs {py}");
+    assert!(sh > ph, "em=comma ink taller than plain: {sh} vs {ph}");
+}
+
+#[cfg(windows)]
+#[test]
+fn em_circle_hello_exports_and_extends_ink_above() {
+    let src = create_text("em-circle-src", "Hello");
+    let doc = rewrite_document_xml(&src, "em-circle", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="circle"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let plain = create_text("em-circle-plain", "Hello");
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let (_, py, _, ph) = ink_box(&prgb, 794, 1123);
+    assert!(sy < py, "em=circle marks extend ink above the letters: top {sy} vs {py}");
+    assert!(sh > ph, "em=circle ink taller than plain: {sh} vs {ph}");
+}
+
+#[cfg(windows)]
+#[test]
+fn em_comma_and_circle_wrap_export() {
+    let body = "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ";
+    for val in ["comma", "circle"] {
+        let src = create_text(&format!("em-{val}-wrap-src"), body);
+        let doc = rewrite_document_xml(&src, &format!("em-{val}-wrap"), |xml| {
             xml.replacen(
-                "<w:t>Hello</w:t>",
-                &format!(r#"<w:rPr><w:em w:val="{val}"/></w:rPr><w:t>Hello</w:t>"#),
+                &format!("<w:t>{body}</w:t>"),
+                &format!(r#"<w:rPr><w:em w:val="{val}"/></w:rPr><w:t>{body}</w:t>"#),
                 1,
             )
         });
-        let err = export(&doc, "page:1").unwrap_err();
-        assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "{val}");
+        let png = export(&doc, "page:1").unwrap();
+        let (_, _, rgb) = decode_png(&png);
+        let (_, _, _, h) = ink_box(&rgb, 794, 1123);
+        assert!(h > 24, "wrapped em={val} should occupy more than one typo line, ink height {h}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn em_unmeasured_comma_circle_stacks_stay_ni() {
+    // Official 14/28 pt, bold, and firstLine switched the comma/circle face.
+    let src = create_text("em-cc-ni-src", "Hello");
+    let comma14 = rewrite_document_xml(&src, "em-comma-14", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="28"/><w:szCs w:val="28"/><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let circle_bold = rewrite_document_xml(&src, "em-circle-bold", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:b/><w:em w:val="circle"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let comma_src = rewrite_document_xml(&src, "em-comma-fl-src", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let comma_fl = inject_ppr_child(&comma_src, "em-comma-fl", r#"<w:ind w:firstLine="720"/>"#);
+    for (doc, label) in [
+        (&comma14, "comma 14pt"),
+        (&circle_bold, "circle bold"),
+        (&comma_fl, "comma firstLine"),
+    ] {
+        let err = export(doc, "page:1").unwrap_err();
+        assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "{label}");
     }
 }
 

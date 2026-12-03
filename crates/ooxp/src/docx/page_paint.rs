@@ -3007,11 +3007,14 @@ fn tab_segments(
     Ok(out)
 }
 
-/// Official em=dot typo line advance grows by 4/13 of the run em
-/// (11 pt wrap: second typo line 16.82 pt vs default 13.43 pt).
+/// Official typo line advance for measured em marks grows by 4/13 of the
+/// run em (11 pt wrap: second typo line 16.82 pt vs default 13.43 pt),
+/// including comma and circle whose marks sit above the letters.
 fn em_dot_extra_twip(sz: u32, em: EmKind) -> i64 {
     match em {
-        EmKind::Dot => i64::from(sz) * 10 * 4 / 13,
+        EmKind::Dot | EmKind::UnderDot | EmKind::Comma | EmKind::Circle => {
+            i64::from(sz) * 10 * 4 / 13
+        }
         EmKind::None => 0,
     }
 }
@@ -3225,7 +3228,7 @@ fn place_text_row(
     {
         return Err(unsupported());
     }
-    if line.em == EmKind::Dot
+    if line.em != EmKind::None
         && (line.char_spacing_twip != 0
             || line.w_scale_pct != 100
             || line.vert_align != VertAlign::Baseline
@@ -3243,7 +3246,15 @@ fn place_text_row(
             || line.text.contains('\u{0c}')
             || line.text.contains('\u{0e}'))
     {
-        // Official em=dot stacks with other typography or para chrome were not measured.
+        // Official em marks stacked with other typography or para chrome were not measured.
+        return Err(unsupported());
+    }
+    if matches!(line.em, EmKind::Comma | EmKind::Circle)
+        && (line.sz != DEFAULT_SZ || line.bold || line.italic || line.indent_first_delta != 0)
+    {
+        // Official comma/circle at 14/28 pt, on a bold run, or with firstLine
+        // switched the mark face (MS Mincho / Batang) and typo-baseline delta.
+        // Do not invent that font switch.
         return Err(unsupported());
     }
     let left_twip = align_text_left(
@@ -3310,13 +3321,13 @@ fn place_text_row(
         justify_gap_twip,
         justify_rem,
     });
-    if line.em == EmKind::Dot {
-        place_em_dot_marks(page, line, row, left_twip, y, content_w, dpi)?;
+    if line.em != EmKind::None {
+        place_em_marks(page, line, row, left_twip, y, content_w, dpi)?;
     }
     Ok(())
 }
 
-fn place_em_dot_marks(
+fn place_em_marks(
     page: &mut Page,
     line: &PendingText,
     row: &str,
@@ -3325,37 +3336,45 @@ fn place_em_dot_marks(
     content_w: i64,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    // Official Export paints one SimSun regular ideographic full stop (U+FF0E)
-    // per visible non-space letter, at the run size and run color. The letter
-    // typo origin is unchanged. The mark typo baseline is the letter typo
-    // baseline plus 5/13 of the run em. The typo origin of U+FF0E is not at
-    // typo-advance/2; it is the letter typo-advance center minus the SimSun
-    // U+FF0E ink-center offset (a Face glyph metric).
-    // Mark typo top is the letter typo top plus 5/13 em. That keeps the
-    // official typo-baseline shift when letter and mark share typo ascent
-    // (CJK). A typo_ascent_px difference between Calibri and Songti is not
-    // used to invent a center/ascent compensation; mixed-script typo
-    // residuals stay under review.
+    // Official Export paints one regular mark per visible non-space letter,
+    // at the run size and run color (the mark face stays regular even when
+    // the run is bold). Letter typo origins are unchanged. The typo origin
+    // of the mark is not at typo-advance/2; it is the letter typo-advance
+    // center minus that mark glyph's ink-center offset (a Face metric).
+    // A typo_ascent_px difference between the letter face and the mark face
+    // is not used to invent a center/ascent compensation.
+    //
+    // underDot is typo-identical to em=dot: SimSun U+FF0E, typo baseline
+    // +5/13 em, typo line advance +4/13 em.
+    // comma at default 11 pt regular uses Yu Gothic U+3001 with typo
+    // baseline -72/55 em (official 14.4 pt at 11 pt).
+    // circle at default 11 pt regular uses Malgun Gothic U+02DA with typo
+    // baseline -5/13 em (official 4.2 pt at 11 pt).
+    let (font, glyph, dy_twip) = match line.em {
+        EmKind::None => return Ok(()),
+        EmKind::Dot | EmKind::UnderDot => ("宋体", '\u{ff0e}', i64::from(line.sz) * 10 * 5 / 13),
+        EmKind::Comma => ("Yu Gothic", '\u{3001}', -i64::from(line.sz) * 10 * 72 / 55),
+        EmKind::Circle => ("Malgun Gothic", '\u{02da}', -i64::from(line.sz) * 10 * 5 / 13),
+    };
     let mark_fonts = RunFonts {
-        ascii: "宋体".into(),
-        east_asia: "宋体".into(),
+        ascii: font.into(),
+        east_asia: font.into(),
     };
     let mark_face = open_run_face(line.sz, dpi, &mark_fonts.east_asia, false, false)?;
-    let Some(ink_cx_px) = mark_face.typo_ink_center_x('\u{ff0e}') else {
+    let Some(ink_cx_px) = mark_face.typo_ink_center_x(glyph) else {
         return Err(unsupported());
     };
     let dpi_f = f64::from(dpi.get());
     let ink_cx_twip = (ink_cx_px * 1440.0 / dpi_f).round() as i64;
-    let dy_twip = i64::from(line.sz) * 10 * 5 / 13;
     let mark_top = y.saturating_add(dy_twip);
     let mut x = left_twip;
     for ch in row.chars() {
         if ch == '\t' || ch == '\n' || ch == '\u{0c}' || ch == '\u{0e}' {
             return Err(unsupported());
         }
-        let glyph = ch.to_string();
+        let g = ch.to_string();
         let adv = typo_width_twip(
-            &glyph,
+            &g,
             line.sz,
             &line.fonts,
             dpi,
@@ -3365,7 +3384,7 @@ fn place_em_dot_marks(
         if !ch.is_whitespace() {
             let mark_left = x + adv / 2 - ink_cx_twip;
             page.texts.push(TextLine {
-                text: "\u{ff0e}".into(),
+                text: glyph.to_string(),
                 sz: line.sz,
                 left_twip: mark_left,
                 top_twip: mark_top,
@@ -6363,6 +6382,9 @@ enum StrikeKind {
 enum EmKind {
     None,
     Dot,
+    Comma,
+    Circle,
+    UnderDot,
 }
 
 fn vert_align_top_twip(
@@ -7756,7 +7778,7 @@ fn push_resolved_text(
     {
         return Err(unsupported());
     }
-    if em == EmKind::Dot
+    if em != EmKind::None
         && (w_scale_pct != 100
             || caps
             || small_caps
@@ -7773,8 +7795,12 @@ fn push_resolved_text(
             || text.contains('\u{0c}')
             || text.contains('\u{0e}'))
     {
-        // Official em=dot was measured on a plain unwrapped or wrapping
+        // Official em marks were measured on a plain unwrapped or wrapping
         // left-aligned run only. Do not invent a stack with other typography.
+        return Err(unsupported());
+    }
+    if matches!(em, EmKind::Comma | EmKind::Circle) && (sz != DEFAULT_SZ || bold || italic) {
+        // Official comma/circle at other sizes or bold switched the mark face.
         return Err(unsupported());
     }
     if small_caps {
@@ -10078,6 +10104,9 @@ fn parse_plain_rpr(
                     *em = match value.as_str() {
                         "none" => EmKind::None,
                         "dot" => EmKind::Dot,
+                        "comma" => EmKind::Comma,
+                        "circle" => EmKind::Circle,
+                        "underDot" => EmKind::UnderDot,
                         _ => return Err(unsupported()),
                     };
                 }
