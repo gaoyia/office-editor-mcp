@@ -11802,12 +11802,14 @@ fn text_line(
         .map(|val| dpi.pt_to_px_font(val / 100.0))
         .unwrap_or(0.0);
     let sz_raw = typo_rpr_attr(rpr, fallback, "sz").unwrap_or("");
-    // Official cap=small on a short unwrapped 18 pt (sz=1800) Calibri text box:
-    // already-uppercase ASCII stays 18 pt; lowercase ASCII becomes uppercase at
-    // 14.4 pt (sz=1440, 80% of the run size) on the 18 pt typo baseline.
-    // Other sizes, wrap, non-ASCII, digits/punct, or combos are not invented.
+    // Official cap=small on a short unwrapped Calibri text box at measured
+    // sizes 11/14/18/24/36 pt (sz=1100/1400/1800/2400/3600): already-uppercase
+    // ASCII stays the run size; lowercase ASCII becomes uppercase at 80% of
+    // the run size on the run typo baseline. Wrap, non-ASCII, digits/punct,
+    // other sizes, or combos are not invented.
+    const MEASURED_SMALL_CAP_SZ: &[&str] = &["1100", "1400", "1800", "2400", "3600"];
     let apply_small = cap == "small"
-        && sz_raw == "1800"
+        && MEASURED_SMALL_CAP_SZ.contains(&sz_raw)
         && !bold
         && !italic
         && spc_px == 0.0
@@ -11818,7 +11820,7 @@ fn text_line(
         Vec::new()
     };
     let small_cap_px = if apply_small {
-        dpi.pt_to_px_font(14.4) as f32
+        dpi.pt_to_px_font(f64::from(sz) / 100.0 * 0.8) as f32
     } else {
         0.0
     };

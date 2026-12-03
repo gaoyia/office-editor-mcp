@@ -21144,8 +21144,9 @@ fn official_rpr_spc_is_typo_advance() {
 fn official_rpr_cap_small_is_18pt_and_1440_on_18pt_baseline() {
     // Official cap=small on a short unwrapped 18 pt (sz=1800) Calibri text box
     // keeps already-uppercase ASCII at 18 pt and paints former lowercase ASCII
-    // as uppercase 14.4 pt (sz=1440) on the 18 pt typo baseline. Other sizes,
-    // wrap, non-ASCII, digits/punct, or combos are not invented.
+    // as uppercase 14.4 pt (sz=1440) on the 18 pt typo baseline. Other measured
+    // sizes are covered by official_rpr_cap_small_at_measured_sizes. Wrap,
+    // non-ASCII, digits/punct, other sizes, or combos are not invented.
     let base_src = tmp("rpr-cap-small-base-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -21250,6 +21251,90 @@ fn official_rpr_cap_small_is_18pt_and_1440_on_18pt_baseline() {
     assert_eq!(sx0, lx0, "all-small should start at the same typo origin");
     assert!(sy0 > ly0, "all-small should sit on the 18 pt baseline, got top {sy0} vs {ly0}");
     assert!(sy1 > ly1, "all-small bottom should be lower than 14.4 pt HELLO, got {sy1} vs {ly1}");
+}
+
+#[test]
+fn official_rpr_cap_small_at_measured_sizes() {
+    // Official cap=small on a short unwrapped Calibri text box at measured
+    // sizes 11/14/18/24/36 pt: already-uppercase ASCII matches the full-size
+    // HELLO typo; all-lowercase hello matches 80% HELLO width and typo origin
+    // x, and sits on the run typo baseline. Wrap, digits/punct, non-ASCII,
+    // other sizes, or combos are not invented.
+    fn ink_box(rgb: &[u8], w: u32) -> (u32, u32, u32, u32) {
+        let h = (rgb.len() / 3 / w as usize) as u32;
+        let mut x0 = w;
+        let mut x1 = 0u32;
+        let mut y0 = h;
+        let mut y1 = 0u32;
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                if rgb[i] < 250 || rgb[i + 1] < 250 || rgb[i + 2] < 250 {
+                    x0 = x0.min(x);
+                    x1 = x1.max(x);
+                    y0 = y0.min(y);
+                    y1 = y1.max(y);
+                }
+            }
+        }
+        (x0, y0, x1, y1)
+    }
+    let base_src = tmp("rpr-cap-small-sz-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    for sz in [1100, 1400, 1800, 2400, 3600] {
+        let small = sz * 8 / 10;
+        let hello_upper = tmp(&format!("rpr-cap-small-sz{sz}-HELLO-src"));
+        rewrite_slide(&base_src, &hello_upper, |xml| {
+            xml.replacen(r#"sz="1800""#, &format!(r#"sz="{sz}""#), 1)
+                .replacen("<a:t>Hello</a:t>", "<a:t>HELLO</a:t>", 1)
+        });
+        let (w, upper_rgb) = export_slide_png(&hello_upper, &format!("rpr-cap-small-sz{sz}-HELLO-out"));
+
+        let cap_upper = tmp(&format!("rpr-cap-small-sz{sz}-on-HELLO-src"));
+        rewrite_slide(&hello_upper, &cap_upper, |xml| {
+            xml.replacen(&format!(r#"sz="{sz}""#), &format!(r#"sz="{sz}" cap="small""#), 1)
+        });
+        let (_, cap_upper_rgb) = export_slide_png(&cap_upper, &format!("rpr-cap-small-sz{sz}-on-HELLO-out"));
+        assert_eq!(
+            cap_upper_rgb, upper_rgb,
+            "cap=small on already-uppercase HELLO should match {sz} hundredths HELLO"
+        );
+
+        let lit_80 = tmp(&format!("rpr-cap-small-sz{sz}-lit80-src"));
+        rewrite_slide(&hello_upper, &lit_80, |xml| {
+            xml.replacen(&format!(r#"sz="{sz}""#), &format!(r#"sz="{small}""#), 1)
+        });
+        let (_, lit_rgb) = export_slide_png(&lit_80, &format!("rpr-cap-small-sz{sz}-lit80-out"));
+        let (lx0, ly0, lx1, ly1) = ink_box(&lit_rgb, w);
+
+        let cap_lower = tmp(&format!("rpr-cap-small-sz{sz}-hello-src"));
+        rewrite_slide(&base_src, &cap_lower, |xml| {
+            xml.replacen(r#"sz="1800""#, &format!(r#"sz="{sz}" cap="small""#), 1)
+                .replacen("<a:t>Hello</a:t>", "<a:t>hello</a:t>", 1)
+        });
+        let (_, lower_rgb) = export_slide_png(&cap_lower, &format!("rpr-cap-small-sz{sz}-hello-out"));
+        let (sx0, sy0, sx1, sy1) = ink_box(&lower_rgb, w);
+        assert_eq!(sx1 - sx0, lx1 - lx0, "all-small width should match 80% HELLO at {sz}");
+        assert_eq!(sx0, lx0, "all-small should start at the same typo origin at {sz}");
+        assert!(sy0 > ly0, "all-small should sit on the run typo baseline at {sz}, got top {sy0} vs {ly0}");
+        assert!(sy1 > ly1, "all-small bottom should be lower than 80% HELLO at {sz}, got {sy1} vs {ly1}");
+    }
 }
 
 #[test]
