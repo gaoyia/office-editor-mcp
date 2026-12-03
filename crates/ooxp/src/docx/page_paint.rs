@@ -7787,8 +7787,34 @@ fn push_para_parts_with_fields(
     let mut open: Option<(String, bool, String)> = None;
     let mut pending: Vec<&Element> = p.element_children().collect();
     let mut i = 0;
+    let mut reverse_next_run = false;
     while i < pending.len() {
         let child = pending[i];
+        if child.local_name() == "bdo" && accept_bdo(child)? {
+            // Official bdo=rtl on a short unwrapped left-aligned Latin run
+            // paints characters in reverse visual order in the same typo box.
+            // Do not invent glyph mirroring, dir=rtl, or unmeasured stacks.
+            if reverse_next_run {
+                return Err(unsupported());
+            }
+            if !para_jc_is_left_or_default(p) {
+                return Err(unsupported());
+            }
+            let others_ok = p.element_children().all(|sib| {
+                let name = sib.local_name();
+                name == "pPr" || std::ptr::eq(sib, child)
+            });
+            if !others_ok {
+                return Err(unsupported());
+            }
+            let kids: Vec<&Element> = child.element_children().collect();
+            if kids.len() != 1 || kids[0].local_name() != "r" {
+                return Err(unsupported());
+            }
+            pending.splice(i..=i, kids);
+            reverse_next_run = true;
+            continue;
+        }
         if let Some(inners) = unwrap_inline_markup(child)? {
             pending.splice(i..=i, inners);
             continue;
@@ -8282,6 +8308,32 @@ fn push_para_parts_with_fields(
                 if handled_field && (caps || spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100) {
                     return Err(unsupported());
                 }
+                if reverse_next_run {
+                    if handled_field
+                        || !saw_text
+                        || caps
+                        || spacing_twip != 0
+                        || has_no_break_hyphen
+                        || has_soft_hyphen
+                        || vert_align != VertAlign::Baseline
+                        || vanish
+                        || small_caps
+                        || w_scale_pct != 100
+                        || highlight.is_some()
+                        || underline != UnderlineKind::None
+                        || strike != StrikeKind::None
+                        || em != EmKind::None
+                        || outline
+                    {
+                        // Official bdo=rtl was measured on a plain run only.
+                        return Err(unsupported());
+                    }
+                    if !bdo_rtl_text_allowed(&pending_text) {
+                        return Err(unsupported());
+                    }
+                    pending_text = pending_text.chars().rev().collect();
+                    reverse_next_run = false;
+                }
                 if !handled_field && saw_text {
                     push_resolved_text(
                         parts,
@@ -8304,6 +8356,9 @@ fn push_para_parts_with_fields(
         }
     }
     if open.is_some() {
+        return Err(unsupported());
+    }
+    if reverse_next_run {
         return Err(unsupported());
     }
     Ok(())
@@ -8696,6 +8751,38 @@ fn accept_dir_ltr(el: &Element) -> Result<(), Error> {
     }
 }
 
+fn accept_bdo(el: &Element) -> Result<bool, Error> {
+    // Official bdo=ltr is typo-identical to omitted. Official bdo=rtl reverses
+    // the contained characters in the same typo box; glyphs are not mirrored.
+    if el.attrs.iter().any(|(name, _)| local_of(name) != "val") {
+        return Err(unsupported());
+    }
+    match el.attr_local("val").unwrap_or("") {
+        "ltr" => Ok(false),
+        "rtl" => Ok(true),
+        _ => Err(unsupported()),
+    }
+}
+
+fn para_jc_is_left_or_default(p: &Element) -> bool {
+    let Some(ppr) = p.child_by_local("pPr") else {
+        return true;
+    };
+    let Some(jc) = ppr.child_by_local("jc") else {
+        return true;
+    };
+    matches!(jc.attr_local("val").unwrap_or(""), "" | "left" | "start")
+}
+
+fn bdo_rtl_text_allowed(text: &str) -> bool {
+    // Official Export was measured on short Latin letters, spaces, and '!'.
+    // Do not invent digit / East-Asian / other-punctuation packing.
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|ch| ch.is_ascii_alphabetic() || ch == ' ' || ch == '!')
+}
+
 fn accept_named_wrapper(el: &Element, required: &[&str]) -> Result<(), Error> {
     let mut seen = vec![false; required.len()];
     for (name, value) in el.attrs.iter() {
@@ -9017,12 +9104,17 @@ fn accept_tbl_pr_ex_noop(el: &Element) -> Result<(), Error> {
 }
 
 /// Official Export of these wrappers on a short Latin Hello is a no-op, except
-/// `del`, which official omits entirely (no revision chrome). `bdo` rtl packing
-/// was measured and is not invented.
+/// `del`, which official omits entirely (no revision chrome). Official `bdo`
+/// val=rtl reverses the contained characters in the same typo box; that packing
+/// is applied in push_para_parts_with_fields, not invented as a glyph mirror.
 fn unwrap_inline_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>, Error> {
     Ok(Some(match el.local_name() {
-        "dir" | "bdo" => {
+        "dir" => {
             accept_dir_ltr(el)?;
+            el.element_children().collect()
+        }
+        "bdo" => {
+            let _ = accept_bdo(el)?;
             el.element_children().collect()
         }
         "smartTag" | "customXml" => {

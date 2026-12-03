@@ -11389,18 +11389,128 @@ fn official_latin_del_omits_text() {
 
 #[cfg(windows)]
 #[test]
-fn bdo_rtl_is_not_implemented() {
-    // Official bdo=rtl reversed the Hello glyphs; packing is not invented.
-    let src = create_text("bdo-rtl-src", "Hello");
-    let doc = rewrite_document_xml(&src, "bdo-rtl", |xml| {
+fn demo_word_bdo_rtl_reverses_hello() {
+    // Official typo: same origin 72.024, 82.44 size 11.04, unmirrored glyphs,
+    // visual order olleH in the same typo box as omitted bdo. Do not invent a
+    // glyph mirror or a right-aligned/mirrored page.
+    let plain = create_text("demo-word-bdo-plain", "Hello");
+    let reversed = create_text("demo-word-bdo-olleh", "olleH");
+    let src = create_text("demo-word-bdo-rtl-src", "Hello");
+    let doc = rewrite_document_xml(&src, "demo-word-bdo-rtl", |xml| {
         xml.replacen(
             "<w:r><w:t>Hello</w:t></w:r>",
             r#"<w:bdo w:val="rtl"><w:r><w:t>Hello</w:t></w:r></w:bdo>"#,
             1,
         )
     });
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, r) = decode_png(&export(&reversed, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    assert_ne!(a, b, "bdo=rtl should not match forward Hello");
+    assert_eq!(b, r, "bdo=rtl Hello should typo-match a plain olleH");
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_bdo_rtl_world_punct_color_firstline_and_sizes() {
+    let src = create_text("demo-word-bdo-world-src", "Hello World");
+    let doc = rewrite_document_xml(&src, "demo-word-bdo-world", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello World</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>Hello World</w:t></w:r></w:bdo>"#,
+            1,
+        )
+    });
+    let expect = create_text("demo-word-bdo-world-rev", "dlroW olleH");
+    let (_, _, a) = decode_png(&export(&expect, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(b, a, "bdo=rtl Hello World should typo-match dlroW olleH");
+
+    let src = create_text("demo-word-bdo-hi-src", "Hi!");
+    let doc = rewrite_document_xml(&src, "demo-word-bdo-hi", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hi!</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>Hi!</w:t></w:r></w:bdo>"#,
+            1,
+        )
+    });
+    let expect = create_text("demo-word-bdo-hi-rev", "!iH");
+    let (_, _, a) = decode_png(&export(&expect, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(b, a, "bdo=rtl Hi! should typo-match !iH");
+
+    let src = demo_word_typo_doc("demo-word-bdo-red-src", json!([
+        { "text": "Hello", "color": "C00000" }
+    ]));
+    let doc = rewrite_document_xml(&src, "demo-word-bdo-red", |xml| {
+        let start = xml.find("<w:r>").expect("run");
+        let end = xml.find("</w:r>").expect("/run") + "</w:r>".len();
+        let run = xml[start..end].to_string();
+        xml.replace(&run, &format!(r#"<w:bdo w:val="rtl">{run}</w:bdo>"#))
+    });
+    let expect = demo_word_typo_doc("demo-word-bdo-red-rev", json!([
+        { "text": "olleH", "color": "C00000" }
+    ]));
+    let (_, _, a) = decode_png(&export(&expect, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(b, a, "red bdo=rtl should typo-match red olleH");
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+
+    let src = create_text("demo-word-bdo-fl-src", "Hello");
+    let tmp = rewrite_document_xml(&src, "demo-word-bdo-fl-wrap", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>Hello</w:t></w:r></w:bdo>"#,
+            1,
+        )
+    });
+    let pid = first_para_id(&tmp);
+    let doc = apply_ops(&tmp, json!([{ "op": "setParaFormat", "id": pid, "firstLine": 720 }]));
+    let expect_src = create_text("demo-word-bdo-fl-rev-src", "olleH");
+    let expect_pid = first_para_id(&expect_src);
+    let expect = apply_ops(&expect_src, json!([{ "op": "setParaFormat", "id": expect_pid, "firstLine": 720 }]));
+    let (_, _, a) = decode_png(&export(&expect, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(b, a, "firstLine bdo=rtl should typo-match firstLine olleH");
+    assert_text_starts_at_from(&b, 96, 114, 96, 144);
+
+    for (tag, sz) in [("demo-word-bdo-14", 28u32), ("demo-word-bdo-28", 56u32)] {
+        let src = demo_word_typo_doc(&format!("{tag}-src"), json!([
+            { "text": "Hello", "sz": sz }
+        ]));
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            let start = xml.find("<w:r>").expect("run");
+            let end = xml.find("</w:r>").expect("/run") + "</w:r>".len();
+            let run = xml[start..end].to_string();
+            xml.replace(&run, &format!(r#"<w:bdo w:val="rtl">{run}</w:bdo>"#))
+        });
+        let expect = demo_word_typo_doc(&format!("{tag}-rev"), json!([
+            { "text": "olleH", "sz": sz }
+        ]));
+        let (_, _, a) = decode_png(&export(&expect, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(b, a, "{tag} bdo=rtl should typo-match same-size olleH");
+        let missing = export(&doc, "page:2").unwrap_err();
+        assert_eq!(missing.code(), ErrorCode::IdNotFound);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn bdo_rtl_digits_stay_ni() {
+    let src = create_text("bdo-rtl-digits-src", "A1");
+    let doc = rewrite_document_xml(&src, "bdo-rtl-digits", |xml| {
+        xml.replacen(
+            "<w:r><w:t>A1</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>A1</w:t></w:r></w:bdo>"#,
+            1,
+        )
+    });
     let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
 
 #[cfg(windows)]
