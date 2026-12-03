@@ -10044,13 +10044,30 @@ fn parse_plain_rpr(
 }
 
 fn parse_highlight_color(val: &str) -> Result<Option<[u8; 3]>, Error> {
-    // Official yellow is #FFFF00. Other ST_HighlightColor values stay NI
-    // until official-compared (do not invent unofficial highlight RGB).
-    match val {
-        "yellow" => Ok(Some([255, 255, 0])),
-        "none" => Ok(None),
-        _ => Err(unsupported()),
-    }
+    // Official ExportAsFixedFormat typo-band fill mode (96 dpi). Do not
+    // invent unmeasured ST_HighlightColor values or a CSS/ECMA palette
+    // that differs from these official RGB (darkBlue 0,0,138 not 139;
+    // darkGreen 0,99,0; lightGray 210,210,210).
+    Ok(Some(match val {
+        "yellow" => [255, 255, 0],
+        "green" => [0, 255, 0],
+        "cyan" => [0, 255, 255],
+        "magenta" => [255, 0, 255],
+        "blue" => [0, 0, 255],
+        "red" => [255, 0, 0],
+        "darkBlue" => [0, 0, 138],
+        "darkCyan" => [0, 138, 138],
+        "darkGreen" => [0, 99, 0],
+        "darkMagenta" => [128, 0, 128],
+        "darkRed" => [138, 0, 0],
+        "darkYellow" => [128, 128, 0],
+        "darkGray" => [169, 169, 169],
+        "lightGray" => [210, 210, 210],
+        "black" => [0, 0, 0],
+        "white" => [255, 255, 255],
+        "none" => return Ok(None),
+        _ => return Err(unsupported()),
+    }))
 }
 
 fn parse_sz(el: &Element) -> Result<u32, Error> {

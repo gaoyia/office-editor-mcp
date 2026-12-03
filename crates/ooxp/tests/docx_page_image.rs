@@ -13189,12 +13189,122 @@ fn demo_word_p24_combo_exports() {
 }
 
 #[cfg(windows)]
+fn highlight_fill_box(rgb: &[u8], color: [u8; 3], tol: u8) -> Option<(u32, u32, u32, u32)> {
+    let mut minx = 794u32;
+    let mut miny = 1123u32;
+    let mut maxx = 0u32;
+    let mut maxy = 0u32;
+    let mut any = false;
+    for y in 0..1123u32 {
+        for x in 0..794u32 {
+            let p = pixel(rgb, 794, x, y);
+            if p[0].abs_diff(color[0]) <= tol
+                && p[1].abs_diff(color[1]) <= tol
+                && p[2].abs_diff(color[2]) <= tol
+            {
+                any = true;
+                minx = minx.min(x);
+                miny = miny.min(y);
+                maxx = maxx.max(x);
+                maxy = maxy.max(y);
+            }
+        }
+    }
+    if any {
+        Some((minx, miny, maxx, maxy))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
 #[test]
-fn demo_word_highlight_green_stays_ni() {
+fn demo_word_highlight_green_hello_fills_the_line_box() {
+    // Official green fill is #00FF00 in the same typo line box as yellow.
     let src = demo_word_typo_doc("demo-word-hl-green", json!([
         { "text": "Hello", "highlight": "green" }
     ]));
-    assert!(export(&src, "page:1").is_err(), "unofficial highlight colors stay NI");
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let box_ = highlight_fill_box(&rgb, [0, 255, 0], 16).expect("expected green highlight fill");
+    assert!(box_.0 <= 97 && box_.1 <= 97, "highlight should start at the first-line box, {box_:?}");
+    assert!(box_.2 >= 120 && box_.3 >= 110, "highlight should cover Hello typo, {box_:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn official_highlight_colors_fill_the_same_typo_line_box() {
+    // Official typo origin stays 72.024, 82.44; text stays black even on
+    // black/dark fills. Fill RGB is the official typo-band mode.
+    let colors: &[(&str, [u8; 3])] = &[
+        ("cyan", [0, 255, 255]),
+        ("magenta", [255, 0, 255]),
+        ("blue", [0, 0, 255]),
+        ("red", [255, 0, 0]),
+        ("darkBlue", [0, 0, 138]),
+        ("darkCyan", [0, 138, 138]),
+        ("darkGreen", [0, 99, 0]),
+        ("darkMagenta", [128, 0, 128]),
+        ("darkRed", [138, 0, 0]),
+        ("darkYellow", [128, 128, 0]),
+        ("darkGray", [169, 169, 169]),
+        ("lightGray", [210, 210, 210]),
+        ("black", [0, 0, 0]),
+    ];
+    for (name, color) in colors {
+        let src = demo_word_typo_doc(&format!("demo-word-hl-{name}"), json!([
+            { "text": "Hello", "highlight": name }
+        ]));
+        let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+        let box_ = highlight_fill_box(&rgb, *color, 16)
+            .unwrap_or_else(|| panic!("expected {name} highlight fill {:?}", color));
+        assert!(
+            box_.0 <= 97 && box_.1 <= 97,
+            "{name} highlight should start at the first-line box, {box_:?}"
+        );
+        assert!(
+            box_.2 >= 120 && box_.3 >= 110,
+            "{name} highlight should cover Hello typo, {box_:?}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_highlight_none_matches_plain_hello() {
+    let plain = create_text("demo-word-hl-none-plain", "Hello");
+    let src = demo_word_typo_doc("demo-word-hl-none", json!([
+        { "text": "Hello", "highlight": "none" }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(a, b, "val=none is typo-identical to omitted highlight");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_highlight_white_exports_at_the_plain_origin() {
+    // Official white fill is #FFFFFF in the typo line box; on a white
+    // page it has no visible fill ink. Do not invent off-white AA.
+    let src = demo_word_typo_doc("demo-word-hl-white", json!([
+        { "text": "Hello", "highlight": "white" }
+    ]));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn unknown_highlight_color_stays_ni() {
+    let src = create_text("hl-unknown-src", "Hello");
+    let doc = replace_document_xml(
+        &src,
+        "hl-unknown",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:highlight w:val="turquoise"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
 
 #[cfg(windows)]
