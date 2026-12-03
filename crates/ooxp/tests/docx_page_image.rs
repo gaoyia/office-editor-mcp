@@ -5577,6 +5577,268 @@ fn run_themeless_theme_shade_stays_ni() {
 }
 
 #[cfg(windows)]
+fn add_and_apply_pstyle(
+    src: &std::path::Path,
+    tag: &str,
+    style_id: &str,
+    inner: &str,
+) -> std::path::PathBuf {
+    let style_xml = format!(
+        concat!(
+            r#"<w:style w:type="paragraph" w:styleId="{id}">"#,
+            r#"<w:name w:val="{id}"/>"#,
+            r#"<w:basedOn w:val="Normal"/>"#,
+            r#"<w:qFormat/>"#,
+            "{inner}",
+            "</w:style>",
+        ),
+        id = style_id,
+        inner = inner,
+    );
+    let styled = add_table_style(src, &format!("{tag}-style"), &style_xml);
+    inject_ppr_child(&styled, tag, &format!(r#"<w:pStyle w:val="{style_id}"/>"#))
+}
+
+/// Official typo: paragraph style pPr themeFillShade=80 is typo-identical to
+/// body explicit fill 244061, including a stale fill on the style shd.
+#[cfg(windows)]
+#[test]
+fn para_style_theme_fill_shade_80_matches_explicit() {
+    let src = themed_hello("pstyle-theme-shade80");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "shd",
+        "PShd80",
+        r#"<w:pPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/></w:pPr>"#,
+    );
+    let stale = add_and_apply_pstyle(
+        &src,
+        "stale",
+        "PShd80s",
+        r#"<w:pPr><w:shd w:val="clear" w:fill="FF0000" w:themeFill="accent1" w:themeFillShade="80"/></w:pPr>"#,
+    );
+    let exp = add_and_apply_pstyle(
+        &src,
+        "ex",
+        "PShdEx",
+        r#"<w:pPr><w:shd w:val="clear" w:fill="244061"/></w:pPr>"#,
+    );
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&stale, "page:1").unwrap());
+    assert_eq!(a, b, "para style themeFillShade 80 typo-identical to 244061");
+    assert_eq!(c, b, "stale style fill does not override themeFill+shade");
+    assert_eq!(pixel(&a, 794, 400, 104), [36, 64, 97]);
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_theme_fill_tint_80_matches_explicit() {
+    let src = themed_hello("pstyle-theme-tint80");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "shd",
+        "PTint80",
+        r#"<w:pPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80"/></w:pPr>"#,
+    );
+    let exp = add_and_apply_pstyle(
+        &src,
+        "ex",
+        "PTintEx",
+        r#"<w:pPr><w:shd w:val="clear" w:fill="A6BFDD"/></w:pPr>"#,
+    );
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "para style themeFillTint 80 typo-identical to A6BFDD");
+    assert_eq!(pixel(&a, 794, 400, 104), [166, 191, 221]);
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_theme_fill_both_tint_wins() {
+    let src = themed_hello("pstyle-theme-both");
+    let shade_first = add_and_apply_pstyle(
+        &src,
+        "sf",
+        "PBothS",
+        r#"<w:pPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80"/></w:pPr>"#,
+    );
+    let tint_first = add_and_apply_pstyle(
+        &src,
+        "tf",
+        "PBothT",
+        r#"<w:pPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80" w:themeFillShade="80"/></w:pPr>"#,
+    );
+    let exp = add_and_apply_pstyle(
+        &src,
+        "ex",
+        "PBothEx",
+        r#"<w:pPr><w:shd w:val="clear" w:fill="A6BFDD"/></w:pPr>"#,
+    );
+    let (_, _, a) = decode_png(&export(&shade_first, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&tint_first, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, c, "para style shade then tint typo-identical to A6BFDD");
+    assert_eq!(b, c, "para style tint then shade typo-identical to A6BFDD");
+}
+
+/// Official typo: paragraph style rPr themeShade=80 is typo-identical to
+/// explicit run color 244061; stale val is ignored; both attrs tint-win.
+#[cfg(windows)]
+#[test]
+fn para_style_run_theme_shade_80_matches_explicit() {
+    let src = themed_hello("pstyle-rpr-shade80");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "c",
+        "CShd80",
+        r#"<w:rPr><w:color w:themeColor="accent1" w:themeShade="80"/></w:rPr>"#,
+    );
+    let stale = add_and_apply_pstyle(
+        &src,
+        "stale",
+        "CShd80s",
+        r#"<w:rPr><w:color w:val="FF0000" w:themeColor="accent1" w:themeShade="80"/></w:rPr>"#,
+    );
+    let exp = add_and_apply_pstyle(
+        &src,
+        "ex",
+        "CShdEx",
+        r#"<w:rPr><w:color w:val="244061"/></w:rPr>"#,
+    );
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&stale, "page:1").unwrap());
+    assert_eq!(a, b, "para style rPr themeShade 80 typo-identical to 244061");
+    assert_eq!(c, b, "stale style val does not override themeColor+themeShade");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_run_theme_tint_80_matches_explicit() {
+    let src = themed_hello("pstyle-rpr-tint80");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "c",
+        "CTint80",
+        r#"<w:rPr><w:color w:themeColor="accent1" w:themeTint="80"/></w:rPr>"#,
+    );
+    let both_s = add_and_apply_pstyle(
+        &src,
+        "sf",
+        "CBothS",
+        r#"<w:rPr><w:color w:themeColor="accent1" w:themeShade="80" w:themeTint="80"/></w:rPr>"#,
+    );
+    let both_t = add_and_apply_pstyle(
+        &src,
+        "tf",
+        "CBothT",
+        r#"<w:rPr><w:color w:themeColor="accent1" w:themeTint="80" w:themeShade="80"/></w:rPr>"#,
+    );
+    let exp = add_and_apply_pstyle(
+        &src,
+        "ex",
+        "CTintEx",
+        r#"<w:rPr><w:color w:val="A6BFDD"/></w:rPr>"#,
+    );
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&both_s, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&both_t, "page:1").unwrap());
+    assert_eq!(a, b, "para style rPr themeTint 80 typo-identical to A6BFDD");
+    assert_eq!(c, b, "para style rPr shade then tint typo-identical to A6BFDD");
+    assert_eq!(d, b, "para style rPr tint then shade typo-identical to A6BFDD");
+}
+
+/// Official typo: run shd uses the highlight typo line box of the run
+/// (Hello: 72.02,72.0,95.18,85.46 pt), not the paragraph content width.
+/// themeFillShade=80 typo-identical to explicit 244061.
+#[cfg(windows)]
+#[test]
+fn run_shd_theme_fill_shade_80_matches_explicit() {
+    let src = themed_hello("run-shd-shade80");
+    let doc = inject_run_rpr(
+        &src,
+        "shd",
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="244061"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "run shd themeFillShade 80 typo-identical to 244061");
+    assert_eq!(pixel(&a, 794, 100, 104), [36, 64, 97]);
+    assert_eq!(pixel(&a, 794, 400, 104), [255, 255, 255], "run shd is not para-wide");
+}
+
+#[cfg(windows)]
+#[test]
+fn run_shd_theme_fill_tint_80_matches_explicit() {
+    let src = themed_hello("run-shd-tint80");
+    let doc = inject_run_rpr(
+        &src,
+        "shd",
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80"/>"#,
+        "Hello",
+    );
+    let both = inject_run_rpr(
+        &src,
+        "both",
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="A6BFDD"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&both, "page:1").unwrap());
+    assert_eq!(a, b, "run shd themeFillTint 80 typo-identical to A6BFDD");
+    assert_eq!(c, b, "run shd shade+tint typo-identical to tint");
+    assert_eq!(pixel(&a, 794, 100, 104), [166, 191, 221]);
+    assert_eq!(pixel(&a, 794, 400, 104), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn run_shd_covers_only_the_run_typo_width() {
+    let src = themed_hello("run-shd-he");
+    let hello = inject_run_rpr(&src, "hello", r#"<w:shd w:val="clear" w:fill="EAF1FB"/>"#, "Hello");
+    let he = rewrite_document_xml(&src, "he", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            concat!(
+                r#"<w:r><w:rPr><w:shd w:val="clear" w:fill="EAF1FB"/></w:rPr><w:t>He</w:t></w:r>"#,
+                "<w:r><w:t>llo</w:t></w:r>",
+            ),
+            1,
+        )
+    });
+    let fill = [0xEAu8, 0xF1, 0xFB];
+    let (_, _, a) = decode_png(&export(&hello, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&he, "page:1").unwrap());
+    let ha = highlight_fill_box(&a, fill, 16).expect("Hello run shd fill");
+    let hb = highlight_fill_box(&b, fill, 16).expect("He run shd fill");
+    assert!(ha.0 <= 97 && ha.1 <= 97, "Hello run shd starts at typo line, {ha:?}");
+    assert!(ha.2 >= 120 && ha.3 >= 110, "Hello run shd covers typo box, {ha:?}");
+    assert!(hb.0 <= 97 && hb.1 <= 97, "He run shd starts at typo line, {hb:?}");
+    assert!(hb.2 < ha.2, "He run shd is narrower than Hello, he={hb:?} hello={ha:?}");
+    assert_eq!(pixel(&a, 794, 400, 104), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn run_shd_plus_highlight_stays_ni() {
+    let src = themed_hello("run-shd-hl");
+    let doc = inject_run_rpr(
+        &src,
+        "stack",
+        r#"<w:highlight w:val="yellow"/><w:shd w:val="clear" w:fill="EAF1FB"/>"#,
+        "Hello",
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
 fn first_table_cell_para_id(src: &std::path::Path, header_footer: bool) -> String {
     let mut scope = json!({ "from": 1, "maxParas": 20, "tables": true });
     if header_footer {

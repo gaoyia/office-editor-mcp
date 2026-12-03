@@ -9553,35 +9553,6 @@ fn accept_textbox_tight_wrap(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-fn accept_shd_clear_or_nil(el: &Element) -> Result<(), Error> {
-    // Official clear/nil shd (optional fill=auto and/or color=auto) is a no-op on a short Hello.
-    // Applied shade fills and fill height are not invented.
-    if el.element_children().next().is_some() {
-        return Err(unsupported());
-    }
-    let mut seen_val = false;
-    for (name, value) in el.attrs.iter() {
-        match local_of(name) {
-            "val" => {
-                if seen_val || (value != "clear" && value != "nil") {
-                    return Err(unsupported());
-                }
-                seen_val = true;
-            }
-            "fill" | "color" => {
-                if value != "auto" {
-                    return Err(unsupported());
-                }
-            }
-            _ => return Err(unsupported()),
-        }
-    }
-    if !seen_val {
-        return Err(unsupported());
-    }
-    Ok(())
-}
-
 fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     // Official empty tabs on a short Hello is a no-op. Custom tab packing is not invented.
     if !el.attrs.is_empty() || el.element_children().next().is_some() {
@@ -10615,7 +10586,20 @@ fn parse_plain_rpr(
                     return Err(unsupported());
                 }
             }
-            "shd" => accept_shd_clear_or_nil(child)?,
+            "shd" => {
+                // Official typo: run shd val=clear with an RGB or theme fill
+                // uses the same typo line box as highlight (Hello: 72.02,
+                // 72.0, 95.18, 85.46 pt). clear/nil/auto stays a no-op.
+                // highlight plus a painted run shd stays NI. Character and
+                // paragraph style rPr shd fills still hit the existing
+                // unmeasured-style typography reject.
+                if let Some(color) = parse_para_shd(child, theme)? {
+                    if highlight.is_some() {
+                        return Err(unsupported());
+                    }
+                    *highlight = Some(color);
+                }
+            }
             "oMath" => {
                 // Official oMath val=0 on a short Latin Hello is pixel-identical to omitted.
                 // On packing is not invented.
@@ -18476,14 +18460,14 @@ fn apply_para_style(
         if cur.as_deref() == Some("Normal") {
             // Normal in this package is an empty based style; still apply if it has pPr/rPr.
             if let Some(el) = styles::find_style(&styles_doc.root, "Normal") {
-                apply_style_definition(el, indent, flow, run)?;
+                apply_style_definition(el, indent, flow, run, Some((pkg, doc_part)))?;
             }
             cur = None;
         }
     }
     for id in chain.iter().rev() {
         let el = styles::find_style(&styles_doc.root, id).ok_or_else(unsupported)?;
-        apply_style_definition(el, indent, flow, run)?;
+        apply_style_definition(el, indent, flow, run, Some((pkg, doc_part)))?;
     }
     Ok(())
 }
@@ -18493,6 +18477,7 @@ fn apply_style_definition(
     indent: &mut i64,
     flow: &mut ParaFlow,
     run: &mut StyleRunDefaults,
+    theme: Option<(&Package, &str)>,
 ) -> Result<(), Error> {
     for child in el.element_children() {
         match child.local_name() {
@@ -18501,8 +18486,8 @@ fn apply_style_definition(
             | "personalCompose" | "personalReply" | "aliases" | "rsid" => {
                 accept_style_meta(child)?;
             }
-            "pPr" => parse_plain_ppr(child, indent, flow, None)?,
-            "rPr" => apply_style_rpr(child, run)?,
+            "pPr" => parse_plain_ppr(child, indent, flow, theme)?,
+            "rPr" => apply_style_rpr(child, run, theme)?,
             _ => return Err(unsupported()),
         }
     }
@@ -18521,7 +18506,11 @@ fn accept_style_meta(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-fn apply_style_rpr(rpr: &Element, run: &mut StyleRunDefaults) -> Result<(), Error> {
+fn apply_style_rpr(
+    rpr: &Element,
+    run: &mut StyleRunDefaults,
+    theme: Option<(&Package, &str)>,
+) -> Result<(), Error> {
     let mut sz = run.sz.unwrap_or(DEFAULT_SZ);
     let mut fonts = run.fonts.clone().unwrap_or_default();
     let mut color = run.color.unwrap_or([0, 0, 0]);
@@ -18566,7 +18555,7 @@ fn apply_style_rpr(rpr: &Element, run: &mut StyleRunDefaults) -> Result<(), Erro
         &mut strike,
     &mut em,
 
-    &mut outline, None)?;
+    &mut outline, theme)?;
     if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on
     {
         return Err(unsupported());
