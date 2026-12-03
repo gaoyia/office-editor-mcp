@@ -13815,16 +13815,146 @@ fn outline_spaces_have_no_extra_span() {
 
 #[cfg(windows)]
 #[test]
-fn outline_stacked_with_strike_or_underline_is_not_implemented() {
-    for (tag, rpr) in [
-        ("outline-strike", "<w:outline/><w:strike/>"),
-        ("outline-u", r#"<w:outline/><w:u w:val="single"/>"#),
-    ] {
-        let src = create_text(&format!("{tag}-src"), "Hello");
-        let doc = inject_run_rpr(&src, tag, rpr, "Hello");
-        let err = export(&doc, "page:1").unwrap_err();
-        assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "{tag}");
+fn outline_stacked_with_strike_or_underline_matches_official_typo() {
+    // Official typo on unwrapped left 11 pt Hello: hollow outline glyphs at the
+    // same typo origin as outline alone, plus strike / dstrike / single /
+    // double / wave bars in the same slots as each mark alone. 1-3 px official
+    // AA residuals stay 待审. Do not invent a shifted stack.
+    let plain = create_text("outline-stack-plain", "Hello");
+    let outline = inject_run_rpr(
+        &create_text("outline-stack-o-src", "Hello"),
+        "outline-stack-o",
+        "<w:outline/>",
+        "Hello",
+    );
+    let cases: &[(&str, &str, &str)] = &[
+        ("outline-strike", "<w:strike/>", "<w:outline/><w:strike/>"),
+        ("outline-dstrike", "<w:dstrike/>", "<w:outline/><w:dstrike/>"),
+        (
+            "outline-u",
+            r#"<w:u w:val="single"/>"#,
+            r#"<w:outline/><w:u w:val="single"/>"#,
+        ),
+        (
+            "outline-udouble",
+            r#"<w:u w:val="double"/>"#,
+            r#"<w:outline/><w:u w:val="double"/>"#,
+        ),
+        (
+            "outline-uwave",
+            r#"<w:u w:val="wave"/>"#,
+            r#"<w:outline/><w:u w:val="wave"/>"#,
+        ),
+    ];
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, orgb) = decode_png(&export(&outline, "page:1").unwrap());
+    let (ox, oy, ow, oh) = ink_box(&orgb, 794, 1123);
+    for &(tag, mark_rpr, stack_rpr) in cases {
+        let mark = inject_run_rpr(
+            &create_text(&format!("{tag}-m-src"), "Hello"),
+            &format!("{tag}-m"),
+            mark_rpr,
+            "Hello",
+        );
+        let stack = inject_run_rpr(
+            &create_text(&format!("{tag}-s-src"), "Hello"),
+            tag,
+            stack_rpr,
+            "Hello",
+        );
+        let (_, _, mrgb) = decode_png(&export(&mark, "page:1").unwrap());
+        let (_, _, srgb) = decode_png(&export(&stack, "page:1").unwrap());
+        let (sx, sy, sw, sh) = ink_box(&srgb, 794, 1123);
+        let (mx, my, mw, mh) = ink_box(&mrgb, 794, 1123);
+        assert!(
+            (sy as i32 - oy as i32).abs() <= 1,
+            "{tag}: stack typo top should match outline, stack=({sx},{sy},{sw},{sh}) outline=({ox},{oy},{ow},{oh})"
+        );
+        assert!(
+            (sx as i32 - (ox.min(mx)) as i32).abs() <= 2,
+            "{tag}: stack typo left should follow outline/mark union, stack=({sx},{sy},{sw},{sh}) outline=({ox},{oy},{ow},{oh}) mark=({mx},{my},{mw},{mh})"
+        );
+        assert!(
+            (sy + sh) >= (my + mh).saturating_sub(1) && (sx + sw) >= (mx + mw).saturating_sub(1),
+            "{tag}: stack ink should cover the mark extent, stack=({sx},{sy},{sw},{sh}) mark=({mx},{my},{mw},{mh})"
+        );
+        let mut missing = 0u32;
+        let mut bar = 0u32;
+        let y0 = oy.saturating_sub(2);
+        let y1 = (oy + oh).max(my + mh).saturating_add(4).min(1123);
+        for y in y0..y1 {
+            for x in 90..140u32 {
+                let s = pixel(&srgb, 794, x, y);
+                let o = pixel(&orgb, 794, x, y);
+                let m = pixel(&mrgb, 794, x, y);
+                let p = pixel(&prgb, 794, x, y);
+                let mark_only = m != p;
+                let composed = o != [255, 255, 255] || mark_only;
+                if composed && s == [255, 255, 255] {
+                    missing += 1;
+                }
+                if s != o {
+                    bar += 1;
+                }
+            }
+        }
+        assert!(
+            missing <= 4,
+            "{tag}: stack should keep official outline plus the same mark slots, missing={missing} stack=({sx},{sy},{sw},{sh})"
+        );
+        assert!(
+            bar >= 10,
+            "{tag}: stack should add mark ink on top of outline, bar={bar}"
+        );
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_unmeasured_strike_underline_stacks_stay_ni() {
+    // Official typo locked the plain 11 pt stacks only. Do not invent a
+    // triple stack, highlight, spacing, or a non-default size.
+    let src = create_text("outline-stack-ni-src", "Hello");
+    let triple = inject_run_rpr(
+        &src,
+        "outline-strike-u",
+        r#"<w:outline/><w:strike/><w:u w:val="single"/>"#,
+        "Hello",
+    );
+    assert_eq!(
+        export(&triple, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let highlight = inject_run_rpr(
+        &src,
+        "outline-strike-hl",
+        "<w:outline/><w:strike/><w:highlight w:val=\"yellow\"/>",
+        "Hello",
+    );
+    assert_eq!(
+        export(&highlight, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let spaced = inject_run_rpr(
+        &src,
+        "outline-u-spc",
+        r#"<w:outline/><w:u w:val="single"/><w:spacing w:val="120"/>"#,
+        "Hello",
+    );
+    assert_eq!(
+        export(&spaced, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let sized = inject_run_rpr(
+        &src,
+        "outline-strike-sz",
+        r#"<w:outline/><w:strike/><w:sz w:val="32"/>"#,
+        "Hello",
+    );
+    assert_eq!(
+        export(&sized, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
 }
 
 #[cfg(windows)]

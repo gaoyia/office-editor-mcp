@@ -11872,11 +11872,17 @@ fn paint_text(
     if line.outline
         && (line.char_spacing_twip != 0
             || line.w_scale_pct != 100
-            || line.justify != JustifyPaint::None
-            || line.underline != UnderlineKind::None
-            || line.strike != StrikeKind::None)
+            || line.justify != JustifyPaint::None)
     {
-        // Official outline was measured on a plain run only.
+        // Official outline was measured on a plain run; spacing, w:w, and
+        // justify stacks stay unmeasured.
+        return Err(unsupported());
+    }
+    if line.outline
+        && (line.underline != UnderlineKind::None || line.strike != StrikeKind::None)
+        && line.sz != DEFAULT_SZ
+    {
+        // Official outline plus strike/underline was typo-locked at 11 pt only.
         return Err(unsupported());
     }
     if line.char_spacing_twip == 0 && line.justify == JustifyPaint::None {
