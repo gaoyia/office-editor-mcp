@@ -11812,20 +11812,231 @@ fn text_direction_tbrl_with_east_asia_is_not_implemented() {
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
 
+fn inject_char_style_run(
+    src: &std::path::Path,
+    tag: &str,
+    text: &str,
+    style_xml: &str,
+    rpr_inner: &str,
+) -> std::path::PathBuf {
+    use std::io::{Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-{tag}.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut zout = ZipWriter::new(std::fs::File::create(&out).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for i in 0..zin.len() {
+        let mut file = zin.by_index(i).unwrap();
+        let name = file.name().to_string();
+        let mut raw = Vec::new();
+        file.read_to_end(&mut raw).unwrap();
+        if name == "word/document.xml" {
+            let xml = String::from_utf8(raw).unwrap();
+            let plain = format!("<w:t>{text}</w:t>");
+            let preserve = format!("<w:t xml:space=\"preserve\">{text}</w:t>");
+            let with = format!("<w:rPr>{rpr_inner}</w:rPr><w:t>{text}</w:t>");
+            let with_p = format!("<w:rPr>{rpr_inner}</w:rPr><w:t xml:space=\"preserve\">{text}</w:t>");
+            let xml = if xml.contains(&plain) {
+                xml.replacen(&plain, &with, 1)
+            } else if xml.contains(&preserve) {
+                xml.replacen(&preserve, &with_p, 1)
+            } else {
+                panic!("text {text:?} not found")
+            };
+            raw = xml.into_bytes();
+        } else if name == "word/styles.xml" && !style_xml.is_empty() {
+            let xml = String::from_utf8(raw).unwrap();
+            let xml = xml.replacen("</w:styles>", &format!("{style_xml}</w:styles>"), 1);
+            raw = xml.into_bytes();
+        }
+        zout.start_file(&name, opts).unwrap();
+        zout.write_all(&raw).unwrap();
+    }
+    zout.finish().unwrap();
+    out
+}
+
 #[cfg(windows)]
 #[test]
-fn rstyle_hyperlink_is_not_implemented() {
-    // Official rStyle was measured at DefaultParagraphFont only.
-    let src = create_text("rstyle-hlink-src", "Hello");
-    let doc = rewrite_document_xml(&src, "rstyle-hlink", |xml| {
-        xml.replacen(
-            "<w:t>Hello</w:t>",
-            r#"<w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>Hello</w:t>"#,
-            1,
-        )
-    });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+fn rstyle_missing_hyperlink_matches_plain() {
+    // Official typo: rStyle=Hyperlink with no style definition is a no-op.
+    let src = create_text("rstyle-hlink-nodef-src", "Hello");
+    let doc = inject_char_style_run(
+        &src,
+        "rstyle-hlink-nodef",
+        "Hello",
+        "",
+        r#"<w:rStyle w:val="Hyperlink"/>"#,
+    );
+    let (_, _, sc) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, plain) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(sc, plain, "missing Hyperlink style should match plain Hello");
+}
+
+#[cfg(windows)]
+#[test]
+fn rstyle_hyperlink_hex_matches_explicit_color_and_underline() {
+    // Official typo: Hyperlink style color+underline is pixel-identical to the same rPr on the run.
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="Hyperlink">"#,
+        r#"<w:name w:val="Hyperlink"/>"#,
+        r#"<w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>"#,
+    );
+    let src = create_text("rstyle-hlink-hex-src", "Hello");
+    let styled = inject_char_style_run(
+        &src,
+        "rstyle-hlink-hex",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="Hyperlink"/>"#,
+    );
+    let explicit = inject_char_style_run(
+        &src,
+        "rstyle-hlink-hex-explicit",
+        "Hello",
+        "",
+        r#"<w:color w:val="0563C1"/><w:u w:val="single"/>"#,
+    );
+    let (_, _, a) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&explicit, "page:1").unwrap());
+    assert_eq!(a, b, "Hyperlink style should match explicit color+underline");
+}
+
+#[cfg(windows)]
+#[test]
+fn rstyle_strong_and_emphasis_match_explicit_bold_italic() {
+    // Official typo: Strong/Emphasis character styles match explicit w:b / w:i.
+    let src = create_text("rstyle-strong-src", "Hello");
+    let strong = inject_char_style_run(
+        &src,
+        "rstyle-strong",
+        "Hello",
+        concat!(
+            r#"<w:style w:type="character" w:styleId="Strong">"#,
+            r#"<w:name w:val="Strong"/><w:rPr><w:b/><w:bCs/></w:rPr></w:style>"#,
+        ),
+        r#"<w:rStyle w:val="Strong"/>"#,
+    );
+    let bold = inject_char_style_run(&src, "rstyle-strong-bold", "Hello", "", "<w:b/>");
+    let (_, _, a) = decode_png(&export(&strong, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&bold, "page:1").unwrap());
+    assert_eq!(a, b, "Strong should match explicit bold");
+
+    let src = create_text("rstyle-em-src", "Hello");
+    let em = inject_char_style_run(
+        &src,
+        "rstyle-em",
+        "Hello",
+        concat!(
+            r#"<w:style w:type="character" w:styleId="Emphasis">"#,
+            r#"<w:name w:val="Emphasis"/><w:rPr><w:i/><w:iCs/></w:rPr></w:style>"#,
+        ),
+        r#"<w:rStyle w:val="Emphasis"/>"#,
+    );
+    let italic = inject_char_style_run(&src, "rstyle-em-italic", "Hello", "", "<w:i/>");
+    let (_, _, a) = decode_png(&export(&em, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&italic, "page:1").unwrap());
+    assert_eq!(a, b, "Emphasis should match explicit italic");
+}
+
+#[cfg(windows)]
+#[test]
+fn rstyle_run_color_overrides_style_and_keeps_underline() {
+    // Official typo: run color overlays the Hyperlink style; underline stays.
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="Hyperlink">"#,
+        r#"<w:name w:val="Hyperlink"/>"#,
+        r#"<w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>"#,
+    );
+    let src = create_text("rstyle-hlink-red-src", "Hello");
+    let styled = inject_char_style_run(
+        &src,
+        "rstyle-hlink-red",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="Hyperlink"/><w:color w:val="FF0000"/>"#,
+    );
+    let explicit = inject_char_style_run(
+        &src,
+        "rstyle-hlink-red-explicit",
+        "Hello",
+        "",
+        r#"<w:color w:val="FF0000"/><w:u w:val="single"/>"#,
+    );
+    let (_, _, a) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&explicit, "page:1").unwrap());
+    assert_eq!(a, b, "run color should overlay style and keep underline");
+}
+
+#[cfg(windows)]
+#[test]
+fn rstyle_themed_hyperlink_matches_theme_hlink_slot() {
+    // Official typo: with a package theme, themeColor=hyperlink uses the hlink
+    // slot (Office default 0000FF), typo-identical to explicit 0000FF+underline.
+    let src = tmp("rstyle-themed-hlink-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }], "theme": {} }
+    }));
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="Hyperlink">"#,
+        r#"<w:name w:val="Hyperlink"/>"#,
+        r#"<w:rPr><w:color w:val="0563C1" w:themeColor="hyperlink"/><w:u w:val="single"/></w:rPr></w:style>"#,
+    );
+    let styled = inject_char_style_run(
+        &src,
+        "rstyle-themed-hlink",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="Hyperlink"/>"#,
+    );
+    let explicit = inject_char_style_run(
+        &src,
+        "rstyle-themed-hlink-explicit",
+        "Hello",
+        "",
+        r#"<w:color w:val="0000FF"/><w:u w:val="single"/>"#,
+    );
+    let (_, _, a) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&explicit, "page:1").unwrap());
+    assert_eq!(a, b, "themed Hyperlink should match theme hlink slot 0000FF");
+}
+
+#[cfg(windows)]
+#[test]
+fn rstyle_hyperlink_hex_at_16pt_matches_explicit() {
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="Hyperlink">"#,
+        r#"<w:name w:val="Hyperlink"/>"#,
+        r#"<w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>"#,
+    );
+    let src = create_text("rstyle-hlink-16-src", "Hello");
+    let styled = inject_char_style_run(
+        &src,
+        "rstyle-hlink-16",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="Hyperlink"/><w:sz w:val="32"/><w:szCs w:val="32"/>"#,
+    );
+    let explicit = inject_char_style_run(
+        &src,
+        "rstyle-hlink-16-explicit",
+        "Hello",
+        "",
+        r#"<w:sz w:val="32"/><w:szCs w:val="32"/><w:color w:val="0563C1"/><w:u w:val="single"/>"#,
+    );
+    let (_, _, a) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&explicit, "page:1").unwrap());
+    assert_eq!(a, b, "16 pt Hyperlink style should match explicit 16 pt color+underline");
 }
 
 #[cfg(windows)]

@@ -8400,7 +8400,36 @@ fn push_para_parts_with_fields(
                 let mut handled_field = false;
                 for grandchild in child.element_children() {
                     match grandchild.local_name() {
-                        "rPr" => parse_plain_rpr(
+                        "rPr" => {
+                            if let Some(id) = rpr_style_id(grandchild) {
+                                apply_char_style(
+                                    pkg,
+                                    doc_part,
+                                    &id,
+                                    &mut sz,
+                                    &mut fonts,
+                                    &mut color,
+                                    &mut color_set,
+                                    &mut bold,
+                                    &mut bold_set,
+                                    &mut italic,
+                                    &mut italic_set,
+                                    &mut sz_set,
+                                    &mut fonts_set,
+                                    &mut caps,
+                                    &mut spacing_twip,
+                                    &mut vert_align,
+                                    &mut vanish,
+                                    &mut small_caps,
+                                    &mut w_scale_pct,
+                                    &mut highlight,
+                                    &mut underline,
+                                    &mut strike,
+                                    &mut em,
+                                    &mut outline,
+                                )?;
+                            }
+                            parse_plain_rpr(
                             grandchild,
                             &mut sz,
                             &mut fonts,
@@ -8423,7 +8452,8 @@ fn push_para_parts_with_fields(
         &mut strike,
                         &mut em,
 
-                        &mut outline,)?,
+                        &mut outline, Some((pkg, doc_part)))?;
+                        }
                         "fldChar" => {
                             handled_field = true;
                             match grandchild.attr_local("fldCharType").unwrap_or("") {
@@ -8887,7 +8917,7 @@ fn push_run_parts(
         &mut strike,
             &mut em,
 
-            &mut outline,)?,
+            &mut outline, None)?,
             "t" => {
                 saw_text = true;
                 pending_text.push_str(&element_text(child));
@@ -10266,6 +10296,7 @@ fn parse_plain_rpr(
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
+    theme: Option<(&Package, &str)>,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
     let mut bold_cs: Option<bool> = None;
@@ -10285,21 +10316,7 @@ fn parse_plain_rpr(
                 *fonts_set = true;
             }
             "color" => {
-                if attr_has_theme(child) {
-                    return Err(unsupported());
-                }
-                if child.attrs.iter().any(|(name, _)| {
-                    let local = local_of(name);
-                    local != "val" && local != "color"
-                }) {
-                    return Err(unsupported());
-                }
-                let val = child.attr_local("val").unwrap_or("auto");
-                if val.eq_ignore_ascii_case("auto") {
-                    *color = [0, 0, 0];
-                } else {
-                    *color = parse_rgb_hex(val)?;
-                }
+                *color = parse_run_color(child, theme)?;
                 *color_set = true;
             }
             "b" => {
@@ -10558,12 +10575,25 @@ fn parse_plain_rpr(
                     return Err(unsupported());
                 }
             }
-            "rStyle" => match child.attr_local("val").unwrap_or("") {
-                "FootnoteReference" | "EndnoteReference" | "FootnoteText" | "EndnoteText"
-                | "CommentReference" | "CommentText"
-                | "DefaultParagraphFont" => {}
-                _ => return Err(unsupported()),
-            },
+            "rStyle" => {
+                // Official typo: a missing character style is a no-op. Measured
+                // character styles are applied in apply_char_style before this
+                // parse so run rPr can overlay them. Footnote/comment/DPF ids
+                // stay paint-owned and are not applied from styles.xml.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen || value.is_empty() {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
             "wCs" => {
                 // Official wCs on a short Latin Hello (cs off) is pixel-identical to omitted.
                 if child.element_children().next().is_some() {
@@ -12499,7 +12529,7 @@ fn render_text_watermark(
         &mut strike,
                                         &mut em,
 
-                                        &mut outline,)?;
+                                        &mut outline, None)?;
                                         if em != EmKind::None || fonts.cs_on {
                                             return Err(unsupported());
                                         }
@@ -12537,7 +12567,7 @@ fn render_text_watermark(
         &mut strike,
                                         &mut em,
 
-                                        &mut outline,)?;
+                                        &mut outline, None)?;
                                         if em != EmKind::None || fonts.cs_on {
                                             return Err(unsupported());
                                         }
@@ -15698,6 +15728,38 @@ fn attr_has_theme(el: &Element) -> bool {
         .any(|(name, _)| local_of(name).starts_with("theme"))
 }
 
+/// Official typo: when the package has a theme, `themeColor` wins over `val`
+/// (Office default hlink 0000FF / folHlink 800080, typo-identical to the
+/// same color written without themeColor). themeTint/themeShade are not
+/// invented. A themeless package is not given a host default theme.
+fn parse_run_color(el: &Element, theme: Option<(&Package, &str)>) -> Result<[u8; 3], Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    if el.attr_local("themeTint").is_some() || el.attr_local("themeShade").is_some() {
+        return Err(unsupported());
+    }
+    for (name, _) in el.attrs.iter() {
+        if !matches!(
+            local_of(name),
+            "val" | "color" | "themeColor" | "themeTint" | "themeShade"
+        ) {
+            return Err(unsupported());
+        }
+    }
+    if let Some(name) = el.attr_local("themeColor") {
+        let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
+        let slot = theme_fill_slot(name).ok_or_else(unsupported)?;
+        return crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported);
+    }
+    let val = el.attr_local("val").unwrap_or("auto");
+    if val.eq_ignore_ascii_case("auto") {
+        Ok([0, 0, 0])
+    } else {
+        parse_rgb_hex(val)
+    }
+}
+
 fn theme_fill_slot(name: &str) -> Option<&'static str> {
     Some(match name {
         "dk1" | "dark1" | "text1" => "dk1",
@@ -15853,7 +15915,7 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
         &mut strike,
     &mut em,
 
-    &mut outline,)?;
+    &mut outline, None)?;
     if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
         return Err(unsupported());
     }
@@ -17958,6 +18020,174 @@ fn parse_page_border_side(el: &Element) -> Result<Option<PageBorderSide>, Error>
     }))
 }
 
+fn rpr_style_id(rpr: &Element) -> Option<String> {
+    rpr.child_by_local("rStyle")
+        .and_then(|el| el.attr_local("val"))
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn paint_owned_rstyle(id: &str) -> bool {
+    matches!(
+        id,
+        "FootnoteReference"
+            | "EndnoteReference"
+            | "FootnoteText"
+            | "EndnoteText"
+            | "CommentReference"
+            | "CommentText"
+            | "DefaultParagraphFont"
+    )
+}
+
+/// Official ExportAsFixedFormat typo of character styles:
+/// a missing style is pixel-identical to omitted; a present character style's
+/// rPr is typo-identical to the same rPr written on the run; run rPr overlays
+/// the style (color override keeps the style underline). basedOn
+/// DefaultParagraphFont is a no-op when empty. Unmeasured style rPr stays NI.
+fn apply_char_style(
+    pkg: &Package,
+    doc_part: &str,
+    style_id: &str,
+    sz: &mut u32,
+    fonts: &mut RunFonts,
+    color: &mut [u8; 3],
+    color_set: &mut bool,
+    bold: &mut bool,
+    bold_set: &mut bool,
+    italic: &mut bool,
+    italic_set: &mut bool,
+    sz_set: &mut bool,
+    fonts_set: &mut bool,
+    caps: &mut bool,
+    spacing_twip: &mut i64,
+    vert_align: &mut VertAlign,
+    vanish: &mut bool,
+    small_caps: &mut bool,
+    w_scale_pct: &mut u32,
+    highlight: &mut Option<[u8; 3]>,
+    underline: &mut UnderlineKind,
+    strike: &mut StrikeKind,
+    em: &mut EmKind,
+    outline: &mut bool,
+) -> Result<(), Error> {
+    if paint_owned_rstyle(style_id) {
+        return Ok(());
+    }
+    let Some(part) = styles::styles_part(pkg, doc_part)? else {
+        return Ok(());
+    };
+    let styles_doc = xml::parse(pkg.get(&part)?)?;
+    if styles::find_style(&styles_doc.root, style_id).is_none() {
+        return Ok(());
+    }
+    let mut chain = Vec::new();
+    let mut cur = Some(style_id.to_string());
+    let mut guard = 0usize;
+    while let Some(id) = cur {
+        guard += 1;
+        if guard > 16 || chain.iter().any(|s: &String| s == &id) {
+            return Err(unsupported());
+        }
+        let Some(el) = styles::find_style(&styles_doc.root, &id) else {
+            break;
+        };
+        if let Some(ty) = el.attr_local("type") {
+            if ty != "character" {
+                return Err(unsupported());
+            }
+        }
+        chain.push(id);
+        cur = el
+            .child_by_local("basedOn")
+            .and_then(|e| e.attr_local("val"))
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if cur.as_deref() == Some("DefaultParagraphFont") {
+            if let Some(el) = styles::find_style(&styles_doc.root, "DefaultParagraphFont") {
+                apply_char_style_definition(
+                    el, pkg, doc_part, sz, fonts, color, color_set, bold, bold_set, italic,
+                    italic_set, sz_set, fonts_set, caps, spacing_twip, vert_align, vanish,
+                    small_caps, w_scale_pct, highlight, underline, strike, em, outline,
+                )?;
+            }
+            cur = None;
+        }
+    }
+    for id in chain.iter().rev() {
+        let el = styles::find_style(&styles_doc.root, id).ok_or_else(unsupported)?;
+        apply_char_style_definition(
+            el, pkg, doc_part, sz, fonts, color, color_set, bold, bold_set, italic, italic_set,
+            sz_set, fonts_set, caps, spacing_twip, vert_align, vanish, small_caps, w_scale_pct,
+            highlight, underline, strike, em, outline,
+        )?;
+    }
+    Ok(())
+}
+
+fn apply_char_style_definition(
+    el: &Element,
+    pkg: &Package,
+    doc_part: &str,
+    sz: &mut u32,
+    fonts: &mut RunFonts,
+    color: &mut [u8; 3],
+    color_set: &mut bool,
+    bold: &mut bool,
+    bold_set: &mut bool,
+    italic: &mut bool,
+    italic_set: &mut bool,
+    sz_set: &mut bool,
+    fonts_set: &mut bool,
+    caps: &mut bool,
+    spacing_twip: &mut i64,
+    vert_align: &mut VertAlign,
+    vanish: &mut bool,
+    small_caps: &mut bool,
+    w_scale_pct: &mut u32,
+    highlight: &mut Option<[u8; 3]>,
+    underline: &mut UnderlineKind,
+    strike: &mut StrikeKind,
+    em: &mut EmKind,
+    outline: &mut bool,
+) -> Result<(), Error> {
+    for child in el.element_children() {
+        match child.local_name() {
+            "name" | "basedOn" | "next" | "link" | "autoRedefine" | "hidden" | "uiPriority"
+            | "semiHidden" | "unhideWhenUsed" | "qFormat" | "locked" | "personal"
+            | "personalCompose" | "personalReply" | "aliases" | "rsid" => {
+                accept_style_meta(child)?;
+            }
+            "rPr" => {
+                parse_plain_rpr(
+                    child, sz, fonts, color, color_set, bold, bold_set, italic, italic_set,
+                    sz_set, fonts_set, caps, spacing_twip, vert_align, vanish, small_caps,
+                    w_scale_pct, highlight, underline, strike, em, outline, Some((pkg, doc_part)),
+                )?;
+                // Official typo measured color, underline, bold, and italic on
+                // character styles. Do not invent unmeasured style typography.
+                if *caps
+                    || *spacing_twip != 0
+                    || *vert_align != VertAlign::Baseline
+                    || *vanish
+                    || *small_caps
+                    || *w_scale_pct != 100
+                    || highlight.is_some()
+                    || *strike != StrikeKind::None
+                    || *em != EmKind::None
+                    || *outline
+                    || fonts.cs_on
+                {
+                    return Err(unsupported());
+                }
+            }
+            "pPr" => return Err(unsupported()),
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
 fn ppr_style_id(ppr: &Element) -> Option<String> {
     ppr.child_by_local("pStyle")
         .and_then(|el| el.attr_local("val"))
@@ -18095,7 +18325,7 @@ fn apply_style_rpr(rpr: &Element, run: &mut StyleRunDefaults) -> Result<(), Erro
         &mut strike,
     &mut em,
 
-    &mut outline,)?;
+    &mut outline, None)?;
     if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on
     {
         return Err(unsupported());
@@ -18255,7 +18485,7 @@ fn first_sdt_run_style(
         &mut strike,
                 &mut em,
 
-                &mut outline,)?;
+                &mut outline, None)?;
                 if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
                     return Err(unsupported());
                 }
@@ -18345,7 +18575,7 @@ fn push_inline_picture_sdt(
         &mut strike,
                             &mut em,
 
-                            &mut outline,)?;
+                            &mut outline, None)?;
                             if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
                                 return Err(unsupported());
                             }
