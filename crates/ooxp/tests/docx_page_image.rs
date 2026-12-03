@@ -10944,17 +10944,154 @@ fn long_latin_word_breaks_at_the_line_extent() {
 }
 
 #[cfg(windows)]
-#[test]
-fn contextual_spacing_two_paras_is_not_implemented() {
-    // Official contextualSpacing was measured on a single Hello only.
-    let src = tmp("ctx-two-src");
+fn two_hello_world(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
     run_ok(json!({
         "schemaVersion": 1,
         "action": "create",
         "path": src.to_string_lossy(),
         "document": { "paragraphs": [{ "text": "Hello" }, { "text": "World" }] }
     }));
-    let doc = inject_ppr_child(&src, "ctx-two", r#"<w:contextualSpacing/>"#);
+    src
+}
+
+#[cfg(windows)]
+fn inject_two_ppr(src: &std::path::Path, tag: &str, first: &str, second: &str) -> PathBuf {
+    let mid = inject_ppr_child_at(src, 0, &format!("{tag}-p0"), first);
+    inject_ppr_child_at(&mid, 1, tag, second)
+}
+
+#[cfg(windows)]
+fn export_ink(doc: &std::path::Path) -> (u32, u32, u32, u32) {
+    let (_, _, rgb) = decode_png(&export(doc, "page:1").unwrap());
+    ink_box(&rgb, 794, 1123)
+}
+
+#[cfg(windows)]
+#[test]
+fn contextual_spacing_two_paras_matches_official_typo() {
+    // Official ExportAsFixedFormat typo, 11 pt Calibri Hello/World at 96 dpi.
+    // No-CS gap is max(after, before), not the sum. CS on the following
+    // paragraph ignores its before; CS on the previous subtracts its after
+    // from that gap, never below zero. 0-spacing CS is a no-op.
+    let src = two_hello_world("cs-typo");
+    let plain = export_ink(&src);
+    let cs_first_zero = export_ink(&inject_ppr_child(
+        &src,
+        "cs-first-zero",
+        r#"<w:contextualSpacing/>"#,
+    ));
+    assert_eq!(cs_first_zero, plain, "CS with 0 spacing is a no-op");
+
+    let a200 = export_ink(&inject_ppr_child(
+        &src,
+        "cs-a200",
+        r#"<w:spacing w:after="200"/>"#,
+    ));
+    let b240 = export_ink(&inject_ppr_child_at(
+        &src,
+        1,
+        "cs-b240",
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    let a200_b240 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b240",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    assert_eq!(a200_b240, b240, "no-CS gap is max(200,240)=240, not the sum");
+
+    let a200_b240_cs1 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b240-cs1",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    let dh = a200_b240_cs1.3 as i32 - plain.3 as i32;
+    assert_eq!(
+        (a200_b240_cs1.0, a200_b240_cs1.1, a200_b240_cs1.2),
+        (plain.0, plain.1, plain.2)
+    );
+    assert!(
+        dh == 2 || dh == 3,
+        "CS on first of after=200/before=240 is ~40 twip (2.67px), plain_h={} cs1_h={}",
+        plain.3,
+        a200_b240_cs1.3
+    );
+
+    let a200_b240_cs2 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b240-cs2",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+    ));
+    assert_eq!(a200_b240_cs2, a200, "CS on second only leaves previous after");
+
+    let a200_b240_csboth = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b240-csboth",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+    ));
+    assert_eq!(a200_b240_csboth, plain, "CS on both same-style paras is 0 gap");
+
+    let a400_b200 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a400-b200",
+        r#"<w:spacing w:after="400"/>"#,
+        r#"<w:spacing w:before="200"/>"#,
+    ));
+    let a400_b200_cs1 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a400-b200-cs1",
+        r#"<w:spacing w:after="400"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="200"/>"#,
+    ));
+    let a400_b200_cs2 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a400-b200-cs2",
+        r#"<w:spacing w:after="400"/>"#,
+        r#"<w:spacing w:before="200"/><w:contextualSpacing/>"#,
+    ));
+    assert_eq!(a400_b200_cs1, plain, "CS on first of after=400/before=200 is 0");
+    assert_eq!(a400_b200_cs2, a400_b200, "CS on second of after=400 leaves after");
+
+    let a200_b200 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b200",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="200"/>"#,
+    ));
+    let a200_b200_cs1 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b200-cs1",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="200"/>"#,
+    ));
+    let a200_b200_cs2 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b200-cs2",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="200"/><w:contextualSpacing/>"#,
+    ));
+    assert_eq!(a200_b200, a200, "equal after/before no-CS gap is 200");
+    assert_eq!(a200_b200_cs1, plain, "CS on first of equal 200 is 0");
+    assert_eq!(a200_b200_cs2, a200, "CS on second of equal 200 leaves after");
+}
+
+#[cfg(windows)]
+#[test]
+fn contextual_spacing_three_paras_is_not_implemented() {
+    // Official typo locked two body paragraphs only; a third stays NI.
+    let src = tmp("ctx-three-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }, { "text": "World" }, { "text": "Again" }] }
+    }));
+    let doc = inject_ppr_child(&src, "ctx-three", r#"<w:contextualSpacing/>"#);
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
