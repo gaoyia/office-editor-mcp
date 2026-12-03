@@ -14367,9 +14367,26 @@ fn paragraph_border_bar_with_left_matches_left_only() {
 
 #[cfg(windows)]
 #[test]
-fn paragraph_border_between_stacked_with_box_stays_ni() {
+fn paragraph_border_between_stacked_with_box_matches_official_typo() {
+    // Official typo: consecutive matching short left Latin paras merge into
+    // one outer box (first top, last bottom, continuous left/right). Matching
+    // between keeps the already-landed space+sz+space gap and rule inside
+    // that box. Do not invent mid top/bottom bars.
     let src = create_two_text("pbdr-between-box-src", "Hello", "World");
-    let doc = inject_pbdr_between_on(
+    let box_only = inject_pbdr_between_on(
+        &src,
+        "pbdr-box-two",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let between_box = inject_pbdr_between_on(
         &src,
         "pbdr-between-box",
         &[0, 1],
@@ -14383,8 +14400,121 @@ fn paragraph_border_between_stacked_with_box_stays_ni() {
             "</w:pBdr>",
         ),
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, box_rgb) = decode_png(&export(&box_only, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&between_box, "page:1").unwrap());
+    let (bx, by, bw, bh) = ink_box(&box_rgb, 794, 1123);
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        (91..94).contains(&bx) && (95..98).contains(&by) && bw >= 608 && (39..42).contains(&bh),
+        "merged box-only two paras should match official ink near (92,96,610,40), got ({bx},{by},{bw},{bh})"
+    );
+    assert!(
+        (91..94).contains(&x) && (95..98).contains(&y) && w >= 608 && (43..46).contains(&h),
+        "merged between+box should match official ink near (92,96,610,44), got ({x},{y},{w},{h})"
+    );
+    assert!(
+        h >= bh + 3,
+        "between+box should be taller than the merged box by the between gap, box=({bx},{by},{bw},{bh}) stack=({x},{y},{w},{h})"
+    );
+    assert!(
+        has_ink_in(&rgb, 794, 200, 114, 600, 125),
+        "between rule should sit inside the merged box"
+    );
+    let missing = export(&between_box, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ooxp::ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_box_three_and_partial_sides_match_official_typo() {
+    let three = tmp("pbdr-between-box-three-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": three.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }, { "text": "World" }, { "text": "Again" }] }
+    }));
+    let doc = inject_pbdr_between_on(
+        &three,
+        "pbdr-between-box-three",
+        &[0, 1, 2],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        (91..94).contains(&x) && (95..98).contains(&y) && w >= 608 && (63..67).contains(&h),
+        "three-para between+box should match official ink near (92,96,610,65), got ({x},{y},{w},{h})"
+    );
+    let src = create_two_text("pbdr-tb-between-src", "Hello", "World");
+    let topbottom = inject_pbdr_between_on(
+        &src,
+        "pbdr-tb-between",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, tbrgb) = decode_png(&export(&topbottom, "page:1").unwrap());
+    let (tx, ty, tw, th) = ink_box(&tbrgb, 794, 1123);
+    assert!(
+        (93..96).contains(&tx) && (95..98).contains(&ty) && tw >= 604 && (43..46).contains(&th),
+        "top+bottom+between should match official ink near (94,96,606,44), got ({tx},{ty},{tw},{th})"
+    );
+    let leftright = inject_pbdr_between_on(
+        &src,
+        "pbdr-lr-between",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, lrrgb) = decode_png(&export(&leftright, "page:1").unwrap());
+    let (lx, ly, lw, lh) = ink_box(&lrrgb, 794, 1123);
+    assert!(
+        (91..94).contains(&lx) && (94..97).contains(&ly) && lw >= 608 && (39..43).contains(&lh),
+        "left+right+between should match official ink near (92,95,610,41), got ({lx},{ly},{lw},{lh})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_box_unmeasured_stacks_stay_ni() {
+    let src = create_two_text("pbdr-between-box-ni-src", "Hello", "World");
+    let indented = inject_pbdr_between_on(
+        &src,
+        "pbdr-between-box-ind",
+        &[0, 1],
+        concat!(
+            r#"<w:ind w:left="720"/><w:pBdr>"#,
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    assert_eq!(
+        export(&indented, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
 }
 
 #[cfg(windows)]

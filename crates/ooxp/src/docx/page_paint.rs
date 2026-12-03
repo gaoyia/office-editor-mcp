@@ -2336,8 +2336,18 @@ fn layout_story(
                     return Err(unsupported());
                 }
                 let adv = text_line_advance_twip(line)?;
-                let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
-                let bottom_pad = line.pbdr.map(ParaBorders::bottom_pad).unwrap_or(0);
+                let merge_prev = official_pbdr_merged_with_prev(line, story, idx, n)?;
+                let merge_next = official_pbdr_merged_with_next(line, story, idx, n)?;
+                let top_pad = if merge_prev {
+                    0
+                } else {
+                    line.pbdr.map(ParaBorders::top_pad).unwrap_or(0)
+                };
+                let bottom_pad = if merge_next {
+                    0
+                } else {
+                    line.pbdr.map(ParaBorders::bottom_pad).unwrap_or(0)
+                };
                 let first_lead = first_lead_for_two_body_text(
                     line,
                     story,
@@ -2453,6 +2463,17 @@ fn layout_story(
                     let typo_box_bottom = y;
                     let typo_box_top = typo_box_bottom.saturating_sub(adv.saturating_mul(n_i64));
                     let border_y0 = typo_box_top.saturating_sub(top_pad);
+                    let v_extend = if merge_next {
+                        official_between_rule(line, story, idx, n)?
+                            .map(|side| {
+                                side.space_twip
+                                    .saturating_add(side.sz_twip)
+                                    .saturating_add(side.space_twip)
+                            })
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    };
                     push_para_border_rules(
                         pages.last_mut().ok_or_else(unsupported)?,
                         rest_left,
@@ -2460,6 +2481,9 @@ fn layout_story(
                         border_y0,
                         typo_box_bottom,
                         borders,
+                        !merge_prev,
+                        !merge_next,
+                        v_extend,
                     );
                 }
                 y = y.saturating_add(bottom_pad);
@@ -18436,6 +18460,9 @@ fn push_para_border_rules(
     y0: i64,
     typo_box_bottom: i64,
     borders: ParaBorders,
+    draw_top: bool,
+    draw_bottom: bool,
+    v_extend_after_typo: i64,
 ) {
     let y1 = typo_box_bottom.saturating_add(borders.bottom_pad());
     let left_outer = borders.left.map(|side| {
@@ -18450,50 +18477,54 @@ fn push_para_border_rules(
             .saturating_add(PBDR_LR_INSET_TWIP)
             .saturating_add(side.sz_twip)
     });
-    if let Some(side) = borders.top {
-        let left = left_outer.unwrap_or_else(|| {
-            box_left
-                .saturating_sub(side.space_twip)
-                .saturating_sub(side.sz_twip)
-        });
-        let right = right_outer.unwrap_or_else(|| {
-            box_right
-                .saturating_add(side.space_twip)
-                .saturating_add(side.sz_twip)
-        });
-        push_border_rule(
-            page,
-            left,
-            y0,
-            right.saturating_sub(left),
-            side.sz_twip,
-            side.color,
-        );
+    if draw_top {
+        if let Some(side) = borders.top {
+            let left = left_outer.unwrap_or_else(|| {
+                box_left
+                    .saturating_sub(side.space_twip)
+                    .saturating_sub(side.sz_twip)
+            });
+            let right = right_outer.unwrap_or_else(|| {
+                box_right
+                    .saturating_add(side.space_twip)
+                    .saturating_add(side.sz_twip)
+            });
+            push_border_rule(
+                page,
+                left,
+                y0,
+                right.saturating_sub(left),
+                side.sz_twip,
+                side.color,
+            );
+        }
     }
-    if let Some(side) = borders.bottom {
-        let left = left_outer.unwrap_or_else(|| {
-            box_left
-                .saturating_sub(side.space_twip)
-                .saturating_sub(side.sz_twip)
-        });
-        let right = right_outer.unwrap_or_else(|| {
-            box_right
-                .saturating_add(side.space_twip)
-                .saturating_add(side.sz_twip)
-        });
-        push_border_rule(
-            page,
-            left,
-            y1.saturating_sub(side.sz_twip),
-            right.saturating_sub(left),
-            side.sz_twip,
-            side.color,
-        );
+    if draw_bottom {
+        if let Some(side) = borders.bottom {
+            let left = left_outer.unwrap_or_else(|| {
+                box_left
+                    .saturating_sub(side.space_twip)
+                    .saturating_sub(side.sz_twip)
+            });
+            let right = right_outer.unwrap_or_else(|| {
+                box_right
+                    .saturating_add(side.space_twip)
+                    .saturating_add(side.sz_twip)
+            });
+            push_border_rule(
+                page,
+                left,
+                y1.saturating_sub(side.sz_twip),
+                right.saturating_sub(left),
+                side.sz_twip,
+                side.color,
+            );
+        }
     }
-    let v_bot = if borders.bottom.is_some() {
+    let v_bot = if draw_bottom && borders.bottom.is_some() {
         y1
     } else {
-        typo_box_bottom
+        typo_box_bottom.saturating_add(v_extend_after_typo)
     };
     if let Some(side) = borders.left {
         let outer = left_outer.unwrap_or(box_left);
@@ -18617,6 +18648,77 @@ fn para_border_side_is_nil(el: &Element) -> Result<bool, Error> {
     Ok(val == "nil" || val == "none")
 }
 
+
+fn pbdr_box_sides_eq(a: &ParaBorders, b: &ParaBorders) -> bool {
+    a.top == b.top && a.left == b.left && a.bottom == b.bottom && a.right == b.right
+}
+
+fn official_pbdr_can_merge(
+    a: &PendingText,
+    b: &PendingText,
+    typo_lines: usize,
+) -> Result<bool, Error> {
+    let Some(ba) = a.pbdr else {
+        return Ok(false);
+    };
+    let Some(bb) = b.pbdr else {
+        return Ok(false);
+    };
+    // Official typo: consecutive matching short left Latin paras merge
+    // into one outer box (first top, last bottom, continuous left/right)
+    // and, when between matches, keep the already-landed between gap/rule
+    // inside that box. Do not invent wrap, indent, or mismatched sides.
+    if typo_lines != 1
+        || a.after_twip != 0
+        || b.before_twip != 0
+        || a.indent_twip != 0
+        || a.indent_first_delta != 0
+        || a.indent_right != 0
+        || b.indent_twip != 0
+        || b.indent_first_delta != 0
+        || b.indent_right != 0
+        || !matches!(a.jc, None | Some(AlignPara::Left))
+        || !matches!(b.jc, None | Some(AlignPara::Left))
+    {
+        return Err(unsupported());
+    }
+    if !pbdr_box_sides_eq(&ba, &bb) || ba.between != bb.between {
+        return Err(unsupported());
+    }
+    Ok(true)
+}
+
+fn official_pbdr_merged_with_next(
+    line: &PendingText,
+    story: &[StoryItem],
+    idx: usize,
+    typo_lines: usize,
+) -> Result<bool, Error> {
+    let next = match story.get(idx + 1).map(|item| &item.para) {
+        Some(StoryPara::Text(next)) => next,
+        Some(StoryPara::Empty(flow)) if flow.pbdr.is_some() => return Err(unsupported()),
+        _ => return Ok(false),
+    };
+    official_pbdr_can_merge(line, next, typo_lines)
+}
+
+fn official_pbdr_merged_with_prev(
+    line: &PendingText,
+    story: &[StoryItem],
+    idx: usize,
+    typo_lines: usize,
+) -> Result<bool, Error> {
+    if idx == 0 {
+        return Ok(false);
+    }
+    let prev = match story.get(idx - 1).map(|item| &item.para) {
+        Some(StoryPara::Text(prev)) => prev,
+        Some(StoryPara::Empty(flow)) if flow.pbdr.is_some() => return Err(unsupported()),
+        _ => return Ok(false),
+    };
+    official_pbdr_can_merge(prev, line, typo_lines)
+}
+
 fn official_between_rule(
     line: &PendingText,
     story: &[StoryItem],
@@ -18644,19 +18746,7 @@ fn official_between_rule(
     if side != next_side {
         return Err(unsupported());
     }
-    if borders.top.is_some()
-        || borders.left.is_some()
-        || borders.bottom.is_some()
-        || borders.right.is_some()
-        || next_borders.top.is_some()
-        || next_borders.left.is_some()
-        || next_borders.bottom.is_some()
-        || next_borders.right.is_some()
-    {
-        // Official between+box / top+bottom packing was measured but
-        // merges already-landed box sides; do not invent that merge here.
-        return Err(unsupported());
-    }
+    official_pbdr_can_merge(line, next, typo_lines)?;
     if typo_lines != 1
         || line.after_twip != 0
         || next.before_twip != 0
