@@ -10107,17 +10107,205 @@ fn official_latin_frame_noops_match_plain_hello() {
 
 #[cfg(windows)]
 #[test]
-fn framepr_wrap_is_not_implemented() {
-    // Official wrap-around frame was identical on a short Hello, but general
-    // framed layout is not invented from that fixture alone.
-    let src = create_text("framepr-wrap-src", "Hello");
+fn framepr_around_alone_matches_plain_hello() {
+    // Official Export of a wrap=around frame on a short Hello with no
+    // following text is typo-identical to a plain Hello.
+    let base = create_text("framepr-around-alone-base", "Hello");
+    let src = create_text("framepr-around-alone-src", "Hello");
     let doc = inject_ppr_child(
         &src,
-        "framepr-wrap",
+        "framepr-around-alone",
         concat!(
             r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
             r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
             r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), ink_box(&base_rgb, 794, 1123));
+}
+
+const FRAMEPR_FOLLOW: &str = "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ";
+
+const FRAMEPR_AROUND: &str = concat!(
+    r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+    r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+    r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+);
+
+fn create_two_text(tag: &str, first: &str, second: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": first }, { "text": second }] }
+    }));
+    src
+}
+
+fn has_ink_in(rgb: &[u8], w: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> bool {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = ((y * w + x) * 3) as usize;
+            if rgb[i] != 255 || rgb[i + 1] != 255 || rgb[i + 2] != 255 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_around_follow_wraps_to_the_right() {
+    // Official follow typo starts at margin + w + hSpace = 153 pt (~204 px).
+    let src = create_two_text("framepr-around-follow-src", "Hello", FRAMEPR_FOLLOW);
+    let doc = inject_ppr_child_at(&src, 0, "framepr-around-follow", FRAMEPR_AROUND);
+    let (w, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, bw, bh) = ink_box(&rgb, w, 1123);
+    assert!(x < 110, "framed Hello should stay at the left typo origin, got x={x}");
+    assert!(y < 110, "framed typo top stays at the page content origin, got y={y}");
+    assert!(bw > 200, "follow text should wrap to the right of the frame, width={bw}");
+    assert!(
+        has_ink_in(&rgb, w, 200, 96, 280, 120),
+        "follow typo should start near 153 pt (204 px)"
+    );
+    assert!(
+        !has_ink_in(&rgb, w, 150, 96, 185, 120),
+        "hSpace gap between the frame and follow typo should stay empty"
+    );
+    assert!(bh < 80, "wrapped follow should be shorter than a full-width block, h={bh}");
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_notbeside_follow_starts_below_the_frame() {
+    let src = create_two_text("framepr-notbeside-src", "Hello", FRAMEPR_FOLLOW);
+    let doc = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-notbeside",
+        concat!(
+            r#"<w:framePr w:wrap="notBeside" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+            r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let (w, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(
+        has_ink_in(&rgb, w, 90, 96, 140, 120),
+        "framed Hello should stay at the content origin"
+    );
+    assert!(
+        !has_ink_in(&rgb, w, 90, 130, 400, 190),
+        "notBeside should reserve the frame plus vSpace"
+    );
+    assert!(
+        has_ink_in(&rgb, w, 90, 200, 200, 230),
+        "follow typo should start below frame.bottom + vSpace (~153 pt / 204 px)"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_none_paints_hello_on_top_of_follow() {
+    let src = create_two_text("framepr-none-src", "Hello", FRAMEPR_FOLLOW);
+    let doc = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-none",
+        concat!(
+            r#"<w:framePr w:wrap="none" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+            r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let (w, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, bw, _bh) = ink_box(&rgb, w, 1123);
+    assert!(x < 110 && y < 110, "overlap stays at the content origin, got {x},{y}");
+    assert!(bw > 200, "follow typo stays full width under wrap=none, width={bw}");
+    // Hello is painted after follow, so a Hello-only column stays Hello ink.
+    assert!(
+        has_ink_in(&rgb, w, 96, 100, 126, 112),
+        "Hello ink should remain visible on top of the overlapping follow"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_x720_wraps_follow_on_both_sides() {
+    let src = create_two_text("framepr-x720-src", "Hello", FRAMEPR_FOLLOW);
+    let doc = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-x720",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="720" w:y="0""#,
+            r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let (w, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(
+        has_ink_in(&rgb, w, 90, 96, 125, 120),
+        "left-side follow typo should stay at the margin"
+    );
+    assert!(
+        has_ink_in(&rgb, w, 140, 96, 200, 120),
+        "framed Hello typo should sit at margin + x (~108 pt / 144 px)"
+    );
+    assert!(
+        has_ink_in(&rgb, w, 252, 96, 340, 120),
+        "right-side follow typo should start at frame.right + hSpace (~189 pt / 252 px)"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_page_anchor_places_text_at_the_page_origin() {
+    let src = create_two_text("framepr-page-src", "Hello", FRAMEPR_FOLLOW);
+    let doc = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-page",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+            r#" w:hAnchor="page" w:vAnchor="page"/>"#,
+        ),
+    );
+    let (w, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, _, _) = ink_box(&rgb, w, 1123);
+    assert!(x < 20 && y < 20, "page-anchored Hello should sit at the page origin, got {x},{y}");
+    assert!(
+        has_ink_in(&rgb, w, 100, 96, 160, 120),
+        "follow typo should start at frame.right + hSpace (~81 pt) on the first content line"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_dropcap_drop_is_not_implemented() {
+    let src = create_text("framepr-drop-src", "Hello");
+    let doc = inject_ppr_child(&src, "framepr-drop", r#"<w:framePr w:dropCap="drop" w:lines="3"/>"#);
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_hanchor_text_is_not_implemented() {
+    let src = create_two_text("framepr-hanchor-text-src", "Hello", FRAMEPR_FOLLOW);
+    let doc = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-hanchor-text",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+            r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
         ),
     );
     let err = export(&doc, "page:1").unwrap_err();

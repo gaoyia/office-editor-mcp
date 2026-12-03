@@ -411,6 +411,49 @@ impl ParaBorders {
     }
 }
 
+/// Official `w:framePr` wrap on a rectangular frame (around/auto/tight/through
+/// are identical on the measured rectangle; notBeside is top-and-bottom;
+/// none is out of flow with no wrap box).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameWrap {
+    Around,
+    NotBeside,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameHAnchor {
+    Margin,
+    Page,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameVAnchor {
+    Margin,
+    Page,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ParaFrame {
+    wrap: FrameWrap,
+    w_twip: i64,
+    h_twip: i64,
+    h_space: i64,
+    v_space: i64,
+    x_twip: i64,
+    y_twip: i64,
+    h_anchor: FrameHAnchor,
+    v_anchor: FrameVAnchor,
+}
+
+struct PendingFramePaint {
+    page: usize,
+    typo_left: i64,
+    typo_top: i64,
+    frame_w: i64,
+    line: PendingText,
+}
+
 #[derive(Clone, Default)]
 struct StyleRunDefaults {
     sz: Option<u32>,
@@ -1201,6 +1244,10 @@ fn para_first_need(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i64,
             .max(0)
             .saturating_add(line_advance_spaced(DEFAULT_SZ, flow.line)?)),
         StoryPara::Text(line) => {
+            if line.frame.is_some() {
+                // Official framed paragraphs are out of typo flow.
+                return Ok(0);
+            }
             let _ = indent_boxes(
                 0,
                 body_w,
@@ -1244,6 +1291,9 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
             .saturating_add(line_advance_spaced(DEFAULT_SZ, flow.line)?)
             .saturating_add(flow.after.max(0))),
         StoryPara::Text(line) => {
+            if line.frame.is_some() {
+                return Ok(0);
+            }
             let (_, _, first_w, rest_w) = indent_boxes(
                 0,
                 body_w,
@@ -1490,6 +1540,7 @@ fn layout_story(
     let mut y = margin_top;
     let mut at_page_top = true;
     let mut wrap_boxes: Vec<WrapBox> = Vec::new();
+    let mut frame_paints: Vec<PendingFramePaint> = Vec::new();
 
     for (idx, item) in story.iter().enumerate() {
         if n_cols > 1 && col_i > 0 {
@@ -1858,6 +1909,23 @@ fn layout_story(
             }
             StoryPara::Text(line) => {
                 reject_unmeasured_pbdr_stacks(line)?;
+                if line.frame.is_some() {
+                    if !item.floats.is_empty() || n_cols > 1 {
+                        return Err(unsupported());
+                    }
+                    stash_frame_para(
+                        line,
+                        &mut wrap_boxes,
+                        &mut frame_paints,
+                        current_page(&pages),
+                        margin_left,
+                        margin_top,
+                        page_w,
+                        page_h,
+                        dpi,
+                    )?;
+                    continue;
+                }
                 if line.pbdr.is_some() && (!item.floats.is_empty() || !wrap_boxes.is_empty()) {
                     return Err(unsupported());
                 }
@@ -2085,7 +2153,287 @@ fn layout_story(
                 .extend(refs);
         }
     }
+    paint_stashed_frames(&mut pages, &frame_paints, dpi)?;
     Ok(pages)
+}
+
+
+fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut wrap = None;
+    let mut w_twip = None;
+    let mut h_twip = None;
+    let mut h_space = None;
+    let mut v_space = None;
+    let mut x_twip = None;
+    let mut y_twip = None;
+    let mut h_anchor = None;
+    let mut v_anchor = None;
+    let mut drop_none = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "dropCap" => {
+                if value != "none" {
+                    return Err(unsupported());
+                }
+                drop_none = true;
+            }
+            "wrap" => {
+                if wrap.is_some() {
+                    return Err(unsupported());
+                }
+                wrap = Some(match value.as_str() {
+                    "around" | "auto" | "tight" | "through" => FrameWrap::Around,
+                    "notBeside" => FrameWrap::NotBeside,
+                    "none" => FrameWrap::None,
+                    _ => return Err(unsupported()),
+                });
+            }
+            "w" => {
+                if w_twip.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n <= 0 {
+                    return Err(unsupported());
+                }
+                w_twip = Some(n);
+            }
+            "h" => {
+                if h_twip.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n <= 0 {
+                    return Err(unsupported());
+                }
+                h_twip = Some(n);
+            }
+            "hSpace" => {
+                if h_space.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n < 0 {
+                    return Err(unsupported());
+                }
+                h_space = Some(n);
+            }
+            "vSpace" => {
+                if v_space.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n < 0 {
+                    return Err(unsupported());
+                }
+                v_space = Some(n);
+            }
+            "x" => {
+                if x_twip.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                x_twip = Some(n);
+            }
+            "y" => {
+                if y_twip.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                y_twip = Some(n);
+            }
+            "hAnchor" => {
+                if h_anchor.is_some() {
+                    return Err(unsupported());
+                }
+                h_anchor = Some(match value.as_str() {
+                    "margin" => FrameHAnchor::Margin,
+                    "page" => FrameHAnchor::Page,
+                    _ => return Err(unsupported()),
+                });
+            }
+            "vAnchor" => {
+                if v_anchor.is_some() {
+                    return Err(unsupported());
+                }
+                v_anchor = Some(match value.as_str() {
+                    "margin" => FrameVAnchor::Margin,
+                    "page" => FrameVAnchor::Page,
+                    _ => return Err(unsupported()),
+                });
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    // Official dropCap=none with no other attrs is a no-op.
+    if wrap.is_none() && w_twip.is_none() && h_twip.is_none() && drop_none {
+        if h_space.is_some()
+            || v_space.is_some()
+            || x_twip.is_some()
+            || y_twip.is_some()
+            || h_anchor.is_some()
+            || v_anchor.is_some()
+        {
+            return Err(unsupported());
+        }
+        return Ok(None);
+    }
+    let (Some(wrap), Some(w_twip), Some(h_twip), Some(x_twip), Some(y_twip), Some(h_anchor), Some(v_anchor)) =
+        (wrap, w_twip, h_twip, x_twip, y_twip, h_anchor, v_anchor)
+    else {
+        return Err(unsupported());
+    };
+    Ok(Some(ParaFrame {
+        wrap,
+        w_twip,
+        h_twip,
+        h_space: h_space.unwrap_or(0),
+        v_space: v_space.unwrap_or(0),
+        x_twip,
+        y_twip,
+        h_anchor,
+        v_anchor,
+    }))
+}
+
+fn stash_frame_para(
+    line: &PendingText,
+    wrap_boxes: &mut Vec<WrapBox>,
+    frame_paints: &mut Vec<PendingFramePaint>,
+    page_index: usize,
+    margin_left: i64,
+    margin_top: i64,
+    page_w: i64,
+    page_h: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let frame = line.frame.ok_or_else(unsupported)?;
+    if line.page_break_before
+        || line.keep_next
+        || line.keep_lines
+        || line.list_marker.is_some()
+        || line.pbdr.is_some()
+        || line.shd_fill.is_some()
+        || line.highlight.is_some()
+        || line.underline != UnderlineKind::None
+        || line.strike != StrikeKind::None
+        || line.em != EmKind::None
+        || line.char_spacing_twip != 0
+        || line.w_scale_pct != 100
+        || line.vert_align != VertAlign::Baseline
+        || line.has_no_break_hyphen
+        || line.has_soft_hyphen
+        || line.super_script
+        || line.indent_twip != 0
+        || line.indent_first_delta != 0
+        || line.indent_right != 0
+        || line.before_twip != 0
+        || line.after_twip != 0
+        || line.text.contains('\t')
+        || line.text.contains('\n')
+        || line.text.contains('\u{0c}')
+        || line.text.contains('\u{0e}')
+    {
+        return Err(unsupported());
+    }
+    match line.jc {
+        None | Some(AlignPara::Left) => {}
+        _ => return Err(unsupported()),
+    }
+    let typo_left = match frame.h_anchor {
+        FrameHAnchor::Margin => margin_left.saturating_add(frame.x_twip),
+        FrameHAnchor::Page => frame.x_twip,
+    };
+    let typo_top = match frame.v_anchor {
+        FrameVAnchor::Margin => margin_top.saturating_add(frame.y_twip),
+        FrameVAnchor::Page => frame.y_twip,
+    };
+    if typo_left < 0 || typo_top < 0 {
+        return Err(unsupported());
+    }
+    let right = typo_left.saturating_add(frame.w_twip);
+    let bottom = typo_top.saturating_add(frame.h_twip);
+    if right > page_w || bottom > page_h {
+        return Err(unsupported());
+    }
+    let rows = typo_rows_of_text(line, frame.w_twip, frame.w_twip, dpi)?;
+    if rows.len() != 1 {
+        // Official wrap was measured on a short unwrapped frame body only.
+        return Err(unsupported());
+    }
+    let typo_w = typo_width_run(
+        rows[0].trim_end_matches(' '),
+        line.sz,
+        &line.fonts,
+        dpi,
+        line.bold,
+        line.italic,
+        line.w_scale_pct,
+        line.char_spacing_twip,
+    )?;
+    if typo_w > frame.w_twip {
+        return Err(unsupported());
+    }
+    if frame.wrap != FrameWrap::None {
+        wrap_boxes.push(WrapBox {
+            page: page_index,
+            left: typo_left,
+            top: typo_top,
+            right,
+            bottom,
+            dist_t: frame.v_space,
+            dist_b: frame.v_space,
+            dist_l: frame.h_space,
+            dist_r: frame.h_space,
+            mode: match frame.wrap {
+                FrameWrap::Around => FloatWrap::Square,
+                FrameWrap::NotBeside => FloatWrap::TopAndBottom,
+                FrameWrap::None => FloatWrap::None,
+            },
+            side: WrapSide::Both,
+            polygon: None,
+        });
+    }
+    frame_paints.push(PendingFramePaint {
+        page: page_index,
+        typo_left,
+        typo_top,
+        frame_w: frame.w_twip,
+        line: line.clone(),
+    });
+    Ok(())
+}
+
+fn paint_stashed_frames(
+    pages: &mut [Page],
+    paints: &[PendingFramePaint],
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    for paint in paints {
+        let page = pages.get_mut(paint.page).ok_or_else(unsupported)?;
+        let rows = typo_rows_of_text(&paint.line, paint.frame_w, paint.frame_w, dpi)?;
+        if rows.len() != 1 {
+            return Err(unsupported());
+        }
+        let content_right = paint.typo_left.saturating_add(paint.frame_w);
+        place_text_row(
+            page,
+            &paint.line,
+            &rows[0],
+            paint.typo_left,
+            paint.frame_w,
+            paint.typo_left,
+            content_right,
+            paint.typo_top,
+            dpi,
+            true,
+            true,
+        )?;
+    }
+    Ok(())
 }
 
 fn line_advance_twip(sz: u32) -> Result<i64, Error> {
@@ -3081,18 +3429,49 @@ fn fit_text_chunk(
     if avail_twip <= 0 {
         return Ok(None);
     }
-    let rows = match wrap_text_lines(text, sz, avail_twip, dpi, fonts, bold, italic) {
-        Err(_) => return Ok(None),
-        Ok(rows) => rows,
-    };
-    let first = match rows.into_iter().next() {
-        Some(s) if !s.is_empty() => s,
-        _ => return Ok(None),
-    };
-    if !text.starts_with(&first) {
-        return Err(unsupported());
+    if text.contains('\n') {
+        return Ok(None);
     }
-    Ok(Some((first.clone(), text[first.len()..].to_string())))
+    if typo_width_twip(text, sz, fonts, dpi, bold, italic)? <= avail_twip {
+        return Ok(Some((text.to_string(), String::new())));
+    }
+    let ascii = open_run_face(sz, dpi, &fonts.ascii, bold, italic)?;
+    let east = if fonts.east_asia == fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(sz, dpi, &fonts.east_asia, bold, italic)?)
+    };
+    let max_w = f64::from(twip_px_unclamped(avail_twip, dpi)?);
+    let chars: Vec<char> = text.chars().collect();
+    let mut last_space: Option<usize> = None;
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == ' ' {
+            last_space = Some(i);
+        }
+        let candidate: String = chars[..=i].iter().collect();
+        if typo_width_mixed(&candidate, &ascii, east.as_ref()) <= max_w {
+            i += 1;
+            continue;
+        }
+        if let Some(sp) = last_space {
+            let line: String = chars[..=sp].iter().collect();
+            if line.trim().is_empty() {
+                return Ok(None);
+            }
+            let tail: String = chars[sp + 1..].iter().collect();
+            return Ok(Some((line, tail)));
+        }
+        if i > 0 && (is_east_asia_char(chars[i]) || is_east_asia_char(chars[i - 1])) {
+            let line: String = chars[..i].iter().collect();
+            let tail: String = chars[i..].iter().collect();
+            return Ok(Some((line, tail)));
+        }
+        // Official square wrap skips a gap that cannot hold the next typo word
+        // and continues in the next gap on the same typo line.
+        return Ok(None);
+    }
+    Ok(Some((text.to_string(), String::new())))
 }
 
 fn wrap_mixed_lines(
@@ -4181,6 +4560,7 @@ struct PendingText {
     underline: UnderlineKind,
     strike: StrikeKind,
     em: EmKind,
+    frame: Option<ParaFrame>,
     word_wrap_off: bool,
     contextual_spacing: bool,
     list_marker: Option<ListMarker>,
@@ -4229,6 +4609,8 @@ struct ParaFlow {
     shd_fill: Option<[u8; 3]>,
     /// Non-nil val=single pBdr on top/left/bottom/right. None is omitted or all-nil.
     pbdr: Option<ParaBorders>,
+    /// Positioned `w:framePr` wrap. None is omitted or dropCap=none only (a no-op).
+    frame: Option<ParaFrame>,
     /// numId from numPr; 0 means unbind. None means no numbering.
     num_id: Option<u32>,
     ilvl: u32,
@@ -4256,6 +4638,7 @@ impl Default for ParaFlow {
             text_dir_tbrl: false,
             shd_fill: None,
             pbdr: None,
+            frame: None,
             num_id: None,
             ilvl: 0,
         }
@@ -4716,6 +5099,10 @@ fn paragraph_kind(
             return Err(unsupported());
         }
         reject_unmeasured_ppr_noops(&flow, &[], indent)?;
+        if flow.frame.is_some() {
+            // Official empty framed paragraphs were not measured.
+            return Err(unsupported());
+        }
         return Ok(attach_para_bookmarks(
             StoryItem {
                 para: StoryPara::Empty(flow),
@@ -4768,6 +5155,9 @@ fn paragraph_kind(
     reject_unmeasured_ppr_noops(&flow, &parts, indent)?;
     if parts.is_empty() {
         if flow.num_id.filter(|&id| id > 0).is_some() {
+            return Err(unsupported());
+        }
+        if flow.frame.is_some() {
             return Err(unsupported());
         }
         return Ok(attach_para_bookmarks(
@@ -4901,6 +5291,26 @@ fn paragraph_kind(
                     // Official em=dot plus float wrap was not measured.
                     return Err(unsupported());
                 }
+                if flow.frame.is_some()
+                    && (em != EmKind::None
+                        || !floats.is_empty()
+                        || highlight.is_some()
+                        || underline != UnderlineKind::None
+                        || strike != StrikeKind::None
+                        || w_scale_pct != 100
+                        || char_spacing_twip != 0
+                        || has_no_break_hyphen
+                        || has_soft_hyphen
+                        || vert_align != VertAlign::Baseline
+                        || flow.shd_fill.is_some()
+                        || flow.pbdr.is_some()
+                        || flow.indent_first_delta != 0
+                        || flow.indent_right != 0
+                        || indent != 0)
+                {
+                    // Official framePr wrap was measured on a plain left-aligned run only.
+                    return Err(unsupported());
+                }
                 if let Some(num_id) = flow.num_id.filter(|&id| id > 0) {
                     list_marker = Some(apply_list_pack(
                         numbering,
@@ -4940,6 +5350,7 @@ fn paragraph_kind(
                 indent_right: flow.indent_right,
                 shd_fill: flow.shd_fill,
                 pbdr: flow.pbdr,
+                frame: flow.frame,
                 tab_stop_twip: parse_default_tab_stop(pkg, doc_part)?,
                 super_script: false,
                 char_spacing_twip,
@@ -4962,7 +5373,11 @@ fn paragraph_kind(
                 width_px,
                 height_px,
                 rgba,
-            } => StoryPara::Image(PendingImage {
+            } => {
+                if flow.frame.is_some() {
+                    return Err(unsupported());
+                }
+                StoryPara::Image(PendingImage {
                 indent_twip: indent,
                 before_twip: flow.before,
                 after_twip: flow.after,
@@ -4974,7 +5389,8 @@ fn paragraph_kind(
                 width_px,
                 height_px,
                 rgba,
-            }),
+            })
+            }
             InlinePart::Field { .. }
             | InlinePart::NoteRef { .. }
             | InlinePart::Math { .. }
@@ -5107,6 +5523,10 @@ fn paragraph_kind(
     }
     if flow.pbdr.is_some() {
         // Official pBdr packing was measured on a single plain run.
+        return Err(unsupported());
+    }
+    if flow.frame.is_some() {
+        // Official framePr wrap was measured on a single plain run.
         return Err(unsupported());
     }
     Ok(attach_para_bookmarks(
@@ -8556,28 +8976,10 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                 }
             }
             "framePr" => {
-                // Official dropCap=none with no other attrs is a no-op. Other framePr,
-                // including a wrap-around frame that was identical on this short Hello,
-                // is not invented as general framed layout.
-                if child.element_children().next().is_some() {
+                if flow.frame.is_some() {
                     return Err(unsupported());
                 }
-                let mut seen_drop = false;
-                for (name, value) in child.attrs.iter() {
-                    if local_of(name) != "dropCap" {
-                        return Err(unsupported());
-                    }
-                    if seen_drop {
-                        return Err(unsupported());
-                    }
-                    seen_drop = true;
-                    if value != "none" {
-                        return Err(unsupported());
-                    }
-                }
-                if !seen_drop {
-                    return Err(unsupported());
-                }
+                flow.frame = parse_para_frame(child)?;
             }
             "pBdr" => {
                 flow.pbdr = parse_para_borders(child)?;
@@ -12818,6 +13220,7 @@ fn layout_plain_segment_with_floats(
                     consumed = true;
                 }
                 _ => {}
+
             }
         }
         if !consumed {
