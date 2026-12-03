@@ -5826,16 +5826,28 @@ fn run_shd_covers_only_the_run_typo_width() {
 
 #[cfg(windows)]
 #[test]
-fn run_shd_plus_highlight_stays_ni() {
+fn run_shd_plus_highlight_matches_highlight() {
+    // Official typo: highlight wins over shd, either attribute order,
+    // typo-identical to highlight-only (Hello yellow typo line box).
     let src = themed_hello("run-shd-hl");
-    let doc = inject_run_rpr(
+    let hl_then_shd = inject_run_rpr(
         &src,
-        "stack",
+        "hl-shd",
         r#"<w:highlight w:val="yellow"/><w:shd w:val="clear" w:fill="EAF1FB"/>"#,
         "Hello",
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let shd_then_hl = inject_run_rpr(
+        &src,
+        "shd-hl",
+        r#"<w:shd w:val="clear" w:fill="EAF1FB"/><w:highlight w:val="yellow"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:highlight w:val="yellow"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&hl_then_shd, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&shd_then_hl, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, c, "highlight then shd typo-identical to highlight");
+    assert_eq!(b, c, "shd then highlight typo-identical to highlight");
 }
 
 /// Official typo: paragraph style rPr shd typo-identical to body run shd
@@ -5977,7 +5989,9 @@ fn char_style_rpr_shd_keeps_fill_when_run_sets_color() {
 
 #[cfg(windows)]
 #[test]
-fn char_style_rpr_highlight_stays_ni() {
+fn char_style_rpr_highlight_is_plain_noop() {
+    // Official typo: character style rPr highlight does not paint;
+    // typo-identical to omitted highlight / plain Hello.
     let src = themed_hello("cstyle-rpr-hl");
     let style = concat!(
         r#"<w:style w:type="character" w:styleId="CRprHl">"#,
@@ -5986,8 +6000,141 @@ fn char_style_rpr_highlight_stays_ni() {
         "</w:style>",
     );
     let doc = inject_char_style_run(&src, "hl", "Hello", style, r#"<w:rStyle w:val="CRprHl"/>"#);
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(a, b, "char style highlight typo-identical to plain Hello");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_rpr_highlight_matches_run() {
+    let src = themed_hello("pstyle-rpr-hl");
+    let yellow = add_and_apply_pstyle(
+        &src,
+        "hy",
+        "PHlY",
+        r#"<w:rPr><w:highlight w:val="yellow"/></w:rPr>"#,
+    );
+    let green = add_and_apply_pstyle(
+        &src,
+        "hg",
+        "PHlG",
+        r#"<w:rPr><w:highlight w:val="green"/></w:rPr>"#,
+    );
+    let none = add_and_apply_pstyle(
+        &src,
+        "hn",
+        "PHlN",
+        r#"<w:rPr><w:highlight w:val="none"/></w:rPr>"#,
+    );
+    let exp_y = inject_run_rpr(&src, "exy", r#"<w:highlight w:val="yellow"/>"#, "Hello");
+    let exp_g = inject_run_rpr(&src, "exg", r#"<w:highlight w:val="green"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&yellow, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp_y, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&green, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&exp_g, "page:1").unwrap());
+    let (_, _, e) = decode_png(&export(&none, "page:1").unwrap());
+    let (_, _, f) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(a, b, "para style yellow typo-identical to run yellow");
+    assert_eq!(c, d, "para style green typo-identical to run green");
+    assert_eq!(e, f, "para style highlight none typo-identical to omitted");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_highlight_plus_run_highlight_run_wins() {
+    let src = themed_hello("pstyle-hl-run-hl");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "base",
+        "PHlY2",
+        r#"<w:rPr><w:highlight w:val="yellow"/></w:rPr>"#,
+    );
+    let doc = inject_run_rpr(&doc, "ov", r#"<w:highlight w:val="green"/>"#, "Hello");
+    let exp = inject_run_rpr(&src, "ex", r#"<w:highlight w:val="green"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "run highlight typo-identical over para style highlight");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_highlight_plus_run_shd_highlight_wins() {
+    let src = themed_hello("pstyle-hl-run-shd");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "base",
+        "PHlY3",
+        r#"<w:rPr><w:highlight w:val="yellow"/></w:rPr>"#,
+    );
+    let doc = inject_run_rpr(&doc, "ov", r#"<w:shd w:val="clear" w:fill="EAF1FB"/>"#, "Hello");
+    let exp = inject_run_rpr(&src, "ex", r#"<w:highlight w:val="yellow"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "para style highlight typo-identical over run shd");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_shd_plus_run_highlight_highlight_wins() {
+    let src = themed_hello("pstyle-shd-run-hl");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "base",
+        "PShdHl",
+        r#"<w:rPr><w:shd w:val="clear" w:fill="EAF1FB"/></w:rPr>"#,
+    );
+    let doc = inject_run_rpr(&doc, "ov", r#"<w:highlight w:val="yellow"/>"#, "Hello");
+    let exp = inject_run_rpr(&src, "ex", r#"<w:highlight w:val="yellow"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "run highlight typo-identical over para style shd");
+}
+
+#[cfg(windows)]
+#[test]
+fn char_style_highlight_plus_run_shd_matches_run_shd() {
+    let src = themed_hello("cstyle-hl-run-shd");
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="CHlShd">"#,
+        r#"<w:name w:val="CHlShd"/>"#,
+        r#"<w:rPr><w:highlight w:val="yellow"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let doc = inject_char_style_run(
+        &src,
+        "stack",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="CHlShd"/><w:shd w:val="clear" w:fill="EAF1FB"/>"#,
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="EAF1FB"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "char style highlight is a no-op under run shd");
+}
+
+#[cfg(windows)]
+#[test]
+fn char_style_highlight_plus_run_color_has_no_fill() {
+    let src = themed_hello("cstyle-hl-run-color");
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="CHlCol">"#,
+        r#"<w:name w:val="CHlCol"/>"#,
+        r#"<w:rPr><w:highlight w:val="yellow"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let doc = inject_char_style_run(
+        &src,
+        "color",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="CHlCol"/><w:color w:val="FF0000"/>"#,
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:color w:val="FF0000"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "char style highlight plus run color typo-identical to color only");
 }
 
 #[cfg(windows)]

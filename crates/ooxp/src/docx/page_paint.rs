@@ -10472,11 +10472,15 @@ fn parse_plain_rpr(
                         return Err(unsupported());
                     }
                     seen = true;
-                    if highlight.is_some() {
-                        // Official typo was not locked for style shd plus a run highlight.
+                    // Official typo: w:highlight typo-identical over a prior shd
+                    // fill (either attribute order, including style shd + run
+                    // highlight). val=none over a painted shd stays unmeasured.
+                    let color = parse_highlight_color(value)?;
+                    if let Some(c) = color {
+                        *highlight = Some(c);
+                    } else if highlight.is_some() {
                         return Err(unsupported());
                     }
-                    *highlight = parse_highlight_color(value)?;
                 }
                 if !seen {
                     return Err(unsupported());
@@ -10595,13 +10599,14 @@ fn parse_plain_rpr(
                 // Official typo: run shd val=clear with an RGB or theme fill
                 // uses the same typo line box as highlight (Hello: 72.02,
                 // 72.0, 95.18, 85.46 pt). clear/nil/auto stays a no-op.
-                // highlight plus a painted run shd stays NI. Paragraph and
-                // character style rPr shd typo-identical to a body run shd.
+                // Paragraph and character style rPr shd typo-identical to a
+                // body run shd. Official typo: highlight wins over shd
+                // (either attribute order; also style highlight + run shd,
+                // and style shd + run highlight).
                 if let Some(color) = parse_para_shd(child, theme)? {
-                    if highlight.is_some() {
-                        return Err(unsupported());
+                    if highlight.is_none() {
+                        *highlight = Some(color);
                     }
-                    *highlight = Some(color);
                 }
             }
             "oMath" => {
@@ -18388,15 +18393,21 @@ fn apply_char_style_definition(
                 accept_style_meta(child)?;
             }
             "rPr" => {
+                let saved_highlight = *highlight;
                 parse_plain_rpr(
                     child, sz, fonts, color, color_set, bold, bold_set, italic, italic_set,
                     sz_set, fonts_set, caps, spacing_twip, vert_align, vanish, small_caps,
                     w_scale_pct, highlight, underline, strike, em, outline, Some((pkg, doc_part)),
                 )?;
-                // Official typo measured color, underline, bold, italic, and
-                // run shd fills on character styles. Style rPr highlight stays NI.
+                // Official typo: character style highlight is a no-op
+                // (typo-identical to omitted). Do not invent a fill official
+                // Export did not paint. Character style shd is still applied.
+                // Highlight plus shd on the same character style rPr is unmeasured.
                 if child.child_by_local("highlight").is_some() {
-                    return Err(unsupported());
+                    if child.child_by_local("shd").is_some() {
+                        return Err(unsupported());
+                    }
+                    *highlight = saved_highlight;
                 }
                 if *caps
                     || *spacing_twip != 0
@@ -18562,9 +18573,8 @@ fn apply_style_rpr(
     &mut em,
 
     &mut outline, theme)?;
-    if rpr.child_by_local("highlight").is_some() {
-        return Err(unsupported());
-    }
+    // Official typo: paragraph style rPr highlight typo-identical to a body
+    // run highlight (same typo line box). Stored on shd_fill like style shd.
     if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on
     {
         return Err(unsupported());
