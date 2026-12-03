@@ -6392,10 +6392,14 @@ const SEP_GAP_BEFORE_TWIP: i64 = 120;
 const SEP_GAP_AFTER_TWIP: i64 = 60;
 
 fn super_sz(sz: u32) -> u32 {
-    (sz * 2 / 3).max(8)
+    // Official typo: script size is floor(body_sz * 66 / 100) half-points, not
+    // floor(2/3). Measured vs plain glyphs: 18 pt scripts match 11.5 pt (23 hp),
+    // not 12 pt (floor(36*2/3)=24); 28 pt scripts match 18 pt (36 hp), not 18.5
+    // (floor(56*2/3)=37). At 11 pt both formulas yield 14 hp (7 pt).
+    (sz * 66 / 100).max(8)
 }
 
-/// Official default 11 pt only: superscript baseline is raised 4 pt, subscript lowered 1 pt.
+/// Official default 11 pt: superscript baseline is raised 4 pt, subscript lowered 1 pt.
 const VERT_ALIGN_SUPER_RAISE_TWIP: i64 = 80;
 const VERT_ALIGN_SUB_LOWER_TWIP: i64 = 20;
 /// Official default 11 pt: small-caps lowercase is 9 pt (18 half-points).
@@ -6452,6 +6456,29 @@ enum EmKind {
     UnderDot,
 }
 
+/// Official ExportAsFixedFormat typo baseline shift for superscript/subscript,
+/// in twips (raise, lower). Measured at 11/14/16/18/20/22/28 pt. The y-offset
+/// is not a single linear rule, so unmeasured body sizes stay NI. Values are
+/// 10-twip steps matching the already-landed 11 pt 80/20 packing; official PDF
+/// origins sit within 1 twip of these (sub-pixel at 96 dpi).
+fn vert_align_script_shift_twip(body_sz: u32, align: VertAlign) -> Result<i64, Error> {
+    let (raise, lower) = match body_sz {
+        22 => (VERT_ALIGN_SUPER_RAISE_TWIP, VERT_ALIGN_SUB_LOWER_TWIP),
+        28 => (100, 20),
+        32 => (100, 30),
+        36 => (120, 40),
+        40 => (130, 40),
+        44 => (140, 40),
+        56 => (190, 50),
+        _ => return Err(unsupported()),
+    };
+    match align {
+        VertAlign::Super => Ok(-raise),
+        VertAlign::Sub => Ok(lower),
+        VertAlign::Baseline | VertAlign::SameBaseline => Ok(0),
+    }
+}
+
 fn vert_align_top_twip(
     body_top_twip: i64,
     body_sz: u32,
@@ -6464,8 +6491,7 @@ fn vert_align_top_twip(
 ) -> Result<i64, Error> {
     let shift = match align {
         VertAlign::Baseline => return Ok(body_top_twip),
-        VertAlign::Super => -VERT_ALIGN_SUPER_RAISE_TWIP,
-        VertAlign::Sub => VERT_ALIGN_SUB_LOWER_TWIP,
+        VertAlign::Super | VertAlign::Sub => vert_align_script_shift_twip(body_sz, align)?,
         VertAlign::SameBaseline => 0,
     };
     if align == VertAlign::SameBaseline {
@@ -6474,9 +6500,6 @@ fn vert_align_top_twip(
         if paint_sz != small_caps_reduced_sz(body_sz)? {
             return Err(unsupported());
         }
-    } else if body_sz != DEFAULT_SZ {
-        // Official superscript/subscript y-offset is measured at 11 pt only.
-        return Err(unsupported());
     }
     let body = open_run_face(body_sz, dpi, &fonts.ascii, bold, italic)?;
     let script = open_run_face(paint_sz, dpi, &fonts.ascii, bold, italic)?;
@@ -10384,7 +10407,10 @@ fn parse_plain_rpr(
         }
     }
     if *vert_align != VertAlign::Baseline {
-        if *sz != DEFAULT_SZ {
+        if matches!(*vert_align, VertAlign::Super | VertAlign::Sub) {
+            // Official Super/Sub y-offset is a measured lookup, not every size.
+            let _ = vert_align_script_shift_twip(*sz, *vert_align)?;
+        } else if *sz != DEFAULT_SZ {
             return Err(unsupported());
         }
         if *caps || *spacing_twip != 0 {

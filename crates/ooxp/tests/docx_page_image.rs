@@ -9859,7 +9859,7 @@ fn with_vert_align(src: &std::path::Path, tag: &str, val: &str) -> PathBuf {
 #[cfg(windows)]
 #[test]
 fn superscript_default_11pt_paints_smaller_and_raised() {
-    // Official 11 pt: script size floor(22*2/3)=14 hp (7 pt); typo baseline raised 4 pt (80 twip).
+    // Official 11 pt: script size floor(22*66/100)=14 hp (7 pt); typo baseline raised 4 pt (80 twip).
     let src = create_text("super-hello-src", "Hello");
     let doc = with_vert_align(&src, "super-hello", "superscript");
     let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
@@ -9946,18 +9946,282 @@ fn mixed_x_subscript_2_starts_at_x_typo_end() {
     assert_text_starts_at_from(&rgb, 96, 114, 102, 102);
 }
 
+fn with_sz_plain(src: &std::path::Path, tag: &str, sz: u32) -> PathBuf {
+    let needle = "<w:t>Hello</w:t>";
+    let markup = format!(
+        r#"<w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t>"#
+    );
+    rewrite_document_xml(src, tag, move |xml| xml.replacen(needle, &markup, 1))
+}
+
+fn with_sz_vert_align(src: &std::path::Path, tag: &str, sz: u32, val: &str) -> PathBuf {
+    let needle = "<w:t>Hello</w:t>";
+    let markup = format!(
+        r#"<w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:vertAlign w:val="{val}"/></w:rPr><w:t>Hello</w:t>"#
+    );
+    rewrite_document_xml(src, tag, move |xml| xml.replacen(needle, &markup, 1))
+}
+
 #[cfg(windows)]
 #[test]
-fn superscript_at_16pt_is_not_implemented() {
-    // Official y-offset is not a single rule across sizes; other sizes stay NI.
+fn superscript_at_16pt_paints_smaller_and_raised() {
+    // Official 16 pt: script size floor(32*66/100)=21 hp (10.5 pt), typo-identical
+    // to plain 10.5 pt; baseline raised 5 pt (100 twip). y-offset is a measured
+    // table, not a linear scale of the 11 pt 4 pt raise.
     let src = create_text("super-16pt-src", "Hello");
-    let doc = rewrite_document_xml(&src, "super-16pt", |xml| {
+    let doc = with_sz_vert_align(&src, "super-16pt", 32, "superscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 126, 96);
+    let base = with_sz_plain(&create_text("super-16pt-base-src", "Hello"), "super-16pt-base", 32);
+    let script = with_sz_plain(&create_text("super-16pt-script-src", "Hello"), "super-16pt-script", 21);
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, script_rgb) = decode_png(&export(&script, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, sw, sh) = ink_box(&rgb, 794, 1123);
+    let (_, _, rw, rh) = ink_box(&script_rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        b_bot > s_bot + 3,
+        "16 pt superscript should be raised ~5 pt, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert!(
+        b_bot <= s_bot + 10,
+        "do not use footnote line-top placement, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert_eq!(
+        (sw, sh),
+        (rw, rh),
+        "16 pt script glyphs should typo-match plain 10.5 pt, script=({sw},{sh}) plain10p5=({rw},{rh})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn subscript_at_16pt_paints_smaller_and_lowered() {
+    // Official 16 pt: same 10.5 pt glyphs; typo baseline lowered 1.5 pt (30 twip).
+    let src = create_text("sub-16pt-src", "Hello");
+    let doc = with_sz_vert_align(&src, "sub-16pt", 32, "subscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 130, 96);
+    let base = with_sz_plain(&create_text("sub-16pt-base-src", "Hello"), "sub-16pt-base", 32);
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        s_bot >= b_bot,
+        "16 pt subscript ink should not be raised, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        s_bot <= b_bot + 6,
+        "16 pt subscript lower is ~1.5 pt, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        sh + 1 < bh,
+        "script glyphs should be smaller than the 16 pt body, body_h={bh} script_h={sh}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_x_superscript_2_at_16pt_starts_at_x_typo_end() {
+    // Official 16 pt: x at typo origin, 2 (10.5 pt) starts at the typo end of x
+    // (~105.3 px), no extra kerning.
+    let src = create_text("x-super-2-16-src", "x2");
+    let doc = rewrite_document_xml(&src, "x-super-2-16", |xml| {
         xml.replacen(
-            "<w:t>Hello</w:t>",
-            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t>"#,
+            "<w:t>x2</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>x</w:t></w:r><w:r><w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:vertAlign w:val="superscript"/></w:rPr><w:t>2</w:t>"#,
             1,
         )
     });
+    let xonly = rewrite_document_xml(&create_text("x-super-2-16-x-src", "x"), "x-super-2-16-x", |xml| {
+        xml.replacen(
+            "<w:t>x</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>x</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, xrgb) = decode_png(&export(&xonly, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 126, 96);
+    let (xx, _, xw, _) = ink_box(&xrgb, 794, 1123);
+    let x_end = xx + xw;
+    // Official 16 pt: 2 starts at the typo end of x (~105.3 px). The 16 pt x
+    // ink occupies the same y band, so compare against a plain 16 pt x box.
+    assert_text_starts_at_from(&rgb, 96, 126, x_end, x_end);
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_x_subscript_2_at_16pt_starts_at_x_typo_end() {
+    // Official 16 pt: 2 starts at the typo end of x (~105.3 px) on the lowered baseline.
+    let src = create_text("x-sub-2-16-src", "x2");
+    let doc = rewrite_document_xml(&src, "x-sub-2-16", |xml| {
+        xml.replacen(
+            "<w:t>x2</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>x</w:t></w:r><w:r><w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t>"#,
+            1,
+        )
+    });
+    let xonly = rewrite_document_xml(&create_text("x-sub-2-16-x-src", "x"), "x-sub-2-16-x", |xml| {
+        xml.replacen(
+            "<w:t>x</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>x</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, xrgb) = decode_png(&export(&xonly, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 130, 96);
+    let (xx, _, xw, _) = ink_box(&xrgb, 794, 1123);
+    let x_end = xx + xw;
+    assert_text_starts_at_from(&rgb, 96, 130, x_end, x_end);
+}
+
+#[cfg(windows)]
+#[test]
+fn superscript_at_18pt_paints_eleven_point_five_and_raised() {
+    // Official 18 pt scripts typo-match plain 11.5 pt (23 hp), not floor(36*2/3)=12 pt.
+    // Baseline raised 6 pt (120 twip).
+    let src = create_text("super-18pt-src", "Hello");
+    let doc = with_sz_vert_align(&src, "super-18pt", 36, "superscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let base = with_sz_plain(&create_text("super-18pt-base-src", "Hello"), "super-18pt-base", 36);
+    let script = with_sz_plain(&create_text("super-18pt-script-src", "Hello"), "super-18pt-script", 23);
+    let twelve = with_sz_plain(&create_text("super-18pt-12-src", "Hello"), "super-18pt-12", 24);
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, script_rgb) = decode_png(&export(&script, "page:1").unwrap());
+    let (_, _, twelve_rgb) = decode_png(&export(&twelve, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, sw, sh) = ink_box(&rgb, 794, 1123);
+    let (_, _, rw, rh) = ink_box(&script_rgb, 794, 1123);
+    let (_, _, tw, th) = ink_box(&twelve_rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        b_bot > s_bot + 4,
+        "18 pt superscript should be raised ~6 pt, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert!(
+        b_bot <= s_bot + 12,
+        "do not use footnote line-top placement, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert_eq!(
+        (sw, sh),
+        (rw, rh),
+        "18 pt script glyphs should typo-match plain 11.5 pt, script=({sw},{sh}) plain11p5=({rw},{rh})"
+    );
+    assert_ne!(
+        (sw, sh),
+        (tw, th),
+        "18 pt scripts must not use floor(2/3)=12 pt, script=({sw},{sh}) plain12=({tw},{th})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn subscript_at_18pt_paints_eleven_point_five_and_lowered() {
+    // Official 18 pt: same 11.5 pt glyphs; typo baseline lowered 2 pt (40 twip).
+    let src = create_text("sub-18pt-src", "Hello");
+    let doc = with_sz_vert_align(&src, "sub-18pt", 36, "subscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let base = with_sz_plain(&create_text("sub-18pt-base-src", "Hello"), "sub-18pt-base", 36);
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        s_bot >= b_bot,
+        "18 pt subscript ink should not be raised, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        s_bot <= b_bot + 6,
+        "18 pt subscript lower is ~2 pt, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        sh + 1 < bh,
+        "script glyphs should be smaller than the 18 pt body, body_h={bh} script_h={sh}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn superscript_at_28pt_paints_eighteen_point_and_raised() {
+    // Official 28 pt scripts typo-match plain 18 pt (36 hp), not floor(56*2/3)=18.5 pt.
+    // Baseline raised 9.5 pt (190 twip).
+    let src = create_text("super-28pt-src", "Hello");
+    let doc = with_sz_vert_align(&src, "super-28pt", 56, "superscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let base = with_sz_plain(&create_text("super-28pt-base-src", "Hello"), "super-28pt-base", 56);
+    let script = with_sz_plain(&create_text("super-28pt-script-src", "Hello"), "super-28pt-script", 36);
+    let eighteen5 = with_sz_plain(&create_text("super-28pt-18p5-src", "Hello"), "super-28pt-18p5", 37);
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, script_rgb) = decode_png(&export(&script, "page:1").unwrap());
+    let (_, _, e5_rgb) = decode_png(&export(&eighteen5, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, sw, sh) = ink_box(&rgb, 794, 1123);
+    let (_, _, rw, rh) = ink_box(&script_rgb, 794, 1123);
+    let (_, _, ew, eh) = ink_box(&e5_rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        b_bot > s_bot + 8,
+        "28 pt superscript should be raised ~9.5 pt, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert!(
+        b_bot <= s_bot + 18,
+        "do not use footnote line-top placement, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert_eq!(
+        (sw, sh),
+        (rw, rh),
+        "28 pt script glyphs should typo-match plain 18 pt, script=({sw},{sh}) plain18=({rw},{rh})"
+    );
+    assert_ne!(
+        (sw, sh),
+        (ew, eh),
+        "28 pt scripts must not use floor(2/3)=18.5 pt, script=({sw},{sh}) plain18p5=({ew},{eh})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn subscript_at_28pt_paints_eighteen_point_and_lowered() {
+    // Official 28 pt: same 18 pt glyphs; typo baseline lowered 2.5 pt (50 twip).
+    let src = create_text("sub-28pt-src", "Hello");
+    let doc = with_sz_vert_align(&src, "sub-28pt", 56, "subscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let base = with_sz_plain(&create_text("sub-28pt-base-src", "Hello"), "sub-28pt-base", 56);
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        s_bot >= b_bot,
+        "28 pt subscript ink should not be raised, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        s_bot <= b_bot + 8,
+        "28 pt subscript lower is ~2.5 pt, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        sh + 1 < bh,
+        "script glyphs should be smaller than the 28 pt body, body_h={bh} script_h={sh}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn superscript_at_15pt_is_not_implemented() {
+    // Official Super/Sub y-offset was measured at 11/14/16/18/20/22/28 pt only.
+    // Unmeasured sizes stay NI; do not interpolate the table.
+    let src = create_text("super-15pt-src", "Hello");
+    let doc = with_sz_vert_align(&src, "super-15pt", 30, "superscript");
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
