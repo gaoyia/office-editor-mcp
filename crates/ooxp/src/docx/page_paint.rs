@@ -12769,7 +12769,11 @@ fn paint_word_cycle_node_text(
     let ascent = face0.typo_ascent_px();
     let descent = face0.descent();
     let mut x = f64::from(bx) + (f64::from(bw) - tw) / 2.0;
-    let y = f64::from(by) + f64::from(bh) / 2.0 + ascent / 2.0 - descent / 2.0;
+    // Face::draw takes typo top (baseline = top + ascent). Official text is
+    // vertically centered in the node; the previous y used the baseline
+    // formula, which shifted CJK glyphs down by one ascent and the next
+    // node's fill clipped them. Measured on official 4-node cycle typo.
+    let y = f64::from(by) + (f64::from(bh) - (ascent + descent)) / 2.0;
     let mut buf = String::new();
     let mut current_is_ea: Option<bool> = None;
     let mut flush = |buf: &mut String, is_ea: bool, x: &mut f64| {
