@@ -8141,6 +8141,10 @@ fn picture_content_control_paints_inline_png_after_body() {
 }
 
 fn two_section_doc(tag: &str, first: &str, second: &str) -> PathBuf {
+    two_section_doc_typed(tag, first, second, "nextPage")
+}
+
+fn two_section_doc_typed(tag: &str, first: &str, second: &str, typ: &str) -> PathBuf {
     let src_tag = format!("{tag}-src");
     let src = tmp(&src_tag);
     run_ok(json!({
@@ -8152,8 +8156,48 @@ fn two_section_doc(tag: &str, first: &str, second: &str) -> PathBuf {
     let id = first_para_id(&src);
     apply_ops(
         &src,
-        json!([{ "op": "insertSection", "id": id, "type": "nextPage" }]),
+        json!([{ "op": "insertSection", "id": id, "type": typ }]),
     )
+}
+
+fn rewrite_first_sect_page_start(src: &std::path::Path, start: i64) -> PathBuf {
+    use std::io::{Cursor, Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-pgstart1.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zout = zip::ZipWriter::new(&mut buf);
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            if name == "word/document.xml" {
+                let mut xml = String::from_utf8(data).unwrap();
+                let needle = "</w:sectPr>";
+                if let Some(at) = xml.find(needle) {
+                    let insert = format!("<w:pgNumType w:start=\"{start}\"/>");
+                    xml.insert_str(at, &insert);
+                } else {
+                    panic!("no first sectPr");
+                }
+                data = xml.into_bytes();
+            }
+            let opts = zip::write::SimpleFileOptions::default();
+            zout.start_file(&name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+        zout.finish().unwrap();
+    }
+    std::fs::write(&out, buf.into_inner()).unwrap();
+    out
 }
 
 fn rewrite_last_sect_page_start(src: &std::path::Path, start: i64) -> PathBuf {
@@ -8381,6 +8425,157 @@ fn continuous_section_second_keeps_own_margin() {
     );
 }
 
+
+#[cfg(windows)]
+#[test]
+fn even_odd_nextcolumn_sections_export_like_next_page() {
+    // Official Export starts evenPage, oddPage, and nextColumn on a new
+    // page, typo-identical to nextPage. No blank filler page is emitted.
+    let next = two_section_doc("sect-next-ab", "A", "B");
+    let (_, _, next1) = decode_png(&export(&next, "page:1").unwrap());
+    let (_, _, next2) = decode_png(&export(&next, "page:2").unwrap());
+    for typ in ["evenPage", "oddPage", "nextColumn"] {
+        let doc = two_section_doc_typed(&format!("sect-{typ}-ab"), "A", "B", typ);
+        let (w1, h1, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+        let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+        assert_eq!((w1, h1), (794, 1123), "{typ}");
+        assert_eq!((w2, h2), (794, 1123), "{typ}");
+        assert_eq!(ink_box(&rgb1, w1, h1), ink_box(&next1, 794, 1123), "{typ} page 1 typo");
+        assert_eq!(ink_box(&rgb2, w2, h2), ink_box(&next2, 794, 1123), "{typ} page 2 typo");
+        let err = export(&doc, "page:3").unwrap_err();
+        assert_eq!(err.code(), ErrorCode::IdNotFound, "{typ} must not invent a blank page");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn even_page_section_page_field_starts_at_two() {
+    // Official Export PAGE on evenPage (nominal start 1) is 2 then 3.
+    let src = tmp("sect-even-pagefield-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "" }, { "text": "" }] }
+    }));
+    let first = first_para_id(&src);
+    let last = last_para_id(&src, 4);
+    let with_field = insert_body_field(&src, &first, " PAGE ", Some("0"));
+    let with_field = insert_body_field(&with_field, &last, " PAGE ", Some("0"));
+    let doc = apply_ops(
+        &with_field,
+        json!([{ "op": "insertSection", "id": first, "type": "evenPage" }]),
+    );
+    let next = tmp("sect-next-pagefield-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": next.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "" }, { "text": "" }] }
+    }));
+    let nf = first_para_id(&next);
+    let nl = last_para_id(&next, 4);
+    let next = insert_body_field(&next, &nf, " PAGE ", Some("0"));
+    let next = insert_body_field(&next, &nl, " PAGE ", Some("0"));
+    let next = apply_ops(
+        &next,
+        json!([{ "op": "insertSection", "id": nf, "type": "nextPage" }]),
+    );
+    let (_, _, even1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, even2) = decode_png(&export(&doc, "page:2").unwrap());
+    let (_, _, next1) = decode_png(&export(&next, "page:1").unwrap());
+    let (_, _, next2) = decode_png(&export(&next, "page:2").unwrap());
+    let e1 = ink_box(&even1, 794, 1123);
+    let n1 = ink_box(&next1, 794, 1123);
+    let n2 = ink_box(&next2, 794, 1123);
+    assert_ne!(e1, n1, "evenPage printed PAGE should be 2, not 1: even={e1:?} next={n1:?}");
+    assert_eq!(e1, n2, "evenPage page 1 PAGE should match nextPage page 2 (printed 2)");
+    assert_ne!(
+        even2, next2,
+        "evenPage page 2 PAGE should not match printed 2 (should be 3)"
+    );
+    assert_ne!(even1, even2, "printed 3 should differ from printed 2");
+}
+
+#[cfg(windows)]
+#[test]
+fn odd_page_section_with_start_two_bumps_to_three() {
+    // Official oddPage with pgNumType start=2 prints 3 then 4.
+    let src = tmp("sect-odd-start2-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "" }, { "text": "" }] }
+    }));
+    let first = first_para_id(&src);
+    let last = last_para_id(&src, 4);
+    let split = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": first, "type": "oddPage" }]),
+    );
+    let with_field = insert_body_field(&split, &first, " PAGE ", Some("0"));
+    let with_field = insert_body_field(&with_field, &last, " PAGE ", Some("0"));
+    let doc = rewrite_first_sect_page_start(&with_field, 2);
+    let next = tmp("sect-next-start3-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": next.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "" }, { "text": "" }] }
+    }));
+    let nf = first_para_id(&next);
+    let nl = last_para_id(&next, 4);
+    let next = insert_body_field(&next, &nf, " PAGE ", Some("0"));
+    let next = insert_body_field(&next, &nl, " PAGE ", Some("0"));
+    let next = apply_ops(
+        &next,
+        json!([{ "op": "insertSection", "id": nf, "type": "nextPage" }]),
+    );
+    let next = rewrite_first_sect_page_start(&next, 3);
+    let (_, _, odd1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, odd2) = decode_png(&export(&doc, "page:2").unwrap());
+    let (_, _, n1) = decode_png(&export(&next, "page:1").unwrap());
+    let (_, _, n2) = decode_png(&export(&next, "page:2").unwrap());
+    assert_eq!(ink_box(&odd1, 794, 1123), ink_box(&n1, 794, 1123), "oddPage start=2 page 1 should print 3");
+    assert_eq!(ink_box(&odd2, 794, 1123), ink_box(&n2, 794, 1123), "oddPage start=2 page 2 should print 4");
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn next_column_two_col_starts_on_a_new_page() {
+    // Official nextColumn with 2 columns still starts section 2 on a new
+    // page at the left margin. Do not invent mid-page column packing.
+    let src = tmp("sect-ncol-2col-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "B"}] }
+    }));
+    let id = first_para_id(&src);
+    let split = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": id, "type": "nextColumn" }]),
+    );
+    let doc = apply_ops(
+        &split,
+        json!([
+            { "op": "setColumns", "id": "section:1", "num": 2, "space": 720 },
+            { "op": "setColumns", "id": "section:2", "num": 2, "space": 720 }
+        ]),
+    );
+    let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    let b = ink_box(&rgb2, w2, h2);
+    assert!(
+        (96..=97).contains(&b.0),
+        "section 2 should start at the left margin, not column 2, ink={b:?}"
+    );
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
 
 #[cfg(windows)]
 #[test]
