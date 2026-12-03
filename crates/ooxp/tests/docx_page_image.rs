@@ -9254,6 +9254,53 @@ fn trailing_column_break_then_two_following_paras_stack_on_page_two() {
 
 #[cfg(windows)]
 #[test]
+fn trailing_column_break_after_28pt_run_reserves_an_11pt_typo_line() {
+    // Official: A sz=56 (28 pt) typo origin 72.024, 98.66 on page 1;
+    // the reserved typo line uses the default 11 pt break run (not
+    // 28 pt); Follow starts at typo 72.024, 95.9 on page 2.
+    let src = two_para_text("trail-col-asz-src", "A", "Follow");
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(
+        &src,
+        json!([{ "op": "setRunFormat", "id": format!("{a}/run:1"), "sz": 56 }]),
+    );
+    let doc = append_break_after_first_run(&fmt, "trail-col-asz", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 100, 140, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_after_28pt_run_at_end_of_document_emits_a_blank_second_page() {
+    // Official: reserved typo line stays 11.04; page 2 has a space
+    // span with no visible ink. Do not drop the reserved page.
+    let src = tmp("trail-col-asz-end-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(
+        &src,
+        json!([{ "op": "setRunFormat", "id": format!("{a}/run:1"), "sz": 56 }]),
+    );
+    let doc = append_break_after_first_run(&fmt, "trail-col-asz-end", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 100, 140, 96);
+    assert!(page_has_no_ink(&rgb2));
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
 fn column_break_in_a_single_column_section_starts_a_new_page() {
     // Official: type=column with omitted cols paints like type=page.
     let src = create_text("colbr-ab-src", "A\nB");
