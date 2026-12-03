@@ -7717,12 +7717,23 @@ fn push_resolved_text(
     {
         return Err(unsupported());
     }
+    // Official ExportAsFixedFormat: strike/dstrike stacked with single, double,
+    // or wave underline keeps the typo origin and uses the same slots as each
+    // mark alone (measured unwrapped left Hello at 11/14/16/28 pt for single,
+    // 11/14/28 pt for double, 11/14 pt for wave; run color; firstLine only
+    // shifts x). Do not invent a shifted stack.
     if (underline == UnderlineKind::Wave
         || underline == UnderlineKind::Single
         || underline == UnderlineKind::Double)
         && strike != StrikeKind::None
+        && (highlight.is_some()
+            || em != EmKind::None
+            || outline
+            || char_spacing_twip != 0
+            || has_no_break_hyphen
+            || has_soft_hyphen)
     {
-        // Official strike/underline together was not measured; do not invent a stack.
+        // Official stacked marks were measured on a plain run only.
         return Err(unsupported());
     }
     if strike != StrikeKind::None
@@ -10301,13 +10312,12 @@ fn parse_plain_rpr(
     if *underline == UnderlineKind::Double && *sz != DEFAULT_SZ && *sz != 28 && *sz != 56 {
         return Err(unsupported());
     }
-    if (*underline == UnderlineKind::Wave
-        || *underline == UnderlineKind::Single
-        || *underline == UnderlineKind::Double)
-        && *strike != StrikeKind::None
-    {
-        return Err(unsupported());
-    }
+    // Official ExportAsFixedFormat: strike/dstrike stacked with single, double,
+    // or wave underline keeps the typo origin and uses the same slots as each
+    // mark alone (measured unwrapped left Hello at 11/14/16/28 pt for single,
+    // 11/14/28 pt for double, 11/14 pt for wave; run color; firstLine only
+    // shifts x). Do not invent a shifted stack. Extra typography stacked with
+    // both marks is rejected in push_resolved_text.
     if *strike != StrikeKind::None {
         if *w_scale_pct != 100
             || *caps

@@ -13989,4 +13989,214 @@ fn demo_word_dstrike_has_more_bar_ink_than_strike() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn demo_word_strike_underline_hello_exports() {
+    // Official stack keeps typo origin and uses the same 11 pt slots as each mark alone.
+    let plain = create_text("demo-word-strike-u-plain", "Hello");
+    let strike = demo_word_typo_doc("demo-word-strike-u-strike", json!([
+        { "text": "Hello", "strike": true }
+    ]));
+    let ul = demo_word_typo_doc("demo-word-strike-u-ul", json!([
+        { "text": "Hello", "underline": "single" }
+    ]));
+    let src = demo_word_typo_doc("demo-word-strike-u-hello", json!([
+        { "text": "Hello", "strike": true, "underline": "single" }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, s) = decode_png(&export(&strike, "page:1").unwrap());
+    let (_, _, u) = decode_png(&export(&ul, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let mut extra_plain = 0u32;
+    let mut extra_strike = 0u32;
+    let mut extra_ul = 0u32;
+    let y0 = ba.1.saturating_sub(4);
+    let y1 = (ba.1 + ba.3 + 12).min(1123);
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_plain += 1;
+            }
+            if pixel(&b, 794, x, y) != pixel(&s, 794, x, y) {
+                extra_strike += 1;
+            }
+            if pixel(&b, 794, x, y) != pixel(&u, 794, x, y) {
+                extra_ul += 1;
+            }
+        }
+    }
+    assert!(
+        extra_plain >= 30 && extra_strike >= 10 && extra_ul >= 10,
+        "stacked strike+underline should add both marks, extra_plain={extra_plain} extra_strike={extra_strike} extra_ul={extra_ul} plain={ba:?}"
+    );
+    let missing = export(&src, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_dstrike_underline_and_strike_double_export() {
+    let plain = create_text("demo-word-dstrike-u-plain", "Hello");
+    let dstrike_u = demo_word_typo_doc("demo-word-dstrike-u-hello", json!([
+        { "text": "Hello", "dstrike": true, "underline": "single" }
+    ]));
+    let strike_double = demo_word_typo_doc("demo-word-strike-double-hello", json!([
+        { "text": "Hello", "strike": true, "underline": "double" }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&dstrike_u, "page:1").unwrap());
+    let (_, _, sd) = decode_png(&export(&strike_double, "page:1").unwrap());
+    assert_text_starts_at_from(&d, 96, 114, 96, 96);
+    assert_text_starts_at_from(&sd, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let y0 = ba.1.saturating_sub(4);
+    let y1 = (ba.1 + ba.3 + 12).min(1123);
+    let mut extra_d = 0u32;
+    let mut extra_sd = 0u32;
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&d, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_d += 1;
+            }
+            if pixel(&sd, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_sd += 1;
+            }
+        }
+    }
+    assert!(
+        extra_d >= 30 && extra_sd >= 30,
+        "expected dstrike+single and strike+double ink, extra_d={extra_d} extra_sd={extra_sd} plain={ba:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_strike_wave_hello_exports() {
+    let wave = demo_word_typo_doc("demo-word-strike-wave-wave", json!([
+        { "text": "Hello", "underline": "wave" }
+    ]));
+    let src = demo_word_typo_doc("demo-word-strike-wave-hello", json!([
+        { "text": "Hello", "strike": true, "underline": "wave" }
+    ]));
+    let (_, _, w) = decode_png(&export(&wave, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let bw = ink_box(&w, 794, 1123);
+    let mut extra = 0u32;
+    let y0 = bw.1.saturating_sub(4);
+    let y1 = (bw.1 + bw.3 + 8).min(1123);
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&w, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 10,
+        "strike+wave should add strike ink on top of the official wave, extra={extra} wave={bw:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_strike_underline_14_and_28_export() {
+    for (tag, sz) in [("demo-word-strike-u-14", 28u32), ("demo-word-strike-u-28", 56u32)] {
+        let plain = demo_word_typo_doc(&format!("{tag}-plain"), json!([
+            { "text": "Hello", "sz": sz }
+        ]));
+        let src = demo_word_typo_doc(tag, json!([
+            { "text": "Hello", "strike": true, "underline": "single", "sz": sz }
+        ]));
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+        let ba = ink_box(&a, 794, 1123);
+        let bb = ink_box(&b, 794, 1123);
+        assert!(
+            bb.2 >= ba.2 && bb.3 + 2 >= ba.3,
+            "{tag} should not shrink the typo box, plain={ba:?} stacked={bb:?}"
+        );
+        let y0 = ba.1.saturating_sub(2);
+        let y1 = (bb.1 + bb.3 + 4).min(1123);
+        let mut extra = 0u32;
+        for y in y0..y1 {
+            for x in 90..200u32 {
+                if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                    extra += 1;
+                }
+            }
+        }
+        assert!(
+            extra >= 20,
+            "expected {tag} strike+underline ink, extra={extra} plain={ba:?} stacked={bb:?}"
+        );
+        let missing = export(&src, "page:2").unwrap_err();
+        assert_eq!(missing.code(), ErrorCode::IdNotFound);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_strike_underline_red_uses_run_color() {
+    let src = demo_word_typo_doc("demo-word-strike-u-red", json!([
+        { "text": "Hello", "strike": true, "underline": "single", "color": "C00000" }
+    ]));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let mut red = 0u32;
+    for y in 96..130u32 {
+        for x in 90..140u32 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] > 140 && p[1] < 40 && p[2] < 40 {
+                red += 1;
+            }
+        }
+    }
+    assert!(red >= 10, "expected red strike and underline bars, red={red}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_strike_underline_firstline_shifts_x() {
+    // Official firstLine 720 starts typo and both bars at 108.02 pt (144 px at 96 dpi).
+    let src = demo_word_typo_doc("demo-word-strike-u-fl-src", json!([
+        { "text": "Hello", "strike": true, "underline": "single" }
+    ]));
+    let pid = first_para_id(&src);
+    let doc = apply_ops(&src, json!([{ "op": "setParaFormat", "id": pid, "firstLine": 720 }]));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 144);
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn unmeasured_strike_underline_stacks_stay_ni() {
+    // Official stacked marks were measured on a plain run; do not invent extras
+    // or unmeasured underline styles/sizes.
+    let highlight = demo_word_typo_doc("demo-word-strike-u-hl", json!([
+        { "text": "Hello", "strike": true, "underline": "single", "highlight": "yellow" }
+    ]));
+    assert_eq!(export(&highlight, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
+    let spaced = demo_word_typo_doc("demo-word-strike-u-spc", json!([
+        { "text": "Hello", "strike": true, "underline": "single", "spacing": 120 }
+    ]));
+    assert_eq!(export(&spaced, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
+    let double16 = demo_word_typo_doc("demo-word-strike-double-16", json!([
+        { "text": "Hello", "strike": true, "underline": "double", "sz": 32 }
+    ]));
+    assert_eq!(export(&double16, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
+    let src = create_text("ul-thick-strike-src", "Hello");
+    let thick = replace_document_xml(
+        &src,
+        "ul-thick-strike",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:strike/><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    assert_eq!(export(&thick, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
+}
+
 
