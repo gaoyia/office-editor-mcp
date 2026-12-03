@@ -397,6 +397,9 @@ struct ParaBorders {
     left: Option<PageBorderSide>,
     bottom: Option<PageBorderSide>,
     right: Option<PageBorderSide>,
+    /// Official between on consecutive matching short left Latin paras.
+    /// None means omitted, unmatched, or val=nil (a no-op).
+    between: Option<PageBorderSide>,
 }
 
 impl ParaBorders {
@@ -2303,6 +2306,26 @@ fn layout_story(
                     );
                 }
                 y = y.saturating_add(bottom_pad);
+                if let Some(side) = official_between_rule(line, story, idx, n)? {
+                    y = y.saturating_add(side.space_twip);
+                    let left = rest_left.saturating_sub(PBDR_LR_INSET_TWIP);
+                    let right = content_right.saturating_add(PBDR_LR_INSET_TWIP);
+                    if right <= left || y.saturating_add(side.sz_twip).saturating_add(side.space_twip) > body_limit(&pages) {
+                        // Between packing across a page split was not official-exported.
+                        return Err(unsupported());
+                    }
+                    push_border_rule(
+                        pages.last_mut().ok_or_else(unsupported)?,
+                        left,
+                        y,
+                        right.saturating_sub(left),
+                        side.sz_twip,
+                        side.color,
+                    );
+                    y = y
+                        .saturating_add(side.sz_twip)
+                        .saturating_add(side.space_twip);
+                }
                 y = y.saturating_add(line.after_twip.max(0));
                 apply_trailing_column_pending(
                     line,
@@ -16951,8 +16974,11 @@ fn parse_para_borders(el: &Element) -> Result<Option<ParaBorders>, Error> {
         left: None,
         bottom: None,
         right: None,
+        between: None,
     };
     let mut seen = [false; 4];
+    let mut seen_between = false;
+    let mut seen_bar = false;
     for side in el.element_children() {
         match side.local_name() {
             "top" | "left" | "bottom" | "right" => {
@@ -16976,20 +17002,114 @@ fn parse_para_borders(el: &Element) -> Result<Option<ParaBorders>, Error> {
                     _ => return Err(unsupported()),
                 }
             }
-            "between" | "bar" => {
-                // Official between/bar pBdr was not measured in this batch.
-                match parse_para_border_side(side)? {
-                    None => {}
-                    Some(_) => return Err(unsupported()),
+            "between" => {
+                if seen_between {
+                    return Err(unsupported());
                 }
+                seen_between = true;
+                // Official val=nil/none between, even with sz/space/color,
+                // is typo-identical to omitted.
+                out.between = if para_border_side_is_nil(side)? {
+                    None
+                } else {
+                    parse_para_border_side(side)?
+                };
+            }
+            "bar" => {
+                // Official w:bar on a short unwrapped LTR Latin paragraph,
+                // including stacked with left, is typo-identical to omitted.
+                // Do not invent a bar geometry official typo does not show.
+                if seen_bar {
+                    return Err(unsupported());
+                }
+                seen_bar = true;
+                let _ = parse_para_border_side(side)?;
             }
             _ => return Err(unsupported()),
         }
     }
-    if out.top.is_none() && out.left.is_none() && out.bottom.is_none() && out.right.is_none() {
+    if out.top.is_none()
+        && out.left.is_none()
+        && out.bottom.is_none()
+        && out.right.is_none()
+        && out.between.is_none()
+    {
         return Ok(None);
     }
     Ok(Some(out))
+}
+
+fn para_border_side_is_nil(el: &Element) -> Result<bool, Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut val = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "sz" | "space" | "color" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    let val = val.ok_or_else(unsupported)?;
+    Ok(val == "nil" || val == "none")
+}
+
+fn official_between_rule(
+    line: &PendingText,
+    story: &[StoryItem],
+    idx: usize,
+    typo_lines: usize,
+) -> Result<Option<PageBorderSide>, Error> {
+    let Some(borders) = line.pbdr else {
+        return Ok(None);
+    };
+    let Some(side) = borders.between else {
+        return Ok(None);
+    };
+    let next = match story.get(idx + 1).map(|item| &item.para) {
+        None => return Ok(None),
+        Some(StoryPara::Text(next)) => next,
+        Some(StoryPara::Empty(flow)) if flow.pbdr.is_some() => return Err(unsupported()),
+        Some(_) => return Ok(None),
+    };
+    let Some(next_borders) = next.pbdr else {
+        return Ok(None);
+    };
+    let Some(next_side) = next_borders.between else {
+        return Ok(None);
+    };
+    if side != next_side {
+        return Err(unsupported());
+    }
+    if borders.top.is_some()
+        || borders.left.is_some()
+        || borders.bottom.is_some()
+        || borders.right.is_some()
+        || next_borders.top.is_some()
+        || next_borders.left.is_some()
+        || next_borders.bottom.is_some()
+        || next_borders.right.is_some()
+    {
+        // Official between+box / top+bottom packing was measured but
+        // merges already-landed box sides; do not invent that merge here.
+        return Err(unsupported());
+    }
+    if typo_lines != 1
+        || line.after_twip != 0
+        || next.before_twip != 0
+        || line.indent_twip != 0
+        || line.indent_first_delta != 0
+        || line.indent_right != 0
+        || next.indent_twip != 0
+        || next.indent_first_delta != 0
+        || next.indent_right != 0
+        || !matches!(line.jc, None | Some(AlignPara::Left))
+        || !matches!(next.jc, None | Some(AlignPara::Left))
+    {
+        return Err(unsupported());
+    }
+    Ok(Some(side))
 }
 
 fn parse_para_border_side(el: &Element) -> Result<Option<PageBorderSide>, Error> {

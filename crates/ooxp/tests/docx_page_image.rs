@@ -11046,13 +11046,253 @@ fn paragraph_border_firstline_keeps_box_at_content_left() {
 
 #[cfg(windows)]
 #[test]
-fn paragraph_border_between_is_not_implemented() {
-    let src = create_text("pbdr-between-src", "Hello");
+fn paragraph_border_between_one_matches_plain_hello() {
+    // Official single-para between is typo-identical to omitted.
+    let plain = create_text("pbdr-between-one-plain", "Hello");
+    let src = create_text("pbdr-between-one-src", "Hello");
     let doc = inject_ppr_child(
         &src,
-        "pbdr-between",
+        "pbdr-between-one",
         concat!(
             "<w:pBdr>",
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, prgb, "single-para between should typo-match plain Hello");
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ooxp::ErrorCode::IdNotFound);
+}
+
+const PBDR_BETWEEN_BLACK: &str = concat!(
+    "<w:pBdr>",
+    r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+    "</w:pBdr>",
+);
+
+#[cfg(windows)]
+fn inject_pbdr_between_on(src: &std::path::Path, tag: &str, indices: &[usize], child: &str) -> PathBuf {
+    let mut cur = src.to_path_buf();
+    for (i, &idx) in indices.iter().enumerate() {
+        cur = inject_ppr_child_at(&cur, idx, &format!("{tag}-p{i}"), child);
+    }
+    cur
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_two_paints_rule_and_shifts_follow() {
+    // Official matching between: Hello typo unshifted; World typo lower;
+    // one content-wide rule after the first typo line box.
+    let plain = create_two_text("pbdr-between-two-plain", "Hello", "World");
+    let src = create_two_text("pbdr-between-two-src", "Hello", "World");
+    let doc = inject_pbdr_between_on(&src, "pbdr-between-two", &[0, 1], PBDR_BETWEEN_BLACK);
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let (px, py, pw, ph) = ink_box(&prgb, 794, 1123);
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(x <= 95 && x + w >= 698, "between rule should span content +/- 28 twip, ink=({x},{y},{w},{h})");
+    assert!(
+        y <= py + 1 && y + h > py + ph,
+        "World typo should shift down by 2*space+sz, between=({x},{y},{w},{h}) plain=({px},{py},{pw},{ph})"
+    );
+    assert!(
+        has_ink_in(&rgb, 794, 200, 114, 600, 118),
+        "between rule should sit just below the first typo line box"
+    );
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ooxp::ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_unmatched_or_nil_matches_plain() {
+    let plain = create_two_text("pbdr-between-unmatched-plain", "Hello", "World");
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let cases: &[(&str, &[usize], &str)] = &[
+        ("first-only", &[0], PBDR_BETWEEN_BLACK),
+        ("second-only", &[1], PBDR_BETWEEN_BLACK),
+        (
+            "nil",
+            &[0, 1],
+            concat!(
+                "<w:pBdr>",
+                r#"<w:between w:val="nil" w:sz="4" w:space="1" w:color="000000"/>"#,
+                "</w:pBdr>",
+            ),
+        ),
+    ];
+    for (tag, indices, child) in cases {
+        let src = create_two_text(&format!("pbdr-between-{tag}-src"), "Hello", "World");
+        let doc = inject_pbdr_between_on(&src, &format!("pbdr-between-{tag}"), indices, child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, prgb, "unmatched/nil between should typo-match two-plain: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_red_uses_between_color() {
+    let src = create_two_text("pbdr-between-red-src", "Hello", "World");
+    let doc = inject_pbdr_between_on(
+        &src,
+        "pbdr-between-red",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="C00000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let mut red = 0u32;
+    for y in 114..118u32 {
+        for x in 200..600u32 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] > 140 && p[1] < 40 && p[2] < 40 {
+                red += 1;
+            }
+        }
+    }
+    assert!(red >= 10, "expected red between rule, red={red}");
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_sz_and_space_shift_follow() {
+    let src12 = create_two_text("pbdr-between-sz12-src", "Hello", "World");
+    let doc12 = inject_pbdr_between_on(
+        &src12,
+        "pbdr-between-sz12",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:between w:val="single" w:sz="12" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let src8 = create_two_text("pbdr-between-sp8-src", "Hello", "World");
+    let doc8 = inject_pbdr_between_on(
+        &src8,
+        "pbdr-between-sp8",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:between w:val="single" w:sz="4" w:space="8" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let def_src = create_two_text("pbdr-between-sz-def-src", "Hello", "World");
+    let def_doc = inject_pbdr_between_on(&def_src, "pbdr-between-sz-def", &[0, 1], PBDR_BETWEEN_BLACK);
+    let (_, _, def_rgb) = decode_png(&export(&def_doc, "page:1").unwrap());
+    let (_, _, rgb12) = decode_png(&export(&doc12, "page:1").unwrap());
+    let (_, _, rgb8) = decode_png(&export(&doc8, "page:1").unwrap());
+    let (_, _, _, dh) = ink_box(&def_rgb, 794, 1123);
+    let (x12, _, w12, h12) = ink_box(&rgb12, 794, 1123);
+    let (x8, _, w8, h8) = ink_box(&rgb8, 794, 1123);
+    assert!(
+        x12 + w12 >= 698 && x8 + w8 >= 698,
+        "sz/space should keep content-wide x, sz12 right={} sp8 right={}",
+        x12 + w12,
+        x8 + w8
+    );
+    assert!(h12 > dh, "sz=12 should add more follow gap than sz=4, h12={h12} def={dh}");
+    assert!(h8 > h12, "space=8 should add more follow gap than sz=12, h8={h8} h12={h12}");
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_three_paints_two_rules() {
+    let src = tmp("pbdr-between-three-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "AAA" }, { "text": "BBB" }, { "text": "CCC" }] }
+    }));
+    let doc = inject_pbdr_between_on(&src, "pbdr-between-three", &[0, 1, 2], PBDR_BETWEEN_BLACK);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(x <= 95 && x + w >= 698, "three-para between should stay content-wide, ink=({x},{y},{w},{h})");
+    assert!(
+        has_ink_in(&rgb, 794, 200, 114, 600, 118),
+        "first between rule should sit after AAA"
+    );
+    assert!(
+        has_ink_in(&rgb, 794, 200, 135, 600, 139),
+        "second between rule should sit after BBB"
+    );
+    assert!(y + h >= 150, "CCC typo should sit below two between rules, ink=({x},{y},{w},{h})");
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ooxp::ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_bar_is_official_noop() {
+    let plain = create_text("pbdr-bar-plain", "Hello");
+    let src = create_text("pbdr-bar-one-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "pbdr-bar-one",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:bar w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, prgb, "official bar on short LTR Hello should typo-match omitted");
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_bar_with_left_matches_left_only() {
+    let left_src = create_text("pbdr-left-only-src", "Hello");
+    let left = inject_ppr_child(
+        &left_src,
+        "pbdr-left-only",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let src = create_text("pbdr-bar-and-left-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "pbdr-bar-and-left",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:bar w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, lrgb) = decode_png(&export(&left, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, lrgb, "bar+left should typo-match left-only");
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_stacked_with_box_stays_ni() {
+    let src = create_two_text("pbdr-between-box-src", "Hello", "World");
+    let doc = inject_pbdr_between_on(
+        &src,
+        "pbdr-between-box",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
             r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
             "</w:pBdr>",
         ),
