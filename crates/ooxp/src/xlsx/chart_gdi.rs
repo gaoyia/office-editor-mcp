@@ -524,13 +524,26 @@ mod win {
             color: [u8; 3],
             blend: &mut impl FnMut(i32, i32, [u8; 3], u8),
         ) {
+            self.draw_gray8_with_mat(text, x, top, color, identity(), 1.0, blend);
+        }
+
+        /// 用 GetGlyphOutlineW 的 MAT2 在轮廓上水平缩放后再栅格化。
+        fn draw_gray8_with_mat(
+            &self,
+            text: &str,
+            x: f64,
+            top: f64,
+            color: [u8; 3],
+            mat: Mat2,
+            advance_scale: f64,
+            blend: &mut impl FnMut(i32, i32, [u8; 3], u8),
+        ) {
             let line = self.line_height();
             let mut cursor = x;
             for ch in text.chars() {
                 let Some(metrics) = self.metrics(ch) else {
                     continue;
                 };
-                let mat = identity();
                 let size = unsafe {
                     GetGlyphOutlineW(
                         self.dc,
@@ -550,7 +563,7 @@ mod win {
                     )
                 };
                 if size == GDI_ERROR || size == 0 {
-                    cursor += f64::from(metrics.cell_inc_x);
+                    cursor += f64::from(metrics.cell_inc_x) * advance_scale;
                     continue;
                 }
                 let mut buf = vec![0u8; size as usize];
@@ -567,7 +580,7 @@ mod win {
                     )
                 };
                 if wrote == GDI_ERROR {
-                    cursor += f64::from(metrics.cell_inc_x);
+                    cursor += f64::from(metrics.cell_inc_x) * advance_scale;
                     continue;
                 }
                 let pitch = (got.black_box_x as usize + 3) & !3;
@@ -1051,6 +1064,7 @@ mod win {
                     w: typo_w as f32 + 8.0,
                     h: typo_h as f32 + 8.0,
                 };
+                // 世界变换已水平缩放：DrawString 在变换后的轮廓上栅格化，不是位图拉伸。
                 let status = GdipDrawString(
                     graphics,
                     chars.as_ptr(),
@@ -1104,10 +1118,8 @@ mod win {
             color: [u8; 3],
             blend: &mut impl FnMut(i32, i32, [u8; 3], u8),
         ) {
-            self.draw_gray8(text, x, top, color, &mut |px, py, color, cov| {
-                let sx = x + (f64::from(px) - x) * scale_x;
-                blend(sx.round() as i32, py, color, cov);
-            });
+            // 在字形轮廓上做水平缩放再栅格化，不用覆盖率位图拉伸。
+            self.draw_gray8_with_mat(text, x, top, color, scale_x_mat(scale_x), scale_x, blend);
         }
 
         fn draw_gdiplus_rotated(
@@ -3056,6 +3068,23 @@ mod win {
     fn identity() -> Mat2 {
         Mat2 {
             e_m11: Fixed { fract: 0, value: 1 },
+            e_m12: Fixed { fract: 0, value: 0 },
+            e_m21: Fixed { fract: 0, value: 0 },
+            e_m22: Fixed { fract: 0, value: 1 },
+        }
+    }
+
+    fn fixed_from_f64(v: f64) -> Fixed {
+        let n = (v * 65536.0).round().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+        Fixed {
+            fract: n as u16,
+            value: (n >> 16) as i16,
+        }
+    }
+
+    fn scale_x_mat(scale_x: f64) -> Mat2 {
+        Mat2 {
+            e_m11: fixed_from_f64(scale_x),
             e_m12: Fixed { fract: 0, value: 0 },
             e_m21: Fixed { fract: 0, value: 0 },
             e_m22: Fixed { fract: 0, value: 1 },

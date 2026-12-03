@@ -2993,10 +2993,88 @@ fn float_line_none_center_uses_typo_line_box() {
 
 #[cfg(windows)]
 #[test]
-fn float_char_after_wrapped_text_stays_unsupported() {
-    // Do not invent wrap-iteration packing when preceding typo does not fit on one line.
-    let doc = float_char_line_doc("float-char-wrap11", WRAP11, "square", "left", "top", Some("character"), None, None, false);
-    export(&doc, "page:1").unwrap_err();
+fn float_char_after_wrapped_text_uses_last_line_origin() {
+    // Official typo: character origin is the last-character typo origin of
+    // precede text wrapped in the body width without this float. The picture
+    // is then placed at that point. Text wrap around the float does not move
+    // the origin.
+    let left = float_char_line_doc(
+        "float-char-wrap11-left",
+        WRAP11,
+        "square",
+        "left",
+        "top",
+        Some("character"),
+        None,
+        None,
+        false,
+    );
+    let center = float_char_line_doc(
+        "float-char-wrap11-center",
+        WRAP11,
+        "square",
+        "center",
+        "top",
+        Some("character"),
+        None,
+        None,
+        false,
+    );
+    let right = float_char_line_doc(
+        "float-char-wrap11-right",
+        WRAP11,
+        "square",
+        "right",
+        "top",
+        Some("character"),
+        None,
+        None,
+        false,
+    );
+    let (_, _, rgb) = decode_png(&export(&left, "page:1").unwrap());
+    assert_eq!(ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED), (288, 96, 64, 32));
+    let (_, _, rgb) = decode_png(&export(&center, "page:1").unwrap());
+    assert_eq!(ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED), (256, 96, 64, 32));
+    let (_, _, rgb) = decode_png(&export(&right, "page:1").unwrap());
+    assert_eq!(ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED), (224, 96, 64, 32));
+}
+
+#[cfg(windows)]
+#[test]
+fn float_char_wrapped_unmeasured_stacks_stay_ni() {
+    // Official typo locked default unindented Latin only. Do not invent
+    // indent packing or a later-line line-anchor origin.
+    let left = float_char_line_doc(
+        "float-char-wrap11-ind-src",
+        WRAP11,
+        "square",
+        "left",
+        "top",
+        Some("character"),
+        None,
+        None,
+        false,
+    );
+    let indented = inject_ppr_child(&left, "ind", r#"<w:ind w:left="720"/>"#);
+    assert_eq!(
+        export(&indented, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let line = float_char_line_doc(
+        "float-char-wrap11-line",
+        WRAP11,
+        "square",
+        "left",
+        "top",
+        Some("character"),
+        Some("line"),
+        None,
+        false,
+    );
+    assert_eq!(
+        export(&line, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
 }
 
 #[cfg(windows)]
@@ -3971,8 +4049,8 @@ fn header_date_field_uses_cached_result() {
 
 #[test]
 fn header_unsupported_field_is_not_implemented() {
-    let src = create_hf("hdr-toc-src", 1, "", &[("default", "")], &[]);
-    let doc = insert_hf_field(&src, "default", "header", " TOC ", Some("x"));
+    let src = create_hf("hdr-index-src", 1, "", &[("default", "")], &[]);
+    let doc = insert_hf_field(&src, "default", "header", " INDEX ", Some("x"));
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
@@ -5187,10 +5265,8 @@ fn table_cell_theme_fill_wins_last_row_first_col_corner() {
     );
 }
 
-#[cfg(windows)]
-#[test]
-fn table_style_theme_fill_shade_is_not_implemented() {
-    let src = tmp("style-theme-fill-shade");
+fn themed_empty_table(tag: &str) -> std::path::PathBuf {
+    let src = tmp(tag);
     run_ok(json!({
         "schemaVersion": 1,
         "action": "create",
@@ -5201,6 +5277,24 @@ fn table_style_theme_fill_shade_is_not_implemented() {
             "theme": {}
         }
     }));
+    src
+}
+
+#[cfg(windows)]
+fn add_first_cell_shd(src: &std::path::Path, tag: &str, shd_attrs: &str) -> std::path::PathBuf {
+    let shd = format!(r#"<w:shd w:val="clear" {shd_attrs}/>"#);
+    rewrite_pkg_xml(src, tag, "word/document.xml", |xml| {
+        xml.replacen("<w:tcPr>", &format!("<w:tcPr>{shd}"), 1)
+    })
+}
+
+
+
+/// Official typo: only tblStylePr/wholeTable does not paint cell fill.
+#[cfg(windows)]
+#[test]
+fn table_style_whole_table_theme_fill_shade_matches_plain_grid() {
+    let src = themed_empty_table("style-theme-fill-shade");
     let styled = add_table_style(
         &src,
         "style",
@@ -5220,8 +5314,905 @@ fn table_style_theme_fill_shade_is_not_implemented() {
             "style": "style:ThemeShade"
         }]),
     );
+    let plain = themed_empty_table("style-theme-fill-shade-plain");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&plain, "page:1").unwrap());
+    assert_eq!(a, b, "wholeTable-only themeFillShade typo-identical to plain grid");
+    assert_eq!(pixel(&a, 794, 144, 123), [255, 255, 255], "first cell stays unfilled");
+}
+
+/// Official typo: accent1+shade=80 is explicit 244061 ([36,64,97]).
+#[cfg(windows)]
+#[test]
+fn table_cell_theme_fill_shade_80_matches_explicit() {
+    let src = themed_empty_table("cell-theme-shade80");
+    let doc = add_first_cell_shd(
+        &src,
+        "shd",
+        r#"w:themeFill="accent1" w:themeFillShade="80""#,
+    );
+    let exp = add_first_cell_shd(&src, "ex", r#"w:fill="244061""#);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "cell themeFillShade 80 typo-identical to 244061");
+    assert_eq!(pixel(&a, 794, 144, 123), [36, 64, 97]);
+    assert_eq!(pixel(&a, 794, 240, 123), [255, 255, 255], "other cell");
+}
+
+/// Official typo: accent1+tint=80 is explicit A6BFDD ([166,191,221]).
+#[cfg(windows)]
+#[test]
+fn table_cell_theme_fill_tint_80_matches_explicit() {
+    let src = themed_empty_table("cell-theme-tint80");
+    let doc = add_first_cell_shd(
+        &src,
+        "shd",
+        r#"w:themeFill="accent1" w:themeFillTint="80""#,
+    );
+    let exp = add_first_cell_shd(&src, "ex", r#"w:fill="A6BFDD""#);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "cell themeFillTint 80 typo-identical to A6BFDD");
+    assert_eq!(pixel(&a, 794, 144, 123), [166, 191, 221]);
+}
+
+/// Official typo: accent2+shade=80 is [99,36,35].
+#[cfg(windows)]
+#[test]
+fn table_cell_theme_fill_accent2_shade_80_matches_explicit() {
+    let src = themed_empty_table("cell-theme-a2-shade80");
+    let doc = add_first_cell_shd(
+        &src,
+        "shd",
+        r#"w:themeFill="accent2" w:themeFillShade="80""#,
+    );
+    let exp = add_first_cell_shd(&src, "ex", r#"w:fill="632423""#);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b);
+    assert_eq!(pixel(&a, 794, 144, 123), [99, 36, 35]);
+}
+
+/// Official typo: firstRow style + look firstRow matches the cell fill, second row white.
+#[cfg(windows)]
+#[test]
+fn table_style_first_row_theme_fill_shade_80_matches_explicit() {
+    let src = themed_empty_table("style-first-shade80");
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="FrShade">"#,
+            r#"<w:name w:val="FrShade"/>"#,
+            r#"<w:tblStylePr w:type="firstRow">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:FrShade",
+            "look": {
+                "firstRow": true,
+                "lastRow": false,
+                "firstColumn": false,
+                "lastColumn": false,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(pixel(&rgb, 794, 144, 123), [36, 64, 97], "first row first cell");
+    assert_eq!(pixel(&rgb, 794, 240, 123), [36, 64, 97], "first row second cell");
+    assert_eq!(pixel(&rgb, 794, 144, 141), [255, 255, 255], "second row");
+}
+
+/// Official typo: style-root w:tcPr shade matches the cell fill on every cell.
+#[cfg(windows)]
+#[test]
+fn table_style_root_tcpr_theme_fill_shade_80_matches_explicit() {
+    let src = themed_empty_table("style-root-shade80");
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="RootShade">"#,
+            r#"<w:name w:val="RootShade"/>"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/></w:tcPr>"#,
+            r#"</w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:RootShade",
+            "look": {
+                "firstRow": false,
+                "lastRow": false,
+                "firstColumn": false,
+                "lastColumn": false,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(pixel(&rgb, 794, 144, 123), [36, 64, 97]);
+    assert_eq!(pixel(&rgb, 794, 240, 123), [36, 64, 97]);
+    assert_eq!(pixel(&rgb, 794, 144, 141), [36, 64, 97]);
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_theme_fill_shade_and_tint_together_tint_wins() {
+    let src = themed_empty_table("cell-theme-shade-tint");
+    let shade_first = add_first_cell_shd(
+        &src,
+        "sf",
+        r#"w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80""#,
+    );
+    let tint_first = add_first_cell_shd(
+        &src,
+        "tf",
+        r#"w:themeFill="accent1" w:themeFillTint="80" w:themeFillShade="80""#,
+    );
+    let exp = add_first_cell_shd(&src, "ex", r#"w:fill="A6BFDD""#);
+    let (_, _, a) = decode_png(&export(&shade_first, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&tint_first, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, c, "cell shade then tint typo-identical to A6BFDD");
+    assert_eq!(b, c, "cell tint then shade typo-identical to A6BFDD");
+    assert_eq!(pixel(&a, 794, 144, 123), [166, 191, 221]);
+}
+
+#[cfg(windows)]
+fn themed_hello(tag: &str) -> std::path::PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "Hello" }],
+            "theme": {}
+        }
+    }));
+    src
+}
+
+/// Official typo: run themeColor+themeShade=80 is explicit 244061 ([36,64,97]).
+/// Stale val is ignored. themeTint=80 is A6BFDD. Both shade+tint: tint wins.
+#[cfg(windows)]
+#[test]
+fn run_theme_shade_80_matches_explicit() {
+    let src = themed_hello("run-theme-shade80");
+    let doc = inject_run_rpr(
+        &src,
+        "shade",
+        r#"<w:color w:themeColor="accent1" w:themeShade="80"/>"#,
+        "Hello",
+    );
+    let stale = inject_run_rpr(
+        &src,
+        "stale",
+        r#"<w:color w:val="FF0000" w:themeColor="accent1" w:themeShade="80"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:color w:val="244061"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&stale, "page:1").unwrap());
+    assert_eq!(a, b, "run themeShade 80 typo-identical to 244061");
+    assert_eq!(c, b, "stale val does not override themeColor+themeShade");
+}
+
+#[cfg(windows)]
+#[test]
+fn run_theme_tint_80_matches_explicit() {
+    let src = themed_hello("run-theme-tint80");
+    let doc = inject_run_rpr(
+        &src,
+        "tint",
+        r#"<w:color w:themeColor="accent1" w:themeTint="80"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:color w:val="A6BFDD"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "run themeTint 80 typo-identical to A6BFDD");
+}
+
+#[cfg(windows)]
+#[test]
+fn run_theme_accent2_shade_80_matches_explicit() {
+    let src = themed_hello("run-theme-a2-s80");
+    let doc = inject_run_rpr(
+        &src,
+        "shade",
+        r#"<w:color w:themeColor="accent2" w:themeShade="80"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:color w:val="632423"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "run accent2 themeShade 80 typo-identical to 632423");
+}
+
+#[cfg(windows)]
+#[test]
+fn run_theme_shade_and_tint_together_tint_wins() {
+    let src = themed_hello("run-theme-both");
+    let shade_first = inject_run_rpr(
+        &src,
+        "sf",
+        r#"<w:color w:themeColor="accent1" w:themeShade="80" w:themeTint="80"/>"#,
+        "Hello",
+    );
+    let tint_first = inject_run_rpr(
+        &src,
+        "tf",
+        r#"<w:color w:themeColor="accent1" w:themeTint="80" w:themeShade="80"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:color w:val="A6BFDD"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&shade_first, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&tint_first, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, c, "shade then tint typo-identical to A6BFDD");
+    assert_eq!(b, c, "tint then shade typo-identical to A6BFDD");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_theme_fill_shade_80_matches_explicit() {
+    let src = themed_hello("para-theme-shade80");
+    let doc = inject_ppr_child(
+        &src,
+        "shd",
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/>"#,
+    );
+    let stale = inject_ppr_child(
+        &src,
+        "stale",
+        r#"<w:shd w:val="clear" w:fill="FF0000" w:themeFill="accent1" w:themeFillShade="80"/>"#,
+    );
+    let exp = inject_ppr_child(&src, "ex", r#"<w:shd w:val="clear" w:fill="244061"/>"#);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&stale, "page:1").unwrap());
+    assert_eq!(a, b, "para themeFillShade 80 typo-identical to 244061");
+    assert_eq!(c, b, "stale fill does not override themeFill+themeFillShade");
+    assert_eq!(pixel(&a, 794, 400, 104), [36, 64, 97]);
+}
+
+#[cfg(windows)]
+#[test]
+fn para_theme_fill_tint_80_matches_explicit() {
+    let src = themed_hello("para-theme-tint80");
+    let doc = inject_ppr_child(
+        &src,
+        "shd",
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80"/>"#,
+    );
+    let exp = inject_ppr_child(&src, "ex", r#"<w:shd w:val="clear" w:fill="A6BFDD"/>"#);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "para themeFillTint 80 typo-identical to A6BFDD");
+    assert_eq!(pixel(&a, 794, 400, 104), [166, 191, 221]);
+}
+
+#[cfg(windows)]
+#[test]
+fn para_theme_fill_accent1_matches_explicit() {
+    let src = themed_hello("para-theme-a1");
+    let doc = inject_ppr_child(&src, "shd", r#"<w:shd w:val="clear" w:themeFill="accent1"/>"#);
+    let exp = inject_ppr_child(&src, "ex", r#"<w:shd w:val="clear" w:fill="4F81BD"/>"#);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "para themeFill accent1 typo-identical to 4F81BD");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_theme_fill_shade_and_tint_together_tint_wins() {
+    let src = themed_hello("para-theme-both");
+    let shade_first = inject_ppr_child(
+        &src,
+        "sf",
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80"/>"#,
+    );
+    let tint_first = inject_ppr_child(
+        &src,
+        "tf",
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80" w:themeFillShade="80"/>"#,
+    );
+    let exp = inject_ppr_child(&src, "ex", r#"<w:shd w:val="clear" w:fill="A6BFDD"/>"#);
+    let (_, _, a) = decode_png(&export(&shade_first, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&tint_first, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, c, "para shade then tint typo-identical to A6BFDD");
+    assert_eq!(b, c, "para tint then shade typo-identical to A6BFDD");
+}
+
+#[cfg(windows)]
+#[test]
+fn run_themeless_theme_shade_stays_ni() {
+    let src = create_text("run-themeless-shade-src", "Hello");
+    let doc = inject_run_rpr(
+        &src,
+        "shade",
+        r#"<w:color w:themeColor="accent1" w:themeShade="80"/>"#,
+        "Hello",
+    );
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+fn add_and_apply_pstyle(
+    src: &std::path::Path,
+    tag: &str,
+    style_id: &str,
+    inner: &str,
+) -> std::path::PathBuf {
+    let style_xml = format!(
+        concat!(
+            r#"<w:style w:type="paragraph" w:styleId="{id}">"#,
+            r#"<w:name w:val="{id}"/>"#,
+            r#"<w:basedOn w:val="Normal"/>"#,
+            r#"<w:qFormat/>"#,
+            "{inner}",
+            "</w:style>",
+        ),
+        id = style_id,
+        inner = inner,
+    );
+    let styled = add_table_style(src, &format!("{tag}-style"), &style_xml);
+    inject_ppr_child(&styled, tag, &format!(r#"<w:pStyle w:val="{style_id}"/>"#))
+}
+
+/// Official typo: paragraph style pPr themeFillShade=80 is typo-identical to
+/// body explicit fill 244061, including a stale fill on the style shd.
+#[cfg(windows)]
+#[test]
+fn para_style_theme_fill_shade_80_matches_explicit() {
+    let src = themed_hello("pstyle-theme-shade80");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "shd",
+        "PShd80",
+        r#"<w:pPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/></w:pPr>"#,
+    );
+    let stale = add_and_apply_pstyle(
+        &src,
+        "stale",
+        "PShd80s",
+        r#"<w:pPr><w:shd w:val="clear" w:fill="FF0000" w:themeFill="accent1" w:themeFillShade="80"/></w:pPr>"#,
+    );
+    let exp = add_and_apply_pstyle(
+        &src,
+        "ex",
+        "PShdEx",
+        r#"<w:pPr><w:shd w:val="clear" w:fill="244061"/></w:pPr>"#,
+    );
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&stale, "page:1").unwrap());
+    assert_eq!(a, b, "para style themeFillShade 80 typo-identical to 244061");
+    assert_eq!(c, b, "stale style fill does not override themeFill+shade");
+    assert_eq!(pixel(&a, 794, 400, 104), [36, 64, 97]);
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_theme_fill_tint_80_matches_explicit() {
+    let src = themed_hello("pstyle-theme-tint80");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "shd",
+        "PTint80",
+        r#"<w:pPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80"/></w:pPr>"#,
+    );
+    let exp = add_and_apply_pstyle(
+        &src,
+        "ex",
+        "PTintEx",
+        r#"<w:pPr><w:shd w:val="clear" w:fill="A6BFDD"/></w:pPr>"#,
+    );
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "para style themeFillTint 80 typo-identical to A6BFDD");
+    assert_eq!(pixel(&a, 794, 400, 104), [166, 191, 221]);
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_theme_fill_both_tint_wins() {
+    let src = themed_hello("pstyle-theme-both");
+    let shade_first = add_and_apply_pstyle(
+        &src,
+        "sf",
+        "PBothS",
+        r#"<w:pPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80"/></w:pPr>"#,
+    );
+    let tint_first = add_and_apply_pstyle(
+        &src,
+        "tf",
+        "PBothT",
+        r#"<w:pPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80" w:themeFillShade="80"/></w:pPr>"#,
+    );
+    let exp = add_and_apply_pstyle(
+        &src,
+        "ex",
+        "PBothEx",
+        r#"<w:pPr><w:shd w:val="clear" w:fill="A6BFDD"/></w:pPr>"#,
+    );
+    let (_, _, a) = decode_png(&export(&shade_first, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&tint_first, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, c, "para style shade then tint typo-identical to A6BFDD");
+    assert_eq!(b, c, "para style tint then shade typo-identical to A6BFDD");
+}
+
+/// Official typo: paragraph style rPr themeShade=80 is typo-identical to
+/// explicit run color 244061; stale val is ignored; both attrs tint-win.
+#[cfg(windows)]
+#[test]
+fn para_style_run_theme_shade_80_matches_explicit() {
+    let src = themed_hello("pstyle-rpr-shade80");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "c",
+        "CShd80",
+        r#"<w:rPr><w:color w:themeColor="accent1" w:themeShade="80"/></w:rPr>"#,
+    );
+    let stale = add_and_apply_pstyle(
+        &src,
+        "stale",
+        "CShd80s",
+        r#"<w:rPr><w:color w:val="FF0000" w:themeColor="accent1" w:themeShade="80"/></w:rPr>"#,
+    );
+    let exp = add_and_apply_pstyle(
+        &src,
+        "ex",
+        "CShdEx",
+        r#"<w:rPr><w:color w:val="244061"/></w:rPr>"#,
+    );
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&stale, "page:1").unwrap());
+    assert_eq!(a, b, "para style rPr themeShade 80 typo-identical to 244061");
+    assert_eq!(c, b, "stale style val does not override themeColor+themeShade");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_run_theme_tint_80_matches_explicit() {
+    let src = themed_hello("pstyle-rpr-tint80");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "c",
+        "CTint80",
+        r#"<w:rPr><w:color w:themeColor="accent1" w:themeTint="80"/></w:rPr>"#,
+    );
+    let both_s = add_and_apply_pstyle(
+        &src,
+        "sf",
+        "CBothS",
+        r#"<w:rPr><w:color w:themeColor="accent1" w:themeShade="80" w:themeTint="80"/></w:rPr>"#,
+    );
+    let both_t = add_and_apply_pstyle(
+        &src,
+        "tf",
+        "CBothT",
+        r#"<w:rPr><w:color w:themeColor="accent1" w:themeTint="80" w:themeShade="80"/></w:rPr>"#,
+    );
+    let exp = add_and_apply_pstyle(
+        &src,
+        "ex",
+        "CTintEx",
+        r#"<w:rPr><w:color w:val="A6BFDD"/></w:rPr>"#,
+    );
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&both_s, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&both_t, "page:1").unwrap());
+    assert_eq!(a, b, "para style rPr themeTint 80 typo-identical to A6BFDD");
+    assert_eq!(c, b, "para style rPr shade then tint typo-identical to A6BFDD");
+    assert_eq!(d, b, "para style rPr tint then shade typo-identical to A6BFDD");
+}
+
+/// Official typo: run shd uses the highlight typo line box of the run
+/// (Hello: 72.02,72.0,95.18,85.46 pt), not the paragraph content width.
+/// themeFillShade=80 typo-identical to explicit 244061.
+#[cfg(windows)]
+#[test]
+fn run_shd_theme_fill_shade_80_matches_explicit() {
+    let src = themed_hello("run-shd-shade80");
+    let doc = inject_run_rpr(
+        &src,
+        "shd",
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="244061"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "run shd themeFillShade 80 typo-identical to 244061");
+    assert_eq!(pixel(&a, 794, 100, 104), [36, 64, 97]);
+    assert_eq!(pixel(&a, 794, 400, 104), [255, 255, 255], "run shd is not para-wide");
+}
+
+#[cfg(windows)]
+#[test]
+fn run_shd_theme_fill_tint_80_matches_explicit() {
+    let src = themed_hello("run-shd-tint80");
+    let doc = inject_run_rpr(
+        &src,
+        "shd",
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80"/>"#,
+        "Hello",
+    );
+    let both = inject_run_rpr(
+        &src,
+        "both",
+        r#"<w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="A6BFDD"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&both, "page:1").unwrap());
+    assert_eq!(a, b, "run shd themeFillTint 80 typo-identical to A6BFDD");
+    assert_eq!(c, b, "run shd shade+tint typo-identical to tint");
+    assert_eq!(pixel(&a, 794, 100, 104), [166, 191, 221]);
+    assert_eq!(pixel(&a, 794, 400, 104), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn run_shd_covers_only_the_run_typo_width() {
+    let src = themed_hello("run-shd-he");
+    let hello = inject_run_rpr(&src, "hello", r#"<w:shd w:val="clear" w:fill="EAF1FB"/>"#, "Hello");
+    let he = rewrite_document_xml(&src, "he", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            concat!(
+                r#"<w:r><w:rPr><w:shd w:val="clear" w:fill="EAF1FB"/></w:rPr><w:t>He</w:t></w:r>"#,
+                "<w:r><w:t>llo</w:t></w:r>",
+            ),
+            1,
+        )
+    });
+    let fill = [0xEAu8, 0xF1, 0xFB];
+    let (_, _, a) = decode_png(&export(&hello, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&he, "page:1").unwrap());
+    let ha = highlight_fill_box(&a, fill, 16).expect("Hello run shd fill");
+    let hb = highlight_fill_box(&b, fill, 16).expect("He run shd fill");
+    assert!(ha.0 <= 97 && ha.1 <= 97, "Hello run shd starts at typo line, {ha:?}");
+    assert!(ha.2 >= 120 && ha.3 >= 110, "Hello run shd covers typo box, {ha:?}");
+    assert!(hb.0 <= 97 && hb.1 <= 97, "He run shd starts at typo line, {hb:?}");
+    assert!(hb.2 < ha.2, "He run shd is narrower than Hello, he={hb:?} hello={ha:?}");
+    assert_eq!(pixel(&a, 794, 400, 104), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn run_shd_plus_highlight_matches_highlight() {
+    // Official typo: highlight wins over shd, either attribute order,
+    // typo-identical to highlight-only (Hello yellow typo line box).
+    let src = themed_hello("run-shd-hl");
+    let hl_then_shd = inject_run_rpr(
+        &src,
+        "hl-shd",
+        r#"<w:highlight w:val="yellow"/><w:shd w:val="clear" w:fill="EAF1FB"/>"#,
+        "Hello",
+    );
+    let shd_then_hl = inject_run_rpr(
+        &src,
+        "shd-hl",
+        r#"<w:shd w:val="clear" w:fill="EAF1FB"/><w:highlight w:val="yellow"/>"#,
+        "Hello",
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:highlight w:val="yellow"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&hl_then_shd, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&shd_then_hl, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, c, "highlight then shd typo-identical to highlight");
+    assert_eq!(b, c, "shd then highlight typo-identical to highlight");
+}
+
+/// Official typo: paragraph style rPr shd typo-identical to body run shd
+/// (Hello typo line box, not paragraph content width).
+#[cfg(windows)]
+#[test]
+fn para_style_rpr_shd_shade_80_matches_explicit() {
+    let src = themed_hello("pstyle-rpr-shd80");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "shd",
+        "PRprShd80",
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/></w:rPr>"#,
+    );
+    let stale = add_and_apply_pstyle(
+        &src,
+        "stale",
+        "PRprShd80s",
+        r#"<w:rPr><w:shd w:val="clear" w:fill="FF0000" w:themeFill="accent1" w:themeFillShade="80"/></w:rPr>"#,
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="244061"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&stale, "page:1").unwrap());
+    assert_eq!(a, b, "para style rPr themeFillShade 80 typo-identical to run 244061");
+    assert_eq!(c, b, "stale style rPr fill does not override themeFill+shade");
+    assert_eq!(pixel(&a, 794, 100, 104), [36, 64, 97]);
+    assert_eq!(pixel(&a, 794, 400, 104), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_rpr_shd_tint_80_matches_explicit() {
+    let src = themed_hello("pstyle-rpr-shd-tint80");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "shd",
+        "PRprTint80",
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80"/></w:rPr>"#,
+    );
+    let both = add_and_apply_pstyle(
+        &src,
+        "both",
+        "PRprBoth",
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80"/></w:rPr>"#,
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="A6BFDD"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&both, "page:1").unwrap());
+    assert_eq!(a, b, "para style rPr themeFillTint 80 typo-identical to run A6BFDD");
+    assert_eq!(c, b, "para style rPr shd shade+tint typo-identical to tint");
+    assert_eq!(pixel(&a, 794, 400, 104), [255, 255, 255]);
+}
+
+/// Official typo: character style rPr shd typo-identical to body run shd.
+#[cfg(windows)]
+#[test]
+fn char_style_rpr_shd_shade_80_matches_explicit() {
+    let src = themed_hello("cstyle-rpr-shd80");
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="CRprShd80">"#,
+        r#"<w:name w:val="CRprShd80"/>"#,
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let stale_style = concat!(
+        r#"<w:style w:type="character" w:styleId="CRprShd80s">"#,
+        r#"<w:name w:val="CRprShd80s"/>"#,
+        r#"<w:rPr><w:shd w:val="clear" w:fill="FF0000" w:themeFill="accent1" w:themeFillShade="80"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let doc = inject_char_style_run(&src, "shd", "Hello", style, r#"<w:rStyle w:val="CRprShd80"/>"#);
+    let stale = inject_char_style_run(&src, "stale", "Hello", stale_style, r#"<w:rStyle w:val="CRprShd80s"/>"#);
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="244061"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&stale, "page:1").unwrap());
+    assert_eq!(a, b, "char style rPr themeFillShade 80 typo-identical to run 244061");
+    assert_eq!(c, b, "stale char style fill does not override themeFill+shade");
+    assert_eq!(pixel(&a, 794, 100, 104), [36, 64, 97]);
+    assert_eq!(pixel(&a, 794, 400, 104), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn char_style_rpr_shd_tint_80_matches_explicit() {
+    let src = themed_hello("cstyle-rpr-shd-tint80");
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="CRprTint80">"#,
+        r#"<w:name w:val="CRprTint80"/>"#,
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let both_style = concat!(
+        r#"<w:style w:type="character" w:styleId="CRprBoth">"#,
+        r#"<w:name w:val="CRprBoth"/>"#,
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let doc = inject_char_style_run(&src, "shd", "Hello", style, r#"<w:rStyle w:val="CRprTint80"/>"#);
+    let both = inject_char_style_run(&src, "both", "Hello", both_style, r#"<w:rStyle w:val="CRprBoth"/>"#);
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="A6BFDD"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&both, "page:1").unwrap());
+    assert_eq!(a, b, "char style rPr themeFillTint 80 typo-identical to run A6BFDD");
+    assert_eq!(c, b, "char style rPr shd shade+tint typo-identical to tint");
+}
+
+#[cfg(windows)]
+#[test]
+fn char_style_rpr_shd_keeps_fill_when_run_sets_color() {
+    let src = themed_hello("cstyle-rpr-shd-color");
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="CRprShdC">"#,
+        r#"<w:name w:val="CRprShdC"/>"#,
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let doc = inject_char_style_run(
+        &src,
+        "color",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="CRprShdC"/><w:color w:val="FF0000"/>"#,
+    );
+    let exp_fill = inject_run_rpr(
+        &src,
+        "ex",
+        r#"<w:shd w:val="clear" w:fill="244061"/><w:color w:val="FF0000"/>"#,
+        "Hello",
+    );
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp_fill, "page:1").unwrap());
+    assert_eq!(a, b, "char style shd plus run color typo-identical to explicit shd+color");
+    assert_eq!(pixel(&a, 794, 100, 104), [36, 64, 97]);
+}
+
+#[cfg(windows)]
+#[test]
+fn char_style_rpr_highlight_is_plain_noop() {
+    // Official typo: character style rPr highlight does not paint;
+    // typo-identical to omitted highlight / plain Hello.
+    let src = themed_hello("cstyle-rpr-hl");
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="CRprHl">"#,
+        r#"<w:name w:val="CRprHl"/>"#,
+        r#"<w:rPr><w:highlight w:val="yellow"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let doc = inject_char_style_run(&src, "hl", "Hello", style, r#"<w:rStyle w:val="CRprHl"/>"#);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(a, b, "char style highlight typo-identical to plain Hello");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_rpr_highlight_matches_run() {
+    let src = themed_hello("pstyle-rpr-hl");
+    let yellow = add_and_apply_pstyle(
+        &src,
+        "hy",
+        "PHlY",
+        r#"<w:rPr><w:highlight w:val="yellow"/></w:rPr>"#,
+    );
+    let green = add_and_apply_pstyle(
+        &src,
+        "hg",
+        "PHlG",
+        r#"<w:rPr><w:highlight w:val="green"/></w:rPr>"#,
+    );
+    let none = add_and_apply_pstyle(
+        &src,
+        "hn",
+        "PHlN",
+        r#"<w:rPr><w:highlight w:val="none"/></w:rPr>"#,
+    );
+    let exp_y = inject_run_rpr(&src, "exy", r#"<w:highlight w:val="yellow"/>"#, "Hello");
+    let exp_g = inject_run_rpr(&src, "exg", r#"<w:highlight w:val="green"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&yellow, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp_y, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&green, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&exp_g, "page:1").unwrap());
+    let (_, _, e) = decode_png(&export(&none, "page:1").unwrap());
+    let (_, _, f) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(a, b, "para style yellow typo-identical to run yellow");
+    assert_eq!(c, d, "para style green typo-identical to run green");
+    assert_eq!(e, f, "para style highlight none typo-identical to omitted");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_highlight_plus_run_highlight_run_wins() {
+    let src = themed_hello("pstyle-hl-run-hl");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "base",
+        "PHlY2",
+        r#"<w:rPr><w:highlight w:val="yellow"/></w:rPr>"#,
+    );
+    let doc = inject_run_rpr(&doc, "ov", r#"<w:highlight w:val="green"/>"#, "Hello");
+    let exp = inject_run_rpr(&src, "ex", r#"<w:highlight w:val="green"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "run highlight typo-identical over para style highlight");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_highlight_plus_run_shd_highlight_wins() {
+    let src = themed_hello("pstyle-hl-run-shd");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "base",
+        "PHlY3",
+        r#"<w:rPr><w:highlight w:val="yellow"/></w:rPr>"#,
+    );
+    let doc = inject_run_rpr(&doc, "ov", r#"<w:shd w:val="clear" w:fill="EAF1FB"/>"#, "Hello");
+    let exp = inject_run_rpr(&src, "ex", r#"<w:highlight w:val="yellow"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "para style highlight typo-identical over run shd");
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_shd_plus_run_highlight_highlight_wins() {
+    let src = themed_hello("pstyle-shd-run-hl");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "base",
+        "PShdHl",
+        r#"<w:rPr><w:shd w:val="clear" w:fill="EAF1FB"/></w:rPr>"#,
+    );
+    let doc = inject_run_rpr(&doc, "ov", r#"<w:highlight w:val="yellow"/>"#, "Hello");
+    let exp = inject_run_rpr(&src, "ex", r#"<w:highlight w:val="yellow"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "run highlight typo-identical over para style shd");
+}
+
+#[cfg(windows)]
+#[test]
+fn char_style_highlight_plus_run_shd_matches_run_shd() {
+    let src = themed_hello("cstyle-hl-run-shd");
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="CHlShd">"#,
+        r#"<w:name w:val="CHlShd"/>"#,
+        r#"<w:rPr><w:highlight w:val="yellow"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let doc = inject_char_style_run(
+        &src,
+        "stack",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="CHlShd"/><w:shd w:val="clear" w:fill="EAF1FB"/>"#,
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="EAF1FB"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "char style highlight is a no-op under run shd");
+}
+
+#[cfg(windows)]
+#[test]
+fn char_style_highlight_plus_run_color_has_no_fill() {
+    let src = themed_hello("cstyle-hl-run-color");
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="CHlCol">"#,
+        r#"<w:name w:val="CHlCol"/>"#,
+        r#"<w:rPr><w:highlight w:val="yellow"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let doc = inject_char_style_run(
+        &src,
+        "color",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="CHlCol"/><w:color w:val="FF0000"/>"#,
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:color w:val="FF0000"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "char style highlight plus run color typo-identical to color only");
 }
 
 #[cfg(windows)]
@@ -5455,7 +6446,8 @@ fn inject_nested_table(src: &std::path::Path, tag: &str, inner_cell: &str, depth
                 "<w:tbl>{pr}<w:tblGrid><w:gridCol w:w=\"720\"/></w:tblGrid><w:tr><w:tc>{nested}<w:p/></w:tc></w:tr></w:tbl>"
             );
         }
-        format!("{}{}{}", &xml[..pos], nested, &xml[pos..])
+        // Official Word requires a paragraph after a nested table in the cell.
+        format!("{}{}<w:p/>{}", &xml[..pos], nested, &xml[pos..])
     })
 }
 
@@ -5521,9 +6513,40 @@ fn nested_table_eight_levels_is_drawn() {
 
 #[cfg(windows)]
 #[test]
-fn nested_table_nine_levels_is_not_implemented() {
-    let src = create_empty_table("tbl-nest9-0", 2, 2);
-    let doc = inject_nested_table(&src, "nest9", "<w:p/>", 9);
+fn nested_table_nine_and_ten_match_one_level() {
+    // Official typo: 0-margin borderless 720-twip nested tables at depths
+    // 1, 8, 9, and 10 are typo-identical (trailing empty after the nest
+    // adds no typo line; wrapper levels do not stack extra height).
+    let src = create_empty_table("tbl-nest-depth-0", 2, 2);
+    let inner_a = concat!(
+        "<w:p><w:r><w:rPr>",
+        r#"<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>"#,
+        "</w:rPr><w:t>A</w:t></w:r></w:p>",
+    );
+    let d1 = inject_nested_table(&src, "nest-d1", inner_a, 1);
+    let d8 = inject_nested_table(&src, "nest-d8", inner_a, 8);
+    let d9 = inject_nested_table(&src, "nest-d9", inner_a, 9);
+    let d10 = inject_nested_table(&src, "nest-d10", inner_a, 10);
+    let (_, _, a) = decode_png(&export(&d1, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&d8, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&d9, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&d10, "page:1").unwrap());
+    assert_eq!(a, b, "8-level nest typo-identical to 1-level");
+    assert_eq!(c, b, "9-level nest typo-identical to 8-level");
+    assert_eq!(d, b, "10-level nest typo-identical to 8-level");
+    let (x, y, w, h) = ink_box(&a, 794, 1123);
+    assert_eq!((x, y), (96, 114), "box=({x},{y},{w},{h})");
+    assert!(h > 38, "nested table should grow the row, got h={h}");
+    let plain = decode_png(&export(&src, "page:1").unwrap());
+    let ph = ink_box(&plain.2, 794, 1123).3;
+    assert!(h > ph, "nest should be taller than the plain 2x2, nest={h} plain={ph}");
+}
+
+#[cfg(windows)]
+#[test]
+fn nested_table_eleven_levels_is_not_implemented() {
+    let src = create_empty_table("tbl-nest11-0", 2, 2);
+    let doc = inject_nested_table(&src, "nest11", "<w:p/>", 11);
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
@@ -5631,10 +6654,105 @@ fn body_date_field_uses_cached_result() {
 #[cfg(windows)]
 #[test]
 fn body_unsupported_field_is_not_implemented() {
-    let src = create_text("body-toc", "");
-    let doc = insert_body_field(&src, &first_para_id(&src), " TOC ", Some("x"));
+    let src = create_text("body-index", "");
+    let doc = insert_body_field(&src, &first_para_id(&src), " INDEX ", Some("x"));
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn body_toc_cached_x_matches_plain_x() {
+    let plain = create_text("toc-plain-x", "x");
+    let src = create_text("toc-body-x", "");
+    let doc = insert_body_field(&src, &first_para_id(&src), " TOC ", Some("x"));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&a, 794, 1123), ink_box(&b, 794, 1123));
+    assert_eq!(a, b, "cached body TOC x should typo-match plain x");
+}
+
+#[cfg(windows)]
+#[test]
+fn body_toc_default_switches_match_plain_x() {
+    let plain = create_text("toc-plain-o13", "x");
+    let src = create_text("toc-body-o13", "");
+    let doc = insert_body_field(
+        &src,
+        &first_para_id(&src),
+        r#" TOC \o "1-3" \h \z \u"#,
+        Some("x"),
+    );
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&a, 794, 1123), ink_box(&b, 794, 1123));
+    assert_eq!(a, b, "default TOC switches should typo-match cached x");
+}
+
+#[cfg(windows)]
+#[test]
+fn body_empty_toc_after_hello_matches_hello() {
+    let hello = create_text("toc-hello-plain", "Hello");
+    let src = create_text("toc-hello-src", "Hello");
+    let doc = apply_ops(
+        &src,
+        json!([{ "op": "insertToc", "id": first_para_id(&src), "kind": "toc" }]),
+    );
+    let (_, _, a) = decode_png(&export(&hello, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&a, 794, 1123), ink_box(&b, 794, 1123));
+    assert_eq!(a, b, "empty TOC after Hello should typo-match Hello");
+}
+
+#[cfg(windows)]
+#[test]
+fn header_toc_cached_x_matches_header_x() {
+    let plain = create_hf("hdr-plain-x", 1, "", &[("default", "x")], &[]);
+    let src = create_hf("hdr-toc-x-src", 1, "", &[("default", "")], &[]);
+    let doc = insert_hf_field(&src, "default", "header", " TOC ", Some("x"));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&a, 794, 1123), ink_box(&b, 794, 1123));
+    assert_eq!(a, b, "cached header TOC x should typo-match header x");
+}
+
+#[cfg(windows)]
+#[test]
+fn footer_toc_cached_x_matches_footer_x() {
+    let plain = create_with_footer("ftr-plain-x", "", "x");
+    let src = create_with_footer("ftr-toc-x-src", "", "");
+    let doc = insert_hf_field(&src, "default", "footer", " TOC ", Some("x"));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&a, 794, 1123), ink_box(&b, 794, 1123));
+    assert_eq!(a, b, "cached footer TOC x should typo-match footer x");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_toc_cached_x_is_not_implemented() {
+    let src = create_empty_table("cell-toc-x-src", 2, 2);
+    let doc = insert_body_field(
+        &src,
+        &first_table_cell_para_id(&src, false),
+        " TOC ",
+        Some("x"),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn toc_unmeasured_stacks_are_not_implemented() {
+    let src = create_text("toc-ni-src", "");
+    let pid = first_para_id(&src);
+    let tab = insert_body_field(&src, &pid, " TOC ", Some("Hello\t1"));
+    assert_eq!(export(&tab, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
+    let range = insert_body_field(&src, &pid, r#" TOC \o "1-9" "#, Some("x"));
+    assert_eq!(export(&range, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
+    let caption = insert_body_field(&src, &pid, r#" TOC \c "Figure" "#, Some("x"));
+    assert_eq!(export(&caption, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
 }
 
 #[cfg(windows)]
@@ -9859,7 +10977,7 @@ fn with_vert_align(src: &std::path::Path, tag: &str, val: &str) -> PathBuf {
 #[cfg(windows)]
 #[test]
 fn superscript_default_11pt_paints_smaller_and_raised() {
-    // Official 11 pt: script size floor(22*2/3)=14 hp (7 pt); typo baseline raised 4 pt (80 twip).
+    // Official 11 pt: script size floor(22*66/100)=14 hp (7 pt); typo baseline raised 4 pt (80 twip).
     let src = create_text("super-hello-src", "Hello");
     let doc = with_vert_align(&src, "super-hello", "superscript");
     let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
@@ -9946,18 +11064,282 @@ fn mixed_x_subscript_2_starts_at_x_typo_end() {
     assert_text_starts_at_from(&rgb, 96, 114, 102, 102);
 }
 
+fn with_sz_plain(src: &std::path::Path, tag: &str, sz: u32) -> PathBuf {
+    let needle = "<w:t>Hello</w:t>";
+    let markup = format!(
+        r#"<w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t>"#
+    );
+    rewrite_document_xml(src, tag, move |xml| xml.replacen(needle, &markup, 1))
+}
+
+fn with_sz_vert_align(src: &std::path::Path, tag: &str, sz: u32, val: &str) -> PathBuf {
+    let needle = "<w:t>Hello</w:t>";
+    let markup = format!(
+        r#"<w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:vertAlign w:val="{val}"/></w:rPr><w:t>Hello</w:t>"#
+    );
+    rewrite_document_xml(src, tag, move |xml| xml.replacen(needle, &markup, 1))
+}
+
 #[cfg(windows)]
 #[test]
-fn superscript_at_16pt_is_not_implemented() {
-    // Official y-offset is not a single rule across sizes; other sizes stay NI.
+fn superscript_at_16pt_paints_smaller_and_raised() {
+    // Official 16 pt: script size floor(32*66/100)=21 hp (10.5 pt), typo-identical
+    // to plain 10.5 pt; baseline raised 5 pt (100 twip). y-offset is a measured
+    // table, not a linear scale of the 11 pt 4 pt raise.
     let src = create_text("super-16pt-src", "Hello");
-    let doc = rewrite_document_xml(&src, "super-16pt", |xml| {
+    let doc = with_sz_vert_align(&src, "super-16pt", 32, "superscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 126, 96);
+    let base = with_sz_plain(&create_text("super-16pt-base-src", "Hello"), "super-16pt-base", 32);
+    let script = with_sz_plain(&create_text("super-16pt-script-src", "Hello"), "super-16pt-script", 21);
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, script_rgb) = decode_png(&export(&script, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, sw, sh) = ink_box(&rgb, 794, 1123);
+    let (_, _, rw, rh) = ink_box(&script_rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        b_bot > s_bot + 3,
+        "16 pt superscript should be raised ~5 pt, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert!(
+        b_bot <= s_bot + 10,
+        "do not use footnote line-top placement, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert_eq!(
+        (sw, sh),
+        (rw, rh),
+        "16 pt script glyphs should typo-match plain 10.5 pt, script=({sw},{sh}) plain10p5=({rw},{rh})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn subscript_at_16pt_paints_smaller_and_lowered() {
+    // Official 16 pt: same 10.5 pt glyphs; typo baseline lowered 1.5 pt (30 twip).
+    let src = create_text("sub-16pt-src", "Hello");
+    let doc = with_sz_vert_align(&src, "sub-16pt", 32, "subscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 130, 96);
+    let base = with_sz_plain(&create_text("sub-16pt-base-src", "Hello"), "sub-16pt-base", 32);
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        s_bot >= b_bot,
+        "16 pt subscript ink should not be raised, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        s_bot <= b_bot + 6,
+        "16 pt subscript lower is ~1.5 pt, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        sh + 1 < bh,
+        "script glyphs should be smaller than the 16 pt body, body_h={bh} script_h={sh}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_x_superscript_2_at_16pt_starts_at_x_typo_end() {
+    // Official 16 pt: x at typo origin, 2 (10.5 pt) starts at the typo end of x
+    // (~105.3 px), no extra kerning.
+    let src = create_text("x-super-2-16-src", "x2");
+    let doc = rewrite_document_xml(&src, "x-super-2-16", |xml| {
         xml.replacen(
-            "<w:t>Hello</w:t>",
-            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t>"#,
+            "<w:t>x2</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>x</w:t></w:r><w:r><w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:vertAlign w:val="superscript"/></w:rPr><w:t>2</w:t>"#,
             1,
         )
     });
+    let xonly = rewrite_document_xml(&create_text("x-super-2-16-x-src", "x"), "x-super-2-16-x", |xml| {
+        xml.replacen(
+            "<w:t>x</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>x</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, xrgb) = decode_png(&export(&xonly, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 126, 96);
+    let (xx, _, xw, _) = ink_box(&xrgb, 794, 1123);
+    let x_end = xx + xw;
+    // Official 16 pt: 2 starts at the typo end of x (~105.3 px). The 16 pt x
+    // ink occupies the same y band, so compare against a plain 16 pt x box.
+    assert_text_starts_at_from(&rgb, 96, 126, x_end, x_end);
+}
+
+#[cfg(windows)]
+#[test]
+fn mixed_x_subscript_2_at_16pt_starts_at_x_typo_end() {
+    // Official 16 pt: 2 starts at the typo end of x (~105.3 px) on the lowered baseline.
+    let src = create_text("x-sub-2-16-src", "x2");
+    let doc = rewrite_document_xml(&src, "x-sub-2-16", |xml| {
+        xml.replacen(
+            "<w:t>x2</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>x</w:t></w:r><w:r><w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t>"#,
+            1,
+        )
+    });
+    let xonly = rewrite_document_xml(&create_text("x-sub-2-16-x-src", "x"), "x-sub-2-16-x", |xml| {
+        xml.replacen(
+            "<w:t>x</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>x</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, xrgb) = decode_png(&export(&xonly, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 130, 96);
+    let (xx, _, xw, _) = ink_box(&xrgb, 794, 1123);
+    let x_end = xx + xw;
+    assert_text_starts_at_from(&rgb, 96, 130, x_end, x_end);
+}
+
+#[cfg(windows)]
+#[test]
+fn superscript_at_18pt_paints_eleven_point_five_and_raised() {
+    // Official 18 pt scripts typo-match plain 11.5 pt (23 hp), not floor(36*2/3)=12 pt.
+    // Baseline raised 6 pt (120 twip).
+    let src = create_text("super-18pt-src", "Hello");
+    let doc = with_sz_vert_align(&src, "super-18pt", 36, "superscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let base = with_sz_plain(&create_text("super-18pt-base-src", "Hello"), "super-18pt-base", 36);
+    let script = with_sz_plain(&create_text("super-18pt-script-src", "Hello"), "super-18pt-script", 23);
+    let twelve = with_sz_plain(&create_text("super-18pt-12-src", "Hello"), "super-18pt-12", 24);
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, script_rgb) = decode_png(&export(&script, "page:1").unwrap());
+    let (_, _, twelve_rgb) = decode_png(&export(&twelve, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, sw, sh) = ink_box(&rgb, 794, 1123);
+    let (_, _, rw, rh) = ink_box(&script_rgb, 794, 1123);
+    let (_, _, tw, th) = ink_box(&twelve_rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        b_bot > s_bot + 4,
+        "18 pt superscript should be raised ~6 pt, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert!(
+        b_bot <= s_bot + 12,
+        "do not use footnote line-top placement, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert_eq!(
+        (sw, sh),
+        (rw, rh),
+        "18 pt script glyphs should typo-match plain 11.5 pt, script=({sw},{sh}) plain11p5=({rw},{rh})"
+    );
+    assert_ne!(
+        (sw, sh),
+        (tw, th),
+        "18 pt scripts must not use floor(2/3)=12 pt, script=({sw},{sh}) plain12=({tw},{th})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn subscript_at_18pt_paints_eleven_point_five_and_lowered() {
+    // Official 18 pt: same 11.5 pt glyphs; typo baseline lowered 2 pt (40 twip).
+    let src = create_text("sub-18pt-src", "Hello");
+    let doc = with_sz_vert_align(&src, "sub-18pt", 36, "subscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let base = with_sz_plain(&create_text("sub-18pt-base-src", "Hello"), "sub-18pt-base", 36);
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        s_bot >= b_bot,
+        "18 pt subscript ink should not be raised, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        s_bot <= b_bot + 6,
+        "18 pt subscript lower is ~2 pt, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        sh + 1 < bh,
+        "script glyphs should be smaller than the 18 pt body, body_h={bh} script_h={sh}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn superscript_at_28pt_paints_eighteen_point_and_raised() {
+    // Official 28 pt scripts typo-match plain 18 pt (36 hp), not floor(56*2/3)=18.5 pt.
+    // Baseline raised 9.5 pt (190 twip).
+    let src = create_text("super-28pt-src", "Hello");
+    let doc = with_sz_vert_align(&src, "super-28pt", 56, "superscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let base = with_sz_plain(&create_text("super-28pt-base-src", "Hello"), "super-28pt-base", 56);
+    let script = with_sz_plain(&create_text("super-28pt-script-src", "Hello"), "super-28pt-script", 36);
+    let eighteen5 = with_sz_plain(&create_text("super-28pt-18p5-src", "Hello"), "super-28pt-18p5", 37);
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, script_rgb) = decode_png(&export(&script, "page:1").unwrap());
+    let (_, _, e5_rgb) = decode_png(&export(&eighteen5, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, sw, sh) = ink_box(&rgb, 794, 1123);
+    let (_, _, rw, rh) = ink_box(&script_rgb, 794, 1123);
+    let (_, _, ew, eh) = ink_box(&e5_rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        b_bot > s_bot + 8,
+        "28 pt superscript should be raised ~9.5 pt, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert!(
+        b_bot <= s_bot + 18,
+        "do not use footnote line-top placement, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert_eq!(
+        (sw, sh),
+        (rw, rh),
+        "28 pt script glyphs should typo-match plain 18 pt, script=({sw},{sh}) plain18=({rw},{rh})"
+    );
+    assert_ne!(
+        (sw, sh),
+        (ew, eh),
+        "28 pt scripts must not use floor(2/3)=18.5 pt, script=({sw},{sh}) plain18p5=({ew},{eh})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn subscript_at_28pt_paints_eighteen_point_and_lowered() {
+    // Official 28 pt: same 18 pt glyphs; typo baseline lowered 2.5 pt (50 twip).
+    let src = create_text("sub-28pt-src", "Hello");
+    let doc = with_sz_vert_align(&src, "sub-28pt", 56, "subscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let base = with_sz_plain(&create_text("sub-28pt-base-src", "Hello"), "sub-28pt-base", 56);
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        s_bot >= b_bot,
+        "28 pt subscript ink should not be raised, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        s_bot <= b_bot + 8,
+        "28 pt subscript lower is ~2.5 pt, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        sh + 1 < bh,
+        "script glyphs should be smaller than the 28 pt body, body_h={bh} script_h={sh}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn superscript_at_15pt_is_not_implemented() {
+    // Official Super/Sub y-offset was measured at 11/14/16/18/20/22/28 pt only.
+    // Unmeasured sizes stay NI; do not interpolate the table.
+    let src = create_text("super-15pt-src", "Hello");
+    let doc = with_sz_vert_align(&src, "super-15pt", 30, "superscript");
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
@@ -10168,20 +11550,333 @@ fn small_caps_abc_paints_nine_point_uppercase() {
 
 #[cfg(windows)]
 #[test]
-fn small_caps_at_16pt_is_not_implemented() {
-    // Official size is measured at default 11 pt only; other sizes stay NI.
-    let src = create_text("smallcaps-16pt-src", "Hello");
-    let doc = rewrite_document_xml(&src, "smallcaps-16pt", |xml| {
+fn small_caps_hello_at_16pt_keeps_uppercase_and_shrinks_lowercase() {
+    // Official 16 pt: H stays 16 pt; ELLO is 13 pt (round(32*4/5)=26) starting
+    // at the typo end of H (~109.3 px), same typo baseline as 16 pt Hello.
+    let src = create_text("smallcaps-16-hello-src", "Hello");
+    let doc = rewrite_document_xml(&src, "smallcaps-16-hello", |xml| {
         xml.replacen(
             "<w:t>Hello</w:t>",
             r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:smallCaps/></w:rPr><w:t>Hello</w:t>"#,
             1,
         )
     });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 132, 96);
+    assert_text_starts_at_from(&rgb, 96, 132, 109, 109);
+    let base = rewrite_document_xml(&src, "smallcaps-16-hello-base", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    assert!(
+        sy >= by,
+        "13 pt letters should not rise above the 16 pt body top, body_y={by} small_y={sy}"
+    );
+    assert!(
+        sy + sh <= by + bh + 1,
+        "16 pt small-caps should keep the body baseline, body_bot={} small_bot={}",
+        by + bh,
+        sy + sh
+    );
 }
 
+#[cfg(windows)]
+#[test]
+fn small_caps_abc_at_16pt_paints_thirteen_point_uppercase() {
+    // Official 16 pt: abc becomes ABC at 13 pt on the 16 pt typo baseline.
+    let src = create_text("smallcaps-16-abc-src", "abc");
+    let doc = rewrite_document_xml(&src, "smallcaps-16-abc", |xml| {
+        xml.replacen(
+            "<w:t>abc</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:smallCaps/></w:rPr><w:t>abc</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 132, 96);
+    let sixteen = rewrite_document_xml(&src, "smallcaps-16-abc-16", |xml| {
+        xml.replacen(
+            "<w:t>abc</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>ABC</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, sixteen_rgb) = decode_png(&export(&sixteen, "page:1").unwrap());
+    let (_, ey, _, eh) = ink_box(&sixteen_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    assert!(
+        sh < eh,
+        "13 pt small-caps should be shorter than 16 pt ABC, sixteen_h={eh} small_h={sh}"
+    );
+    assert!(
+        sy + sh <= ey + eh + 1,
+        "13 pt ink should not drop past the 16 pt baseline, sixteen_bot={} small_bot={}",
+        ey + eh,
+        sy + sh
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_upper_at_16pt_matches_plain_16pt() {
+    // Official: already-uppercase 16 pt smallCaps is typo-identical to plain 16 pt ABC.
+    let src = create_text("smallcaps-16-upper-src", "ABC");
+    let sc = rewrite_document_xml(&src, "smallcaps-16-upper", |xml| {
+        xml.replacen(
+            "<w:t>ABC</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:smallCaps/></w:rPr><w:t>ABC</w:t>"#,
+            1,
+        )
+    });
+    let plain = rewrite_document_xml(&src, "smallcaps-16-upper-plain", |xml| {
+        xml.replacen(
+            "<w:t>ABC</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>ABC</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    assert_eq!(sc_rgb, plain_rgb, "16 pt smallCaps ABC should match plain 16 pt ABC");
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_abc_at_20pt_paints_sixteen_point_uppercase() {
+    // Official 20 pt: round(40*4/5)=32, abc becomes 16 pt ABC on the 20 pt baseline.
+    let src = create_text("smallcaps-20-abc-src", "abc");
+    let doc = rewrite_document_xml(&src, "smallcaps-20-abc", |xml| {
+        xml.replacen(
+            "<w:t>abc</w:t>",
+            r#"<w:rPr><w:sz w:val="40"/><w:szCs w:val="40"/><w:smallCaps/></w:rPr><w:t>abc</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 140, 96);
+    let twenty = rewrite_document_xml(&src, "smallcaps-20-abc-20", |xml| {
+        xml.replacen(
+            "<w:t>abc</w:t>",
+            r#"<w:rPr><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr><w:t>ABC</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, twenty_rgb) = decode_png(&export(&twenty, "page:1").unwrap());
+    let (_, ey, _, eh) = ink_box(&twenty_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    assert!(
+        sh < eh,
+        "16 pt small-caps should be shorter than 20 pt ABC, twenty_h={eh} small_h={sh}"
+    );
+    assert!(
+        sy + sh <= ey + eh + 1,
+        "16 pt ink should not drop past the 20 pt baseline, twenty_bot={} small_bot={}",
+        ey + eh,
+        sy + sh
+    );
+}
+
+fn with_small_caps_rpr(src: &std::path::Path, tag: &str, text: &str, extra_rpr: &str) -> std::path::PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let rpr = if extra_rpr.is_empty() {
+            "<w:rPr><w:smallCaps/></w:rPr>".to_string()
+        } else {
+            format!("<w:rPr>{extra_rpr}<w:smallCaps/></w:rPr>")
+        };
+        let plain = format!("<w:t>{text}</w:t>");
+        let preserve = format!("<w:t xml:space=\"preserve\">{text}</w:t>");
+        if xml.contains(&plain) {
+            xml.replacen(&plain, &format!("{rpr}<w:t>{text}</w:t>"), 1)
+        } else if xml.contains(&preserve) {
+            xml.replacen(
+                &preserve,
+                &format!("{rpr}<w:t xml:space=\"preserve\">{text}</w:t>"),
+                1,
+            )
+        } else {
+            panic!("text {text:?} not found in document.xml")
+        }
+    })
+}
+
+fn with_rpr(src: &std::path::Path, tag: &str, text: &str, rpr_inner: &str) -> std::path::PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let rpr = format!("<w:rPr>{rpr_inner}</w:rPr>");
+        let plain = format!("<w:t>{text}</w:t>");
+        let preserve = format!("<w:t xml:space=\"preserve\">{text}</w:t>");
+        if xml.contains(&plain) {
+            xml.replacen(&plain, &format!("{rpr}<w:t>{text}</w:t>"), 1)
+        } else if xml.contains(&preserve) {
+            xml.replacen(
+                &preserve,
+                &format!("{rpr}<w:t xml:space=\"preserve\">{text}</w:t>"),
+                1,
+            )
+        } else {
+            panic!("text {text:?} not found in document.xml")
+        }
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_digits_and_punct_match_plain_at_run_size() {
+    // Official typo: digits, punctuation, and $ stay at run size, unchanged.
+    // 11 pt smallCaps 123 / ...,;:!? / $100 are typo-identical to plain.
+    for (tag, text) in [("digits", "123"), ("punct", "...,;:!?"), ("money", "$100")] {
+        let src = create_text(&format!("smallcaps-{tag}-src"), text);
+        let sc = with_small_caps_rpr(&src, &format!("smallcaps-{tag}"), text, "");
+        let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+        let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+        assert_eq!(
+            sc_rgb, plain_rgb,
+            "11 pt smallCaps {text:?} should match plain at run size"
+        );
+    }
+    let src = create_text("smallcaps-digits16-src", "123");
+    let sc = with_small_caps_rpr(&src, "smallcaps-digits16", "123", r#"<w:sz w:val="32"/><w:szCs w:val="32"/>"#);
+    let plain = with_rpr(&src, "smallcaps-digits16-plain", "123", r#"<w:sz w:val="32"/><w:szCs w:val="32"/>"#);
+    let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    assert_eq!(sc_rgb, plain_rgb, "16 pt smallCaps 123 should match plain 16 pt 123");
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_cjk_matches_plain_at_run_size() {
+    // Official typo: 你好 stays at run size, typo-identical to plain at 11/16 pt.
+    let src = create_text("smallcaps-cjk-src", "你好");
+    let sc = with_small_caps_rpr(&src, "smallcaps-cjk", "你好", "");
+    let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(sc_rgb, plain_rgb, "11 pt smallCaps 你好 should match plain");
+    let sc16 = with_small_caps_rpr(&src, "smallcaps-cjk16", "你好", r#"<w:sz w:val="32"/><w:szCs w:val="32"/>"#);
+    let plain16 = with_rpr(&src, "smallcaps-cjk16-plain", "你好", r#"<w:sz w:val="32"/><w:szCs w:val="32"/>"#);
+    let (_, _, sc16_rgb) = decode_png(&export(&sc16, "page:1").unwrap());
+    let (_, _, plain16_rgb) = decode_png(&export(&plain16, "page:1").unwrap());
+    assert_eq!(sc16_rgb, plain16_rgb, "16 pt smallCaps 你好 should match plain 16 pt");
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_latin_and_greek_lowercase_become_uppercase_at_reduced_size() {
+    // Official typo: café / αβγ become CAFÉ / ΑΒΓ at 9 pt on the 11 pt baseline.
+    for (tag, lower, upper) in [("cafe", "café", "CAFÉ"), ("greek", "αβγ", "ΑΒΓ")] {
+        let src = create_text(&format!("smallcaps-{tag}-src"), lower);
+        let sc = with_small_caps_rpr(&src, &format!("smallcaps-{tag}"), lower, "");
+        let eleven = create_text(&format!("smallcaps-{tag}-11"), upper);
+        let (_, _, rgb) = decode_png(&export(&sc, "page:1").unwrap());
+        let (_, _, eleven_rgb) = decode_png(&export(&eleven, "page:1").unwrap());
+        assert_text_starts_at(&rgb, 96, 114, 96);
+        let (_, ey, _, eh) = ink_box(&eleven_rgb, 794, 1123);
+        let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+        assert!(
+            sh < eh,
+            "9 pt small-caps {lower} should be shorter than 11 pt {upper}, eleven_h={eh} small_h={sh}"
+        );
+        assert!(
+            sy + sh <= ey + eh + 1,
+            "9 pt {lower} ink should not drop past the 11 pt baseline, eleven_bot={} small_bot={}",
+            ey + eh,
+            sy + sh
+        );
+    }
+    let src = create_text("smallcaps-cafe-upper-src", "CAFÉ");
+    let sc = with_small_caps_rpr(&src, "smallcaps-cafe-upper", "CAFÉ", "");
+    let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(sc_rgb, plain_rgb, "already-uppercase CAFÉ smallCaps should match plain");
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_eszett_stays_eszett_at_reduced_size() {
+    // Official typo: ß stays the ß glyph at 9 pt (not SS) on the 11 pt baseline.
+    let src = create_text("smallcaps-eszett-src", "ß");
+    let sc = with_small_caps_rpr(&src, "smallcaps-eszett", "ß", "");
+    let (_, _, rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let ss = with_rpr(
+        &create_text("smallcaps-eszett-ss-src", "SS"),
+        "smallcaps-eszett-ss",
+        "SS",
+        r#"<w:sz w:val="18"/><w:szCs w:val="18"/>"#,
+    );
+    let (_, _, ss_rgb) = decode_png(&export(&ss, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let (_, py, _, ph) = ink_box(&plain_rgb, 794, 1123);
+    let (sx, sy, sw, sh) = ink_box(&rgb, 794, 1123);
+    let (ssx, _, ssw, ssh) = ink_box(&ss_rgb, 794, 1123);
+    let _ = (sx, ssx, ssh);
+    assert!(
+        sh < ph,
+        "9 pt ß should be shorter than 11 pt ß, plain_h={ph} small_h={sh}"
+    );
+    assert!(
+        sy + sh <= py + ph + 1,
+        "9 pt ß should keep the 11 pt baseline, plain_bot={} small_bot={}",
+        py + ph,
+        sy + sh
+    );
+    assert!(
+        sw + 4 < ssw,
+        "official ß must not become SS, ss_w={ssw} small_w={sw}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_space_in_the_run_uses_reduced_size() {
+    // Official typo: a space in the smallCaps run is 9 pt (11 pt) / 13 pt (16 pt)
+    // on the same typo baseline. Already-uppercase "A B" is therefore narrower
+    // than plain "A B", while "AB" stays typo-identical to plain.
+    let src_ab = create_text("smallcaps-ab-src", "AB");
+    let sc_ab = with_small_caps_rpr(&src_ab, "smallcaps-ab", "AB", "");
+    let (_, _, sc_ab_rgb) = decode_png(&export(&sc_ab, "page:1").unwrap());
+    let (_, _, plain_ab_rgb) = decode_png(&export(&src_ab, "page:1").unwrap());
+    assert_eq!(sc_ab_rgb, plain_ab_rgb, "smallCaps AB should match plain AB");
+
+    let src = create_text("smallcaps-a-sp-b-src", "A B");
+    let sc = with_small_caps_rpr(&src, "smallcaps-a-sp-b", "A B", "");
+    let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&sc_rgb, 96, 114, 96);
+    let (_, py, pw, ph) = ink_box(&plain_rgb, 794, 1123);
+    let (_, sy, sw, sh) = ink_box(&sc_rgb, 794, 1123);
+    assert!(
+        sw < pw,
+        "official run space shrinks, so A B smallCaps should be narrower than plain, plain_w={pw} small_w={sw}"
+    );
+    assert!(
+        (sy as i32 - py as i32).abs() <= 1 && (sh as i32 - ph as i32).abs() <= 1,
+        "A B should keep the 11 pt typo box, plain=({py},{ph}) small=({sy},{sh})"
+    );
+
+    let src = create_text("smallcaps-hello-world-src", "Hello World");
+    let sc = with_small_caps_rpr(&src, "smallcaps-hello-world", "Hello World", "");
+    let (_, _, rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let base = create_text("smallcaps-hello-world-base", "Hello World");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    assert!(
+        sy >= by,
+        "Hello World small-caps should not rise above the body top, body_y={by} small_y={sy}"
+    );
+    assert!(
+        sy + sh <= by + bh + 1,
+        "Hello World small-caps should keep the body baseline, body_bot={} small_bot={}",
+        by + bh,
+        sy + sh
+    );
+}
 
 #[cfg(windows)]
 #[test]
@@ -10353,56 +12048,736 @@ fn official_latin_ppr_noops_match_plain_hello() {
 
 #[cfg(windows)]
 #[test]
-fn autospace_with_east_asia_is_not_implemented() {
-    // Official autoSpace packing with East-Asian text was not measured.
-    let src = create_text("autospace-ea-src", "你好Hello");
-    let doc = inject_ppr_child(&src, "autospace-ea", r#"<w:autoSpaceDE w:val="1"/>"#);
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+fn autospace_de_on_cjk_latin_inserts_quarter_em() {
+    // Official ExportAsFixedFormat: omitted autoSpaceDE equals val=1, not val=0.
+    // Gap is 0.25 em of the run size (11 pt → 55 twip). val=0 is flush.
+    let plain = create_text("as-cjk-lat-plain", "你好Hello");
+    let de0 = inject_ppr_child(
+        &create_text("as-cjk-lat-de0-src", "你好Hello"),
+        "as-cjk-lat-de0",
+        r#"<w:autoSpaceDE w:val="0"/>"#,
+    );
+    let de1 = inject_ppr_child(
+        &create_text("as-cjk-lat-de1-src", "你好Hello"),
+        "as-cjk-lat-de1",
+        r#"<w:autoSpaceDE w:val="1"/>"#,
+    );
+    let (_, _, p_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, z_rgb) = decode_png(&export(&de0, "page:1").unwrap());
+    let (_, _, o_rgb) = decode_png(&export(&de1, "page:1").unwrap());
+    assert_eq!(p_rgb, o_rgb, "omitted autoSpaceDE should typo-match val=1");
+    assert_ne!(p_rgb, z_rgb, "val=0 should be flush, unlike default/val=1");
+    let (_, py, pw, ph) = ink_box(&p_rgb, 794, 1123);
+    let (_, zy, zw, zh) = ink_box(&z_rgb, 794, 1123);
+    assert!((py as i32 - zy as i32).abs() <= 1, "same typo top, de0_y={zy} de1_y={py}");
+    assert!((ph as i32 - zh as i32).abs() <= 2, "same typo height, de0_h={zh} de1_h={ph}");
+    assert!(
+        pw >= zw + 3 && pw <= zw + 6,
+        "de1 should be ~0.25 em (55 twip) wider, de0_w={zw} de1_w={pw}"
+    );
 }
 
 #[cfg(windows)]
 #[test]
-fn word_wrap_off_wrapping_text_is_not_implemented() {
-    // Official wordWrap=off is identical on a short Hello; overflow instead of
-    // wrapping was not official-exported.
+fn autospace_dn_on_cjk_digits_inserts_quarter_em() {
+    // Official: omitted autoSpaceDN equals val=1; 0.25 em between 你好 and 123.
+    let plain = create_text("as-cjk-num-plain", "你好123");
+    let dn0 = inject_ppr_child(
+        &create_text("as-cjk-num-dn0-src", "你好123"),
+        "as-cjk-num-dn0",
+        r#"<w:autoSpaceDN w:val="0"/>"#,
+    );
+    let dn1 = inject_ppr_child(
+        &create_text("as-cjk-num-dn1-src", "你好123"),
+        "as-cjk-num-dn1",
+        r#"<w:autoSpaceDN w:val="1"/>"#,
+    );
+    let (_, _, p_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, z_rgb) = decode_png(&export(&dn0, "page:1").unwrap());
+    let (_, _, o_rgb) = decode_png(&export(&dn1, "page:1").unwrap());
+    assert_eq!(p_rgb, o_rgb, "omitted autoSpaceDN should typo-match val=1");
+    let (_, _, pw, _) = ink_box(&p_rgb, 794, 1123);
+    let (_, _, zw, _) = ink_box(&z_rgb, 794, 1123);
+    assert!(
+        pw >= zw + 3 && pw <= zw + 6,
+        "dn1 should be ~0.25 em wider, dn0_w={zw} dn1_w={pw}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn autospace_de_does_not_space_cjk_digits() {
+    // Official: autoSpaceDE does not apply at a CJK–digit boundary; only DN does.
+    let de1dn0 = inject_ppr_child(
+        &create_text("as-cjk-num-de1dn0-src", "你好123"),
+        "as-cjk-num-de1dn0",
+        r#"<w:autoSpaceDE w:val="1"/><w:autoSpaceDN w:val="0"/>"#,
+    );
+    let de0dn0 = inject_ppr_child(
+        &create_text("as-cjk-num-de0dn0-src", "你好123"),
+        "as-cjk-num-de0dn0",
+        r#"<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>"#,
+    );
+    let (_, _, a) = decode_png(&export(&de1dn0, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&de0dn0, "page:1").unwrap());
+    assert_eq!(a, b, "DE on + DN off should typo-match both off on 你好123");
+}
+
+#[cfg(windows)]
+#[test]
+fn autospace_across_existing_space_is_a_noop() {
+    // Official: a space already between Latin and CJK adds no extra 0.25 em.
+    let de0 = inject_ppr_child(
+        &create_text("as-hello-space-cjk-de0-src", "Hello 中文"),
+        "as-hello-space-cjk-de0",
+        r#"<w:autoSpaceDE w:val="0"/>"#,
+    );
+    let de1 = inject_ppr_child(
+        &create_text("as-hello-space-cjk-de1-src", "Hello 中文"),
+        "as-hello-space-cjk-de1",
+        r#"<w:autoSpaceDE w:val="1"/>"#,
+    );
+    let (_, _, a) = decode_png(&export(&de0, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&de1, "page:1").unwrap());
+    assert_eq!(a, b, "Hello 中文 should be typo-identical with DE on or off");
+}
+
+#[cfg(windows)]
+#[test]
+fn autospace_de_at_16pt_inserts_quarter_em() {
+    // Official 16 pt: 0.25 em = 80 twip / 4 pt between 你好 and Hello.
+    let de0_src = create_text("as-cjk-lat-16-de0-src", "你好Hello");
+    let de0 = rewrite_document_xml(&de0_src, "as-cjk-lat-16-de0", |xml| {
+        let xml = xml.replacen(
+            "<w:t>你好Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>你好Hello</w:t>"#,
+            1,
+        );
+        xml
+    });
+    let de0 = inject_ppr_child(&de0, "as-cjk-lat-16-de0-ppr", r#"<w:autoSpaceDE w:val="0"/>"#);
+    let de1_src = create_text("as-cjk-lat-16-de1-src", "你好Hello");
+    let de1 = rewrite_document_xml(&de1_src, "as-cjk-lat-16-de1", |xml| {
+        xml.replacen(
+            "<w:t>你好Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>你好Hello</w:t>"#,
+            1,
+        )
+    });
+    let de1 = inject_ppr_child(&de1, "as-cjk-lat-16-de1-ppr", r#"<w:autoSpaceDE w:val="1"/>"#);
+    let (_, _, z_rgb) = decode_png(&export(&de0, "page:1").unwrap());
+    let (_, _, o_rgb) = decode_png(&export(&de1, "page:1").unwrap());
+    let (_, _, zw, _) = ink_box(&z_rgb, 794, 1123);
+    let (_, _, ow, _) = ink_box(&o_rgb, 794, 1123);
+    assert!(
+        ow >= zw + 4 && ow <= zw + 8,
+        "16 pt de1 should be ~4 pt (80 twip) wider, de0_w={zw} de1_w={ow}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn autospace_de_on_cjk_lat_cjk_inserts_two_gaps() {
+    // Official 你A好: 0.25 em after 你 and before 好 (two DE boundaries).
+    let de0 = inject_ppr_child(
+        &create_text("as-cjk-lat-cjk-de0-src", "你A好"),
+        "as-cjk-lat-cjk-de0",
+        r#"<w:autoSpaceDE w:val="0"/>"#,
+    );
+    let de1 = inject_ppr_child(
+        &create_text("as-cjk-lat-cjk-de1-src", "你A好"),
+        "as-cjk-lat-cjk-de1",
+        r#"<w:autoSpaceDE w:val="1"/>"#,
+    );
+    let (_, _, z_rgb) = decode_png(&export(&de0, "page:1").unwrap());
+    let (_, _, o_rgb) = decode_png(&export(&de1, "page:1").unwrap());
+    let (_, _, zw, _) = ink_box(&z_rgb, 794, 1123);
+    let (_, _, ow, _) = ink_box(&o_rgb, 794, 1123);
+    assert!(
+        ow >= zw + 6 && ow <= zw + 10,
+        "你A好 de1 should be ~two 0.25 em gaps wider, de0_w={zw} de1_w={ow}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn word_wrap_off_breaks_mid_word_at_the_line_extent() {
+    // Official typo (ExportAsFixedFormat, 96 dpi): wordWrap omitted equals
+    // val=1 (word wrap). val=0 still wraps to two typo lines, but breaks the
+    // overflowing word at the line extent ("Hel" / "lo"), with no hyphen.
+    // First-line ink is wider (official right edge 697 vs 674).
     let long = "Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello";
     let src = create_text("wordwrap-off-wrap-src", long);
-    assert!(export(&src, "page:1").is_ok());
-    let doc = inject_ppr_child(&src, "wordwrap-off-wrap", r#"<w:wordWrap w:val="0"/>"#);
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let on = inject_ppr_child(&src, "wordwrap-on-wrap", r#"<w:wordWrap w:val="1"/>"#);
+    let off = inject_ppr_child(&src, "wordwrap-off-wrap", r#"<w:wordWrap w:val="0"/>"#);
+    let (_, _, def_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let (_, _, on_rgb) = decode_png(&export(&on, "page:1").unwrap());
+    let (_, _, off_rgb) = decode_png(&export(&off, "page:1").unwrap());
+    assert_eq!(on_rgb, def_rgb, "official typo: wordWrap=1 equals omitted");
+    let (dx, dy, dw, dh) = ink_box(&def_rgb, 794, 1123);
+    let (ox, oy, ow, oh) = ink_box(&off_rgb, 794, 1123);
+    assert_eq!(ox, dx);
+    assert!((oy as i32 - dy as i32).abs() <= 1, "same typo top, def_y={dy} off_y={oy}");
+    assert!((oh as i32 - dh as i32).abs() <= 2, "two typo lines, def_h={dh} off_h={oh}");
+    assert!(
+        ow >= dw + 20 && ow <= dw + 26,
+        "off first line should be officially ~23 px wider, def_w={dw} off_w={ow}"
+    );
+    assert!(
+        (ox + ow).abs_diff(697) <= 2,
+        "official off first-line right edge is 697, got {}",
+        ox + ow
+    );
 }
 
 #[cfg(windows)]
 #[test]
-fn contextual_spacing_two_paras_is_not_implemented() {
-    // Official contextualSpacing was measured on a single Hello only.
-    let src = tmp("ctx-two-src");
+fn long_latin_word_breaks_at_the_line_extent() {
+    // Official typo: a Latin word wider than the content box breaks at the
+    // last fitting character. default, wordWrap=1, and wordWrap=0 are
+    // pixel-identical (150 X's → two typo lines, first-line right edge 697).
+    let long = "X".repeat(150);
+    let src = create_text("wordwrap-xxxx-src", &long);
+    let on = inject_ppr_child(&src, "wordwrap-xxxx-on", r#"<w:wordWrap w:val="1"/>"#);
+    let off = inject_ppr_child(&src, "wordwrap-xxxx-off", r#"<w:wordWrap w:val="0"/>"#);
+    let (_, _, def_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let (_, _, on_rgb) = decode_png(&export(&on, "page:1").unwrap());
+    let (_, _, off_rgb) = decode_png(&export(&off, "page:1").unwrap());
+    assert_eq!(on_rgb, def_rgb);
+    assert_eq!(off_rgb, def_rgb);
+    let (x, y, w, h) = ink_box(&def_rgb, 794, 1123);
+    assert_eq!(x, 96);
+    assert!((97..=101).contains(&y), "typo top, y={y}");
+    assert!(
+        (x + w).abs_diff(697) <= 2,
+        "official first-line right edge is 697, got {}",
+        x + w
+    );
+    assert!(h >= 20, "two typo lines, h={h}");
+}
+
+#[cfg(windows)]
+fn two_hello_world(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
     run_ok(json!({
         "schemaVersion": 1,
         "action": "create",
         "path": src.to_string_lossy(),
         "document": { "paragraphs": [{ "text": "Hello" }, { "text": "World" }] }
     }));
-    let doc = inject_ppr_child(&src, "ctx-two", r#"<w:contextualSpacing/>"#);
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    src
+}
+
+#[cfg(windows)]
+fn inject_two_ppr(src: &std::path::Path, tag: &str, first: &str, second: &str) -> PathBuf {
+    let mid = inject_ppr_child_at(src, 0, &format!("{tag}-p0"), first);
+    inject_ppr_child_at(&mid, 1, tag, second)
+}
+
+#[cfg(windows)]
+fn export_ink(doc: &std::path::Path) -> (u32, u32, u32, u32) {
+    let (_, _, rgb) = decode_png(&export(doc, "page:1").unwrap());
+    ink_box(&rgb, 794, 1123)
 }
 
 #[cfg(windows)]
 #[test]
-fn text_alignment_center_with_exact_line_is_not_implemented() {
-    // Official textAlignment center/top/bottom is a no-op only on default auto/240.
-    let src = create_text("talign-exact-src", "Hello");
-    let doc = inject_ppr_child(
+fn contextual_spacing_two_paras_matches_official_typo() {
+    // Official ExportAsFixedFormat typo, 11 pt Calibri Hello/World at 96 dpi.
+    // No-CS gap is max(after, before), not the sum. CS on the following
+    // paragraph ignores its before; CS on the previous subtracts its after
+    // from that gap, never below zero. 0-spacing CS is a no-op.
+    let src = two_hello_world("cs-typo");
+    let plain = export_ink(&src);
+    let cs_first_zero = export_ink(&inject_ppr_child(
         &src,
-        "talign-exact",
+        "cs-first-zero",
+        r#"<w:contextualSpacing/>"#,
+    ));
+    assert_eq!(cs_first_zero, plain, "CS with 0 spacing is a no-op");
+
+    let a200 = export_ink(&inject_ppr_child(
+        &src,
+        "cs-a200",
+        r#"<w:spacing w:after="200"/>"#,
+    ));
+    let b240 = export_ink(&inject_ppr_child_at(
+        &src,
+        1,
+        "cs-b240",
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    let a200_b240 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b240",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    assert_eq!(a200_b240, b240, "no-CS gap is max(200,240)=240, not the sum");
+
+    let a200_b240_cs1 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b240-cs1",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    let dh = a200_b240_cs1.3 as i32 - plain.3 as i32;
+    assert_eq!(
+        (a200_b240_cs1.0, a200_b240_cs1.1, a200_b240_cs1.2),
+        (plain.0, plain.1, plain.2)
+    );
+    assert!(
+        dh == 2 || dh == 3,
+        "CS on first of after=200/before=240 is ~40 twip (2.67px), plain_h={} cs1_h={}",
+        plain.3,
+        a200_b240_cs1.3
+    );
+
+    let a200_b240_cs2 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b240-cs2",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+    ));
+    assert_eq!(a200_b240_cs2, a200, "CS on second only leaves previous after");
+
+    let a200_b240_csboth = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b240-csboth",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+    ));
+    assert_eq!(a200_b240_csboth, plain, "CS on both same-style paras is 0 gap");
+
+    let a400_b200 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a400-b200",
+        r#"<w:spacing w:after="400"/>"#,
+        r#"<w:spacing w:before="200"/>"#,
+    ));
+    let a400_b200_cs1 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a400-b200-cs1",
+        r#"<w:spacing w:after="400"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="200"/>"#,
+    ));
+    let a400_b200_cs2 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a400-b200-cs2",
+        r#"<w:spacing w:after="400"/>"#,
+        r#"<w:spacing w:before="200"/><w:contextualSpacing/>"#,
+    ));
+    assert_eq!(a400_b200_cs1, plain, "CS on first of after=400/before=200 is 0");
+    assert_eq!(a400_b200_cs2, a400_b200, "CS on second of after=400 leaves after");
+
+    let a200_b200 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b200",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="200"/>"#,
+    ));
+    let a200_b200_cs1 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b200-cs1",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="200"/>"#,
+    ));
+    let a200_b200_cs2 = export_ink(&inject_two_ppr(
+        &src,
+        "cs-a200-b200-cs2",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="200"/><w:contextualSpacing/>"#,
+    ));
+    assert_eq!(a200_b200, a200, "equal after/before no-CS gap is 200");
+    assert_eq!(a200_b200_cs1, plain, "CS on first of equal 200 is 0");
+    assert_eq!(a200_b200_cs2, a200, "CS on second of equal 200 leaves after");
+}
+
+#[cfg(windows)]
+fn three_hello(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }, { "text": "World" }, { "text": "Again" }] }
+    }));
+    src
+}
+
+#[cfg(windows)]
+fn four_hello(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [
+                { "text": "Hello" },
+                { "text": "World" },
+                { "text": "Again" },
+                { "text": "More" }
+            ]
+        }
+    }));
+    src
+}
+
+#[cfg(windows)]
+fn inject_three_ppr(
+    src: &std::path::Path,
+    tag: &str,
+    first: &str,
+    second: &str,
+    third: &str,
+) -> PathBuf {
+    let a = inject_ppr_child_at(src, 0, &format!("{tag}-p0"), first);
+    let b = inject_ppr_child_at(&a, 1, &format!("{tag}-p1"), second);
+    inject_ppr_child_at(&b, 2, tag, third)
+}
+
+#[cfg(windows)]
+fn inject_four_ppr(
+    src: &std::path::Path,
+    tag: &str,
+    a: &str,
+    b: &str,
+    c: &str,
+    d: &str,
+) -> PathBuf {
+    let p0 = inject_ppr_child_at(src, 0, &format!("{tag}-p0"), a);
+    let p1 = inject_ppr_child_at(&p0, 1, &format!("{tag}-p1"), b);
+    let p2 = inject_ppr_child_at(&p1, 2, &format!("{tag}-p2"), c);
+    inject_ppr_child_at(&p2, 3, tag, d)
+}
+
+/// Official typo: 3 and 4 same-Normal body text paragraphs use the pairwise
+/// two-para contextualSpacing gap (max(after, before); next CS ignores
+/// before; prev CS subtracts after, never below zero).
+#[cfg(windows)]
+#[test]
+fn contextual_spacing_three_paras_matches_official_typo() {
+    let src = three_hello("cs3-typo");
+    let plain = export_ink(&src);
+    let cs_first = export_ink(&inject_ppr_child(
+        &src,
+        "cs3-first-zero",
+        r#"<w:contextualSpacing/>"#,
+    ));
+    let cs_all = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-all-zero",
+        r#"<w:contextualSpacing/>"#,
+        r#"<w:contextualSpacing/>"#,
+        r#"<w:contextualSpacing/>"#,
+    ));
+    assert_eq!(cs_first, plain, "3-para CS with 0 spacing is a no-op");
+    assert_eq!(cs_all, plain, "3-para CS on all with 0 spacing is a no-op");
+
+    let a200 = export_ink(&inject_ppr_child(
+        &src,
+        "cs3-a200",
+        r#"<w:spacing w:after="200"/>"#,
+    ));
+    let a200_b240 = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-a200-b240",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+        "",
+    ));
+    let a200_b240_cs1 = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-a200-b240-cs1",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+        "",
+    ));
+    let a200_b240_cs2 = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-a200-b240-cs2",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+        "",
+    ));
+    let a200_b240_csboth = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-a200-b240-csboth",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+        "",
+    ));
+    assert_eq!(a200_b240_cs2, a200, "CS on second only leaves previous after");
+    assert_eq!(a200_b240_csboth, plain, "CS on first two same-style paras is 0 gap");
+    let dh = a200_b240_cs1.3 as i32 - plain.3 as i32;
+    assert_eq!(
+        (a200_b240_cs1.0, a200_b240_cs1.1, a200_b240_cs1.2),
+        (plain.0, plain.1, plain.2)
+    );
+    assert!(
+        dh == 2 || dh == 3,
+        "CS on first of after=200/before=240 is ~40 twip, plain_h={} cs1_h={}",
+        plain.3,
+        a200_b240_cs1.3
+    );
+    // no-CS first gap is max(200,240)=240, third para default; taller than a200
+    assert!(
+        a200_b240.3 > a200.3,
+        "no-CS max(200,240) should exceed after=200, a200={:?} a200_b240={:?}",
+        a200,
+        a200_b240
+    );
+
+    let chain_nocs = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-chain-nocs",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:after="200" w:before="240"/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    let chain_all = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-chain-all",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:after="200" w:before="240"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+    ));
+    let mixed = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-mixed",
+        r#"<w:spacing w:after="400"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:after="200" w:before="200"/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    let exp_mixed = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-mixed-ex",
+        "",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    assert_eq!(chain_all, plain, "CS on all chained 200/240 gaps is 0");
+    assert_eq!(mixed, exp_mixed, "first-pair CS 0 plus second-pair max(200,240)");
+    assert!(
+        chain_nocs.3 > a200_b240.3,
+        "two no-CS 240 gaps should exceed one, chain={:?} one={:?}",
+        chain_nocs,
+        a200_b240
+    );
+
+    let only_p3 = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-only-p3",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+    ));
+    let exp_only_p3 = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-only-p3-ex",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:after="200"/>"#,
+        "",
+    ));
+    assert_eq!(only_p3, exp_only_p3, "CS on third only leaves previous after");
+}
+
+#[cfg(windows)]
+#[test]
+fn contextual_spacing_four_paras_matches_official_typo() {
+    let src = four_hello("cs4-typo");
+    let plain = export_ink(&src);
+    let chain_all = export_ink(&inject_four_ppr(
+        &src,
+        "cs4-all",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:after="200" w:before="240"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:after="200" w:before="240"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+    ));
+    let chain_firsts = export_ink(&inject_four_ppr(
+        &src,
+        "cs4-firsts",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:after="200" w:before="240"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:after="200" w:before="240"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    let exp_firsts = export_ink(&inject_four_ppr(
+        &src,
+        "cs4-firsts-ex",
+        "",
+        "",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    assert_eq!(chain_all, plain, "4-para CS on all chained 200/240 gaps is 0");
+    assert_eq!(
+        chain_firsts, exp_firsts,
+        "4-para first two gaps 0, last gap CS-on-first of 200/240"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn text_alignment_auto_baseline_on_exact_match_omitted() {
+    // Official typo: auto/baseline textAlignment on exact 480 is typo-identical
+    // to exact 480 with textAlignment omitted.
+    let src = create_text("talign-exact-base-src", "Hello");
+    let base = inject_ppr_child(&src, "talign-exact-base", r#"<w:spacing w:line="480" w:lineRule="exact"/>"#);
+    let (_, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        (
+            "auto",
+            r#"<w:spacing w:line="480" w:lineRule="exact"/><w:textAlignment w:val="auto"/>"#,
+        ),
+        (
+            "baseline",
+            r#"<w:spacing w:line="480" w:lineRule="exact"/><w:textAlignment w:val="baseline"/>"#,
+        ),
+    ] {
+        let doc = inject_ppr_child(&src, &format!("talign-exact-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, brgb, "textAlignment {tag} on exact 480 should typo-match omitted");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn text_alignment_on_auto480_and_atleast480_is_noop() {
+    // Official typo: center/top/bottom on auto/480 or atLeast/480 is typo-identical
+    // to the same spacing without textAlignment. auto/480 itself typo-matches default Hello.
+    let hello = create_text("talign-auto480-hello", "Hello");
+    let (_, _, hello_rgb) = decode_png(&export(&hello, "page:1").unwrap());
+    let auto_base = inject_ppr_child(&hello, "talign-auto480-base", r#"<w:spacing w:line="480" w:lineRule="auto"/>"#);
+    let (_, _, auto_rgb) = decode_png(&export(&auto_base, "page:1").unwrap());
+    assert_eq!(auto_rgb, hello_rgb, "auto/480 on a short Hello typo-matches default");
+    let atleast_src = create_text("talign-atleast-src", "Hello");
+    let atleast_base = inject_ppr_child(
+        &atleast_src,
+        "talign-atleast-base",
+        r#"<w:spacing w:line="480" w:lineRule="atLeast"/>"#,
+    );
+    let (_, _, atleast_rgb) = decode_png(&export(&atleast_base, "page:1").unwrap());
+    for (tag, child) in [
+        (
+            "auto-center",
+            r#"<w:spacing w:line="480" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+        ),
+        (
+            "auto-top",
+            r#"<w:spacing w:line="480" w:lineRule="auto"/><w:textAlignment w:val="top"/>"#,
+        ),
+        (
+            "auto-bottom",
+            r#"<w:spacing w:line="480" w:lineRule="auto"/><w:textAlignment w:val="bottom"/>"#,
+        ),
+    ] {
+        let doc = inject_ppr_child(&hello, &format!("talign-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, auto_rgb, "textAlignment should typo-match auto/480: {tag}");
+    }
+    for (tag, child) in [
+        (
+            "atleast-center",
+            r#"<w:spacing w:line="480" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
+        ),
+        (
+            "atleast-top",
+            r#"<w:spacing w:line="480" w:lineRule="atLeast"/><w:textAlignment w:val="top"/>"#,
+        ),
+        (
+            "atleast-bottom",
+            r#"<w:spacing w:line="480" w:lineRule="atLeast"/><w:textAlignment w:val="bottom"/>"#,
+        ),
+    ] {
+        let doc = inject_ppr_child(&atleast_src, &format!("talign-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, atleast_rgb, "textAlignment should typo-match atLeast/480: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn text_alignment_exact_shifts_match_official_typo() {
+    // Official typo: on exact line spacing, center/top/bottom shift the
+    // typo baseline vs omitted by +3.84 / +10.44 / -1.44 pt (5 / 14 / -2 px
+    // at 96 dpi), constant across exact 240/480/720.
+    for line in [240u32, 480, 720] {
+        let src = create_text(&format!("talign-exact-{line}-src"), "Hello");
+        let base = inject_ppr_child(
+            &src,
+            &format!("talign-exact-{line}-base"),
+            &format!(r#"<w:spacing w:line="{line}" w:lineRule="exact"/>"#),
+        );
+        let (w, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+        let (_, by, _, bh) = ink_box(&brgb, w, 1123);
+        for (tag, val, dy) in [("center", "center", 5i32), ("top", "top", 14), ("bottom", "bottom", -2)] {
+            if line == 240 && tag != "center" {
+                continue;
+            }
+            let doc = inject_ppr_child(
+                &src,
+                &format!("talign-exact-{line}-{tag}"),
+                &format!(
+                    r#"<w:spacing w:line="{line}" w:lineRule="exact"/><w:textAlignment w:val="{val}"/>"#
+                ),
+            );
+            let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+            let (_, y, _, h) = ink_box(&rgb, w, 1123);
+            assert_eq!(
+                y as i32,
+                by as i32 + dy,
+                "exact {line} {tag} typo ink y should shift by {dy} px, base={by} got={y}"
+            );
+            assert_eq!(h, bh, "exact {line} {tag} typo ink height should stay the same");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn text_alignment_unmeasured_stacks_stay_ni() {
+    let src = create_text("talign-unmeasured-src", "Hello");
+    for (tag, child) in [
+        (
+            "auto-360-center",
+            r#"<w:spacing w:line="360" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+        ),
+        (
+            "atleast-720-center",
+            r#"<w:spacing w:line="720" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
+        ),
+    ] {
+        let doc = inject_ppr_child(&src, &format!("talign-unmeasured-{tag}"), child);
+        let err = export(&doc, "page:1").unwrap_err();
+        assert_eq!(
+            err.code(),
+            ooxp::ErrorCode::NotImplemented,
+            "unmeasured textAlignment stack should stay NI: {tag}"
+        );
+    }
+    let sized = rewrite_document_xml(&src, "talign-sz66-rpr", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="66"/><w:szCs w:val="66"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let sized_doc = inject_ppr_child(
+        &sized,
+        "talign-sz66-center",
         r#"<w:spacing w:line="480" w:lineRule="exact"/><w:textAlignment w:val="center"/>"#,
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let err = export(&sized_doc, "page:1").unwrap_err();
+    assert_eq!(
+        err.code(),
+        ooxp::ErrorCode::NotImplemented,
+        "non-default sz exact + textAlignment stays NI"
+    );
 }
+
 
 #[cfg(windows)]
 #[test]
@@ -10499,29 +12874,190 @@ fn official_latin_markup_noops_match_plain_hello() {
 
 #[cfg(windows)]
 #[test]
-fn bidi_on_is_not_implemented() {
-    // Official bidi on packs Hello at the right of the content box; do not invent it.
+fn bidi_on_packs_to_the_right_start_edge() {
+    // Official typo: bare bidi, val=1, val=on, and jc=left+bidi on a short
+    // unwrapped Latin Hello are typo-identical. The letters pack to the
+    // RTL start edge (physical right). This is not invented as jc=right:
+    // official jc=right keeps a trailing Export space on the right, and
+    // w:ind left does not move LTR right-aligned text, but on a bidi
+    // paragraph it is start indent (physical right).
     let src = create_text("bidi-on-src", "Hello");
-    let doc = inject_ppr_child(&src, "bidi-on", "<w:bidi/>");
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let bidi = inject_ppr_child(&src, "bidi-on", "<w:bidi/>");
+    let val1 = inject_ppr_child(&src, "bidi-val1", r#"<w:bidi w:val="1"/>"#);
+    let on = inject_ppr_child(&src, "bidi-val-on", r#"<w:bidi w:val="on"/>"#);
+    let left = inject_ppr_child(&src, "bidi-jc-left", r#"<w:jc w:val="left"/><w:bidi/>"#);
+    let png = export(&bidi, "page:1").unwrap();
+    let (w, h, rgb) = decode_png(&png);
+    assert_eq!((w, h), (794, 1123));
+    for (tag, doc) in [("val1", &val1), ("on", &on), ("jc-left", &left)] {
+        let (_, _, other) = decode_png(&export(doc, "page:1").expect(tag));
+        assert_eq!(other, rgb, "{tag} should typo-match bare bidi");
+    }
+    let (x, y, bw, bh) = ink_box(&rgb, w, h);
+    assert!(
+        (660..680).contains(&x) && (98..104).contains(&y) && bw >= 28 && bh >= 8,
+        "bidi Hello should pack to the right, got ink=({x},{y},{bw},{bh})"
+    );
+    let jc_right = inject_ppr_child(&src, "bidi-cmp-jc-right", r#"<w:jc w:val="right"/>"#);
+    let (_, _, rrgb) = decode_png(&export(&jc_right, "page:1").unwrap());
+    let (rx, ry, rw, rh) = ink_box(&rrgb, w, h);
+    assert_eq!(
+        (x, y),
+        (rx, ry),
+        "bidi start-edge typo origin should match jc=right origin; size may differ by official Export space"
+    );
+    let _ = (rw, rh);
 }
 
 #[cfg(windows)]
 #[test]
-fn rtl_on_is_not_implemented() {
-    // Official rtl on used a ~9.96 pt face and a lower baseline; do not invent it.
+fn bidi_jc_and_start_indent_follow_rtl_edges() {
+    let src = create_text("bidi-jc-src", "Hello");
+    let hello = export(&src, "page:1").unwrap();
+    let (_, _, hello_rgb) = decode_png(&hello);
+    let (hx, hy, hw, hh) = ink_box(&hello_rgb, 794, 1123);
+    let right_bidi = inject_ppr_child(&src, "jc-right-bidi", r#"<w:jc w:val="right"/><w:bidi/>"#);
+    let (_, _, rb) = decode_png(&export(&right_bidi, "page:1").unwrap());
+    let (x, y, bw, bh) = ink_box(&rb, 794, 1123);
+    assert_eq!(
+        (x, y, bw, bh),
+        (hx, hy, hw, hh),
+        "jc=right+bidi (RTL end) should typo-match left-aligned Hello"
+    );
+    let center = inject_ppr_child(&src, "jc-center", r#"<w:jc w:val="center"/>"#);
+    let center_bidi =
+        inject_ppr_child(&src, "jc-center-bidi", r#"<w:jc w:val="center"/><w:bidi/>"#);
+    let (_, _, c) = decode_png(&export(&center, "page:1").unwrap());
+    let (_, _, cb) = decode_png(&export(&center_bidi, "page:1").unwrap());
+    assert_eq!(c, cb, "jc=center+bidi should typo-match jc=center");
+    let ind_bidi =
+        inject_ppr_child(&src, "ind-left-bidi", r#"<w:ind w:left="720"/><w:bidi/>"#);
+    let ind_right = inject_ppr_child(
+        &src,
+        "ind-left-jc-right",
+        r#"<w:ind w:left="720"/><w:jc w:val="right"/>"#,
+    );
+    let (_, _, ib) = decode_png(&export(&ind_bidi, "page:1").unwrap());
+    let (_, _, ir) = decode_png(&export(&ind_right, "page:1").unwrap());
+    let (bx, by, bbw, bbh) = ink_box(&ib, 794, 1123);
+    let (rx, ry, _, _) = ink_box(&ir, 794, 1123);
+    assert_eq!(by, ry, "start-indent bidi should stay on the same typo line");
+    assert_eq!(
+        bx,
+        rx - 48,
+        "w:ind left=720 on bidi is start indent (36 pt / 48 px at 96 dpi) off the right; LTR jc=right is unmoved"
+    );
+    assert!(bbw >= 28 && bbh >= 8);
+}
+
+#[cfg(windows)]
+#[test]
+fn rtl_on_matches_measured_cs_on() {
+    // Official typo of w:rtl / w:rtl val=1 on a short Latin Hello is
+    // typo-identical to w:cs (Times New Roman, 10 pt when szCs is missing).
     let src = create_text("rtl-on-src", "Hello");
-    let doc = rewrite_document_xml(&src, "rtl-on", |xml| {
+    let rtl = rewrite_document_xml(&src, "rtl-on", |xml| {
         xml.replacen(
             "<w:t>Hello</w:t>",
             "<w:rPr><w:rtl/></w:rPr><w:t>Hello</w:t>",
             1,
         )
     });
-    let err = export(&doc, "page:1").unwrap_err();
+    let val1 = rewrite_document_xml(&src, "rtl-val1", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:rtl w:val="1"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let cs = rewrite_document_xml(&src, "rtl-cs-on", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:rPr><w:cs/></w:rPr><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let (_, _, a) = decode_png(&export(&rtl, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&val1, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&cs, "page:1").unwrap());
+    assert_eq!(a, b, "rtl val=1 should typo-match bare rtl");
+    assert_eq!(a, c, "rtl on should typo-match measured w:cs");
+}
+
+#[cfg(windows)]
+#[test]
+fn dir_rtl_on_latin_hello_is_a_noop() {
+    // Official typo of dir=rtl on a short unwrapped left-aligned Latin Hello
+    // is typo-identical to omitted. Glyphs are not mirrored or reversed.
+    let src = create_text("dir-rtl-src", "Hello");
+    let doc = rewrite_document_xml(&src, "dir-rtl", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:dir w:val="rtl"><w:r><w:t>Hello</w:t></w:r></w:dir>"#,
+            1,
+        )
+    });
+    let (_, _, a) = decode_png(&export(&src, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(a, b, "dir=rtl Hello should typo-match plain Hello");
+}
+
+#[cfg(windows)]
+#[test]
+fn bidi_rtl_dir_unmeasured_stacks_are_not_implemented() {
+    let hello = create_text("bidi-ni-hello", "Hello");
+    let wrap = create_text(
+        "bidi-ni-wrap",
+        "This line is intentionally long enough that it should not fit on one A4 content width at Calibri eleven point without wrapping in Word.",
+    );
+    let arabic = create_text("bidi-ni-ar", "مرحبا");
+    for (tag, src, child) in [
+        (
+            "bidi-wrap",
+            &wrap,
+            "<w:bidi/>",
+        ),
+        (
+            "bidi-arabic",
+            &arabic,
+            "<w:bidi/>",
+        ),
+        (
+            "bidi-firstline",
+            &hello,
+            r#"<w:ind w:firstLine="720"/><w:bidi/>"#,
+        ),
+        (
+            "bidi-right-ind",
+            &hello,
+            r#"<w:ind w:right="720"/><w:bidi/>"#,
+        ),
+    ] {
+        let doc = inject_ppr_child(src, tag, child);
+        let err = export(&doc, "page:1").unwrap_err();
+        assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "{tag}");
+    }
+    let rtl_cs_off = rewrite_document_xml(&hello, "rtl-cs-off", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:rtl/><w:cs w:val="0"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let err = export(&rtl_cs_off, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let dir_ar = rewrite_document_xml(&arabic, "dir-rtl-ar", |xml| {
+        xml.replacen(
+            "<w:r><w:t>مرحبا</w:t></w:r>",
+            r#"<w:dir w:val="rtl"><w:r><w:t>مرحبا</w:t></w:r></w:dir>"#,
+            1,
+        )
+    });
+    let err = export(&dir_ar, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+
 
 #[cfg(windows)]
 #[test]
@@ -10712,16 +13248,89 @@ fn pstyle_heading1_on_created_hello_applies_style() {
 
 #[cfg(windows)]
 #[test]
-fn mirror_indents_with_left_indent_is_not_implemented() {
-    // Official mirrorIndents is a no-op only on a no-indent left Hello.
-    let src = create_text("mirror-ind-src", "Hello");
+fn mirror_indents_with_left_right_firstline_match_omitted_on_first_page() {
+    // Official typo on first-page short unwrapped left 11 pt Hello:
+    // mirrorIndents is typo-identical to the same left/right/firstLine without it.
+    let cases: &[(&str, &str)] = &[
+        ("mirror-left-720", r#"<w:ind w:left="720"/>"#),
+        ("mirror-right-720", r#"<w:ind w:right="720"/>"#),
+        (
+            "mirror-left-right",
+            r#"<w:ind w:left="720" w:right="1440"/>"#,
+        ),
+        ("mirror-firstline-720", r#"<w:ind w:firstLine="720"/>"#),
+    ];
+    for &(tag, ind) in cases {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let plain = inject_ppr_child(&src, &format!("{tag}-plain"), ind);
+        let mirrored = inject_ppr_child(
+            &src,
+            tag,
+            &format!("{ind}<w:mirrorIndents/>"),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&mirrored, "page:1").unwrap());
+        assert_eq!(
+            a, b,
+            "{tag}: official typo of mirrorIndents plus indent should match the indent alone"
+        );
+    }
+    let src = create_text("mirror-left-ink-src", "Hello");
     let doc = inject_ppr_child(
         &src,
-        "mirror-ind",
+        "mirror-left-ink",
         r#"<w:ind w:left="720"/><w:mirrorIndents/>"#,
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        (144..147).contains(&x)
+            && (99..102).contains(&y)
+            && (29..32).contains(&w)
+            && (9..12).contains(&h),
+        "mirror+left=720 should keep official left indent typo near (145,100,30,11); 1 px residuals stay pending, got ({x},{y},{w},{h})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn mirror_indents_unmeasured_stacks_stay_ni() {
+    // Official typo locked first-page short unwrapped left/right/firstLine
+    // only. Do not invent even-page swapping, wrapping, or hanging.
+    let src = create_text("mirror-ni-src", "Hello");
+    let hanging = inject_ppr_child(
+        &src,
+        "mirror-hanging",
+        r#"<w:ind w:left="720" w:hanging="360"/><w:mirrorIndents/>"#,
+    );
+    assert_eq!(
+        export(&hanging, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let wrap_src = create_text(
+        "mirror-wrap-src",
+        "Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello",
+    );
+    let wrap = inject_ppr_child(
+        &wrap_src,
+        "mirror-wrap",
+        r#"<w:ind w:left="720"/><w:mirrorIndents/>"#,
+    );
+    assert_eq!(
+        export(&wrap, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let even_src = create_two_text("mirror-even-src", "Hello", "Hello");
+    let even = inject_ppr_child_at(
+        &even_src,
+        1,
+        "mirror-even",
+        r#"<w:pageBreakBefore/><w:ind w:left="720"/><w:mirrorIndents/>"#,
+    );
+    assert_eq!(
+        export(&even, "page:2").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
 }
 
 #[cfg(windows)]
@@ -10911,20 +13520,231 @@ fn text_direction_tbrl_with_east_asia_is_not_implemented() {
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
 
+fn inject_char_style_run(
+    src: &std::path::Path,
+    tag: &str,
+    text: &str,
+    style_xml: &str,
+    rpr_inner: &str,
+) -> std::path::PathBuf {
+    use std::io::{Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-{tag}.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut zout = ZipWriter::new(std::fs::File::create(&out).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for i in 0..zin.len() {
+        let mut file = zin.by_index(i).unwrap();
+        let name = file.name().to_string();
+        let mut raw = Vec::new();
+        file.read_to_end(&mut raw).unwrap();
+        if name == "word/document.xml" {
+            let xml = String::from_utf8(raw).unwrap();
+            let plain = format!("<w:t>{text}</w:t>");
+            let preserve = format!("<w:t xml:space=\"preserve\">{text}</w:t>");
+            let with = format!("<w:rPr>{rpr_inner}</w:rPr><w:t>{text}</w:t>");
+            let with_p = format!("<w:rPr>{rpr_inner}</w:rPr><w:t xml:space=\"preserve\">{text}</w:t>");
+            let xml = if xml.contains(&plain) {
+                xml.replacen(&plain, &with, 1)
+            } else if xml.contains(&preserve) {
+                xml.replacen(&preserve, &with_p, 1)
+            } else {
+                panic!("text {text:?} not found")
+            };
+            raw = xml.into_bytes();
+        } else if name == "word/styles.xml" && !style_xml.is_empty() {
+            let xml = String::from_utf8(raw).unwrap();
+            let xml = xml.replacen("</w:styles>", &format!("{style_xml}</w:styles>"), 1);
+            raw = xml.into_bytes();
+        }
+        zout.start_file(&name, opts).unwrap();
+        zout.write_all(&raw).unwrap();
+    }
+    zout.finish().unwrap();
+    out
+}
+
 #[cfg(windows)]
 #[test]
-fn rstyle_hyperlink_is_not_implemented() {
-    // Official rStyle was measured at DefaultParagraphFont only.
-    let src = create_text("rstyle-hlink-src", "Hello");
-    let doc = rewrite_document_xml(&src, "rstyle-hlink", |xml| {
-        xml.replacen(
-            "<w:t>Hello</w:t>",
-            r#"<w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>Hello</w:t>"#,
-            1,
-        )
-    });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+fn rstyle_missing_hyperlink_matches_plain() {
+    // Official typo: rStyle=Hyperlink with no style definition is a no-op.
+    let src = create_text("rstyle-hlink-nodef-src", "Hello");
+    let doc = inject_char_style_run(
+        &src,
+        "rstyle-hlink-nodef",
+        "Hello",
+        "",
+        r#"<w:rStyle w:val="Hyperlink"/>"#,
+    );
+    let (_, _, sc) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, plain) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(sc, plain, "missing Hyperlink style should match plain Hello");
+}
+
+#[cfg(windows)]
+#[test]
+fn rstyle_hyperlink_hex_matches_explicit_color_and_underline() {
+    // Official typo: Hyperlink style color+underline is pixel-identical to the same rPr on the run.
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="Hyperlink">"#,
+        r#"<w:name w:val="Hyperlink"/>"#,
+        r#"<w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>"#,
+    );
+    let src = create_text("rstyle-hlink-hex-src", "Hello");
+    let styled = inject_char_style_run(
+        &src,
+        "rstyle-hlink-hex",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="Hyperlink"/>"#,
+    );
+    let explicit = inject_char_style_run(
+        &src,
+        "rstyle-hlink-hex-explicit",
+        "Hello",
+        "",
+        r#"<w:color w:val="0563C1"/><w:u w:val="single"/>"#,
+    );
+    let (_, _, a) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&explicit, "page:1").unwrap());
+    assert_eq!(a, b, "Hyperlink style should match explicit color+underline");
+}
+
+#[cfg(windows)]
+#[test]
+fn rstyle_strong_and_emphasis_match_explicit_bold_italic() {
+    // Official typo: Strong/Emphasis character styles match explicit w:b / w:i.
+    let src = create_text("rstyle-strong-src", "Hello");
+    let strong = inject_char_style_run(
+        &src,
+        "rstyle-strong",
+        "Hello",
+        concat!(
+            r#"<w:style w:type="character" w:styleId="Strong">"#,
+            r#"<w:name w:val="Strong"/><w:rPr><w:b/><w:bCs/></w:rPr></w:style>"#,
+        ),
+        r#"<w:rStyle w:val="Strong"/>"#,
+    );
+    let bold = inject_char_style_run(&src, "rstyle-strong-bold", "Hello", "", "<w:b/>");
+    let (_, _, a) = decode_png(&export(&strong, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&bold, "page:1").unwrap());
+    assert_eq!(a, b, "Strong should match explicit bold");
+
+    let src = create_text("rstyle-em-src", "Hello");
+    let em = inject_char_style_run(
+        &src,
+        "rstyle-em",
+        "Hello",
+        concat!(
+            r#"<w:style w:type="character" w:styleId="Emphasis">"#,
+            r#"<w:name w:val="Emphasis"/><w:rPr><w:i/><w:iCs/></w:rPr></w:style>"#,
+        ),
+        r#"<w:rStyle w:val="Emphasis"/>"#,
+    );
+    let italic = inject_char_style_run(&src, "rstyle-em-italic", "Hello", "", "<w:i/>");
+    let (_, _, a) = decode_png(&export(&em, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&italic, "page:1").unwrap());
+    assert_eq!(a, b, "Emphasis should match explicit italic");
+}
+
+#[cfg(windows)]
+#[test]
+fn rstyle_run_color_overrides_style_and_keeps_underline() {
+    // Official typo: run color overlays the Hyperlink style; underline stays.
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="Hyperlink">"#,
+        r#"<w:name w:val="Hyperlink"/>"#,
+        r#"<w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>"#,
+    );
+    let src = create_text("rstyle-hlink-red-src", "Hello");
+    let styled = inject_char_style_run(
+        &src,
+        "rstyle-hlink-red",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="Hyperlink"/><w:color w:val="FF0000"/>"#,
+    );
+    let explicit = inject_char_style_run(
+        &src,
+        "rstyle-hlink-red-explicit",
+        "Hello",
+        "",
+        r#"<w:color w:val="FF0000"/><w:u w:val="single"/>"#,
+    );
+    let (_, _, a) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&explicit, "page:1").unwrap());
+    assert_eq!(a, b, "run color should overlay style and keep underline");
+}
+
+#[cfg(windows)]
+#[test]
+fn rstyle_themed_hyperlink_matches_theme_hlink_slot() {
+    // Official typo: with a package theme, themeColor=hyperlink uses the hlink
+    // slot (Office default 0000FF), typo-identical to explicit 0000FF+underline.
+    let src = tmp("rstyle-themed-hlink-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }], "theme": {} }
+    }));
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="Hyperlink">"#,
+        r#"<w:name w:val="Hyperlink"/>"#,
+        r#"<w:rPr><w:color w:val="0563C1" w:themeColor="hyperlink"/><w:u w:val="single"/></w:rPr></w:style>"#,
+    );
+    let styled = inject_char_style_run(
+        &src,
+        "rstyle-themed-hlink",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="Hyperlink"/>"#,
+    );
+    let explicit = inject_char_style_run(
+        &src,
+        "rstyle-themed-hlink-explicit",
+        "Hello",
+        "",
+        r#"<w:color w:val="0000FF"/><w:u w:val="single"/>"#,
+    );
+    let (_, _, a) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&explicit, "page:1").unwrap());
+    assert_eq!(a, b, "themed Hyperlink should match theme hlink slot 0000FF");
+}
+
+#[cfg(windows)]
+#[test]
+fn rstyle_hyperlink_hex_at_16pt_matches_explicit() {
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="Hyperlink">"#,
+        r#"<w:name w:val="Hyperlink"/>"#,
+        r#"<w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>"#,
+    );
+    let src = create_text("rstyle-hlink-16-src", "Hello");
+    let styled = inject_char_style_run(
+        &src,
+        "rstyle-hlink-16",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="Hyperlink"/><w:sz w:val="32"/><w:szCs w:val="32"/>"#,
+    );
+    let explicit = inject_char_style_run(
+        &src,
+        "rstyle-hlink-16-explicit",
+        "Hello",
+        "",
+        r#"<w:sz w:val="32"/><w:szCs w:val="32"/><w:color w:val="0563C1"/><w:u w:val="single"/>"#,
+    );
+    let (_, _, a) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&explicit, "page:1").unwrap());
+    assert_eq!(a, b, "16 pt Hyperlink style should match explicit 16 pt color+underline");
 }
 
 #[cfg(windows)]
@@ -11146,16 +13966,146 @@ fn outline_spaces_have_no_extra_span() {
 
 #[cfg(windows)]
 #[test]
-fn outline_stacked_with_strike_or_underline_is_not_implemented() {
-    for (tag, rpr) in [
-        ("outline-strike", "<w:outline/><w:strike/>"),
-        ("outline-u", r#"<w:outline/><w:u w:val="single"/>"#),
-    ] {
-        let src = create_text(&format!("{tag}-src"), "Hello");
-        let doc = inject_run_rpr(&src, tag, rpr, "Hello");
-        let err = export(&doc, "page:1").unwrap_err();
-        assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "{tag}");
+fn outline_stacked_with_strike_or_underline_matches_official_typo() {
+    // Official typo on unwrapped left 11 pt Hello: hollow outline glyphs at the
+    // same typo origin as outline alone, plus strike / dstrike / single /
+    // double / wave bars in the same slots as each mark alone. 1-3 px official
+    // AA residuals stay 待审. Do not invent a shifted stack.
+    let plain = create_text("outline-stack-plain", "Hello");
+    let outline = inject_run_rpr(
+        &create_text("outline-stack-o-src", "Hello"),
+        "outline-stack-o",
+        "<w:outline/>",
+        "Hello",
+    );
+    let cases: &[(&str, &str, &str)] = &[
+        ("outline-strike", "<w:strike/>", "<w:outline/><w:strike/>"),
+        ("outline-dstrike", "<w:dstrike/>", "<w:outline/><w:dstrike/>"),
+        (
+            "outline-u",
+            r#"<w:u w:val="single"/>"#,
+            r#"<w:outline/><w:u w:val="single"/>"#,
+        ),
+        (
+            "outline-udouble",
+            r#"<w:u w:val="double"/>"#,
+            r#"<w:outline/><w:u w:val="double"/>"#,
+        ),
+        (
+            "outline-uwave",
+            r#"<w:u w:val="wave"/>"#,
+            r#"<w:outline/><w:u w:val="wave"/>"#,
+        ),
+    ];
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, orgb) = decode_png(&export(&outline, "page:1").unwrap());
+    let (ox, oy, ow, oh) = ink_box(&orgb, 794, 1123);
+    for &(tag, mark_rpr, stack_rpr) in cases {
+        let mark = inject_run_rpr(
+            &create_text(&format!("{tag}-m-src"), "Hello"),
+            &format!("{tag}-m"),
+            mark_rpr,
+            "Hello",
+        );
+        let stack = inject_run_rpr(
+            &create_text(&format!("{tag}-s-src"), "Hello"),
+            tag,
+            stack_rpr,
+            "Hello",
+        );
+        let (_, _, mrgb) = decode_png(&export(&mark, "page:1").unwrap());
+        let (_, _, srgb) = decode_png(&export(&stack, "page:1").unwrap());
+        let (sx, sy, sw, sh) = ink_box(&srgb, 794, 1123);
+        let (mx, my, mw, mh) = ink_box(&mrgb, 794, 1123);
+        assert!(
+            (sy as i32 - oy as i32).abs() <= 1,
+            "{tag}: stack typo top should match outline, stack=({sx},{sy},{sw},{sh}) outline=({ox},{oy},{ow},{oh})"
+        );
+        assert!(
+            (sx as i32 - (ox.min(mx)) as i32).abs() <= 2,
+            "{tag}: stack typo left should follow outline/mark union, stack=({sx},{sy},{sw},{sh}) outline=({ox},{oy},{ow},{oh}) mark=({mx},{my},{mw},{mh})"
+        );
+        assert!(
+            (sy + sh) >= (my + mh).saturating_sub(1) && (sx + sw) >= (mx + mw).saturating_sub(1),
+            "{tag}: stack ink should cover the mark extent, stack=({sx},{sy},{sw},{sh}) mark=({mx},{my},{mw},{mh})"
+        );
+        let mut missing = 0u32;
+        let mut bar = 0u32;
+        let y0 = oy.saturating_sub(2);
+        let y1 = (oy + oh).max(my + mh).saturating_add(4).min(1123);
+        for y in y0..y1 {
+            for x in 90..140u32 {
+                let s = pixel(&srgb, 794, x, y);
+                let o = pixel(&orgb, 794, x, y);
+                let m = pixel(&mrgb, 794, x, y);
+                let p = pixel(&prgb, 794, x, y);
+                let mark_only = m != p;
+                let composed = o != [255, 255, 255] || mark_only;
+                if composed && s == [255, 255, 255] {
+                    missing += 1;
+                }
+                if s != o {
+                    bar += 1;
+                }
+            }
+        }
+        assert!(
+            missing <= 4,
+            "{tag}: stack should keep official outline plus the same mark slots, missing={missing} stack=({sx},{sy},{sw},{sh})"
+        );
+        assert!(
+            bar >= 10,
+            "{tag}: stack should add mark ink on top of outline, bar={bar}"
+        );
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_unmeasured_strike_underline_stacks_stay_ni() {
+    // Official typo locked the plain 11 pt stacks only. Do not invent a
+    // triple stack, highlight, spacing, or a non-default size.
+    let src = create_text("outline-stack-ni-src", "Hello");
+    let triple = inject_run_rpr(
+        &src,
+        "outline-strike-u",
+        r#"<w:outline/><w:strike/><w:u w:val="single"/>"#,
+        "Hello",
+    );
+    assert_eq!(
+        export(&triple, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let highlight = inject_run_rpr(
+        &src,
+        "outline-strike-hl",
+        "<w:outline/><w:strike/><w:highlight w:val=\"yellow\"/>",
+        "Hello",
+    );
+    assert_eq!(
+        export(&highlight, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let spaced = inject_run_rpr(
+        &src,
+        "outline-u-spc",
+        r#"<w:outline/><w:u w:val="single"/><w:spacing w:val="120"/>"#,
+        "Hello",
+    );
+    assert_eq!(
+        export(&spaced, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let sized = inject_run_rpr(
+        &src,
+        "outline-strike-sz",
+        r#"<w:outline/><w:strike/><w:sz w:val="32"/>"#,
+        "Hello",
+    );
+    assert_eq!(
+        export(&sized, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
 }
 
 #[cfg(windows)]
@@ -11495,9 +14445,26 @@ fn paragraph_border_bar_with_left_matches_left_only() {
 
 #[cfg(windows)]
 #[test]
-fn paragraph_border_between_stacked_with_box_stays_ni() {
+fn paragraph_border_between_stacked_with_box_matches_official_typo() {
+    // Official typo: consecutive matching short left Latin paras merge into
+    // one outer box (first top, last bottom, continuous left/right). Matching
+    // between keeps the already-landed space+sz+space gap and rule inside
+    // that box. Do not invent mid top/bottom bars.
     let src = create_two_text("pbdr-between-box-src", "Hello", "World");
-    let doc = inject_pbdr_between_on(
+    let box_only = inject_pbdr_between_on(
+        &src,
+        "pbdr-box-two",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let between_box = inject_pbdr_between_on(
         &src,
         "pbdr-between-box",
         &[0, 1],
@@ -11511,8 +14478,121 @@ fn paragraph_border_between_stacked_with_box_stays_ni() {
             "</w:pBdr>",
         ),
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, box_rgb) = decode_png(&export(&box_only, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&between_box, "page:1").unwrap());
+    let (bx, by, bw, bh) = ink_box(&box_rgb, 794, 1123);
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        (91..94).contains(&bx) && (95..98).contains(&by) && bw >= 608 && (39..42).contains(&bh),
+        "merged box-only two paras should match official ink near (92,96,610,40), got ({bx},{by},{bw},{bh})"
+    );
+    assert!(
+        (91..94).contains(&x) && (95..98).contains(&y) && w >= 608 && (43..46).contains(&h),
+        "merged between+box should match official ink near (92,96,610,44), got ({x},{y},{w},{h})"
+    );
+    assert!(
+        h >= bh + 3,
+        "between+box should be taller than the merged box by the between gap, box=({bx},{by},{bw},{bh}) stack=({x},{y},{w},{h})"
+    );
+    assert!(
+        has_ink_in(&rgb, 794, 200, 114, 600, 125),
+        "between rule should sit inside the merged box"
+    );
+    let missing = export(&between_box, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ooxp::ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_box_three_and_partial_sides_match_official_typo() {
+    let three = tmp("pbdr-between-box-three-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": three.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }, { "text": "World" }, { "text": "Again" }] }
+    }));
+    let doc = inject_pbdr_between_on(
+        &three,
+        "pbdr-between-box-three",
+        &[0, 1, 2],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        (91..94).contains(&x) && (95..98).contains(&y) && w >= 608 && (63..67).contains(&h),
+        "three-para between+box should match official ink near (92,96,610,65), got ({x},{y},{w},{h})"
+    );
+    let src = create_two_text("pbdr-tb-between-src", "Hello", "World");
+    let topbottom = inject_pbdr_between_on(
+        &src,
+        "pbdr-tb-between",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, tbrgb) = decode_png(&export(&topbottom, "page:1").unwrap());
+    let (tx, ty, tw, th) = ink_box(&tbrgb, 794, 1123);
+    assert!(
+        (93..96).contains(&tx) && (95..98).contains(&ty) && tw >= 604 && (43..46).contains(&th),
+        "top+bottom+between should match official ink near (94,96,606,44), got ({tx},{ty},{tw},{th})"
+    );
+    let leftright = inject_pbdr_between_on(
+        &src,
+        "pbdr-lr-between",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, lrrgb) = decode_png(&export(&leftright, "page:1").unwrap());
+    let (lx, ly, lw, lh) = ink_box(&lrrgb, 794, 1123);
+    assert!(
+        (91..94).contains(&lx) && (94..97).contains(&ly) && lw >= 608 && (39..43).contains(&lh),
+        "left+right+between should match official ink near (92,95,610,41), got ({lx},{ly},{lw},{lh})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_box_unmeasured_stacks_stay_ni() {
+    let src = create_two_text("pbdr-between-box-ni-src", "Hello", "World");
+    let indented = inject_pbdr_between_on(
+        &src,
+        "pbdr-between-box-ind",
+        &[0, 1],
+        concat!(
+            r#"<w:ind w:left="720"/><w:pBdr>"#,
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    assert_eq!(
+        export(&indented, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
 }
 
 #[cfg(windows)]
@@ -11858,36 +14938,524 @@ fn framepr_dropcap_unmeasured_stacks_stay_ni() {
 
 #[cfg(windows)]
 #[test]
-fn framepr_hanchor_text_is_not_implemented() {
-    let src = create_two_text("framepr-hanchor-text-src", "Hello", FRAMEPR_FOLLOW);
-    let doc = inject_ppr_child_at(
-        &src,
-        0,
-        "framepr-hanchor-text",
-        concat!(
-            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
-            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
-            r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+fn framepr_text_anchors_and_align_noops_match_around() {
+    // Official typo at the body origin: hAnchor/vAnchor=text, xAlign=left,
+    // yAlign=top, anchorLock, and hRule=exact (when h is set) are typo-identical
+    // to the already-landed margin around packing.
+    let src = create_two_text("framepr-alias-src", "Hello", FRAMEPR_FOLLOW);
+    let base = inject_ppr_child_at(&src, 0, "framepr-alias-base", FRAMEPR_AROUND);
+    let (_, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        (
+            "hanchor-text",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+            ),
         ),
-    );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+        (
+            "vanchor-text",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="text"/>"#,
+            ),
+        ),
+        (
+            "both-text",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="text" w:vAnchor="text"/>"#,
+            ),
+        ),
+        (
+            "xalign-left",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:xAlign="left" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "yalign-top",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="top""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "anchorlock",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin" w:anchorLock="true"/>"#,
+            ),
+        ),
+        (
+            "hrule-exact",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin" w:hRule="exact"/>"#,
+            ),
+        ),
+    ] {
+        let doc = inject_ppr_child_at(&src, 0, &format!("framepr-alias-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, brgb, "official typo should match around-margin: {tag}");
+    }
 }
 
 #[cfg(windows)]
 #[test]
-fn dir_rtl_is_not_implemented() {
-    let src = create_text("dir-rtl-src", "Hello");
-    let doc = rewrite_document_xml(&src, "dir-rtl", |xml| {
-        xml.replacen(
-            "<w:r><w:t>Hello</w:t></w:r>",
-            r#"<w:dir w:val="rtl"><w:r><w:t>Hello</w:t></w:r></w:dir>"#,
-            1,
-        )
-    });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+fn framepr_text_anchor_x720_matches_around_x720() {
+    // Official typo of hAnchor=text with x=720 at the body origin is typo-identical
+    // to the already-landed margin x=720 packing.
+    let src = create_two_text("framepr-text-x720-src", "Hello", FRAMEPR_FOLLOW);
+    let child_margin = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="720" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let child_text = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="720" w:y="0""#,
+        r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+    );
+    let base = inject_ppr_child_at(&src, 0, "framepr-text-x720-base", child_margin);
+    let doc = inject_ppr_child_at(&src, 0, "framepr-text-x720", child_text);
+    let (_, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, brgb, "hAnchor=text x=720 should typo-match margin x=720");
 }
+
+#[cfg(windows)]
+#[test]
+fn framepr_xalign_center_matches_measured_x() {
+    // Official typo of xAlign=center, hAnchor=margin: typo_left = margin +
+    // (body_w - frame_w) / 2. On default A4 that is x=3793 (Hello at 261.65 pt).
+    let src = create_two_text("framepr-xalign-center-src", "Hello", FRAMEPR_FOLLOW);
+    let explicit = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="3793" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let aligned = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="center" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let base = inject_ppr_child_at(&src, 0, "framepr-xalign-center-x", explicit);
+    let doc = inject_ppr_child_at(&src, 0, "framepr-xalign-center", aligned);
+    let (w, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, brgb, "xAlign=center should typo-match x=(body_w-w)/2");
+    assert!(
+        has_ink_in(&brgb, w, 340, 96, 370, 120),
+        "centered Hello typo should sit near 261.65 pt (~349 px)"
+    );
+    assert!(
+        has_ink_in(&brgb, w, 90, 96, 140, 120),
+        "follow typo should start at the left typo origin beside the centered frame"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_xalign_right_matches_measured_x() {
+    // Official typo of xAlign=right, hAnchor=margin: typo_left = margin +
+    // body_w - frame_w. On default A4 that is x=7586 (Hello at 451.3 pt).
+    let src = create_two_text("framepr-xalign-right-src", "Hello", FRAMEPR_FOLLOW);
+    let explicit = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="7586" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let aligned = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="right" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let base = inject_ppr_child_at(&src, 0, "framepr-xalign-right-x", explicit);
+    let doc = inject_ppr_child_at(&src, 0, "framepr-xalign-right", aligned);
+    let (w, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, brgb, "xAlign=right should typo-match x=body_w-w");
+    assert!(
+        has_ink_in(&brgb, w, 590, 96, 640, 120),
+        "right-aligned Hello typo should sit near 451.3 pt (~602 px)"
+    );
+    assert!(
+        has_ink_in(&brgb, w, 90, 96, 140, 120),
+        "follow typo should start at the left typo origin beside the right-aligned frame"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_y_and_align_center_and_page_and_right_text_match_official_typo() {
+    // Official typo: y=0 + yAlign=center follows y (same as x over xAlign)
+    // and is typo-identical to around-margin. xAlign=right + hAnchor=text at
+    // the body origin is typo-identical to hAnchor=margin right. yAlign=center
+    // + vAnchor=page on default equal-margin A4 is typo-identical to
+    // vAnchor=margin center.
+    let src = create_two_text("framepr-remain-align-src", "Hello", FRAMEPR_FOLLOW);
+    let around = inject_ppr_child_at(&src, 0, "framepr-remain-around", FRAMEPR_AROUND);
+    let y_and_center = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-y-and-yalign-center",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0" w:yAlign="center""#,
+            r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let right_margin = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-xalign-right-margin-base",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:xAlign="right" w:y="0""#,
+            r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let right_text = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-xalign-right-text",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:xAlign="right" w:y="0""#,
+            r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let center_margin = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-yalign-center-margin-base",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="center""#,
+            r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let center_page = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-yalign-center-page",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="center""#,
+            r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
+        ),
+    );
+    let (_, _, around_rgb) = decode_png(&export(&around, "page:1").unwrap());
+    let (_, _, yboth) = decode_png(&export(&y_and_center, "page:1").unwrap());
+    let (w, _, right_m) = decode_png(&export(&right_margin, "page:1").unwrap());
+    let (_, _, right_t) = decode_png(&export(&right_text, "page:1").unwrap());
+    let (_, _, center_m) = decode_png(&export(&center_margin, "page:1").unwrap());
+    let (_, _, center_p) = decode_png(&export(&center_page, "page:1").unwrap());
+    assert_eq!(yboth, around_rgb, "y=0 + yAlign=center should typo-follow y");
+    assert_eq!(right_t, right_m, "xAlign=right + hAnchor=text should typo-match margin right");
+    assert_eq!(center_p, center_m, "yAlign=center + vAnchor=page should typo-match margin center");
+    assert!(
+        has_ink_in(&right_m, w, 590, 96, 640, 120),
+        "right-aligned Hello typo should sit near 451.3 pt (~602 px)"
+    );
+    assert!(
+        has_ink_in(&center_m, w, 90, 510, 140, 540),
+        "centered Hello typo should sit near 395.45 pt (~527 px)"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_unmeasured_align_stacks_stay_ni() {
+    let src = create_two_text("framepr-unmeasured-src", "Hello", FRAMEPR_FOLLOW);
+    for (tag, child) in [
+        (
+            "hrule-auto-no-h",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin" w:hRule="auto"/>"#,
+            ),
+        ),
+        (
+            "y-and-yalign-bottom",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0" w:yAlign="bottom""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "xalign-outside-text",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:xAlign="outside" w:y="0""#,
+                r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "yalign-bottom-page",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="bottom""#,
+                r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
+            ),
+        ),
+    ] {
+        let doc = inject_ppr_child_at(&src, 0, &format!("framepr-unmeasured-{tag}"), child);
+        let err = export(&doc, "page:1").unwrap_err();
+        assert_eq!(
+            err.code(),
+            ooxp::ErrorCode::NotImplemented,
+            "unmeasured framePr stack should stay NI: {tag}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_hrule_and_both_align_noops_match_around() {
+    // Official typo: hRule=atLeast / auto when h is set, x+xAlign=left,
+    // y+yAlign=top, yAlign=inline, xAlign=inside, and yAlign=inside are
+    // typo-identical to the already-landed around-margin packing. When both
+    // x and xAlign=center are set, typo follows x (here x=0).
+    let src = create_two_text("framepr-more-alias-src", "Hello", FRAMEPR_FOLLOW);
+    let base = inject_ppr_child_at(&src, 0, "framepr-more-alias-base", FRAMEPR_AROUND);
+    let (_, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        (
+            "hrule-atleast",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin" w:hRule="atLeast"/>"#,
+            ),
+        ),
+        (
+            "hrule-auto-with-h",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin" w:hRule="auto"/>"#,
+            ),
+        ),
+        (
+            "x-and-xalign-left",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:xAlign="left" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "x0-and-xalign-center",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:xAlign="center" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "y-and-yalign-top",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0" w:yAlign="top""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "yalign-inline",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="inline""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "xalign-inside",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:xAlign="inside" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "yalign-inside",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="inside""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+    ] {
+        let doc = inject_ppr_child_at(&src, 0, &format!("framepr-more-alias-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, brgb, "official typo should match around-margin: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_x_wins_over_xalign_matches_measured_x() {
+    // Official typo: x=720 + xAlign=left/center follows x, typo-identical
+    // to the already-landed margin x=720 packing.
+    let src = create_two_text("framepr-x-wins-src", "Hello", FRAMEPR_FOLLOW);
+    let explicit = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="720" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let base = inject_ppr_child_at(&src, 0, "framepr-x-wins-base", explicit);
+    let (_, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        (
+            "x720-left",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="720" w:xAlign="left" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "x720-center",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="720" w:xAlign="center" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+    ] {
+        let doc = inject_ppr_child_at(&src, 0, &format!("framepr-x-wins-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, brgb, "x should win over xAlign: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_xalign_outside_and_center_text_page_match_measured() {
+    let src = create_two_text("framepr-xalign-more-src", "Hello", FRAMEPR_FOLLOW);
+    let right = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="right" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let center = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="center" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let outside = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="outside" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let center_text = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="center" w:y="0""#,
+        r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+    );
+    let center_page = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="center" w:y="0""#,
+        r#" w:hAnchor="page" w:vAnchor="margin"/>"#,
+    );
+    let right_rgb = decode_png(&export(&inject_ppr_child_at(&src, 0, "framepr-xalign-more-right", right), "page:1").unwrap()).2;
+    let center_rgb = decode_png(&export(&inject_ppr_child_at(&src, 0, "framepr-xalign-more-center", center), "page:1").unwrap()).2;
+    let (_, _, outside_rgb) = decode_png(&export(&inject_ppr_child_at(&src, 0, "framepr-xalign-outside", outside), "page:1").unwrap());
+    let (_, _, text_rgb) = decode_png(&export(&inject_ppr_child_at(&src, 0, "framepr-xalign-center-text", center_text), "page:1").unwrap());
+    let (_, _, page_rgb) = decode_png(&export(&inject_ppr_child_at(&src, 0, "framepr-xalign-center-page", center_page), "page:1").unwrap());
+    assert_eq!(outside_rgb, right_rgb, "xAlign=outside should typo-match right on the first page");
+    assert_eq!(text_rgb, center_rgb, "xAlign=center hAnchor=text should typo-match margin center at body origin");
+    assert_eq!(page_rgb, center_rgb, "xAlign=center hAnchor=page typo-matches margin center on default equal margins");
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_xalign_right_page_matches_measured_x() {
+    // Official typo: typo_left = page_w - frame_w = 10466 on default A4.
+    let src = create_two_text("framepr-xalign-right-page-src", "Hello", FRAMEPR_FOLLOW);
+    let explicit = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="10466" w:y="0""#,
+        r#" w:hAnchor="page" w:vAnchor="margin"/>"#,
+    );
+    let aligned = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="right" w:y="0""#,
+        r#" w:hAnchor="page" w:vAnchor="margin"/>"#,
+    );
+    let base = inject_ppr_child_at(&src, 0, "framepr-xalign-right-page-x", explicit);
+    let doc = inject_ppr_child_at(&src, 0, "framepr-xalign-right-page", aligned);
+    let (w, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, brgb, "xAlign=right hAnchor=page should typo-match x=page_w-w");
+    assert!(
+        has_ink_in(&brgb, w, 690, 96, 720, 120),
+        "page-right Hello typo should sit near 523.3 pt (~698 px)"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_yalign_center_bottom_match_measured_y() {
+    // Official typo on default A4: yAlign=center is y=(body_h-h)/2=6259;
+    // yAlign=bottom is y=body_h-h=12518; yAlign=outside typo-matches bottom.
+    let src = create_two_text("framepr-yalign-src", "Hello", FRAMEPR_FOLLOW);
+    let y_center = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="6259""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let y_bottom = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="12518""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let align_center = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="center""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let align_bottom = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="bottom""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let align_outside = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="outside""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let center_base = inject_ppr_child_at(&src, 0, "framepr-yalign-center-y", y_center);
+    let bottom_base = inject_ppr_child_at(&src, 0, "framepr-yalign-bottom-y", y_bottom);
+    let (w, _, cbase) = decode_png(&export(&center_base, "page:1").unwrap());
+    let (_, _, bbase) = decode_png(&export(&bottom_base, "page:1").unwrap());
+    let (_, _, crgb) = decode_png(&export(&inject_ppr_child_at(&src, 0, "framepr-yalign-center", align_center), "page:1").unwrap());
+    let (_, _, brgb) = decode_png(&export(&inject_ppr_child_at(&src, 0, "framepr-yalign-bottom", align_bottom), "page:1").unwrap());
+    let (_, _, orgb) = decode_png(&export(&inject_ppr_child_at(&src, 0, "framepr-yalign-outside", align_outside), "page:1").unwrap());
+    assert_eq!(crgb, cbase, "yAlign=center should typo-match y=(body_h-h)/2");
+    assert_eq!(brgb, bbase, "yAlign=bottom should typo-match y=body_h-h");
+    assert_eq!(orgb, bbase, "yAlign=outside should typo-match bottom on the first page");
+    assert!(
+        has_ink_in(&cbase, w, 90, 510, 140, 540),
+        "centered Hello typo should sit near 395.45 pt (~527 px)"
+    );
+    assert!(
+        has_ink_in(&bbase, w, 90, 930, 140, 960),
+        "bottom Hello typo should sit near 708.46 pt (~945 px)"
+    );
+}
+
 
 #[cfg(windows)]
 #[test]
@@ -12060,17 +15628,59 @@ fn demo_word_bdo_rtl_world_punct_color_firstline_and_sizes() {
 
 #[cfg(windows)]
 #[test]
-fn bdo_rtl_digits_stay_ni() {
-    let src = create_text("bdo-rtl-digits-src", "A1");
-    let doc = rewrite_document_xml(&src, "bdo-rtl-digits", |xml| {
+fn bdo_rtl_digits_match_reversed_plain() {
+    // Official typo: ASCII digits reverse in the same typo box, typo-identical
+    // to the reversed plain run (A1->1A, 12->21, Hello1->1olleH, A12B->B21A).
+    for (tag, text, expect) in [
+        ("bdo-rtl-A1", "A1", "1A"),
+        ("bdo-rtl-12", "12", "21"),
+        ("bdo-rtl-Hello1", "Hello1", "1olleH"),
+        ("bdo-rtl-A12B", "A12B", "B21A"),
+    ] {
+        let src = create_text(&format!("{tag}-src"), text);
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen(
+                &format!("<w:r><w:t>{text}</w:t></w:r>"),
+                &format!(r#"<w:bdo w:val="rtl"><w:r><w:t>{text}</w:t></w:r></w:bdo>"#),
+                1,
+            )
+        });
+        let expect_doc = create_text(&format!("{tag}-rev"), expect);
+        let (_, _, a) = decode_png(&export(&expect_doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(b, a, "{tag} bdo=rtl should typo-match {expect}");
+        assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn bdo_rtl_unmeasured_stacks_stay_ni() {
+    // Official typo locked Latin letters, spaces, '!', and ASCII digits only.
+    let src = create_text("bdo-rtl-ea-src", "你好");
+    let doc = rewrite_document_xml(&src, "bdo-rtl-ea", |xml| {
         xml.replacen(
-            "<w:r><w:t>A1</w:t></w:r>",
-            r#"<w:bdo w:val="rtl"><w:r><w:t>A1</w:t></w:r></w:bdo>"#,
+            "<w:r><w:t>你好</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>你好</w:t></w:r></w:bdo>"#,
             1,
         )
     });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
+    let src = create_text("bdo-rtl-comma-src", "Hi,");
+    let doc = rewrite_document_xml(&src, "bdo-rtl-comma", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hi,</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>Hi,</w:t></w:r></w:bdo>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
 }
 
 #[cfg(windows)]
@@ -13549,7 +17159,9 @@ fn demo_word_cycle_smartart_narrow_packs_1x4() {
 
 #[cfg(windows)]
 #[test]
-fn demo_word_cycle_smartart_other_count_stays_ni() {
+fn demo_word_cycle_smartart_three_nodes_packs_2_plus_1() {
+    // Official typo 576x259 3-node cycle: same 5:3 2x2 fill-height packing
+    // as the 4-node case, with the third node centered on the second row.
     let src = demo_word_cycle_doc(
         "demo-word-cycle-3",
         &["A", "B", "C"],
@@ -13559,8 +17171,126 @@ fn demo_word_cycle_smartart_other_count_stays_ni() {
         None,
         true,
     );
-    let err = export(&src, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0x15, 0x60, 0x82];
+    assert!(region_has_fill(&rgb, 794, 176, 119, 200, 140, fill), "node A");
+    assert!(region_has_fill(&rgb, 794, 395, 119, 420, 140, fill), "node B");
+    assert!(region_has_fill(&rgb, 794, 286, 259, 310, 280, fill), "node C centered");
+    let mid = pixel(&rgb, 794, 384, 178);
+    assert!(mid[0] > 240 && mid[1] > 240 && mid[2] > 240, "no arrow in gap, got {mid:?}");
+    assert!(region_has_light_text(&rgb, 794, 240, 150, 310, 220), "white label in node A");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_smartart_two_and_five_nodes_match_official_grid() {
+    let fill = [0x15, 0x60, 0x82];
+    // Official typo 576x259 2-node: 2x1 fill-width, nodes ~274x165 at x=97/399, y~163.
+    let src2 = demo_word_cycle_doc(
+        "demo-word-cycle-2",
+        &["A", "B"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let (_, _, rgb2) = decode_png(&export(&src2, "page:1").unwrap());
+    assert!(region_has_fill(&rgb2, 794, 97, 163, 120, 185, fill), "2-node A");
+    assert!(region_has_fill(&rgb2, 794, 399, 163, 420, 185, fill), "2-node B");
+    let mid = pixel(&rgb2, 794, 384, 200);
+    assert!(mid[0] > 240 && mid[1] > 240 && mid[2] > 240, "2-node gap, got {mid:?}");
+
+    // Official typo 576x259 5-node: 3+2 fill-width, first row at x=97/295/493, y~128.
+    let src5 = demo_word_cycle_doc(
+        "demo-word-cycle-5",
+        &["A", "B", "C", "D", "E"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let (_, _, rgb5) = decode_png(&export(&src5, "page:1").unwrap());
+    assert!(region_has_fill(&rgb5, 794, 97, 128, 120, 150, fill), "5-node A");
+    assert!(region_has_fill(&rgb5, 794, 295, 128, 320, 150, fill), "5-node B");
+    assert!(region_has_fill(&rgb5, 794, 493, 128, 515, 150, fill), "5-node C");
+    assert!(region_has_fill(&rgb5, 794, 196, 254, 220, 275, fill), "5-node D centered");
+    assert!(region_has_fill(&rgb5, 794, 394, 254, 420, 275, fill), "5-node E centered");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_list_smartart_matches_cycle_packing() {
+    // Official typo: list and cycle of the same size and count are
+    // pixel-identical 5:3 grids (measured on 1/2/3/4/5-node wide, and 3-node
+    // square/narrow).
+    let src = tmp("demo-word-list-3");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [
+                { "text": "Hello" },
+                { "smartArts": [{
+                    "layout": "list",
+                    "kind": "inline",
+                    "cx": 5486400,
+                    "cy": 2468880,
+                    "points": [{ "text": "A" }, { "text": "B" }, { "text": "C" }]
+                }] }
+            ]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0x15, 0x60, 0x82];
+    assert!(region_has_fill(&rgb, 794, 176, 119, 200, 140, fill), "list A");
+    assert!(region_has_fill(&rgb, 794, 395, 119, 420, 140, fill), "list B");
+    assert!(region_has_fill(&rgb, 794, 286, 259, 310, 280, fill), "list C centered");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_nine_nodes_and_org_stay_ni() {
+    // Official typo locked 1..=8 cycle/list nodes; 9-node and org were not
+    // typo-identical (org official Export was blank), so they stay NI.
+    let src9 = demo_word_cycle_doc(
+        "demo-word-cycle-9",
+        &["A", "B", "C", "D", "E", "F", "G", "H", "I"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let err9 = export(&src9, "page:1").unwrap_err();
+    assert_eq!(err9.code(), ooxp::ErrorCode::NotImplemented);
+
+    let src_org = tmp("demo-word-org-3");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src_org.to_string_lossy(),
+        "document": {
+            "paragraphs": [
+                { "text": "Hello" },
+                { "smartArts": [{
+                    "layout": "org",
+                    "kind": "inline",
+                    "cx": 5486400,
+                    "cy": 2468880,
+                    "points": [
+                        { "text": "Root" },
+                        { "text": "L", "parent": 0 },
+                        { "text": "R", "parent": 0 }
+                    ]
+                }] }
+            ]
+        }
+    }));
+    let err_org = export(&src_org, "page:1").unwrap_err();
+    assert_eq!(err_org.code(), ooxp::ErrorCode::NotImplemented);
 }
 
 

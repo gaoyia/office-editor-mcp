@@ -5,7 +5,7 @@
 //! 单节或多节（nextPage / evenPage / oddPage / nextColumn 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进、首行/悬挂/右缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
 //! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；页眉 VML（w:pict）文字路径水印（position:absolute，按样式宽高放在页边距左上与页眉顶距，按 textpath 字号勾边，宽度超出时压进形状宽度；不发明页心居中、旋转或冲蚀填充）已画；其它 VML pict 仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制、大小写罗马数字、大小写字母与芝加哥编号按节 footnotePr/endnotePr 的 numFmt 画出；仅写在 settings 上的 numFmt 官方仍画十进制，不按 settings 发明。脚注跟引用同页，超出一页则不拆条、整页 NI）。其它编号格式、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵、普通数学斜体、重音、横条、极限、方程阵列、前置上下标、斜线分式、无杠分式、幻影、边框、自定义括号、公式 box 与 groupChr）已画；其它 OMML 结构仍 NI。官方 Word 16 把省略 pos 的 m:bar 画成未移动基础字下方的下横线（与显式 pos=bot 相同）；显式 pos=top 画上横线。不把缺省画成上横线。官方 Word 16 把 limLow 画成未移动基础字下方居中的脚本级极限，把 limUpp 画成基础字上方居中的脚本级极限。不发明括号。官方 Word 16 把 eqArr 画成基础字号的多行堆叠，各行在最宽行的字框宽度上水平居中。不发明括号或对齐标记排法。官方 Word 16 把 sPre 的脚本级上下标画在未移动基础字左侧，按较宽脚本的字框右对齐并紧贴基础框；竖直位移与后置上下标相同。不发明括号。官方 Word 16 把 noBar 分式画成与有杠分式相同的上下堆叠并水平居中，但没有分数线，也不加横线左右留白；lin 分式把分子、分数斜线 U+2044 与分母排在同一基线上；skw 分式用同一斜线，分子上移、分母下移，并与斜线有少量重叠。不发明自定义括号。官方 Word 16 把缺省幻影画成可见的内部公式并保留字框；show=0 时保留字框但不画内容；zeroWid 把占用宽度视为 0。官方 Word 16 把 borderBox 画成紧贴内容墨迹、线粗与分式横线相同的四边框，隐藏的边不加线也不留那一侧的留白。自定义括号按官方排法画出：官方 Word 16 把省略 begChr/endChr 的括号画成圆括号，把省略 sepChr 的分隔符画成竖线且后面不加空格；显式逗号或分号分隔符后面跟一个空格。官方缺省 m:box 按内部公式画出，不加框。官方 Word 16 把缺省或 pos=bot 的 groupChr 画在与未移动基础字同一字框基线上，并把分组符在基础字框上居中；选用字框宽度不超过基础字的最大 Cambria Math MATH 横向上下标尺寸变体，若所有变体都更宽则保留缺省字形。pos=top 把脚本级基础字画在基础字号上括号下方，竖直位移为 MATH StretchStackBottomShiftDown。不发明比尺寸变体更大的字形拼接，也不发明 8 磅脚本字号。官方 Word 16 把缺省重音画在未移动的基础字上方（省略 chr 时用组合音调 U+0302，显式 m:chr 用该字符）；组合音调原点在整个基础框右沿，间距型音调在基础框上居中。不发明宽基础上的拉伸音调变体。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter；rightVertical 把注音放在基础字右侧的字号列宽里，按字形宽度向下推进并相对基础字竖直居中，字母按顺时针 90°／GDI escapement -90 画出）已画；复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节按与 nextPage 相同的 typo 打包画出（不插入空白填页，也不在同一页下一栏起排；PAGE 页码在 evenPage 且名义起始为奇数时从下一偶数起，在 oddPage 且名义起始为偶数时从下一奇数起）；节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。正文 PAGEREF / REF 按书签印刷页码或书签范围内文字计算（h 开关不发明超链接蓝字或下划线；缺书签或其它开关仍 NI）。TOC、IF 等其它复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
-//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。首行/悬挂/右缩进已按官方 Export 画出：首行起点为 left+firstLine 或 left-hanging（可进入页左边距，但不得为负），其余行在 left，可排宽度同时减去 right；与浮动图绕排同时出现已画；用在混排/图/表段上还不画。正文段落对齐已按官方 Export 画出 left/start/center/right：每条 typo 行在其可排宽度内独立对齐（居中为多余宽度的一半，右对齐为全部多余宽度；可与已覆盖的左/首行/悬挂/右缩进叠用）。与浮动图绕排同时出现已画。both/distribute 等仍不画。正文 run 斜体（w:i / 匹配的 iCs）已按官方 Export 用斜体字形量宽并绘制，可与加粗叠用；显式 val=0 仍为正体，i 与 iCs 冲突还不画。正文手动换行（w:br，省略 type 或 textWrapping）已按官方 Export 画出：在同一段内强制开始下一条 typo 行，行距与自动换行相同；首 typo 行仍走首行框，换行后的行走其余框，并可与已覆盖的左/右缩进和 left/start/center/right 对齐叠用。与浮动图绕排同时出现还不画。w:cr 已按与省略 type 的 w:br 相同排法画出。w:br type=page 已按官方 Export 另起一页，续行走其余框（首行缩进只作用于段内第一条 typo 行），可与已覆盖的左/首行/悬挂缩进叠用；段末 type=page 后的同节下一段从新页顶按该段自己的首 typo 行起排（不走前一段的其余框）；官方 Export 在段末分页已是本节或文档最后内容时不插入空白页；与居中/右对齐或浮动绕排同时出现还不画。w:br type=column 在单栏节（省略 cols 或 num=1）且同一段内有续行时已按与 type=page 相同排法画出。段末 type=column 后再排同节下一段，已按官方 Export 画出：另起一页，先占一行 typo（不画可见字形；官方 PDF 可有无墨空格 span；保留行用分栏符 run 的字号，该 run 无 rPr 时为缺省 11 磅，不用前一 28 磅 run 的行距），下一段按自己的首 typo 行走该页第二条 typo 行。官方在段末 type=column 已是本节或文档最后内容时仍保留这一页（与段末 type=page 不插入空白页不同）。段首 type=page，以及单栏节中段首 type=column 且同一段内还有后续文字，已按官方 Export 画出：即使在文档开头也强制另起一页（前一页可无 typo、无墨迹），后续文字按新页第一条 typo 行、走首行缩进框，而不是段中续行的其余框。整段只有 type=page 时，先在当前页占一行 typo（不画可见字形；官方 PDF 可有无墨空格 span），同节后续内容走下一页顶；该分页已是本节或文档最后内容时官方不另出一页。单栏节中整段只有 type=column 时，另起一页并先占一行 typo 再排后续（与段末 type=column 相同），且在已是本节或文档最后内容时仍保留这一页。等宽两栏（w:cols num=2，省略 space 或 space=720）已按官方 Export 画出：栏宽为（内容区宽 − 栏距）/ 2，栏距默认 720 twip；无分栏符时短段留在第一栏；type=column 把续行走同一页第二栏顶（续行走其余框），可与已覆盖的左/首行/悬挂缩进叠用。三栏及以上、不等宽、栏线、栏底自动流入下一栏、最后一栏的 type=column、栏内自动换行超出、与居中/右对齐或浮动绕排同时出现，还不画。正文默认制表位（w:tab）已按官方 Export 画出：省略 defaultTabStop 时以内容区左缘起每 420 twip 一档，显式 defaultTabStop 按其值分档；tab 跳到严格大于当前 typo 终点的下一档，可与已覆盖的左/首行/悬挂缩进叠用。与居中/右对齐、右缩进、自动换行超出、浮动绕排、自定义 w:tabs，或与手动换行/分页同时出现，还不画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点；前文整段字框超过一行宽度还不画，不发明多行换行迭代。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 已按官方 21600 坐标系画出：多边形缩放到图框，按 typo 行带取轮廓后再与图框并集并加上 dist（多边形不能把排斥区收到图框以内；21600 满框矩形与 square 相同）。已测凸包与 L 形上 tight 与 through 画法相同，不发明二者差异。坐标超出 0..21600 仍不画。positionV 相对段落的居中/底对齐已按官方 Export 与顶对齐同位置画出，不发明按段高下移。水平/垂直合并（gridSpan/vMerge/hMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；hMerge（restart/continue，省略 val 视为 continue）已按官方 Export 画出：继续格不单独占列（若某列全是 continue 则去掉该列宽），锚格填色与文字铺满合并框，继续格的填色与文字不画。显式格级 tcBorders 的 single/nil 正交四边（sz 2/4/8）已按官方画出：未点名的边继承表边，共享边在任一侧为开时画，格上 nil 只关掉自己那一侧，不能单独打掉邻居或表内框仍开的线。带 themeColor 的表样式、非 single 边框、表样式条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
+//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。首行/悬挂/右缩进已按官方 Export 画出：首行起点为 left+firstLine 或 left-hanging（可进入页左边距，但不得为负），其余行在 left，可排宽度同时减去 right；与浮动图绕排同时出现已画；用在混排/图/表段上还不画。正文段落对齐已按官方 Export 画出 left/start/center/right：每条 typo 行在其可排宽度内独立对齐（居中为多余宽度的一半，右对齐为全部多余宽度；可与已覆盖的左/首行/悬挂/右缩进叠用）。与浮动图绕排同时出现已画。both/distribute 等仍不画。正文 run 斜体（w:i / 匹配的 iCs）已按官方 Export 用斜体字形量宽并绘制，可与加粗叠用；显式 val=0 仍为正体，i 与 iCs 冲突还不画。正文手动换行（w:br，省略 type 或 textWrapping）已按官方 Export 画出：在同一段内强制开始下一条 typo 行，行距与自动换行相同；首 typo 行仍走首行框，换行后的行走其余框，并可与已覆盖的左/右缩进和 left/start/center/right 对齐叠用。与浮动图绕排同时出现还不画。w:cr 已按与省略 type 的 w:br 相同排法画出。w:br type=page 已按官方 Export 另起一页，续行走其余框（首行缩进只作用于段内第一条 typo 行），可与已覆盖的左/首行/悬挂缩进叠用；段末 type=page 后的同节下一段从新页顶按该段自己的首 typo 行起排（不走前一段的其余框）；官方 Export 在段末分页已是本节或文档最后内容时不插入空白页；与居中/右对齐或浮动绕排同时出现还不画。w:br type=column 在单栏节（省略 cols 或 num=1）且同一段内有续行时已按与 type=page 相同排法画出。段末 type=column 后再排同节下一段，已按官方 Export 画出：另起一页，先占一行 typo（不画可见字形；官方 PDF 可有无墨空格 span；保留行用分栏符 run 的字号，该 run 无 rPr 时为缺省 11 磅，不用前一 28 磅 run 的行距），下一段按自己的首 typo 行走该页第二条 typo 行。官方在段末 type=column 已是本节或文档最后内容时仍保留这一页（与段末 type=page 不插入空白页不同）。段首 type=page，以及单栏节中段首 type=column 且同一段内还有后续文字，已按官方 Export 画出：即使在文档开头也强制另起一页（前一页可无 typo、无墨迹），后续文字按新页第一条 typo 行、走首行缩进框，而不是段中续行的其余框。整段只有 type=page 时，先在当前页占一行 typo（不画可见字形；官方 PDF 可有无墨空格 span），同节后续内容走下一页顶；该分页已是本节或文档最后内容时官方不另出一页。单栏节中整段只有 type=column 时，另起一页并先占一行 typo 再排后续（与段末 type=column 相同），且在已是本节或文档最后内容时仍保留这一页。等宽两栏（w:cols num=2，省略 space 或 space=720）已按官方 Export 画出：栏宽为（内容区宽 − 栏距）/ 2，栏距默认 720 twip；无分栏符时短段留在第一栏；type=column 把续行走同一页第二栏顶（续行走其余框），可与已覆盖的左/首行/悬挂缩进叠用。三栏及以上、不等宽、栏线、栏底自动流入下一栏、最后一栏的 type=column、栏内自动换行超出、与居中/右对齐或浮动绕排同时出现，还不画。正文默认制表位（w:tab）已按官方 Export 画出：省略 defaultTabStop 时以内容区左缘起每 420 twip 一档，显式 defaultTabStop 按其值分档；tab 跳到严格大于当前 typo 终点的下一档，可与已覆盖的左/首行/悬挂缩进叠用。与居中/右对齐、右缩进、自动换行超出、浮动绕排、自定义 w:tabs，或与手动换行/分页同时出现，还不画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点。前文先按正文宽度自排（不含本浮动图绕排），再取最后一行最后一个字符的字框原点，然后把图放到该点；文字再绕图，不迭代原点。无缩进的默认 Latin 已画；缩进、非缺省字号、段对齐、wordWrap=off、以及 positionV relativeFrom=line 落到第二行及以后，还不画。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 已按官方 21600 坐标系画出：多边形缩放到图框，按 typo 行带取轮廓后再与图框并集并加上 dist（多边形不能把排斥区收到图框以内；21600 满框矩形与 square 相同）。已测凸包与 L 形上 tight 与 through 画法相同，不发明二者差异。坐标超出 0..21600 仍不画。positionV 相对段落的居中/底对齐已按官方 Export 与顶对齐同位置画出，不发明按段高下移。水平/垂直合并（gridSpan/vMerge/hMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；hMerge（restart/continue，省略 val 视为 continue）已按官方 Export 画出：继续格不单独占列（若某列全是 continue 则去掉该列宽），锚格填色与文字铺满合并框，继续格的填色与文字不画。显式格级 tcBorders 的 single/nil 正交四边（sz 2/4/8）已按官方画出：未点名的边继承表边，共享边在任一侧为开时画，格上 nil 只关掉自己那一侧，不能单独打掉邻居或表内框仍开的线。带 themeColor 的表样式、非 single 边框、表样式条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
 use std::collections::HashMap;
@@ -74,6 +74,70 @@ fn is_east_asia_char(ch: char) -> bool {
             | 0xFF00..=0xFFEF
             | 0x20000..=0x2FA1F
     )
+}
+
+/// Official autoSpaceDE / autoSpaceDN. Omitted equals on (ExportAsFixedFormat typo
+/// of a plain 你好Hello / 你好123 matches explicit val=1, not val=0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AutoSpace {
+    de: bool,
+    dn: bool,
+}
+
+impl Default for AutoSpace {
+    fn default() -> Self {
+        Self { de: true, dn: true }
+    }
+}
+
+fn is_autospace_latin_letter(ch: char) -> bool {
+    // Official typo was measured on ASCII A–Z / a–z only.
+    ch.is_ascii_alphabetic()
+}
+
+fn is_autospace_digit(ch: char) -> bool {
+    ch.is_ascii_digit()
+}
+
+fn autospace_gap_between(a: char, b: char, policy: AutoSpace) -> bool {
+    let ea_a = is_east_asia_char(a);
+    let ea_b = is_east_asia_char(b);
+    if ea_a == ea_b {
+        return false;
+    }
+    let other = if ea_a { b } else { a };
+    if policy.de && is_autospace_latin_letter(other) {
+        return true;
+    }
+    if policy.dn && is_autospace_digit(other) {
+        return true;
+    }
+    false
+}
+
+/// Official gap is 0.25 em of the run size. Measured at 11 pt (55 twip / 2.75 pt)
+/// and 16 pt (80 twip / 4 pt). A space already between the classes adds no gap.
+fn autospace_gap_twip(sz: u32) -> i64 {
+    i64::from(sz) * 10 / 4
+}
+
+fn autospace_gap_px(sz: u32, dpi: RenderDpi) -> f64 {
+    f64::from(dpi.get()) * autospace_gap_twip(sz) as f64 / 1440.0
+}
+
+fn autospace_extra_px(text: &str, sz: u32, dpi: RenderDpi, policy: AutoSpace) -> f64 {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() < 2 {
+        return 0.0;
+    }
+    let gap = autospace_gap_px(sz, dpi);
+    let mut extra = 0.0;
+    for i in 1..chars.len() {
+        if autospace_gap_between(chars[i - 1], chars[i], policy) {
+            extra += gap;
+        }
+    }
+    extra
 }
 
 fn reject_theme_font(name: &str) -> Result<(), Error> {
@@ -305,6 +369,7 @@ struct TextLine {
     justify: JustifyPaint,
     justify_gap_twip: i64,
     justify_rem: i64,
+    auto_space: AutoSpace,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -469,7 +534,8 @@ enum FrameWrap {
 enum FrameHAnchor {
     Margin,
     Page,
-    /// Official dropCap+around typo at body start is typo-identical to margin 0.
+    /// Official typo at the body origin (dropCap+around, and a measured
+    /// rectangular wrap) is typo-identical to margin with the same x.
     Text,
 }
 
@@ -477,8 +543,41 @@ enum FrameHAnchor {
 enum FrameVAnchor {
     Margin,
     Page,
-    /// Official dropCap+around typo at body start is typo-identical to margin 0.
+    /// Official typo at the body origin is typo-identical to margin with the same y.
     Text,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameXAlign {
+    Offset,
+    /// Official typo: typo_left = margin + (body_w - frame_w) / 2, hAnchor=margin.
+    /// hAnchor=page uses typo_left = (page_w - frame_w) / 2; text at body origin
+    /// is typo-identical to margin.
+    Center,
+    /// Official typo: typo_left = margin + body_w - frame_w, hAnchor=margin.
+    /// hAnchor=page uses typo_left = page_w - frame_w.
+    Right,
+    /// Official typo on the first (odd) default LTR page is typo-identical to left.
+    Inside,
+    /// Official typo on the first (odd) default LTR page is typo-identical to right.
+    Outside,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameYAlign {
+    Offset,
+    /// Official typo: typo_top = margin + (body_h - frame_h) / 2, vAnchor=margin.
+    /// vAnchor=page uses typo_top = (page_h - frame_h) / 2 (typo-identical on
+    /// default equal-margin A4).
+    Center,
+    /// Official typo: typo_top = margin + body_h - frame_h, vAnchor=margin.
+    Bottom,
+    /// Official typo at the body origin is typo-identical to y=0.
+    Inline,
+    /// Official typo on the first default page is typo-identical to top.
+    Inside,
+    /// Official typo on the first default page is typo-identical to bottom.
+    Outside,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -490,6 +589,8 @@ struct ParaFrame {
     v_space: i64,
     x_twip: i64,
     y_twip: i64,
+    x_align: FrameXAlign,
+    y_align: FrameYAlign,
     h_anchor: FrameHAnchor,
     v_anchor: FrameVAnchor,
     /// Official dropCap+around with no explicit w/h uses the typo width
@@ -514,6 +615,7 @@ struct StyleRunDefaults {
     italic: Option<bool>,
     color: Option<[u8; 3]>,
     fonts: Option<RunFonts>,
+    shd_fill: Option<[u8; 3]>,
 }
 
 fn parse_sect_geom(
@@ -1206,7 +1308,9 @@ fn hf_story(
     for child in root.element_children() {
         match child.local_name() {
             "p" => {
-                story.push(paragraph_kind(pkg, part, child, dpi, defaults, field_ctx, None)?);
+                let item = paragraph_kind(pkg, part, child, dpi, defaults, field_ctx, None)?;
+                reject_mirror_indents_outside_body(&item)?;
+                story.push(item);
             }
             "tbl" => {
                 story.push(StoryItem {
@@ -1346,13 +1450,7 @@ fn para_first_need(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i64,
                 // Official framed paragraphs are out of typo flow.
                 return Ok(0);
             }
-            let _ = indent_boxes(
-                0,
-                body_w,
-                line.indent_twip,
-                line.indent_first_delta,
-                line.indent_right,
-            )?;
+            let _ = indent_boxes_of(line, 0, body_w)?;
             let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
             Ok(line
                 .before_twip
@@ -1392,13 +1490,7 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
             if line.frame.is_some() {
                 return Ok(0);
             }
-            let (_, _, first_w, rest_w) = indent_boxes(
-                0,
-                body_w,
-                line.indent_twip,
-                line.indent_first_delta,
-                line.indent_right,
-            )?;
+            let (_, _, first_w, rest_w) = indent_boxes_of(line, 0, body_w)?;
             let section = first_section_text(&line.text);
             let rows = if section.contains('\t') {
                 if section.contains('\n') {
@@ -1415,9 +1507,14 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
                     &line.fonts,
                     line.bold,
                     line.italic,
+                    line.word_wrap_off,
                 )?
             };
-            reject_if_word_wrap_off(line.word_wrap_off, section, &rows)?;
+            reject_bidi_wrap(line, &rows)?;
+            if line.word_wrap_off && first_w != rest_w {
+                // Official typo was measured on default indents only.
+                return Err(unsupported());
+            }
             let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
             if n <= 0 {
                 return Err(unsupported());
@@ -1756,6 +1853,10 @@ fn layout_story(
         }
         match para {
             StoryPara::Empty(flow) => {
+                if flow.bidi {
+                    // Official bidi on an empty paragraph was not measured.
+                    return Err(unsupported());
+                }
                 if flow.pbdr.is_some() {
                     // Official empty-paragraph pBdr was not measured in this batch.
                     return Err(unsupported());
@@ -2039,8 +2140,12 @@ fn layout_story(
                         current_page(&pages),
                         margin_left,
                         margin_top,
+                        body_w,
+                        body_h,
                         page_w,
                         page_h,
+                        y,
+                        at_page_top,
                         dpi,
                     )?;
                     continue;
@@ -2069,13 +2174,8 @@ fn layout_story(
                     )?;
                     continue;
                 }
-                let (first_left, rest_left, first_w, rest_w) = indent_boxes(
-                    col_left,
-                    paint_w,
-                    line.indent_twip,
-                    line.indent_first_delta,
-                    line.indent_right,
-                )?;
+                reject_unmeasured_bidi(line)?;
+                let (first_left, rest_left, first_w, rest_w) = indent_boxes_of(line, col_left, paint_w)?;
                 let content_right = first_left.saturating_add(first_w);
                 if line.text.contains('\u{0c}') || line.text.contains('\u{0e}') {
                     if line.pbdr.is_some() {
@@ -2225,6 +2325,11 @@ fn layout_story(
                 if n == 0 {
                     return Err(unsupported());
                 }
+                reject_unmeasured_mirror_indents(
+                    line,
+                    pages.len().saturating_sub(1),
+                    n,
+                )?;
                 if n_cols > 1 && (n > 1 || line.vert_align != VertAlign::Baseline || line.pbdr.is_some()) {
                     // Wrap overflow inside a column, or vertAlign plus columns, was not official-exported.
                     return Err(unsupported());
@@ -2233,9 +2338,25 @@ fn layout_story(
                     return Err(unsupported());
                 }
                 let adv = text_line_advance_twip(line)?;
-                let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
-                let bottom_pad = line.pbdr.map(ParaBorders::bottom_pad).unwrap_or(0);
-                let first_lead = line.before_twip.max(0).saturating_add(top_pad);
+                let merge_prev = official_pbdr_merged_with_prev(line, story, idx, n)?;
+                let merge_next = official_pbdr_merged_with_next(line, story, idx, n)?;
+                let top_pad = if merge_prev {
+                    0
+                } else {
+                    line.pbdr.map(ParaBorders::top_pad).unwrap_or(0)
+                };
+                let bottom_pad = if merge_next {
+                    0
+                } else {
+                    line.pbdr.map(ParaBorders::bottom_pad).unwrap_or(0)
+                };
+                let first_lead = first_lead_for_two_body_text(
+                    line,
+                    story,
+                    idx,
+                    at_page_top,
+                    top_pad,
+                );
                 let n_i64 = i64::try_from(n).map_err(|_| unsupported())?;
                 let total = first_lead
                     .saturating_add(adv.saturating_mul(n_i64))
@@ -2296,7 +2417,7 @@ fn layout_story(
                             y = y.saturating_add(adv);
                             at_page_top = false;
                         }
-                        y = y.saturating_add(line.after_twip.max(0));
+                        y = y.saturating_add(trailing_two_body_text_spacing(line, story, idx));
                         apply_trailing_column_pending(
                             line,
                             n_cols,
@@ -2344,6 +2465,17 @@ fn layout_story(
                     let typo_box_bottom = y;
                     let typo_box_top = typo_box_bottom.saturating_sub(adv.saturating_mul(n_i64));
                     let border_y0 = typo_box_top.saturating_sub(top_pad);
+                    let v_extend = if merge_next {
+                        official_between_rule(line, story, idx, n)?
+                            .map(|side| {
+                                side.space_twip
+                                    .saturating_add(side.sz_twip)
+                                    .saturating_add(side.space_twip)
+                            })
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    };
                     push_para_border_rules(
                         pages.last_mut().ok_or_else(unsupported)?,
                         rest_left,
@@ -2351,6 +2483,9 @@ fn layout_story(
                         border_y0,
                         typo_box_bottom,
                         borders,
+                        !merge_prev,
+                        !merge_next,
+                        v_extend,
                     );
                 }
                 y = y.saturating_add(bottom_pad);
@@ -2374,7 +2509,7 @@ fn layout_story(
                         .saturating_add(side.sz_twip)
                         .saturating_add(side.space_twip);
                 }
-                y = y.saturating_add(line.after_twip.max(0));
+                y = y.saturating_add(trailing_two_body_text_spacing(line, story, idx));
                 apply_trailing_column_pending(
                     line,
                     n_cols,
@@ -2420,6 +2555,10 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
     let mut y_twip = None;
     let mut h_anchor = None;
     let mut v_anchor = None;
+    let mut x_align = None;
+    let mut y_align = None;
+    let mut anchor_lock = None;
+    let mut h_rule = None;
     let mut drop_cap = None;
     let mut lines = None;
     for (name, value) in el.attrs.iter() {
@@ -2530,6 +2669,43 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
                     _ => return Err(unsupported()),
                 });
             }
+            "xAlign" => {
+                if x_align.is_some() {
+                    return Err(unsupported());
+                }
+                x_align = Some(match value.as_str() {
+                    "left" | "center" | "right" | "inside" | "outside" => value.as_str(),
+                    _ => return Err(unsupported()),
+                });
+            }
+            "yAlign" => {
+                if y_align.is_some() {
+                    return Err(unsupported());
+                }
+                y_align = Some(match value.as_str() {
+                    "top" | "center" | "bottom" | "inline" | "inside" | "outside" => value.as_str(),
+                    _ => return Err(unsupported()),
+                });
+            }
+            "anchorLock" => {
+                if anchor_lock.is_some() {
+                    return Err(unsupported());
+                }
+                // Official typo of true on the measured rectangle is a no-op.
+                match value.as_str() {
+                    "true" | "false" | "1" | "0" | "on" | "off" => anchor_lock = Some(value.as_str()),
+                    _ => return Err(unsupported()),
+                }
+            }
+            "hRule" => {
+                if h_rule.is_some() {
+                    return Err(unsupported());
+                }
+                h_rule = Some(match value.as_str() {
+                    "exact" | "auto" | "atLeast" => value.as_str(),
+                    _ => return Err(unsupported()),
+                });
+            }
             _ => return Err(unsupported()),
         }
     }
@@ -2543,7 +2719,11 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
         || x_twip.is_some()
         || y_twip.is_some()
         || h_anchor.is_some()
-        || v_anchor.is_some();
+        || v_anchor.is_some()
+        || x_align.is_some()
+        || y_align.is_some()
+        || anchor_lock.is_some()
+        || h_rule.is_some();
     // Official dropCap=none, and official drop/margin with only optional
     // lines, are typo-identical to omitted when no wrap or geometry is set.
     if !has_geom {
@@ -2581,6 +2761,10 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
             }
             _ => return Err(unsupported()),
         };
+        if x_align.is_some() || y_align.is_some() || anchor_lock.is_some() || h_rule.is_some() {
+            // Official drop typo-extent did not measure these attrs.
+            return Err(unsupported());
+        }
         return Ok(Some(ParaFrame {
             wrap: FrameWrap::Around,
             w_twip: 0,
@@ -2589,6 +2773,8 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
             v_space: 0,
             x_twip,
             y_twip,
+            x_align: FrameXAlign::Offset,
+            y_align: FrameYAlign::Offset,
             h_anchor,
             v_anchor,
             typo_extent: true,
@@ -2598,15 +2784,67 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
         // Official dropCap with explicit w/h or other unmeasured stacks.
         return Err(unsupported());
     }
-    let (Some(wrap), Some(w_twip), Some(h_twip), Some(x_twip), Some(y_twip), Some(h_anchor), Some(v_anchor)) =
-        (wrap, w_twip, h_twip, x_twip, y_twip, h_anchor, v_anchor)
+    let (Some(wrap), Some(w_twip), Some(h_twip), Some(h_anchor), Some(v_anchor)) =
+        (wrap, w_twip, h_twip, h_anchor, v_anchor)
     else {
         return Err(unsupported());
     };
-    if matches!(h_anchor, FrameHAnchor::Text) || matches!(v_anchor, FrameVAnchor::Text) {
-        // General hAnchor/vAnchor=text without official drop typo-extent packing.
+    // Official typo of hRule=exact / atLeast / auto when h is set is a no-op.
+    // auto without h is official-hash-identical to h=1440 on the short follow
+    // packing, but the height would not show if follow only needs one
+    // beside-line; do not invent auto height (h remains required).
+    match h_rule {
+        None | Some("exact") | Some("atLeast") | Some("auto") => {}
+        _ => return Err(unsupported()),
+    }
+    let (x_twip, x_align) = match (x_twip, x_align) {
+        // Official typo: when both x and xAlign are set, typo follows x.
+        (Some(x), None) | (Some(x), Some(_)) => (x, FrameXAlign::Offset),
+        (None, Some("left")) => (0, FrameXAlign::Offset),
+        (None, Some("inside")) => (0, FrameXAlign::Inside),
+        (None, Some("center")) => (0, FrameXAlign::Center),
+        (None, Some("right")) => (0, FrameXAlign::Right),
+        (None, Some("outside")) => (0, FrameXAlign::Outside),
+        _ => return Err(unsupported()),
+    };
+    match (x_align, h_anchor) {
+        (FrameXAlign::Offset, _)
+        | (FrameXAlign::Center, FrameHAnchor::Margin | FrameHAnchor::Text | FrameHAnchor::Page)
+        | (FrameXAlign::Right, FrameHAnchor::Margin | FrameHAnchor::Page | FrameHAnchor::Text)
+        | (FrameXAlign::Inside | FrameXAlign::Outside, FrameHAnchor::Margin) => {}
+        // Official typo of xAlign=outside + hAnchor=text was not measured.
+        _ => return Err(unsupported()),
+    }
+    let (y_twip, y_align) = match (y_twip, y_align) {
+        (Some(y), None) => (y, FrameYAlign::Offset),
+        // Official typo of y=0 + yAlign=top is typo-identical to y.
+        (Some(y), Some("top")) => (y, FrameYAlign::Offset),
+        // Official typo: when both y and yAlign=center are set, typo follows y
+        // (same precedence as x over xAlign). Do not invent y + bottom/outside.
+        (Some(y), Some("center")) => (y, FrameYAlign::Offset),
+        (None, Some("top")) => (0, FrameYAlign::Offset),
+        (None, Some("inline")) => (0, FrameYAlign::Inline),
+        (None, Some("inside")) => (0, FrameYAlign::Inside),
+        (None, Some("center")) => (0, FrameYAlign::Center),
+        (None, Some("bottom")) => (0, FrameYAlign::Bottom),
+        (None, Some("outside")) => (0, FrameYAlign::Outside),
+        _ => return Err(unsupported()),
+    };
+    if matches!(y_align, FrameYAlign::Center)
+        && !matches!(v_anchor, FrameVAnchor::Margin | FrameVAnchor::Page)
+    {
+        // Official typo of yAlign=center + vAnchor=page on default equal-margin
+        // A4 is typo-identical to vAnchor=margin center. Do not invent
+        // bottom/outside + page, or center + text.
         return Err(unsupported());
     }
+    if matches!(y_align, FrameYAlign::Bottom | FrameYAlign::Outside)
+        && !matches!(v_anchor, FrameVAnchor::Margin)
+    {
+        // Official typo of vertical bottom/outside was measured only with vAnchor=margin.
+        return Err(unsupported());
+    }
+    let _ = anchor_lock;
     Ok(Some(ParaFrame {
         wrap,
         w_twip,
@@ -2615,6 +2853,8 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
         v_space: v_space.unwrap_or(0),
         x_twip,
         y_twip,
+        x_align,
+        y_align,
         h_anchor,
         v_anchor,
         typo_extent: false,
@@ -2628,8 +2868,12 @@ fn stash_frame_para(
     page_index: usize,
     margin_left: i64,
     margin_top: i64,
+    body_w: i64,
+    body_h: i64,
     page_w: i64,
     page_h: i64,
+    story_y: i64,
+    at_page_top: bool,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let frame = line.frame.ok_or_else(unsupported)?;
@@ -2665,15 +2909,11 @@ fn stash_frame_para(
         None | Some(AlignPara::Left) => {}
         _ => return Err(unsupported()),
     }
-    let typo_left = match frame.h_anchor {
-        FrameHAnchor::Margin | FrameHAnchor::Text => margin_left.saturating_add(frame.x_twip),
-        FrameHAnchor::Page => frame.x_twip,
-    };
-    let typo_top = match frame.v_anchor {
-        FrameVAnchor::Margin | FrameVAnchor::Text => margin_top.saturating_add(frame.y_twip),
-        FrameVAnchor::Page => frame.y_twip,
-    };
-    if typo_left < 0 || typo_top < 0 {
+    if (matches!(frame.h_anchor, FrameHAnchor::Text)
+        || matches!(frame.v_anchor, FrameVAnchor::Text))
+        && (!at_page_top || story_y != margin_top)
+    {
+        // Official text-anchor typo was measured only at the body origin.
         return Err(unsupported());
     }
     let (frame_w, frame_h) = if frame.typo_extent {
@@ -2681,6 +2921,98 @@ fn stash_frame_para(
     } else {
         (frame.w_twip, frame.h_twip)
     };
+    if matches!(
+        frame.x_align,
+        FrameXAlign::Inside | FrameXAlign::Outside
+    ) || matches!(
+        frame.y_align,
+        FrameYAlign::Inside | FrameYAlign::Outside
+    ) {
+        // Official inside/outside typo was measured only on the first page.
+        if page_index != 0 {
+            return Err(unsupported());
+        }
+    }
+    if matches!(frame.y_align, FrameYAlign::Inline)
+        && (!at_page_top || story_y != margin_top)
+    {
+        // Official yAlign=inline typo was measured only at the body origin.
+        return Err(unsupported());
+    }
+    let typo_left = match (frame.h_anchor, frame.x_align) {
+        (
+            FrameHAnchor::Margin | FrameHAnchor::Text,
+            FrameXAlign::Offset | FrameXAlign::Inside,
+        ) => margin_left.saturating_add(frame.x_twip),
+        (FrameHAnchor::Page, FrameXAlign::Offset) => frame.x_twip,
+        (FrameHAnchor::Margin | FrameHAnchor::Text, FrameXAlign::Center) => {
+            if frame_w > body_w {
+                return Err(unsupported());
+            }
+            margin_left.saturating_add((body_w.saturating_sub(frame_w)) / 2)
+        }
+        (FrameHAnchor::Page, FrameXAlign::Center) => {
+            if frame_w > page_w {
+                return Err(unsupported());
+            }
+            (page_w.saturating_sub(frame_w)) / 2
+        }
+        (
+            FrameHAnchor::Margin,
+            FrameXAlign::Right | FrameXAlign::Outside,
+        )
+        | (FrameHAnchor::Text, FrameXAlign::Right) => {
+            // Official typo of xAlign=right + hAnchor=text at the body origin
+            // is typo-identical to hAnchor=margin right. Do not invent
+            // outside + text, or text anchors off the body origin.
+            if frame_w > body_w {
+                return Err(unsupported());
+            }
+            margin_left.saturating_add(body_w.saturating_sub(frame_w))
+        }
+        (FrameHAnchor::Page, FrameXAlign::Right) => {
+            if frame_w > page_w {
+                return Err(unsupported());
+            }
+            page_w.saturating_sub(frame_w)
+        }
+        _ => return Err(unsupported()),
+    };
+    let typo_top = match (frame.v_anchor, frame.y_align) {
+        (
+            FrameVAnchor::Margin | FrameVAnchor::Text,
+            FrameYAlign::Offset | FrameYAlign::Inline | FrameYAlign::Inside,
+        ) => margin_top.saturating_add(frame.y_twip),
+        (FrameVAnchor::Page, FrameYAlign::Offset) => frame.y_twip,
+        (FrameVAnchor::Margin, FrameYAlign::Center) => {
+            if frame_h > body_h {
+                return Err(unsupported());
+            }
+            margin_top.saturating_add((body_h.saturating_sub(frame_h)) / 2)
+        }
+        (FrameVAnchor::Page, FrameYAlign::Center) => {
+            // Official typo on default equal-margin A4 is typo-identical to
+            // vAnchor=margin center; (page_h-h)/2 matches that packing there
+            // and is the same formula already landed for xAlign=center+page.
+            if frame_h > page_h {
+                return Err(unsupported());
+            }
+            (page_h.saturating_sub(frame_h)) / 2
+        }
+        (
+            FrameVAnchor::Margin,
+            FrameYAlign::Bottom | FrameYAlign::Outside,
+        ) => {
+            if frame_h > body_h {
+                return Err(unsupported());
+            }
+            margin_top.saturating_add(body_h.saturating_sub(frame_h))
+        }
+        _ => return Err(unsupported()),
+    };
+    if typo_left < 0 || typo_top < 0 {
+        return Err(unsupported());
+    }
     let right = typo_left.saturating_add(frame_w);
     let bottom = typo_top.saturating_add(frame_h);
     if right > page_w || bottom > page_h {
@@ -2897,6 +3229,7 @@ struct MixedLine {
     shd_fill: Option<[u8; 3]>,
     shd_left_twip: i64,
     shd_width_twip: i64,
+    auto_space: AutoSpace,
 }
 
 enum MixedSeg {
@@ -3119,6 +3452,10 @@ fn typo_rows_of_text(
         // Wrapping plus character spacing, hyphen marks, vertAlign, or w:w was not official-exported.
         return Err(unsupported());
     }
+    if line.word_wrap_off && first_w != rest_w {
+        // Official typo was measured on default indents only.
+        return Err(unsupported());
+    }
     let rows = wrap_text_lines_var(
         &line.text,
         line.sz,
@@ -3128,8 +3465,18 @@ fn typo_rows_of_text(
         &line.fonts,
         line.bold,
         line.italic,
+        line.word_wrap_off,
     )?;
-    reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
+    reject_bidi_wrap(line, &rows)?;
+    if line.mirror_indents && rows.len() > 1 {
+        // Official typo of mirrorIndents plus indent was measured on a
+        // short unwrapped first-page Hello only.
+        return Err(unsupported());
+    }
+    if !matches!(line.text_align, TextAlign::None) && rows.len() > 1 {
+        // Official typo of textAlignment was measured on a short unwrapped Hello.
+        return Err(unsupported());
+    }
     Ok(rows)
 }
 
@@ -3140,6 +3487,35 @@ fn first_section_text(text: &str) -> &str {
         .split('\u{0e}')
         .next()
         .unwrap_or(text)
+}
+
+/// Official typo on default 11 pt Calibri exact line: baseline shift vs
+/// omitted textAlignment is constant across exact 240/480/720.
+/// top +10.44 pt, center +3.84 pt, bottom -1.44 pt, stored as twips.
+const TEXT_ALIGN_TOP_DY_TWIP: i64 = 209;
+const TEXT_ALIGN_CENTER_DY_TWIP: i64 = 77;
+const TEXT_ALIGN_BOTTOM_DY_TWIP: i64 = -29;
+
+fn text_align_dy_twip(line: &PendingText) -> Result<i64, Error> {
+    if matches!(line.text_align, TextAlign::None) {
+        return Ok(0);
+    }
+    if line.sz != DEFAULT_SZ {
+        return Err(unsupported());
+    }
+    match line.line {
+        LineSpacing::Auto {
+            two_hundred_fortieths: 240 | 480,
+        }
+        | LineSpacing::AtLeast(480) => Ok(0),
+        LineSpacing::Exact(_) => Ok(match line.text_align {
+            TextAlign::None => 0,
+            TextAlign::Top => TEXT_ALIGN_TOP_DY_TWIP,
+            TextAlign::Center => TEXT_ALIGN_CENTER_DY_TWIP,
+            TextAlign::Bottom => TEXT_ALIGN_BOTTOM_DY_TWIP,
+        }),
+        _ => Err(unsupported()),
+    }
 }
 
 fn place_text_row(
@@ -3155,6 +3531,7 @@ fn place_text_row(
     first_typo: bool,
     last_typo: bool,
 ) -> Result<(), Error> {
+    let y = y.saturating_add(text_align_dy_twip(line)?);
     if line.outline
         && (line.em != EmKind::None
             || line.highlight.is_some()
@@ -3241,6 +3618,7 @@ fn place_text_row(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: line.auto_space,
             });
         }
         return Ok(());
@@ -3305,7 +3683,7 @@ fn place_text_row(
         dpi,
         line.bold,
         line.italic,
-        line.jc,
+        resolve_bidi_jc(line.jc, line.bidi),
     )?;
     let (paint_sz, top_twip) = if line.vert_align == VertAlign::Baseline {
         (line.sz, y)
@@ -3359,6 +3737,7 @@ fn place_text_row(
         justify,
         justify_gap_twip,
         justify_rem,
+        auto_space: line.auto_space,
     });
     if line.em != EmKind::None {
         place_em_marks(page, line, row, left_twip, y, content_w, dpi)?;
@@ -3443,6 +3822,7 @@ fn place_em_marks(
                 outline: false,justify: JustifyPaint::None,
                 justify_gap_twip: 0,
                 justify_rem: 0,
+                auto_space: AutoSpace::default(),
             });
         }
         x = x.saturating_add(adv);
@@ -3493,6 +3873,7 @@ fn layout_leading_page_break_text(
     if rows.len() != 1 {
         return Err(unsupported());
     }
+    reject_unmeasured_mirror_indents(&rest_line, pages.len().saturating_sub(1), rows.len())?;
     let adv = text_line_advance_twip(line)?;
     let fn_limit = body_limit(pages);
     ensure_space(
@@ -3649,8 +4030,10 @@ fn layout_page_break_text(
             &line.fonts,
             line.bold,
             line.italic,
+            line.word_wrap_off,
         )?;
         reject_if_word_wrap_off(line.word_wrap_off, section, &rows)?;
+                    reject_bidi_wrap(line, &rows)?;
         let n = rows.len();
         if n == 0 {
             return Err(unsupported());
@@ -3755,8 +4138,10 @@ fn layout_trailing_column_break_text(
         &line.fonts,
         line.bold,
         line.italic,
+                    line.word_wrap_off,
     )?;
     reject_if_word_wrap_off(line.word_wrap_off, pre, &rows)?;
+                    reject_bidi_wrap(line, &rows)?;
     let n = rows.len();
     if n == 0 || n > 1 {
         // Wrapping plus a trailing column break was not official-exported.
@@ -3833,6 +4218,9 @@ fn layout_column_break_text(
     body_limit: &dyn Fn(&[Page]) -> i64,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if line.bidi {
+        return Err(unsupported());
+    }
     if line.text.contains('\t') || line.text.contains('\u{0c}') || line.text.contains('\n') {
         return Err(unsupported());
     }
@@ -3865,13 +4253,7 @@ fn layout_column_break_text(
                 margin_top,
             )?;
         }
-        let (first_left, rest_left, first_w, rest_w) = indent_boxes(
-            *col_left,
-            col_w,
-            line.indent_twip,
-            line.indent_first_delta,
-            line.indent_right,
-        )?;
+        let (first_left, rest_left, first_w, rest_w) = indent_boxes_of(line, *col_left, col_w)?;
         let (base_first_left, base_first_w) = if si == 0 {
             (first_left, first_w)
         } else {
@@ -3886,8 +4268,10 @@ fn layout_column_break_text(
             &line.fonts,
             line.bold,
             line.italic,
+            line.word_wrap_off,
         )?;
         reject_if_word_wrap_off(line.word_wrap_off, section, &rows)?;
+                    reject_bidi_wrap(line, &rows)?;
         if rows.len() != 1 {
             // Wrap overflow inside a column, or wrapping plus a column
             // break, was not official-exported.
@@ -3942,6 +4326,18 @@ fn typo_width_twip(
     bold: bool,
     italic: bool,
 ) -> Result<i64, Error> {
+    typo_width_twip_as(text, sz, fonts, dpi, bold, italic, AutoSpace::default())
+}
+
+fn typo_width_twip_as(
+    text: &str,
+    sz: u32,
+    fonts: &RunFonts,
+    dpi: RenderDpi,
+    bold: bool,
+    italic: bool,
+    auto_space: AutoSpace,
+) -> Result<i64, Error> {
     if text.chars().any(|ch| ch.is_control()) {
         return Err(unsupported());
     }
@@ -3951,7 +4347,8 @@ fn typo_width_twip(
     } else {
         Some(open_run_face(sz, dpi, &fonts.east_asia, bold, italic)?)
     };
-    let px = typo_width_mixed(text, &ascii, east.as_ref());
+    let px = typo_width_mixed(text, &ascii, east.as_ref())
+        + autospace_extra_px(text, sz, dpi, auto_space);
     Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
 }
 
@@ -3973,7 +4370,8 @@ fn typo_width_twip_scaled(
     } else {
         Some(open_run_face(sz, dpi, &fonts.east_asia, bold, italic)?)
     };
-    let px = typo_width_mixed(text, &ascii, east.as_ref()) * f64::from(w_scale_pct) / 100.0;
+    let px = typo_width_mixed(text, &ascii, east.as_ref()) * f64::from(w_scale_pct) / 100.0
+        + autospace_extra_px(text, sz, dpi, AutoSpace::default());
     Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
 }
 
@@ -4124,7 +4522,7 @@ fn fit_text_chunk(
             last_space = Some(i);
         }
         let candidate: String = chars[..=i].iter().collect();
-        if typo_width_mixed(&candidate, &ascii, east.as_ref()) <= max_w {
+        if typo_width_mixed(&candidate, &ascii, east.as_ref()) + autospace_extra_px(&candidate, sz, dpi, AutoSpace::default()) <= max_w {
             i += 1;
             continue;
         }
@@ -4198,6 +4596,7 @@ fn wrap_mixed_lines(
                 shd_fill: mixed.shd_fill,
                 shd_left_twip: left_base,
                 shd_width_twip: content_w,
+                auto_space: mixed.auto_space,
             });
             *x = 0;
             *height = 0;
@@ -4561,6 +4960,7 @@ fn place_mixed_line(
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,
+                    auto_space: line.auto_space,
                 });
             }
             MixedSeg::Image {
@@ -4642,6 +5042,7 @@ fn place_mixed_line(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: line.auto_space,
                         });
                     }
                 }
@@ -4704,6 +5105,7 @@ fn place_mixed_line(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: line.auto_space,
                     });
                 }
             }
@@ -4845,6 +5247,7 @@ fn wrap_text_lines(
     fonts: &RunFonts,
     bold: bool,
     italic: bool,
+    word_wrap_off: bool,
 ) -> Result<Vec<String>, Error> {
     if text.contains('\n') {
         if text.split('\n').any(|seg| seg.is_empty()) {
@@ -4853,7 +5256,7 @@ fn wrap_text_lines(
         let mut out = Vec::new();
         for seg in text.split('\n') {
             out.extend(wrap_text_lines(
-                seg, sz, body_w_twip, dpi, fonts, bold, italic,
+                seg, sz, body_w_twip, dpi, fonts, bold, italic, word_wrap_off,
             )?);
         }
         return Ok(out);
@@ -4865,7 +5268,10 @@ fn wrap_text_lines(
         Some(open_run_face(sz, dpi, &fonts.east_asia, bold, italic)?)
     };
     let max_w = f64::from(twip_px_unclamped(body_w_twip, dpi)?);
-    if typo_width_mixed(text, &ascii, east.as_ref()) <= max_w {
+    if typo_width_mixed(text, &ascii, east.as_ref())
+        + autospace_extra_px(text, sz, dpi, AutoSpace::default())
+        <= max_w
+    {
         return Ok(vec![text.to_string()]);
     }
     // ASCII 空格贪心：断在最后一个仍放得下的空格；断点空格留在上行（与 Word 16.0 一致）。
@@ -4881,9 +5287,23 @@ fn wrap_text_lines(
         }
         let end = i + 1;
         let candidate: String = chars[start..end].iter().collect();
-        if typo_width_mixed(&candidate, &ascii, east.as_ref()) <= max_w {
+        if typo_width_mixed(&candidate, &ascii, east.as_ref()) + autospace_extra_px(&candidate, sz, dpi, AutoSpace::default()) <= max_w {
             i += 1;
             continue;
+        }
+        // Official typo: wordWrap=off breaks at the line extent, mid-word, and
+        // does not hyphenate. A single Latin word wider than the line also
+        // breaks at the last fitting character whether wordWrap is on or off
+        // (official 150 X's default/on/off are pixel-identical).
+        if word_wrap_off || last_space.filter(|&sp| sp >= start).is_none() {
+            if i > start {
+                let line: String = chars[start..i].iter().collect();
+                lines.push(line);
+                start = i;
+                last_space = None;
+                continue;
+            }
+            return Err(unsupported());
         }
         if let Some(sp) = last_space.filter(|&sp| sp >= start) {
             let line: String = chars[start..=sp].iter().collect();
@@ -4894,29 +5314,6 @@ fn wrap_text_lines(
             start = sp + 1;
             last_space = None;
             i = start;
-            if start >= chars.len() {
-                break;
-            }
-            if chars[start] != ' ' {
-                let mut j = start;
-                while j < chars.len() && chars[j] != ' ' {
-                    j += 1;
-                }
-                let word: String = chars[start..j].iter().collect();
-                if typo_width_mixed(&word, &ascii, east.as_ref()) > max_w {
-                    // 整词超宽：若是东亚则按字切，拉丁词仍 NI（与历史一致）。
-                    if !word.chars().any(is_east_asia_char) {
-                        return Err(unsupported());
-                    }
-                }
-            }
-            continue;
-        }
-        if i > start && (is_east_asia_char(chars[i]) || is_east_asia_char(chars[i - 1])) {
-            let line: String = chars[start..i].iter().collect();
-            lines.push(line);
-            start = i;
-            last_space = None;
             continue;
         }
         return Err(unsupported());
@@ -4940,6 +5337,7 @@ fn wrap_text_lines_var(
     fonts: &RunFonts,
     bold: bool,
     italic: bool,
+    word_wrap_off: bool,
 ) -> Result<Vec<String>, Error> {
     if text.contains('\n') {
         if text.split('\n').any(|seg| seg.is_empty()) {
@@ -4950,22 +5348,22 @@ fn wrap_text_lines_var(
         for seg in text.split('\n') {
             if use_first {
                 out.extend(wrap_text_lines_var(
-                    seg, sz, first_w, rest_w, dpi, fonts, bold, italic,
+                    seg, sz, first_w, rest_w, dpi, fonts, bold, italic, word_wrap_off,
                 )?);
                 use_first = false;
             } else {
                 // Official: typo lines after w:br use the rest box (same as wrap).
                 out.extend(wrap_text_lines(
-                    seg, sz, rest_w, dpi, fonts, bold, italic,
+                    seg, sz, rest_w, dpi, fonts, bold, italic, word_wrap_off,
                 )?);
             }
         }
         return Ok(out);
     }
     if first_w == rest_w {
-        return wrap_text_lines(text, sz, first_w, dpi, fonts, bold, italic);
+        return wrap_text_lines(text, sz, first_w, dpi, fonts, bold, italic, word_wrap_off);
     }
-    let first_rows = wrap_text_lines(text, sz, first_w, dpi, fonts, bold, italic)?;
+    let first_rows = wrap_text_lines(text, sz, first_w, dpi, fonts, bold, italic, word_wrap_off)?;
     let first_line = first_rows[0].clone();
     if first_rows.len() == 1 {
         return Ok(first_rows);
@@ -4974,7 +5372,7 @@ fn wrap_text_lines_var(
     if rest.is_empty() {
         return Ok(vec![first_line]);
     }
-    let mut rest_rows = wrap_text_lines(rest, sz, rest_w, dpi, fonts, bold, italic)?;
+    let mut rest_rows = wrap_text_lines(rest, sz, rest_w, dpi, fonts, bold, italic, word_wrap_off)?;
     let mut out = vec![first_line];
     out.append(&mut rest_rows);
     Ok(out)
@@ -5006,6 +5404,85 @@ fn indent_boxes(
         return Err(unsupported());
     }
     Ok((first_left, rest_left, first_w, rest_w))
+}
+
+fn indent_boxes_of(
+    line: &PendingText,
+    origin_left: i64,
+    origin_width: i64,
+) -> Result<(i64, i64, i64, i64), Error> {
+    if line.bidi {
+        // Official typo: w:ind left/start on a bidi paragraph is start indent
+        // (physical right). firstLine/hanging/right indent were not measured.
+        if line.indent_first_delta != 0 || line.indent_right != 0 {
+            return Err(unsupported());
+        }
+        indent_boxes(
+            origin_left,
+            origin_width,
+            0,
+            0,
+            line.indent_twip.max(0),
+        )
+    } else {
+        indent_boxes(
+            origin_left,
+            origin_width,
+            line.indent_twip,
+            line.indent_first_delta,
+            line.indent_right,
+        )
+    }
+}
+
+fn resolve_bidi_jc(jc: Option<AlignPara>, bidi: bool) -> Option<AlignPara> {
+    if !bidi {
+        return jc;
+    }
+    match jc {
+        None | Some(AlignPara::Left) => Some(AlignPara::Right),
+        Some(AlignPara::Right) => Some(AlignPara::Left),
+        other => other,
+    }
+}
+
+fn bidi_text_allowed(text: &str) -> bool {
+    // Official typo was measured on a short unwrapped Latin Hello.
+    !text.is_empty() && text.chars().all(|ch| ch.is_ascii_alphabetic())
+}
+
+fn reject_unmeasured_bidi(line: &PendingText) -> Result<(), Error> {
+    if !line.bidi {
+        return Ok(());
+    }
+    if !bidi_text_allowed(&line.text)
+        || line.indent_first_delta != 0
+        || line.indent_right != 0
+        || line.frame.is_some()
+        || line.pbdr.is_some()
+        || line.list_marker.is_some()
+        || line.fonts.cs_on
+        || line.word_wrap_off
+        || line.shd_fill.is_some()
+        || line.highlight.is_some()
+        || line.em != EmKind::None
+        || line.outline
+        || line.text.contains('\t')
+        || line.text.contains('\n')
+        || line.text.contains('\u{0c}')
+        || line.text.contains('\u{0e}')
+        || matches!(line.jc, Some(AlignPara::Both) | Some(AlignPara::Distribute))
+    {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn reject_bidi_wrap(line: &PendingText, rows: &[String]) -> Result<(), Error> {
+    if line.bidi && rows.len() != 1 {
+        return Err(unsupported());
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -5141,6 +5618,7 @@ fn place_list_marker(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: AutoSpace::default(),
     });
     Ok(())
 }
@@ -5203,6 +5681,15 @@ fn open_run_face(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum TextAlign {
+    #[default]
+    None,
+    Center,
+    Top,
+    Bottom,
+}
+
 #[derive(Clone)]
 struct PendingText {
     text: String,
@@ -5226,6 +5713,9 @@ struct PendingText {
     sz_set: bool,
     fonts_set: bool,
     jc: Option<AlignPara>,
+    /// Official typo: w:bidi on packs a short unwrapped Latin run to the RTL start edge.
+    bidi: bool,
+    mirror_indents: bool,
     indent_first_delta: i64,
     indent_right: i64,
     shd_fill: Option<[u8; 3]>,
@@ -5243,7 +5733,11 @@ struct PendingText {
     outline: bool,
     frame: Option<ParaFrame>,
     word_wrap_off: bool,
+    auto_space: AutoSpace,
     contextual_spacing: bool,
+    /// Official typo of textAlignment on this line. None is omitted or a no-op.
+    text_align: TextAlign,
+    para_style: Option<String>,
     list_marker: Option<ListMarker>,
     /// Official: a trailing type=column in a later run may use that
     /// break run's typo size (default 11 pt when the run has no rPr),
@@ -5277,17 +5771,24 @@ struct ParaFlow {
     keep_lines: bool,
     widow_control: bool,
     jc: Option<AlignPara>,
+    /// Official typo: w:bidi on a short unwrapped Latin body para packs to the RTL start edge.
+    bidi: bool,
+    /// Official typo: on the first page, short unwrapped left Hello,
+    /// mirrorIndents is typo-identical to the same left/right/firstLine without it.
+    mirror_indents: bool,
     /// firstLine (positive) or -hanging. First typo line starts at left + this delta.
     indent_first_delta: i64,
     indent_right: i64,
     /// Official short unwrapped 11 pt Latin Hello is pixel-identical with these on or off.
     word_wrap_off: bool,
-    auto_space_present: bool,
+    auto_space: AutoSpace,
     ea_punct_present: bool,
     contextual_spacing: bool,
     adjust_right_ind: bool,
-    /// textAlignment center/top/bottom (auto/baseline are ignored no-ops).
-    text_align_shift: bool,
+    /// Official typo: textAlignment auto/baseline are no-ops.
+    /// center/top/bottom are no-ops on auto/240, auto/480, and atLeast/480;
+    /// on exact line spacing they shift the typo baseline (default 11 pt).
+    text_align: TextAlign,
     /// textDirection tbRl. Official short unwrapped Latin Hello was a no-op.
     text_dir_tbrl: bool,
     /// Paragraph shd val=clear with an RGB fill, painted on typo line boxes.
@@ -5312,14 +5813,16 @@ impl Default for ParaFlow {
             keep_lines: false,
             widow_control: true,
             jc: None,
+            bidi: false,
+            mirror_indents: false,
             indent_first_delta: 0,
             indent_right: 0,
             word_wrap_off: false,
-            auto_space_present: false,
+            auto_space: AutoSpace::default(),
             ea_punct_present: false,
             contextual_spacing: false,
             adjust_right_ind: false,
-            text_align_shift: false,
+            text_align: TextAlign::None,
             text_dir_tbrl: false,
             shd_fill: None,
             pbdr: None,
@@ -5386,6 +5889,18 @@ enum FloatPrecede {
     Complex,
 }
 
+/// Official typo: when precede typo wraps in the body width, the character
+/// origin is the last-character typo origin of that first-pass wrap. The
+/// float is then placed at that point; text wrap around the float does not
+/// move the origin. Mixed fonts/sizes are unmeasured.
+struct FloatPrecedeWrap {
+    text: String,
+    sz: u32,
+    fonts: RunFonts,
+    bold: bool,
+    italic: bool,
+}
+
 enum FloatPosH {
     Offset { from: HFrom, emu: i64 },
     Align { from: HFrom, align: AlignH },
@@ -5426,6 +5941,9 @@ struct PendingFloat {
     pos_h: FloatPosH,
     pos_v: FloatPosV,
     precede: FloatPrecede,
+    /// Same-style precede typo used to wrap the character origin when it
+    /// does not fit on one line. Mixed-style precede stays None and NI.
+    precede_wrap: Option<FloatPrecedeWrap>,
     /// Page or column breaks in the same paragraph that precede this anchor.
     breaks_before: u32,
     /// 0..=21600 wrapPolygon vertices, or None for a rectangular square wrap.
@@ -5564,6 +6082,7 @@ struct PendingMixed {
     keep_lines: bool,
     widow_control: bool,
     word_wrap_off: bool,
+    auto_space: AutoSpace,
     contextual_spacing: bool,
     shd_fill: Option<[u8; 3]>,
 }
@@ -5688,11 +6207,7 @@ fn body_sections<'a>(
     if sections.is_empty() {
         return Err(unsupported());
     }
-    let n: usize = sections.iter().map(|(items, _)| items.len()).sum();
-    let flagged = sections
-        .iter()
-        .any(|(items, _)| items.iter().any(|it| story_contextual_spacing(&it.para)));
-    reject_multi_item_contextual(flagged, n)?;
+    reject_unmeasured_body_contextual(&sections)?;
     Ok(sections)
 }
 
@@ -5788,8 +6303,10 @@ fn paragraph_kind(
     let mut indent = 0i64;
     let mut flow = ParaFlow::default();
     let mut style_run = StyleRunDefaults::default();
+    let mut para_style = None;
     if let Some(ppr) = p.child_by_local("pPr") {
         if let Some(style_id) = ppr_style_id(ppr) {
+            para_style = Some(style_id.clone());
             if style_id != "Normal" {
                 apply_para_style(pkg, doc_part, &style_id, &mut indent, &mut flow, &mut style_run)?;
             }
@@ -5812,7 +6329,7 @@ fn paragraph_kind(
         i += 1;
         match child.local_name() {
             "pPr" => {
-                parse_plain_ppr(child, &mut indent, &mut flow)?;
+                parse_plain_ppr(child, &mut indent, &mut flow, Some((pkg, doc_part)))?;
             }
             "r" => runs.push(child),
             "fldSimple" => simples.push(child),
@@ -6110,6 +6627,8 @@ fn paragraph_kind(
                 sz_set,
                 fonts_set,
                 jc: flow.jc,
+                bidi: flow.bidi,
+                mirror_indents: flow.mirror_indents,
                 indent_first_delta: flow.indent_first_delta,
                 indent_right: flow.indent_right,
                 shd_fill: flow.shd_fill,
@@ -6128,7 +6647,10 @@ fn paragraph_kind(
                 em,
                 outline,
                 word_wrap_off: flow.word_wrap_off,
+                auto_space: flow.auto_space,
                 contextual_spacing: flow.contextual_spacing,
+                text_align: flow.text_align,
+                para_style,
                 list_marker,
                 trailing_column_empty_adv,
             })
@@ -6308,6 +6830,7 @@ fn paragraph_kind(
             keep_lines: flow.keep_lines,
             widow_control: flow.widow_control,
             word_wrap_off: flow.word_wrap_off,
+                auto_space: flow.auto_space,
             contextual_spacing: flow.contextual_spacing,
             shd_fill: flow.shd_fill,
         }),
@@ -6354,6 +6877,15 @@ fn parts_have_fields(parts: &[InlinePart]) -> bool {
         .any(|part| matches!(part, InlinePart::Field { .. }))
 }
 
+fn parts_have_toc(parts: &[InlinePart]) -> bool {
+    parts.iter().any(|part| match part {
+        InlinePart::Field { instr, .. } => field_instr_name(instr)
+            .map(|name| name == "TOC")
+            .unwrap_or(false),
+        _ => false,
+    })
+}
+
 fn cell_para_has_fields(para: &CellPara) -> bool {
     match para {
         CellPara::Mixed(mixed) => parts_have_fields(&mixed.parts),
@@ -6392,14 +6924,36 @@ const SEP_GAP_BEFORE_TWIP: i64 = 120;
 const SEP_GAP_AFTER_TWIP: i64 = 60;
 
 fn super_sz(sz: u32) -> u32 {
-    (sz * 2 / 3).max(8)
+    // Official typo: script size is floor(body_sz * 66 / 100) half-points, not
+    // floor(2/3). Measured vs plain glyphs: 18 pt scripts match 11.5 pt (23 hp),
+    // not 12 pt (floor(36*2/3)=24); 28 pt scripts match 18 pt (36 hp), not 18.5
+    // (floor(56*2/3)=37). At 11 pt both formulas yield 14 hp (7 pt).
+    (sz * 66 / 100).max(8)
 }
 
-/// Official default 11 pt only: superscript baseline is raised 4 pt, subscript lowered 1 pt.
+/// Official default 11 pt: superscript baseline is raised 4 pt, subscript lowered 1 pt.
 const VERT_ALIGN_SUPER_RAISE_TWIP: i64 = 80;
 const VERT_ALIGN_SUB_LOWER_TWIP: i64 = 20;
-/// Official default 11 pt only: small-caps lowercase is 9 pt (18 half-points), not 80% or super_sz.
+/// Official default 11 pt: small-caps lowercase is 9 pt (18 half-points).
 const SMALL_CAPS_SZ: u32 = 18;
+
+/// Official ExportAsFixedFormat: lowercase small-caps paints as uppercase at
+/// round(run_sz * 4/5) half-points on the run typo baseline. Uppercase ASCII
+/// and spaces stay run_sz. Measured at 11/14/15/16/18/20 pt (22→18, 28→22,
+/// 30→24, 32→26, 36→29, 40→32). 4*run_sz is never a halfway tie.
+fn small_caps_reduced_sz(run_sz: u32) -> Result<u32, Error> {
+    if run_sz == 0 {
+        return Err(unsupported());
+    }
+    if run_sz == DEFAULT_SZ {
+        return Ok(SMALL_CAPS_SZ);
+    }
+    let reduced = ((4u64 * u64::from(run_sz) + 2) / 5) as u32;
+    if reduced == 0 {
+        return Err(unsupported());
+    }
+    Ok(reduced)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VertAlign {
@@ -6434,6 +6988,29 @@ enum EmKind {
     UnderDot,
 }
 
+/// Official ExportAsFixedFormat typo baseline shift for superscript/subscript,
+/// in twips (raise, lower). Measured at 11/14/16/18/20/22/28 pt. The y-offset
+/// is not a single linear rule, so unmeasured body sizes stay NI. Values are
+/// 10-twip steps matching the already-landed 11 pt 80/20 packing; official PDF
+/// origins sit within 1 twip of these (sub-pixel at 96 dpi).
+fn vert_align_script_shift_twip(body_sz: u32, align: VertAlign) -> Result<i64, Error> {
+    let (raise, lower) = match body_sz {
+        22 => (VERT_ALIGN_SUPER_RAISE_TWIP, VERT_ALIGN_SUB_LOWER_TWIP),
+        28 => (100, 20),
+        32 => (100, 30),
+        36 => (120, 40),
+        40 => (130, 40),
+        44 => (140, 40),
+        56 => (190, 50),
+        _ => return Err(unsupported()),
+    };
+    match align {
+        VertAlign::Super => Ok(-raise),
+        VertAlign::Sub => Ok(lower),
+        VertAlign::Baseline | VertAlign::SameBaseline => Ok(0),
+    }
+}
+
 fn vert_align_top_twip(
     body_top_twip: i64,
     body_sz: u32,
@@ -6446,15 +7023,15 @@ fn vert_align_top_twip(
 ) -> Result<i64, Error> {
     let shift = match align {
         VertAlign::Baseline => return Ok(body_top_twip),
-        VertAlign::Super => -VERT_ALIGN_SUPER_RAISE_TWIP,
-        VertAlign::Sub => VERT_ALIGN_SUB_LOWER_TWIP,
+        VertAlign::Super | VertAlign::Sub => vert_align_script_shift_twip(body_sz, align)?,
         VertAlign::SameBaseline => 0,
     };
-    if body_sz != DEFAULT_SZ {
-        return Err(unsupported());
-    }
-    if align == VertAlign::SameBaseline && paint_sz != SMALL_CAPS_SZ {
-        return Err(unsupported());
+    if align == VertAlign::SameBaseline {
+        // Official typo ascent match at the run baseline; measured with the
+        // reduced small-caps size, not only the 11 pt → 9 pt pair.
+        if paint_sz != small_caps_reduced_sz(body_sz)? {
+            return Err(unsupported());
+        }
     }
     let body = open_run_face(body_sz, dpi, &fonts.ascii, bold, italic)?;
     let script = open_run_face(paint_sz, dpi, &fonts.ascii, bold, italic)?;
@@ -6973,8 +7550,8 @@ fn place_note_def(
                 *y = y.saturating_add(flow.before.max(0)).saturating_add(adv);
             }
             StoryPara::Text(text) => {
-                if text.em != EmKind::None || text.outline || text.fonts.cs_on {
-                    // Official em=dot, outline, or w:cs in a footnote/endnote body was not measured.
+                if text.em != EmKind::None || text.outline || text.fonts.cs_on || text.bidi {
+                    // Official em=dot, outline, w:cs, or bidi in a footnote/endnote body was not measured.
                     return Err(unsupported());
                 }
                 *y = y.saturating_add(text.before_twip.max(0));
@@ -7000,6 +7577,7 @@ fn place_note_def(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: AutoSpace::default(),
                 });
                 *y = y.saturating_add(adv).saturating_add(text.after_twip.max(0));
             }
@@ -7353,6 +7931,7 @@ fn clone_mixed_with_parts(mixed: &PendingMixed, parts: Vec<InlinePart>) -> Pendi
         keep_lines: mixed.keep_lines,
         widow_control: mixed.widow_control,
         word_wrap_off: mixed.word_wrap_off,
+        auto_space: mixed.auto_space,
         contextual_spacing: mixed.contextual_spacing,
         shd_fill: mixed.shd_fill,
     }
@@ -7360,9 +7939,18 @@ fn clone_mixed_with_parts(mixed: &PendingMixed, parts: Vec<InlinePart>) -> Pendi
 
 fn resolve_cell_para(para: &CellPara, ctx: &FieldCtx) -> Result<CellPara, Error> {
     match para {
-        CellPara::Mixed(mixed) if parts_have_fields(&mixed.parts) => Ok(CellPara::Mixed(
-            clone_mixed_with_parts(mixed, resolve_parts(&mixed.parts, ctx)?),
-        )),
+        CellPara::Mixed(mixed) if parts_have_fields(&mixed.parts) => {
+            // Official typo of a cell TOC cached "x" is typo-identical to
+            // a plain cell "x", but library typo of that field is still a
+            // 1px letter shift off the already-locked cell typo. Do not
+            // invent a cell field packing until it typo-matches.
+            if parts_have_toc(&mixed.parts) {
+                return Err(unsupported());
+            }
+            Ok(CellPara::Mixed(
+                clone_mixed_with_parts(mixed, resolve_parts(&mixed.parts, ctx)?),
+            ))
+        }
         CellPara::Table(table) if cell_para_has_fields(para) => {
             Ok(CellPara::Table(Box::new(resolve_table(table, ctx)?)))
         }
@@ -7436,6 +8024,20 @@ fn resolve_field_instr(instr: &str, cached: &str, ctx: &FieldCtx) -> Result<Stri
         "DATE" | "TIME" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TITLE" | "AUTHOR"
         | "LASTSAVEDBY" | "FILENAME" | "SUBJECT" | "KEYWORDS" | "COMMENTS" | "COMPANY"
         | "MANAGER" | "DOCPROPERTY" => Ok(cached.to_string()),
+        // Official typo of a short unwrapped TOC field paints the cached
+        // result only. Word ExportAsFixedFormat did not rebuild the TOC
+        // from headings, even when the field was dirty. Do not invent
+        // tab leaders, hyperlinks, or outline collection.
+        "TOC" => {
+            if cached.contains('\t')
+                || cached.contains('\n')
+                || cached.contains('\u{0c}')
+                || cached.contains('\u{0e}')
+            {
+                return Err(unsupported());
+            }
+            Ok(cached.to_string())
+        }
         "PAGEREF" => {
             let bookmark = field_bookmark_name(instr)?;
             match ctx.bookmark_pages.get(&bookmark) {
@@ -7499,6 +8101,33 @@ fn field_instr_name(instr: &str) -> Result<String, Error> {
             }
             'P' if name == "FILENAME" => {}
             'H' if name == "REF" || name == "PAGEREF" || name == "NOTEREF" => {}
+            // Official typo of TOC \o "1-3" \h \z \u with a cached
+            // result is typo-identical to a bare TOC field that paints
+            // the same cache. Other ranges and switches stay NI.
+            'O' if name == "TOC" => {
+                let range = if !arg.is_empty() {
+                    arg.trim_matches('"').to_string()
+                } else {
+                    let trimmed = leftover.trim_start();
+                    if trimmed.starts_with('"') {
+                        if let Some(end) = trimmed[1..].find('"') {
+                            trimmed[1..=end].to_string()
+                        } else {
+                            return Err(unsupported());
+                        }
+                    } else {
+                        return Err(unsupported());
+                    }
+                };
+                if range != "1-3" {
+                    return Err(unsupported());
+                }
+            }
+            'H' | 'Z' | 'U' if name == "TOC" => {
+                if !arg.is_empty() {
+                    return Err(unsupported());
+                }
+            }
             _ => return Err(unsupported()),
         }
         pending = leftover;
@@ -7873,14 +8502,11 @@ fn push_resolved_text(
         if outline {
             return Err(unsupported());
         }
-        if sz != DEFAULT_SZ {
-            return Err(unsupported());
-        }
         if text.contains('\t') || text.contains('\n') || text.contains('\u{0c}') || text.contains('\u{0e}') {
             return Err(unsupported());
         }
         return push_small_caps_parts(
-            parts, &text, fonts, color, color_set, bold, bold_set, italic, italic_set, sz_set, fonts_set,
+            parts, &text, sz, fonts, color, color_set, bold, bold_set, italic, italic_set, sz_set, fonts_set,
         );
     }
     let text = if caps { apply_caps_ascii(&text)? } else { text };
@@ -7920,6 +8546,7 @@ fn push_resolved_text(
 fn push_small_caps_parts(
     parts: &mut Vec<InlinePart>,
     text: &str,
+    sz: u32,
     fonts: &RunFonts,
     color: [u8; 3],
     color_set: bool,
@@ -7930,8 +8557,16 @@ fn push_small_caps_parts(
     sz_set: bool,
     fonts_set: bool,
 ) -> Result<(), Error> {
-    // Official 11 pt: already-uppercase ASCII stays 11 pt; lowercase ASCII becomes
-    // uppercase at 9 pt on the same typo baseline; a space stays 11 pt.
+    // Official ExportAsFixedFormat typo at 11/16 pt (letter sizes also measured
+    // at 14/15/18/20 pt): already-uppercase letters stay at run_sz (ASCII, ÄÖÜ,
+    // CAFÉ, ΑΒΓ); lowercase letters become 1:1 uppercase at
+    // small_caps_reduced_sz(run_sz) on the same typo baseline (ASCII, café,
+    // äöü, niño, αβγ); official ß stays the ß glyph at the reduced size (not
+    // SS); spaces in the run use the reduced size (leading, mid, trailing,
+    // spaces-only, CJK-adjacent U+0020); digits, punctuation, symbols such as
+    // $, and uncased letters including CJK stay at run_sz unchanged. ASCII
+    // uppercase/lowercase sizes stay run_sz / round(run_sz*4/5).
+    let reduced = small_caps_reduced_sz(sz)?;
     let mut buf = String::new();
     let mut buf_small = false;
     let flush = |parts: &mut Vec<InlinePart>, buf: &mut String, small: bool| {
@@ -7941,7 +8576,7 @@ fn push_small_caps_parts(
         let chunk = std::mem::take(buf);
         parts.push(InlinePart::Text {
             text: chunk,
-            sz: if small { SMALL_CAPS_SZ } else { DEFAULT_SZ },
+            sz: if small { reduced } else { sz },
             fonts: fonts.clone(),
             color,
             color_set,
@@ -7952,7 +8587,7 @@ fn push_small_caps_parts(
             sz_set,
             fonts_set,
             super_script: false,
-            line_sz: DEFAULT_SZ,
+            line_sz: sz,
             char_spacing_twip: 0,
             has_no_break_hyphen: false,
             has_soft_hyphen: false,
@@ -7971,28 +8606,58 @@ fn push_small_caps_parts(
         });
     };
     for ch in text.chars() {
-        if ch.is_ascii_lowercase() {
-            if !buf.is_empty() && !buf_small {
-                flush(parts, &mut buf, false);
-            }
-            buf.push(ch.to_ascii_uppercase());
-            buf_small = true;
-        } else if ch.is_ascii_uppercase() || ch == ' ' {
-            if !buf.is_empty() && buf_small {
-                flush(parts, &mut buf, true);
-            }
-            buf.push(ch);
-            buf_small = false;
-        } else if ch.is_alphabetic() {
-            // Non-ASCII letters were not official-exported.
-            return Err(unsupported());
-        } else {
-            // Digits and punctuation were not official-exported.
-            return Err(unsupported());
+        let (paint, small) = small_caps_paint_unit(ch)?;
+        if !buf.is_empty() && buf_small != small {
+            flush(parts, &mut buf, buf_small);
         }
+        buf.push(paint);
+        buf_small = small;
     }
     flush(parts, &mut buf, buf_small);
     Ok(())
+}
+
+
+/// Official smallCaps paint unit: (`glyph`, use reduced size).
+fn small_caps_paint_unit(ch: char) -> Result<(char, bool), Error> {
+    if ch == ' ' {
+        // Official typo: a space in the smallCaps run is the reduced size on
+        // the same typo baseline (Hello World, leading, trailing, A B,
+        // spaces-only, and CJK-adjacent U+0020 at 11/16 pt). The 11 pt trailing
+        // space in official PDFs is a paragraph-end artifact, not a run space.
+        return Ok((ch, true));
+    }
+    if ch.is_whitespace() {
+        // Non-space whitespace was not official-exported.
+        return Err(unsupported());
+    }
+    if ch.is_lowercase() {
+        let mut up = ch.to_uppercase();
+        let first = up.next().ok_or_else(unsupported)?;
+        if up.next().is_some() {
+            // Official ß stays ß at the reduced size; do not invent SS.
+            if ch == 'ß' {
+                return Ok((ch, true));
+            }
+            return Err(unsupported());
+        }
+        return Ok((first, true));
+    }
+    if ch.is_uppercase() {
+        return Ok((ch, false));
+    }
+    if ch.is_alphabetic() {
+        // Titlecase and other cased forms were not official-exported.
+        // Uncased letters including CJK stay at run_sz (你好 typo-identical
+        // to plain at 11/16 pt).
+        let upper_same = ch.to_uppercase().next() == Some(ch);
+        let lower_same = ch.to_lowercase().next() == Some(ch);
+        if !upper_same && !lower_same {
+            return Err(unsupported());
+        }
+    }
+    // Digits, punctuation, symbols, and uncased letters: run_sz, unchanged.
+    Ok((ch, false))
 }
 
 fn emit_field_part(
@@ -8018,7 +8683,7 @@ fn emit_field_part(
             false, 0, false, false, VertAlign::Baseline, false, false, 100, None, UnderlineKind::None, StrikeKind::None, EmKind::None, false,
         )
     } else {
-        let _ = resolve_field_instr(
+        let text = resolve_field_instr(
             instr,
             cached,
             &FieldCtx {
@@ -8030,6 +8695,14 @@ fn emit_field_part(
                 bookmarks_ready: false,
             },
         )?;
+        // Official typo of an empty cached TOC is typo-identical to an empty
+        // paragraph (Word did not rebuild the field). Do not keep a TOC
+        // Field part that later layout would NI as an empty mixed run.
+        // REF may resolve to empty on this provisional pass and is filled
+        // later; other fields must keep the Field part.
+        if text.is_empty() && field_instr_name(instr).map(|name| name == "TOC").unwrap_or(false) {
+            return Ok(());
+        }
         parts.push(InlinePart::Field {
             instr: instr.to_string(),
             cached: cached.to_string(),
@@ -8063,6 +8736,7 @@ fn push_para_parts_with_fields(
     let mut pending: Vec<&Element> = p.element_children().collect();
     let mut i = 0;
     let mut reverse_next_run = false;
+    let mut dir_rtl_noop = false;
     while i < pending.len() {
         let child = pending[i];
         if child.local_name() == "bdo" && accept_bdo(child)? {
@@ -8088,6 +8762,35 @@ fn push_para_parts_with_fields(
             }
             pending.splice(i..=i, kids);
             reverse_next_run = true;
+            continue;
+        }
+        if child.local_name() == "dir" {
+            // Official typo of dir=rtl on a short unwrapped left-aligned Latin
+            // Hello is typo-identical to omitted. Do not invent glyph
+            // mirroring, reversing, or unmeasured stacks.
+            let rtl = accept_dir(child)?;
+            if rtl {
+                if reverse_next_run || dir_rtl_noop {
+                    return Err(unsupported());
+                }
+                if !para_jc_is_left_or_default(p) {
+                    return Err(unsupported());
+                }
+                let others_ok = p.element_children().all(|sib| {
+                    let name = sib.local_name();
+                    name == "pPr" || std::ptr::eq(sib, child)
+                });
+                if !others_ok {
+                    return Err(unsupported());
+                }
+                let kids: Vec<&Element> = child.element_children().collect();
+                if kids.len() != 1 || kids[0].local_name() != "r" {
+                    return Err(unsupported());
+                }
+                dir_rtl_noop = true;
+            }
+            let kids: Vec<&Element> = child.element_children().collect();
+            pending.splice(i..=i, kids);
             continue;
         }
         if let Some(inners) = unwrap_inline_markup(child)? {
@@ -8200,7 +8903,7 @@ fn push_para_parts_with_fields(
                 let mut vanish = false;
                 let mut small_caps = false;
                 let mut w_scale_pct = 100u32;
-                let mut highlight = None;
+                let mut highlight = style_run.shd_fill;
                 let mut underline = UnderlineKind::None;
     let mut strike = StrikeKind::None;
                 let mut em = EmKind::None;
@@ -8212,7 +8915,36 @@ fn push_para_parts_with_fields(
                 let mut handled_field = false;
                 for grandchild in child.element_children() {
                     match grandchild.local_name() {
-                        "rPr" => parse_plain_rpr(
+                        "rPr" => {
+                            if let Some(id) = rpr_style_id(grandchild) {
+                                apply_char_style(
+                                    pkg,
+                                    doc_part,
+                                    &id,
+                                    &mut sz,
+                                    &mut fonts,
+                                    &mut color,
+                                    &mut color_set,
+                                    &mut bold,
+                                    &mut bold_set,
+                                    &mut italic,
+                                    &mut italic_set,
+                                    &mut sz_set,
+                                    &mut fonts_set,
+                                    &mut caps,
+                                    &mut spacing_twip,
+                                    &mut vert_align,
+                                    &mut vanish,
+                                    &mut small_caps,
+                                    &mut w_scale_pct,
+                                    &mut highlight,
+                                    &mut underline,
+                                    &mut strike,
+                                    &mut em,
+                                    &mut outline,
+                                )?;
+                            }
+                            parse_plain_rpr(
                             grandchild,
                             &mut sz,
                             &mut fonts,
@@ -8235,7 +8967,8 @@ fn push_para_parts_with_fields(
         &mut strike,
                         &mut em,
 
-                        &mut outline,)?,
+                        &mut outline, Some((pkg, doc_part)))?;
+                        }
                         "fldChar" => {
                             handled_field = true;
                             match grandchild.attr_local("fldCharType").unwrap_or("") {
@@ -8610,6 +9343,31 @@ fn push_para_parts_with_fields(
                     pending_text = pending_text.chars().rev().collect();
                     reverse_next_run = false;
                 }
+                if dir_rtl_noop {
+                    if handled_field
+                        || !saw_text
+                        || caps
+                        || spacing_twip != 0
+                        || has_no_break_hyphen
+                        || has_soft_hyphen
+                        || vert_align != VertAlign::Baseline
+                        || vanish
+                        || small_caps
+                        || w_scale_pct != 100
+                        || highlight.is_some()
+                        || underline != UnderlineKind::None
+                        || strike != StrikeKind::None
+                        || em != EmKind::None
+                        || outline
+                        || fonts.cs_on
+                    {
+                        return Err(unsupported());
+                    }
+                    if !bidi_text_allowed(&pending_text) {
+                        return Err(unsupported());
+                    }
+                    dir_rtl_noop = false;
+                }
                 if !handled_field && saw_text {
                     push_resolved_text(
                         parts,
@@ -8634,7 +9392,7 @@ fn push_para_parts_with_fields(
     if open.is_some() {
         return Err(unsupported());
     }
-    if reverse_next_run {
+    if reverse_next_run || dir_rtl_noop {
         return Err(unsupported());
     }
     Ok(())
@@ -8699,7 +9457,7 @@ fn push_run_parts(
         &mut strike,
             &mut em,
 
-            &mut outline,)?,
+            &mut outline, None)?,
             "t" => {
                 saw_text = true;
                 pending_text.push_str(&element_text(child));
@@ -8898,9 +9656,116 @@ fn cell_contextual_spacing(para: &CellPara) -> bool {
 }
 
 fn reject_multi_item_contextual(flagged: bool, n: usize) -> Result<(), Error> {
-    // Official contextualSpacing was measured on a single short Hello only.
+    // Headers, footers, and table cells: official typo was body text only.
     if flagged && n > 1 {
         return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn para_style_key(style: &Option<String>) -> &str {
+    match style {
+        Some(s) if s != "Normal" => s.as_str(),
+        _ => "Normal",
+    }
+}
+
+fn body_text_paras(story: &[StoryItem]) -> Option<Vec<&PendingText>> {
+    // Official typo: 2, 3, and 4 same-Normal body text paragraphs use the
+    // pairwise inter-para gap. Floats or a non-text item stay unmeasured.
+    if story.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(story.len());
+    for item in story {
+        if !item.floats.is_empty() {
+            return None;
+        }
+        match &item.para {
+            StoryPara::Text(text) => out.push(text),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+fn official_two_text_inter_para_gap(prev: &PendingText, next: &PendingText) -> i64 {
+    // Official typo, adjacent same-style body text paragraphs (omitted pStyle
+    // = Normal), measured on 2, 3, and 4 paragraphs: the gap is max(after,
+    // before). If the following paragraph has contextualSpacing, its before
+    // is ignored for that gap. If the previous paragraph has contextualSpacing,
+    // its after is subtracted from the gap, never below zero. CS with 0
+    // before/after is a no-op. Different styles do not apply CS (ECMA); that
+    // path uses max only. Each adjacent pair is independent.
+    let after = prev.after_twip.max(0);
+    let mut before = next.before_twip.max(0);
+    let same_normal = para_style_key(&prev.para_style) == "Normal"
+        && para_style_key(&next.para_style) == "Normal";
+    if same_normal && next.contextual_spacing {
+        before = 0;
+    }
+    let mut gap = after.max(before);
+    if same_normal && prev.contextual_spacing {
+        gap = gap.saturating_sub(after);
+    }
+    gap
+}
+
+fn first_lead_for_two_body_text(
+    line: &PendingText,
+    story: &[StoryItem],
+    idx: usize,
+    at_page_top: bool,
+    top_pad: i64,
+) -> i64 {
+    let before = if body_text_paras(story).is_some() && idx >= 1 && !at_page_top {
+        0
+    } else {
+        line.before_twip.max(0)
+    };
+    before.saturating_add(top_pad)
+}
+
+fn trailing_two_body_text_spacing(line: &PendingText, story: &[StoryItem], idx: usize) -> i64 {
+    if let Some(paras) = body_text_paras(story) {
+        if idx + 1 < paras.len() {
+            return official_two_text_inter_para_gap(paras[idx], paras[idx + 1]);
+        }
+    }
+    line.after_twip.max(0)
+}
+
+fn reject_unmeasured_body_contextual(
+    sections: &[(Vec<StoryItem>, &Element)],
+) -> Result<(), Error> {
+    for (items, _) in sections {
+        if !items.iter().any(|it| story_contextual_spacing(&it.para)) {
+            continue;
+        }
+        // Official typo: a single short Hello plus CS is a no-op; 2, 3, and 4
+        // same-Normal body text paragraphs use the pairwise gap. Frames,
+        // borders, and same non-Normal styles stay unmeasured.
+        if items.len() == 1 {
+            continue;
+        }
+        let Some(paras) = body_text_paras(items) else {
+            return Err(unsupported());
+        };
+        for p in &paras {
+            if p.frame.is_some() || p.pbdr.is_some() {
+                return Err(unsupported());
+            }
+        }
+        if paras.len() == 2 {
+            let ka = para_style_key(&paras[0].para_style);
+            let kb = para_style_key(&paras[1].para_style);
+            if ka == kb && ka != "Normal" {
+                // Same non-Normal style plus CS was not official-exported as typo.
+                return Err(unsupported());
+            }
+        } else if paras.iter().any(|p| para_style_key(&p.para_style) != "Normal") {
+            return Err(unsupported());
+        }
     }
     Ok(())
 }
@@ -8913,8 +9778,10 @@ fn explicit_break_segments(text: &str) -> usize {
 }
 
 fn reject_if_word_wrap_off(off: bool, source: &str, rows: &[String]) -> Result<(), Error> {
-    // Official wordWrap on/off is pixel-identical on a short unwrapped Hello.
-    // Overflow instead of wrapping was not official-exported.
+    // Official typo: wordWrap on/off is pixel-identical on a short unwrapped
+    // Hello. On a wrapping Latin line, val=0 still wraps but breaks mid-word
+    // at the line extent (measured). Body text uses wrap_text_lines.
+    // Unmeasured stacks (table cells, page/column-break text, float) stay NI.
     if off && rows.len() > explicit_break_segments(source) {
         return Err(unsupported());
     }
@@ -8957,13 +9824,11 @@ fn reject_unmeasured_ppr_noops(
         if parts.is_empty() || special || text_parts != 1 {
             return Err(unsupported());
         }
-        if flow.text_dir_tbrl || flow.text_align_shift {
+        if flow.text_dir_tbrl || !matches!(flow.text_align, TextAlign::None) {
             return Err(unsupported());
         }
     }
-    if (flow.auto_space_present || flow.ea_punct_present)
-        && texts.chars().any(is_east_asia_char)
-    {
+    if flow.ea_punct_present && texts.chars().any(is_east_asia_char) {
         return Err(unsupported());
     }
     if flow.adjust_right_ind {
@@ -8972,16 +9837,20 @@ fn reject_unmeasured_ppr_noops(
             return Err(unsupported());
         }
     }
-    if flow.text_align_shift && !parts.is_empty() {
-        if !matches!(
+    if !matches!(flow.text_align, TextAlign::None) && !parts.is_empty() {
+        // Official typo: center/top/bottom is a no-op on auto/240, auto/480,
+        // and atLeast/480. On exact line spacing, typo baseline shifts by a
+        // measured dy (default 11 pt short Latin). Other line rules stay NI.
+        let ok_line = matches!(
             flow.line,
             LineSpacing::Auto {
                 two_hundred_fortieths: 240
-            }
-        ) {
-            return Err(unsupported());
-        }
-        if !default_plain || special || text_parts != 1 {
+            } | LineSpacing::Auto {
+                two_hundred_fortieths: 480
+            } | LineSpacing::AtLeast(480)
+                | LineSpacing::Exact(_)
+        );
+        if !ok_line || !default_plain || special || text_parts != 1 {
             return Err(unsupported());
         }
     }
@@ -9017,12 +9886,13 @@ fn reject_unmeasured_ppr_noops(
 }
 
 
-fn accept_dir_ltr(el: &Element) -> Result<(), Error> {
+fn accept_dir(el: &Element) -> Result<bool, Error> {
     if el.attrs.iter().any(|(name, _)| local_of(name) != "val") {
         return Err(unsupported());
     }
     match el.attr_local("val").unwrap_or("") {
-        "ltr" => Ok(()),
+        "ltr" => Ok(false),
+        "rtl" => Ok(true),
         _ => Err(unsupported()),
     }
 }
@@ -9051,12 +9921,13 @@ fn para_jc_is_left_or_default(p: &Element) -> bool {
 }
 
 fn bdo_rtl_text_allowed(text: &str) -> bool {
-    // Official Export was measured on short Latin letters, spaces, and '!'.
-    // Do not invent digit / East-Asian / other-punctuation packing.
+    // Official typo: short unwrapped left Latin, spaces, '!', and ASCII
+    // digits reverse in the same typo box, typo-identical to the reversed
+    // plain run. Do not invent East-Asian or other-punctuation packing.
     !text.is_empty()
         && text
             .chars()
-            .all(|ch| ch.is_ascii_alphabetic() || ch == ' ' || ch == '!')
+            .all(|ch| ch.is_ascii_alphabetic() || ch.is_ascii_digit() || ch == ' ' || ch == '!')
 }
 
 fn accept_named_wrapper(el: &Element, required: &[&str]) -> Result<(), Error> {
@@ -9242,35 +10113,6 @@ fn accept_textbox_tight_wrap(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-fn accept_shd_clear_or_nil(el: &Element) -> Result<(), Error> {
-    // Official clear/nil shd (optional fill=auto and/or color=auto) is a no-op on a short Hello.
-    // Applied shade fills and fill height are not invented.
-    if el.element_children().next().is_some() {
-        return Err(unsupported());
-    }
-    let mut seen_val = false;
-    for (name, value) in el.attrs.iter() {
-        match local_of(name) {
-            "val" => {
-                if seen_val || (value != "clear" && value != "nil") {
-                    return Err(unsupported());
-                }
-                seen_val = true;
-            }
-            "fill" | "color" => {
-                if value != "auto" {
-                    return Err(unsupported());
-                }
-            }
-            _ => return Err(unsupported()),
-        }
-    }
-    if !seen_val {
-        return Err(unsupported());
-    }
-    Ok(())
-}
-
 fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     // Official empty tabs on a short Hello is a no-op. Custom tab packing is not invented.
     if !el.attrs.is_empty() || el.element_children().next().is_some() {
@@ -9386,7 +10228,10 @@ fn accept_tbl_pr_ex_noop(el: &Element) -> Result<(), Error> {
 fn unwrap_inline_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>, Error> {
     Ok(Some(match el.local_name() {
         "dir" => {
-            accept_dir_ltr(el)?;
+            // Official typo of dir=ltr/rtl on a short Latin Hello is handled
+            // in push_para_parts_with_fields; unwrap here so the pre-walk
+            // sees the inner run.
+            let _ = accept_dir(el)?;
             el.element_children().collect()
         }
         "bdo" => {
@@ -9653,7 +10498,58 @@ fn ignore_last_rendered_page_break(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Result<(), Error> {
+
+fn reject_unmeasured_mirror_indents(
+    line: &PendingText,
+    page_index: usize,
+    n_rows: usize,
+) -> Result<(), Error> {
+    if !line.mirror_indents {
+        return Ok(());
+    }
+    // Official typo: first-page short unwrapped left-aligned Hello with
+    // left/right/firstLine is typo-identical to the same indent without
+    // mirrorIndents. Do not invent even-page swapping, wrapping, hanging,
+    // or non-left alignment.
+    if page_index != 0
+        || n_rows != 1
+        || line.indent_first_delta < 0
+        || !matches!(line.jc, None | Some(AlignPara::Left))
+        || line.bidi
+        || line.frame.is_some()
+        || line.list_marker.is_some()
+        || line.page_break_before
+    {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn reject_mirror_indents_outside_body(item: &StoryItem) -> Result<(), Error> {
+    let measured_body_only = match &item.para {
+        StoryPara::Text(t) => {
+            t.mirror_indents
+                && (t.indent_twip != 0 || t.indent_right != 0 || t.indent_first_delta != 0)
+        }
+        StoryPara::Empty(flow) => {
+            flow.mirror_indents
+                && (flow.indent_right != 0 || flow.indent_first_delta != 0)
+        }
+        StoryPara::Mixed(_) | StoryPara::Image(_) | StoryPara::Table(_) => false,
+    };
+    if measured_body_only {
+        // Official typo was a body first-page Hello only.
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn parse_plain_ppr(
+    ppr: &Element,
+    indent: &mut i64,
+    flow: &mut ParaFlow,
+    theme: Option<(&Package, &str)>,
+) -> Result<(), Error> {
     let mut mirror_indents = false;
     for child in ppr.element_children() {
         match child.local_name() {
@@ -9756,9 +10652,11 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                 // Word 缺省开启孤行/寡行控制；显式 val="0" 关闭后仍导出。
                 flow.widow_control = parse_on_off(child, true)?;
             }
-            "autoSpaceDE" | "autoSpaceDN" => {
-                let _ = parse_on_off(child, true)?;
-                flow.auto_space_present = true;
+            "autoSpaceDE" => {
+                flow.auto_space.de = parse_on_off(child, true)?;
+            }
+            "autoSpaceDN" => {
+                flow.auto_space.dn = parse_on_off(child, true)?;
             }
             "adjustRightInd" => {
                 flow.adjust_right_ind = parse_on_off(child, true)?;
@@ -9813,7 +10711,9 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                     seen_val = true;
                     match value.as_str() {
                         "auto" | "baseline" => {}
-                        "center" | "top" | "bottom" => flow.text_align_shift = true,
+                        "center" => flow.text_align = TextAlign::Center,
+                        "top" => flow.text_align = TextAlign::Top,
+                        "bottom" => flow.text_align = TextAlign::Bottom,
                         _ => return Err(unsupported()),
                     }
                 }
@@ -9828,11 +10728,12 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                 mirror_indents = parse_on_off(child, true)?;
             }
             "bidi" => {
-                // Official bidi=off is pixel-identical to omitted. On (RTL pack)
-                // was measured and is not invented.
-                if parse_on_off(child, true)? {
-                    return Err(unsupported());
-                }
+                // Official bidi=off is typo-identical to omitted. On packs a
+                // short unwrapped Latin Hello to the RTL start edge (physical
+                // right). jc left/omitted is start; jc=right is end (physical
+                // left); jc=center stays center. w:ind left/start is start
+                // indent (physical right). Unmeasured stacks stay NI.
+                flow.bidi = parse_on_off(child, true)?;
             }
             "pStyle" => {
                 if child.element_children().next().is_some() {
@@ -9938,7 +10839,7 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
             // on the mark are pixel-identical to omitted on a short Latin Hello.
             "numPr" => accept_num_pr(child, flow)?,
             "textboxTightWrap" => accept_textbox_tight_wrap(child)?,
-            "shd" => flow.shd_fill = parse_para_shd(child)?,
+            "shd" => flow.shd_fill = parse_para_shd(child, theme)?,
             "tabs" => accept_empty_tabs(child)?,
             "pPrChange" => {
                 // Official Export ignores historic pPr; property-change packing is not invented.
@@ -9954,8 +10855,9 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
             _ => return Err(unsupported()),
         }
     }
-    if mirror_indents && (*indent != 0 || flow.indent_right != 0 || flow.indent_first_delta != 0) {
-        // Official mirrorIndents is a no-op only on a no-indent left Hello.
+    flow.mirror_indents = mirror_indents;
+    if mirror_indents && flow.indent_first_delta < 0 {
+        // Official typo did not lock hanging plus mirrorIndents.
         return Err(unsupported());
     }
     Ok(())
@@ -9983,8 +10885,11 @@ fn parse_plain_rpr(
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
+    theme: Option<(&Package, &str)>,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
+    let mut rtl_on = false;
+    let mut cs_seen = false;
     let mut bold_cs: Option<bool> = None;
     let mut italic_cs: Option<bool> = None;
     for child in rpr.element_children() {
@@ -10002,21 +10907,7 @@ fn parse_plain_rpr(
                 *fonts_set = true;
             }
             "color" => {
-                if attr_has_theme(child) {
-                    return Err(unsupported());
-                }
-                if child.attrs.iter().any(|(name, _)| {
-                    let local = local_of(name);
-                    local != "val" && local != "color"
-                }) {
-                    return Err(unsupported());
-                }
-                let val = child.attr_local("val").unwrap_or("auto");
-                if val.eq_ignore_ascii_case("auto") {
-                    *color = [0, 0, 0];
-                } else {
-                    *color = parse_rgb_hex(val)?;
-                }
+                *color = parse_run_color(child, theme)?;
                 *color_set = true;
             }
             "b" => {
@@ -10035,15 +10926,15 @@ fn parse_plain_rpr(
                 let _ = parse_on_off(child, true)?;
             }
             "rtl" => {
-                // Official rtl=off is pixel-identical to omitted. On (a different
-                // font and baseline) was measured and is not invented.
-                if parse_on_off(child, true)? {
-                    return Err(unsupported());
-                }
+                // Official rtl=off is typo-identical to omitted. Official rtl=on
+                // on a short Latin Hello is typo-identical to w:cs (Times New
+                // Roman, 10 pt when szCs is missing).
+                rtl_on = parse_on_off(child, true)?;
             }
             "cs" => {
                 // Official cs=off is pixel-identical to omitted.
                 fonts.cs_on = parse_on_off(child, true)?;
+                cs_seen = true;
             }
             // Official outline/shadow/emboss/imprint off is pixel-identical to omitted.
             // Official outline on is a 0.14 pt unfilled glyph stroke in the run color.
@@ -10195,7 +11086,15 @@ fn parse_plain_rpr(
                         return Err(unsupported());
                     }
                     seen = true;
-                    *highlight = parse_highlight_color(value)?;
+                    // Official typo: w:highlight typo-identical over a prior shd
+                    // fill (either attribute order, including style shd + run
+                    // highlight). val=none over a painted shd stays unmeasured.
+                    let color = parse_highlight_color(value)?;
+                    if let Some(c) = color {
+                        *highlight = Some(c);
+                    } else if highlight.is_some() {
+                        return Err(unsupported());
+                    }
                 }
                 if !seen {
                     return Err(unsupported());
@@ -10275,12 +11174,25 @@ fn parse_plain_rpr(
                     return Err(unsupported());
                 }
             }
-            "rStyle" => match child.attr_local("val").unwrap_or("") {
-                "FootnoteReference" | "EndnoteReference" | "FootnoteText" | "EndnoteText"
-                | "CommentReference" | "CommentText"
-                | "DefaultParagraphFont" => {}
-                _ => return Err(unsupported()),
-            },
+            "rStyle" => {
+                // Official typo: a missing character style is a no-op. Measured
+                // character styles are applied in apply_char_style before this
+                // parse so run rPr can overlay them. Footnote/comment/DPF ids
+                // stay paint-owned and are not applied from styles.xml.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen || value.is_empty() {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
             "wCs" => {
                 // Official wCs on a short Latin Hello (cs off) is pixel-identical to omitted.
                 if child.element_children().next().is_some() {
@@ -10297,7 +11209,20 @@ fn parse_plain_rpr(
                     return Err(unsupported());
                 }
             }
-            "shd" => accept_shd_clear_or_nil(child)?,
+            "shd" => {
+                // Official typo: run shd val=clear with an RGB or theme fill
+                // uses the same typo line box as highlight (Hello: 72.02,
+                // 72.0, 95.18, 85.46 pt). clear/nil/auto stays a no-op.
+                // Paragraph and character style rPr shd typo-identical to a
+                // body run shd. Official typo: highlight wins over shd
+                // (either attribute order; also style highlight + run shd,
+                // and style shd + run highlight).
+                if let Some(color) = parse_para_shd(child, theme)? {
+                    if highlight.is_none() {
+                        *highlight = Some(color);
+                    }
+                }
+            }
             "oMath" => {
                 // Official oMath val=0 on a short Latin Hello is pixel-identical to omitted.
                 // On packing is not invented.
@@ -10316,6 +11241,13 @@ fn parse_plain_rpr(
             }
             _ => return Err(unsupported()),
         }
+    }
+    if rtl_on {
+        if cs_seen && !fonts.cs_on {
+            // Official rtl on plus explicit cs=off was not measured.
+            return Err(unsupported());
+        }
+        fonts.cs_on = true;
     }
     if fonts.cs_on {
         // Official cs on uses szCs (10 pt / sz=20 when szCs is missing, even if
@@ -10362,7 +11294,10 @@ fn parse_plain_rpr(
         }
     }
     if *vert_align != VertAlign::Baseline {
-        if *sz != DEFAULT_SZ {
+        if matches!(*vert_align, VertAlign::Super | VertAlign::Sub) {
+            // Official Super/Sub y-offset is a measured lookup, not every size.
+            let _ = vert_align_script_shift_twip(*sz, *vert_align)?;
+        } else if *sz != DEFAULT_SZ {
             return Err(unsupported());
         }
         if *caps || *spacing_twip != 0 {
@@ -10379,9 +11314,6 @@ fn parse_plain_rpr(
         return Err(unsupported());
     }
     if *small_caps {
-        if *sz != DEFAULT_SZ {
-            return Err(unsupported());
-        }
         if *caps || *spacing_twip != 0 || *vert_align != VertAlign::Baseline {
             return Err(unsupported());
         }
@@ -10735,11 +11667,11 @@ fn place_comment_balloons(
             };
             let body = def.text.clone();
             let author_rows =
-                wrap_text_lines(&author, COMMENT_AUTHOR_SZ, inner_w, dpi, &fonts, true, false)?;
+                wrap_text_lines(&author, COMMENT_AUTHOR_SZ, inner_w, dpi, &fonts, true, false, false)?;
             let text_rows = if body.trim().is_empty() {
                 Vec::new()
             } else {
-                wrap_text_lines(&body, COMMENT_TEXT_SZ, inner_w, dpi, &fonts, false, false)?
+                wrap_text_lines(&body, COMMENT_TEXT_SZ, inner_w, dpi, &fonts, false, false, false)?
             };
             let author_adv = line_advance_twip(COMMENT_AUTHOR_SZ)?;
             let text_adv = line_advance_twip(COMMENT_TEXT_SZ)?;
@@ -10822,6 +11754,7 @@ fn place_comment_balloons(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: AutoSpace::default(),
                 });
                 ty = ty.saturating_add(author_adv);
             }
@@ -10848,6 +11781,7 @@ fn place_comment_balloons(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: AutoSpace::default(),
                 });
                 ty = ty.saturating_add(text_adv);
             }
@@ -11059,7 +11993,9 @@ fn paint_text(
     // export for that hang.
     let measured = line.text.trim_end_matches(' ');
     let n_chars = measured.chars().count() as f64;
-    let tw = typo_width_mixed(measured, &ascii, east.as_ref()) * scale_x + spacing_px * n_chars;
+    let tw = typo_width_mixed(measured, &ascii, east.as_ref()) * scale_x
+        + autospace_extra_px(measured, line.sz, dpi, line.auto_space)
+        + spacing_px * n_chars;
     if tw > body_w {
         return Err(unsupported());
     }
@@ -11068,11 +12004,17 @@ fn paint_text(
     if line.outline
         && (line.char_spacing_twip != 0
             || line.w_scale_pct != 100
-            || line.justify != JustifyPaint::None
-            || line.underline != UnderlineKind::None
-            || line.strike != StrikeKind::None)
+            || line.justify != JustifyPaint::None)
     {
-        // Official outline was measured on a plain run only.
+        // Official outline was measured on a plain run; spacing, w:w, and
+        // justify stacks stay unmeasured.
+        return Err(unsupported());
+    }
+    if line.outline
+        && (line.underline != UnderlineKind::None || line.strike != StrikeKind::None)
+        && line.sz != DEFAULT_SZ
+    {
+        // Official outline plus strike/underline was typo-locked at 11 pt only.
         return Err(unsupported());
     }
     if line.char_spacing_twip == 0 && line.justify == JustifyPaint::None {
@@ -11097,6 +12039,11 @@ fn paint_text(
                     });
                 }
                 x += adv;
+                if let Some(prev) = buf.chars().last() {
+                    if autospace_gap_between(prev, ch, line.auto_space) {
+                        x += autospace_gap_px(line.sz, dpi);
+                    }
+                }
                 buf.clear();
             }
             current_is_ea = Some(is_ea);
@@ -11135,10 +12082,16 @@ fn paint_text(
             justify_extra_twip_before(line, i, &chars),
             dpi,
         )?);
-        let xch = x0
+        let mut xch = x0
             + typo_width_mixed(&prefix, &ascii, east.as_ref()) * scale_x
+            + autospace_extra_px(&prefix, line.sz, dpi, line.auto_space)
             + spacing_px * (i as f64)
             + extra_px;
+        if let Some(prev) = prefix.chars().last() {
+            if autospace_gap_between(prev, *ch, line.auto_space) {
+                xch += autospace_gap_px(line.sz, dpi);
+            }
+        }
         let s = ch.to_string();
         if line.w_scale_pct != 100 {
             face.draw_hscaled(&s, xch, y, scale_x, line.color, |px, py, color, cov| {
@@ -11181,7 +12134,9 @@ fn paint_wave_underline(
         )?)
     };
     let n_chars = line.text.chars().count() as f64;
-    let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x + spacing_px * n_chars;
+    let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x
+        + autospace_extra_px(&line.text, line.sz, dpi, line.auto_space)
+        + spacing_px * n_chars;
     if tw <= 0.0 {
         return Ok(());
     }
@@ -11261,7 +12216,9 @@ fn paint_run_bars(
         )?)
     };
     let n_chars = line.text.chars().count() as f64;
-    let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x + spacing_px * n_chars;
+    let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x
+        + autospace_extra_px(&line.text, line.sz, dpi, line.auto_space)
+        + spacing_px * n_chars;
     if tw <= 0.0 {
         return Ok(());
     }
@@ -11471,7 +12428,10 @@ fn paint_rotated_text(
         )?)
     };
     let body_w = f64::from(twip_px_unclamped(line.body_w_twip, dpi)?);
-    if typo_width_mixed(&line.text, &ascii, east.as_ref()) > body_w {
+    if typo_width_mixed(&line.text, &ascii, east.as_ref())
+        + autospace_extra_px(&line.text, line.sz, dpi, AutoSpace::default())
+        > body_w
+    {
         return Err(unsupported());
     }
     let mut x = f64::from(twip_px_unclamped(line.origin_left_twip, dpi)?);
@@ -12000,6 +12960,7 @@ fn parse_header_vml_textpath_watermark(
             origin_twip: 0,
             line_sz: DEFAULT_SZ,
         },
+        precede_wrap: None,
         breaks_before: 0,
         polygon: None,
     })
@@ -12194,7 +13155,7 @@ fn render_text_watermark(
         &mut strike,
                                         &mut em,
 
-                                        &mut outline,)?;
+                                        &mut outline, None)?;
                                         if em != EmKind::None || fonts.cs_on {
                                             return Err(unsupported());
                                         }
@@ -12232,7 +13193,7 @@ fn render_text_watermark(
         &mut strike,
                                         &mut em,
 
-                                        &mut outline,)?;
+                                        &mut outline, None)?;
                                         if em != EmKind::None || fonts.cs_on {
                                             return Err(unsupported());
                                         }
@@ -12407,13 +13368,15 @@ fn try_decode_hosted_chart(
 
 
 /// Word-hosted dgm diagram in wp:inline/anchor. Official Word 16 Export of
-/// cache-less 4-node cycle SmartArt (cycle2) is usable: 5:3 rectangles in a
-/// 2x2 or 1x4 (or 4x1) grid, theme accent1 fill, lt1/white text, no arrows,
-/// no ellipses, and no visible outer frame (the 0.14 pt PDF hairline is not
-/// painted at 96 dpi). Do not reuse the PPT circular-ellipse+arrow fallback,
-/// and do not invent an SVG rasterizer or official-blank output. Other
-/// layouts or node counts stay NI; a present-but-unpaintable diagram fails
-/// the page (do not silently skip).
+/// cache-less cycle and list SmartArt (1..=8 visible nodes) is usable: 5:3
+/// rectangles in a measured grid (last row centered), theme accent1 fill,
+/// lt1/white text, no arrows, no ellipses, and no visible outer frame (the
+/// 0.14 pt PDF hairline is not painted at 96 dpi). Do not reuse the PPT
+/// circular-ellipse+arrow fallback, and do not invent an SVG rasterizer or
+/// official-blank output. Official org typo was blank, so org stays NI; more
+/// than 8 nodes stay NI. A present-but-unpaintable diagram fails the page
+/// (do not silently skip). 4-node packing stays on the originally measured
+/// word_cycle4_boxes path.
 fn try_decode_hosted_smartart(
     pkg: &Package,
     doc_part: &str,
@@ -12450,7 +13413,11 @@ fn try_decode_hosted_smartart(
         .and_then(|lo| crate::smartart::unique_id_of(pkg, doc_part, lo))
         .as_deref()
         .and_then(crate::smartart::family_of);
-    if layout != Some(crate::smartart::LayoutKind::Cycle) || texts.len() != 4 {
+    if !matches!(
+        layout,
+        Some(crate::smartart::LayoutKind::Cycle) | Some(crate::smartart::LayoutKind::List)
+    ) || !(1..=8).contains(&texts.len())
+    {
         return Err(unsupported());
     }
     if width_px == 0 || height_px == 0 {
@@ -12460,8 +13427,9 @@ fn try_decode_hosted_smartart(
     {
         return Err(unsupported());
     }
-    let boxes = word_cycle4_boxes(width_px as i32, height_px as i32).ok_or_else(unsupported)?;
-    if boxes.len() != 4 {
+    let boxes = word_cycle_boxes(texts.len(), width_px as i32, height_px as i32)
+        .ok_or_else(unsupported)?;
+    if boxes.len() != texts.len() {
         return Err(unsupported());
     }
     let fill = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, "accent1")
@@ -12576,6 +13544,92 @@ fn word_diagram_fonts(pkg: &Package) -> RunFonts {
         }
     }
     fonts
+}
+
+/// Official typo of Word-hosted cycle and list diagrams (1..=8 nodes, no
+/// drawing cache): 5:3 rectangles, gap = node_h/6 on both axes, choose the
+/// (cols, rows=ceil(n/cols)) grid that fits and has the largest node area,
+/// filling height or width, and center a short last row in the object width.
+/// 4-node packing stays on the originally measured word_cycle4_boxes path
+/// (including its 4x1 fill-width candidate).
+fn word_cycle_boxes(n: usize, w: i32, h: i32) -> Option<Vec<(i32, i32, i32, i32)>> {
+    if n == 4 {
+        return word_cycle4_boxes(w, h);
+    }
+    if n == 0 || n > 8 || w <= 0 || h <= 0 {
+        return None;
+    }
+    let n_i = i32::try_from(n).ok()?;
+    let w = w as f64;
+    let h = h as f64;
+    let mut best: Option<(f64, f64, f64, f64, f64, i32, i32)> = None;
+    let consider = |nw: f64,
+                    nh: f64,
+                    gap: f64,
+                    pad_x: f64,
+                    pad_y: f64,
+                    cols: i32,
+                    rows: i32,
+                    best: &mut Option<(f64, f64, f64, f64, f64, i32, i32)>| {
+        if nw <= 1.0 || nh <= 1.0 || gap < 0.0 {
+            return;
+        }
+        if pad_x < -0.51 || pad_y < -0.51 {
+            return;
+        }
+        let area = nw * nh;
+        if best
+            .as_ref()
+            .map(|(bnw, bnh, _, _, _, _, _)| area > bnw * bnh + 0.5)
+            .unwrap_or(true)
+        {
+            *best = Some((nw, nh, gap, pad_x.max(0.0), pad_y.max(0.0), cols, rows));
+        }
+    };
+    for cols in 1..=n_i {
+        let rows = (n_i + cols - 1) / cols;
+        // Fill height: nh = 6h/(7R-1), gap = nh/6.
+        {
+            let nh = 6.0 * h / f64::from(7 * rows - 1);
+            let gap = nh / 6.0;
+            let nw = nh * 5.0 / 3.0;
+            let total_w = f64::from(cols) * nw + f64::from(cols - 1) * gap;
+            consider(nw, nh, gap, (w - total_w) / 2.0, 0.0, cols, rows, &mut best);
+        }
+        // Fill width: nw = 10w/(11C-1), gap = nh/6.
+        {
+            let nw = 10.0 * w / f64::from(11 * cols - 1);
+            let nh = nw * 3.0 / 5.0;
+            let gap = nh / 6.0;
+            let total_h = f64::from(rows) * nh + f64::from(rows - 1) * gap;
+            consider(nw, nh, gap, 0.0, (h - total_h) / 2.0, cols, rows, &mut best);
+        }
+    }
+    let (nw, nh, gap, pad_x, pad_y, cols, rows) = best?;
+    let mut out = Vec::with_capacity(n);
+    let mut placed = 0usize;
+    for r in 0..rows {
+        let remaining = n - placed;
+        let count = remaining.min(cols as usize);
+        let count_i = i32::try_from(count).ok()?;
+        let row_w = f64::from(count_i) * nw + f64::from((count_i - 1).max(0)) * gap;
+        let xorg = if count_i < cols {
+            (w - row_w) / 2.0
+        } else {
+            pad_x
+        };
+        let y0 = pad_y + f64::from(r) * (nh + gap);
+        for c in 0..count_i {
+            let x0 = xorg + f64::from(c) * (nw + gap);
+            let x = x0.round() as i32;
+            let y = y0.round() as i32;
+            let rw = ((x0 + nw).round() as i32 - x).max(1);
+            let rh = ((y0 + nh).round() as i32 - y).max(1);
+            out.push((x, y, rw, rh));
+            placed += 1;
+        }
+    }
+    Some(out)
 }
 
 /// Official-measured packing for a 4-node Word cycle with no drawing cache:
@@ -12750,7 +13804,11 @@ fn paint_word_cycle_node_text(
     let ascent = face0.typo_ascent_px();
     let descent = face0.descent();
     let mut x = f64::from(bx) + (f64::from(bw) - tw) / 2.0;
-    let y = f64::from(by) + f64::from(bh) / 2.0 + ascent / 2.0 - descent / 2.0;
+    // Face::draw takes typo top (baseline = top + ascent). Official text is
+    // vertically centered in the node; the previous y used the baseline
+    // formula, which shifted CJK glyphs down by one ascent and the next
+    // node's fill clipped them. Measured on official 4-node cycle typo.
+    let y = f64::from(by) + (f64::from(bh) - (ascent + descent)) / 2.0;
     let mut buf = String::new();
     let mut current_is_ea: Option<bool> = None;
     let mut flush = |buf: &mut String, is_ea: bool, x: &mut f64| {
@@ -12955,6 +14013,7 @@ fn parse_anchor(
             origin_twip: 0,
             line_sz: DEFAULT_SZ,
         },
+        precede_wrap: None,
         breaks_before: 0,
         polygon,
     })
@@ -13051,12 +14110,67 @@ fn uses_line_from(pos: &FloatPosV) -> bool {
     )
 }
 
+fn uses_character_from(pos: &FloatPosH) -> bool {
+    matches!(
+        pos,
+        FloatPosH::Offset {
+            from: HFrom::Character,
+            ..
+        } | FloatPosH::Align {
+            from: HFrom::Character,
+            ..
+        }
+    )
+}
+
+fn precede_needs_body_wrap(precede: FloatPrecede, body_w: i64) -> bool {
+    matches!(precede, FloatPrecede::Simple { full_twip, .. } if full_twip > body_w)
+}
+
+/// Official typo of a wrapped character origin was locked on default
+/// unindented left Latin typo. Indent, non-left jc, and wordWrap=off stay NI.
+fn reject_unmeasured_wrapped_character(
+    floats: &[PendingFloat],
+    line: &PendingText,
+    first_left: i64,
+    rest_left: i64,
+    first_w: i64,
+    rest_w: i64,
+    margin_left: i64,
+    body_w: i64,
+) -> Result<(), Error> {
+    let needs_wrap = floats.iter().any(|img| {
+        uses_character_from(&img.pos_h) && precede_needs_body_wrap(img.precede, body_w)
+    });
+    if !needs_wrap {
+        return Ok(());
+    }
+    if first_left != margin_left
+        || rest_left != margin_left
+        || first_w != body_w
+        || rest_w != body_w
+        || line.word_wrap_off
+        || matches!(
+            line.jc,
+            Some(AlignPara::Center)
+                | Some(AlignPara::Right)
+                | Some(AlignPara::Both)
+                | Some(AlignPara::Distribute)
+        )
+    {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 fn attach_precede(
     mut img: PendingFloat,
     parts: &[InlinePart],
     dpi: RenderDpi,
 ) -> Result<PendingFloat, Error> {
-    img.precede = precede_of_parts(parts, dpi)?;
+    let (precede, precede_wrap) = precede_of_parts(parts, dpi)?;
+    img.precede = precede;
+    img.precede_wrap = precede_wrap;
     img.breaks_before = 0;
     for part in parts {
         if let InlinePart::Text { text, .. } = part {
@@ -13071,8 +14185,12 @@ fn attach_precede(
     Ok(img)
 }
 
-fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede, Error> {
+fn precede_of_parts(
+    parts: &[InlinePart],
+    dpi: RenderDpi,
+) -> Result<(FloatPrecede, Option<FloatPrecedeWrap>), Error> {
     let mut texts: Vec<(String, u32, &RunFonts, bool, bool)> = Vec::new();
+    let mut had_tab = false;
     for part in parts {
         match part {
             InlinePart::Text {
@@ -13083,6 +14201,9 @@ fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede
                 italic,
                 ..
             } => {
+                if text.contains('\t') {
+                    had_tab = true;
+                }
                 let visible = typo_last_line_for_precede(text);
                 if !visible.is_empty() {
                     texts.push((visible, *sz, fonts, *bold, *italic));
@@ -13096,15 +14217,18 @@ fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede
             | InlinePart::Ruby { .. }
             | InlinePart::NoteRef { .. }
             | InlinePart::Field { .. }
-            | InlinePart::Control { .. } => return Ok(FloatPrecede::Complex),
+            | InlinePart::Control { .. } => return Ok((FloatPrecede::Complex, None)),
         }
     }
     if texts.is_empty() {
-        return Ok(FloatPrecede::Simple {
-            full_twip: 0,
-            origin_twip: 0,
-            line_sz: DEFAULT_SZ,
-        });
+        return Ok((
+            FloatPrecede::Simple {
+                full_twip: 0,
+                origin_twip: 0,
+                line_sz: DEFAULT_SZ,
+            },
+            None,
+        ));
     }
     let mut full_twip = 0i64;
     for (text, sz, fonts, bold, italic) in &texts {
@@ -13129,10 +14253,48 @@ fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede
         }
         before.saturating_add(typo_width_twip(&prefix, *last_sz, last_fonts, dpi, *last_bold, *last_italic)?)
     };
-    Ok(FloatPrecede::Simple {
-        full_twip,
-        origin_twip,
-        line_sz: *last_sz,
+    let wrap = if had_tab { None } else { precede_wrap_of(&texts) };
+    Ok((
+        FloatPrecede::Simple {
+            full_twip,
+            origin_twip,
+            line_sz: *last_sz,
+        },
+        wrap,
+    ))
+}
+
+fn precede_wrap_of(texts: &[(String, u32, &RunFonts, bool, bool)]) -> Option<FloatPrecedeWrap> {
+    let (_first_text, first_sz, first_fonts, first_bold, first_italic) = texts.first()?;
+    if first_fonts.cs_on {
+        return None;
+    }
+    for (text, sz, fonts, bold, italic) in texts {
+        if *sz != *first_sz
+            || fonts.ascii != first_fonts.ascii
+            || fonts.east_asia != first_fonts.east_asia
+            || fonts.cs != first_fonts.cs
+            || fonts.cs_on
+            || *bold != *first_bold
+            || *italic != *first_italic
+        {
+            return None;
+        }
+        let _ = text;
+    }
+    let mut joined = String::new();
+    for (text, _, _, _, _) in texts {
+        joined.push_str(text);
+    }
+    if joined.is_empty() {
+        return None;
+    }
+    Some(FloatPrecedeWrap {
+        text: joined,
+        sz: *first_sz,
+        fonts: (*first_fonts).clone(),
+        bold: *first_bold,
+        italic: *first_italic,
     })
 }
 
@@ -13232,6 +14394,8 @@ fn resolve_pos_h(
     margin_left: i64,
     body_w: i64,
     precede: FloatPrecede,
+    precede_wrap: Option<&FloatPrecedeWrap>,
+    dpi: RenderDpi,
 ) -> Result<i64, Error> {
     let (origin, span) = match pos {
         FloatPosH::Offset { from, .. } | FloatPosH::Align { from, .. } => match from {
@@ -13239,14 +14403,12 @@ fn resolve_pos_h(
             HFrom::Margin => (margin_left, body_w),
             // Official Export: character is a point. Origin is the typo x of the
             // last character before the anchor, or the line start when there is
-            // no preceding text. Do not invent wrap-iteration packing when the
-            // preceding typo does not fit on one line.
+            // no preceding text. When precede typo wraps in the body width, the
+            // origin is the last-character typo origin of that first-pass wrap
+            // (without this float). Text wrap around the placed float does not
+            // move the origin; do not iterate it.
             HFrom::Character => {
-                first_line_precede(precede, body_w)?;
-                let origin_off = match precede {
-                    FloatPrecede::Simple { origin_twip, .. } => origin_twip,
-                    FloatPrecede::Complex => return Err(unsupported()),
-                };
+                let origin_off = character_origin_twip(precede, precede_wrap, body_w, dpi)?;
                 (margin_left.saturating_add(origin_off), 0)
             }
         },
@@ -13266,6 +14428,51 @@ fn first_line_precede(precede: FloatPrecede, body_w: i64) -> Result<(), Error> {
         FloatPrecede::Complex => Err(unsupported()),
         FloatPrecede::Simple { full_twip, .. } if full_twip > body_w => Err(unsupported()),
         FloatPrecede::Simple { .. } => Ok(()),
+    }
+}
+
+fn character_origin_twip(
+    precede: FloatPrecede,
+    precede_wrap: Option<&FloatPrecedeWrap>,
+    body_w: i64,
+    dpi: RenderDpi,
+) -> Result<i64, Error> {
+    match precede {
+        FloatPrecede::Complex => Err(unsupported()),
+        FloatPrecede::Simple {
+            full_twip,
+            origin_twip,
+            ..
+        } => {
+            if full_twip <= body_w {
+                return Ok(origin_twip);
+            }
+            let wrap = precede_wrap.ok_or_else(unsupported)?;
+            let rows = wrap_text_lines(
+                &wrap.text,
+                wrap.sz,
+                body_w,
+                dpi,
+                &wrap.fonts,
+                wrap.bold,
+                wrap.italic,
+                false,
+            )?;
+            let last = rows.last().ok_or_else(unsupported)?;
+            let mut chars = last.chars();
+            let Some(_) = chars.next_back() else {
+                return Err(unsupported());
+            };
+            let prefix: String = chars.collect();
+            typo_width_twip(
+                &prefix,
+                wrap.sz,
+                &wrap.fonts,
+                dpi,
+                wrap.bold,
+                wrap.italic,
+            )
+        }
     }
 }
 
@@ -13347,7 +14554,7 @@ fn place_floats(
         if w_twip <= 0 || h_twip <= 0 {
             return Err(unsupported());
         }
-        let left = resolve_pos_h(&img.pos_h, w_twip, page_w, margin_left, body_w, img.precede)?;
+        let left = resolve_pos_h(&img.pos_h, w_twip, page_w, margin_left, body_w, img.precede, img.precede_wrap.as_ref(), dpi)?;
         let mut top = resolve_pos_v(
             &img.pos_v,
             h_twip,
@@ -13691,6 +14898,10 @@ fn push_pending_float_text(
         return Err(unsupported());
     }
     let measured = text.trim_end_matches(' ');
+    if line.bidi {
+        // Official bidi plus float wrap was not measured.
+        return Err(unsupported());
+    }
     let left_twip = align_text_left(
         gx,
         gw,
@@ -13739,6 +14950,7 @@ fn push_pending_float_text(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: line.auto_space,
     });
     Ok(())
 }
@@ -13923,12 +15135,16 @@ fn layout_text_with_floats(
         // was not measured with float wrap.
         return Err(unsupported());
     }
-    let (first_left, rest_left, first_w, rest_w) = indent_boxes(
+    let (first_left, rest_left, first_w, rest_w) = indent_boxes_of(line, margin_left, body_w)?;
+    reject_unmeasured_wrapped_character(
+        floats,
+        line,
+        first_left,
+        rest_left,
+        first_w,
+        rest_w,
         margin_left,
         body_w,
-        line.indent_twip,
-        line.indent_first_delta,
-        line.indent_right,
     )?;
     let adv = text_line_advance_twip(line)?;
     let first_lead = line.before_twip.max(0);
@@ -14193,6 +15409,7 @@ fn layout_special_or_tab_with_floats(
             outline: false,justify: JustifyPaint::None,
             justify_gap_twip: 0,
             justify_rem: 0,
+            auto_space: line.auto_space,
             });
         }
     }
@@ -14605,6 +15822,27 @@ fn inner_cell_width(col_w: i64, table: &PendingTable, indent: i64) -> Result<i64
     Ok(inner)
 }
 
+fn default_empty_after_nested_table(paras: &[CellPara], i: usize, flow: &ParaFlow) -> bool {
+    // Official typo, 2x2 host with 0-margin borderless 720-twip nested
+    // tables (depths 1–10, innermost empty or "A"): the required empty
+    // paragraph immediately after a nested table does not add a typo line.
+    // Leading empty before the table still keeps its line. Unmeasured
+    // trailing typography (spacing, indent, shd, frame, borders, numbering)
+    // stays uncollapsed.
+    if i == 0 || !matches!(paras[i - 1], CellPara::Table(_)) {
+        return false;
+    }
+    flow.before == 0
+        && flow.after == 0
+        && flow.line == LineSpacing::default()
+        && flow.indent_first_delta == 0
+        && flow.indent_right == 0
+        && flow.shd_fill.is_none()
+        && flow.pbdr.is_none()
+        && flow.frame.is_none()
+        && flow.num_id.is_none()
+}
+
 fn cell_paras_height(
     paras: &[CellPara],
     col_w: i64,
@@ -14612,23 +15850,23 @@ fn cell_paras_height(
     dpi: RenderDpi,
 ) -> Result<i64, Error> {
     let mut height = 0i64;
-    for para in paras {
+    for (i, para) in paras.iter().enumerate() {
         match para {
             CellPara::Empty(flow) => {
+                if default_empty_after_nested_table(paras, i, flow) {
+                    continue;
+                }
                 height = height
                     .saturating_add(flow.before.max(0))
                     .saturating_add(cell_line_box_spaced(DEFAULT_SZ, flow.line)?)
                     .saturating_add(flow.after.max(0));
             }
             CellPara::Text(line) => {
+                    if line.bidi {
+                        return Err(unsupported());
+                    }
                 let inner = inner_cell_width(col_w, table, 0)?;
-                let (_, _, first_w, rest_w) = indent_boxes(
-                    0,
-                    inner,
-                    line.indent_twip,
-                    line.indent_first_delta,
-                    line.indent_right,
-                )?;
+                let (_, _, first_w, rest_w) = indent_boxes_of(line, 0, inner)?;
                 let rows = wrap_text_lines_var(
                     &line.text,
                     line.sz,
@@ -14638,8 +15876,10 @@ fn cell_paras_height(
                     &line.fonts,
                     line.bold,
                     line.italic,
+                    line.word_wrap_off,
                 )?;
                 reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
+                    reject_bidi_wrap(line, &rows)?;
                 let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
                 if n <= 0 {
                     return Err(unsupported());
@@ -14852,24 +16092,24 @@ fn place_table_cells(
         let mut y = cell_top
             .saturating_add(table.margin_top.max(0))
             .saturating_add(shift);
-        for para in &origin.paras {
+        for (i, para) in origin.paras.iter().enumerate() {
             match para {
                 CellPara::Empty(flow) => {
+                    if default_empty_after_nested_table(&origin.paras, i, flow) {
+                        continue;
+                    }
                     y = y
                         .saturating_add(flow.before.max(0))
                         .saturating_add(cell_line_box_spaced(DEFAULT_SZ, flow.line)?)
                         .saturating_add(flow.after.max(0));
                 }
                 CellPara::Text(line) => {
+                    if line.bidi {
+                        return Err(unsupported());
+                    }
                     let inner = inner_cell_width(col_w, table, 0)?;
                     let origin_left = cell_left.saturating_add(table.margin_left.max(0));
-                    let (first_left, rest_left, first_w, rest_w) = indent_boxes(
-                        origin_left,
-                        inner,
-                        line.indent_twip,
-                        line.indent_first_delta,
-                        line.indent_right,
-                    )?;
+                    let (first_left, rest_left, first_w, rest_w) = indent_boxes_of(line, origin_left, inner)?;
                     let rows = wrap_text_lines_var(
                         &line.text,
                         line.sz,
@@ -14879,8 +16119,10 @@ fn place_table_cells(
                         &line.fonts,
                         line.bold,
                         line.italic,
+                    line.word_wrap_off,
                     )?;
                     reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
+                    reject_bidi_wrap(line, &rows)?;
                     let adv = cell_line_box_spaced(line.sz, line.line)?;
                     y = y.saturating_add(line.before_twip.max(0));
                     let n_rows = rows.len();
@@ -14940,6 +16182,7 @@ fn place_table_cells(
                             justify,
                             justify_gap_twip,
                             justify_rem,
+                            auto_space: line.auto_space,
                         });
                         y = y.saturating_add(adv);
                     }
@@ -15007,6 +16250,7 @@ fn place_table_cells(
                             shd_fill: line.shd_fill,
                             shd_left_twip: line.shd_left_twip,
                             shd_width_twip: line.shd_width_twip,
+                            auto_space: line.auto_space,
                         };
                         place_mixed_line(page, &placed, y, dpi)?;
                         y = y.saturating_add(h);
@@ -15290,6 +16534,50 @@ fn attr_has_theme(el: &Element) -> bool {
         .any(|(name, _)| local_of(name).starts_with("theme"))
 }
 
+/// Official typo: when the package has a theme, `themeColor` wins over `val`
+/// (Office default hlink 0000FF / folHlink 800080, typo-identical to the
+/// same color written without themeColor). themeTint/themeShade use the same
+/// HSL exact-fraction formula as themeFillTint/themeFillShade. When both tint
+/// and shade are present, tint wins (either attribute order). A themeless
+/// package is not given a host default theme. tint/shade without themeColor
+/// stay NI.
+fn parse_run_color(el: &Element, theme: Option<(&Package, &str)>) -> Result<[u8; 3], Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    for (name, _) in el.attrs.iter() {
+        if !matches!(
+            local_of(name),
+            "val" | "color" | "themeColor" | "themeTint" | "themeShade"
+        ) {
+            return Err(unsupported());
+        }
+    }
+    let tint = el.attr_local("themeTint");
+    let shade = el.attr_local("themeShade");
+    if let Some(name) = el.attr_local("themeColor") {
+        let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
+        let slot = theme_fill_slot(name).ok_or_else(unsupported)?;
+        let mut rgb =
+            crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported)?;
+        if let Some(raw) = tint {
+            rgb = theme_fill_tint(rgb, parse_uchar_hex(raw)?);
+        } else if let Some(raw) = shade {
+            rgb = theme_fill_shade(rgb, parse_uchar_hex(raw)?);
+        }
+        return Ok(rgb);
+    }
+    if tint.is_some() || shade.is_some() {
+        return Err(unsupported());
+    }
+    let val = el.attr_local("val").unwrap_or("auto");
+    if val.eq_ignore_ascii_case("auto") {
+        Ok([0, 0, 0])
+    } else {
+        parse_rgb_hex(val)
+    }
+}
+
 fn theme_fill_slot(name: &str) -> Option<&'static str> {
     Some(match name {
         "dk1" | "dark1" | "text1" => "dk1",
@@ -15308,6 +16596,209 @@ fn theme_fill_slot(name: &str) -> Option<&'static str> {
     })
 }
 
+fn parse_uchar_hex(raw: &str) -> Result<u8, Error> {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 2 || !s.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(unsupported());
+    }
+    u8::from_str_radix(s, 16).map_err(|_| unsupported())
+}
+
+/// Exact rational a/b in lowest terms, denominator > 0.
+#[derive(Clone, Copy)]
+struct Frac {
+    n: i128,
+    d: i128,
+}
+
+fn gcd_i128(mut a: i128, mut b: i128) -> i128 {
+    a = a.abs();
+    b = b.abs();
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    if a == 0 {
+        1
+    } else {
+        a
+    }
+}
+
+impl Frac {
+    fn new(n: i128, d: i128) -> Self {
+        assert!(d != 0);
+        let (mut n, mut d) = (n, d);
+        if d < 0 {
+            n = -n;
+            d = -d;
+        }
+        let g = gcd_i128(n, d);
+        Self { n: n / g, d: d / g }
+    }
+
+    fn from_u8_over_255(v: u8) -> Self {
+        Self::new(i128::from(v), 255)
+    }
+
+    fn zero() -> Self {
+        Self { n: 0, d: 1 }
+    }
+
+    fn one() -> Self {
+        Self { n: 1, d: 1 }
+    }
+
+    fn add(self, o: Self) -> Self {
+        Self::new(self.n * o.d + o.n * self.d, self.d * o.d)
+    }
+
+    fn sub(self, o: Self) -> Self {
+        Self::new(self.n * o.d - o.n * self.d, self.d * o.d)
+    }
+
+    fn mul(self, o: Self) -> Self {
+        Self::new(self.n * o.n, self.d * o.d)
+    }
+
+    fn rem_one(self) -> Self {
+        Self::new(self.n.rem_euclid(self.d), self.d)
+    }
+
+    fn cmp(self, o: Self) -> std::cmp::Ordering {
+        (self.n * o.d).cmp(&(o.n * self.d))
+    }
+
+    fn le(self, o: Self) -> bool {
+        self.cmp(o) != std::cmp::Ordering::Greater
+    }
+
+    fn lt(self, o: Self) -> bool {
+        self.cmp(o) == std::cmp::Ordering::Less
+    }
+
+    fn max(self, o: Self) -> Self {
+        if self.lt(o) {
+            o
+        } else {
+            self
+        }
+    }
+
+    fn min(self, o: Self) -> Self {
+        if self.lt(o) {
+            self
+        } else {
+            o
+        }
+    }
+
+    fn clamp01(self) -> Self {
+        self.max(Self::zero()).min(Self::one())
+    }
+
+    /// Word-measured typo: truncate (floor for non-negative) of channel*255.
+    fn trunc_times_255(self) -> u8 {
+        let n = self.n * 255;
+        let q = if n >= 0 {
+            n / self.d
+        } else {
+            -((n.abs() + self.d - 1) / self.d)
+        };
+        q.clamp(0, 255) as u8
+    }
+}
+
+/// Official typo (ECMA-376 17.18.40, exact rationals, channel truncate):
+/// HSL L' = L * (shade/255). shade=FF is identity; 00 is black.
+fn theme_fill_shade(rgb: [u8; 3], shade: u8) -> [u8; 3] {
+    let (h, lum, sat) = rgb_to_hsl_exact(rgb);
+    hsl_to_rgb_trunc(h, lum.mul(Frac::from_u8_over_255(shade)), sat)
+}
+
+/// Official typo: HSL L' = L * t + (1-t), t = tint/255. tint=FF is identity; 00 is white.
+fn theme_fill_tint(rgb: [u8; 3], tint: u8) -> [u8; 3] {
+    let (h, lum, sat) = rgb_to_hsl_exact(rgb);
+    let t = Frac::from_u8_over_255(tint);
+    hsl_to_rgb_trunc(h, lum.mul(t).add(Frac::one().sub(t)), sat)
+}
+
+fn rgb_to_hsl_exact(rgb: [u8; 3]) -> (Frac, Frac, Frac) {
+    let rf = Frac::from_u8_over_255(rgb[0]);
+    let gf = Frac::from_u8_over_255(rgb[1]);
+    let bf = Frac::from_u8_over_255(rgb[2]);
+    let hi = rf.max(gf).max(bf);
+    let lo = rf.min(gf).min(bf);
+    let lum = hi.add(lo).mul(Frac::new(1, 2));
+    if hi.cmp(lo) == std::cmp::Ordering::Equal {
+        return (Frac::zero(), lum, Frac::zero());
+    }
+    let span = hi.sub(lo);
+    let sat = if lum.le(Frac::new(1, 2)) {
+        let den = hi.add(lo);
+        Frac::new(span.n * den.d, span.d * den.n)
+    } else {
+        let den = Frac::new(2, 1).sub(hi).sub(lo);
+        Frac::new(span.n * den.d, span.d * den.n)
+    };
+    let hue = if hi.cmp(rf) == std::cmp::Ordering::Equal {
+        Frac::new((gf.n * bf.d - bf.n * gf.d) * span.d, gf.d * bf.d * span.n)
+    } else if hi.cmp(gf) == std::cmp::Ordering::Equal {
+        Frac::new(2, 1).add(Frac::new(
+            (bf.n * rf.d - rf.n * bf.d) * span.d,
+            bf.d * rf.d * span.n,
+        ))
+    } else {
+        Frac::new(4, 1).add(Frac::new(
+            (rf.n * gf.d - gf.n * rf.d) * span.d,
+            rf.d * gf.d * span.n,
+        ))
+    };
+    (hue.mul(Frac::new(1, 6)).rem_one(), lum, sat)
+}
+
+fn hue_to_channel(m1: Frac, m2: Frac, hue: Frac) -> Frac {
+    let hue = hue.rem_one();
+    let sixth = Frac::new(1, 6);
+    let half = Frac::new(1, 2);
+    let two_thirds = Frac::new(2, 3);
+    if hue.lt(sixth) {
+        m1.add(m2.sub(m1).mul(Frac::new(6, 1)).mul(hue))
+    } else if hue.lt(half) {
+        m2
+    } else if hue.lt(two_thirds) {
+        m1.add(m2.sub(m1).mul(two_thirds.sub(hue)).mul(Frac::new(6, 1)))
+    } else {
+        m1
+    }
+}
+
+fn hsl_to_rgb_trunc(h: Frac, lum: Frac, s: Frac) -> [u8; 3] {
+    let lum = lum.clamp01();
+    let channels = if s.cmp(Frac::zero()) == std::cmp::Ordering::Equal {
+        [lum, lum, lum]
+    } else {
+        let half = Frac::new(1, 2);
+        let m2 = if lum.le(half) {
+            lum.mul(Frac::one().add(s))
+        } else {
+            lum.add(s).sub(lum.mul(s))
+        };
+        let m1 = lum.mul(Frac::new(2, 1)).sub(m2);
+        [
+            hue_to_channel(m1, m2, h.add(Frac::new(1, 3))),
+            hue_to_channel(m1, m2, h),
+            hue_to_channel(m1, m2, h.sub(Frac::new(1, 3))),
+        ]
+    };
+    [
+        channels[0].trunc_times_255(),
+        channels[1].trunc_times_255(),
+        channels[2].trunc_times_255(),
+    ]
+}
+
 fn parse_theme_fill(
     pkg: &Package,
     doc_part: &str,
@@ -15316,11 +16807,18 @@ fn parse_theme_fill(
     let Some(name) = shd.attr_local("themeFill") else {
         return Ok(None);
     };
-    if shd.attr_local("themeFillTint").is_some() || shd.attr_local("themeFillShade").is_some() {
-        return Err(unsupported());
-    }
+    let tint = shd.attr_local("themeFillTint");
+    let shade = shd.attr_local("themeFillShade");
     let slot = theme_fill_slot(name).ok_or_else(unsupported)?;
     let rgb = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported)?;
+    // Official typo: when both tint and shade are present, tint wins
+    // (either attribute order) on cells, paragraph shd, and run colors.
+    if let Some(raw) = tint {
+        return Ok(Some(theme_fill_tint(rgb, parse_uchar_hex(raw)?)));
+    }
+    if let Some(raw) = shade {
+        return Ok(Some(theme_fill_shade(rgb, parse_uchar_hex(raw)?)));
+    }
     Ok(Some(rgb))
 }
 
@@ -15445,7 +16943,7 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
         &mut strike,
     &mut em,
 
-    &mut outline,)?;
+    &mut outline, None)?;
     if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
         return Err(unsupported());
     }
@@ -15501,6 +16999,7 @@ fn apply_style_pr(
     el: &Element,
     bits: &mut CellStyleBits,
     mut borders: Option<&mut Option<BorderSet>>,
+    apply_fill: bool,
 ) -> Result<(), Error> {
     match el.local_name() {
         "tblPr" => {
@@ -15511,7 +17010,12 @@ fn apply_style_pr(
                             **slot = Some(parse_border_set(p)?);
                         }
                     }
-                    "shd" => bits.fill = parse_style_fill(pkg, doc_part, p)?,
+                    "shd" => {
+                        let fill = parse_style_fill(pkg, doc_part, p)?;
+                        if apply_fill {
+                            bits.fill = fill;
+                        }
+                    }
                     "tblStyleRowBandSize"
                     | "tblStyleColBandSize"
                     | "tblW"
@@ -15528,7 +17032,12 @@ fn apply_style_pr(
         "tcPr" => {
             for p in el.element_children() {
                 match p.local_name() {
-                    "shd" => bits.fill = parse_style_fill(pkg, doc_part, p)?,
+                    "shd" => {
+                        let fill = parse_style_fill(pkg, doc_part, p)?;
+                        if apply_fill {
+                            bits.fill = fill;
+                        }
+                    }
                     "tcBorders" => {
                         // 条件单元格边框本切片不画，避免假称完整；有 theme 时仍 NI。
                         if p.element_children().any(attr_has_theme) {
@@ -15586,9 +17095,9 @@ fn apply_table_style_el(
                 }
             }
             "trPr" => {}
-            "tcPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, Some(&mut def.borders))?,
-            "pPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, None)?,
-            "rPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, None)?,
+            "tcPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, Some(&mut def.borders), true)?,
+            "pPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, None, true)?,
+            "rPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, None, true)?,
             "tblStylePr" => {
                 let ty = child.attr_local("type").ok_or_else(unsupported)?;
                 let is_whole = ty == "wholeTable";
@@ -15610,9 +17119,12 @@ fn apply_table_style_el(
                 };
                 for p in child.element_children() {
                     if is_whole {
-                        apply_style_pr(pkg, doc_part, p, bits, Some(&mut def.borders))?;
+                        // Official typo: tblStylePr type=wholeTable does not paint
+                        // cell fill; style-root tcPr and firstRow/etc. do.
+                        // Still parse shd so unmeasured attrs stay NI.
+                        apply_style_pr(pkg, doc_part, p, bits, Some(&mut def.borders), false)?;
                     } else {
-                        apply_style_pr(pkg, doc_part, p, bits, None)?;
+                        apply_style_pr(pkg, doc_part, p, bits, None, true)?;
                     }
                 }
             }
@@ -15914,7 +17426,7 @@ fn row_span_height(row_heights: &[i64], r0: usize, r1: usize) -> Result<i64, Err
         .fold(0i64, i64::saturating_add))
 }
 
-const MAX_TABLE_NEST: u32 = 8;
+const MAX_TABLE_NEST: u32 = 10;
 
 fn parse_cell_borders(el: &Element) -> Result<CellBorderSides, Error> {
     let mut sides = CellBorderSides::default();
@@ -16757,6 +18269,7 @@ fn parse_plain_cell(
             }
             "p" => {
                 let item = paragraph_kind(pkg, doc_part, child, dpi, defaults, None, None)?;
+                reject_mirror_indents_outside_body(&item)?;
                 if !item.floats.is_empty() {
                     match item.para {
                         StoryPara::Empty(flow) => {
@@ -17149,6 +18662,9 @@ fn push_para_border_rules(
     y0: i64,
     typo_box_bottom: i64,
     borders: ParaBorders,
+    draw_top: bool,
+    draw_bottom: bool,
+    v_extend_after_typo: i64,
 ) {
     let y1 = typo_box_bottom.saturating_add(borders.bottom_pad());
     let left_outer = borders.left.map(|side| {
@@ -17163,50 +18679,54 @@ fn push_para_border_rules(
             .saturating_add(PBDR_LR_INSET_TWIP)
             .saturating_add(side.sz_twip)
     });
-    if let Some(side) = borders.top {
-        let left = left_outer.unwrap_or_else(|| {
-            box_left
-                .saturating_sub(side.space_twip)
-                .saturating_sub(side.sz_twip)
-        });
-        let right = right_outer.unwrap_or_else(|| {
-            box_right
-                .saturating_add(side.space_twip)
-                .saturating_add(side.sz_twip)
-        });
-        push_border_rule(
-            page,
-            left,
-            y0,
-            right.saturating_sub(left),
-            side.sz_twip,
-            side.color,
-        );
+    if draw_top {
+        if let Some(side) = borders.top {
+            let left = left_outer.unwrap_or_else(|| {
+                box_left
+                    .saturating_sub(side.space_twip)
+                    .saturating_sub(side.sz_twip)
+            });
+            let right = right_outer.unwrap_or_else(|| {
+                box_right
+                    .saturating_add(side.space_twip)
+                    .saturating_add(side.sz_twip)
+            });
+            push_border_rule(
+                page,
+                left,
+                y0,
+                right.saturating_sub(left),
+                side.sz_twip,
+                side.color,
+            );
+        }
     }
-    if let Some(side) = borders.bottom {
-        let left = left_outer.unwrap_or_else(|| {
-            box_left
-                .saturating_sub(side.space_twip)
-                .saturating_sub(side.sz_twip)
-        });
-        let right = right_outer.unwrap_or_else(|| {
-            box_right
-                .saturating_add(side.space_twip)
-                .saturating_add(side.sz_twip)
-        });
-        push_border_rule(
-            page,
-            left,
-            y1.saturating_sub(side.sz_twip),
-            right.saturating_sub(left),
-            side.sz_twip,
-            side.color,
-        );
+    if draw_bottom {
+        if let Some(side) = borders.bottom {
+            let left = left_outer.unwrap_or_else(|| {
+                box_left
+                    .saturating_sub(side.space_twip)
+                    .saturating_sub(side.sz_twip)
+            });
+            let right = right_outer.unwrap_or_else(|| {
+                box_right
+                    .saturating_add(side.space_twip)
+                    .saturating_add(side.sz_twip)
+            });
+            push_border_rule(
+                page,
+                left,
+                y1.saturating_sub(side.sz_twip),
+                right.saturating_sub(left),
+                side.sz_twip,
+                side.color,
+            );
+        }
     }
-    let v_bot = if borders.bottom.is_some() {
+    let v_bot = if draw_bottom && borders.bottom.is_some() {
         y1
     } else {
-        typo_box_bottom
+        typo_box_bottom.saturating_add(v_extend_after_typo)
     };
     if let Some(side) = borders.left {
         let outer = left_outer.unwrap_or(box_left);
@@ -17330,6 +18850,77 @@ fn para_border_side_is_nil(el: &Element) -> Result<bool, Error> {
     Ok(val == "nil" || val == "none")
 }
 
+
+fn pbdr_box_sides_eq(a: &ParaBorders, b: &ParaBorders) -> bool {
+    a.top == b.top && a.left == b.left && a.bottom == b.bottom && a.right == b.right
+}
+
+fn official_pbdr_can_merge(
+    a: &PendingText,
+    b: &PendingText,
+    typo_lines: usize,
+) -> Result<bool, Error> {
+    let Some(ba) = a.pbdr else {
+        return Ok(false);
+    };
+    let Some(bb) = b.pbdr else {
+        return Ok(false);
+    };
+    // Official typo: consecutive matching short left Latin paras merge
+    // into one outer box (first top, last bottom, continuous left/right)
+    // and, when between matches, keep the already-landed between gap/rule
+    // inside that box. Do not invent wrap, indent, or mismatched sides.
+    if typo_lines != 1
+        || a.after_twip != 0
+        || b.before_twip != 0
+        || a.indent_twip != 0
+        || a.indent_first_delta != 0
+        || a.indent_right != 0
+        || b.indent_twip != 0
+        || b.indent_first_delta != 0
+        || b.indent_right != 0
+        || !matches!(a.jc, None | Some(AlignPara::Left))
+        || !matches!(b.jc, None | Some(AlignPara::Left))
+    {
+        return Err(unsupported());
+    }
+    if !pbdr_box_sides_eq(&ba, &bb) || ba.between != bb.between {
+        return Err(unsupported());
+    }
+    Ok(true)
+}
+
+fn official_pbdr_merged_with_next(
+    line: &PendingText,
+    story: &[StoryItem],
+    idx: usize,
+    typo_lines: usize,
+) -> Result<bool, Error> {
+    let next = match story.get(idx + 1).map(|item| &item.para) {
+        Some(StoryPara::Text(next)) => next,
+        Some(StoryPara::Empty(flow)) if flow.pbdr.is_some() => return Err(unsupported()),
+        _ => return Ok(false),
+    };
+    official_pbdr_can_merge(line, next, typo_lines)
+}
+
+fn official_pbdr_merged_with_prev(
+    line: &PendingText,
+    story: &[StoryItem],
+    idx: usize,
+    typo_lines: usize,
+) -> Result<bool, Error> {
+    if idx == 0 {
+        return Ok(false);
+    }
+    let prev = match story.get(idx - 1).map(|item| &item.para) {
+        Some(StoryPara::Text(prev)) => prev,
+        Some(StoryPara::Empty(flow)) if flow.pbdr.is_some() => return Err(unsupported()),
+        _ => return Ok(false),
+    };
+    official_pbdr_can_merge(prev, line, typo_lines)
+}
+
 fn official_between_rule(
     line: &PendingText,
     story: &[StoryItem],
@@ -17357,19 +18948,7 @@ fn official_between_rule(
     if side != next_side {
         return Err(unsupported());
     }
-    if borders.top.is_some()
-        || borders.left.is_some()
-        || borders.bottom.is_some()
-        || borders.right.is_some()
-        || next_borders.top.is_some()
-        || next_borders.left.is_some()
-        || next_borders.bottom.is_some()
-        || next_borders.right.is_some()
-    {
-        // Official between+box / top+bottom packing was measured but
-        // merges already-landed box sides; do not invent that merge here.
-        return Err(unsupported());
-    }
+    official_pbdr_can_merge(line, next, typo_lines)?;
     if typo_lines != 1
         || line.after_twip != 0
         || next.before_twip != 0
@@ -17550,6 +19129,182 @@ fn parse_page_border_side(el: &Element) -> Result<Option<PageBorderSide>, Error>
     }))
 }
 
+fn rpr_style_id(rpr: &Element) -> Option<String> {
+    rpr.child_by_local("rStyle")
+        .and_then(|el| el.attr_local("val"))
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn paint_owned_rstyle(id: &str) -> bool {
+    matches!(
+        id,
+        "FootnoteReference"
+            | "EndnoteReference"
+            | "FootnoteText"
+            | "EndnoteText"
+            | "CommentReference"
+            | "CommentText"
+            | "DefaultParagraphFont"
+    )
+}
+
+/// Official ExportAsFixedFormat typo of character styles:
+/// a missing style is pixel-identical to omitted; a present character style's
+/// rPr is typo-identical to the same rPr written on the run; run rPr overlays
+/// the style (color override keeps the style underline). basedOn
+/// DefaultParagraphFont is a no-op when empty. Unmeasured style rPr stays NI.
+fn apply_char_style(
+    pkg: &Package,
+    doc_part: &str,
+    style_id: &str,
+    sz: &mut u32,
+    fonts: &mut RunFonts,
+    color: &mut [u8; 3],
+    color_set: &mut bool,
+    bold: &mut bool,
+    bold_set: &mut bool,
+    italic: &mut bool,
+    italic_set: &mut bool,
+    sz_set: &mut bool,
+    fonts_set: &mut bool,
+    caps: &mut bool,
+    spacing_twip: &mut i64,
+    vert_align: &mut VertAlign,
+    vanish: &mut bool,
+    small_caps: &mut bool,
+    w_scale_pct: &mut u32,
+    highlight: &mut Option<[u8; 3]>,
+    underline: &mut UnderlineKind,
+    strike: &mut StrikeKind,
+    em: &mut EmKind,
+    outline: &mut bool,
+) -> Result<(), Error> {
+    if paint_owned_rstyle(style_id) {
+        return Ok(());
+    }
+    let Some(part) = styles::styles_part(pkg, doc_part)? else {
+        return Ok(());
+    };
+    let styles_doc = xml::parse(pkg.get(&part)?)?;
+    if styles::find_style(&styles_doc.root, style_id).is_none() {
+        return Ok(());
+    }
+    let mut chain = Vec::new();
+    let mut cur = Some(style_id.to_string());
+    let mut guard = 0usize;
+    while let Some(id) = cur {
+        guard += 1;
+        if guard > 16 || chain.iter().any(|s: &String| s == &id) {
+            return Err(unsupported());
+        }
+        let Some(el) = styles::find_style(&styles_doc.root, &id) else {
+            break;
+        };
+        if let Some(ty) = el.attr_local("type") {
+            if ty != "character" {
+                return Err(unsupported());
+            }
+        }
+        chain.push(id);
+        cur = el
+            .child_by_local("basedOn")
+            .and_then(|e| e.attr_local("val"))
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if cur.as_deref() == Some("DefaultParagraphFont") {
+            if let Some(el) = styles::find_style(&styles_doc.root, "DefaultParagraphFont") {
+                apply_char_style_definition(
+                    el, pkg, doc_part, sz, fonts, color, color_set, bold, bold_set, italic,
+                    italic_set, sz_set, fonts_set, caps, spacing_twip, vert_align, vanish,
+                    small_caps, w_scale_pct, highlight, underline, strike, em, outline,
+                )?;
+            }
+            cur = None;
+        }
+    }
+    for id in chain.iter().rev() {
+        let el = styles::find_style(&styles_doc.root, id).ok_or_else(unsupported)?;
+        apply_char_style_definition(
+            el, pkg, doc_part, sz, fonts, color, color_set, bold, bold_set, italic, italic_set,
+            sz_set, fonts_set, caps, spacing_twip, vert_align, vanish, small_caps, w_scale_pct,
+            highlight, underline, strike, em, outline,
+        )?;
+    }
+    Ok(())
+}
+
+fn apply_char_style_definition(
+    el: &Element,
+    pkg: &Package,
+    doc_part: &str,
+    sz: &mut u32,
+    fonts: &mut RunFonts,
+    color: &mut [u8; 3],
+    color_set: &mut bool,
+    bold: &mut bool,
+    bold_set: &mut bool,
+    italic: &mut bool,
+    italic_set: &mut bool,
+    sz_set: &mut bool,
+    fonts_set: &mut bool,
+    caps: &mut bool,
+    spacing_twip: &mut i64,
+    vert_align: &mut VertAlign,
+    vanish: &mut bool,
+    small_caps: &mut bool,
+    w_scale_pct: &mut u32,
+    highlight: &mut Option<[u8; 3]>,
+    underline: &mut UnderlineKind,
+    strike: &mut StrikeKind,
+    em: &mut EmKind,
+    outline: &mut bool,
+) -> Result<(), Error> {
+    for child in el.element_children() {
+        match child.local_name() {
+            "name" | "basedOn" | "next" | "link" | "autoRedefine" | "hidden" | "uiPriority"
+            | "semiHidden" | "unhideWhenUsed" | "qFormat" | "locked" | "personal"
+            | "personalCompose" | "personalReply" | "aliases" | "rsid" => {
+                accept_style_meta(child)?;
+            }
+            "rPr" => {
+                let saved_highlight = *highlight;
+                parse_plain_rpr(
+                    child, sz, fonts, color, color_set, bold, bold_set, italic, italic_set,
+                    sz_set, fonts_set, caps, spacing_twip, vert_align, vanish, small_caps,
+                    w_scale_pct, highlight, underline, strike, em, outline, Some((pkg, doc_part)),
+                )?;
+                // Official typo: character style highlight is a no-op
+                // (typo-identical to omitted). Do not invent a fill official
+                // Export did not paint. Character style shd is still applied.
+                // Highlight plus shd on the same character style rPr is unmeasured.
+                if child.child_by_local("highlight").is_some() {
+                    if child.child_by_local("shd").is_some() {
+                        return Err(unsupported());
+                    }
+                    *highlight = saved_highlight;
+                }
+                if *caps
+                    || *spacing_twip != 0
+                    || *vert_align != VertAlign::Baseline
+                    || *vanish
+                    || *small_caps
+                    || *w_scale_pct != 100
+                    || *strike != StrikeKind::None
+                    || *em != EmKind::None
+                    || *outline
+                    || fonts.cs_on
+                {
+                    return Err(unsupported());
+                }
+            }
+            "pPr" => return Err(unsupported()),
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
 fn ppr_style_id(ppr: &Element) -> Option<String> {
     ppr.child_by_local("pStyle")
         .and_then(|el| el.attr_local("val"))
@@ -17597,14 +19352,14 @@ fn apply_para_style(
         if cur.as_deref() == Some("Normal") {
             // Normal in this package is an empty based style; still apply if it has pPr/rPr.
             if let Some(el) = styles::find_style(&styles_doc.root, "Normal") {
-                apply_style_definition(el, indent, flow, run)?;
+                apply_style_definition(el, indent, flow, run, Some((pkg, doc_part)))?;
             }
             cur = None;
         }
     }
     for id in chain.iter().rev() {
         let el = styles::find_style(&styles_doc.root, id).ok_or_else(unsupported)?;
-        apply_style_definition(el, indent, flow, run)?;
+        apply_style_definition(el, indent, flow, run, Some((pkg, doc_part)))?;
     }
     Ok(())
 }
@@ -17614,6 +19369,7 @@ fn apply_style_definition(
     indent: &mut i64,
     flow: &mut ParaFlow,
     run: &mut StyleRunDefaults,
+    theme: Option<(&Package, &str)>,
 ) -> Result<(), Error> {
     for child in el.element_children() {
         match child.local_name() {
@@ -17622,8 +19378,8 @@ fn apply_style_definition(
             | "personalCompose" | "personalReply" | "aliases" | "rsid" => {
                 accept_style_meta(child)?;
             }
-            "pPr" => parse_plain_ppr(child, indent, flow)?,
-            "rPr" => apply_style_rpr(child, run)?,
+            "pPr" => parse_plain_ppr(child, indent, flow, theme)?,
+            "rPr" => apply_style_rpr(child, run, theme)?,
             _ => return Err(unsupported()),
         }
     }
@@ -17642,7 +19398,11 @@ fn accept_style_meta(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-fn apply_style_rpr(rpr: &Element, run: &mut StyleRunDefaults) -> Result<(), Error> {
+fn apply_style_rpr(
+    rpr: &Element,
+    run: &mut StyleRunDefaults,
+    theme: Option<(&Package, &str)>,
+) -> Result<(), Error> {
     let mut sz = run.sz.unwrap_or(DEFAULT_SZ);
     let mut fonts = run.fonts.clone().unwrap_or_default();
     let mut color = run.color.unwrap_or([0, 0, 0]);
@@ -17687,10 +19447,15 @@ fn apply_style_rpr(rpr: &Element, run: &mut StyleRunDefaults) -> Result<(), Erro
         &mut strike,
     &mut em,
 
-    &mut outline,)?;
-    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on
+    &mut outline, theme)?;
+    // Official typo: paragraph style rPr highlight typo-identical to a body
+    // run highlight (same typo line box). Stored on shd_fill like style shd.
+    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on
     {
         return Err(unsupported());
+    }
+    if highlight.is_some() {
+        run.shd_fill = highlight;
     }
     if sz_set {
         run.sz = Some(sz);
@@ -17710,12 +19475,16 @@ fn apply_style_rpr(rpr: &Element, run: &mut StyleRunDefaults) -> Result<(), Erro
     Ok(())
 }
 
-fn parse_para_shd(el: &Element) -> Result<Option<[u8; 3]>, Error> {
+fn parse_para_shd(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<Option<[u8; 3]>, Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
     let mut seen_val = false;
     let mut fill = None;
+    let mut has_theme = false;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "val" => {
@@ -17730,11 +19499,22 @@ fn parse_para_shd(el: &Element) -> Result<Option<[u8; 3]>, Error> {
                 }
             }
             "fill" => fill = Some(value.as_str()),
+            "themeFill" | "themeFillTint" | "themeFillShade" => has_theme = true,
             _ => return Err(unsupported()),
         }
     }
     if !seen_val {
         return Err(unsupported());
+    }
+    if has_theme {
+        // Official typo: themeFill (+ shade/tint) wins over a stale fill,
+        // typo-identical to the same color written as an explicit fill.
+        // themeFillTint/themeFillShade without themeFill stay NI.
+        if el.attr_local("themeFill").is_none() {
+            return Err(unsupported());
+        }
+        let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
+        return parse_theme_fill(pkg, doc_part, el);
     }
     match fill {
         None | Some("auto") => Ok(None),
@@ -17847,7 +19627,7 @@ fn first_sdt_run_style(
         &mut strike,
                 &mut em,
 
-                &mut outline,)?;
+                &mut outline, None)?;
                 if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
                     return Err(unsupported());
                 }
@@ -17937,7 +19717,7 @@ fn push_inline_picture_sdt(
         &mut strike,
                             &mut em,
 
-                            &mut outline,)?;
+                            &mut outline, None)?;
                             if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
                                 return Err(unsupported());
                             }
