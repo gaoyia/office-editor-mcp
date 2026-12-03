@@ -15051,6 +15051,27 @@ fn inner_cell_width(col_w: i64, table: &PendingTable, indent: i64) -> Result<i64
     Ok(inner)
 }
 
+fn default_empty_after_nested_table(paras: &[CellPara], i: usize, flow: &ParaFlow) -> bool {
+    // Official typo, 2x2 host with 0-margin borderless 720-twip nested
+    // tables (depths 1–10, innermost empty or "A"): the required empty
+    // paragraph immediately after a nested table does not add a typo line.
+    // Leading empty before the table still keeps its line. Unmeasured
+    // trailing typography (spacing, indent, shd, frame, borders, numbering)
+    // stays uncollapsed.
+    if i == 0 || !matches!(paras[i - 1], CellPara::Table(_)) {
+        return false;
+    }
+    flow.before == 0
+        && flow.after == 0
+        && flow.line == LineSpacing::default()
+        && flow.indent_first_delta == 0
+        && flow.indent_right == 0
+        && flow.shd_fill.is_none()
+        && flow.pbdr.is_none()
+        && flow.frame.is_none()
+        && flow.num_id.is_none()
+}
+
 fn cell_paras_height(
     paras: &[CellPara],
     col_w: i64,
@@ -15058,9 +15079,12 @@ fn cell_paras_height(
     dpi: RenderDpi,
 ) -> Result<i64, Error> {
     let mut height = 0i64;
-    for para in paras {
+    for (i, para) in paras.iter().enumerate() {
         match para {
             CellPara::Empty(flow) => {
+                if default_empty_after_nested_table(paras, i, flow) {
+                    continue;
+                }
                 height = height
                     .saturating_add(flow.before.max(0))
                     .saturating_add(cell_line_box_spaced(DEFAULT_SZ, flow.line)?)
@@ -15299,9 +15323,12 @@ fn place_table_cells(
         let mut y = cell_top
             .saturating_add(table.margin_top.max(0))
             .saturating_add(shift);
-        for para in &origin.paras {
+        for (i, para) in origin.paras.iter().enumerate() {
             match para {
                 CellPara::Empty(flow) => {
+                    if default_empty_after_nested_table(&origin.paras, i, flow) {
+                        continue;
+                    }
                     y = y
                         .saturating_add(flow.before.max(0))
                         .saturating_add(cell_line_box_spaced(DEFAULT_SZ, flow.line)?)
@@ -16632,7 +16659,7 @@ fn row_span_height(row_heights: &[i64], r0: usize, r1: usize) -> Result<i64, Err
         .fold(0i64, i64::saturating_add))
 }
 
-const MAX_TABLE_NEST: u32 = 8;
+const MAX_TABLE_NEST: u32 = 10;
 
 fn parse_cell_borders(el: &Element) -> Result<CellBorderSides, Error> {
     let mut sides = CellBorderSides::default();

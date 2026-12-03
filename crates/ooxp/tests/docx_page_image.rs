@@ -6368,7 +6368,8 @@ fn inject_nested_table(src: &std::path::Path, tag: &str, inner_cell: &str, depth
                 "<w:tbl>{pr}<w:tblGrid><w:gridCol w:w=\"720\"/></w:tblGrid><w:tr><w:tc>{nested}<w:p/></w:tc></w:tr></w:tbl>"
             );
         }
-        format!("{}{}{}", &xml[..pos], nested, &xml[pos..])
+        // Official Word requires a paragraph after a nested table in the cell.
+        format!("{}{}<w:p/>{}", &xml[..pos], nested, &xml[pos..])
     })
 }
 
@@ -6434,9 +6435,40 @@ fn nested_table_eight_levels_is_drawn() {
 
 #[cfg(windows)]
 #[test]
-fn nested_table_nine_levels_is_not_implemented() {
-    let src = create_empty_table("tbl-nest9-0", 2, 2);
-    let doc = inject_nested_table(&src, "nest9", "<w:p/>", 9);
+fn nested_table_nine_and_ten_match_one_level() {
+    // Official typo: 0-margin borderless 720-twip nested tables at depths
+    // 1, 8, 9, and 10 are typo-identical (trailing empty after the nest
+    // adds no typo line; wrapper levels do not stack extra height).
+    let src = create_empty_table("tbl-nest-depth-0", 2, 2);
+    let inner_a = concat!(
+        "<w:p><w:r><w:rPr>",
+        r#"<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>"#,
+        "</w:rPr><w:t>A</w:t></w:r></w:p>",
+    );
+    let d1 = inject_nested_table(&src, "nest-d1", inner_a, 1);
+    let d8 = inject_nested_table(&src, "nest-d8", inner_a, 8);
+    let d9 = inject_nested_table(&src, "nest-d9", inner_a, 9);
+    let d10 = inject_nested_table(&src, "nest-d10", inner_a, 10);
+    let (_, _, a) = decode_png(&export(&d1, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&d8, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&d9, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&d10, "page:1").unwrap());
+    assert_eq!(a, b, "8-level nest typo-identical to 1-level");
+    assert_eq!(c, b, "9-level nest typo-identical to 8-level");
+    assert_eq!(d, b, "10-level nest typo-identical to 8-level");
+    let (x, y, w, h) = ink_box(&a, 794, 1123);
+    assert_eq!((x, y), (96, 114), "box=({x},{y},{w},{h})");
+    assert!(h > 38, "nested table should grow the row, got h={h}");
+    let plain = decode_png(&export(&src, "page:1").unwrap());
+    let ph = ink_box(&plain.2, 794, 1123).3;
+    assert!(h > ph, "nest should be taller than the plain 2x2, nest={h} plain={ph}");
+}
+
+#[cfg(windows)]
+#[test]
+fn nested_table_eleven_levels_is_not_implemented() {
+    let src = create_empty_table("tbl-nest11-0", 2, 2);
+    let doc = inject_nested_table(&src, "nest11", "<w:p/>", 11);
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
