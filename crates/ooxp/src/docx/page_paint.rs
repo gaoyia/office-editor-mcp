@@ -579,6 +579,7 @@ struct StyleRunDefaults {
     italic: Option<bool>,
     color: Option<[u8; 3]>,
     fonts: Option<RunFonts>,
+    shd_fill: Option<[u8; 3]>,
 }
 
 fn parse_sect_geom(
@@ -8388,7 +8389,7 @@ fn push_para_parts_with_fields(
                 let mut vanish = false;
                 let mut small_caps = false;
                 let mut w_scale_pct = 100u32;
-                let mut highlight = None;
+                let mut highlight = style_run.shd_fill;
                 let mut underline = UnderlineKind::None;
     let mut strike = StrikeKind::None;
                 let mut em = EmKind::None;
@@ -10471,6 +10472,10 @@ fn parse_plain_rpr(
                         return Err(unsupported());
                     }
                     seen = true;
+                    if highlight.is_some() {
+                        // Official typo was not locked for style shd plus a run highlight.
+                        return Err(unsupported());
+                    }
                     *highlight = parse_highlight_color(value)?;
                 }
                 if !seen {
@@ -10590,9 +10595,8 @@ fn parse_plain_rpr(
                 // Official typo: run shd val=clear with an RGB or theme fill
                 // uses the same typo line box as highlight (Hello: 72.02,
                 // 72.0, 95.18, 85.46 pt). clear/nil/auto stays a no-op.
-                // highlight plus a painted run shd stays NI. Character and
-                // paragraph style rPr shd fills still hit the existing
-                // unmeasured-style typography reject.
+                // highlight plus a painted run shd stays NI. Paragraph and
+                // character style rPr shd typo-identical to a body run shd.
                 if let Some(color) = parse_para_shd(child, theme)? {
                     if highlight.is_some() {
                         return Err(unsupported());
@@ -18389,15 +18393,17 @@ fn apply_char_style_definition(
                     sz_set, fonts_set, caps, spacing_twip, vert_align, vanish, small_caps,
                     w_scale_pct, highlight, underline, strike, em, outline, Some((pkg, doc_part)),
                 )?;
-                // Official typo measured color, underline, bold, and italic on
-                // character styles. Do not invent unmeasured style typography.
+                // Official typo measured color, underline, bold, italic, and
+                // run shd fills on character styles. Style rPr highlight stays NI.
+                if child.child_by_local("highlight").is_some() {
+                    return Err(unsupported());
+                }
                 if *caps
                     || *spacing_twip != 0
                     || *vert_align != VertAlign::Baseline
                     || *vanish
                     || *small_caps
                     || *w_scale_pct != 100
-                    || highlight.is_some()
                     || *strike != StrikeKind::None
                     || *em != EmKind::None
                     || *outline
@@ -18556,9 +18562,15 @@ fn apply_style_rpr(
     &mut em,
 
     &mut outline, theme)?;
-    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on
+    if rpr.child_by_local("highlight").is_some() {
+        return Err(unsupported());
+    }
+    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on
     {
         return Err(unsupported());
+    }
+    if highlight.is_some() {
+        run.shd_fill = highlight;
     }
     if sz_set {
         run.sz = Some(sz);

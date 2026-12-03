@@ -5838,6 +5838,158 @@ fn run_shd_plus_highlight_stays_ni() {
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
 
+/// Official typo: paragraph style rPr shd typo-identical to body run shd
+/// (Hello typo line box, not paragraph content width).
+#[cfg(windows)]
+#[test]
+fn para_style_rpr_shd_shade_80_matches_explicit() {
+    let src = themed_hello("pstyle-rpr-shd80");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "shd",
+        "PRprShd80",
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/></w:rPr>"#,
+    );
+    let stale = add_and_apply_pstyle(
+        &src,
+        "stale",
+        "PRprShd80s",
+        r#"<w:rPr><w:shd w:val="clear" w:fill="FF0000" w:themeFill="accent1" w:themeFillShade="80"/></w:rPr>"#,
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="244061"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&stale, "page:1").unwrap());
+    assert_eq!(a, b, "para style rPr themeFillShade 80 typo-identical to run 244061");
+    assert_eq!(c, b, "stale style rPr fill does not override themeFill+shade");
+    assert_eq!(pixel(&a, 794, 100, 104), [36, 64, 97]);
+    assert_eq!(pixel(&a, 794, 400, 104), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn para_style_rpr_shd_tint_80_matches_explicit() {
+    let src = themed_hello("pstyle-rpr-shd-tint80");
+    let doc = add_and_apply_pstyle(
+        &src,
+        "shd",
+        "PRprTint80",
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80"/></w:rPr>"#,
+    );
+    let both = add_and_apply_pstyle(
+        &src,
+        "both",
+        "PRprBoth",
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80"/></w:rPr>"#,
+    );
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="A6BFDD"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&both, "page:1").unwrap());
+    assert_eq!(a, b, "para style rPr themeFillTint 80 typo-identical to run A6BFDD");
+    assert_eq!(c, b, "para style rPr shd shade+tint typo-identical to tint");
+    assert_eq!(pixel(&a, 794, 400, 104), [255, 255, 255]);
+}
+
+/// Official typo: character style rPr shd typo-identical to body run shd.
+#[cfg(windows)]
+#[test]
+fn char_style_rpr_shd_shade_80_matches_explicit() {
+    let src = themed_hello("cstyle-rpr-shd80");
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="CRprShd80">"#,
+        r#"<w:name w:val="CRprShd80"/>"#,
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let stale_style = concat!(
+        r#"<w:style w:type="character" w:styleId="CRprShd80s">"#,
+        r#"<w:name w:val="CRprShd80s"/>"#,
+        r#"<w:rPr><w:shd w:val="clear" w:fill="FF0000" w:themeFill="accent1" w:themeFillShade="80"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let doc = inject_char_style_run(&src, "shd", "Hello", style, r#"<w:rStyle w:val="CRprShd80"/>"#);
+    let stale = inject_char_style_run(&src, "stale", "Hello", stale_style, r#"<w:rStyle w:val="CRprShd80s"/>"#);
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="244061"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&stale, "page:1").unwrap());
+    assert_eq!(a, b, "char style rPr themeFillShade 80 typo-identical to run 244061");
+    assert_eq!(c, b, "stale char style fill does not override themeFill+shade");
+    assert_eq!(pixel(&a, 794, 100, 104), [36, 64, 97]);
+    assert_eq!(pixel(&a, 794, 400, 104), [255, 255, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn char_style_rpr_shd_tint_80_matches_explicit() {
+    let src = themed_hello("cstyle-rpr-shd-tint80");
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="CRprTint80">"#,
+        r#"<w:name w:val="CRprTint80"/>"#,
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillTint="80"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let both_style = concat!(
+        r#"<w:style w:type="character" w:styleId="CRprBoth">"#,
+        r#"<w:name w:val="CRprBoth"/>"#,
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let doc = inject_char_style_run(&src, "shd", "Hello", style, r#"<w:rStyle w:val="CRprTint80"/>"#);
+    let both = inject_char_style_run(&src, "both", "Hello", both_style, r#"<w:rStyle w:val="CRprBoth"/>"#);
+    let exp = inject_run_rpr(&src, "ex", r#"<w:shd w:val="clear" w:fill="A6BFDD"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&both, "page:1").unwrap());
+    assert_eq!(a, b, "char style rPr themeFillTint 80 typo-identical to run A6BFDD");
+    assert_eq!(c, b, "char style rPr shd shade+tint typo-identical to tint");
+}
+
+#[cfg(windows)]
+#[test]
+fn char_style_rpr_shd_keeps_fill_when_run_sets_color() {
+    let src = themed_hello("cstyle-rpr-shd-color");
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="CRprShdC">"#,
+        r#"<w:name w:val="CRprShdC"/>"#,
+        r#"<w:rPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let doc = inject_char_style_run(
+        &src,
+        "color",
+        "Hello",
+        style,
+        r#"<w:rStyle w:val="CRprShdC"/><w:color w:val="FF0000"/>"#,
+    );
+    let exp_fill = inject_run_rpr(
+        &src,
+        "ex",
+        r#"<w:shd w:val="clear" w:fill="244061"/><w:color w:val="FF0000"/>"#,
+        "Hello",
+    );
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp_fill, "page:1").unwrap());
+    assert_eq!(a, b, "char style shd plus run color typo-identical to explicit shd+color");
+    assert_eq!(pixel(&a, 794, 100, 104), [36, 64, 97]);
+}
+
+#[cfg(windows)]
+#[test]
+fn char_style_rpr_highlight_stays_ni() {
+    let src = themed_hello("cstyle-rpr-hl");
+    let style = concat!(
+        r#"<w:style w:type="character" w:styleId="CRprHl">"#,
+        r#"<w:name w:val="CRprHl"/>"#,
+        r#"<w:rPr><w:highlight w:val="yellow"/></w:rPr>"#,
+        "</w:style>",
+    );
+    let doc = inject_char_style_run(&src, "hl", "Hello", style, r#"<w:rStyle w:val="CRprHl"/>"#);
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
 #[cfg(windows)]
 fn first_table_cell_para_id(src: &std::path::Path, header_footer: bool) -> String {
     let mut scope = json!({ "from": 1, "maxParas": 20, "tables": true });
