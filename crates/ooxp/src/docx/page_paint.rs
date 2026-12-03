@@ -9131,26 +9131,33 @@ fn para_style_key(style: &Option<String>) -> &str {
     }
 }
 
-fn two_body_text_paras(story: &[StoryItem]) -> Option<(&PendingText, &PendingText)> {
-    if story.len() != 2 {
+fn body_text_paras(story: &[StoryItem]) -> Option<Vec<&PendingText>> {
+    // Official typo: 2, 3, and 4 same-Normal body text paragraphs use the
+    // pairwise inter-para gap. Floats or a non-text item stay unmeasured.
+    if story.is_empty() {
         return None;
     }
-    if !story[0].floats.is_empty() || !story[1].floats.is_empty() {
-        return None;
+    let mut out = Vec::with_capacity(story.len());
+    for item in story {
+        if !item.floats.is_empty() {
+            return None;
+        }
+        match &item.para {
+            StoryPara::Text(text) => out.push(text),
+            _ => return None,
+        }
     }
-    match (&story[0].para, &story[1].para) {
-        (StoryPara::Text(a), StoryPara::Text(b)) => Some((a, b)),
-        _ => None,
-    }
+    Some(out)
 }
 
 fn official_two_text_inter_para_gap(prev: &PendingText, next: &PendingText) -> i64 {
-    // Official typo, two same-style body text paragraphs (omitted pStyle = Normal):
-    // the gap is max(after, before). If the following paragraph has
-    // contextualSpacing, its before is ignored for that gap. If the previous
-    // paragraph has contextualSpacing, its after is subtracted from the gap,
-    // never below zero. CS with 0 before/after is a no-op. Different styles
-    // do not apply CS (ECMA); that path uses max only.
+    // Official typo, adjacent same-style body text paragraphs (omitted pStyle
+    // = Normal), measured on 2, 3, and 4 paragraphs: the gap is max(after,
+    // before). If the following paragraph has contextualSpacing, its before
+    // is ignored for that gap. If the previous paragraph has contextualSpacing,
+    // its after is subtracted from the gap, never below zero. CS with 0
+    // before/after is a no-op. Different styles do not apply CS (ECMA); that
+    // path uses max only. Each adjacent pair is independent.
     let after = prev.after_twip.max(0);
     let mut before = next.before_twip.max(0);
     let same_normal = para_style_key(&prev.para_style) == "Normal"
@@ -9172,7 +9179,7 @@ fn first_lead_for_two_body_text(
     at_page_top: bool,
     top_pad: i64,
 ) -> i64 {
-    let before = if two_body_text_paras(story).is_some() && idx == 1 && !at_page_top {
+    let before = if body_text_paras(story).is_some() && idx >= 1 && !at_page_top {
         0
     } else {
         line.before_twip.max(0)
@@ -9181,9 +9188,9 @@ fn first_lead_for_two_body_text(
 }
 
 fn trailing_two_body_text_spacing(line: &PendingText, story: &[StoryItem], idx: usize) -> i64 {
-    if let Some((prev, next)) = two_body_text_paras(story) {
-        if idx == 0 {
-            return official_two_text_inter_para_gap(prev, next);
+    if let Some(paras) = body_text_paras(story) {
+        if idx + 1 < paras.len() {
+            return official_two_text_inter_para_gap(paras[idx], paras[idx + 1]);
         }
     }
     line.after_twip.max(0)
@@ -9196,21 +9203,28 @@ fn reject_unmeasured_body_contextual(
         if !items.iter().any(|it| story_contextual_spacing(&it.para)) {
             continue;
         }
-        // Official typo: a single short Hello plus CS is a no-op; two same-style
-        // (Normal) body text paragraphs are the measured packing case.
+        // Official typo: a single short Hello plus CS is a no-op; 2, 3, and 4
+        // same-Normal body text paragraphs use the pairwise gap. Frames,
+        // borders, and same non-Normal styles stay unmeasured.
         if items.len() == 1 {
             continue;
         }
-        let Some((a, b)) = two_body_text_paras(items) else {
+        let Some(paras) = body_text_paras(items) else {
             return Err(unsupported());
         };
-        if a.frame.is_some() || b.frame.is_some() || a.pbdr.is_some() || b.pbdr.is_some() {
-            return Err(unsupported());
+        for p in &paras {
+            if p.frame.is_some() || p.pbdr.is_some() {
+                return Err(unsupported());
+            }
         }
-        let ka = para_style_key(&a.para_style);
-        let kb = para_style_key(&b.para_style);
-        if ka == kb && ka != "Normal" {
-            // Same non-Normal style plus CS was not official-exported as typo.
+        if paras.len() == 2 {
+            let ka = para_style_key(&paras[0].para_style);
+            let kb = para_style_key(&paras[1].para_style);
+            if ka == kb && ka != "Normal" {
+                // Same non-Normal style plus CS was not official-exported as typo.
+                return Err(unsupported());
+            }
+        } else if paras.iter().any(|p| para_style_key(&p.para_style) != "Normal") {
             return Err(unsupported());
         }
     }

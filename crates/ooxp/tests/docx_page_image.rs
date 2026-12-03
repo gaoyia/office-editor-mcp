@@ -12189,19 +12189,229 @@ fn contextual_spacing_two_paras_matches_official_typo() {
 }
 
 #[cfg(windows)]
-#[test]
-fn contextual_spacing_three_paras_is_not_implemented() {
-    // Official typo locked two body paragraphs only; a third stays NI.
-    let src = tmp("ctx-three-src");
+fn three_hello(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
     run_ok(json!({
         "schemaVersion": 1,
         "action": "create",
         "path": src.to_string_lossy(),
         "document": { "paragraphs": [{ "text": "Hello" }, { "text": "World" }, { "text": "Again" }] }
     }));
-    let doc = inject_ppr_child(&src, "ctx-three", r#"<w:contextualSpacing/>"#);
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    src
+}
+
+#[cfg(windows)]
+fn four_hello(tag: &str) -> PathBuf {
+    let src = tmp(&format!("{tag}-src"));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [
+                { "text": "Hello" },
+                { "text": "World" },
+                { "text": "Again" },
+                { "text": "More" }
+            ]
+        }
+    }));
+    src
+}
+
+#[cfg(windows)]
+fn inject_three_ppr(
+    src: &std::path::Path,
+    tag: &str,
+    first: &str,
+    second: &str,
+    third: &str,
+) -> PathBuf {
+    let a = inject_ppr_child_at(src, 0, &format!("{tag}-p0"), first);
+    let b = inject_ppr_child_at(&a, 1, &format!("{tag}-p1"), second);
+    inject_ppr_child_at(&b, 2, tag, third)
+}
+
+#[cfg(windows)]
+fn inject_four_ppr(
+    src: &std::path::Path,
+    tag: &str,
+    a: &str,
+    b: &str,
+    c: &str,
+    d: &str,
+) -> PathBuf {
+    let p0 = inject_ppr_child_at(src, 0, &format!("{tag}-p0"), a);
+    let p1 = inject_ppr_child_at(&p0, 1, &format!("{tag}-p1"), b);
+    let p2 = inject_ppr_child_at(&p1, 2, &format!("{tag}-p2"), c);
+    inject_ppr_child_at(&p2, 3, tag, d)
+}
+
+/// Official typo: 3 and 4 same-Normal body text paragraphs use the pairwise
+/// two-para contextualSpacing gap (max(after, before); next CS ignores
+/// before; prev CS subtracts after, never below zero).
+#[cfg(windows)]
+#[test]
+fn contextual_spacing_three_paras_matches_official_typo() {
+    let src = three_hello("cs3-typo");
+    let plain = export_ink(&src);
+    let cs_first = export_ink(&inject_ppr_child(
+        &src,
+        "cs3-first-zero",
+        r#"<w:contextualSpacing/>"#,
+    ));
+    let cs_all = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-all-zero",
+        r#"<w:contextualSpacing/>"#,
+        r#"<w:contextualSpacing/>"#,
+        r#"<w:contextualSpacing/>"#,
+    ));
+    assert_eq!(cs_first, plain, "3-para CS with 0 spacing is a no-op");
+    assert_eq!(cs_all, plain, "3-para CS on all with 0 spacing is a no-op");
+
+    let a200 = export_ink(&inject_ppr_child(
+        &src,
+        "cs3-a200",
+        r#"<w:spacing w:after="200"/>"#,
+    ));
+    let a200_b240 = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-a200-b240",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+        "",
+    ));
+    let a200_b240_cs1 = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-a200-b240-cs1",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+        "",
+    ));
+    let a200_b240_cs2 = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-a200-b240-cs2",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+        "",
+    ));
+    let a200_b240_csboth = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-a200-b240-csboth",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+        "",
+    ));
+    assert_eq!(a200_b240_cs2, a200, "CS on second only leaves previous after");
+    assert_eq!(a200_b240_csboth, plain, "CS on first two same-style paras is 0 gap");
+    let dh = a200_b240_cs1.3 as i32 - plain.3 as i32;
+    assert_eq!(
+        (a200_b240_cs1.0, a200_b240_cs1.1, a200_b240_cs1.2),
+        (plain.0, plain.1, plain.2)
+    );
+    assert!(
+        dh == 2 || dh == 3,
+        "CS on first of after=200/before=240 is ~40 twip, plain_h={} cs1_h={}",
+        plain.3,
+        a200_b240_cs1.3
+    );
+    // no-CS first gap is max(200,240)=240, third para default; taller than a200
+    assert!(
+        a200_b240.3 > a200.3,
+        "no-CS max(200,240) should exceed after=200, a200={:?} a200_b240={:?}",
+        a200,
+        a200_b240
+    );
+
+    let chain_nocs = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-chain-nocs",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:after="200" w:before="240"/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    let chain_all = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-chain-all",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:after="200" w:before="240"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+    ));
+    let mixed = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-mixed",
+        r#"<w:spacing w:after="400"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:after="200" w:before="200"/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    let exp_mixed = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-mixed-ex",
+        "",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    assert_eq!(chain_all, plain, "CS on all chained 200/240 gaps is 0");
+    assert_eq!(mixed, exp_mixed, "first-pair CS 0 plus second-pair max(200,240)");
+    assert!(
+        chain_nocs.3 > a200_b240.3,
+        "two no-CS 240 gaps should exceed one, chain={:?} one={:?}",
+        chain_nocs,
+        a200_b240
+    );
+
+    let only_p3 = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-only-p3",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+    ));
+    let exp_only_p3 = export_ink(&inject_three_ppr(
+        &src,
+        "cs3-only-p3-ex",
+        r#"<w:spacing w:after="200"/>"#,
+        r#"<w:spacing w:after="200"/>"#,
+        "",
+    ));
+    assert_eq!(only_p3, exp_only_p3, "CS on third only leaves previous after");
+}
+
+#[cfg(windows)]
+#[test]
+fn contextual_spacing_four_paras_matches_official_typo() {
+    let src = four_hello("cs4-typo");
+    let plain = export_ink(&src);
+    let chain_all = export_ink(&inject_four_ppr(
+        &src,
+        "cs4-all",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:after="200" w:before="240"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:after="200" w:before="240"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/><w:contextualSpacing/>"#,
+    ));
+    let chain_firsts = export_ink(&inject_four_ppr(
+        &src,
+        "cs4-firsts",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:after="200" w:before="240"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:after="200" w:before="240"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    let exp_firsts = export_ink(&inject_four_ppr(
+        &src,
+        "cs4-firsts-ex",
+        "",
+        "",
+        r#"<w:spacing w:after="200"/><w:contextualSpacing/>"#,
+        r#"<w:spacing w:before="240"/>"#,
+    ));
+    assert_eq!(chain_all, plain, "4-para CS on all chained 200/240 gaps is 0");
+    assert_eq!(
+        chain_firsts, exp_firsts,
+        "4-para first two gaps 0, last gap CS-on-first of 200/240"
+    );
 }
 
 #[cfg(windows)]
