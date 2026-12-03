@@ -2,12 +2,13 @@
 //! 宽高按节的 `w:pgSz`，按请求 DPI 将 twip×dpi/1440 四舍五入。省略或 96 时与历史 `twip×96/1440` 像素一致。
 //! 磅与 EMU 也按请求 DPI 原生换算（磅×dpi/72；嵌入图 extent 为 EMU×dpi/914400 截断，与历史 96 dpi 截断一致）。
 //! 不要套用 Excel 先按 96 量化再放大的行高规则。只影响本次 PNG，不改源包，也不改系统 DPI。
-//! 单节或多节（nextPage 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进、首行/悬挂/右缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
+//! 单节或多节（nextPage / evenPage / oddPage / nextColumn 分节）拉丁或东亚文字多段（可空段、段前段后、左缩进、首行/悬挂/右缩进；空格换行，东亚按字换行）已画；字形灰度仍暂缓。
 //! 不透明 `wp:inline` PNG（按 extent 缩放；extent 像素仍按 EMU×dpi/914400 截断）与表（填色 + single/nil 边、tblGrid/tblInd/trHeight、默认单元格边距、表内拉丁或东亚文字）已画。
-//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；页眉 VML（w:pict）文字路径水印（position:absolute，按样式宽高放在页边距左上与页眉顶距，按 textpath 字号勾边，宽度超出时压进形状宽度；不发明页心居中、旋转或冲蚀填充）已画；其它 VML pict 仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制、大小写罗马数字、大小写字母与芝加哥编号按节 footnotePr/endnotePr 的 numFmt 画出；仅写在 settings 上的 numFmt 官方仍画十进制，不按 settings 发明。脚注跟引用同页，超出一页则不拆条、整页 NI）。其它编号格式、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵、普通数学斜体、重音、横条、极限、方程阵列、前置上下标、斜线分式、无杠分式、幻影、边框、自定义括号、公式 box 与 groupChr）已画；其它 OMML 结构仍 NI。官方 Word 16 把省略 pos 的 m:bar 画成未移动基础字下方的下横线（与显式 pos=bot 相同）；显式 pos=top 画上横线。不把缺省画成上横线。官方 Word 16 把 limLow 画成未移动基础字下方居中的脚本级极限，把 limUpp 画成基础字上方居中的脚本级极限。不发明括号。官方 Word 16 把 eqArr 画成基础字号的多行堆叠，各行在最宽行的字框宽度上水平居中。不发明括号或对齐标记排法。官方 Word 16 把 sPre 的脚本级上下标画在未移动基础字左侧，按较宽脚本的字框右对齐并紧贴基础框；竖直位移与后置上下标相同。不发明括号。官方 Word 16 把 noBar 分式画成与有杠分式相同的上下堆叠并水平居中，但没有分数线，也不加横线左右留白；lin 分式把分子、分数斜线 U+2044 与分母排在同一基线上；skw 分式用同一斜线，分子上移、分母下移，并与斜线有少量重叠。不发明自定义括号。官方 Word 16 把缺省幻影画成可见的内部公式并保留字框；show=0 时保留字框但不画内容；zeroWid 把占用宽度视为 0。官方 Word 16 把 borderBox 画成紧贴内容墨迹、线粗与分式横线相同的四边框，隐藏的边不加线也不留那一侧的留白。自定义括号按官方排法画出：官方 Word 16 把省略 begChr/endChr 的括号画成圆括号，把省略 sepChr 的分隔符画成竖线且后面不加空格；显式逗号或分号分隔符后面跟一个空格。官方缺省 m:box 按内部公式画出，不加框。官方 Word 16 把缺省或 pos=bot 的 groupChr 画在与未移动基础字同一字框基线上，并把分组符在基础字框上居中；选用字框宽度不超过基础字的最大 Cambria Math MATH 横向上下标尺寸变体，若所有变体都更宽则保留缺省字形。pos=top 把脚本级基础字画在基础字号上括号下方，竖直位移为 MATH StretchStackBottomShiftDown。不发明比尺寸变体更大的字形拼接，也不发明 8 磅脚本字号。官方 Word 16 把缺省重音画在未移动的基础字上方（省略 chr 时用组合音调 U+0302，显式 m:chr 用该字符）；组合音调原点在整个基础框右沿，间距型音调在基础框上居中。不发明宽基础上的拉伸音调变体。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter；rightVertical 把注音放在基础字右侧的字号列宽里，按字形宽度向下推进并相对基础字竖直居中，字母按顺时针 90°／GDI escapement -90 画出）已画；复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节、节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。REF、TOC、IF 等复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
-//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。首行/悬挂/右缩进已按官方 Export 画出：首行起点为 left+firstLine 或 left-hanging（可进入页左边距，但不得为负），其余行在 left，可排宽度同时减去 right；与浮动图绕排同时出现，或用在混排/图/表段上，还不画。正文段落对齐已按官方 Export 画出 left/start/center/right：每条 typo 行在其可排宽度内独立对齐（居中为多余宽度的一半，右对齐为全部多余宽度；可与已覆盖的左/首行/悬挂/右缩进叠用）。与浮动图绕排同时出现还不画。both/distribute 等仍不画。正文 run 斜体（w:i / 匹配的 iCs）已按官方 Export 用斜体字形量宽并绘制，可与加粗叠用；显式 val=0 仍为正体，i 与 iCs 冲突还不画。正文手动换行（w:br，省略 type 或 textWrapping）已按官方 Export 画出：在同一段内强制开始下一条 typo 行，行距与自动换行相同；首 typo 行仍走首行框，换行后的行走其余框，并可与已覆盖的左/右缩进和 left/start/center/right 对齐叠用。与浮动图绕排同时出现还不画。w:cr 已按与省略 type 的 w:br 相同排法画出。w:br type=page 已按官方 Export 另起一页，续行走其余框（首行缩进只作用于段内第一条 typo 行），可与已覆盖的左/首行/悬挂缩进叠用；与居中/右对齐或浮动绕排同时出现还不画。w:br type=column 在单栏节（省略 cols 或 num=1）已按与 type=page 相同排法画出。等宽两栏（w:cols num=2，省略 space 或 space=720）已按官方 Export 画出：栏宽为（内容区宽 − 栏距）/ 2，栏距默认 720 twip；无分栏符时短段留在第一栏；type=column 把续行走同一页第二栏顶（续行走其余框），可与已覆盖的左/首行/悬挂缩进叠用。三栏及以上、不等宽、栏线、栏底自动流入下一栏、最后一栏的 type=column、栏内自动换行超出、与居中/右对齐或浮动绕排同时出现，还不画。正文默认制表位（w:tab）已按官方 Export 画出：省略 defaultTabStop 时以内容区左缘起每 420 twip 一档，显式 defaultTabStop 按其值分档；tab 跳到严格大于当前 typo 终点的下一档，可与已覆盖的左/首行/悬挂缩进叠用。与居中/右对齐、右缩进、自动换行超出、浮动绕排、自定义 w:tabs，或与手动换行/分页同时出现，还不画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点；前文整段字框超过一行宽度还不画，不发明多行换行迭代。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 已按官方 21600 坐标系画出：多边形缩放到图框，按 typo 行带取轮廓后再与图框并集并加上 dist（多边形不能把排斥区收到图框以内；21600 满框矩形与 square 相同）。已测凸包与 L 形上 tight 与 through 画法相同，不发明二者差异。坐标超出 0..21600 仍不画。positionV 相对段落的居中/底对齐已按官方 Export 与顶对齐同位置画出，不发明按段高下移。水平/垂直合并（gridSpan/vMerge/hMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；hMerge（restart/continue，省略 val 视为 continue）已按官方 Export 画出：继续格不单独占列（若某列全是 continue 则去掉该列宽），锚格填色与文字铺满合并框，继续格的填色与文字不画。显式格级 tcBorders 的 single/nil 正交四边（sz 2/4/8）已按官方画出：未点名的边继承表边，共享边在任一侧为开时画，格上 nil 只关掉自己那一侧，不能单独打掉邻居或表内框仍开的线。带 themeColor 的表样式、非 single 边框、表样式条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
+//! default / first / even 页眉/页脚拉丁或东亚文字（按 pgMar/@header 顶距、@footer 底距到内容底，正文不位移；titlePg 首页用 first，evenAndOddHeaders 偶数页用 even，其余用 default；缺部件则空白、不回退到 default）已画。页眉页脚内图（复用正文已覆盖的 inline 缩放/整像素裁剪/8 位透明与 `a:alphaModFix` 0..=100000 比例乘 alpha（四舍五入）再 src-over，以及浮动绕排子集）与表（含文字、合并与已覆盖的表样式子集）已画。表内 inline 文图混排（复用正文已覆盖的混排、缩放、整像素裁剪与 8 位透明，行高按文字与图共同撑开；正文表与页眉页脚表共用）已画；嵌套表（最多 8 层，复用已覆盖的表能力，正文与页眉页脚表共用）已画；单元格内浮动图仍 NI。页眉 DrawingML 文字水印与图片水印（页面对齐、可按 a:xfrm/@rot 旋转，画在正文表与文字之下）已画；页眉 VML（w:pict）文字路径水印（position:absolute，按样式宽高放在页边距左上与页眉顶距，按 textpath 字号勾边，宽度超出时压进形状宽度；不发明页心居中、旋转或冲蚀填充）已画；其它 VML pict 仍 NI。正文引用标记与页面底部的脚注区（含默认分隔线）、文档末尾的尾注已画（十进制、大小写罗马数字、大小写字母与芝加哥编号按节 footnotePr/endnotePr 的 numFmt 画出；仅写在 settings 上的 numFmt 官方仍画十进制，不按 settings 发明。脚注跟引用同页，超出一页则不拆条、整页 NI）。其它编号格式、beneathText、节末尾注、跨页续排与自定义标记仍 NI。正文与表单元格内常见 Office Math（上下标、分式、根式、求和/积分、函数名、默认括号、矩阵、普通数学斜体、重音、横条、极限、方程阵列、前置上下标、斜线分式、无杠分式、幻影、边框、自定义括号、公式 box 与 groupChr）已画；其它 OMML 结构仍 NI。官方 Word 16 把省略 pos 的 m:bar 画成未移动基础字下方的下横线（与显式 pos=bot 相同）；显式 pos=top 画上横线。不把缺省画成上横线。官方 Word 16 把 limLow 画成未移动基础字下方居中的脚本级极限，把 limUpp 画成基础字上方居中的脚本级极限。不发明括号。官方 Word 16 把 eqArr 画成基础字号的多行堆叠，各行在最宽行的字框宽度上水平居中。不发明括号或对齐标记排法。官方 Word 16 把 sPre 的脚本级上下标画在未移动基础字左侧，按较宽脚本的字框右对齐并紧贴基础框；竖直位移与后置上下标相同。不发明括号。官方 Word 16 把 noBar 分式画成与有杠分式相同的上下堆叠并水平居中，但没有分数线，也不加横线左右留白；lin 分式把分子、分数斜线 U+2044 与分母排在同一基线上；skw 分式用同一斜线，分子上移、分母下移，并与斜线有少量重叠。不发明自定义括号。官方 Word 16 把缺省幻影画成可见的内部公式并保留字框；show=0 时保留字框但不画内容；zeroWid 把占用宽度视为 0。官方 Word 16 把 borderBox 画成紧贴内容墨迹、线粗与分式横线相同的四边框，隐藏的边不加线也不留那一侧的留白。自定义括号按官方排法画出：官方 Word 16 把省略 begChr/endChr 的括号画成圆括号，把省略 sepChr 的分隔符画成竖线且后面不加空格；显式逗号或分号分隔符后面跟一个空格。官方缺省 m:box 按内部公式画出，不加框。官方 Word 16 把缺省或 pos=bot 的 groupChr 画在与未移动基础字同一字框基线上，并把分组符在基础字框上居中；选用字框宽度不超过基础字的最大 Cambria Math MATH 横向上下标尺寸变体，若所有变体都更宽则保留缺省字形。pos=top 把脚本级基础字画在基础字号上括号下方，竖直位移为 MATH StretchStackBottomShiftDown。不发明比尺寸变体更大的字形拼接，也不发明 8 磅脚本字号。官方 Word 16 把缺省重音画在未移动的基础字上方（省略 chr 时用组合音调 U+0302，显式 m:chr 用该字符）；组合音调原点在整个基础框右沿，间距型音调在基础框上居中。不发明宽基础上的拉伸音调变体。官方显示的矩阵无自带括号，不发明括号。正文与表单元格内常见注音（基础字上方注音，遵循 hps/hpsRaise/hpsBaseText 与 center/left/right/distributeSpace/distributeLetter；rightVertical 把注音放在基础字右侧的字号列宽里，按字形宽度向下推进并相对基础字竖直居中，字母按顺时针 90°／GDI escapement -90 画出）已画；复杂多 run 与注音内嵌对象仍 NI。正文与表单元格内常见批注（引用标记与页边气泡中的作者、批注纯文本）已画；墨迹批注、批注内图/表/域、页眉页脚或文本框内批注、非 CommentReference/CommentText 的标记样式仍 NI。正文与表单元格内常见内容控件（纯文本/富文本/日期/下拉/组合框的已填或占位文本，以及复选框勾选状态；行内控件带浅框）已画；行内图片内容控件按已覆盖的 inline 图画出，不发明控件边框；重复节、组合、公式控件，以及旧式表单域与 ActiveX 仍 NI。块级控件展开其内容段落来画，不另画整块边框。多节文档按 nextPage 与 continuous 分节出图（各节自己的页面尺寸、边距、页眉页脚含首页/奇偶页，以及 pgNumType 页码起始值；官方 ExportAsFixedFormat 对 continuous 另起一页，不发明同一页中途改栏或改边距的排法）已画；evenPage / oddPage / nextColumn 分节按与 nextPage 相同的 typo 打包画出（不插入空白填页，也不在同一页下一栏起排；PAGE 页码在 evenPage 且名义起始为奇数时从下一偶数起，在 oddPage 且名义起始为偶数时从下一奇数起）；节末尾注仍 NI。正文与页眉页脚（含表单元格）内 PAGE、NUMPAGES 与 SECTIONPAGES 按印刷页码、文档总页数与本节页数计算；常见日期或文档属性域使用包内已保存的域结果，不现场计算“今天”。正文 PAGEREF / REF 按书签印刷页码或书签范围内文字计算（h 开关不发明超链接蓝字或下划线；缺书签或其它开关仍 NI）。TOC、IF 等其它复杂域以及域上非 Arabic/MERGEFORMAT 的数字格式开关仍 NI。
+//! 显式行距（line/lineRule auto/exact/atLeast）与分页控制（pageBreakBefore/keepNext/keepLines/widowControl）已画。首行/悬挂/右缩进已按官方 Export 画出：首行起点为 left+firstLine 或 left-hanging（可进入页左边距，但不得为负），其余行在 left，可排宽度同时减去 right；与浮动图绕排同时出现已画；用在混排/图/表段上还不画。正文段落对齐已按官方 Export 画出 left/start/center/right：每条 typo 行在其可排宽度内独立对齐（居中为多余宽度的一半，右对齐为全部多余宽度；可与已覆盖的左/首行/悬挂/右缩进叠用）。与浮动图绕排同时出现已画。both/distribute 等仍不画。正文 run 斜体（w:i / 匹配的 iCs）已按官方 Export 用斜体字形量宽并绘制，可与加粗叠用；显式 val=0 仍为正体，i 与 iCs 冲突还不画。正文手动换行（w:br，省略 type 或 textWrapping）已按官方 Export 画出：在同一段内强制开始下一条 typo 行，行距与自动换行相同；首 typo 行仍走首行框，换行后的行走其余框，并可与已覆盖的左/右缩进和 left/start/center/right 对齐叠用。与浮动图绕排同时出现还不画。w:cr 已按与省略 type 的 w:br 相同排法画出。w:br type=page 已按官方 Export 另起一页，续行走其余框（首行缩进只作用于段内第一条 typo 行），可与已覆盖的左/首行/悬挂缩进叠用；段末 type=page 后的同节下一段从新页顶按该段自己的首 typo 行起排（不走前一段的其余框）；官方 Export 在段末分页已是本节或文档最后内容时不插入空白页；与居中/右对齐或浮动绕排同时出现还不画。w:br type=column 在单栏节（省略 cols 或 num=1）且同一段内有续行时已按与 type=page 相同排法画出。段末 type=column 后再排同节下一段，已按官方 Export 画出：另起一页，先占一行 typo（不画可见字形；官方 PDF 可有无墨空格 span；保留行用分栏符 run 的字号，该 run 无 rPr 时为缺省 11 磅，不用前一 28 磅 run 的行距），下一段按自己的首 typo 行走该页第二条 typo 行。官方在段末 type=column 已是本节或文档最后内容时仍保留这一页（与段末 type=page 不插入空白页不同）。段首 type=page，以及单栏节中段首 type=column 且同一段内还有后续文字，已按官方 Export 画出：即使在文档开头也强制另起一页（前一页可无 typo、无墨迹），后续文字按新页第一条 typo 行、走首行缩进框，而不是段中续行的其余框。整段只有 type=page 时，先在当前页占一行 typo（不画可见字形；官方 PDF 可有无墨空格 span），同节后续内容走下一页顶；该分页已是本节或文档最后内容时官方不另出一页。单栏节中整段只有 type=column 时，另起一页并先占一行 typo 再排后续（与段末 type=column 相同），且在已是本节或文档最后内容时仍保留这一页。等宽两栏（w:cols num=2，省略 space 或 space=720）已按官方 Export 画出：栏宽为（内容区宽 − 栏距）/ 2，栏距默认 720 twip；无分栏符时短段留在第一栏；type=column 把续行走同一页第二栏顶（续行走其余框），可与已覆盖的左/首行/悬挂缩进叠用。三栏及以上、不等宽、栏线、栏底自动流入下一栏、最后一栏的 type=column、栏内自动换行超出、与居中/右对齐或浮动绕排同时出现，还不画。正文默认制表位（w:tab）已按官方 Export 画出：省略 defaultTabStop 时以内容区左缘起每 420 twip 一档，显式 defaultTabStop 按其值分档；tab 跳到严格大于当前 typo 终点的下一档，可与已覆盖的左/首行/悬挂缩进叠用。与居中/右对齐、右缩进、自动换行超出、浮动绕排、自定义 w:tabs，或与手动换行/分页同时出现，还不画。缩放图已按 extent 绘制。段内 inline 文图混排（图占位，文字按剩余行宽换行）已画。wp:anchor 浮动图（square / topAndBottom；无多边形的 tight/through 按 square；wrapNone 按 behindDoc）已画。positionH relativeFrom=character 已按官方 Export 以锚定点排出：左/偏移落在前文最后一个字符的字框原点（无前文则在行首），中/右把图的中/右缘对齐该点；前文整段字框超过一行宽度还不画，不发明多行换行迭代。positionV relativeFrom=line 已按官方 typo 行高在前文能落入首行时画出顶/中/底（square 等绕排不把图送到段首之上，wrapNone 允许）；锚定落到第二行及以后还不画。带绕排多边形的 tight/through 已按官方 21600 坐标系画出：多边形缩放到图框，按 typo 行带取轮廓后再与图框并集并加上 dist（多边形不能把排斥区收到图框以内；21600 满框矩形与 square 相同）。已测凸包与 L 形上 tight 与 through 画法相同，不发明二者差异。坐标超出 0..21600 仍不画。positionV 相对段落的居中/底对齐已按官方 Export 与顶对齐同位置画出，不发明按段高下移。水平/垂直合并（gridSpan/vMerge/hMerge）与表样式中可落地的常见部分（wholeTable 与 first/last 行或列、行列 banding 对单色填充、single 边框与文字加粗/字号/颜色的影响）已画；hMerge（restart/continue，省略 val 视为 continue）已按官方 Export 画出：继续格不单独占列（若某列全是 continue 则去掉该列宽），锚格填色与文字铺满合并框，继续格的填色与文字不画。显式格级 tcBorders 的 single/nil 正交四边（sz 2/4/8）已按官方画出：未点名的边继承表边，共享边在任一侧为开时画，格上 nil 只关掉自己那一侧，不能单独打掉邻居或表内框仍开的线。带 themeColor 的表样式、非 single 边框、表样式条件单元格边框仍不画。表内 layoutInCell 的 square 浮动图（相对 margin 左上对齐，按单元格内已覆盖的 inline 图位置画出，行高计入图高与原空段行框，不发明页边距定位或格子里文字绕排）已画；其它表内浮动图仍 NI。
 //! 文字走已有 `Face`：Windows 上按系统字体名打开 GDI+ `AntiAliasGridFit`；非 Windows 先找系统字体，找不到再回退江城黑体子集。
 //! 字形灰度按 C25 第 0 段暂缓，不把灰阶差算成整页通过，也不借用幻灯片文字的布局近似许可。
+use std::collections::HashMap;
 use std::io::Cursor;
 
 use crate::error::{Error, ErrorKind, IdReason};
@@ -17,6 +18,7 @@ use crate::xlsx::Face;
 use crate::xml::{self, Element, Node};
 
 use super::export::ExportedMedia;
+use super::numbering;
 use super::styles;
 
 /// Calibri 单倍行距倍数：本机 calibri.ttf 的 hhea / OS/2 typo / win 行框之和均为 **2500**，
@@ -41,6 +43,10 @@ const WRAP_POLYGON_SPACE: i64 = 21600;
 struct RunFonts {
     ascii: String,
     east_asia: String,
+    /// rFonts/@cs; empty means official default Times New Roman when cs is on.
+    cs: String,
+    /// w:cs on. Official uses the cs font slot and szCs (10 pt when szCs is missing).
+    cs_on: bool,
 }
 
 impl Default for RunFonts {
@@ -48,6 +54,8 @@ impl Default for RunFonts {
         Self {
             ascii: "Calibri".into(),
             east_asia: "宋体".into(),
+            cs: String::new(),
+            cs_on: false,
         }
     }
 }
@@ -74,6 +82,39 @@ fn reject_theme_font(name: &str) -> Result<(), Error> {
     }
     Ok(())
 }
+
+/// Official w:cs with no szCs uses 10 pt (sz=20), not the Latin w:sz default.
+const DEFAULT_CS_SZ: u32 = 20;
+const DEFAULT_CS_FONT: &str = "Times New Roman";
+
+fn is_unmeasured_cs_char(ch: char) -> bool {
+    let u = ch as u32;
+    matches!(
+        u,
+        0x0590..=0x05FF
+            | 0x0600..=0x06FF
+            | 0x0700..=0x074F
+            | 0x0750..=0x077F
+            | 0x0780..=0x07BF
+            | 0x07C0..=0x07FF
+            | 0x0800..=0x083F
+            | 0x0840..=0x085F
+            | 0x08A0..=0x08FF
+            | 0xFB1D..=0xFB4F
+            | 0xFB50..=0xFDFF
+            | 0xFE70..=0xFEFF
+            | 0x10800..=0x10FFF
+            | 0x1E800..=0x1E95F
+    )
+}
+
+fn reject_unmeasured_cs_text(fonts: &RunFonts, text: &str) -> Result<(), Error> {
+    if fonts.cs_on && text.chars().any(is_unmeasured_cs_char) {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 
 #[allow(dead_code)]
 pub fn export_page_image(bytes: &[u8], id: &str) -> Result<ExportedMedia, Error> {
@@ -152,6 +193,8 @@ enum AlignPara {
     Left,
     Center,
     Right,
+    Both,
+    Distribute,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,6 +296,23 @@ struct TextLine {
     char_spacing_twip: i64,
     /// Official `w:w/@w:val` percent; 100 is unscaled typo advance.
     w_scale_pct: u32,
+    underline: UnderlineKind,
+    strike: StrikeKind,
+    /// Official w:outline: 0.14 pt unfilled glyph stroke in the run color.
+    outline: bool,
+    /// Official jc=both (non-last typo lines) expands inter-word spaces.
+    /// jc=distribute expands every inter-character typo gap, including the last line.
+    justify: JustifyPaint,
+    justify_gap_twip: i64,
+    justify_rem: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum JustifyPaint {
+    #[default]
+    None,
+    Spaces,
+    Chars,
 }
 
 #[derive(Clone)]
@@ -302,17 +362,32 @@ fn layout_of(
     let stories: Vec<&[StoryItem]> = sections.iter().map(|(story, _)| story.as_slice()).collect();
     let plan = build_note_plan_many(pkg, doc_part, last_sect, &stories, dpi, &defaults)?;
     let needs_fields = sections.iter().any(|(story, _)| story_has_fields(story));
+    let bookmark_texts = collect_story_bookmark_texts(&sections);
     let mut num_pages = 1i64;
     let mut assembled = None;
+    let mut prior_bookmark_pages = std::collections::HashMap::new();
+    let mut bookmarks_ready = false;
     for _ in 0..8 {
+        let mut bookmark_pages = prior_bookmark_pages.clone();
         assembled = Some(layout_document_sections(
-            pkg, doc_part, &sections, dpi, &defaults, &plan, num_pages,
+            pkg,
+            doc_part,
+            &sections,
+            dpi,
+            &defaults,
+            &plan,
+            num_pages,
+            &bookmark_texts,
+            &mut bookmark_pages,
+            bookmarks_ready,
         )?);
+        prior_bookmark_pages = bookmark_pages;
         let n =
             i64::try_from(assembled.as_ref().unwrap().pages.len()).map_err(|_| unsupported())?;
-        if !needs_fields || n == num_pages {
+        if !needs_fields || (bookmarks_ready && n == num_pages) {
             break;
         }
+        bookmarks_ready = true;
         num_pages = n;
     }
     let assembled = assembled.ok_or_else(unsupported)?;
@@ -331,6 +406,114 @@ struct SectGeom {
     width_px: u32,
     height_px: u32,
     page_start: i64,
+    page_borders: Option<PageBorders>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PageBorderSide {
+    color: [u8; 3],
+    space_twip: i64,
+    sz_twip: i64,
+}
+
+#[derive(Clone, Copy)]
+struct PageBorders {
+    top: Option<PageBorderSide>,
+    left: Option<PageBorderSide>,
+    bottom: Option<PageBorderSide>,
+    right: Option<PageBorderSide>,
+}
+
+/// Official inner left/right inset besides `space` when a left or right
+/// single pBdr is present. Independent of sz and font size (measured on
+/// 11/14 pt, space=0/1/8, sz=4/12, left indent, firstLine, center, and
+/// a later paragraph).
+const PBDR_LR_INSET_TWIP: i64 = 28;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ParaBorders {
+    top: Option<PageBorderSide>,
+    left: Option<PageBorderSide>,
+    bottom: Option<PageBorderSide>,
+    right: Option<PageBorderSide>,
+    /// Official between on consecutive matching short left Latin paras.
+    /// None means omitted, unmatched, or val=nil (a no-op).
+    between: Option<PageBorderSide>,
+}
+
+impl ParaBorders {
+    fn top_pad(self) -> i64 {
+        self.top
+            .map(|s| s.space_twip.saturating_add(s.sz_twip))
+            .unwrap_or(0)
+    }
+
+    fn bottom_pad(self) -> i64 {
+        self.bottom
+            .map(|s| s.space_twip.saturating_add(s.sz_twip))
+            .unwrap_or(0)
+    }
+}
+
+/// Official `w:framePr` wrap on a rectangular frame (around/auto/tight/through
+/// are identical on the measured rectangle; notBeside is top-and-bottom;
+/// none is out of flow with no wrap box).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameWrap {
+    Around,
+    NotBeside,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameHAnchor {
+    Margin,
+    Page,
+    /// Official dropCap+around typo at body start is typo-identical to margin 0.
+    Text,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameVAnchor {
+    Margin,
+    Page,
+    /// Official dropCap+around typo at body start is typo-identical to margin 0.
+    Text,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ParaFrame {
+    wrap: FrameWrap,
+    w_twip: i64,
+    h_twip: i64,
+    h_space: i64,
+    v_space: i64,
+    x_twip: i64,
+    y_twip: i64,
+    h_anchor: FrameHAnchor,
+    v_anchor: FrameVAnchor,
+    /// Official dropCap+around with no explicit w/h uses the typo width
+    /// of the drop letter and one typo line of height. Not a lines*em box.
+    typo_extent: bool,
+}
+
+struct PendingFramePaint {
+    page: usize,
+    typo_left: i64,
+    typo_top: i64,
+    frame_w: i64,
+    /// Official dropCap typo-extent: paint content_w may include typo-rounding slack.
+    typo_extent: bool,
+    line: PendingText,
+}
+
+#[derive(Clone, Default)]
+struct StyleRunDefaults {
+    sz: Option<u32>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    color: Option<[u8; 3]>,
+    fonts: Option<RunFonts>,
 }
 
 fn parse_sect_geom(
@@ -361,9 +544,16 @@ fn parse_sect_geom(
     }
     let width_px = twip_px(page_w, dpi)?;
     let height_px = twip_px(page_h, dpi)?;
-    let page_start = sect_page_start_or(sect, running_page_no)?;
+    let page_start = adjust_page_start_for_break(
+        sect_page_start_or(sect, running_page_no)?,
+        sect_break_type(sect)?,
+    )?;
     let (n_cols, col_space) = parse_sect_cols(sect)?;
     let _ = col_width_twip(body_w, n_cols, col_space)?;
+    let page_borders = match sect.child_by_local("pgBorders") {
+        Some(el) => parse_pg_borders(el)?,
+        None => None,
+    };
     Ok(SectGeom {
         page_w,
         page_h,
@@ -376,6 +566,7 @@ fn parse_sect_geom(
         width_px,
         height_px,
         page_start,
+        page_borders,
     })
 }
 
@@ -445,14 +636,33 @@ fn col_width_twip(body_w: i64, n_cols: i64, col_space: i64) -> Result<i64, Error
     Ok(w)
 }
 
-fn sect_break_starts_next_page(sect: &Element) -> Result<bool, Error> {
-    let val = sect
+fn sect_break_type(sect: &Element) -> Result<&str, Error> {
+    Ok(sect
         .child_by_local("type")
         .and_then(|el| el.attr_local("val"))
-        .unwrap_or("nextPage");
-    match val {
-        "nextPage" | "continuous" => Ok(true),
-        "evenPage" | "oddPage" | "nextColumn" => Ok(false),
+        .unwrap_or("nextPage"))
+}
+
+/// Official ExportAsFixedFormat starts evenPage, oddPage, and nextColumn
+/// on a new page, typo-identical to nextPage. It does not emit a blank
+/// filler page. nextColumn does not start mid-page in the next column.
+fn sect_break_starts_next_page(sect: &Element) -> Result<bool, Error> {
+    match sect_break_type(sect)? {
+        "nextPage" | "continuous" | "evenPage" | "oddPage" | "nextColumn" => Ok(true),
+        _ => Err(unsupported()),
+    }
+}
+
+/// Official printed PAGE numbers (footer, computed at export) start the
+/// section on the required parity: evenPage bumps an odd nominal start by
+/// one; oddPage bumps an even nominal start by one. Later exported pages
+/// increment from that first printed number; no skipped numbers appear
+/// in the export.
+fn adjust_page_start_for_break(start: i64, typ: &str) -> Result<i64, Error> {
+    match typ {
+        "evenPage" if start % 2 != 0 => Ok(start.saturating_add(1)),
+        "oddPage" if start % 2 == 0 => Ok(start.saturating_add(1)),
+        "nextPage" | "continuous" | "evenPage" | "oddPage" | "nextColumn" => Ok(start),
         _ => Err(unsupported()),
     }
 }
@@ -465,6 +675,9 @@ fn layout_document_sections(
     defaults: &RunFonts,
     plan: &NotePlan,
     num_pages: i64,
+    bookmark_texts: &std::collections::HashMap<String, String>,
+    bookmark_pages: &mut std::collections::HashMap<String, i64>,
+    bookmarks_ready: bool,
 ) -> Result<Layout, Error> {
     let mut pages: Vec<Page> = Vec::new();
     let mut headers: Vec<Page> = Vec::new();
@@ -495,6 +708,9 @@ fn layout_document_sections(
             dpi,
             geom.page_start,
             num_pages,
+            bookmark_texts,
+            bookmark_pages,
+            bookmarks_ready,
             plan,
             place_endnotes,
             if place_endnotes {
@@ -544,6 +760,11 @@ fn layout_document_sections(
         )?;
         if sect_headers.len() != sect_pages.len() || sect_footers.len() != sect_pages.len() {
             return Err(unsupported());
+        }
+        if let Some(borders) = geom.page_borders {
+            for page in &mut sect_pages {
+                push_page_border_rules(page, geom.page_w, geom.page_h, borders);
+            }
         }
         running_page_no = geom
             .page_start
@@ -746,6 +967,9 @@ fn layout_hf_for_pages(
                     page_no: page_start.saturating_add(i as i64),
                     num_pages,
                     section_pages: num_section_pages,
+                    bookmark_pages: std::collections::HashMap::new(),
+                    bookmark_texts: std::collections::HashMap::new(),
+                    bookmarks_ready: false,
                 };
                 layout_part(
                     pkg,
@@ -810,6 +1034,9 @@ fn layout_header_part(
         field_ctx.section_pages,
         &[],
         &NotePlan::default(),
+        &field_ctx.bookmark_texts,
+        &mut field_ctx.bookmark_pages.clone(),
+        field_ctx.bookmarks_ready,
     )?;
     if pages.len() != 1 {
         return Err(unsupported());
@@ -861,6 +1088,9 @@ fn layout_footer_part(
         field_ctx.section_pages,
         &[],
         &NotePlan::default(),
+        &field_ctx.bookmark_texts,
+        &mut field_ctx.bookmark_pages.clone(),
+        field_ctx.bookmarks_ready,
     )?;
     if pages.len() != 1 {
         return Err(unsupported());
@@ -976,12 +1206,14 @@ fn hf_story(
     for child in root.element_children() {
         match child.local_name() {
             "p" => {
-                story.push(paragraph_kind(pkg, part, child, dpi, defaults, field_ctx)?);
+                story.push(paragraph_kind(pkg, part, child, dpi, defaults, field_ctx, None)?);
             }
             "tbl" => {
                 story.push(StoryItem {
                     para: StoryPara::Table(parse_plain_table(pkg, part, child, dpi, defaults, 0)?),
                     floats: Vec::new(),
+                    bookmark_names: Vec::new(),
+                    bookmark_texts: Vec::new(),
                 });
             }
             _ => return Err(unsupported()),
@@ -1025,6 +1257,29 @@ fn start_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &mut bool, ma
     pages.push(Page::default());
     *y = margin_top;
     *at_page_top = true;
+}
+
+/// Official leading type=page/column with following text, and a
+/// pending type=column at the top of an empty page, still emit the
+/// new page (the current page may be blank of typo and ink).
+fn force_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &mut bool, margin_top: i64) {
+    pages.push(Page::default());
+    *y = margin_top;
+    *at_page_top = true;
+}
+
+fn force_new_page_in_story(
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    margin_top: i64,
+    n_cols: i64,
+) -> Result<(), Error> {
+    if n_cols > 1 {
+        return Err(unsupported());
+    }
+    force_new_page(pages, y, at_page_top, margin_top);
+    Ok(())
 }
 
 fn start_new_page_in_story(
@@ -1087,6 +1342,10 @@ fn para_first_need(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i64,
             .max(0)
             .saturating_add(line_advance_spaced(DEFAULT_SZ, flow.line)?)),
         StoryPara::Text(line) => {
+            if line.frame.is_some() {
+                // Official framed paragraphs are out of typo flow.
+                return Ok(0);
+            }
             let _ = indent_boxes(
                 0,
                 body_w,
@@ -1094,10 +1353,12 @@ fn para_first_need(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i64,
                 line.indent_first_delta,
                 line.indent_right,
             )?;
+            let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
             Ok(line
                 .before_twip
                 .max(0)
-                .saturating_add(line_advance_spaced(line.sz, line.line)?))
+                .saturating_add(top_pad)
+                .saturating_add(text_line_advance_twip(line)?))
         }
         StoryPara::Image(img) => Ok(img.before_twip.max(0).saturating_add(emu_twip(img.cy_emu)?)),
         StoryPara::Mixed(m) => {
@@ -1128,6 +1389,9 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
             .saturating_add(line_advance_spaced(DEFAULT_SZ, flow.line)?)
             .saturating_add(flow.after.max(0))),
         StoryPara::Text(line) => {
+            if line.frame.is_some() {
+                return Ok(0);
+            }
             let (_, _, first_w, rest_w) = indent_boxes(
                 0,
                 body_w,
@@ -1158,10 +1422,14 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
             if n <= 0 {
                 return Err(unsupported());
             }
+            let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
+            let bottom_pad = line.pbdr.map(ParaBorders::bottom_pad).unwrap_or(0);
             Ok(line
                 .before_twip
                 .max(0)
-                .saturating_add(line_advance_spaced(line.sz, line.line)?.saturating_mul(n))
+                .saturating_add(top_pad)
+                .saturating_add(text_line_advance_twip(line)?.saturating_mul(n))
+                .saturating_add(bottom_pad)
                 .saturating_add(line.after_twip.max(0)))
         }
         StoryPara::Image(img) => Ok(img
@@ -1224,6 +1492,9 @@ fn layout_body_pages(
     dpi: RenderDpi,
     page_start: i64,
     num_pages: i64,
+    bookmark_texts: &std::collections::HashMap<String, String>,
+    bookmark_pages: &mut std::collections::HashMap<String, i64>,
+    bookmarks_ready: bool,
     plan: &NotePlan,
     place_endnotes: bool,
     endnote_stories: Option<&[&[StoryItem]]>,
@@ -1258,6 +1529,9 @@ fn layout_body_pages(
             1,
             &[],
             plan,
+            bookmark_texts,
+            bookmark_pages,
+            bookmarks_ready,
         );
     }
     let mut section_pages = 1i64;
@@ -1283,6 +1557,9 @@ fn layout_body_pages(
             section_pages,
             &reserves,
             plan,
+            bookmark_texts,
+            bookmark_pages,
+            bookmarks_ready,
         )?;
         let n = i64::try_from(pages.len()).map_err(|_| unsupported())?;
         let mut needed = Vec::with_capacity(pages.len());
@@ -1341,6 +1618,9 @@ fn layout_story(
     section_pages: i64,
     fn_reserves: &[i64],
     plan: &NotePlan,
+    bookmark_texts: &std::collections::HashMap<String, String>,
+    bookmark_pages: &mut std::collections::HashMap<String, i64>,
+    bookmarks_ready: bool,
 ) -> Result<Vec<Page>, Error> {
     // 页底仍按 11 磅单倍行整数条数量化，避免 52 空段分页测试漂移。
     let adv11 = line_advance_twip(DEFAULT_SZ)?;
@@ -1358,8 +1638,30 @@ fn layout_story(
     let mut y = margin_top;
     let mut at_page_top = true;
     let mut wrap_boxes: Vec<WrapBox> = Vec::new();
+    let mut frame_paints: Vec<PendingFramePaint> = Vec::new();
+    // Official: a trailing w:br type=page starts a new page only when a
+    // following paragraph (or later content) in this section needs it.
+    // Official Export does not emit a blank page when the trailing break
+    // is last in the section or document.
+    let mut pending_page_break = false;
+    let mut pending_column_break = false;
+    let mut pending_column_empty_adv = 0i64;
 
     for (idx, item) in story.iter().enumerate() {
+        if pending_page_break {
+            start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
+            pending_page_break = false;
+        }
+        if pending_column_break {
+            // Official: trailing or only type=column starts a new
+            // page even at the top of an empty page, then reserves
+            // one typo line (no visible glyph) before later content.
+            force_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
+            y = y.saturating_add(pending_column_empty_adv);
+            at_page_top = false;
+            pending_column_break = false;
+            pending_column_empty_adv = 0;
+        }
         if n_cols > 1 && col_i > 0 {
             // A later paragraph in column 2 was not official-exported.
             return Err(unsupported());
@@ -1371,30 +1673,36 @@ fn layout_story(
         let mut next_store: Option<StoryPara> = None;
         let bind = |pages: &[Page],
                     store: &mut Option<StoryPara>,
-                    original: &StoryPara|
+                    original: &StoryPara,
+                    bookmark_pages: &std::collections::HashMap<String, i64>|
          -> Result<(), Error> {
-            let ctx = field_ctx_at(pages, page_start, num_pages, section_pages)?;
+            let ctx = field_ctx_at(
+                pages,
+                page_start,
+                num_pages,
+                section_pages,
+                bookmark_pages,
+                bookmark_texts,
+                bookmarks_ready,
+            )?;
             *store = resolve_para(original, &ctx)?;
             Ok(())
         };
-        bind(&pages, &mut resolved_store, &item.para)?;
+        bind(&pages, &mut resolved_store, &item.para, bookmark_pages)?;
         let para = resolved_store.as_ref().unwrap_or(&item.para);
         if !item.floats.is_empty()
-            && matches!(
-                para,
-                StoryPara::Image(_) | StoryPara::Mixed(_) | StoryPara::Table(_)
-            )
+            && matches!(para, StoryPara::Image(_) | StoryPara::Table(_))
         {
             return Err(unsupported());
         }
         if para_page_break_before(para) {
             start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
-            bind(&pages, &mut resolved_store, &item.para)?;
+            bind(&pages, &mut resolved_store, &item.para, bookmark_pages)?;
         }
         let para = resolved_store.as_ref().unwrap_or(&item.para);
         if para_keep_next(para) {
             if let Some(next) = story.get(idx + 1) {
-                bind(&pages, &mut next_store, &next.para)?;
+                bind(&pages, &mut next_store, &next.para, bookmark_pages)?;
                 let next_para = next_store.as_ref().unwrap_or(&next.para);
                 if !para_page_break_before(next_para) {
                     let this_h = para_block_height(&resolve_notes_para(para, plan)?, paint_w, dpi)?;
@@ -1404,7 +1712,7 @@ fn layout_story(
                     if y.saturating_add(group) > body_limit(&pages) && !at_page_top {
                         if margin_top.saturating_add(group) <= body_limit(&pages) {
                             start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
-                            bind(&pages, &mut resolved_store, &item.para)?;
+                            bind(&pages, &mut resolved_store, &item.para, bookmark_pages)?;
                         }
                     }
                 }
@@ -1432,8 +1740,26 @@ fn layout_story(
             }
         }
         let note_page_at = pages.len();
+        {
+            let ctx = field_ctx_at(
+                &pages,
+                page_start,
+                num_pages,
+                section_pages,
+                bookmark_pages,
+                bookmark_texts,
+                bookmarks_ready,
+            )?;
+            for name in &item.bookmark_names {
+                bookmark_pages.insert(name.clone(), ctx.page_no);
+            }
+        }
         match para {
             StoryPara::Empty(flow) => {
+                if flow.pbdr.is_some() {
+                    // Official empty-paragraph pBdr was not measured in this batch.
+                    return Err(unsupported());
+                }
                 let adv = line_advance_spaced(DEFAULT_SZ, flow.line)?;
                 let before_use = flow.before.max(0);
                 if flow.keep_lines {
@@ -1471,6 +1797,7 @@ fn layout_story(
                     body_w,
                     body_h,
                     dpi,
+                    0,
                 )?;
                 y = y.saturating_add(adv);
                 at_page_top = false;
@@ -1532,34 +1859,51 @@ fn layout_story(
                     table_h,
                     n_cols,
                 )?;
-                bind(&pages, &mut resolved_store, &item.para)?;
+                bind(&pages, &mut resolved_store, &item.para, bookmark_pages)?;
                 let para = resolved_store.as_ref().unwrap_or(&item.para);
                 let notes_owned = resolve_notes_para(para, plan)?;
                 let StoryPara::Table(table) = &notes_owned else {
                     return Err(unsupported());
                 };
-                let row_heights = table_row_heights(table, dpi)?;
-                let left_twip = margin_left.saturating_add(table.indent_twip.max(0));
-                let table_w: i64 = table.col_widths.iter().copied().sum();
-                if table_w > body_w.saturating_sub(table.indent_twip.max(0)) {
-                    return Err(unsupported());
-                }
+                let (left_twip, laid) = laid_out_table(table, margin_left, body_w)?;
+                let row_heights = table_row_heights(&laid, dpi)?;
                 let page = pages.last_mut().ok_or_else(unsupported)?;
                 page.tables.push(TableBlit {
                     left_twip,
                     top_twip: y,
-                    col_widths: table.col_widths.clone(),
+                    col_widths: laid.col_widths.clone(),
                     row_heights: row_heights.clone(),
-                    fills: table.fills.clone(),
-                    borders: table.borders,
-                    merges: table.merges.clone(),
-                    cell_borders: table.cell_borders.clone(),
+                    fills: laid.fills.clone(),
+                    borders: laid.borders,
+                    merges: laid.merges.clone(),
+                    cell_borders: laid.cell_borders.clone(),
                 });
-                place_table_cells(table, left_twip, y, &row_heights, dpi, page)?;
+                place_table_cells(&laid, left_twip, y, &row_heights, dpi, page)?;
                 y = y.saturating_add(table_h);
                 at_page_top = false;
             }
             StoryPara::Mixed(mixed) => {
+                if !item.floats.is_empty() || !wrap_boxes.is_empty() {
+                    let fn_limit = body_limit(&pages);
+                    layout_mixed_with_floats(
+                        mixed,
+                        &item.floats,
+                        &mut wrap_boxes,
+                        &mut pages,
+                        &mut y,
+                        &mut at_page_top,
+                        margin_left,
+                        margin_top,
+                        body_w,
+                        body_h,
+                        page_w,
+                        page_h,
+                        fn_limit,
+                        dpi,
+                        n_cols,
+                    )?;
+                    continue;
+                }
                 let content_w = body_w.saturating_sub(mixed.indent_twip.max(0));
                 if content_w <= 0 {
                     return Err(unsupported());
@@ -1652,7 +1996,7 @@ fn layout_story(
                     }
                 }
                 if moved {
-                    bind(&pages, &mut resolved_store, &item.para)?;
+                    bind(&pages, &mut resolved_store, &item.para, bookmark_pages)?;
                     let para = resolved_store.as_ref().unwrap_or(&item.para);
                     let notes_owned = resolve_notes_para(para, plan)?;
                     let StoryPara::Mixed(mixed) = &notes_owned else {
@@ -1683,15 +2027,25 @@ fn layout_story(
                 y = y.saturating_add(after_twip);
             }
             StoryPara::Text(line) => {
-                if (!item.floats.is_empty() || !wrap_boxes.is_empty())
-                    && (line.text.contains('\n')
-                        || line.text.contains('\t')
-                        || line.text.contains('\u{0c}')
-                        || line.text.contains('\u{0e}')
-                        || line.vert_align != VertAlign::Baseline)
-                {
-                    // Official first/hanging/right plus float wrap, and br/tab
-                    // / page-break plus float wrap, were not measured.
+                reject_unmeasured_pbdr_stacks(line)?;
+                if line.frame.is_some() {
+                    if !item.floats.is_empty() || n_cols > 1 {
+                        return Err(unsupported());
+                    }
+                    stash_frame_para(
+                        line,
+                        &mut wrap_boxes,
+                        &mut frame_paints,
+                        current_page(&pages),
+                        margin_left,
+                        margin_top,
+                        page_w,
+                        page_h,
+                        dpi,
+                    )?;
+                    continue;
+                }
+                if line.pbdr.is_some() && (!item.floats.is_empty() || !wrap_boxes.is_empty()) {
                     return Err(unsupported());
                 }
                 if !item.floats.is_empty() || !wrap_boxes.is_empty() {
@@ -1711,6 +2065,7 @@ fn layout_story(
                         page_h,
                         fn_limit,
                         dpi,
+                        n_cols,
                     )?;
                     continue;
                 }
@@ -1723,6 +2078,9 @@ fn layout_story(
                 )?;
                 let content_right = first_left.saturating_add(first_w);
                 if line.text.contains('\u{0c}') || line.text.contains('\u{0e}') {
+                    if line.pbdr.is_some() {
+                        return Err(unsupported());
+                    }
                     if line.text.contains('\u{0c}') && line.text.contains('\u{0e}') {
                         return Err(unsupported());
                     }
@@ -1749,7 +2107,98 @@ fn layout_story(
                         continue;
                     }
                     // In a single-column section official Export paints
-                    // type=column like type=page.
+                    // a same-paragraph continued type=column like type=page.
+                    // A trailing type=column is not typo-identical: the
+                    // next paragraph starts on the second typo line of
+                    // the new page after one reserved typo line.
+                    // A leading type=column with following text is
+                    // typo-identical to a leading type=page.
+                    if line.text == "\u{0e}" {
+                        layout_only_column_break(
+                            line,
+                            &mut pending_column_break,
+                            &mut pending_column_empty_adv,
+                        )?;
+                        continue;
+                    }
+                    if line.text.starts_with('\u{0e}') {
+                        if line.text.ends_with('\u{0e}') {
+                            // Leading plus trailing type=column in the
+                            // same paragraph was not official-exported.
+                            return Err(unsupported());
+                        }
+                        let mut mapped_line = line.clone();
+                        mapped_line.text = line.text.replace('\u{0e}', "\u{0c}");
+                        layout_leading_page_break_text(
+                            &mapped_line,
+                            first_left,
+                            first_w,
+                            rest_w,
+                            content_right,
+                            col_left,
+                            margin_top,
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            &body_limit,
+                            dpi,
+                        )?;
+                        continue;
+                    }
+                    if line.text.contains('\u{0e}') && line.text.ends_with('\u{0e}') {
+                        layout_trailing_column_break_text(
+                            line,
+                            first_left,
+                            rest_left,
+                            first_w,
+                            rest_w,
+                            content_right,
+                            col_left,
+                            margin_top,
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            &mut pending_column_break,
+                            &mut pending_column_empty_adv,
+                            &body_limit,
+                            dpi,
+                        )?;
+                        continue;
+                    }
+                    if line.text == "\u{0c}" {
+                        layout_only_page_break(
+                            line,
+                            margin_top,
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            &mut pending_page_break,
+                            &body_limit,
+                        )?;
+                        continue;
+                    }
+                    if line.text.starts_with('\u{0c}') {
+                        if line.text.ends_with('\u{0c}') {
+                            // Leading plus trailing type=page in the
+                            // same paragraph was not official-exported.
+                            return Err(unsupported());
+                        }
+                        layout_leading_page_break_text(
+                            line,
+                            first_left,
+                            first_w,
+                            rest_w,
+                            content_right,
+                            col_left,
+                            margin_top,
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            &body_limit,
+                            dpi,
+                        )?;
+                        continue;
+                    }
                     let mapped = line.text.replace('\u{0e}', "\u{0c}");
                     let mut mapped_line = line.clone();
                     mapped_line.text = mapped;
@@ -1765,6 +2214,7 @@ fn layout_story(
                         &mut pages,
                         &mut y,
                         &mut at_page_top,
+                        &mut pending_page_break,
                         &body_limit,
                         dpi,
                     )?;
@@ -1775,21 +2225,31 @@ fn layout_story(
                 if n == 0 {
                     return Err(unsupported());
                 }
-                if n_cols > 1 && (n > 1 || line.vert_align != VertAlign::Baseline) {
+                if n_cols > 1 && (n > 1 || line.vert_align != VertAlign::Baseline || line.pbdr.is_some()) {
                     // Wrap overflow inside a column, or vertAlign plus columns, was not official-exported.
                     return Err(unsupported());
                 }
-                let adv = line_advance_spaced(line.sz, line.line)?;
-                let first_lead = line.before_twip.max(0);
-                let total = first_lead.saturating_add(
-                    adv.saturating_mul(i64::try_from(n).map_err(|_| unsupported())?),
-                );
+                if n_cols > 1 && line.pbdr.is_some() {
+                    return Err(unsupported());
+                }
+                let adv = text_line_advance_twip(line)?;
+                let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
+                let bottom_pad = line.pbdr.map(ParaBorders::bottom_pad).unwrap_or(0);
+                let first_lead = line.before_twip.max(0).saturating_add(top_pad);
+                let n_i64 = i64::try_from(n).map_err(|_| unsupported())?;
+                let total = first_lead
+                    .saturating_add(adv.saturating_mul(n_i64))
+                    .saturating_add(bottom_pad);
                 let fit = lines_fitting_now(y, first_lead, adv, n, body_limit(&pages));
                 if line.keep_lines && fit < n && !at_page_top {
                     if margin_top.saturating_add(total) <= body_limit(&pages) {
                         start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
                     }
                 } else if line.widow_control && n >= 2 && fit < n {
+                    if line.pbdr.is_some() {
+                        // Mid-paragraph page splits of a pBdr box were not official-exported.
+                        return Err(unsupported());
+                    }
                     if fit == 1
                         && !at_page_top
                         && margin_top.saturating_add(total) <= body_limit(&pages)
@@ -1830,11 +2290,19 @@ fn layout_story(
                                 content_right,
                                 y,
                                 dpi,
+                                i == 0,
+                                i + 1 == n,
                             )?;
                             y = y.saturating_add(adv);
                             at_page_top = false;
                         }
                         y = y.saturating_add(line.after_twip.max(0));
+                        apply_trailing_column_pending(
+                            line,
+                            n_cols,
+                            &mut pending_column_break,
+                            &mut pending_column_empty_adv,
+                        )?;
                         continue;
                     }
                 }
@@ -1866,11 +2334,53 @@ fn layout_story(
                         content_right,
                         y,
                         dpi,
+                        i == 0,
+                        i + 1 == n,
                     )?;
                     y = y.saturating_add(adv);
                     at_page_top = false;
                 }
+                if let Some(borders) = line.pbdr {
+                    let typo_box_bottom = y;
+                    let typo_box_top = typo_box_bottom.saturating_sub(adv.saturating_mul(n_i64));
+                    let border_y0 = typo_box_top.saturating_sub(top_pad);
+                    push_para_border_rules(
+                        pages.last_mut().ok_or_else(unsupported)?,
+                        rest_left,
+                        content_right,
+                        border_y0,
+                        typo_box_bottom,
+                        borders,
+                    );
+                }
+                y = y.saturating_add(bottom_pad);
+                if let Some(side) = official_between_rule(line, story, idx, n)? {
+                    y = y.saturating_add(side.space_twip);
+                    let left = rest_left.saturating_sub(PBDR_LR_INSET_TWIP);
+                    let right = content_right.saturating_add(PBDR_LR_INSET_TWIP);
+                    if right <= left || y.saturating_add(side.sz_twip).saturating_add(side.space_twip) > body_limit(&pages) {
+                        // Between packing across a page split was not official-exported.
+                        return Err(unsupported());
+                    }
+                    push_border_rule(
+                        pages.last_mut().ok_or_else(unsupported)?,
+                        left,
+                        y,
+                        right.saturating_sub(left),
+                        side.sz_twip,
+                        side.color,
+                    );
+                    y = y
+                        .saturating_add(side.sz_twip)
+                        .saturating_add(side.space_twip);
+                }
                 y = y.saturating_add(line.after_twip.max(0));
+                apply_trailing_column_pending(
+                    line,
+                    n_cols,
+                    &mut pending_column_break,
+                    &mut pending_column_empty_adv,
+                )?;
             }
         }
         let refs = para_note_refs(&item.para);
@@ -1886,7 +2396,433 @@ fn layout_story(
                 .extend(refs);
         }
     }
+    // Official: a trailing type=column at the end of a section or
+    // document still emits the reserved new page (blank of visible
+    // ink). Unlike trailing type=page, do not drop it.
+    if pending_column_break {
+        force_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
+    }
+    paint_stashed_frames(&mut pages, &frame_paints, dpi)?;
     Ok(pages)
+}
+
+
+fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut wrap = None;
+    let mut w_twip = None;
+    let mut h_twip = None;
+    let mut h_space = None;
+    let mut v_space = None;
+    let mut x_twip = None;
+    let mut y_twip = None;
+    let mut h_anchor = None;
+    let mut v_anchor = None;
+    let mut drop_cap = None;
+    let mut lines = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "dropCap" => {
+                if drop_cap.is_some() {
+                    return Err(unsupported());
+                }
+                drop_cap = Some(match value.as_str() {
+                    "none" | "drop" | "margin" => value.as_str(),
+                    _ => return Err(unsupported()),
+                });
+            }
+            "lines" => {
+                if lines.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n <= 0 {
+                    return Err(unsupported());
+                }
+                lines = Some(n);
+            }
+            "wrap" => {
+                if wrap.is_some() {
+                    return Err(unsupported());
+                }
+                wrap = Some(match value.as_str() {
+                    "around" | "auto" | "tight" | "through" => FrameWrap::Around,
+                    "notBeside" => FrameWrap::NotBeside,
+                    "none" => FrameWrap::None,
+                    _ => return Err(unsupported()),
+                });
+            }
+            "w" => {
+                if w_twip.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n <= 0 {
+                    return Err(unsupported());
+                }
+                w_twip = Some(n);
+            }
+            "h" => {
+                if h_twip.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n <= 0 {
+                    return Err(unsupported());
+                }
+                h_twip = Some(n);
+            }
+            "hSpace" => {
+                if h_space.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n < 0 {
+                    return Err(unsupported());
+                }
+                h_space = Some(n);
+            }
+            "vSpace" => {
+                if v_space.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n < 0 {
+                    return Err(unsupported());
+                }
+                v_space = Some(n);
+            }
+            "x" => {
+                if x_twip.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                x_twip = Some(n);
+            }
+            "y" => {
+                if y_twip.is_some() {
+                    return Err(unsupported());
+                }
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                y_twip = Some(n);
+            }
+            "hAnchor" => {
+                if h_anchor.is_some() {
+                    return Err(unsupported());
+                }
+                h_anchor = Some(match value.as_str() {
+                    "margin" => FrameHAnchor::Margin,
+                    "page" => FrameHAnchor::Page,
+                    "text" => FrameHAnchor::Text,
+                    _ => return Err(unsupported()),
+                });
+            }
+            "vAnchor" => {
+                if v_anchor.is_some() {
+                    return Err(unsupported());
+                }
+                v_anchor = Some(match value.as_str() {
+                    "margin" => FrameVAnchor::Margin,
+                    "page" => FrameVAnchor::Page,
+                    "text" => FrameVAnchor::Text,
+                    _ => return Err(unsupported()),
+                });
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    // Official typo does not use lines for letter size or wrap height.
+    let _ = lines;
+    let has_geom = wrap.is_some()
+        || w_twip.is_some()
+        || h_twip.is_some()
+        || h_space.is_some()
+        || v_space.is_some()
+        || x_twip.is_some()
+        || y_twip.is_some()
+        || h_anchor.is_some()
+        || v_anchor.is_some();
+    // Official dropCap=none, and official drop/margin with only optional
+    // lines, are typo-identical to omitted when no wrap or geometry is set.
+    if !has_geom {
+        match drop_cap {
+            Some("none") | Some("drop") | Some("margin") => return Ok(None),
+            None if lines.is_none() => return Err(unsupported()),
+            _ => return Err(unsupported()),
+        }
+    }
+    let is_drop = matches!(drop_cap, Some("drop") | Some("margin"));
+    if is_drop && w_twip.is_none() && h_twip.is_none() {
+        // Official drop/margin + wrap=around + hSpace, no explicit w/h:
+        // typo-width of the letter, one typo line tall. lines is ignored.
+        // drop vs margin, omitted anchors, margin 0,0, and text anchors
+        // are typo-identical on a first short Latin letter at the body origin.
+        let Some(FrameWrap::Around) = wrap else {
+            return Err(unsupported());
+        };
+        let Some(h_space) = h_space else {
+            return Err(unsupported());
+        };
+        if v_space.unwrap_or(0) != 0 {
+            return Err(unsupported());
+        }
+        let (h_anchor, v_anchor, x_twip, y_twip) = match (h_anchor, v_anchor, x_twip, y_twip) {
+            (None, None, None, None) => (FrameHAnchor::Margin, FrameVAnchor::Margin, 0, 0),
+            (Some(FrameHAnchor::Margin), Some(FrameVAnchor::Margin), x, y) => {
+                (FrameHAnchor::Margin, FrameVAnchor::Margin, x.unwrap_or(0), y.unwrap_or(0))
+            }
+            (Some(FrameHAnchor::Text), Some(FrameVAnchor::Text), None, None)
+            | (Some(FrameHAnchor::Text), Some(FrameVAnchor::Text), Some(0), None)
+            | (Some(FrameHAnchor::Text), Some(FrameVAnchor::Text), None, Some(0))
+            | (Some(FrameHAnchor::Text), Some(FrameVAnchor::Text), Some(0), Some(0)) => {
+                (FrameHAnchor::Margin, FrameVAnchor::Margin, 0, 0)
+            }
+            _ => return Err(unsupported()),
+        };
+        return Ok(Some(ParaFrame {
+            wrap: FrameWrap::Around,
+            w_twip: 0,
+            h_twip: 0,
+            h_space,
+            v_space: 0,
+            x_twip,
+            y_twip,
+            h_anchor,
+            v_anchor,
+            typo_extent: true,
+        }));
+    }
+    if is_drop {
+        // Official dropCap with explicit w/h or other unmeasured stacks.
+        return Err(unsupported());
+    }
+    let (Some(wrap), Some(w_twip), Some(h_twip), Some(x_twip), Some(y_twip), Some(h_anchor), Some(v_anchor)) =
+        (wrap, w_twip, h_twip, x_twip, y_twip, h_anchor, v_anchor)
+    else {
+        return Err(unsupported());
+    };
+    if matches!(h_anchor, FrameHAnchor::Text) || matches!(v_anchor, FrameVAnchor::Text) {
+        // General hAnchor/vAnchor=text without official drop typo-extent packing.
+        return Err(unsupported());
+    }
+    Ok(Some(ParaFrame {
+        wrap,
+        w_twip,
+        h_twip,
+        h_space: h_space.unwrap_or(0),
+        v_space: v_space.unwrap_or(0),
+        x_twip,
+        y_twip,
+        h_anchor,
+        v_anchor,
+        typo_extent: false,
+    }))
+}
+
+fn stash_frame_para(
+    line: &PendingText,
+    wrap_boxes: &mut Vec<WrapBox>,
+    frame_paints: &mut Vec<PendingFramePaint>,
+    page_index: usize,
+    margin_left: i64,
+    margin_top: i64,
+    page_w: i64,
+    page_h: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let frame = line.frame.ok_or_else(unsupported)?;
+    if line.page_break_before
+        || line.keep_next
+        || line.keep_lines
+        || line.list_marker.is_some()
+        || line.pbdr.is_some()
+        || line.shd_fill.is_some()
+        || line.highlight.is_some()
+        || line.underline != UnderlineKind::None
+        || line.strike != StrikeKind::None
+        || line.em != EmKind::None
+        || line.char_spacing_twip != 0
+        || line.w_scale_pct != 100
+        || line.vert_align != VertAlign::Baseline
+        || line.has_no_break_hyphen
+        || line.has_soft_hyphen
+        || line.super_script
+        || line.indent_twip != 0
+        || line.indent_first_delta != 0
+        || line.indent_right != 0
+        || line.before_twip != 0
+        || line.after_twip != 0
+        || line.text.contains('\t')
+        || line.text.contains('\n')
+        || line.text.contains('\u{0c}')
+        || line.text.contains('\u{0e}')
+    {
+        return Err(unsupported());
+    }
+    match line.jc {
+        None | Some(AlignPara::Left) => {}
+        _ => return Err(unsupported()),
+    }
+    let typo_left = match frame.h_anchor {
+        FrameHAnchor::Margin | FrameHAnchor::Text => margin_left.saturating_add(frame.x_twip),
+        FrameHAnchor::Page => frame.x_twip,
+    };
+    let typo_top = match frame.v_anchor {
+        FrameVAnchor::Margin | FrameVAnchor::Text => margin_top.saturating_add(frame.y_twip),
+        FrameVAnchor::Page => frame.y_twip,
+    };
+    if typo_left < 0 || typo_top < 0 {
+        return Err(unsupported());
+    }
+    let (frame_w, frame_h) = if frame.typo_extent {
+        official_dropcap_typo_extent(line, dpi)?
+    } else {
+        (frame.w_twip, frame.h_twip)
+    };
+    let right = typo_left.saturating_add(frame_w);
+    let bottom = typo_top.saturating_add(frame_h);
+    if right > page_w || bottom > page_h {
+        return Err(unsupported());
+    }
+    let row_w = if frame.typo_extent {
+        // typo_width_run and wrap_text_lines_var can differ by a twip;
+        // official drop packing uses typo width only for the wrap box.
+        frame_w.saturating_add(200)
+    } else {
+        frame_w
+    };
+    let rows = typo_rows_of_text(line, row_w, row_w, dpi)?;
+    if rows.len() != 1 {
+        // Official wrap was measured on a short unwrapped frame body only.
+        return Err(unsupported());
+    }
+    let typo_w = typo_width_run(
+        rows[0].trim_end_matches(' '),
+        line.sz,
+        &line.fonts,
+        dpi,
+        line.bold,
+        line.italic,
+        line.w_scale_pct,
+        line.char_spacing_twip,
+    )?;
+    if typo_w > frame_w {
+        return Err(unsupported());
+    }
+    if frame.wrap != FrameWrap::None {
+        wrap_boxes.push(WrapBox {
+            page: page_index,
+            left: typo_left,
+            top: typo_top,
+            right,
+            bottom,
+            dist_t: frame.v_space,
+            dist_b: frame.v_space,
+            dist_l: frame.h_space,
+            dist_r: frame.h_space,
+            mode: match frame.wrap {
+                FrameWrap::Around => FloatWrap::Square,
+                FrameWrap::NotBeside => FloatWrap::TopAndBottom,
+                FrameWrap::None => FloatWrap::None,
+            },
+            side: WrapSide::Both,
+            polygon: None,
+        });
+    }
+    frame_paints.push(PendingFramePaint {
+        page: page_index,
+        typo_left,
+        typo_top,
+        frame_w,
+        typo_extent: frame.typo_extent,
+        line: line.clone(),
+    });
+    Ok(())
+}
+
+fn official_dropcap_typo_extent(line: &PendingText, dpi: RenderDpi) -> Result<(i64, i64), Error> {
+    // Official Export of drop/margin + wrap=around + hSpace on a short
+    // default 11 pt Latin letter does not enlarge the letter, does not
+    // honor lines as wrap height, and uses the typo width of the letter
+    // (trailing paragraph-mark space excluded) plus one typo line.
+    if line.sz != DEFAULT_SZ
+        || !matches!(
+            line.line,
+            LineSpacing::Auto {
+                two_hundred_fortieths: 240
+            }
+        )
+    {
+        return Err(unsupported());
+    }
+    let visible = line.text.trim_end_matches(' ');
+    let mut chars = visible.chars();
+    let Some(ch) = chars.next() else {
+        return Err(unsupported());
+    };
+    if chars.next().is_some() || !ch.is_ascii_alphabetic() {
+        return Err(unsupported());
+    }
+    let typo_w = typo_width_run(
+        visible,
+        line.sz,
+        &line.fonts,
+        dpi,
+        line.bold,
+        line.italic,
+        line.w_scale_pct,
+        line.char_spacing_twip,
+    )?;
+    if typo_w <= 0 {
+        return Err(unsupported());
+    }
+    let typo_h = line_advance_spaced(line.sz, line.line)?;
+    Ok((typo_w, typo_h))
+}
+
+fn paint_stashed_frames(
+    pages: &mut [Page],
+    paints: &[PendingFramePaint],
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    for paint in paints {
+        let page = pages.get_mut(paint.page).ok_or_else(unsupported)?;
+        let row_w = if paint.typo_extent {
+            // typo_width_run and wrap_text_lines_var can differ by a twip.
+            paint.frame_w.saturating_add(200)
+        } else {
+            paint.frame_w
+        };
+        let rows = typo_rows_of_text(&paint.line, row_w, row_w, dpi)?;
+        if rows.len() != 1 {
+            return Err(unsupported());
+        }
+        let content_right = paint.typo_left.saturating_add(paint.frame_w);
+        // typo_width_twip rounds px to twip; paint_text compares typo px
+        // to twip_px_round(body_w). A tight typo-width body box can then
+        // NI on a one-letter dropCap. Slack is paint-only; wrap stays typo_w.
+        let content_w = if paint.typo_extent {
+            paint.frame_w.saturating_add(200)
+        } else {
+            paint.frame_w
+        };
+        place_text_row(
+            page,
+            &paint.line,
+            &rows[0],
+            paint.typo_left,
+            content_w,
+            paint.typo_left,
+            content_right,
+            paint.typo_top,
+            dpi,
+            true,
+            true,
+        )?;
+    }
+    Ok(())
 }
 
 fn line_advance_twip(sz: u32) -> Result<i64, Error> {
@@ -1958,6 +2894,9 @@ fn line_offset_twip(line_index: u64, sz: u32) -> Result<i64, Error> {
 struct MixedLine {
     height_twip: i64,
     segs: Vec<MixedSeg>,
+    shd_fill: Option<[u8; 3]>,
+    shd_left_twip: i64,
+    shd_width_twip: i64,
 }
 
 enum MixedSeg {
@@ -1973,6 +2912,11 @@ enum MixedSeg {
         super_script: bool,
         line_sz: u32,
         vert_align: VertAlign,
+        char_spacing_twip: i64,
+        w_scale_pct: u32,
+        highlight: Option<[u8; 3]>,
+        underline: UnderlineKind,
+    strike: StrikeKind,
     },
     Image {
         left_twip: i64,
@@ -2102,6 +3046,22 @@ fn tab_segments(
     Ok(out)
 }
 
+/// Official typo line advance for measured em marks grows by 4/13 of the
+/// run em (11 pt wrap: second typo line 16.82 pt vs default 13.43 pt),
+/// including comma and circle whose marks sit above the letters.
+fn em_dot_extra_twip(sz: u32, em: EmKind) -> i64 {
+    match em {
+        EmKind::Dot | EmKind::UnderDot | EmKind::Comma | EmKind::Circle => {
+            i64::from(sz) * 10 * 4 / 13
+        }
+        EmKind::None => 0,
+    }
+}
+
+fn text_line_advance_twip(line: &PendingText) -> Result<i64, Error> {
+    Ok(line_advance_spaced(line.sz, line.line)?.saturating_add(em_dot_extra_twip(line.sz, line.em)))
+}
+
 fn typo_rows_of_text(
     line: &PendingText,
     first_w: i64,
@@ -2120,6 +3080,7 @@ fn typo_rows_of_text(
             || line.has_soft_hyphen
             || line.vert_align != VertAlign::Baseline
             || line.w_scale_pct != 100
+            || line.em != EmKind::None
         {
             return Err(unsupported());
         }
@@ -2191,8 +3152,48 @@ fn place_text_row(
     content_right: i64,
     y: i64,
     dpi: RenderDpi,
+    first_typo: bool,
+    last_typo: bool,
 ) -> Result<(), Error> {
+    if line.outline
+        && (line.em != EmKind::None
+            || line.highlight.is_some()
+            || line.frame.is_some()
+            || line.list_marker.is_some()
+            || line.char_spacing_twip != 0
+            || line.w_scale_pct != 100
+            || line.vert_align != VertAlign::Baseline
+            || line.has_no_break_hyphen
+            || line.has_soft_hyphen)
+    {
+        return Err(unsupported());
+    }
+    if first_typo {
+        place_list_marker(page, line, typo_left, y, content_w)?;
+    }
+    if let Some(color) = line.shd_fill {
+        let width = content_right.saturating_sub(origin_left);
+        let height = text_line_advance_twip(line)?;
+        push_shd_fill(page, origin_left, y, width, height, color);
+    }
+    if let Some(color) = line.highlight {
+        let height = text_line_advance_twip(line)?;
+        let tw = typo_width_run(
+            row,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+            line.w_scale_pct,
+            line.char_spacing_twip,
+        )?;
+        push_shd_fill(page, typo_left, y, tw.max(0), height, color);
+    }
     if row.contains('\t') {
+        if line.outline {
+            return Err(unsupported());
+        }
         match line.jc {
             None | Some(AlignPara::Left) => {}
             _ => return Err(unsupported()),
@@ -2234,11 +3235,65 @@ fn place_text_row(
                 super_script: false,
                 char_spacing_twip: 0,
                 w_scale_pct: line.w_scale_pct,
+            underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+
+            outline: false,justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
             });
         }
         return Ok(());
     }
     if row.contains('\n') || row.contains('\u{0c}') || row.contains('\u{0e}') {
+        return Err(unsupported());
+    }
+    if matches!(
+        line.jc,
+        Some(AlignPara::Both) | Some(AlignPara::Distribute)
+    ) && (line.char_spacing_twip != 0
+        || line.w_scale_pct != 100
+        || line.vert_align != VertAlign::Baseline
+        || line.highlight.is_some()
+        || line.underline != UnderlineKind::None
+        || line.strike != StrikeKind::None
+        || line.em != EmKind::None
+        || line.list_marker.is_some()
+        || line.has_no_break_hyphen
+        || line.has_soft_hyphen
+        || line.text.contains('\n')
+        || line.text.contains('\u{0c}')
+        || line.text.contains('\u{0e}'))
+    {
+        return Err(unsupported());
+    }
+    if line.em != EmKind::None
+        && (line.char_spacing_twip != 0
+            || line.w_scale_pct != 100
+            || line.vert_align != VertAlign::Baseline
+            || line.highlight.is_some()
+            || line.underline != UnderlineKind::None
+            || line.strike != StrikeKind::None
+            || line.shd_fill.is_some()
+            || line.pbdr.is_some()
+            || line.list_marker.is_some()
+            || line.has_no_break_hyphen
+            || line.has_soft_hyphen
+            || line.super_script
+            || line.text.contains('\t')
+            || line.text.contains('\n')
+            || line.text.contains('\u{0c}')
+            || line.text.contains('\u{0e}'))
+    {
+        // Official em marks stacked with other typography or para chrome were not measured.
+        return Err(unsupported());
+    }
+    if matches!(line.em, EmKind::Comma | EmKind::Circle)
+        && (line.sz != DEFAULT_SZ || line.bold || line.italic || line.indent_first_delta != 0)
+    {
+        // Official comma/circle at 14/28 pt, on a bold run, or with firstLine
+        // switched the mark face (MS Mincho / Batang) and typo-baseline delta.
+        // Do not invent that font switch.
         return Err(unsupported());
     }
     let left_twip = align_text_left(
@@ -2270,6 +3325,21 @@ fn place_text_row(
             )?,
         )
     };
+    let measured = row.trim_end_matches(' ');
+    let typo_w = if measured.is_empty() {
+        0
+    } else {
+        typo_width_twip(
+            measured,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+        )?
+    };
+    let (justify, justify_gap_twip, justify_rem) =
+        justify_plan(row, line.jc, last_typo, content_w, typo_w)?;
     page.texts.push(TextLine {
         text: row.to_string(),
         sz: paint_sz,
@@ -2283,7 +3353,236 @@ fn place_text_row(
         super_script: false,
         char_spacing_twip: line.char_spacing_twip,
         w_scale_pct: line.w_scale_pct,
+        underline: line.underline,
+        strike: line.strike,
+        outline: line.outline,
+        justify,
+        justify_gap_twip,
+        justify_rem,
     });
+    if line.em != EmKind::None {
+        place_em_marks(page, line, row, left_twip, y, content_w, dpi)?;
+    }
+    Ok(())
+}
+
+fn place_em_marks(
+    page: &mut Page,
+    line: &PendingText,
+    row: &str,
+    left_twip: i64,
+    y: i64,
+    content_w: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    // Official Export paints one regular mark per visible non-space letter,
+    // at the run size and run color (the mark face stays regular even when
+    // the run is bold). Letter typo origins are unchanged. The typo origin
+    // of the mark is not at typo-advance/2; it is the letter typo-advance
+    // center minus that mark glyph's ink-center offset (a Face metric).
+    // A typo_ascent_px difference between the letter face and the mark face
+    // is not used to invent a center/ascent compensation.
+    //
+    // underDot is typo-identical to em=dot: SimSun U+FF0E, typo baseline
+    // +5/13 em, typo line advance +4/13 em.
+    // comma at default 11 pt regular uses Yu Gothic U+3001 with typo
+    // baseline -72/55 em (official 14.4 pt at 11 pt).
+    // circle at default 11 pt regular uses Malgun Gothic U+02DA with typo
+    // baseline -5/13 em (official 4.2 pt at 11 pt).
+    let (font, glyph, dy_twip) = match line.em {
+        EmKind::None => return Ok(()),
+        EmKind::Dot | EmKind::UnderDot => ("宋体", '\u{ff0e}', i64::from(line.sz) * 10 * 5 / 13),
+        EmKind::Comma => ("Yu Gothic", '\u{3001}', -i64::from(line.sz) * 10 * 72 / 55),
+        EmKind::Circle => ("Malgun Gothic", '\u{02da}', -i64::from(line.sz) * 10 * 5 / 13),
+    };
+    let mark_fonts = RunFonts {
+        ascii: font.into(),
+        east_asia: font.into(),
+        cs: String::new(),
+        cs_on: false,
+    };
+    let mark_face = open_run_face(line.sz, dpi, &mark_fonts.east_asia, false, false)?;
+    let Some(ink_cx_px) = mark_face.typo_ink_center_x(glyph) else {
+        return Err(unsupported());
+    };
+    let dpi_f = f64::from(dpi.get());
+    let ink_cx_twip = (ink_cx_px * 1440.0 / dpi_f).round() as i64;
+    let mark_top = y.saturating_add(dy_twip);
+    let mut x = left_twip;
+    for ch in row.chars() {
+        if ch == '\t' || ch == '\n' || ch == '\u{0c}' || ch == '\u{0e}' {
+            return Err(unsupported());
+        }
+        let g = ch.to_string();
+        let adv = typo_width_twip(
+            &g,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+        )?;
+        if !ch.is_whitespace() {
+            let mark_left = x + adv / 2 - ink_cx_twip;
+            page.texts.push(TextLine {
+                text: glyph.to_string(),
+                sz: line.sz,
+                left_twip: mark_left,
+                top_twip: mark_top,
+                body_w_twip: content_w,
+                fonts: mark_fonts.clone(),
+                color: line.color,
+                bold: false,
+                italic: false,
+                super_script: false,
+                char_spacing_twip: 0,
+                w_scale_pct: 100,
+                underline: UnderlineKind::None,
+                strike: StrikeKind::None,
+
+                outline: false,justify: JustifyPaint::None,
+                justify_gap_twip: 0,
+                justify_rem: 0,
+            });
+        }
+        x = x.saturating_add(adv);
+    }
+    Ok(())
+}
+
+
+fn layout_leading_page_break_text(
+    line: &PendingText,
+    first_left: i64,
+    first_w: i64,
+    rest_w: i64,
+    content_right: i64,
+    margin_left: i64,
+    margin_top: i64,
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    body_limit: &dyn Fn(&[Page]) -> i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if line.text.contains('\t') || line.text.contains('\n') {
+        return Err(unsupported());
+    }
+    if line.before_twip != 0 || line.after_twip != 0 {
+        return Err(unsupported());
+    }
+    match line.jc {
+        None | Some(AlignPara::Left) => {}
+        _ => return Err(unsupported()),
+    }
+    if !line.text.starts_with('\u{0c}') {
+        return Err(unsupported());
+    }
+    let rest = &line.text['\u{0c}'.len_utf8()..];
+    if rest.is_empty() || rest.contains('\u{0c}') || rest.contains('\u{0e}') {
+        return Err(unsupported());
+    }
+    // Official: force a new page even at the start of the document
+    // (page 1 is blank of typo and ink). Text after the leading break
+    // is the first typo line of that new page and uses the first
+    // indent box, not the rest box of a mid-paragraph continuation.
+    force_new_page(pages, y, at_page_top, margin_top);
+    let mut rest_line = line.clone();
+    rest_line.text = rest.to_string();
+    let rows = typo_rows_of_text(&rest_line, first_w, rest_w, dpi)?;
+    if rows.len() != 1 {
+        return Err(unsupported());
+    }
+    let adv = text_line_advance_twip(line)?;
+    let fn_limit = body_limit(pages);
+    ensure_space(
+        pages,
+        y,
+        at_page_top,
+        margin_top,
+        fn_limit,
+        adv,
+    )?;
+    place_text_row(
+        pages.last_mut().ok_or_else(unsupported)?,
+        line,
+        &rows[0],
+        first_left,
+        first_w,
+        margin_left,
+        content_right,
+        *y,
+        dpi,
+        true,
+        true,
+    )?;
+    *y = y.saturating_add(adv);
+    *at_page_top = false;
+    Ok(())
+}
+
+fn layout_only_page_break(
+    line: &PendingText,
+    margin_top: i64,
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    pending_page_break: &mut bool,
+    body_limit: &dyn Fn(&[Page]) -> i64,
+) -> Result<(), Error> {
+    if line.text != "\u{0c}" {
+        return Err(unsupported());
+    }
+    if line.before_twip != 0 || line.after_twip != 0 || line.text.contains('\t') {
+        return Err(unsupported());
+    }
+    match line.jc {
+        None | Some(AlignPara::Left) => {}
+        _ => return Err(unsupported()),
+    }
+    // Official: a paragraph that is only type=page occupies one typo
+    // line on the current page with no visible glyph, then later
+    // same-section content starts at the top of the next page. Do
+    // not emit a second page when this is last in the section or
+    // document (pending_page_break is dropped at end of story).
+    let adv = text_line_advance_twip(line)?;
+    let fn_limit = body_limit(pages);
+    ensure_space(
+        pages,
+        y,
+        at_page_top,
+        margin_top,
+        fn_limit,
+        adv,
+    )?;
+    *y = y.saturating_add(adv);
+    *at_page_top = false;
+    *pending_page_break = true;
+    Ok(())
+}
+
+fn layout_only_column_break(
+    line: &PendingText,
+    pending_column_break: &mut bool,
+    pending_column_empty_adv: &mut i64,
+) -> Result<(), Error> {
+    if line.text != "\u{0e}" {
+        return Err(unsupported());
+    }
+    if line.before_twip != 0 || line.after_twip != 0 || line.text.contains('\t') {
+        return Err(unsupported());
+    }
+    match line.jc {
+        None | Some(AlignPara::Left) => {}
+        _ => return Err(unsupported()),
+    }
+    // Official: a paragraph that is only type=column in a 1-col
+    // section starts a new page (even leaving a blank current page
+    // at the top of the document) and reserves one typo line before
+    // later content, typo-identical to a trailing type=column. The
+    // reserved page is still emitted at end of section or document.
+    *pending_column_break = true;
+    *pending_column_empty_adv = text_line_advance_twip(line)?;
     Ok(())
 }
 
@@ -2299,6 +3598,7 @@ fn layout_page_break_text(
     pages: &mut Vec<Page>,
     y: &mut i64,
     at_page_top: &mut bool,
+    pending_page_break: &mut bool,
     body_limit: &dyn Fn(&[Page]) -> i64,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
@@ -2309,14 +3609,28 @@ fn layout_page_break_text(
         None | Some(AlignPara::Left) => {}
         _ => return Err(unsupported()),
     }
-    if line.text.starts_with('\u{0c}') || line.text.ends_with('\u{0c}') {
+    // A leading type=page was not official-exported in this batch.
+    if line.text.starts_with('\u{0c}') {
         return Err(unsupported());
     }
-    let sections: Vec<&str> = line.text.split('\u{0c}').collect();
-    if sections.len() < 2 || sections.iter().any(|s| s.is_empty()) {
+    let trailing = line.text.ends_with('\u{0c}');
+    let mut sections: Vec<&str> = line.text.split('\u{0c}').collect();
+    if trailing {
+        // "A\u{0c}" splits to ["A", ""]; drop the empty tail.
+        if sections.last() == Some(&"") {
+            sections.pop();
+        }
+    }
+    // Mid-paragraph empty slices (A\u{0c}\u{0c}B) stay NI.
+    if sections.is_empty() || sections.iter().any(|s| s.is_empty()) {
         return Err(unsupported());
     }
-    let adv = line_advance_spaced(line.sz, line.line)?;
+    // A continued typo line after a mid-paragraph break still needs two
+    // or more slices. A trailing-only break has exactly one slice.
+    if !trailing && sections.len() < 2 {
+        return Err(unsupported());
+    }
+    let adv = text_line_advance_twip(line)?;
     for (si, section) in sections.iter().enumerate() {
         if si > 0 {
             start_new_page(pages, y, at_page_top, margin_top);
@@ -2377,12 +3691,108 @@ fn layout_page_break_text(
                 content_right,
                 *y,
                 dpi,
+                si == 0 && i == 0,
+                false,
             )?;
             *y = y.saturating_add(adv);
             *at_page_top = false;
         }
     }
     *y = y.saturating_add(line.after_twip.max(0));
+    // Official: trailing type=page starts a new page for a following
+    // paragraph in this section. Do not push a blank page here; the
+    // story loop starts the page only when later content needs it.
+    if trailing {
+        *pending_page_break = true;
+    }
+    Ok(())
+}
+
+fn layout_trailing_column_break_text(
+    line: &PendingText,
+    first_left: i64,
+    rest_left: i64,
+    first_w: i64,
+    rest_w: i64,
+    content_right: i64,
+    margin_left: i64,
+    margin_top: i64,
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    pending_column_break: &mut bool,
+    pending_column_empty_adv: &mut i64,
+    body_limit: &dyn Fn(&[Page]) -> i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if line.text.contains('\t') || line.text.contains('\u{0c}') || line.text.contains('\n') {
+        return Err(unsupported());
+    }
+    match line.jc {
+        None | Some(AlignPara::Left) => {}
+        _ => return Err(unsupported()),
+    }
+    if line.text.starts_with('\u{0e}') || !line.text.ends_with('\u{0e}') {
+        return Err(unsupported());
+    }
+    let mut sections: Vec<&str> = line.text.split('\u{0e}').collect();
+    if sections.last() == Some(&"") {
+        sections.pop();
+    }
+    // Mid-paragraph type=column stacked with a trailing type=column,
+    // or an empty pre-break slice, was not official-exported here.
+    if sections.len() != 1 || sections[0].is_empty() {
+        return Err(unsupported());
+    }
+    let pre = sections[0];
+    let adv = text_line_advance_twip(line)?;
+    let rows = wrap_text_lines_var(
+        pre,
+        line.sz,
+        first_w,
+        rest_w,
+        dpi,
+        &line.fonts,
+        line.bold,
+        line.italic,
+    )?;
+    reject_if_word_wrap_off(line.word_wrap_off, pre, &rows)?;
+    let n = rows.len();
+    if n == 0 || n > 1 {
+        // Wrapping plus a trailing column break was not official-exported.
+        return Err(unsupported());
+    }
+    let first_lead = line.before_twip.max(0);
+    let row = &rows[0];
+    let fn_limit = body_limit(pages);
+    ensure_space(
+        pages,
+        y,
+        at_page_top,
+        margin_top,
+        fn_limit,
+        first_lead.saturating_add(adv),
+    )?;
+    *y = y.saturating_add(first_lead);
+    place_text_row(
+        pages.last_mut().ok_or_else(unsupported)?,
+        line,
+        row,
+        first_left,
+        first_w,
+        margin_left,
+        content_right,
+        *y,
+        dpi,
+        true,
+        false,
+    )?;
+    *y = y.saturating_add(adv);
+    *at_page_top = false;
+    *y = y.saturating_add(line.after_twip.max(0));
+    *pending_column_empty_adv = adv;
+    *pending_column_break = true;
+    let _ = rest_left;
     Ok(())
 }
 
@@ -2440,7 +3850,7 @@ fn layout_column_break_text(
     if sections.len() < 2 || sections.iter().any(|s| s.is_empty()) {
         return Err(unsupported());
     }
-    let adv = line_advance_spaced(line.sz, line.line)?;
+    let adv = text_line_advance_twip(line)?;
     for (si, section) in sections.iter().enumerate() {
         if si > 0 {
             start_new_column(
@@ -2513,6 +3923,8 @@ fn layout_column_break_text(
             base_first_left.saturating_add(base_first_w),
             *y,
             dpi,
+            si == 0,
+            false,
         )?;
         *y = y.saturating_add(adv);
         *at_page_top = false;
@@ -2579,6 +3991,89 @@ fn typo_width_spaced(
     Ok(base.saturating_add(spacing_twip.saturating_mul(n)))
 }
 
+fn typo_width_run(
+    text: &str,
+    sz: u32,
+    fonts: &RunFonts,
+    dpi: RenderDpi,
+    bold: bool,
+    italic: bool,
+    w_scale_pct: u32,
+    spacing_twip: i64,
+) -> Result<i64, Error> {
+    if w_scale_pct != 100 && spacing_twip != 0 {
+        // Same-run w:w plus spacing was not official-exported.
+        return Err(unsupported());
+    }
+    if w_scale_pct != 100 {
+        typo_width_twip_scaled(text, sz, fonts, dpi, bold, italic, w_scale_pct)
+    } else if spacing_twip != 0 {
+        typo_width_spaced(text, sz, fonts, dpi, bold, italic, spacing_twip)
+    } else {
+        typo_width_twip(text, sz, fonts, dpi, bold, italic)
+    }
+}
+
+fn justify_plan(
+    text: &str,
+    jc: Option<AlignPara>,
+    last_typo: bool,
+    content_w: i64,
+    typo_w: i64,
+) -> Result<(JustifyPaint, i64, i64), Error> {
+    let kind = match jc.unwrap_or(AlignPara::Left) {
+        AlignPara::Both if !last_typo => JustifyPaint::Spaces,
+        AlignPara::Distribute => JustifyPaint::Chars,
+        _ => return Ok((JustifyPaint::None, 0, 0)),
+    };
+    let measured = text.trim_end_matches(' ');
+    if measured.is_empty() {
+        return Ok((JustifyPaint::None, 0, 0));
+    }
+    let leftover = content_w.saturating_sub(typo_w).max(0);
+    if leftover == 0 {
+        return Ok((JustifyPaint::None, 0, 0));
+    }
+    let n_gaps = match kind {
+        JustifyPaint::Spaces => measured.chars().filter(|&ch| ch == ' ').count(),
+        JustifyPaint::Chars => measured.chars().count().saturating_sub(1),
+        JustifyPaint::None => 0,
+    };
+    if n_gaps == 0 {
+        // jc=both with no inter-word spaces stays left. Do not invent
+        // CJK letter-spacing for a packed typo line.
+        return Ok((JustifyPaint::None, 0, 0));
+    }
+    let n_gaps = i64::try_from(n_gaps).map_err(|_| unsupported())?;
+    Ok((kind, leftover / n_gaps, leftover % n_gaps))
+}
+
+fn justify_extra_twip_before(line: &TextLine, char_index: usize, chars: &[char]) -> i64 {
+    if line.justify == JustifyPaint::None {
+        return 0;
+    }
+    let measured_len = line.text.trim_end_matches(' ').chars().count();
+    let mut acc = 0i64;
+    let mut gap_i = 0i64;
+    let upto = char_index.min(chars.len());
+    for i in 0..upto {
+        let in_gap = i + 1 < measured_len;
+        let apply = match line.justify {
+            JustifyPaint::Spaces => in_gap && chars[i] == ' ',
+            JustifyPaint::Chars => in_gap,
+            JustifyPaint::None => false,
+        };
+        if apply {
+            acc = acc.saturating_add(line.justify_gap_twip);
+            if gap_i < line.justify_rem {
+                acc = acc.saturating_add(1);
+            }
+            gap_i += 1;
+        }
+    }
+    acc
+}
+
 fn apply_caps_ascii(text: &str) -> Result<String, Error> {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -2608,18 +4103,49 @@ fn fit_text_chunk(
     if avail_twip <= 0 {
         return Ok(None);
     }
-    let rows = match wrap_text_lines(text, sz, avail_twip, dpi, fonts, bold, italic) {
-        Err(_) => return Ok(None),
-        Ok(rows) => rows,
-    };
-    let first = match rows.into_iter().next() {
-        Some(s) if !s.is_empty() => s,
-        _ => return Ok(None),
-    };
-    if !text.starts_with(&first) {
-        return Err(unsupported());
+    if text.contains('\n') {
+        return Ok(None);
     }
-    Ok(Some((first.clone(), text[first.len()..].to_string())))
+    if typo_width_twip(text, sz, fonts, dpi, bold, italic)? <= avail_twip {
+        return Ok(Some((text.to_string(), String::new())));
+    }
+    let ascii = open_run_face(sz, dpi, &fonts.ascii, bold, italic)?;
+    let east = if fonts.east_asia == fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(sz, dpi, &fonts.east_asia, bold, italic)?)
+    };
+    let max_w = f64::from(twip_px_unclamped(avail_twip, dpi)?);
+    let chars: Vec<char> = text.chars().collect();
+    let mut last_space: Option<usize> = None;
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == ' ' {
+            last_space = Some(i);
+        }
+        let candidate: String = chars[..=i].iter().collect();
+        if typo_width_mixed(&candidate, &ascii, east.as_ref()) <= max_w {
+            i += 1;
+            continue;
+        }
+        if let Some(sp) = last_space {
+            let line: String = chars[..=sp].iter().collect();
+            if line.trim().is_empty() {
+                return Ok(None);
+            }
+            let tail: String = chars[sp + 1..].iter().collect();
+            return Ok(Some((line, tail)));
+        }
+        if i > 0 && (is_east_asia_char(chars[i]) || is_east_asia_char(chars[i - 1])) {
+            let line: String = chars[..i].iter().collect();
+            let tail: String = chars[i..].iter().collect();
+            return Ok(Some((line, tail)));
+        }
+        // Official square wrap skips a gap that cannot hold the next typo word
+        // and continues in the next gap on the same typo line.
+        return Ok(None);
+    }
+    Ok(Some((text.to_string(), String::new())))
 }
 
 fn wrap_mixed_lines(
@@ -2628,6 +4154,15 @@ fn wrap_mixed_lines(
     content_w: i64,
     dpi: RenderDpi,
 ) -> Result<Vec<MixedLine>, Error> {
+    if mixed.parts.iter().any(|part| {
+        matches!(
+            part,
+            InlinePart::Text { em, outline, .. } if *em != EmKind::None || *outline
+        )
+    }) {
+        // Official em=dot or outline on mixed-run packing was not measured.
+        return Err(unsupported());
+    }
     let has_vert = mixed.parts.iter().any(|part| {
         matches!(
             part,
@@ -2660,6 +4195,9 @@ fn wrap_mixed_lines(
             lines.push(MixedLine {
                 height_twip: h,
                 segs: taken,
+                shd_fill: mixed.shd_fill,
+                shd_left_twip: left_base,
+                shd_width_twip: content_w,
             });
             *x = 0;
             *height = 0;
@@ -2828,6 +4366,11 @@ fn wrap_mixed_lines(
                 super_script,
                 line_sz,
                 vert_align,
+                char_spacing_twip,
+                w_scale_pct,
+                highlight,
+                underline,
+                strike,
                 ..
             } => {
                 let adv = line_advance_spaced(*line_sz, mixed.line)?;
@@ -2839,9 +4382,21 @@ fn wrap_mixed_lines(
                     if *vert_align != VertAlign::Baseline && rest != *text {
                         return Err(unsupported());
                     }
+                    if (*w_scale_pct != 100 || *char_spacing_twip != 0 || *underline != UnderlineKind::None || *strike != StrikeKind::None || highlight.is_some())
+                        && rest != *text
+                    {
+                        // Wrapping a scaled, spaced, highlighted, or waved run was not official-exported.
+                        return Err(unsupported());
+                    }
                     match fit_text_chunk(&rest, *sz, fonts, avail, dpi, *bold, *italic)? {
                         None if x > 0 => {
-                            if *vert_align != VertAlign::Baseline {
+                            if *vert_align != VertAlign::Baseline
+                                || *w_scale_pct != 100
+                                || *char_spacing_twip != 0
+                                || *underline != UnderlineKind::None
+                                || *strike != StrikeKind::None
+                                || highlight.is_some()
+                            {
                                 return Err(unsupported());
                             }
                             flush(&mut lines, &mut segs, &mut x, &mut height);
@@ -2855,7 +4410,9 @@ fn wrap_mixed_lines(
                                 }
                                 return Err(unsupported());
                             }
-                            let tw = typo_width_twip(&chunk, *sz, fonts, dpi, *bold, *italic)?;
+                            let tw = typo_width_run(
+                                &chunk, *sz, fonts, dpi, *bold, *italic, *w_scale_pct, *char_spacing_twip,
+                            )?;
                             segs.push(MixedSeg::Text {
                                 text: chunk,
                                 sz: *sz,
@@ -2868,8 +4425,13 @@ fn wrap_mixed_lines(
                                 super_script: *super_script,
                                 line_sz: *line_sz,
                                 vert_align: *vert_align,
+                                char_spacing_twip: *char_spacing_twip,
+                                w_scale_pct: *w_scale_pct,
+                                highlight: *highlight,
+                                underline: *underline,
+                    strike: *strike,
                             });
-                            x = x.saturating_add(tw.max(0));
+                            x = x.saturating_add(tw);
                             height = height.max(adv);
                             rest = next;
                             if !rest.is_empty() {
@@ -2911,6 +4473,16 @@ fn place_mixed_line(
     top_twip: i64,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if let Some(color) = line.shd_fill {
+        push_shd_fill(
+            page,
+            line.shd_left_twip,
+            top_twip,
+            line.shd_width_twip,
+            line.height_twip,
+            color,
+        );
+    }
     for seg in &line.segs {
         match seg {
             MixedSeg::Text {
@@ -2925,8 +4497,19 @@ fn place_mixed_line(
                 super_script,
                 line_sz,
                 vert_align,
+                char_spacing_twip,
+                w_scale_pct,
+                highlight,
+                underline,
+                strike,
                 ..
             } => {
+                if let Some(fill) = highlight {
+                    let tw = typo_width_run(
+                        text, *sz, fonts, dpi, *bold, *italic, *w_scale_pct, *char_spacing_twip,
+                    )?;
+                    push_shd_fill(page, *left_twip, top_twip, tw.max(0), line.height_twip, *fill);
+                }
                 let adv = line_advance_twip(*sz)?;
                 // 与行盒底对齐，使文字靠近同行图的底（接近 Word 基线对齐）。
                 // 注引用上标贴行顶，避免与正文同一基线。
@@ -2970,8 +4553,14 @@ fn place_mixed_line(
                     bold: *bold,
                     italic: *italic,
                     super_script: *super_script,
-                    char_spacing_twip: 0,
-                    w_scale_pct: 100,
+                    char_spacing_twip: *char_spacing_twip,
+                    w_scale_pct: *w_scale_pct,
+                    underline: *underline,
+                    strike: *strike,
+                    outline: false,
+                    justify: JustifyPaint::None,
+                    justify_gap_twip: 0,
+                    justify_rem: 0,
                 });
             }
             MixedSeg::Image {
@@ -3047,6 +4636,12 @@ fn place_mixed_line(
                             super_script: false,
                             char_spacing_twip: 0,
                             w_scale_pct: 100,
+                        underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+
+            outline: false,justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
                         });
                     }
                 }
@@ -3103,6 +4698,12 @@ fn place_mixed_line(
                         super_script: false,
                         char_spacing_twip: 0,
                         w_scale_pct: 100,
+                    underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+
+            outline: false,justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
                     });
                 }
             }
@@ -3407,6 +5008,143 @@ fn indent_boxes(
     Ok((first_left, rest_left, first_w, rest_w))
 }
 
+#[derive(Clone)]
+struct ListMarker {
+    text: String,
+    fonts: RunFonts,
+    hanging_twip: i64,
+}
+
+struct NumberingState {
+    doc: Option<xml::Document>,
+    next: HashMap<u32, u32>,
+}
+
+impl NumberingState {
+    fn load(pkg: &Package, doc_part: &str) -> Result<Self, Error> {
+        Ok(Self {
+            doc: numbering::load_part(pkg, doc_part)?,
+            next: HashMap::new(),
+        })
+    }
+
+    fn take_level(&mut self, num_id: u32, ilvl: u32) -> Result<numbering::PaintLevel, Error> {
+        let root = self.doc.as_ref().map(|d| &d.root).ok_or_else(unsupported)?;
+        let level = numbering::paint_level(root, num_id, ilvl).ok_or_else(unsupported)?;
+        if level.has_lvl_override || level.has_extra {
+            return Err(unsupported());
+        }
+        if ilvl != 0 {
+            // Outline / deeper levels were not official-exported in this batch.
+            return Err(unsupported());
+        }
+        match level.num_fmt.as_str() {
+            "bullet" | "decimal" => {}
+            _ => return Err(unsupported()),
+        }
+        match level.lvl_jc.as_str() {
+            "" | "left" => {}
+            _ => return Err(unsupported()),
+        }
+        if level.left_twip < 0 || level.hanging_twip < 0 {
+            return Err(unsupported());
+        }
+        Ok(level)
+    }
+}
+
+fn format_list_marker(num_fmt: &str, lvl_text: &str, n: u32) -> Result<String, Error> {
+    match num_fmt {
+        "bullet" => {
+            // Official Export of the library's ilvl=0 bullet (lvlText U+F0B7,
+            // Symbol) paints U+2022 in SymbolMT. Other bullet glyphs are not invented.
+            if lvl_text == "\u{F0B7}" {
+                Ok("\u{2022}".to_string())
+            } else {
+                Err(unsupported())
+            }
+        }
+        "decimal" => {
+            if lvl_text.contains("%2") || !lvl_text.contains("%1") {
+                return Err(unsupported());
+            }
+            Ok(lvl_text.replace("%1", &n.to_string()))
+        }
+        _ => Err(unsupported()),
+    }
+}
+
+fn apply_list_pack(
+    numbering: &mut NumberingState,
+    num_id: u32,
+    ilvl: u32,
+    indent: &mut i64,
+    flow: &ParaFlow,
+    body_fonts: &RunFonts,
+) -> Result<ListMarker, Error> {
+    if *indent != 0 || flow.indent_first_delta != 0 || flow.indent_right != 0 {
+        // Merging a para w:ind with the numbering level indent was not measured.
+        return Err(unsupported());
+    }
+    let level = numbering.take_level(num_id, ilvl)?;
+    let n = *numbering.next.entry(num_id).or_insert(level.start);
+    numbering.next.insert(num_id, n.saturating_add(1));
+    let text = format_list_marker(&level.num_fmt, &level.lvl_text, n)?;
+    let fonts = if let Some(name) = level.marker_ascii_font {
+        RunFonts {
+            ascii: name,
+            east_asia: body_fonts.east_asia.clone(),
+            cs: String::new(),
+            cs_on: false,
+        }
+    } else {
+        body_fonts.clone()
+    };
+    *indent = level.left_twip;
+    Ok(ListMarker {
+        text,
+        fonts,
+        hanging_twip: level.hanging_twip,
+    })
+}
+
+fn place_list_marker(
+    page: &mut Page,
+    line: &PendingText,
+    typo_left: i64,
+    y: i64,
+    content_w: i64,
+) -> Result<(), Error> {
+    let Some(marker) = line.list_marker.as_ref() else {
+        return Ok(());
+    };
+    let left_twip = typo_left.saturating_sub(marker.hanging_twip);
+    if left_twip < 0 {
+        return Err(unsupported());
+    }
+    page.texts.push(TextLine {
+        text: marker.text.clone(),
+        sz: line.sz,
+        left_twip,
+        top_twip: y,
+        body_w_twip: content_w,
+        fonts: marker.fonts.clone(),
+        color: line.color,
+        bold: line.bold,
+        italic: line.italic,
+        super_script: false,
+        char_spacing_twip: 0,
+        w_scale_pct: 100,
+    underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+
+            outline: false,justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
+    });
+    Ok(())
+}
+
 /// Official body/cell packing: each typo line is left/center/right
 /// aligned independently inside its content box.
 fn align_text_left(
@@ -3421,14 +5159,14 @@ fn align_text_left(
     jc: Option<AlignPara>,
 ) -> Result<i64, Error> {
     match jc.unwrap_or(AlignPara::Left) {
-        AlignPara::Left => Ok(base_left),
+        AlignPara::Left | AlignPara::Both | AlignPara::Distribute => Ok(base_left),
         AlignPara::Center | AlignPara::Right => {
             let text_w = typo_width_twip(text, sz, fonts, dpi, bold, italic)?;
             let extra = content_w.saturating_sub(text_w).max(0);
             Ok(match jc.unwrap_or(AlignPara::Left) {
                 AlignPara::Center => base_left.saturating_add(extra / 2),
                 AlignPara::Right => base_left.saturating_add(extra),
-                AlignPara::Left => base_left,
+                AlignPara::Left | AlignPara::Both | AlignPara::Distribute => base_left,
             })
         }
     }
@@ -3490,14 +5228,27 @@ struct PendingText {
     jc: Option<AlignPara>,
     indent_first_delta: i64,
     indent_right: i64,
+    shd_fill: Option<[u8; 3]>,
+    pbdr: Option<ParaBorders>,
     tab_stop_twip: i64,
     char_spacing_twip: i64,
     has_no_break_hyphen: bool,
     has_soft_hyphen: bool,
     vert_align: VertAlign,
     w_scale_pct: u32,
+    highlight: Option<[u8; 3]>,
+    underline: UnderlineKind,
+    strike: StrikeKind,
+    em: EmKind,
+    outline: bool,
+    frame: Option<ParaFrame>,
     word_wrap_off: bool,
     contextual_spacing: bool,
+    list_marker: Option<ListMarker>,
+    /// Official: a trailing type=column in a later run may use that
+    /// break run's typo size (default 11 pt when the run has no rPr),
+    /// not the preceding run's size, for the reserved typo line.
+    trailing_column_empty_adv: Option<i64>,
 }
 
 /// OOXML `w:spacing/@w:line` + `@w:lineRule`。缺省 `auto/240` 与历史单倍行距相同。
@@ -3539,6 +5290,15 @@ struct ParaFlow {
     text_align_shift: bool,
     /// textDirection tbRl. Official short unwrapped Latin Hello was a no-op.
     text_dir_tbrl: bool,
+    /// Paragraph shd val=clear with an RGB fill, painted on typo line boxes.
+    shd_fill: Option<[u8; 3]>,
+    /// Non-nil val=single pBdr on top/left/bottom/right. None is omitted or all-nil.
+    pbdr: Option<ParaBorders>,
+    /// Positioned `w:framePr` wrap. None is omitted or dropCap=none only (a no-op).
+    frame: Option<ParaFrame>,
+    /// numId from numPr; 0 means unbind. None means no numbering.
+    num_id: Option<u32>,
+    ilvl: u32,
 }
 
 impl Default for ParaFlow {
@@ -3561,6 +5321,11 @@ impl Default for ParaFlow {
             adjust_right_ind: false,
             text_align_shift: false,
             text_dir_tbrl: false,
+            shd_fill: None,
+            pbdr: None,
+            frame: None,
+            num_id: None,
+            ilvl: 0,
         }
     }
 }
@@ -3577,6 +5342,8 @@ enum StoryPara {
 struct StoryItem {
     para: StoryPara,
     floats: Vec<PendingFloat>,
+    bookmark_names: Vec<String>,
+    bookmark_texts: Vec<(String, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3659,6 +5426,8 @@ struct PendingFloat {
     pos_h: FloatPosH,
     pos_v: FloatPosV,
     precede: FloatPrecede,
+    /// Page or column breaks in the same paragraph that precede this anchor.
+    breaks_before: u32,
     /// 0..=21600 wrapPolygon vertices, or None for a rectangular square wrap.
     polygon: Option<Vec<(i64, i64)>>,
 }
@@ -3710,6 +5479,11 @@ enum InlinePart {
         has_soft_hyphen: bool,
         vert_align: VertAlign,
         w_scale_pct: u32,
+        highlight: Option<[u8; 3]>,
+        underline: UnderlineKind,
+    strike: StrikeKind,
+        em: EmKind,
+        outline: bool,
     },
     NoteRef {
         kind: super::para::NoteKind,
@@ -3791,11 +5565,15 @@ struct PendingMixed {
     widow_control: bool,
     word_wrap_off: bool,
     contextual_spacing: bool,
+    shd_fill: Option<[u8; 3]>,
 }
 
 #[derive(Clone)]
 struct PendingTable {
     indent_twip: i64,
+    /// tblW type=pct in fiftieths of a percent (5000 = 100% of content width).
+    width_pct: Option<i64>,
+    jc: Option<AlignPara>,
     col_widths: Vec<i64>,
     margin_top: i64,
     margin_left: i64,
@@ -3847,6 +5625,7 @@ fn body_sections<'a>(
     dpi: RenderDpi,
     defaults: &RunFonts,
 ) -> Result<Vec<(Vec<StoryItem>, &'a Element)>, Error> {
+    let mut numbering = NumberingState::load(pkg, doc_part)?;
     let mut sections: Vec<(Vec<StoryItem>, &'a Element)> = Vec::new();
     let mut current: Vec<StoryItem> = Vec::new();
     let mut final_sect: Option<&'a Element> = None;
@@ -3866,7 +5645,9 @@ fn body_sections<'a>(
                 if final_sect.is_some() {
                     return Err(unsupported());
                 }
-                current.push(paragraph_kind(pkg, doc_part, child, dpi, defaults, None)?);
+                current.push(paragraph_kind(
+                    pkg, doc_part, child, dpi, defaults, None, Some(&mut numbering),
+                )?);
                 if let Some(sect) = para_sect_pr(child) {
                     sections.push((std::mem::take(&mut current), sect));
                 }
@@ -3880,6 +5661,8 @@ fn body_sections<'a>(
                         pkg, doc_part, child, dpi, defaults, 0,
                     )?),
                     floats: Vec::new(),
+                    bookmark_names: Vec::new(),
+                    bookmark_texts: Vec::new(),
                 });
             }
             "sdt" => {
@@ -3889,7 +5672,7 @@ fn body_sections<'a>(
                 if sdt_contains_sect_pr(child) {
                     return Err(unsupported());
                 }
-                push_block_sdt(pkg, doc_part, child, dpi, defaults, &mut current)?;
+                push_block_sdt(pkg, doc_part, child, dpi, defaults, &mut current, &mut numbering)?;
             }
             "sectPr" => {
                 if final_sect.is_some() || index + 1 != children.len() {
@@ -3924,6 +5707,68 @@ fn sdt_contains_sect_pr(el: &Element) -> bool {
     el.element_children().any(sdt_contains_sect_pr)
 }
 
+
+/// Official Export of a trailing type=column in a later run reserves
+/// one typo line using that break run's size (default 11 pt when the
+/// run has no rPr), not the preceding run's size. Only a final part
+/// whose text is exactly a column break, after plain text with no
+/// other breaks or tabs, was official-exported.
+fn trailing_column_break_run_adv(
+    parts: &[InlinePart],
+    line: LineSpacing,
+) -> Result<Option<i64>, Error> {
+    if parts.len() < 2 {
+        return Ok(None);
+    }
+    let Some(InlinePart::Text {
+        text,
+        line_sz,
+        em,
+        ..
+    }) = parts.last()
+    else {
+        return Ok(None);
+    };
+    if text.as_str() != "\u{0e}" || *em != EmKind::None {
+        return Ok(None);
+    }
+    for part in &parts[..parts.len() - 1] {
+        match part {
+            InlinePart::Text { text, .. } => {
+                if text.contains('\n')
+                    || text.contains('\t')
+                    || text.contains('\u{0c}')
+                    || text.contains('\u{0e}')
+                {
+                    return Ok(None);
+                }
+            }
+            _ => return Ok(None),
+        }
+    }
+    Ok(Some(
+        line_advance_spaced(*line_sz, line)?.saturating_add(em_dot_extra_twip(*line_sz, *em)),
+    ))
+}
+
+fn apply_trailing_column_pending(
+    line: &PendingText,
+    n_cols: i64,
+    pending_column_break: &mut bool,
+    pending_column_empty_adv: &mut i64,
+) -> Result<(), Error> {
+    let Some(adv) = line.trailing_column_empty_adv else {
+        return Ok(());
+    };
+    if n_cols > 1 {
+        // Trailing type=column in a multi-column section was not official-exported.
+        return Err(unsupported());
+    }
+    *pending_column_break = true;
+    *pending_column_empty_adv = adv;
+    Ok(())
+}
+
 fn paragraph_kind(
     pkg: &Package,
     doc_part: &str,
@@ -3931,9 +5776,25 @@ fn paragraph_kind(
     dpi: RenderDpi,
     defaults: &RunFonts,
     field_ctx: Option<&FieldCtx>,
+    numbering: Option<&mut NumberingState>,
 ) -> Result<StoryItem, Error> {
+    let mut local_numbering;
+    let numbering = if let Some(state) = numbering {
+        state
+    } else {
+        local_numbering = NumberingState::load(pkg, doc_part)?;
+        &mut local_numbering
+    };
     let mut indent = 0i64;
     let mut flow = ParaFlow::default();
+    let mut style_run = StyleRunDefaults::default();
+    if let Some(ppr) = p.child_by_local("pPr") {
+        if let Some(style_id) = ppr_style_id(ppr) {
+            if style_id != "Normal" {
+                apply_para_style(pkg, doc_part, &style_id, &mut indent, &mut flow, &mut style_run)?;
+            }
+        }
+    }
     let mut runs: Vec<&Element> = Vec::new();
     let mut simples: Vec<&Element> = Vec::new();
     let mut has_math = false;
@@ -3986,10 +5847,19 @@ fn paragraph_kind(
             return Err(unsupported());
         }
         reject_unmeasured_ppr_noops(&flow, &[], indent)?;
-        return Ok(StoryItem {
-            para: StoryPara::Empty(flow),
-            floats: Vec::new(),
-        });
+        if flow.frame.is_some() {
+            // Official empty framed paragraphs were not measured.
+            return Err(unsupported());
+        }
+        return Ok(attach_para_bookmarks(
+            StoryItem {
+                para: StoryPara::Empty(flow),
+                floats: Vec::new(),
+                bookmark_names: Vec::new(),
+                bookmark_texts: Vec::new(),
+            },
+            p,
+        )?);
     }
     let mut parts: Vec<InlinePart> = Vec::new();
     let mut floats: Vec<PendingFloat> = Vec::new();
@@ -3999,11 +5869,22 @@ fn paragraph_kind(
         p,
         dpi,
         defaults,
+        &style_run,
         field_ctx,
         &mut parts,
         &mut floats,
     )?;
     merge_adjacent_plain_text(&mut parts);
+    let mut trailing_column_empty_adv = None;
+    if let Some(adv) = trailing_column_break_run_adv(&parts, flow.line)? {
+        // Official mixed-sz evidence is a single preceding Text run
+        // plus a later column-break run. Leave other pre-break mixes NI.
+        if parts.len() != 2 || !matches!(&parts[0], InlinePart::Text { .. }) {
+            return Err(unsupported());
+        }
+        parts.pop();
+        trailing_column_empty_adv = Some(adv);
+    }
     if parts.len() != 1
         && parts.iter().any(|part| {
             matches!(
@@ -4031,10 +5912,21 @@ fn paragraph_kind(
     });
     reject_unmeasured_ppr_noops(&flow, &parts, indent)?;
     if parts.is_empty() {
-        return Ok(StoryItem {
-            para: StoryPara::Empty(flow),
-            floats,
-        });
+        if flow.num_id.filter(|&id| id > 0).is_some() {
+            return Err(unsupported());
+        }
+        if flow.frame.is_some() {
+            return Err(unsupported());
+        }
+        return Ok(attach_para_bookmarks(
+            StoryItem {
+                para: StoryPara::Empty(flow),
+                floats,
+                bookmark_names: Vec::new(),
+                bookmark_texts: Vec::new(),
+            },
+            p,
+        )?);
     }
     if parts.len() == 1
         && !parts.iter().any(|p| {
@@ -4110,10 +6002,23 @@ fn paragraph_kind(
                     || text.contains('\n')
                     || text.contains('\u{0c}')
                     || text.contains('\u{0e}')
-                    || !floats.is_empty()
                 {
                     return Err(unsupported());
                 }
+            }
+        }
+        let mut list_marker = None;
+        if flow.num_id.filter(|&id| id > 0).is_some() {
+            if !floats.is_empty() {
+                // Numbering plus float wrap was not official-exported.
+                return Err(unsupported());
+            }
+            match flow.jc {
+                None | Some(AlignPara::Left) => {}
+                _ => return Err(unsupported()),
+            }
+            if !matches!(parts.first(), Some(InlinePart::Text { .. })) {
+                return Err(unsupported());
             }
         }
         let para = match parts.pop().ok_or_else(unsupported)? {
@@ -4134,8 +6039,57 @@ fn paragraph_kind(
                 line_sz,
                 vert_align,
                 w_scale_pct,
+                highlight,
+                underline,
+                strike,
+                em,
+                outline,
                 ..
-            } => StoryPara::Text(PendingText {
+            } => {
+                if (em != EmKind::None || outline || fonts.cs_on) && !floats.is_empty() {
+                    // Official em=dot, outline, or w:cs plus float wrap was not measured.
+                    return Err(unsupported());
+                }
+                if fonts.cs_on && flow.frame.is_some() {
+                    // Official w:cs plus a paragraph frame was not measured.
+                    return Err(unsupported());
+                }
+                if flow.frame.is_some()
+                    && (em != EmKind::None
+                        || outline
+                        || !floats.is_empty()
+                        || highlight.is_some()
+                        || underline != UnderlineKind::None
+                        || strike != StrikeKind::None
+                        || w_scale_pct != 100
+                        || char_spacing_twip != 0
+                        || has_no_break_hyphen
+                        || has_soft_hyphen
+                        || vert_align != VertAlign::Baseline
+                        || flow.shd_fill.is_some()
+                        || flow.pbdr.is_some()
+                        || flow.indent_first_delta != 0
+                        || flow.indent_right != 0
+                        || indent != 0)
+                {
+                    // Official framePr wrap was measured on a plain left-aligned run only.
+                    return Err(unsupported());
+                }
+                if let Some(num_id) = flow.num_id.filter(|&id| id > 0) {
+                    list_marker = Some(apply_list_pack(
+                        numbering,
+                        num_id,
+                        flow.ilvl,
+                        &mut indent,
+                        &flow,
+                        &fonts,
+                    )?);
+                    if em != EmKind::None || outline || fonts.cs_on {
+                        // Official em=dot, outline, or w:cs plus numbering was not measured.
+                        return Err(unsupported());
+                    }
+                }
+                StoryPara::Text(PendingText {
                 text,
                 sz: line_sz,
                 indent_twip: indent,
@@ -4158,6 +6112,9 @@ fn paragraph_kind(
                 jc: flow.jc,
                 indent_first_delta: flow.indent_first_delta,
                 indent_right: flow.indent_right,
+                shd_fill: flow.shd_fill,
+                pbdr: flow.pbdr,
+                frame: flow.frame,
                 tab_stop_twip: parse_default_tab_stop(pkg, doc_part)?,
                 super_script: false,
                 char_spacing_twip,
@@ -4165,16 +6122,28 @@ fn paragraph_kind(
                 has_soft_hyphen,
                 vert_align,
                 w_scale_pct,
+                highlight,
+                underline,
+                strike,
+                em,
+                outline,
                 word_wrap_off: flow.word_wrap_off,
                 contextual_spacing: flow.contextual_spacing,
-            }),
+                list_marker,
+                trailing_column_empty_adv,
+            })
+            }
             InlinePart::Image {
                 cx_emu,
                 cy_emu,
                 width_px,
                 height_px,
                 rgba,
-            } => StoryPara::Image(PendingImage {
+            } => {
+                if flow.frame.is_some() {
+                    return Err(unsupported());
+                }
+                StoryPara::Image(PendingImage {
                 indent_twip: indent,
                 before_twip: flow.before,
                 after_twip: flow.after,
@@ -4186,7 +6155,8 @@ fn paragraph_kind(
                 width_px,
                 height_px,
                 rgba,
-            }),
+            })
+            }
             InlinePart::Field { .. }
             | InlinePart::NoteRef { .. }
             | InlinePart::Math { .. }
@@ -4196,7 +6166,19 @@ fn paragraph_kind(
             | InlinePart::CommentRef { .. }
             | InlinePart::Control { .. } => return Err(unsupported()),
         };
-        return Ok(StoryItem { para, floats });
+        return Ok(attach_para_bookmarks(
+            StoryItem {
+                para,
+                floats,
+                bookmark_names: Vec::new(),
+                bookmark_texts: Vec::new(),
+            },
+            p,
+        )?);
+    }
+    if flow.num_id.filter(|&id| id > 0).is_some() {
+        // Mixed-run numbering was not official-exported.
+        return Err(unsupported());
     }
     if flow.indent_first_delta != 0 || flow.indent_right != 0 {
         return Err(unsupported());
@@ -4205,17 +6187,54 @@ fn paragraph_kind(
         matches!(
             part,
             InlinePart::Text {
-                char_spacing_twip,
                 has_no_break_hyphen,
                 has_soft_hyphen,
                 ..
-            } if *char_spacing_twip != 0
-                || *has_no_break_hyphen
-                || *has_soft_hyphen
+            } if *has_no_break_hyphen || *has_soft_hyphen
         )
     }) {
-        // Mixed-run packing around caps/spacing or hyphen marks was not official-exported.
+        // Mixed-run packing around hyphen marks was not official-exported.
         return Err(unsupported());
+    }
+    if parts.iter().any(|part| {
+        matches!(
+            part,
+            InlinePart::Text {
+                char_spacing_twip,
+                w_scale_pct,
+                highlight,
+                underline,
+                strike,
+                ..
+            } if *char_spacing_twip != 0
+                || *w_scale_pct != 100
+                || highlight.is_some()
+                || *underline != UnderlineKind::None
+                || *strike != StrikeKind::None
+        )
+    }) {
+        // Official Export paints a short non-wrapping left mixed line of
+        // w:w, spacing (including negative), wave/single underline, strike, and highlight.
+        match flow.jc {
+            None | Some(AlignPara::Left) => {}
+            _ => return Err(unsupported()),
+        }
+        if !floats.is_empty() {
+            return Err(unsupported());
+        }
+        if parts.iter().any(|part| {
+            !matches!(part, InlinePart::Text { .. })
+                || matches!(
+                    part,
+                    InlinePart::Text { text, .. }
+                        if text.contains('\t')
+                            || text.contains('\n')
+                            || text.contains('\u{0c}')
+                            || text.contains('\u{0e}')
+                )
+        }) {
+            return Err(unsupported());
+        }
     }
     let has_vert = parts.iter().any(|part| {
         matches!(
@@ -4231,11 +6250,12 @@ fn paragraph_kind(
             part,
             InlinePart::Text {
                 w_scale_pct,
+                char_spacing_twip,
                 ..
-            } if *w_scale_pct != 100
+            } if *w_scale_pct != 100 && *char_spacing_twip != 0
         )
     }) {
-        // Mixed-run packing around w:w was not official-exported.
+        // Same-run w:w plus spacing was not official-exported.
         return Err(unsupported());
     }
     if has_vert {
@@ -4243,10 +6263,9 @@ fn paragraph_kind(
             None | Some(AlignPara::Left) => {}
             _ => return Err(unsupported()),
         }
-        if !floats.is_empty()
-            || parts
-                .iter()
-                .any(|part| !matches!(part, InlinePart::Text { .. }))
+        if parts
+            .iter()
+            .any(|part| !matches!(part, InlinePart::Text { .. }))
             || parts.iter().any(|part| {
                 matches!(
                     part,
@@ -4261,7 +6280,23 @@ fn paragraph_kind(
             return Err(unsupported());
         }
     }
-    Ok(StoryItem {
+    if matches!(
+        flow.jc,
+        Some(AlignPara::Both) | Some(AlignPara::Distribute)
+    ) {
+        // Official both/distribute packing was measured on a single plain run.
+        return Err(unsupported());
+    }
+    if flow.pbdr.is_some() {
+        // Official pBdr packing was measured on a single plain run.
+        return Err(unsupported());
+    }
+    if flow.frame.is_some() {
+        // Official framePr wrap was measured on a single plain run.
+        return Err(unsupported());
+    }
+    Ok(attach_para_bookmarks(
+        StoryItem {
         para: StoryPara::Mixed(PendingMixed {
             parts,
             indent_twip: indent,
@@ -4274,15 +6309,23 @@ fn paragraph_kind(
             widow_control: flow.widow_control,
             word_wrap_off: flow.word_wrap_off,
             contextual_spacing: flow.contextual_spacing,
+            shd_fill: flow.shd_fill,
         }),
         floats,
-    })
+        bookmark_names: Vec::new(),
+        bookmark_texts: Vec::new(),
+    },
+        p,
+    )?)
 }
 
 struct FieldCtx {
     page_no: i64,
     num_pages: i64,
     section_pages: i64,
+    bookmark_pages: std::collections::HashMap<String, i64>,
+    bookmark_texts: std::collections::HashMap<String, String>,
+    bookmarks_ready: bool,
 }
 
 fn field_ctx_at(
@@ -4290,12 +6333,18 @@ fn field_ctx_at(
     page_start: i64,
     num_pages: i64,
     section_pages: i64,
+    bookmark_pages: &std::collections::HashMap<String, i64>,
+    bookmark_texts: &std::collections::HashMap<String, String>,
+    bookmarks_ready: bool,
 ) -> Result<FieldCtx, Error> {
     let index = i64::try_from(current_page(pages)).map_err(|_| unsupported())?;
     Ok(FieldCtx {
         page_no: page_start.saturating_add(index),
         num_pages,
         section_pages,
+        bookmark_pages: bookmark_pages.clone(),
+        bookmark_texts: bookmark_texts.clone(),
+        bookmarks_ready,
     })
 }
 
@@ -4359,6 +6408,30 @@ enum VertAlign {
     Sub,
     /// Shrunk small-caps glyphs keep the body typo baseline (no 80/20 twip shift).
     SameBaseline,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnderlineKind {
+    None,
+    Wave,
+    Single,
+    Double,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StrikeKind {
+    None,
+    Single,
+    Double,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EmKind {
+    None,
+    Dot,
+    Comma,
+    Circle,
+    UnderDot,
 }
 
 fn vert_align_top_twip(
@@ -4680,7 +6753,7 @@ fn load_note_defs(
         for child in el.element_children() {
             match child.local_name() {
                 "p" => {
-                    let mut item = paragraph_kind(pkg, part.as_str(), child, dpi, defaults, None)?;
+                    let mut item = paragraph_kind(pkg, part.as_str(), child, dpi, defaults, None, None)?;
                     bind_self_note_refs(&mut item.para, kind, &id);
                     if !item.floats.is_empty() {
                         return Err(unsupported());
@@ -4698,6 +6771,8 @@ fn load_note_defs(
                             0,
                         )?),
                         floats: Vec::new(),
+                        bookmark_names: Vec::new(),
+                        bookmark_texts: Vec::new(),
                     });
                 }
                 _ => return Err(unsupported()),
@@ -4898,6 +6973,10 @@ fn place_note_def(
                 *y = y.saturating_add(flow.before.max(0)).saturating_add(adv);
             }
             StoryPara::Text(text) => {
+                if text.em != EmKind::None || text.outline || text.fonts.cs_on {
+                    // Official em=dot, outline, or w:cs in a footnote/endnote body was not measured.
+                    return Err(unsupported());
+                }
                 *y = y.saturating_add(text.before_twip.max(0));
                 let sz = if text.sz_set { text.sz } else { NOTE_BODY_SZ };
                 let adv = line_advance_spaced(sz, text.line)?;
@@ -4915,6 +6994,12 @@ fn place_note_def(
                     super_script: text.super_script,
                     char_spacing_twip: 0,
                     w_scale_pct: text.w_scale_pct,
+                underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+
+            outline: false,justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
                 });
                 *y = y.saturating_add(adv).saturating_add(text.after_twip.max(0));
             }
@@ -4930,20 +7015,20 @@ fn place_note_def(
                 *y = y.saturating_add(mixed.after_twip.max(0));
             }
             StoryPara::Table(table) => {
-                let row_heights = table_row_heights(table, dpi)?;
+                let (left, laid) = laid_out_table(table, margin_left, body_w)?;
+                let row_heights = table_row_heights(&laid, dpi)?;
                 let table_h: i64 = row_heights.iter().copied().sum();
-                let left = margin_left.saturating_add(table.indent_twip.max(0));
                 page.tables.push(TableBlit {
                     left_twip: left,
                     top_twip: *y,
-                    col_widths: table.col_widths.clone(),
+                    col_widths: laid.col_widths.clone(),
                     row_heights: row_heights.clone(),
-                    fills: table.fills.clone(),
-                    borders: table.borders,
-                    merges: table.merges.clone(),
-                    cell_borders: table.cell_borders.clone(),
+                    fills: laid.fills.clone(),
+                    borders: laid.borders,
+                    merges: laid.merges.clone(),
+                    cell_borders: laid.cell_borders.clone(),
                 });
-                place_table_cells(table, left, *y, &row_heights, dpi, page)?;
+                place_table_cells(&laid, left, *y, &row_heights, dpi, page)?;
                 *y = y.saturating_add(table_h);
             }
             StoryPara::Image(img) => {
@@ -5018,6 +7103,12 @@ fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Result<Vec<Inli
                     has_soft_hyphen: false,
                     vert_align: VertAlign::Baseline,
                     w_scale_pct: 100,
+                highlight: None,
+                underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+            em: EmKind::None,
+            outline: false,
+
                 });
             }
             other => out.push(other.clone()),
@@ -5235,6 +7326,12 @@ fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<InlinePart>
                         has_soft_hyphen: false,
                         vert_align: VertAlign::Baseline,
                         w_scale_pct: 100,
+                    highlight: None,
+                    underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+            em: EmKind::None,
+            outline: false,
+
                     });
                 }
             }
@@ -5257,6 +7354,7 @@ fn clone_mixed_with_parts(mixed: &PendingMixed, parts: Vec<InlinePart>) -> Pendi
         widow_control: mixed.widow_control,
         word_wrap_off: mixed.word_wrap_off,
         contextual_spacing: mixed.contextual_spacing,
+        shd_fill: mixed.shd_fill,
     }
 }
 
@@ -5299,6 +7397,8 @@ fn resolve_table(table: &PendingTable, ctx: &FieldCtx) -> Result<PendingTable, E
     }
     Ok(PendingTable {
         indent_twip: table.indent_twip,
+        width_pct: table.width_pct,
+        jc: table.jc,
         col_widths: table.col_widths.clone(),
         margin_top: table.margin_top,
         margin_left: table.margin_left,
@@ -5336,6 +7436,23 @@ fn resolve_field_instr(instr: &str, cached: &str, ctx: &FieldCtx) -> Result<Stri
         "DATE" | "TIME" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TITLE" | "AUTHOR"
         | "LASTSAVEDBY" | "FILENAME" | "SUBJECT" | "KEYWORDS" | "COMMENTS" | "COMPANY"
         | "MANAGER" | "DOCPROPERTY" => Ok(cached.to_string()),
+        "PAGEREF" => {
+            let bookmark = field_bookmark_name(instr)?;
+            match ctx.bookmark_pages.get(&bookmark) {
+                Some(page) => Ok(page.to_string()),
+                // Forward references are filled on a later layout pass; a
+                // provisional digit keeps the first pass from failing.
+                None => Ok("0".into()),
+            }
+        }
+        "REF" => {
+            let bookmark = field_bookmark_name(instr)?;
+            match ctx.bookmark_texts.get(&bookmark) {
+                Some(text) => Ok(text.clone()),
+                None if !ctx.bookmarks_ready => Ok(String::new()),
+                None => Err(unsupported()),
+            }
+        }
         _ => Err(unsupported()),
     }
 }
@@ -5381,6 +7498,7 @@ fn field_instr_name(instr: &str) -> Result<String, Error> {
                 // 日期格式开关：本切片只用包内已保存的域结果，不按开关现场计算。
             }
             'P' if name == "FILENAME" => {}
+            'H' if name == "REF" || name == "PAGEREF" || name == "NOTEREF" => {}
             _ => return Err(unsupported()),
         }
         pending = leftover;
@@ -5398,6 +7516,94 @@ fn field_instr_name(instr: &str) -> Result<String, Error> {
 fn fld_simple_cached(el: &Element) -> String {
     element_text(el)
 }
+
+fn field_bookmark_name(instr: &str) -> Result<String, Error> {
+    let s = instr.trim();
+    let rest = s.trim_start_matches(|c: char| c.is_ascii_alphabetic()).trim_start();
+    let name = if rest.starts_with('"') {
+        let end = rest[1..].find('"').ok_or_else(unsupported)?;
+        rest[1..=end].to_string()
+    } else {
+        let end = rest
+            .find(|c: char| c.is_whitespace() || c == '\\')
+            .unwrap_or(rest.len());
+        rest[..end].to_string()
+    };
+    if name.is_empty() {
+        return Err(unsupported());
+    }
+    Ok(name)
+}
+
+fn attach_para_bookmarks(mut item: StoryItem, p: &Element) -> Result<StoryItem, Error> {
+    let (names, texts) = para_bookmarks(p)?;
+    item.bookmark_names = names;
+    item.bookmark_texts = texts;
+    Ok(item)
+}
+
+fn para_bookmarks(p: &Element) -> Result<(Vec<String>, Vec<(String, String)>), Error> {
+    let mut names = Vec::new();
+    let mut open: Vec<(String, String, String)> = Vec::new();
+    let mut texts = Vec::new();
+    for child in p.element_children() {
+        match child.local_name() {
+            "bookmarkStart" => {
+                ignore_bookmark(child)?;
+                let id = child.attr_local("id").ok_or_else(unsupported)?.to_string();
+                let name = child.attr_local("name").ok_or_else(unsupported)?.to_string();
+                if name.is_empty() {
+                    return Err(unsupported());
+                }
+                names.push(name.clone());
+                open.push((id, name, String::new()));
+            }
+            "bookmarkEnd" => {
+                ignore_bookmark(child)?;
+                let id = child.attr_local("id").ok_or_else(unsupported)?;
+                if let Some(i) = open.iter().position(|(open_id, _, _)| open_id == id) {
+                    let (_, name, text) = open.remove(i);
+                    texts.push((name, text));
+                }
+            }
+            "r" => {
+                let piece = run_bookmark_text(child);
+                for (_, _, text) in open.iter_mut() {
+                    text.push_str(&piece);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok((names, texts))
+}
+
+fn run_bookmark_text(run: &Element) -> String {
+    let mut out = String::new();
+    for child in run.element_children() {
+        match child.local_name() {
+            "t" => out.push_str(&child.text_content()),
+            "tab" => out.push('\t'),
+            "br" => out.push(' '),
+            "instrText" | "fldChar" | "drawing" | "object" | "pict" => {}
+            _ => {}
+        }
+    }
+    out
+}
+
+fn collect_story_bookmark_texts(sections: &[(Vec<StoryItem>, &Element)]) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    for (story, _) in sections {
+        for item in story {
+            for (name, text) in &item.bookmark_texts {
+                out.insert(name.clone(), text.clone());
+            }
+        }
+    }
+    out
+}
+
 
 fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
     match (a, b) {
@@ -5420,6 +7626,11 @@ fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 has_soft_hyphen,
                 vert_align,
                 w_scale_pct,
+                highlight,
+                underline,
+                strike,
+                em,
+                outline,
                 ..
             },
             InlinePart::Text {
@@ -5440,6 +7651,11 @@ fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 has_soft_hyphen: soft2,
                 vert_align: vert_align2,
                 w_scale_pct: w_scale_pct2,
+                highlight: highlight2,
+                underline: underline2,
+                strike: strike2,
+                em: em2,
+                outline: outline2,
                 ..
             },
         ) => {
@@ -5461,6 +7677,11 @@ fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && has_soft_hyphen == soft2
                 && vert_align == vert_align2
                 && w_scale_pct == w_scale_pct2
+                && highlight == highlight2
+                && underline == underline2
+                && strike == strike2
+                && em == em2
+                && outline == outline2
         }
         _ => false,
     }
@@ -5509,6 +7730,11 @@ fn push_resolved_text(
     vanish: bool,
     small_caps: bool,
     w_scale_pct: u32,
+    highlight: Option<[u8; 3]>,
+    underline: UnderlineKind,
+    strike: StrikeKind,
+    em: EmKind,
+    outline: bool,
 ) -> Result<(), Error> {
     if text.chars().any(|ch| ch.is_control() && ch != '\n' && ch != '\t' && ch != '\u{0c}' && ch != '\u{0e}') {
         return Err(unsupported());
@@ -5543,10 +7769,55 @@ fn push_resolved_text(
     {
         return Err(unsupported());
     }
-    if w_scale_pct != 100 && sz != DEFAULT_SZ {
+    if underline == UnderlineKind::Wave && sz != DEFAULT_SZ && sz != 28 {
         return Err(unsupported());
     }
-    if w_scale_pct != 100
+    // Official double underline was measured at 11 / 14 / 28 pt only.
+    // Do not invent interpolation: 28 pt slots do not follow an 11-14 linear extension.
+    if underline == UnderlineKind::Double && sz != DEFAULT_SZ && sz != 28 && sz != 56 {
+        return Err(unsupported());
+    }
+    if underline == UnderlineKind::Wave
+        && (w_scale_pct != 100
+            || caps
+            || small_caps
+            || vert_align != VertAlign::Baseline
+            || vanish)
+    {
+        return Err(unsupported());
+    }
+    // Official ExportAsFixedFormat: strike/dstrike stacked with single, double,
+    // or wave underline keeps the typo origin and uses the same slots as each
+    // mark alone (measured unwrapped left Hello at 11/14/16/28 pt for single,
+    // 11/14/28 pt for double, 11/14 pt for wave; run color; firstLine only
+    // shifts x). Do not invent a shifted stack.
+    if (underline == UnderlineKind::Wave
+        || underline == UnderlineKind::Single
+        || underline == UnderlineKind::Double)
+        && strike != StrikeKind::None
+        && (highlight.is_some()
+            || em != EmKind::None
+            || outline
+            || char_spacing_twip != 0
+            || has_no_break_hyphen
+            || has_soft_hyphen)
+    {
+        // Official stacked marks were measured on a plain run only.
+        return Err(unsupported());
+    }
+    if strike != StrikeKind::None
+        && (w_scale_pct != 100
+            || caps
+            || small_caps
+            || vert_align != VertAlign::Baseline
+            || vanish)
+    {
+        return Err(unsupported());
+    }
+    if (w_scale_pct != 100
+        || highlight.is_some()
+        || underline != UnderlineKind::None
+        || strike != StrikeKind::None)
         && (text.contains('\t')
             || text.contains('\n')
             || text.contains('\u{0c}')
@@ -5554,7 +7825,54 @@ fn push_resolved_text(
     {
         return Err(unsupported());
     }
+    if fonts.cs_on
+        && (em != EmKind::None
+            || outline
+            || highlight.is_some()
+            || underline != UnderlineKind::None
+            || strike != StrikeKind::None
+            || vert_align != VertAlign::Baseline
+            || caps
+            || small_caps
+            || vanish
+            || char_spacing_twip != 0
+            || w_scale_pct != 100
+            || has_no_break_hyphen
+            || has_soft_hyphen)
+    {
+        // Official w:cs was measured on a plain run (plus firstLine, wrap, color, bold/italic via bCs/iCs).
+        return Err(unsupported());
+    }
+    reject_unmeasured_cs_text(fonts, &text)?;
+    if em != EmKind::None
+        && (w_scale_pct != 100
+            || caps
+            || small_caps
+            || vert_align != VertAlign::Baseline
+            || vanish
+            || highlight.is_some()
+            || underline != UnderlineKind::None
+            || strike != StrikeKind::None
+            || char_spacing_twip != 0
+            || has_no_break_hyphen
+            || has_soft_hyphen
+            || text.contains('\t')
+            || text.contains('\n')
+            || text.contains('\u{0c}')
+            || text.contains('\u{0e}'))
+    {
+        // Official em marks were measured on a plain unwrapped or wrapping
+        // left-aligned run only. Do not invent a stack with other typography.
+        return Err(unsupported());
+    }
+    if matches!(em, EmKind::Comma | EmKind::Circle) && (sz != DEFAULT_SZ || bold || italic) {
+        // Official comma/circle at other sizes or bold switched the mark face.
+        return Err(unsupported());
+    }
     if small_caps {
+        if outline {
+            return Err(unsupported());
+        }
         if sz != DEFAULT_SZ {
             return Err(unsupported());
         }
@@ -5590,6 +7908,11 @@ fn push_resolved_text(
         has_soft_hyphen,
         vert_align,
         w_scale_pct,
+        highlight,
+        underline,
+        strike,
+        em,
+        outline,
     });
     Ok(())
 }
@@ -5639,6 +7962,12 @@ fn push_small_caps_parts(
                 VertAlign::Baseline
             },
             w_scale_pct: 100,
+        highlight: None,
+        underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+            em: EmKind::None,
+            outline: false,
+
         });
     };
     for ch in text.chars() {
@@ -5686,7 +8015,7 @@ fn emit_field_part(
         let text = resolve_field_instr(instr, cached, ctx)?;
         push_resolved_text(
             parts, text, sz, fonts, color, color_set, bold, bold_set, italic, italic_set, sz_set, fonts_set,
-            false, 0, false, false, VertAlign::Baseline, false, false, 100,
+            false, 0, false, false, VertAlign::Baseline, false, false, 100, None, UnderlineKind::None, StrikeKind::None, EmKind::None, false,
         )
     } else {
         let _ = resolve_field_instr(
@@ -5696,6 +8025,9 @@ fn emit_field_part(
                 page_no: 1,
                 num_pages: 1,
                 section_pages: 1,
+                bookmark_pages: std::collections::HashMap::new(),
+                bookmark_texts: std::collections::HashMap::new(),
+                bookmarks_ready: false,
             },
         )?;
         parts.push(InlinePart::Field {
@@ -5722,6 +8054,7 @@ fn push_para_parts_with_fields(
     p: &Element,
     dpi: RenderDpi,
     defaults: &RunFonts,
+    style_run: &StyleRunDefaults,
     ctx: Option<&FieldCtx>,
     parts: &mut Vec<InlinePart>,
     floats: &mut Vec<PendingFloat>,
@@ -5729,8 +8062,34 @@ fn push_para_parts_with_fields(
     let mut open: Option<(String, bool, String)> = None;
     let mut pending: Vec<&Element> = p.element_children().collect();
     let mut i = 0;
+    let mut reverse_next_run = false;
     while i < pending.len() {
         let child = pending[i];
+        if child.local_name() == "bdo" && accept_bdo(child)? {
+            // Official bdo=rtl on a short unwrapped left-aligned Latin run
+            // paints characters in reverse visual order in the same typo box.
+            // Do not invent glyph mirroring, dir=rtl, or unmeasured stacks.
+            if reverse_next_run {
+                return Err(unsupported());
+            }
+            if !para_jc_is_left_or_default(p) {
+                return Err(unsupported());
+            }
+            let others_ok = p.element_children().all(|sib| {
+                let name = sib.local_name();
+                name == "pPr" || std::ptr::eq(sib, child)
+            });
+            if !others_ok {
+                return Err(unsupported());
+            }
+            let kids: Vec<&Element> = child.element_children().collect();
+            if kids.len() != 1 || kids[0].local_name() != "r" {
+                return Err(unsupported());
+            }
+            pending.splice(i..=i, kids);
+            reverse_next_run = true;
+            continue;
+        }
         if let Some(inners) = unwrap_inline_markup(child)? {
             pending.splice(i..=i, inners);
             continue;
@@ -5822,22 +8181,30 @@ fn push_para_parts_with_fields(
                 )?;
             }
             "r" => {
-                let mut sz = DEFAULT_SZ;
-                let mut fonts = defaults.clone();
-                let mut color = [0u8, 0, 0];
-                let mut color_set = false;
-                let mut bold = false;
-                let mut bold_set = false;
-                let mut italic = false;
-                let mut italic_set = false;
-                let mut sz_set = false;
-                let mut fonts_set = false;
+                let mut sz = style_run.sz.unwrap_or(DEFAULT_SZ);
+                let mut fonts = style_run
+                    .fonts
+                    .clone()
+                    .unwrap_or_else(|| defaults.clone());
+                let mut color = style_run.color.unwrap_or([0, 0, 0]);
+                let mut color_set = style_run.color.is_some();
+                let mut bold = style_run.bold.unwrap_or(false);
+                let mut bold_set = style_run.bold.is_some();
+                let mut italic = style_run.italic.unwrap_or(false);
+                let mut italic_set = style_run.italic.is_some();
+                let mut sz_set = style_run.sz.is_some();
+                let mut fonts_set = style_run.fonts.is_some();
                 let mut caps = false;
                 let mut spacing_twip = 0i64;
                 let mut vert_align = VertAlign::Baseline;
                 let mut vanish = false;
                 let mut small_caps = false;
                 let mut w_scale_pct = 100u32;
+                let mut highlight = None;
+                let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
+                let mut em = EmKind::None;
+                let mut outline = false;
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
                 let mut pending_text = String::new();
@@ -5863,7 +8230,12 @@ fn push_para_parts_with_fields(
                             &mut vanish,
                             &mut small_caps,
                             &mut w_scale_pct,
-                        )?,
+                            &mut highlight,
+                            &mut underline,
+        &mut strike,
+                        &mut em,
+
+                        &mut outline,)?,
                         "fldChar" => {
                             handled_field = true;
                             match grandchild.attr_local("fldCharType").unwrap_or("") {
@@ -5938,7 +8310,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike, em, outline,
                                 )?;
                                 saw_text = false;
                             }
@@ -5977,7 +8349,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike, em, outline,
                                 )?;
                                 saw_text = false;
                             }
@@ -6036,7 +8408,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike, em, outline,
                                 )?;
                                 saw_text = false;
                             }
@@ -6077,7 +8449,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike, em, outline,
                                 )?;
                                 saw_text = false;
                             }
@@ -6101,7 +8473,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike, em, outline,
                                 )?;
                                 saw_text = false;
                             }
@@ -6125,7 +8497,7 @@ fn push_para_parts_with_fields(
                                     italic_set,
                                     sz_set,
                                     fonts_set,
-                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct,
+                                    caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike, em, outline,
                                 )?;
                                 saw_text = false;
                             }
@@ -6211,6 +8583,33 @@ fn push_para_parts_with_fields(
                 if handled_field && (caps || spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100) {
                     return Err(unsupported());
                 }
+                if reverse_next_run {
+                    if handled_field
+                        || !saw_text
+                        || caps
+                        || spacing_twip != 0
+                        || has_no_break_hyphen
+                        || has_soft_hyphen
+                        || vert_align != VertAlign::Baseline
+                        || vanish
+                        || small_caps
+                        || w_scale_pct != 100
+                        || highlight.is_some()
+                        || underline != UnderlineKind::None
+                        || strike != StrikeKind::None
+                        || em != EmKind::None
+                        || outline
+                        || fonts.cs_on
+                    {
+                        // Official bdo=rtl was measured on a plain run only.
+                        return Err(unsupported());
+                    }
+                    if !bdo_rtl_text_allowed(&pending_text) {
+                        return Err(unsupported());
+                    }
+                    pending_text = pending_text.chars().rev().collect();
+                    reverse_next_run = false;
+                }
                 if !handled_field && saw_text {
                     push_resolved_text(
                         parts,
@@ -6225,7 +8624,7 @@ fn push_para_parts_with_fields(
                         italic_set,
                         sz_set,
                         fonts_set,
-                        caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct,
+                        caps, spacing_twip, has_no_break_hyphen, has_soft_hyphen, vert_align, vanish, small_caps, w_scale_pct, highlight, underline, strike, em, outline,
                     )?;
                 }
             }
@@ -6233,6 +8632,9 @@ fn push_para_parts_with_fields(
         }
     }
     if open.is_some() {
+        return Err(unsupported());
+    }
+    if reverse_next_run {
         return Err(unsupported());
     }
     Ok(())
@@ -6263,6 +8665,11 @@ fn push_run_parts(
     let mut vanish = false;
     let mut small_caps = false;
     let mut w_scale_pct = 100u32;
+                let mut highlight = None;
+                let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
+                let mut em = EmKind::None;
+                let mut outline = false;
     let _has_no_break_hyphen = false;
     let _has_soft_hyphen = false;
     let mut pending_text = String::new();
@@ -6287,7 +8694,12 @@ fn push_run_parts(
                 &mut vanish,
                 &mut small_caps,
                 &mut w_scale_pct,
-            )?,
+                &mut highlight,
+                &mut underline,
+        &mut strike,
+            &mut em,
+
+            &mut outline,)?,
             "t" => {
                 saw_text = true;
                 pending_text.push_str(&element_text(child));
@@ -6317,6 +8729,12 @@ fn push_run_parts(
                             has_soft_hyphen: false,
                             vert_align: VertAlign::Baseline,
                             w_scale_pct: 100,
+                        highlight: None,
+                        underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+                        em: EmKind::None,
+            outline: false,
+
                         });
                     }
                     saw_text = false;
@@ -6367,6 +8785,12 @@ fn push_run_parts(
                 has_soft_hyphen: false,
                 vert_align: VertAlign::Baseline,
                 w_scale_pct: 100,
+            highlight: None,
+            underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+            em: EmKind::None,
+            outline: false,
+
             });
         }
     }
@@ -6529,6 +8953,14 @@ fn reject_unmeasured_ppr_noops(
             _ => special = true,
         }
     }
+    if flow.pbdr.is_some() {
+        if parts.is_empty() || special || text_parts != 1 {
+            return Err(unsupported());
+        }
+        if flow.text_dir_tbrl || flow.text_align_shift {
+            return Err(unsupported());
+        }
+    }
     if (flow.auto_space_present || flow.ea_punct_present)
         && texts.chars().any(is_east_asia_char)
     {
@@ -6593,6 +9025,38 @@ fn accept_dir_ltr(el: &Element) -> Result<(), Error> {
         "ltr" => Ok(()),
         _ => Err(unsupported()),
     }
+}
+
+fn accept_bdo(el: &Element) -> Result<bool, Error> {
+    // Official bdo=ltr is typo-identical to omitted. Official bdo=rtl reverses
+    // the contained characters in the same typo box; glyphs are not mirrored.
+    if el.attrs.iter().any(|(name, _)| local_of(name) != "val") {
+        return Err(unsupported());
+    }
+    match el.attr_local("val").unwrap_or("") {
+        "ltr" => Ok(false),
+        "rtl" => Ok(true),
+        _ => Err(unsupported()),
+    }
+}
+
+fn para_jc_is_left_or_default(p: &Element) -> bool {
+    let Some(ppr) = p.child_by_local("pPr") else {
+        return true;
+    };
+    let Some(jc) = ppr.child_by_local("jc") else {
+        return true;
+    };
+    matches!(jc.attr_local("val").unwrap_or(""), "" | "left" | "start")
+}
+
+fn bdo_rtl_text_allowed(text: &str) -> bool {
+    // Official Export was measured on short Latin letters, spaces, and '!'.
+    // Do not invent digit / East-Asian / other-punctuation packing.
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|ch| ch.is_ascii_alphabetic() || ch == ' ' || ch == '!')
 }
 
 fn accept_named_wrapper(el: &Element, required: &[&str]) -> Result<(), Error> {
@@ -6815,13 +9279,14 @@ fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-fn accept_num_pr_noop(el: &Element) -> Result<(), Error> {
+fn accept_num_pr(el: &Element, flow: &mut ParaFlow) -> Result<(), Error> {
     // Official Export of numPr without a numId on a short Latin Hello is a no-op.
-    // A numId would apply list packing and is not invented. fitText was measured
-    // and is not invented.
+    // A numId applies list packing from numbering.xml.
     if !el.attrs.is_empty() {
         return Err(unsupported());
     }
+    let mut num_id: Option<u32> = None;
+    let mut ilvl: Option<u32> = None;
     for child in el.element_children() {
         match child.local_name() {
             "ilvl" => {
@@ -6830,9 +9295,31 @@ fn accept_num_pr_noop(el: &Element) -> Result<(), Error> {
                 }
                 let mut seen = false;
                 for (name, value) in child.attrs.iter() {
-                    if local_of(name) != "val" || seen || value != "0" {
+                    if local_of(name) != "val" || seen {
                         return Err(unsupported());
                     }
+                    let n: u32 = value.parse().map_err(|_| unsupported())?;
+                    if n > 8 {
+                        return Err(unsupported());
+                    }
+                    // Without a numId, only ilvl=0 stays the official no-op.
+                    ilvl = Some(n);
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "numId" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    num_id = Some(value.parse().map_err(|_| unsupported())?);
                     seen = true;
                 }
                 if !seen {
@@ -6869,6 +9356,13 @@ fn accept_num_pr_noop(el: &Element) -> Result<(), Error> {
             _ => return Err(unsupported()),
         }
     }
+    if let Some(id) = num_id {
+        flow.num_id = Some(id);
+        flow.ilvl = ilvl.unwrap_or(0);
+    } else if ilvl.is_some_and(|n| n != 0) {
+        // Official ilvl-only no-op was measured only for val=0.
+        return Err(unsupported());
+    }
     Ok(())
 }
 
@@ -6886,12 +9380,17 @@ fn accept_tbl_pr_ex_noop(el: &Element) -> Result<(), Error> {
 }
 
 /// Official Export of these wrappers on a short Latin Hello is a no-op, except
-/// `del`, which official omits entirely (no revision chrome). `bdo` rtl packing
-/// was measured and is not invented.
+/// `del`, which official omits entirely (no revision chrome). Official `bdo`
+/// val=rtl reverses the contained characters in the same typo box; that packing
+/// is applied in push_para_parts_with_fields, not invented as a glyph mirror.
 fn unwrap_inline_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>, Error> {
     Ok(Some(match el.local_name() {
-        "dir" | "bdo" => {
+        "dir" => {
             accept_dir_ltr(el)?;
+            el.element_children().collect()
+        }
+        "bdo" => {
+            let _ = accept_bdo(el)?;
             el.element_children().collect()
         }
         "smartTag" | "customXml" => {
@@ -6912,7 +9411,7 @@ fn unwrap_inline_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>,
             out
         }
         "hyperlink" => {
-            accept_hyperlink_anchor(el)?;
+            accept_hyperlink_paint(el)?;
             el.element_children().collect()
         }
         "ins" | "moveTo" | "conflictIns" | "conflictDel" => {
@@ -6953,15 +9452,18 @@ fn accept_wrapper_pr(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-fn accept_hyperlink_anchor(el: &Element) -> Result<(), Error> {
-    let mut anchor = false;
+fn accept_hyperlink_paint(el: &Element) -> Result<(), Error> {
+    // Official Export unwraps anchor-only links and r:id+tooltip links to their
+    // children. No underline or theme color is invented.
+    let mut target = false;
     for (n, value) in el.attrs.iter() {
         match local_of(n) {
-            "anchor" if !value.is_empty() && !anchor => anchor = true,
+            "anchor" | "id" if !value.is_empty() => target = true,
+            "tooltip" => {}
             _ => return Err(unsupported()),
         }
     }
-    if !anchor {
+    if !target {
         return Err(unsupported());
     }
     Ok(())
@@ -7287,7 +9789,8 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                         return Err(unsupported());
                     }
                     seen_val = true;
-                    if value != "0" {
+                    let n: i64 = value.parse().map_err(|_| unsupported())?;
+                    if n < 0 || n > 8 {
                         return Err(unsupported());
                     }
                 }
@@ -7344,7 +9847,7 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                         return Err(unsupported());
                     }
                     seen_val = true;
-                    if value != "Normal" {
+                    if value.is_empty() {
                         return Err(unsupported());
                     }
                 }
@@ -7400,57 +9903,13 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
                 }
             }
             "framePr" => {
-                // Official dropCap=none with no other attrs is a no-op. Other framePr,
-                // including a wrap-around frame that was identical on this short Hello,
-                // is not invented as general framed layout.
-                if child.element_children().next().is_some() {
+                if flow.frame.is_some() {
                     return Err(unsupported());
                 }
-                let mut seen_drop = false;
-                for (name, value) in child.attrs.iter() {
-                    if local_of(name) != "dropCap" {
-                        return Err(unsupported());
-                    }
-                    if seen_drop {
-                        return Err(unsupported());
-                    }
-                    seen_drop = true;
-                    if value != "none" {
-                        return Err(unsupported());
-                    }
-                }
-                if !seen_drop {
-                    return Err(unsupported());
-                }
+                flow.frame = parse_para_frame(child)?;
             }
             "pBdr" => {
-                // Official all-nil top/left/bottom/right is pixel-identical to omitted.
-                for side in child.element_children() {
-                    match side.local_name() {
-                        "top" | "left" | "bottom" | "right" => {
-                            if side.element_children().next().is_some() {
-                                return Err(unsupported());
-                            }
-                            let mut seen_val = false;
-                            for (name, value) in side.attrs.iter() {
-                                if local_of(name) != "val" {
-                                    return Err(unsupported());
-                                }
-                                if seen_val {
-                                    return Err(unsupported());
-                                }
-                                seen_val = true;
-                                if value != "nil" {
-                                    return Err(unsupported());
-                                }
-                            }
-                            if !seen_val {
-                                return Err(unsupported());
-                            }
-                        }
-                        _ => return Err(unsupported()),
-                    }
-                }
+                flow.pbdr = parse_para_borders(child)?;
             }
             "textDirection" => {
                 if child.element_children().next().is_some() {
@@ -7477,9 +9936,9 @@ fn parse_plain_ppr(ppr: &Element, indent: &mut i64, flow: &mut ParaFlow) -> Resu
             }
             // Paragraph-mark rPr does not paint body runs. Official color and 16 pt
             // on the mark are pixel-identical to omitted on a short Latin Hello.
-            "numPr" => accept_num_pr_noop(child)?,
+            "numPr" => accept_num_pr(child, flow)?,
             "textboxTightWrap" => accept_textbox_tight_wrap(child)?,
-            "shd" => accept_shd_clear_or_nil(child)?,
+            "shd" => flow.shd_fill = parse_para_shd(child)?,
             "tabs" => accept_empty_tabs(child)?,
             "pPrChange" => {
                 // Official Export ignores historic pPr; property-change packing is not invented.
@@ -7519,6 +9978,11 @@ fn parse_plain_rpr(
     vanish: &mut bool,
     small_caps: &mut bool,
     w_scale_pct: &mut u32,
+    highlight: &mut Option<[u8; 3]>,
+    underline: &mut UnderlineKind,
+    strike: &mut StrikeKind,
+    em: &mut EmKind,
+    outline: &mut bool,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
     let mut bold_cs: Option<bool> = None;
@@ -7578,15 +10042,15 @@ fn parse_plain_rpr(
                 }
             }
             "cs" => {
-                // Official cs=off is pixel-identical to omitted. On (Times New Roman
-                // at ~9.96 pt and a lower baseline) was measured and is not invented.
-                if parse_on_off(child, true)? {
-                    return Err(unsupported());
-                }
+                // Official cs=off is pixel-identical to omitted.
+                fonts.cs_on = parse_on_off(child, true)?;
             }
             // Official outline/shadow/emboss/imprint off is pixel-identical to omitted.
-            // On packing (outline ink is taller and hollow) was measured and is not invented.
-            "outline" | "shadow" | "emboss" | "imprint" => {
+            // Official outline on is a 0.14 pt unfilled glyph stroke in the run color.
+            "outline" => {
+                *outline = parse_on_off(child, true)?;
+            }
+            "shadow" | "emboss" | "imprint" => {
                 if parse_on_off(child, true)? {
                     return Err(unsupported());
                 }
@@ -7672,6 +10136,22 @@ fn parse_plain_rpr(
                     return Err(unsupported());
                 }
             }
+            "strike" => {
+                if parse_on_off(child, true)? {
+                    if *strike == StrikeKind::Double {
+                        return Err(unsupported());
+                    }
+                    *strike = StrikeKind::Single;
+                }
+            }
+            "dstrike" => {
+                if parse_on_off(child, true)? {
+                    if *strike == StrikeKind::Single {
+                        return Err(unsupported());
+                    }
+                    *strike = StrikeKind::Double;
+                }
+            }
             "em" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
@@ -7685,10 +10165,14 @@ fn parse_plain_rpr(
                         return Err(unsupported());
                     }
                     seen_val = true;
-                    // Official em=none is a no-op. Other values, including dot, stay NI.
-                    if value != "none" {
-                        return Err(unsupported());
-                    }
+                    *em = match value.as_str() {
+                        "none" => EmKind::None,
+                        "dot" => EmKind::Dot,
+                        "comma" => EmKind::Comma,
+                        "circle" => EmKind::Circle,
+                        "underDot" => EmKind::UnderDot,
+                        _ => return Err(unsupported()),
+                    };
                 }
                 if !seen_val {
                     return Err(unsupported());
@@ -7701,6 +10185,44 @@ fn parse_plain_rpr(
             "vanish" => *vanish = parse_on_off(child, true)?,
             "caps" => *caps = parse_on_off(child, true)?,
             "smallCaps" => *small_caps = parse_on_off(child, true)?,
+            "highlight" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                    *highlight = parse_highlight_color(value)?;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "u" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                    *underline = match value.as_str() {
+                        "wave" => UnderlineKind::Wave,
+                        "single" => UnderlineKind::Single,
+                        "double" => UnderlineKind::Double,
+                        "none" => UnderlineKind::None,
+                        _ => return Err(unsupported()),
+                    };
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
             "w" => {
                 let raw = child.attr_local("val").ok_or_else(unsupported)?;
                 let n: u32 = raw.parse().map_err(|_| unsupported())?;
@@ -7747,9 +10269,6 @@ fn parse_plain_rpr(
                     }
                     seen_val = true;
                     let n = parse_twip(value)?;
-                    if n < 0 {
-                        return Err(unsupported());
-                    }
                     *spacing_twip = n;
                 }
                 if !seen_val {
@@ -7798,29 +10317,48 @@ fn parse_plain_rpr(
             _ => return Err(unsupported()),
         }
     }
-    if let Some(other) = bold_cs {
-        if *bold_set {
-            if other != *bold {
+    if fonts.cs_on {
+        // Official cs on uses szCs (10 pt / sz=20 when szCs is missing, even if
+        // Latin w:sz is 14 or 28 pt), the cs font slot (Times New Roman when
+        // rFonts/@cs is missing; ascii/hAnsi is ignored), and bCs/iCs (Latin
+        // w:b / w:i are ignored). Typo baseline is the face typo ascent at that
+        // size; a baseline shift is not invented.
+        *sz = sz_cs.unwrap_or(DEFAULT_CS_SZ);
+        *sz_set = true;
+        *bold = bold_cs.unwrap_or(false);
+        *bold_set = true;
+        *italic = italic_cs.unwrap_or(false);
+        *italic_set = true;
+        if fonts.cs.is_empty() {
+            fonts.ascii = DEFAULT_CS_FONT.into();
+        } else {
+            fonts.ascii = fonts.cs.clone();
+        }
+    } else {
+        if let Some(other) = bold_cs {
+            if *bold_set {
+                if other != *bold {
+                    return Err(unsupported());
+                }
+            } else {
+                *bold = other;
+                *bold_set = true;
+            }
+        }
+        if let Some(other) = italic_cs {
+            if *italic_set {
+                if other != *italic {
+                    return Err(unsupported());
+                }
+            } else {
+                *italic = other;
+                *italic_set = true;
+            }
+        }
+        if let Some(other) = sz_cs {
+            if other != *sz {
                 return Err(unsupported());
             }
-        } else {
-            *bold = other;
-            *bold_set = true;
-        }
-    }
-    if let Some(other) = italic_cs {
-        if *italic_set {
-            if other != *italic {
-                return Err(unsupported());
-            }
-        } else {
-            *italic = other;
-            *italic_set = true;
-        }
-    }
-    if let Some(other) = sz_cs {
-        if other != *sz {
-            return Err(unsupported());
         }
     }
     if *vert_align != VertAlign::Baseline {
@@ -7855,9 +10393,6 @@ fn parse_plain_rpr(
         }
     }
     if *w_scale_pct != 100 {
-        if *sz != DEFAULT_SZ {
-            return Err(unsupported());
-        }
         if *caps
             || *small_caps
             || *spacing_twip != 0
@@ -7873,7 +10408,66 @@ fn parse_plain_rpr(
             return Err(unsupported());
         }
     }
+    if *underline == UnderlineKind::Wave {
+        if *sz != DEFAULT_SZ && *sz != 28 {
+            return Err(unsupported());
+        }
+        if *w_scale_pct != 100
+            || *caps
+            || *small_caps
+            || *vert_align != VertAlign::Baseline
+            || *vanish
+        {
+            return Err(unsupported());
+        }
+    }
+    if *underline == UnderlineKind::Double && *sz != DEFAULT_SZ && *sz != 28 && *sz != 56 {
+        return Err(unsupported());
+    }
+    // Official ExportAsFixedFormat: strike/dstrike stacked with single, double,
+    // or wave underline keeps the typo origin and uses the same slots as each
+    // mark alone (measured unwrapped left Hello at 11/14/16/28 pt for single,
+    // 11/14/28 pt for double, 11/14 pt for wave; run color; firstLine only
+    // shifts x). Do not invent a shifted stack. Extra typography stacked with
+    // both marks is rejected in push_resolved_text.
+    if *strike != StrikeKind::None {
+        if *w_scale_pct != 100
+            || *caps
+            || *small_caps
+            || *vert_align != VertAlign::Baseline
+            || *vanish
+        {
+            return Err(unsupported());
+        }
+    }
     Ok(())
+}
+
+fn parse_highlight_color(val: &str) -> Result<Option<[u8; 3]>, Error> {
+    // Official ExportAsFixedFormat typo-band fill mode (96 dpi). Do not
+    // invent unmeasured ST_HighlightColor values or a CSS/ECMA palette
+    // that differs from these official RGB (darkBlue 0,0,138 not 139;
+    // darkGreen 0,99,0; lightGray 210,210,210).
+    Ok(Some(match val {
+        "yellow" => [255, 255, 0],
+        "green" => [0, 255, 0],
+        "cyan" => [0, 255, 255],
+        "magenta" => [255, 0, 255],
+        "blue" => [0, 0, 255],
+        "red" => [255, 0, 0],
+        "darkBlue" => [0, 0, 138],
+        "darkCyan" => [0, 138, 138],
+        "darkGreen" => [0, 99, 0],
+        "darkMagenta" => [128, 0, 128],
+        "darkRed" => [138, 0, 0],
+        "darkYellow" => [128, 128, 0],
+        "darkGray" => [169, 169, 169],
+        "lightGray" => [210, 210, 210],
+        "black" => [0, 0, 0],
+        "white" => [255, 255, 255],
+        "none" => return Ok(None),
+        _ => return Err(unsupported()),
+    }))
 }
 
 fn parse_sz(el: &Element) -> Result<u32, Error> {
@@ -7962,7 +10556,7 @@ fn sect_is_plain(sect: &Element, _has_text: bool) -> bool {
             "cols" => parse_sect_cols_child(child).is_ok(),
             "footnotePr" | "endnotePr" => sect_note_pr_is_plain(child),
             "sectPrChange" => sect_pr_change_is_plain(child),
-            "pgBorders" => pg_borders_all_nil(child),
+            "pgBorders" => parse_pg_borders(child).is_ok(),
             _ => false,
         })
 }
@@ -8043,7 +10637,11 @@ fn apply_rfonts_attrs(rfonts: &Element, fonts: &mut RunFonts) -> Result<(), Erro
                 reject_theme_font(value)?;
                 fonts.east_asia = value.to_string();
             }
-            "cs" | "hint" => {}
+            "cs" => {
+                reject_theme_font(value)?;
+                fonts.cs = value.to_string();
+            }
+            "hint" => {}
             _ => return Err(unsupported()),
         }
     }
@@ -8218,6 +10816,12 @@ fn place_comment_balloons(
                     super_script: false,
                     char_spacing_twip: 0,
                     w_scale_pct: 100,
+                underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+
+            outline: false,justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
                 });
                 ty = ty.saturating_add(author_adv);
             }
@@ -8238,6 +10842,12 @@ fn place_comment_balloons(
                     super_script: false,
                     char_spacing_twip: 0,
                     w_scale_pct: 100,
+                underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+
+            outline: false,justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
                 });
                 ty = ty.saturating_add(text_adv);
             }
@@ -8286,6 +10896,9 @@ fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
             paint_image(&mut rgb, width, height, img, layout.dpi)?;
         }
         if let Some(header) = layout.headers.get(idx) {
+            for fill in &header.fills {
+                paint_rule(&mut rgb, width, height, fill, layout.dpi)?;
+            }
             for tbl in &header.tables {
                 paint_table(&mut rgb, width, height, tbl, layout.dpi)?;
             }
@@ -8307,6 +10920,9 @@ fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
             }
         }
         if let Some(footer) = layout.footers.get(idx) {
+            for fill in &footer.fills {
+                paint_rule(&mut rgb, width, height, fill, layout.dpi)?;
+            }
             for tbl in &footer.tables {
                 paint_table(&mut rgb, width, height, tbl, layout.dpi)?;
             }
@@ -8449,7 +11065,17 @@ fn paint_text(
     }
     let mut x = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
     let y = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
-    if line.char_spacing_twip == 0 {
+    if line.outline
+        && (line.char_spacing_twip != 0
+            || line.w_scale_pct != 100
+            || line.justify != JustifyPaint::None
+            || line.underline != UnderlineKind::None
+            || line.strike != StrikeKind::None)
+    {
+        // Official outline was measured on a plain run only.
+        return Err(unsupported());
+    }
+    if line.char_spacing_twip == 0 && line.justify == JustifyPaint::None {
         let mut buf = String::new();
         let mut current_is_ea: Option<bool> = None;
         for ch in line.text.chars() {
@@ -8461,9 +11087,15 @@ fn paint_text(
                     &ascii
                 };
                 let adv = face.typo_width(&buf) * scale_x;
-                face.draw_hscaled(&buf, x, y, scale_x, line.color, |px, py, color, cov| {
-                    blend(rgb, width, height, px, py, color, cov);
-                });
+                if line.outline {
+                    face.draw_outline(&buf, x, y, line.color, |px, py, color, cov| {
+                        blend(rgb, width, height, px, py, color, cov);
+                    });
+                } else {
+                    face.draw_hscaled(&buf, x, y, scale_x, line.color, |px, py, color, cov| {
+                        blend(rgb, width, height, px, py, color, cov);
+                    });
+                }
                 x += adv;
                 buf.clear();
             }
@@ -8476,28 +11108,347 @@ fn paint_text(
             } else {
                 &ascii
             };
-            face.draw_hscaled(&buf, x, y, scale_x, line.color, |px, py, color, cov| {
-                blend(rgb, width, height, px, py, color, cov);
-            });
+            if line.outline {
+                face.draw_outline(&buf, x, y, line.color, |px, py, color, cov| {
+                    blend(rgb, width, height, px, py, color, cov);
+                });
+            } else {
+                face.draw_hscaled(&buf, x, y, scale_x, line.color, |px, py, color, cov| {
+                    blend(rgb, width, height, px, py, color, cov);
+                });
+            }
         }
+        paint_wave_underline(rgb, width, height, line, &ascii, dpi)?;
+    paint_run_bars(rgb, width, height, line, &ascii, dpi)?;
         return Ok(());
     }
     let x0 = x;
     let mut prefix = String::new();
-    for (i, ch) in line.text.chars().enumerate() {
-        let face = if is_east_asia_char(ch) {
+    let chars: Vec<char> = line.text.chars().collect();
+    for (i, ch) in chars.iter().enumerate() {
+        let face = if is_east_asia_char(*ch) {
             east.as_ref().unwrap_or(&ascii)
         } else {
             &ascii
         };
-        let xch = x0 + typo_width_mixed(&prefix, &ascii, east.as_ref()) + spacing_px * (i as f64);
+        let extra_px = f64::from(twip_px_unclamped(
+            justify_extra_twip_before(line, i, &chars),
+            dpi,
+        )?);
+        let xch = x0
+            + typo_width_mixed(&prefix, &ascii, east.as_ref()) * scale_x
+            + spacing_px * (i as f64)
+            + extra_px;
         let s = ch.to_string();
-        face.draw(&s, xch, y, line.color, |px, py, color, cov| {
-            blend(rgb, width, height, px, py, color, cov);
-        });
-        prefix.push(ch);
+        if line.w_scale_pct != 100 {
+            face.draw_hscaled(&s, xch, y, scale_x, line.color, |px, py, color, cov| {
+                blend(rgb, width, height, px, py, color, cov);
+            });
+        } else {
+            face.draw(&s, xch, y, line.color, |px, py, color, cov| {
+                blend(rgb, width, height, px, py, color, cov);
+            });
+        }
+        prefix.push(*ch);
+    }
+    paint_wave_underline(rgb, width, height, line, &ascii, dpi)?;
+    paint_run_bars(rgb, width, height, line, &ascii, dpi)?;
+    Ok(())
+}
+
+fn paint_wave_underline(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    line: &TextLine,
+    ascii: &Face,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if line.underline != UnderlineKind::Wave {
+        return Ok(());
+    }
+    let spacing_px = f64::from(line.char_spacing_twip as i32) * f64::from(dpi.get()) / 1440.0;
+    let scale_x = f64::from(line.w_scale_pct) / 100.0;
+    let east = if line.fonts.east_asia == line.fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(
+            line.sz,
+            dpi,
+            &line.fonts.east_asia,
+            line.bold,
+            line.italic,
+        )?)
+    };
+    let n_chars = line.text.chars().count() as f64;
+    let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x + spacing_px * n_chars;
+    if tw <= 0.0 {
+        return Ok(());
+    }
+    let x0 = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
+    let top = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
+    let baseline = top + ascii.typo_ascent_px();
+    let dpi_f = f64::from(dpi.get());
+    let (mid_pt, amp_pt) = wave_slot_pt(line.sz);
+    let mid = mid_pt * dpi_f / 72.0;
+    let amp = amp_pt * dpi_f / 72.0;
+    let y_low = baseline + mid - amp / 2.0;
+    let y_high = baseline + mid + amp / 2.0;
+    let period = 2.4 * dpi_f / 72.0;
+    let half = period / 2.0;
+    let stroke = 0.24 * dpi_f / 72.0;
+    let x1 = x0 + tw;
+    let mut x = x0;
+    let mut low_to_high = true;
+    let mut points: Vec<(f64, f64)> = Vec::new();
+    points.push((x, y_low));
+    while x + 0.25 < x1 {
+        let dest = (x + half).min(x1);
+        let tspan = half.max(1e-6);
+        let (y_a, y_b) = if low_to_high { (y_low, y_high) } else { (y_high, y_low) };
+        let samples = 8;
+        for i in 1..=samples {
+            let t = f64::from(i) / f64::from(samples) * ((dest - x) / tspan);
+            // Cubic: p0=x,y_a; c1=x+half/2,y_a; c2=x+half/2,y_b; p3=x+half,y_b
+            let p0x = x;
+            let p0y = y_a;
+            let p1x = x + half / 2.0;
+            let p1y = y_a;
+            let p2x = x + half / 2.0;
+            let p2y = y_b;
+            let p3x = x + half;
+            let p3y = y_b;
+            let u = 1.0 - t;
+            let px = u * u * u * p0x + 3.0 * u * u * t * p1x + 3.0 * u * t * t * p2x + t * t * t * p3x;
+            let py = u * u * u * p0y + 3.0 * u * u * t * p1y + 3.0 * u * t * t * p2y + t * t * t * p3y;
+            points.push((px.min(x1), py));
+        }
+        x = dest;
+        low_to_high = !low_to_high;
+    }
+    stroke_poly_aa(rgb, width, height, &points, line.color, stroke);
+    Ok(())
+}
+
+/// Official wave slots: 11 pt Calibri mid+0.97 amp 0.74; 14 pt Calibri-leading mid+1.80 amp 0.96.
+/// Other sizes interpolate those two official points (face residuals are not overfitted).
+
+fn paint_run_bars(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    line: &TextLine,
+    ascii: &Face,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if line.strike == StrikeKind::None
+        && line.underline != UnderlineKind::Single
+        && line.underline != UnderlineKind::Double
+    {
+        return Ok(());
+    }
+    let spacing_px = f64::from(line.char_spacing_twip as i32) * f64::from(dpi.get()) / 1440.0;
+    let scale_x = f64::from(line.w_scale_pct) / 100.0;
+    let east = if line.fonts.east_asia == line.fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(
+            line.sz,
+            dpi,
+            &line.fonts.east_asia,
+            line.bold,
+            line.italic,
+        )?)
+    };
+    let n_chars = line.text.chars().count() as f64;
+    let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x + spacing_px * n_chars;
+    if tw <= 0.0 {
+        return Ok(());
+    }
+    let x0 = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
+    let top = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
+    let baseline = top + ascii.typo_ascent_px();
+    let dpi_f = f64::from(dpi.get());
+    let x1 = x0 + tw;
+    if line.strike != StrikeKind::None {
+        let (mid_pt, th_pt) = strike_slot_pt(line.sz);
+        let mid = baseline + mid_pt * dpi_f / 72.0;
+        let th = th_pt * dpi_f / 72.0;
+        match line.strike {
+            StrikeKind::Single => fill_rect_aa(rgb, width, height, x0, mid - th / 2.0, x1, mid + th / 2.0, line.color),
+            StrikeKind::Double => {
+                fill_rect_aa(rgb, width, height, x0, mid - th - th / 2.0, x1, mid - th + th / 2.0, line.color);
+                fill_rect_aa(rgb, width, height, x0, mid + th - th / 2.0, x1, mid + th + th / 2.0, line.color);
+            }
+            StrikeKind::None => {}
+        }
+    }
+    if line.underline == UnderlineKind::Single {
+        let (mid_pt, th_pt) = underline_single_slot_pt(line.sz);
+        let mid = baseline + mid_pt * dpi_f / 72.0;
+        let th = th_pt * dpi_f / 72.0;
+        fill_rect_aa(rgb, width, height, x0, mid - th / 2.0, x1, mid + th / 2.0, line.color);
+    }
+    if line.underline == UnderlineKind::Double {
+        let ((m1, t1), (m2, t2)) = underline_double_slots_pt(line.sz)?;
+        for (mid_pt, th_pt) in [(m1, t1), (m2, t2)] {
+            let mid = baseline + mid_pt * dpi_f / 72.0;
+            let th = th_pt * dpi_f / 72.0;
+            fill_rect_aa(rgb, width, height, x0, mid - th / 2.0, x1, mid + th / 2.0, line.color);
+        }
     }
     Ok(())
+}
+
+fn strike_slot_pt(sz: u32) -> (f64, f64) {
+    // Official 11 pt: mid -2.40, thickness 0.72; 14 pt: mid -3.02, thickness 0.96 (from typo baseline).
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        (-2.40, 0.72)
+    } else if (pt - 14.0).abs() < 0.01 {
+        (-3.02, 0.96)
+    } else {
+        let t = (pt - 11.0) / 3.0;
+        (-2.40 + t * (-0.62), 0.72 + t * 0.24)
+    }
+}
+
+fn underline_single_slot_pt(sz: u32) -> (f64, f64) {
+    // Official 11 pt: mid +1.58, thickness 0.72; 14 pt: mid +2.04, thickness 0.96 (from typo baseline).
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        (1.58, 0.72)
+    } else if (pt - 14.0).abs() < 0.01 {
+        (2.04, 0.96)
+    } else {
+        let t = (pt - 11.0) / 3.0;
+        (1.58 + t * 0.46, 0.72 + t * 0.24)
+    }
+}
+
+fn underline_double_slots_pt(sz: u32) -> Result<((f64, f64), (f64, f64)), Error> {
+    // Official ExportAsFixedFormat PDF drawing fill rects, typo baseline.
+    // 11 pt: mids +0.78 / +2.12, thickness 0.36 each.
+    // 14 pt: mids +1.08 / +2.52, thickness 0.48 each.
+    // 28 pt: mids +2.04 / +4.44, thickness 0.96 each.
+    // Each bar is half the official single thickness at 11/14 pt, but the
+    // two mids are not typo-identical to single or to dstrike packing, and
+    // 28 pt does not follow an 11-14 linear extension. Do not invent other sizes.
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        Ok(((0.78, 0.36), (2.12, 0.36)))
+    } else if (pt - 14.0).abs() < 0.01 {
+        Ok(((1.08, 0.48), (2.52, 0.48)))
+    } else if (pt - 28.0).abs() < 0.01 {
+        Ok(((2.04, 0.96), (4.44, 0.96)))
+    } else {
+        Err(unsupported())
+    }
+}
+
+fn fill_rect_aa(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    color: [u8; 3],
+) {
+    let (x0, x1) = if x1 >= x0 { (x0, x1) } else { (x1, x0) };
+    let (y0, y1) = if y1 >= y0 { (y0, y1) } else { (y1, y0) };
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let xi0 = x0.floor() as i32;
+    let yi0 = y0.floor() as i32;
+    let xi1 = x1.ceil() as i32;
+    let yi1 = y1.ceil() as i32;
+    for y in yi0..yi1 {
+        for x in xi0..xi1 {
+            let ox = overlap_1d(x as f64, x as f64 + 1.0, x0, x1);
+            let oy = overlap_1d(y as f64, y as f64 + 1.0, y0, y1);
+            let cov = (ox * oy * 255.0).round() as i32;
+            if cov > 0 {
+                blend(rgb, width, height, x, y, color, cov.clamp(0, 255) as u8);
+            }
+        }
+    }
+}
+
+fn overlap_1d(a0: f64, a1: f64, b0: f64, b1: f64) -> f64 {
+    let lo = a0.max(b0);
+    let hi = a1.min(b1);
+    (hi - lo).max(0.0)
+}
+
+fn wave_slot_pt(sz: u32) -> (f64, f64) {
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        (0.97, 0.74)
+    } else if (pt - 14.0).abs() < 0.01 {
+        (1.80, 0.96)
+    } else {
+        let t = (pt - 11.0) / 3.0;
+        (0.97 + t * 0.83, 0.74 + t * 0.22)
+    }
+}
+
+fn stroke_poly_aa(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    points: &[(f64, f64)],
+    color: [u8; 3],
+    stroke_px: f64,
+) {
+    if points.len() < 2 {
+        return;
+    }
+    let radius = (stroke_px / 2.0).max(0.35);
+    for w in points.windows(2) {
+        let (x0, y0) = w[0];
+        let (x1, y1) = w[1];
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let len = (dx * dx + dy * dy).sqrt().max(1e-6);
+        let steps = ((len * 2.0).ceil() as i32).max(1);
+        for i in 0..=steps {
+            let t = f64::from(i) / f64::from(steps);
+            stamp_aa(rgb, width, height, x0 + dx * t, y0 + dy * t, radius, color);
+        }
+    }
+}
+
+fn stamp_aa(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    color: [u8; 3],
+) {
+    let pad = radius + 1.0;
+    let x0 = (cx - pad).floor() as i32;
+    let x1 = (cx + pad).ceil() as i32;
+    let y0 = (cy - pad).floor() as i32;
+    let y1 = (cy + pad).ceil() as i32;
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let d = ((f64::from(x) + 0.5 - cx).powi(2) + (f64::from(y) + 0.5 - cy).powi(2)).sqrt();
+            if d >= radius + 0.5 {
+                continue;
+            }
+            let cov = if d <= radius - 0.5 {
+                255
+            } else {
+                (((radius + 0.5 - d) * 255.0).round() as i32).clamp(0, 255) as u8
+            };
+            blend(rgb, width, height, x, y, color, cov);
+        }
+    }
 }
 
 fn paint_rotated_text(
@@ -8711,9 +11662,9 @@ fn blend_rgba(dst: &mut [u8], width: u32, height: u32, x: i32, y: i32, color: [u
         return;
     }
     for k in 0..3 {
-        let src = u16::from(color[k]) * src_a;
-        let keep = u16::from(dst[i + k]) * dst_a * (255 - src_a) / 255;
-        dst[i + k] = ((src + keep + out_a / 2) / out_a) as u8;
+        let src = u32::from(color[k]) * u32::from(src_a);
+        let keep = u32::from(dst[i + k]) * u32::from(dst_a) * u32::from(255 - src_a) / 255;
+        dst[i + k] = ((src + keep + u32::from(out_a) / 2) / u32::from(out_a)) as u8;
     }
     dst[i + 3] = out_a as u8;
 }
@@ -9049,6 +12000,7 @@ fn parse_header_vml_textpath_watermark(
             origin_twip: 0,
             line_sz: DEFAULT_SZ,
         },
+        breaks_before: 0,
         polygon: None,
     })
 }
@@ -9200,6 +12152,11 @@ fn render_text_watermark(
     let mut vanish = false;
     let mut small_caps = false;
     let mut w_scale_pct = 100u32;
+                let mut highlight = None;
+                let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
+                let mut em = EmKind::None;
+                let mut outline = false;
     let mut saw_rpr = false;
     for child in content.element_children() {
         match child.local_name() {
@@ -9232,7 +12189,15 @@ fn render_text_watermark(
                                             &mut vanish,
                                             &mut small_caps,
                                             &mut w_scale_pct,
-                                        )?;
+                                            &mut highlight,
+                                            &mut underline,
+        &mut strike,
+                                        &mut em,
+
+                                        &mut outline,)?;
+                                        if em != EmKind::None || fonts.cs_on {
+                                            return Err(unsupported());
+                                        }
                                         saw_rpr = true;
                                     }
                                     "jc" | "spacing" | "ind" => {}
@@ -9262,7 +12227,15 @@ fn render_text_watermark(
                                             &mut vanish,
                                             &mut small_caps,
                                             &mut w_scale_pct,
-                                        )?;
+                                            &mut highlight,
+                                            &mut underline,
+        &mut strike,
+                                        &mut em,
+
+                                        &mut outline,)?;
+                                        if em != EmKind::None || fonts.cs_on {
+                                            return Err(unsupported());
+                                        }
                                         saw_rpr = true;
                                     }
                                     "t" => text.push_str(&element_text(rchild)),
@@ -9279,7 +12252,7 @@ fn render_text_watermark(
         }
     }
     let _ = saw_rpr;
-    if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 {
+    if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
         return Err(unsupported());
     }
     if text.is_empty() {
@@ -9384,6 +12357,429 @@ fn parse_drawing(
     }
 }
 
+
+/// Word-hosted c:chart in wp:inline/anchor, painted through the existing
+/// chart path (ChartHost::Slide / read_chart_hosted). Do not use the Excel
+/// rounded-frame reader (`read_frame_with`) and do not invent plotArea
+/// manualLayout. Official Word Export of the demo col/doughnut charts has
+/// no Excel rounded frame; a light gray official-PDF outline and font
+/// face residuals are not overfitted.
+fn try_decode_hosted_chart(
+    pkg: &Package,
+    doc_part: &str,
+    frame: &Element,
+    width_px: u32,
+    height_px: u32,
+    dpi: RenderDpi,
+) -> Result<Option<Vec<u8>>, Error> {
+    let Some(data) = find_local_desc(frame, "graphicData") else {
+        return Ok(None);
+    };
+    let uri = data
+        .attr("uri")
+        .or_else(|| data.attr_local("uri"))
+        .unwrap_or("")
+        .trim_end_matches('/');
+    if uri == crate::chart::CHARTEX_NS {
+        return Err(unsupported());
+    }
+    let chart = data.child_by_local("chart");
+    if uri != crate::chart::CHART_NS && chart.is_none() {
+        return Ok(None);
+    }
+    let chart = chart.ok_or_else(unsupported)?;
+    let rid = chart
+        .attr_local("id")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(unsupported)?;
+    let part = opc::resolve_id(pkg, doc_part, rid).map_err(|_| unsupported())?;
+    let bytes = pkg.get(&part).map_err(|_| unsupported())?;
+    let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
+    let theme = pkg.get("/word/theme/theme1.xml").ok();
+    let png = crate::xlsx::render_clustered_chart_at(&doc.root, width_px, height_px, theme, dpi)
+        .map_err(|_| unsupported())?;
+    let (w, h, rgba) = decode_png(&png)?;
+    if w != width_px || h != height_px {
+        return Err(unsupported());
+    }
+    Ok(Some(rgba))
+}
+
+
+/// Word-hosted dgm diagram in wp:inline/anchor. Official Word 16 Export of
+/// cache-less 4-node cycle SmartArt (cycle2) is usable: 5:3 rectangles in a
+/// 2x2 or 1x4 (or 4x1) grid, theme accent1 fill, lt1/white text, no arrows,
+/// no ellipses, and no visible outer frame (the 0.14 pt PDF hairline is not
+/// painted at 96 dpi). Do not reuse the PPT circular-ellipse+arrow fallback,
+/// and do not invent an SVG rasterizer or official-blank output. Other
+/// layouts or node counts stay NI; a present-but-unpaintable diagram fails
+/// the page (do not silently skip).
+fn try_decode_hosted_smartart(
+    pkg: &Package,
+    doc_part: &str,
+    frame: &Element,
+    width_px: u32,
+    height_px: u32,
+    dpi: RenderDpi,
+) -> Result<Option<Vec<u8>>, Error> {
+    let Some(data) = find_local_desc(frame, "graphicData") else {
+        return Ok(None);
+    };
+    let uri = data
+        .attr("uri")
+        .or_else(|| data.attr_local("uri"))
+        .unwrap_or("");
+    if !crate::smartart::is_diagram_uri(uri) {
+        return Ok(None);
+    }
+    let ids = crate::smartart::rel_ids(frame);
+    let dm = ids
+        .dm
+        .filter(|s| !s.is_empty())
+        .ok_or_else(unsupported)?;
+    let data_part = opc::resolve_id(pkg, doc_part, &dm).map_err(|_| unsupported())?;
+    let bytes = pkg.get(&data_part).map_err(|_| unsupported())?;
+    let doc = crate::xml::parse(bytes).map_err(|_| unsupported())?;
+    let texts = diagram_visible_texts(&doc.root);
+    if texts.is_empty() {
+        return Err(unsupported());
+    }
+    let layout = ids
+        .lo
+        .as_deref()
+        .and_then(|lo| crate::smartart::unique_id_of(pkg, doc_part, lo))
+        .as_deref()
+        .and_then(crate::smartart::family_of);
+    if layout != Some(crate::smartart::LayoutKind::Cycle) || texts.len() != 4 {
+        return Err(unsupported());
+    }
+    if width_px == 0 || height_px == 0 {
+        return Err(unsupported());
+    }
+    if u64::from(width_px).saturating_mul(u64::from(height_px)) > MAX_PX.saturating_mul(MAX_PX)
+    {
+        return Err(unsupported());
+    }
+    let boxes = word_cycle4_boxes(width_px as i32, height_px as i32).ok_or_else(unsupported)?;
+    if boxes.len() != 4 {
+        return Err(unsupported());
+    }
+    let fill = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, "accent1")
+        .unwrap_or([0x15, 0x60, 0x82]);
+    let text_color = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, "lt1")
+        .unwrap_or([255, 255, 255]);
+    let fonts = word_diagram_fonts(pkg);
+    let mut rgba = vec![0u8; width_px as usize * height_px as usize * 4];
+    for (text, (bx, by, bw, bh)) in texts.iter().zip(boxes) {
+        fill_rect_rgba(
+            &mut rgba,
+            width_px,
+            height_px,
+            bx,
+            by,
+            bx + bw,
+            by + bh,
+            fill,
+        );
+        if !text.is_empty() {
+            paint_word_cycle_node_text(
+                &mut rgba,
+                width_px,
+                height_px,
+                dpi,
+                bx,
+                by,
+                bw,
+                bh,
+                text,
+                &fonts,
+                text_color,
+            )?;
+        }
+    }
+    Ok(Some(rgba))
+}
+
+fn diagram_visible_texts(root: &Element) -> Vec<String> {
+    let Some(lst) = crate::xml::find_by_local(root, "ptLst") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for pt in lst.element_children() {
+        if pt.local_name() != "pt" {
+            continue;
+        }
+        let typ = pt.attr_local("type").unwrap_or("node");
+        if typ != "node" && typ != "asst" {
+            continue;
+        }
+        let text = pt
+            .child_by_local("t")
+            .map(collect_diagram_t)
+            .unwrap_or_default();
+        out.push(text);
+    }
+    out
+}
+
+fn collect_diagram_t(t: &Element) -> String {
+    let mut out = String::new();
+    for n in &t.children {
+        if let Node::Element(e) = n {
+            collect_diagram_t_br(e, &mut out);
+        }
+    }
+    out
+}
+
+fn collect_diagram_t_br(el: &Element, out: &mut String) {
+    match el.local_name() {
+        "t" => {
+            out.push_str(&el.text_content());
+            return;
+        }
+        "br" => out.push('\n'),
+        _ => {}
+    }
+    for n in &el.children {
+        if let Node::Element(e) = n {
+            collect_diagram_t_br(e, out);
+        }
+    }
+}
+
+fn word_diagram_fonts(pkg: &Package) -> RunFonts {
+    let mut fonts = RunFonts::default();
+    let Ok(bytes) = pkg.get("/word/theme/theme1.xml") else {
+        return fonts;
+    };
+    let Ok(doc) = xml::parse(bytes) else {
+        return fonts;
+    };
+    let Some(minor) = find_local_desc(&doc.root, "minorFont") else {
+        return fonts;
+    };
+    if let Some(latin) = minor
+        .child_by_local("latin")
+        .and_then(|e| e.attr_local("typeface"))
+    {
+        if reject_theme_font(latin).is_ok() {
+            fonts.ascii = latin.to_string();
+        }
+    }
+    if let Some(ea) = minor
+        .child_by_local("ea")
+        .and_then(|e| e.attr_local("typeface"))
+    {
+        if reject_theme_font(ea).is_ok() {
+            fonts.east_asia = ea.to_string();
+        }
+    }
+    fonts
+}
+
+/// Official-measured packing for a 4-node Word cycle with no drawing cache:
+/// each node is a 5:3 rectangle, gap = node_h/6, and the grid (2x2 fill-height,
+/// 2x2 fill-width, 1x4 fill-height, or 4x1 fill-width) that fits and yields
+/// the largest node area is used. Measured on official Export of 576x259,
+/// 576x576, 259x576, and 480x288 fixtures.
+fn word_cycle4_boxes(w: i32, h: i32) -> Option<Vec<(i32, i32, i32, i32)>> {
+    let w = w as f64;
+    let h = h as f64;
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let mut best: Option<(f64, f64, f64, f64, f64, i32, i32)> = None;
+    let consider = |nw: f64,
+                    nh: f64,
+                    gap: f64,
+                    pad_x: f64,
+                    pad_y: f64,
+                    cols: i32,
+                    rows: i32,
+                    best: &mut Option<(f64, f64, f64, f64, f64, i32, i32)>| {
+        if nw <= 1.0 || nh <= 1.0 || gap < 0.0 {
+            return;
+        }
+        if pad_x < -0.51 || pad_y < -0.51 {
+            return;
+        }
+        let area = nw * nh;
+        if best
+            .as_ref()
+            .map(|(bnw, bnh, _, _, _, _, _)| area > bnw * bnh + 0.5)
+            .unwrap_or(true)
+        {
+            *best = Some((nw, nh, gap, pad_x.max(0.0), pad_y.max(0.0), cols, rows));
+        }
+    };
+    // 2x2, fill height: node_h = 6h/13, gap = h/13.
+    {
+        let gap = h / 13.0;
+        let nh = 6.0 * h / 13.0;
+        let nw = nh * 5.0 / 3.0;
+        let pad_x = (w - (2.0 * nw + gap)) / 2.0;
+        consider(nw, nh, gap, pad_x, 0.0, 2, 2, &mut best);
+    }
+    // 2x2, fill width: node_w = 10w/21, gap = w/21.
+    {
+        let gap = w / 21.0;
+        let nw = 10.0 * w / 21.0;
+        let nh = nw * 3.0 / 5.0;
+        let pad_y = (h - (2.0 * nh + gap)) / 2.0;
+        consider(nw, nh, gap, 0.0, pad_y, 2, 2, &mut best);
+    }
+    // 1x4, fill height: node_h = 2h/9, gap = h/27.
+    {
+        let gap = h / 27.0;
+        let nh = 2.0 * h / 9.0;
+        let nw = nh * 5.0 / 3.0;
+        let pad_x = (w - nw) / 2.0;
+        consider(nw, nh, gap, pad_x, 0.0, 1, 4, &mut best);
+    }
+    // 4x1, fill width: node_w = 2w/9, gap = w/27.
+    {
+        let gap = w / 27.0;
+        let nw = 2.0 * w / 9.0;
+        let nh = nw * 3.0 / 5.0;
+        let pad_y = (h - nh) / 2.0;
+        consider(nw, nh, gap, 0.0, pad_y, 4, 1, &mut best);
+    }
+    let (nw, nh, gap, pad_x, pad_y, cols, rows) = best?;
+    let mut out = Vec::with_capacity(4);
+    for r in 0..rows {
+        for c in 0..cols {
+            let x0 = pad_x + f64::from(c) * (nw + gap);
+            let y0 = pad_y + f64::from(r) * (nh + gap);
+            let x = x0.round() as i32;
+            let y = y0.round() as i32;
+            let rw = ((x0 + nw).round() as i32 - x).max(1);
+            let rh = ((y0 + nh).round() as i32 - y).max(1);
+            out.push((x, y, rw, rh));
+        }
+    }
+    Some(out)
+}
+
+fn fill_rect_rgba(
+    dst: &mut [u8],
+    width: u32,
+    height: u32,
+    x1: i32,
+    y1: i32,
+    x2: i32,
+    y2: i32,
+    color: [u8; 3],
+) {
+    let x1 = x1.max(0);
+    let y1 = y1.max(0);
+    let x2 = x2.min(width as i32);
+    let y2 = y2.min(height as i32);
+    if x2 <= x1 || y2 <= y1 {
+        return;
+    }
+    for y in y1..y2 {
+        for x in x1..x2 {
+            let i = (y as usize * width as usize + x as usize) * 4;
+            dst[i..i + 3].copy_from_slice(&color);
+            dst[i + 3] = 255;
+        }
+    }
+}
+
+fn paint_word_cycle_node_text(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    text: &str,
+    fonts: &RunFonts,
+    color: [u8; 3],
+) -> Result<(), Error> {
+    if bw <= 0 || bh <= 0 || text.is_empty() {
+        return Ok(());
+    }
+    // Official Latin 48 pt in a 119 px node is 0.4 * node_h points. Shrink
+    // to stay inside the rectangle; face/size residuals (DengXian vs library
+    // default, official 40 pt 微软雅黑 on two-character nodes) are not overfitted.
+    let mut sz = ((0.8 * f64::from(bh)).round() as u32).max(2);
+    if sz % 2 == 1 {
+        sz += 1;
+    }
+    let pad = ((0.08 * f64::from(bw.min(bh))).round() as i32).max(2);
+    let inner_w = f64::from((bw - pad * 2).max(1));
+    let inner_h = f64::from((bh - pad * 2).max(1));
+    let mut ascii = open_run_face(sz, dpi, &fonts.ascii, false, false)?;
+    let mut east = if fonts.east_asia == fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(sz, dpi, &fonts.east_asia, false, false)?)
+    };
+    let metrics = |ascii: &Face, east: Option<&Face>| -> (f64, f64) {
+        let tw = typo_width_mixed(text, ascii, east);
+        let face = text
+            .chars()
+            .next()
+            .map(|ch| face_for_char(ch, ascii, east))
+            .unwrap_or(ascii);
+        let body = face.typo_ascent_px() + face.descent();
+        (tw, body)
+    };
+    let (mut tw, mut body) = metrics(&ascii, east.as_ref());
+    while sz > 4 && (tw > inner_w || body > inner_h) {
+        sz -= 2;
+        ascii = open_run_face(sz, dpi, &fonts.ascii, false, false)?;
+        east = if fonts.east_asia == fonts.ascii {
+            None
+        } else {
+            Some(open_run_face(sz, dpi, &fonts.east_asia, false, false)?)
+        };
+        let m = metrics(&ascii, east.as_ref());
+        tw = m.0;
+        body = m.1;
+    }
+    let face0 = text
+        .chars()
+        .next()
+        .map(|ch| face_for_char(ch, &ascii, east.as_ref()))
+        .unwrap_or(&ascii);
+    let ascent = face0.typo_ascent_px();
+    let descent = face0.descent();
+    let mut x = f64::from(bx) + (f64::from(bw) - tw) / 2.0;
+    let y = f64::from(by) + f64::from(bh) / 2.0 + ascent / 2.0 - descent / 2.0;
+    let mut buf = String::new();
+    let mut current_is_ea: Option<bool> = None;
+    let mut flush = |buf: &mut String, is_ea: bool, x: &mut f64| {
+        let face = if is_ea {
+            east.as_ref().unwrap_or(&ascii)
+        } else {
+            &ascii
+        };
+        let adv = face.typo_width(buf);
+        face.draw(buf, *x, y, color, |px, py, color, cov| {
+            blend_rgba(rgba, width, height, px, py, color, cov);
+        });
+        *x += adv;
+        buf.clear();
+    };
+    for ch in text.chars() {
+        let is_ea = is_east_asia_char(ch);
+        if current_is_ea != Some(is_ea) && !buf.is_empty() {
+            flush(&mut buf, current_is_ea.unwrap_or(false), &mut x);
+        }
+        current_is_ea = Some(is_ea);
+        buf.push(ch);
+    }
+    if !buf.is_empty() {
+        flush(&mut buf, current_is_ea.unwrap_or(false), &mut x);
+    }
+    Ok(())
+}
+
 fn decode_pic_frame(
     pkg: &Package,
     doc_part: &str,
@@ -9413,6 +12809,12 @@ fn decode_pic_frame(
                 }
             }
         }
+    }
+    if let Some(rgba) = try_decode_hosted_chart(pkg, doc_part, frame, width_px, height_px, dpi)? {
+        return Ok((cx, cy, width_px, height_px, rgba));
+    }
+    if let Some(rgba) = try_decode_hosted_smartart(pkg, doc_part, frame, width_px, height_px, dpi)? {
+        return Ok((cx, cy, width_px, height_px, rgba));
     }
     let pic = find_local_desc(frame, "pic").ok_or_else(unsupported)?;
     let blip_fill = pic.child_by_local("blipFill").ok_or_else(unsupported)?;
@@ -9553,6 +12955,7 @@ fn parse_anchor(
             origin_twip: 0,
             line_sz: DEFAULT_SZ,
         },
+        breaks_before: 0,
         polygon,
     })
 }
@@ -9654,11 +13057,22 @@ fn attach_precede(
     dpi: RenderDpi,
 ) -> Result<PendingFloat, Error> {
     img.precede = precede_of_parts(parts, dpi)?;
+    img.breaks_before = 0;
+    for part in parts {
+        if let InlinePart::Text { text, .. } = part {
+            img.breaks_before = img.breaks_before.saturating_add(
+                text
+                    .chars()
+                    .filter(|ch| *ch == '\u{0c}' || *ch == '\u{0e}')
+                    .count() as u32,
+            );
+        }
+    }
     Ok(img)
 }
 
 fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede, Error> {
-    let mut texts: Vec<(&str, u32, &RunFonts, bool, bool)> = Vec::new();
+    let mut texts: Vec<(String, u32, &RunFonts, bool, bool)> = Vec::new();
     for part in parts {
         match part {
             InlinePart::Text {
@@ -9669,8 +13083,9 @@ fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede
                 italic,
                 ..
             } => {
-                if !text.is_empty() {
-                    texts.push((text, *sz, fonts, *bold, *italic));
+                let visible = typo_last_line_for_precede(text);
+                if !visible.is_empty() {
+                    texts.push((visible, *sz, fonts, *bold, *italic));
                 }
             }
             InlinePart::CommentStart { .. }
@@ -9695,7 +13110,7 @@ fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede
     for (text, sz, fonts, bold, italic) in &texts {
         full_twip = full_twip.saturating_add(typo_width_twip(text, *sz, fonts, dpi, *bold, *italic)?);
     }
-    let (last_text, last_sz, last_fonts, last_bold, last_italic) = texts[texts.len() - 1];
+    let (last_text, last_sz, last_fonts, last_bold, last_italic) = &texts[texts.len() - 1];
     let mut last_chars = last_text.chars();
     let last = last_chars.next_back();
     let prefix: String = last_chars.collect();
@@ -9712,12 +13127,12 @@ fn precede_of_parts(parts: &[InlinePart], dpi: RenderDpi) -> Result<FloatPrecede
         for (text, sz, fonts, bold, italic) in &texts[..texts.len() - 1] {
             before = before.saturating_add(typo_width_twip(text, *sz, fonts, dpi, *bold, *italic)?);
         }
-        before.saturating_add(typo_width_twip(&prefix, last_sz, last_fonts, dpi, last_bold, last_italic)?)
+        before.saturating_add(typo_width_twip(&prefix, *last_sz, last_fonts, dpi, *last_bold, *last_italic)?)
     };
     Ok(FloatPrecede::Simple {
         full_twip,
         origin_twip,
-        line_sz: last_sz,
+        line_sz: *last_sz,
     })
 }
 
@@ -9921,8 +13336,12 @@ fn place_floats(
     body_w: i64,
     body_h: i64,
     dpi: RenderDpi,
+    want_breaks: u32,
 ) -> Result<(), Error> {
     for img in floats {
+        if img.breaks_before != want_breaks {
+            continue;
+        }
         let w_twip = emu_twip(img.cx_emu)?;
         let h_twip = emu_twip(img.cy_emu)?;
         if w_twip <= 0 || h_twip <= 0 {
@@ -10184,8 +13603,205 @@ fn square_gaps(
     gaps
 }
 
-fn layout_text_with_floats(
+fn typo_last_line_for_precede(text: &str) -> String {
+    let last = text
+        .rsplit(|ch| ch == '\n' || ch == '\u{0c}' || ch == '\u{0e}')
+        .next()
+        .unwrap_or(text);
+    last.replace('\t', "")
+}
+
+enum FloatSegBreak {
+    Hard,
+    Page,
+}
+
+fn float_text_sections(text: &str) -> Result<Vec<(String, Option<FloatSegBreak>)>, Error> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for ch in text.chars() {
+        let br = match ch {
+            '\n' => Some(FloatSegBreak::Hard),
+            '\u{0c}' | '\u{0e}' => Some(FloatSegBreak::Page),
+            _ => None,
+        };
+        if let Some(kind) = br {
+            if cur.is_empty() {
+                return Err(unsupported());
+            }
+            out.push((std::mem::take(&mut cur), Some(kind)));
+        } else {
+            cur.push(ch);
+        }
+    }
+    if cur.is_empty() {
+        return Err(unsupported());
+    }
+    out.push((cur, None));
+    Ok(out)
+}
+
+fn typo_special(line: &PendingText) -> bool {
+    line.char_spacing_twip != 0
+        || line.has_no_break_hyphen
+        || line.has_soft_hyphen
+        || line.vert_align != VertAlign::Baseline
+        || line.w_scale_pct != 100
+}
+
+fn pending_typo_width(line: &PendingText, text: &str, dpi: RenderDpi) -> Result<i64, Error> {
+    if line.w_scale_pct != 100 {
+        typo_width_twip_scaled(
+            text,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+            line.w_scale_pct,
+        )
+    } else if line.char_spacing_twip != 0 {
+        typo_width_spaced(
+            text,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+            line.char_spacing_twip,
+        )
+    } else {
+        typo_width_twip(text, line.sz, &line.fonts, dpi, line.bold, line.italic)
+    }
+}
+
+fn push_pending_float_text(
+    page: &mut Page,
     line: &PendingText,
+    text: &str,
+    gx: i64,
+    gw: i64,
+    y: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if matches!(
+        line.jc,
+        Some(AlignPara::Both) | Some(AlignPara::Distribute)
+    ) {
+        return Err(unsupported());
+    }
+    let measured = text.trim_end_matches(' ');
+    let left_twip = align_text_left(
+        gx,
+        gw,
+        if measured.is_empty() { text } else { measured },
+        line.sz,
+        &line.fonts,
+        dpi,
+        line.bold,
+        line.italic,
+        line.jc,
+    )?;
+    let (paint_sz, top_twip) = if line.vert_align == VertAlign::Baseline {
+        (line.sz, y)
+    } else {
+        let paint_sz = super_sz(line.sz);
+        (
+            paint_sz,
+            vert_align_top_twip(
+                y,
+                line.sz,
+                paint_sz,
+                line.vert_align,
+                &line.fonts,
+                dpi,
+                line.bold,
+                line.italic,
+            )?,
+        )
+    };
+    page.texts.push(TextLine {
+        text: text.to_string(),
+        sz: paint_sz,
+        left_twip,
+        top_twip,
+        body_w_twip: gw,
+        fonts: line.fonts.clone(),
+        color: line.color,
+        bold: line.bold,
+        italic: line.italic,
+        super_script: false,
+        char_spacing_twip: line.char_spacing_twip,
+        w_scale_pct: line.w_scale_pct,
+    underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+
+            outline: false,justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
+    });
+    Ok(())
+}
+
+fn mixed_text_allows_unwrapped_float(mixed: &PendingMixed) -> Result<(), Error> {
+    if mixed.indent_twip != 0 || mixed.word_wrap_off {
+        // Official first/hanging/right or left indent plus mixed+float, and
+        // wordWrap off plus float, were not measured.
+        return Err(unsupported());
+    }
+    if mixed.parts.is_empty() {
+        return Err(unsupported());
+    }
+    let mut saw_small = false;
+    for part in &mixed.parts {
+        match part {
+            InlinePart::Text {
+                text,
+                char_spacing_twip,
+                has_no_break_hyphen,
+                has_soft_hyphen,
+                vert_align,
+                w_scale_pct,
+                highlight,
+                underline,
+                strike,
+                ..
+            } => {
+                if text.contains('\t')
+                    || text.contains('\n')
+                    || text.contains('\u{0c}')
+                    || text.contains('\u{0e}')
+                {
+                    return Err(unsupported());
+                }
+                if *char_spacing_twip != 0
+                    || *has_no_break_hyphen
+                    || *has_soft_hyphen
+                    || *w_scale_pct != 100
+                    || *underline != UnderlineKind::None
+                    || *strike != StrikeKind::None
+                    || highlight.is_some()
+                {
+                    return Err(unsupported());
+                }
+                match *vert_align {
+                    VertAlign::Baseline => {}
+                    VertAlign::SameBaseline => saw_small = true,
+                    VertAlign::Super | VertAlign::Sub => return Err(unsupported()),
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if !saw_small {
+        // Unwrapped smallCaps is the official-exported mixed+float case.
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn layout_mixed_with_floats(
+    mixed: &PendingMixed,
     floats: &[PendingFloat],
     wrap_boxes: &mut Vec<WrapBox>,
     pages: &mut Vec<Page>,
@@ -10199,26 +13815,14 @@ fn layout_text_with_floats(
     page_h: i64,
     page_bottom: i64,
     dpi: RenderDpi,
+    n_cols: i64,
 ) -> Result<(), Error> {
-    if line.indent_first_delta != 0 || line.indent_right != 0 {
-        // Official first/hanging/right plus float wrap was not measured.
+    if n_cols > 1 {
         return Err(unsupported());
     }
-    if matches!(line.jc, Some(AlignPara::Center) | Some(AlignPara::Right)) {
-        // Official body center/right plus float wrap was not measured.
-        return Err(unsupported());
-    }
-    let content_w = body_w.saturating_sub(line.indent_twip.max(0));
-    if content_w <= 0 {
-        return Err(unsupported());
-    }
-    let left_twip = margin_left.saturating_add(line.indent_twip);
-    if left_twip < 0 {
-        return Err(unsupported());
-    }
-    let content_right = left_twip.saturating_add(content_w);
-    let adv = line_advance_spaced(line.sz, line.line)?;
-    let first_lead = line.before_twip.max(0);
+    mixed_text_allows_unwrapped_float(mixed)?;
+    let adv = line_advance_spaced(DEFAULT_SZ, mixed.line)?;
+    let first_lead = mixed.before_twip.max(0);
     ensure_space(
         pages,
         y,
@@ -10242,10 +13846,227 @@ fn layout_text_with_floats(
         body_w,
         body_h,
         dpi,
+        0,
     )?;
-    let mut rest = line.text.clone();
+    let first_left = margin_left;
+    let first_w = body_w;
+    let gaps = prepare_float_typo_line(
+        wrap_boxes,
+        pages,
+        y,
+        at_page_top,
+        true,
+        first_left,
+        first_left,
+        first_w,
+        first_w,
+        margin_top,
+        page_bottom,
+        adv,
+    )?;
+    let (gx, gw) = gaps[0];
+    let lines = wrap_mixed_lines(mixed, gx, gw, dpi)?;
+    if lines.len() != 1 {
+        // Official wrapping of smallCaps plus float wrap was not measured.
+        return Err(unsupported());
+    }
+    let line = &lines[0];
+    place_mixed_line(pages.last_mut().ok_or_else(unsupported)?, line, *y, dpi)?;
+    *y = y.saturating_add(line.height_twip);
+    *at_page_top = false;
+    *y = y.saturating_add(mixed.after_twip.max(0));
+    Ok(())
+}
+
+fn layout_text_with_floats(
+    line: &PendingText,
+    floats: &[PendingFloat],
+    wrap_boxes: &mut Vec<WrapBox>,
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    margin_left: i64,
+    margin_top: i64,
+    body_w: i64,
+    body_h: i64,
+    page_w: i64,
+    page_h: i64,
+    page_bottom: i64,
+    dpi: RenderDpi,
+    n_cols: i64,
+) -> Result<(), Error> {
+    if matches!(
+        line.jc,
+        Some(AlignPara::Both) | Some(AlignPara::Distribute)
+    ) {
+        return Err(unsupported());
+    }
+    if line.list_marker.is_some() {
+        // Numbering plus float wrap was not official-exported.
+        return Err(unsupported());
+    }
+    let special = typo_special(line);
+    if n_cols > 1
+        && (line.text.contains('\u{0c}') || line.text.contains('\u{0e}'))
+    {
+        // Official page or column break plus float wrap inside a multi-column
+        // section was not measured.
+        return Err(unsupported());
+    }
+    if special
+        && (line.text.contains('\n')
+            || line.text.contains('\t')
+            || line.text.contains('\u{0c}')
+            || line.text.contains('\u{0e}'))
+    {
+        // Official spacing, hyphen, vertAlign, or w:w plus a break or tab
+        // was not measured with float wrap.
+        return Err(unsupported());
+    }
+    let (first_left, rest_left, first_w, rest_w) = indent_boxes(
+        margin_left,
+        body_w,
+        line.indent_twip,
+        line.indent_first_delta,
+        line.indent_right,
+    )?;
+    let adv = text_line_advance_twip(line)?;
+    let first_lead = line.before_twip.max(0);
+    ensure_space(
+        pages,
+        y,
+        at_page_top,
+        margin_top,
+        page_bottom,
+        first_lead.saturating_add(adv),
+    )?;
+    *y = y.saturating_add(first_lead);
+    let mut first_typo = true;
+    let page_index = current_page(pages);
+    place_floats(
+        floats,
+        *y,
+        pages.last_mut().ok_or_else(unsupported)?,
+        page_index,
+        wrap_boxes,
+        page_w,
+        page_h,
+        margin_left,
+        margin_top,
+        body_w,
+        body_h,
+        dpi,
+        0,
+    )?;
+    let mapped = if n_cols <= 1 {
+        line.text.replace('\u{0e}', "\u{0c}")
+    } else {
+        line.text.clone()
+    };
+    let sections = float_text_sections(&mapped)?;
+    let mut breaks_done = 0u32;
+    for (seg, br) in sections {
+        if special {
+            layout_special_or_tab_with_floats(
+                line,
+                &seg,
+                true,
+                wrap_boxes,
+                pages,
+                y,
+                at_page_top,
+                first_left,
+                rest_left,
+                first_w,
+                rest_w,
+                &mut first_typo,
+                margin_top,
+                page_bottom,
+                adv,
+                dpi,
+            )?;
+        } else if seg.contains('\t') {
+            layout_special_or_tab_with_floats(
+                line,
+                &seg,
+                false,
+                wrap_boxes,
+                pages,
+                y,
+                at_page_top,
+                first_left,
+                rest_left,
+                first_w,
+                rest_w,
+                &mut first_typo,
+                margin_top,
+                page_bottom,
+                adv,
+                dpi,
+            )?;
+        } else {
+            layout_plain_segment_with_floats(
+                line,
+                &seg,
+                wrap_boxes,
+                pages,
+                y,
+                at_page_top,
+                first_left,
+                rest_left,
+                first_w,
+                rest_w,
+                &mut first_typo,
+                margin_top,
+                page_bottom,
+                adv,
+                dpi,
+            )?;
+        }
+        if let Some(FloatSegBreak::Page) = br {
+            start_new_page(pages, y, at_page_top, margin_top);
+            first_typo = false;
+            breaks_done = breaks_done.saturating_add(1);
+            let page_index = current_page(pages);
+            place_floats(
+                floats,
+                *y,
+                pages.last_mut().ok_or_else(unsupported)?,
+                page_index,
+                wrap_boxes,
+                page_w,
+                page_h,
+                margin_left,
+                margin_top,
+                body_w,
+                body_h,
+                dpi,
+                breaks_done,
+            )?;
+        } else if let Some(FloatSegBreak::Hard) = br {
+            first_typo = false;
+        }
+    }
+    *y = y.saturating_add(line.after_twip.max(0));
+    Ok(())
+}
+
+fn prepare_float_typo_line(
+    wrap_boxes: &[WrapBox],
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    first_typo: bool,
+    first_left: i64,
+    rest_left: i64,
+    first_w: i64,
+    rest_w: i64,
+    margin_top: i64,
+    page_bottom: i64,
+    adv: i64,
+) -> Result<Vec<(i64, i64)>, Error> {
     let mut stalled = 0u32;
-    while !rest.is_empty() {
+    loop {
         ensure_space(pages, y, at_page_top, margin_top, page_bottom, adv)?;
         let page_index = current_page(pages);
         if let Some(bump) = top_and_bottom_bump(wrap_boxes, page_index, *y, adv) {
@@ -10256,7 +14077,12 @@ fn layout_text_with_floats(
                 continue;
             }
         }
-        let gaps = square_gaps(wrap_boxes, page_index, *y, adv, left_twip, content_right);
+        let (line_left, line_right) = if first_typo {
+            (first_left, first_left.saturating_add(first_w))
+        } else {
+            (rest_left, rest_left.saturating_add(rest_w))
+        };
+        let gaps = square_gaps(wrap_boxes, page_index, *y, adv, line_left, line_right);
         if gaps.is_empty() {
             if let Some(bump) = square_bottom_bump(wrap_boxes, page_index, *y, adv) {
                 if bump > *y {
@@ -10266,8 +14092,150 @@ fn layout_text_with_floats(
                     continue;
                 }
             }
+            stalled += 1;
+            if stalled > 2 {
+                return Err(unsupported());
+            }
             return Err(unsupported());
         }
+        return Ok(gaps);
+    }
+}
+
+fn layout_special_or_tab_with_floats(
+    line: &PendingText,
+    seg: &str,
+    special: bool,
+    wrap_boxes: &[WrapBox],
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    first_left: i64,
+    rest_left: i64,
+    first_w: i64,
+    rest_w: i64,
+    first_typo: &mut bool,
+    margin_top: i64,
+    page_bottom: i64,
+    adv: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if seg.is_empty() {
+        return Err(unsupported());
+    }
+    let gaps = prepare_float_typo_line(
+        wrap_boxes,
+        pages,
+        y,
+        at_page_top,
+        *first_typo,
+        first_left,
+        rest_left,
+        first_w,
+        rest_w,
+        margin_top,
+        page_bottom,
+        adv,
+    )?;
+    let (gx, gw) = gaps[0];
+    if special {
+        let w = pending_typo_width(line, seg, dpi)?;
+        if w > gw {
+            // Wrapping plus spacing, hyphen marks, vertAlign, or w:w was not official-exported.
+            return Err(unsupported());
+        }
+        push_pending_float_text(
+            pages.last_mut().ok_or_else(unsupported)?,
+            line,
+            seg,
+            gx,
+            gw,
+            *y,
+            dpi,
+        )?;
+    } else {
+        let origin = if *first_typo { first_left } else { rest_left };
+        if gx < origin {
+            return Err(unsupported());
+        }
+        let typo_left = origin.max(gx);
+        let content_right = gx.saturating_add(gw);
+        let segs = tab_segments(
+            seg,
+            typo_left,
+            origin,
+            content_right,
+            line.tab_stop_twip,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+        )?;
+        let page = pages.last_mut().ok_or_else(unsupported)?;
+        for (x, text) in segs {
+            page.texts.push(TextLine {
+                text,
+                sz: line.sz,
+                left_twip: x,
+                top_twip: *y,
+                body_w_twip: gw,
+                fonts: line.fonts.clone(),
+                color: line.color,
+                bold: line.bold,
+                italic: line.italic,
+                super_script: false,
+                char_spacing_twip: 0,
+                w_scale_pct: line.w_scale_pct,
+            underline: UnderlineKind::None,
+            strike: StrikeKind::None,
+
+            outline: false,justify: JustifyPaint::None,
+            justify_gap_twip: 0,
+            justify_rem: 0,
+            });
+        }
+    }
+    *first_typo = false;
+    *y = y.saturating_add(adv);
+    *at_page_top = false;
+    Ok(())
+}
+
+fn layout_plain_segment_with_floats(
+    line: &PendingText,
+    seg: &str,
+    wrap_boxes: &[WrapBox],
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    first_left: i64,
+    rest_left: i64,
+    first_w: i64,
+    rest_w: i64,
+    first_typo: &mut bool,
+    margin_top: i64,
+    page_bottom: i64,
+    adv: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let mut rest = seg.to_string();
+    let mut stalled = 0u32;
+    while !rest.is_empty() {
+        let gaps = prepare_float_typo_line(
+            wrap_boxes,
+            pages,
+            y,
+            at_page_top,
+            *first_typo,
+            first_left,
+            rest_left,
+            first_w,
+            rest_w,
+            margin_top,
+            page_bottom,
+            adv,
+        )?;
         let mut consumed = false;
         for (gx, gw) in gaps {
             if rest.is_empty() {
@@ -10275,35 +14243,28 @@ fn layout_text_with_floats(
             }
             match fit_text_chunk(&rest, line.sz, &line.fonts, gw, dpi, line.bold, line.italic)? {
                 Some((prefix, tail)) if !prefix.is_empty() => {
-                    pages
-                        .last_mut()
-                        .ok_or_else(unsupported)?
-                        .texts
-                        .push(TextLine {
-                            text: prefix,
-                            sz: line.sz,
-                            left_twip: gx,
-                            top_twip: *y,
-                            body_w_twip: gw,
-                            fonts: line.fonts.clone(),
-                            color: line.color,
-                            bold: line.bold,
-                            italic: line.italic,
-                            super_script: false,
-                            char_spacing_twip: 0,
-                            w_scale_pct: line.w_scale_pct,
-                        });
+                    push_pending_float_text(
+                        pages.last_mut().ok_or_else(unsupported)?,
+                        line,
+                        &prefix,
+                        gx,
+                        gw,
+                        *y,
+                        dpi,
+                    )?;
                     rest = tail.trim_start().to_string();
                     consumed = true;
                 }
                 _ => {}
+
             }
         }
         if !consumed {
             stalled += 1;
             if stalled > 2 {
-                return Err(unsupported());
+                        return Err(unsupported());
             }
+            let page_index = current_page(pages);
             if let Some(bump) = square_bottom_bump(wrap_boxes, page_index, *y, adv) {
                 if bump > *y {
                     *y = bump;
@@ -10314,12 +14275,13 @@ fn layout_text_with_floats(
             return Err(unsupported());
         }
         stalled = 0;
+        *first_typo = false;
         *y = y.saturating_add(adv);
         *at_page_top = false;
     }
-    *y = y.saturating_add(line.after_twip.max(0));
     Ok(())
 }
+
 
 fn sample_rgba(src: &[u8], src_w: u32, src_h: u32, x: i64, y: i64) -> [f64; 4] {
     let x = x.clamp(0, i64::from(src_w) - 1) as usize;
@@ -10921,6 +14883,7 @@ fn place_table_cells(
                     reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
                     let adv = cell_line_box_spaced(line.sz, line.line)?;
                     y = y.saturating_add(line.before_twip.max(0));
+                    let n_rows = rows.len();
                     for (i, row_text) in rows.into_iter().enumerate() {
                         if y.saturating_add(adv) > cell_bottom {
                             break;
@@ -10933,13 +14896,31 @@ fn place_table_cells(
                         let text_w =
                             typo_width_twip(&row_text, line.sz, &line.fonts, dpi, line.bold, line.italic)?;
                         let left_twip = match line.jc.unwrap_or(AlignPara::Left) {
-                            AlignPara::Left => base_left,
+                            AlignPara::Left
+                            | AlignPara::Both
+                            | AlignPara::Distribute => base_left,
                             AlignPara::Center => base_left
                                 .saturating_add(((content_w.saturating_sub(text_w)) / 2).max(0)),
                             AlignPara::Right => {
                                 base_left.saturating_add(content_w.saturating_sub(text_w).max(0))
                             }
                         };
+                        let measured = row_text.trim_end_matches(' ');
+                        let typo_w = if measured.is_empty() {
+                            0
+                        } else {
+                            typo_width_twip(
+                                measured,
+                                line.sz,
+                                &line.fonts,
+                                dpi,
+                                line.bold,
+                                line.italic,
+                            )?
+                        };
+                        let last_typo = i + 1 == n_rows;
+                        let (justify, justify_gap_twip, justify_rem) =
+                            justify_plan(&row_text, line.jc, last_typo, content_w, typo_w)?;
                         page.texts.push(TextLine {
                             text: row_text,
                             sz: line.sz,
@@ -10953,6 +14934,12 @@ fn place_table_cells(
                             super_script: false,
                             char_spacing_twip: 0,
                             w_scale_pct: line.w_scale_pct,
+                            underline: UnderlineKind::None,
+                            strike: StrikeKind::None,
+                            outline: false,
+                            justify,
+                            justify_gap_twip,
+                            justify_rem,
                         });
                         y = y.saturating_add(adv);
                     }
@@ -11017,6 +15004,9 @@ fn place_table_cells(
                         let placed = MixedLine {
                             height_twip: h,
                             segs: line.segs,
+                            shd_fill: line.shd_fill,
+                            shd_left_twip: line.shd_left_twip,
+                            shd_width_twip: line.shd_width_twip,
                         };
                         place_mixed_line(page, &placed, y, dpi)?;
                         y = y.saturating_add(h);
@@ -11372,7 +15362,11 @@ fn parse_border_edge(el: &Element) -> Result<BorderEdge, Error> {
                 parse_rgb_hex(color)?
             };
             let sz = el.attr_local("sz").unwrap_or("4");
-            if sz != "4" && sz != "2" && sz != "8" {
+            let sz_eighths: i64 = sz.parse().map_err(|_| unsupported())?;
+            // Official 96 dpi single borders at sz=4 (1/2 pt) and sz=6 (3/4 pt)
+            // are both ~1 px. Thickness beyond the 1 px line is table-line AA
+            // and is not invented.
+            if sz_eighths <= 0 {
                 return Err(unsupported());
             }
             Ok(BorderEdge {
@@ -11423,6 +15417,11 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
     let mut vanish = false;
     let mut small_caps = false;
     let mut w_scale_pct = 100u32;
+                let mut highlight = None;
+                let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
+                let mut em = EmKind::None;
+                let mut outline = false;
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -11441,8 +15440,13 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
         &mut vanish,
         &mut small_caps,
         &mut w_scale_pct,
-    )?;
-    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 {
+        &mut highlight,
+        &mut underline,
+        &mut strike,
+    &mut em,
+
+    &mut outline,)?;
+    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
         return Err(unsupported());
     }
     if bold_set {
@@ -11485,6 +15489,8 @@ fn parse_jc_val(val: &str) -> Result<AlignPara, Error> {
         "left" | "start" => Ok(AlignPara::Left),
         "center" => Ok(AlignPara::Center),
         "right" | "end" => Ok(AlignPara::Right),
+        "both" => Ok(AlignPara::Both),
+        "distribute" => Ok(AlignPara::Distribute),
         _ => Err(unsupported()),
     }
 }
@@ -12141,6 +16147,83 @@ fn resolved_v_edge(tbl: &TableBlit, x_index: usize, row: usize) -> BorderEdge {
     )
 }
 
+
+/// Official packing: tblW type=pct is fiftieths of a percent of the
+/// section content width (5000 = 100%). Columns keep their relative
+/// widths; the last column absorbs the remainder. jc=center shifts the
+/// table by (content_width - table_width) / 2. tblInd plus center was
+/// not measured.
+fn table_cols_and_left(
+    table: &PendingTable,
+    margin_left: i64,
+    body_w: i64,
+) -> Result<(i64, Vec<i64>), Error> {
+    let mut cols = table.col_widths.clone();
+    let sum: i64 = cols.iter().copied().sum();
+    if sum <= 0 {
+        return Err(unsupported());
+    }
+    if let Some(pct) = table.width_pct {
+        if pct <= 0 || body_w <= 0 {
+            return Err(unsupported());
+        }
+        let target = body_w.saturating_mul(pct) / 5000;
+        if target <= 0 {
+            return Err(unsupported());
+        }
+        if target != sum {
+            let mut acc = 0i64;
+            let last = cols.len().saturating_sub(1);
+            for (i, col) in cols.iter_mut().enumerate() {
+                if i == last {
+                    *col = target.saturating_sub(acc);
+                } else {
+                    *col = col.saturating_mul(target) / sum;
+                    acc = acc.saturating_add(*col);
+                }
+            }
+            if cols.iter().any(|&w| w <= 0) {
+                return Err(unsupported());
+            }
+        }
+    }
+    let table_w: i64 = cols.iter().copied().sum();
+    if table_w <= 0 {
+        return Err(unsupported());
+    }
+    let indent = match table.jc {
+        Some(AlignPara::Center) => {
+            if table.indent_twip != 0 {
+                return Err(unsupported());
+            }
+            let rest = body_w.saturating_sub(table_w);
+            if rest < 0 {
+                return Err(unsupported());
+            }
+            rest / 2
+        }
+        Some(AlignPara::Right)
+        | Some(AlignPara::Both)
+        | Some(AlignPara::Distribute) => return Err(unsupported()),
+        None | Some(AlignPara::Left) => table.indent_twip,
+    };
+    if table_w > body_w.saturating_sub(indent.max(0)) {
+        return Err(unsupported());
+    }
+    Ok((margin_left.saturating_add(indent.max(0)), cols))
+}
+
+fn laid_out_table(
+    table: &PendingTable,
+    margin_left: i64,
+    body_w: i64,
+) -> Result<(i64, PendingTable), Error> {
+    let (left, cols) = table_cols_and_left(table, margin_left, body_w)?;
+    let mut laid = table.clone();
+    laid.col_widths = cols;
+    Ok((left, laid))
+}
+
 fn parse_plain_table(
     pkg: &Package,
     doc_part: &str,
@@ -12163,6 +16246,8 @@ fn parse_plain_table(
     let mut margin_bottom = 0i64;
     let mut margin_right = 0i64;
     let mut tbl_w_auto = true;
+    let mut width_pct: Option<i64> = None;
+    let mut tbl_jc: Option<AlignPara> = None;
     let mut col_widths: Vec<i64> = Vec::new();
     let mut borders = BorderSet::all_off();
     let mut saw_borders = false;
@@ -12176,17 +16261,47 @@ fn parse_plain_table(
             "tblPr" => {
                 for p in child.element_children() {
                     match p.local_name() {
-                        "jc" => {}
+                        "jc" => {
+                            if p.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut seen = false;
+                            for (name, value) in p.attrs.iter() {
+                                if local_of(name) != "val" || seen {
+                                    return Err(unsupported());
+                                }
+                                seen = true;
+                                let jc = parse_jc_val(value)?;
+                                // Official right/end table packing was not measured.
+                                if matches!(jc, AlignPara::Right) {
+                                    return Err(unsupported());
+                                }
+                                tbl_jc = Some(jc);
+                            }
+                            if !seen {
+                                return Err(unsupported());
+                            }
+                        }
                         "tblLook" => {
                             look = parse_tbl_look(p)?;
                             saw_look = true;
                         }
                         "tblW" => {
                             // 缺省或 type=auto：列宽认各列一致的 dxa tcW（Word 会忽略过期 tblGrid）。
+                            // type=pct 的 w 是百分之五十为单位：5000 = 内容宽的 100%。
+                            // 列比例在 layout 时按内容宽缩放，这里仍可先走 auto/dxa 的列宽来源。
                             let ty = p.attr_local("type").unwrap_or("auto");
                             match ty {
                                 "auto" => tbl_w_auto = true,
                                 "dxa" => tbl_w_auto = false,
+                                "pct" => {
+                                    let w = p.attr_local("w").ok_or_else(unsupported)?;
+                                    let n: i64 = w.parse().map_err(|_| unsupported())?;
+                                    if n <= 0 {
+                                        return Err(unsupported());
+                                    }
+                                    width_pct = Some(n);
+                                }
                                 _ => return Err(unsupported()),
                             }
                         }
@@ -12349,6 +16464,8 @@ fn parse_plain_table(
     }
     Ok(PendingTable {
         indent_twip: indent,
+        width_pct,
+        jc: tbl_jc,
         col_widths,
         margin_top,
         margin_left,
@@ -12639,7 +16756,7 @@ fn parse_plain_cell(
                 }
             }
             "p" => {
-                let item = paragraph_kind(pkg, doc_part, child, dpi, defaults, None)?;
+                let item = paragraph_kind(pkg, doc_part, child, dpi, defaults, None, None)?;
                 if !item.floats.is_empty() {
                     match item.para {
                         StoryPara::Empty(flow) => {
@@ -12651,8 +16768,18 @@ fn parse_plain_cell(
                 } else {
                     match item.para {
                         StoryPara::Table(_) => return Err(unsupported()),
-                        StoryPara::Empty(flow) => paras.push(CellPara::Empty(flow)),
-                        StoryPara::Text(text) => paras.push(CellPara::Text(text)),
+                        StoryPara::Empty(flow) => {
+                            if flow.pbdr.is_some() {
+                                return Err(unsupported());
+                            }
+                            paras.push(CellPara::Empty(flow));
+                        }
+                        StoryPara::Text(text) => {
+                            if text.pbdr.is_some() {
+                                return Err(unsupported());
+                            }
+                            paras.push(CellPara::Text(text));
+                        }
                         StoryPara::Image(img) => paras.push(CellPara::Image(img)),
                         StoryPara::Mixed(mixed) => paras.push(CellPara::Mixed(mixed)),
                     }
@@ -12742,9 +16869,10 @@ fn border_is_single_black(el: &Element) -> Result<bool, Error> {
             if !(color.eq_ignore_ascii_case("auto") || color.eq_ignore_ascii_case("000000")) {
                 return Err(unsupported());
             }
-            // sz 缺省或 4（建表骨架）；其它粗细本切片 NI，避免假称通用。
+            // sz 缺省或正的八分之一磅；96dpi 下 4 与 6 官方都是约 1 像素。
             let sz = el.attr_local("sz").unwrap_or("4");
-            if sz != "4" && sz != "2" && sz != "8" {
+            let sz_eighths: i64 = sz.parse().map_err(|_| unsupported())?;
+            if sz_eighths <= 0 {
                 // 允许常见细线 2/4/8（¼/½/1 pt）；都画成 1px 黑（oracle 半磅=1px）。
                 return Err(unsupported());
             }
@@ -12905,6 +17033,715 @@ fn vline_rgb(
     Ok(())
 }
 
+fn push_shd_fill(page: &mut Page, left: i64, top: i64, width: i64, height: i64, color: [u8; 3]) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    page.fills.push(RuleBlit {
+        left_twip: left,
+        top_twip: top,
+        width_twip: width,
+        thickness_twip: height,
+        color,
+    });
+}
+
+fn side_space(side: Option<PageBorderSide>, fallback: i64) -> i64 {
+    side.map(|s| s.space_twip).unwrap_or(fallback)
+}
+
+fn push_border_rule(page: &mut Page, left: i64, top: i64, width: i64, thickness: i64, color: [u8; 3]) {
+    if width <= 0 || thickness <= 0 {
+        return;
+    }
+    page.rules.push(RuleBlit {
+        left_twip: left,
+        top_twip: top,
+        width_twip: width,
+        thickness_twip: thickness,
+        color,
+    });
+}
+
+fn push_page_border_rules(page: &mut Page, page_w: i64, page_h: i64, borders: PageBorders) {
+    let left_space = side_space(borders.left, side_space(borders.top, 0));
+    let right_space = side_space(borders.right, side_space(borders.top, 0));
+    let top_space = side_space(borders.top, side_space(borders.left, 0));
+    let bottom_space = side_space(borders.bottom, side_space(borders.left, 0));
+    if let Some(side) = borders.top {
+        push_border_rule(
+            page,
+            left_space,
+            top_space,
+            page_w.saturating_sub(left_space).saturating_sub(right_space),
+            side.sz_twip,
+            side.color,
+        );
+    }
+    if let Some(side) = borders.bottom {
+        push_border_rule(
+            page,
+            left_space,
+            page_h.saturating_sub(bottom_space).saturating_sub(side.sz_twip),
+            page_w.saturating_sub(left_space).saturating_sub(right_space),
+            side.sz_twip,
+            side.color,
+        );
+    }
+    if let Some(side) = borders.left {
+        push_border_rule(
+            page,
+            left_space,
+            top_space,
+            side.sz_twip,
+            page_h.saturating_sub(top_space).saturating_sub(bottom_space),
+            side.color,
+        );
+    }
+    if let Some(side) = borders.right {
+        push_border_rule(
+            page,
+            page_w.saturating_sub(right_space).saturating_sub(side.sz_twip),
+            top_space,
+            side.sz_twip,
+            page_h.saturating_sub(top_space).saturating_sub(bottom_space),
+            side.color,
+        );
+    }
+}
+
+fn reject_unmeasured_pbdr_stacks(line: &PendingText) -> Result<(), Error> {
+    if line.pbdr.is_none() {
+        return Ok(());
+    }
+    if line.list_marker.is_some()
+        || line.shd_fill.is_some()
+        || line.highlight.is_some()
+        || line.underline != UnderlineKind::None
+        || line.strike != StrikeKind::None
+        || line.char_spacing_twip != 0
+        || line.w_scale_pct != 100
+        || line.vert_align != VertAlign::Baseline
+        || line.word_wrap_off
+        || line.has_no_break_hyphen
+        || line.has_soft_hyphen
+        || line.contextual_spacing
+        || line.text.contains('\t')
+        || line.text.contains('\n')
+        || line.text.contains('\u{0c}')
+        || line.text.contains('\u{0e}')
+        || !matches!(
+            line.line,
+            LineSpacing::Auto {
+                two_hundred_fortieths: 240
+            }
+        )
+    {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn push_para_border_rules(
+    page: &mut Page,
+    box_left: i64,
+    box_right: i64,
+    y0: i64,
+    typo_box_bottom: i64,
+    borders: ParaBorders,
+) {
+    let y1 = typo_box_bottom.saturating_add(borders.bottom_pad());
+    let left_outer = borders.left.map(|side| {
+        box_left
+            .saturating_sub(side.space_twip)
+            .saturating_sub(PBDR_LR_INSET_TWIP)
+            .saturating_sub(side.sz_twip)
+    });
+    let right_outer = borders.right.map(|side| {
+        box_right
+            .saturating_add(side.space_twip)
+            .saturating_add(PBDR_LR_INSET_TWIP)
+            .saturating_add(side.sz_twip)
+    });
+    if let Some(side) = borders.top {
+        let left = left_outer.unwrap_or_else(|| {
+            box_left
+                .saturating_sub(side.space_twip)
+                .saturating_sub(side.sz_twip)
+        });
+        let right = right_outer.unwrap_or_else(|| {
+            box_right
+                .saturating_add(side.space_twip)
+                .saturating_add(side.sz_twip)
+        });
+        push_border_rule(
+            page,
+            left,
+            y0,
+            right.saturating_sub(left),
+            side.sz_twip,
+            side.color,
+        );
+    }
+    if let Some(side) = borders.bottom {
+        let left = left_outer.unwrap_or_else(|| {
+            box_left
+                .saturating_sub(side.space_twip)
+                .saturating_sub(side.sz_twip)
+        });
+        let right = right_outer.unwrap_or_else(|| {
+            box_right
+                .saturating_add(side.space_twip)
+                .saturating_add(side.sz_twip)
+        });
+        push_border_rule(
+            page,
+            left,
+            y1.saturating_sub(side.sz_twip),
+            right.saturating_sub(left),
+            side.sz_twip,
+            side.color,
+        );
+    }
+    let v_bot = if borders.bottom.is_some() {
+        y1
+    } else {
+        typo_box_bottom
+    };
+    if let Some(side) = borders.left {
+        let outer = left_outer.unwrap_or(box_left);
+        push_border_rule(
+            page,
+            outer,
+            y0,
+            side.sz_twip,
+            v_bot.saturating_sub(y0),
+            side.color,
+        );
+    }
+    if let Some(side) = borders.right {
+        let outer = right_outer
+            .map(|r| r.saturating_sub(side.sz_twip))
+            .unwrap_or(box_right);
+        push_border_rule(
+            page,
+            outer,
+            y0,
+            side.sz_twip,
+            v_bot.saturating_sub(y0),
+            side.color,
+        );
+    }
+}
+
+fn parse_para_borders(el: &Element) -> Result<Option<ParaBorders>, Error> {
+    if el.attrs.iter().any(|(name, _)| !local_of(name).is_empty() && local_of(name) != "val") {
+        // pBdr itself has no measured attrs; unexpected attrs stay NI.
+        if !el.attrs.is_empty() {
+            return Err(unsupported());
+        }
+    }
+    if !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    let mut out = ParaBorders {
+        top: None,
+        left: None,
+        bottom: None,
+        right: None,
+        between: None,
+    };
+    let mut seen = [false; 4];
+    let mut seen_between = false;
+    let mut seen_bar = false;
+    for side in el.element_children() {
+        match side.local_name() {
+            "top" | "left" | "bottom" | "right" => {
+                let idx = match side.local_name() {
+                    "top" => 0,
+                    "left" => 1,
+                    "bottom" => 2,
+                    "right" => 3,
+                    _ => return Err(unsupported()),
+                };
+                if seen[idx] {
+                    return Err(unsupported());
+                }
+                seen[idx] = true;
+                let parsed = parse_para_border_side(side)?;
+                match idx {
+                    0 => out.top = parsed,
+                    1 => out.left = parsed,
+                    2 => out.bottom = parsed,
+                    3 => out.right = parsed,
+                    _ => return Err(unsupported()),
+                }
+            }
+            "between" => {
+                if seen_between {
+                    return Err(unsupported());
+                }
+                seen_between = true;
+                // Official val=nil/none between, even with sz/space/color,
+                // is typo-identical to omitted.
+                out.between = if para_border_side_is_nil(side)? {
+                    None
+                } else {
+                    parse_para_border_side(side)?
+                };
+            }
+            "bar" => {
+                // Official w:bar on a short unwrapped LTR Latin paragraph,
+                // including stacked with left, is typo-identical to omitted.
+                // Do not invent a bar geometry official typo does not show.
+                if seen_bar {
+                    return Err(unsupported());
+                }
+                seen_bar = true;
+                let _ = parse_para_border_side(side)?;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if out.top.is_none()
+        && out.left.is_none()
+        && out.bottom.is_none()
+        && out.right.is_none()
+        && out.between.is_none()
+    {
+        return Ok(None);
+    }
+    Ok(Some(out))
+}
+
+fn para_border_side_is_nil(el: &Element) -> Result<bool, Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut val = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "sz" | "space" | "color" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    let val = val.ok_or_else(unsupported)?;
+    Ok(val == "nil" || val == "none")
+}
+
+fn official_between_rule(
+    line: &PendingText,
+    story: &[StoryItem],
+    idx: usize,
+    typo_lines: usize,
+) -> Result<Option<PageBorderSide>, Error> {
+    let Some(borders) = line.pbdr else {
+        return Ok(None);
+    };
+    let Some(side) = borders.between else {
+        return Ok(None);
+    };
+    let next = match story.get(idx + 1).map(|item| &item.para) {
+        None => return Ok(None),
+        Some(StoryPara::Text(next)) => next,
+        Some(StoryPara::Empty(flow)) if flow.pbdr.is_some() => return Err(unsupported()),
+        Some(_) => return Ok(None),
+    };
+    let Some(next_borders) = next.pbdr else {
+        return Ok(None);
+    };
+    let Some(next_side) = next_borders.between else {
+        return Ok(None);
+    };
+    if side != next_side {
+        return Err(unsupported());
+    }
+    if borders.top.is_some()
+        || borders.left.is_some()
+        || borders.bottom.is_some()
+        || borders.right.is_some()
+        || next_borders.top.is_some()
+        || next_borders.left.is_some()
+        || next_borders.bottom.is_some()
+        || next_borders.right.is_some()
+    {
+        // Official between+box / top+bottom packing was measured but
+        // merges already-landed box sides; do not invent that merge here.
+        return Err(unsupported());
+    }
+    if typo_lines != 1
+        || line.after_twip != 0
+        || next.before_twip != 0
+        || line.indent_twip != 0
+        || line.indent_first_delta != 0
+        || line.indent_right != 0
+        || next.indent_twip != 0
+        || next.indent_first_delta != 0
+        || next.indent_right != 0
+        || !matches!(line.jc, None | Some(AlignPara::Left))
+        || !matches!(next.jc, None | Some(AlignPara::Left))
+    {
+        return Err(unsupported());
+    }
+    Ok(Some(side))
+}
+
+fn parse_para_border_side(el: &Element) -> Result<Option<PageBorderSide>, Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut val = None;
+    let mut sz = None;
+    let mut space = None;
+    let mut color = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "sz" => sz = Some(value.as_str()),
+            "space" => space = Some(value.as_str()),
+            "color" => color = Some(value.as_str()),
+            _ => return Err(unsupported()),
+        }
+    }
+    let val = val.ok_or_else(unsupported)?;
+    if val == "nil" || val == "none" {
+        if sz.is_some() || space.is_some() || color.is_some() {
+            return Err(unsupported());
+        }
+        return Ok(None);
+    }
+    if val != "single" {
+        return Err(unsupported());
+    }
+    let sz_raw = sz.ok_or_else(unsupported)?;
+    let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
+    if sz_eighths <= 0 {
+        return Err(unsupported());
+    }
+    let sz_twip = sz_eighths.saturating_mul(20) / 8;
+    if sz_twip <= 0 {
+        return Err(unsupported());
+    }
+    let space_pt: i64 = match space {
+        Some(raw) => raw.parse().map_err(|_| unsupported())?,
+        None => 0,
+    };
+    if space_pt < 0 {
+        return Err(unsupported());
+    }
+    let color_raw = color.unwrap_or("auto");
+    let color = if color_raw.eq_ignore_ascii_case("auto") {
+        [0, 0, 0]
+    } else {
+        parse_rgb_hex(color_raw)?
+    };
+    Ok(Some(PageBorderSide {
+        color,
+        space_twip: space_pt.saturating_mul(20),
+        sz_twip,
+    }))
+}
+
+fn parse_pg_borders(el: &Element) -> Result<Option<PageBorders>, Error> {
+    if pg_borders_all_nil(el) {
+        return Ok(None);
+    }
+    let mut offset_from_page = true;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "offsetFrom" => match value.as_str() {
+                "page" => offset_from_page = true,
+                _ => return Err(unsupported()),
+            },
+            "display" | "zOrder" => return Err(unsupported()),
+            _ => return Err(unsupported()),
+        }
+    }
+    if !offset_from_page {
+        return Err(unsupported());
+    }
+    let mut out = PageBorders {
+        top: None,
+        left: None,
+        bottom: None,
+        right: None,
+    };
+    let mut seen = [false; 4];
+    for side in el.element_children() {
+        let idx = match side.local_name() {
+            "top" => 0,
+            "left" => 1,
+            "bottom" => 2,
+            "right" => 3,
+            _ => return Err(unsupported()),
+        };
+        if seen[idx] {
+            return Err(unsupported());
+        }
+        seen[idx] = true;
+        let parsed = parse_page_border_side(side)?;
+        match idx {
+            0 => out.top = parsed,
+            1 => out.left = parsed,
+            2 => out.bottom = parsed,
+            3 => out.right = parsed,
+            _ => return Err(unsupported()),
+        }
+    }
+    if out.top.is_none() && out.left.is_none() && out.bottom.is_none() && out.right.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(out))
+}
+
+fn parse_page_border_side(el: &Element) -> Result<Option<PageBorderSide>, Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut val = None;
+    let mut sz = None;
+    let mut space = None;
+    let mut color = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "sz" => sz = Some(value.as_str()),
+            "space" => space = Some(value.as_str()),
+            "color" => color = Some(value.as_str()),
+            _ => return Err(unsupported()),
+        }
+    }
+    let val = val.ok_or_else(unsupported)?;
+    if val == "nil" || val == "none" {
+        if sz.is_some() || space.is_some() || color.is_some() {
+            return Err(unsupported());
+        }
+        return Ok(None);
+    }
+    if val != "single" {
+        return Err(unsupported());
+    }
+    let sz_raw = sz.ok_or_else(unsupported)?;
+    let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
+    if sz_eighths <= 0 {
+        return Err(unsupported());
+    }
+    let sz_twip = sz_eighths.saturating_mul(20) / 8;
+    if sz_twip <= 0 {
+        return Err(unsupported());
+    }
+    let space_pt: i64 = match space {
+        Some(raw) => raw.parse().map_err(|_| unsupported())?,
+        None => 0,
+    };
+    if space_pt < 0 {
+        return Err(unsupported());
+    }
+    let color_raw = color.unwrap_or("auto");
+    if color_raw.eq_ignore_ascii_case("auto") {
+        return Err(unsupported());
+    }
+    let color = parse_rgb_hex(color_raw)?;
+    Ok(Some(PageBorderSide {
+        color,
+        space_twip: space_pt.saturating_mul(20),
+        sz_twip,
+    }))
+}
+
+fn ppr_style_id(ppr: &Element) -> Option<String> {
+    ppr.child_by_local("pStyle")
+        .and_then(|el| el.attr_local("val"))
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn apply_para_style(
+    pkg: &Package,
+    doc_part: &str,
+    style_id: &str,
+    indent: &mut i64,
+    flow: &mut ParaFlow,
+    run: &mut StyleRunDefaults,
+) -> Result<(), Error> {
+    let Some(part) = styles::styles_part(pkg, doc_part)? else {
+        return Err(unsupported());
+    };
+    let styles_doc = xml::parse(pkg.get(&part)?)?;
+    let mut chain = Vec::new();
+    let mut cur = Some(style_id.to_string());
+    let mut guard = 0usize;
+    while let Some(id) = cur {
+        guard += 1;
+        if guard > 16 {
+            return Err(unsupported());
+        }
+        if chain.iter().any(|s: &String| s == &id) {
+            return Err(unsupported());
+        }
+        let Some(el) = styles::find_style(&styles_doc.root, &id) else {
+            return Err(unsupported());
+        };
+        if let Some(ty) = el.attr_local("type") {
+            if ty != "paragraph" {
+                return Err(unsupported());
+            }
+        }
+        chain.push(id);
+        cur = el
+            .child_by_local("basedOn")
+            .and_then(|e| e.attr_local("val"))
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if cur.as_deref() == Some("Normal") {
+            // Normal in this package is an empty based style; still apply if it has pPr/rPr.
+            if let Some(el) = styles::find_style(&styles_doc.root, "Normal") {
+                apply_style_definition(el, indent, flow, run)?;
+            }
+            cur = None;
+        }
+    }
+    for id in chain.iter().rev() {
+        let el = styles::find_style(&styles_doc.root, id).ok_or_else(unsupported)?;
+        apply_style_definition(el, indent, flow, run)?;
+    }
+    Ok(())
+}
+
+fn apply_style_definition(
+    el: &Element,
+    indent: &mut i64,
+    flow: &mut ParaFlow,
+    run: &mut StyleRunDefaults,
+) -> Result<(), Error> {
+    for child in el.element_children() {
+        match child.local_name() {
+            "name" | "basedOn" | "next" | "link" | "autoRedefine" | "hidden" | "uiPriority"
+            | "semiHidden" | "unhideWhenUsed" | "qFormat" | "locked" | "personal"
+            | "personalCompose" | "personalReply" | "aliases" | "rsid" => {
+                accept_style_meta(child)?;
+            }
+            "pPr" => parse_plain_ppr(child, indent, flow)?,
+            "rPr" => apply_style_rpr(child, run)?,
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
+fn accept_style_meta(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    for (name, _) in el.attrs.iter() {
+        if local_of(name) != "val" {
+            return Err(unsupported());
+        }
+    }
+    Ok(())
+}
+
+fn apply_style_rpr(rpr: &Element, run: &mut StyleRunDefaults) -> Result<(), Error> {
+    let mut sz = run.sz.unwrap_or(DEFAULT_SZ);
+    let mut fonts = run.fonts.clone().unwrap_or_default();
+    let mut color = run.color.unwrap_or([0, 0, 0]);
+    let mut color_set = run.color.is_some();
+    let mut bold = run.bold.unwrap_or(false);
+    let mut bold_set = run.bold.is_some();
+    let mut italic = run.italic.unwrap_or(false);
+    let mut italic_set = run.italic.is_some();
+    let mut sz_set = run.sz.is_some();
+    let mut fonts_set = run.fonts.is_some();
+    let mut caps = false;
+    let mut spacing_twip = 0i64;
+    let mut vert_align = VertAlign::Baseline;
+    let mut vanish = false;
+    let mut small_caps = false;
+    let mut w_scale_pct = 100u32;
+                let mut highlight = None;
+                let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
+                let mut em = EmKind::None;
+                let mut outline = false;
+    parse_plain_rpr(
+        rpr,
+        &mut sz,
+        &mut fonts,
+        &mut color,
+        &mut color_set,
+        &mut bold,
+        &mut bold_set,
+        &mut italic,
+        &mut italic_set,
+        &mut sz_set,
+        &mut fonts_set,
+        &mut caps,
+        &mut spacing_twip,
+        &mut vert_align,
+        &mut vanish,
+        &mut small_caps,
+        &mut w_scale_pct,
+        &mut highlight,
+        &mut underline,
+        &mut strike,
+    &mut em,
+
+    &mut outline,)?;
+    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on
+    {
+        return Err(unsupported());
+    }
+    if sz_set {
+        run.sz = Some(sz);
+    }
+    if bold_set {
+        run.bold = Some(bold);
+    }
+    if italic_set {
+        run.italic = Some(italic);
+    }
+    if color_set {
+        run.color = Some(color);
+    }
+    if fonts_set {
+        run.fonts = Some(fonts);
+    }
+    Ok(())
+}
+
+fn parse_para_shd(el: &Element) -> Result<Option<[u8; 3]>, Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut seen_val = false;
+    let mut fill = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => {
+                if seen_val || (value != "clear" && value != "nil") {
+                    return Err(unsupported());
+                }
+                seen_val = true;
+            }
+            "color" => {
+                if value != "auto" {
+                    return Err(unsupported());
+                }
+            }
+            "fill" => fill = Some(value.as_str()),
+            _ => return Err(unsupported()),
+        }
+    }
+    if !seen_val {
+        return Err(unsupported());
+    }
+    match fill {
+        None | Some("auto") => Ok(None),
+        Some(raw) => Ok(Some(parse_rgb_hex(raw)?)),
+    }
+}
+
 fn unsupported() -> Error {
     Error::with_path(ErrorKind::PageImageUnsupported, "id")
 }
@@ -12924,6 +17761,8 @@ fn typo_width_control(
         let fallback = RunFonts {
             ascii: name.into(),
             east_asia: name.into(),
+            cs: String::new(),
+            cs_on: false,
         };
         if let Ok(w) = typo_width_twip(text, sz, &fallback, dpi, bold, italic) {
             return Ok((w, fallback));
@@ -12974,6 +17813,11 @@ fn first_sdt_run_style(
     let mut vanish = false;
     let mut small_caps = false;
     let mut w_scale_pct = 100u32;
+                let mut highlight = None;
+                let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
+                let mut em = EmKind::None;
+                let mut outline = false;
     for child in content.element_children() {
         if child.local_name() != "r" {
             continue;
@@ -12998,8 +17842,13 @@ fn first_sdt_run_style(
                     &mut vanish,
                     &mut small_caps,
                     &mut w_scale_pct,
-                )?;
-                if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 {
+                    &mut highlight,
+                    &mut underline,
+        &mut strike,
+                &mut em,
+
+                &mut outline,)?;
+                if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
                     return Err(unsupported());
                 }
             }
@@ -13043,6 +17892,8 @@ fn push_inline_picture_sdt(
                             let mut fonts = RunFonts {
                                 ascii: String::new(),
                                 east_asia: String::new(),
+                                cs: String::new(),
+                                cs_on: false,
                             };
                             let mut color = [0u8, 0, 0];
                             let mut color_set = false;
@@ -13058,6 +17909,11 @@ fn push_inline_picture_sdt(
                             let mut vanish = false;
                             let mut small_caps = false;
                             let mut w_scale_pct = 100u32;
+                let mut highlight = None;
+                let mut underline = UnderlineKind::None;
+    let mut strike = StrikeKind::None;
+                let mut em = EmKind::None;
+                let mut outline = false;
                             parse_plain_rpr(
                                 g,
                                 &mut sz,
@@ -13076,8 +17932,13 @@ fn push_inline_picture_sdt(
                                 &mut vanish,
                                 &mut small_caps,
                                 &mut w_scale_pct,
-                            )?;
-                            if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 {
+                                &mut highlight,
+                                &mut underline,
+        &mut strike,
+                            &mut em,
+
+                            &mut outline,)?;
+                            if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
                                 return Err(unsupported());
                             }
                         }
@@ -13155,6 +18016,7 @@ fn push_block_sdt<'a>(
     dpi: RenderDpi,
     defaults: &RunFonts,
     story: &mut Vec<StoryItem>,
+    numbering: &mut NumberingState,
 ) -> Result<(), Error> {
     let kind = super::sdt::classify(sdt).ok_or_else(unsupported)?;
     if !sdt_kind_supported(kind) {
@@ -13163,12 +18025,14 @@ fn push_block_sdt<'a>(
     let content = sdt.child_by_local("sdtContent").ok_or_else(unsupported)?;
     for child in content.element_children() {
         match child.local_name() {
-            "p" => story.push(paragraph_kind(pkg, doc_part, child, dpi, defaults, None)?),
+            "p" => story.push(paragraph_kind(pkg, doc_part, child, dpi, defaults, None, Some(numbering))?),
             "tbl" => story.push(StoryItem {
                 para: StoryPara::Table(parse_plain_table(pkg, doc_part, child, dpi, defaults, 0)?),
                 floats: Vec::new(),
+                bookmark_names: Vec::new(),
+                bookmark_texts: Vec::new(),
             }),
-            "sdt" => push_block_sdt(pkg, doc_part, child, dpi, defaults, story)?,
+            "sdt" => push_block_sdt(pkg, doc_part, child, dpi, defaults, story, numbering)?,
             "bookmarkStart" | "bookmarkEnd" | "commentRangeStart" | "commentRangeEnd" => {}
             _ => return Err(unsupported()),
         }

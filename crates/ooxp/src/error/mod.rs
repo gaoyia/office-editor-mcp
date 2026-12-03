@@ -226,7 +226,24 @@ impl Error {
         })
     }
 
-    pub fn code(&self) -> ErrorCode {
+    pub(crate) fn with_page_supported_list(self) -> Self {
+        match self.inner {
+            Inner::App {
+                kind: ErrorKind::PageImageUnsupported,
+                path,
+                objects,
+            } => Self {
+                inner: Inner::App {
+                    kind: ErrorKind::PageImageUnsupportedDetail,
+                    path,
+                    objects,
+                },
+            },
+            inner => Self { inner },
+        }
+    }
+
+        pub fn code(&self) -> ErrorCode {
         match &self.inner {
             Inner::App { kind, .. } => kind.code(),
             Inner::Io { .. } => ErrorCode::Io,

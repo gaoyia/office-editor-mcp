@@ -8053,6 +8053,7 @@ fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -
         space_after: 0.0,
         margin_left: 0.0,
         first_indent: 0.0,
+        hang_bullet: String::new(),
         alpha: 255,
         spc_px: 0.0,
             small_cap_px: 0.0,
@@ -11207,7 +11208,7 @@ fn cell_lines(
     dpi: RenderDpi,
 ) -> Vec<TextLine> {
     let rpr = run_rpr(para);
-    para_lines(pkg, part, para, dpi, None, None)
+    para_lines(pkg, part, para, dpi, None, None, false)
         .into_iter()
         .map(|mut line| {
             if line.latin.is_empty() {
@@ -11284,8 +11285,21 @@ fn paint_tx(
     let wrap_none = body.and_then(|el| el.attr("wrap")) == Some("none");
     let default_color = style_font_rgba(pkg, part, sp);
     let mut lines: Vec<TextLine> = Vec::new();
-    for para in tx.element_children().filter(|el| el.local_name() == "p") {
-        lines.extend(para_lines(pkg, part, para, dpi, default_color, tx.child_by_local("lstStyle")));
+    let paras: Vec<&Element> = tx
+        .element_children()
+        .filter(|el| el.local_name() == "p")
+        .collect();
+    let allow_autonum = paras.len() == 1;
+    for para in paras {
+        lines.extend(para_lines(
+            pkg,
+            part,
+            para,
+            dpi,
+            default_color,
+            tx.child_by_local("lstStyle"),
+            allow_autonum,
+        ));
     }
     paint_text_block(
         &lines,
@@ -11335,10 +11349,26 @@ fn paint_text_block(
         cursor_y += line.space_before;
         let line_left = f64::from(left) + line.margin_left;
         let line_w = (f64::from(right) - line_left).max(0.0);
+        // Official hanging typo: the first line is clamped so it does not
+        // start left of the text-box inset. With a negative indent and no
+        // marL, official is typo-identical to flush.
+        let first_x = (line_left + line.first_indent).max(f64::from(left));
+        let left_align = line.align != "ctr" && line.align != "r";
+        // Official buChar + hanging is not typo-prepend: the bullet is at
+        // the hang origin and the body is at marL, typo-identical to the
+        // same body with only that marL (including wrap).
+        let hang_bullet = left_align && !line.hang_bullet.is_empty() && first_x + 0.5 < line_left;
+        let first_w = if hang_bullet || !left_align {
+            line_w
+        } else {
+            (f64::from(right) - first_x).max(0.0)
+        };
         let wrapped = if wrap_none {
             vec![line.text.clone()]
+        } else if (first_w - line_w).abs() < 0.01 {
+            wrap_text(&line.text, line_w.max(1.0), |piece| piece_width(line, piece))
         } else {
-            wrap_text(&line.text, line_w.max(1.0), |piece| {
+            wrap_text_first(&line.text, first_w.max(1.0), line_w.max(1.0), |piece| {
                 piece_width(line, piece)
             })
         };
@@ -11347,73 +11377,28 @@ fn paint_text_block(
                 cursor_y += em;
             }
             let tw = piece_width(line, piece);
-            let indent = if index == 0 { line.first_indent } else { 0.0 };
-            let mut cursor_x = match line.align.as_str() {
+            let indent = if index == 0 { first_x - line_left } else { 0.0 };
+            let cursor_x = match line.align.as_str() {
                 "ctr" => line_left + indent + (line_w - indent - tw) / 2.0,
                 "r" => f64::from(right) - tw,
+                _ if hang_bullet => line_left,
                 _ => line_left + indent,
             };
-            let spans = sized_spans(line, piece);
-            let mut line_ascent = spans
-                .iter()
-                .filter_map(|(name, _, px)| {
-                    open_slide_face_px(line, name, *px).map(|face| face.line_height())
-                })
-                .fold(0.0f64, f64::max);
-            // Official cap=small keeps the original 18 pt typo baseline even
-            // when every letter is painted at 14.4 pt.
-            if line.small_cap_px > 0.0 {
-                if let Some((name, _, _)) = spans.first() {
-                    if let Some(face) = open_slide_face(line, name) {
-                        line_ascent = line_ascent.max(face.line_height());
-                    }
-                }
+            let mut line_ascent = typo_line_ascent(line, piece);
+            if index == 0 && hang_bullet {
+                line_ascent = line_ascent.max(typo_line_ascent(line, &line.hang_bullet));
+                paint_line_text(
+                    line,
+                    &line.hang_bullet,
+                    first_x,
+                    cursor_y,
+                    line_ascent,
+                    rgb,
+                    width,
+                    height,
+                );
             }
-            if line.spc_px <= 0.0 {
-                for (name, span, px) in spans {
-                    let Some(face) = open_slide_face_px(line, &name, px) else {
-                        continue;
-                    };
-                    let draw_top = cursor_y + (line_ascent - face.line_height()) + line.baseline_dy;
-                    // 幻灯片独立路径：Windows 单元格基线，不改图表共用的 typographic draw。
-                    face.draw_slide(&span, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
-                        let cov = if line.alpha == 255 {
-                            cov
-                        } else {
-                            ((u16::from(cov) * u16::from(line.alpha) + 127) / 255) as u8
-                        };
-                        blend(rgb, width, height, cx, cy, ink, cov);
-                    });
-                    cursor_x += face.width(&span);
-                }
-            } else {
-                let mut chars = Vec::new();
-                for (name, span, px) in &spans {
-                    for ch in span.chars() {
-                        chars.push((name.as_str(), ch, *px));
-                    }
-                }
-                let last = chars.len().saturating_sub(1);
-                for (index, (name, ch, px)) in chars.iter().enumerate() {
-                    let Some(face) = open_slide_face_px(line, name, *px) else {
-                        continue;
-                    };
-                    let glyph = ch.to_string();
-                    let draw_top = cursor_y + (line_ascent - face.line_height()) + line.baseline_dy;
-                    face.draw_slide(&glyph, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
-                        let cov = if line.alpha == 255 {
-                            cov
-                        } else {
-                            ((u16::from(cov) * u16::from(line.alpha) + 127) / 255) as u8
-                        };
-                        blend(rgb, width, height, cx, cy, ink, cov);
-                    });
-                    cursor_x += face.width(&glyph);
-                    if index != last {
-                        cursor_x += line.spc_px;
-                    }
-                }
-            }
+            paint_line_text(line, piece, cursor_x, cursor_y, line_ascent, rgb, width, height);
         }
         cursor_y += em;
         cursor_y += line.space_after;
@@ -11436,6 +11421,7 @@ struct TextLine {
     space_after: f64,
     margin_left: f64,
     first_indent: f64,
+    hang_bullet: String,
     alpha: u8,
     spc_px: f64,
     small_cap_px: f32,
@@ -11444,11 +11430,123 @@ struct TextLine {
 }
 
 
+fn roman_uc(n: u32) -> Option<String> {
+    if !(1..=3999).contains(&n) {
+        return None;
+    }
+    let vals = [
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    let mut n = n;
+    let mut out = String::new();
+    for (v, s) in vals {
+        while n >= v {
+            out.push_str(s);
+            n -= v;
+        }
+    }
+    Some(out)
+}
+
+fn format_bu_autonum(typ: &str, n: u32) -> Option<String> {
+    // Official typo-prepend (no added space) on a short unwrapped single-para
+    // text box: arabicPeriod "1.Hello", arabicPlain "1Hello", romanUcPeriod
+    // "I.Hello"; startAt is that number. Other types and multi-para packing
+    // were not typo-identical to those literals and are not invented.
+    match typ {
+        "arabicPeriod" => Some(format!("{n}.")),
+        "arabicPlain" => Some(format!("{n}")),
+        "romanUcPeriod" => Some(format!("{}.", roman_uc(n)?)),
+        _ => None,
+    }
+}
+
+fn ppr_has_bu_autonum(ppr: Option<&Element>) -> bool {
+    ppr.is_some_and(|el| el.element_children().any(|c| c.local_name() == "buAutoNum"))
+}
+
+fn bu_autonum_prefix(ppr: Option<&Element>) -> Option<String> {
+    let ppr = ppr?;
+    let mut typ = None;
+    let mut start = 1u32;
+    let mut saw = false;
+    for child in ppr.element_children() {
+        match child.local_name() {
+            "buAutoNum" => {
+                if saw || child.element_children().next().is_some() {
+                    return None;
+                }
+                saw = true;
+                let mut typ_seen = false;
+                let mut start_seen = false;
+                for (name, value) in child.attrs.iter() {
+                    let local = name.rsplit(':').next().unwrap_or(name);
+                    match local {
+                        "type" => {
+                            if typ_seen || value.is_empty() {
+                                return None;
+                            }
+                            typ_seen = true;
+                            typ = Some(value.clone());
+                        }
+                        "startAt" => {
+                            if start_seen {
+                                return None;
+                            }
+                            start_seen = true;
+                            start = value.parse().ok()?;
+                            if start == 0 {
+                                return None;
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+                if typ.is_none() {
+                    return None;
+                }
+            }
+            "buFont" => {
+                if child.element_children().next().is_some() {
+                    return None;
+                }
+                let mut typeface = None;
+                for (name, value) in child.attrs.iter() {
+                    let local = name.rsplit(':').next().unwrap_or(name);
+                    if local != "typeface" || typeface.is_some() {
+                        return None;
+                    }
+                    typeface = Some(value.as_str());
+                }
+                if typeface != Some("Calibri") {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    if !saw {
+        return None;
+    }
+    format_bu_autonum(typ.as_deref()?, start)
+}
+
 fn bullet_char_prefix(ppr: Option<&Element>) -> Option<String> {
     // Official buChar on a short unwrapped text-box Hello is typo-identical
     // to painting that one character immediately before the run text.
-    // buFont typeface=Calibri was a no-op versus the run font. Other bullet
-    // marks, including buAutoNum, are not invented.
+    // buFont typeface=Calibri was a no-op versus the run font.
     let ppr = ppr?;
     let mut ch = None;
     for child in ppr.element_children() {
@@ -11494,13 +11592,67 @@ fn bullet_char_prefix(ppr: Option<&Element>) -> Option<String> {
 }
 
 
-fn lst_lvl1_def_rpr<'a>(lst: Option<&'a Element>, ppr: Option<&Element>) -> Option<&'a Element> {
-    let lvl = ppr.and_then(|el| el.attr("lvl")).unwrap_or("0");
-    if lvl != "0" {
-        return None;
+fn typo_ppr_lvl(ppr: Option<&Element>) -> Option<u32> {
+    match ppr.and_then(|el| el.attr("lvl")) {
+        None => Some(0),
+        Some(raw) => raw.parse().ok().filter(|&n| n <= 3),
     }
-    lst.and_then(|el| el.child_by_local("lvl1pPr"))
-        .and_then(|el| el.child_by_local("defRPr"))
+}
+
+fn lst_lvl_ppr<'a>(lst: Option<&'a Element>, ppr: Option<&Element>) -> Option<&'a Element> {
+    // Official typo: pPr lvl="n" uses lstStyle lvl{n+1}pPr. Measured n = 0..=3.
+    let lvl = typo_ppr_lvl(ppr)?;
+    lst.and_then(|el| el.child_by_local(&format!("lvl{}pPr", lvl + 1)))
+}
+
+fn lst_lvl_def_rpr<'a>(lst: Option<&'a Element>, ppr: Option<&Element>) -> Option<&'a Element> {
+    lst_lvl_ppr(lst, ppr).and_then(|el| el.child_by_local("defRPr"))
+}
+
+fn typo_para_indent(ppr: Option<&Element>, lst: Option<&Element>, dpi: RenderDpi) -> (f64, f64) {
+    let p_mar = ppr.and_then(|el| el.attr("marL"));
+    let p_ind = ppr.and_then(|el| el.attr("indent"));
+    let (mar, ind) = if p_mar.is_some() || p_ind.is_some() {
+        // Explicit pPr attrs win, including marL="0" over the default
+        // level indent.
+        (
+            p_mar.and_then(|raw| raw.parse().ok()).unwrap_or(0),
+            p_ind.and_then(|raw| raw.parse().ok()).unwrap_or(0),
+        )
+    } else if let Some(lp) = lst_lvl_ppr(lst, ppr) {
+        let l_mar = lp.attr("marL");
+        let l_ind = lp.attr("indent");
+        if l_mar.is_some() {
+            // Official typo: lstStyle level marL, and indent when present
+            // (half hanging), replaces the default n×0.5" indent. A level
+            // pPr that only writes indent is unmeasured and is not inherited.
+            (
+                l_mar.and_then(|raw| raw.parse().ok()).unwrap_or(0),
+                l_ind.and_then(|raw| raw.parse().ok()).unwrap_or(0),
+            )
+        } else {
+            typo_default_lvl_indent(ppr)
+        }
+    } else {
+        typo_default_lvl_indent(ppr)
+    };
+    let margin_left = emu_f(mar, dpi);
+    let mut first_indent = emu_f(ind, dpi);
+    // Official first line is clamped so it does not start left of the
+    // text-box inset: negative indent alone is typo-identical to flush.
+    if first_indent < -margin_left {
+        first_indent = -margin_left;
+    }
+    (margin_left, first_indent)
+}
+
+fn typo_default_lvl_indent(ppr: Option<&Element>) -> (i64, i64) {
+    // Official typo without an explicit marL/indent: pPr lvl="n" for
+    // measured n=1,2,3 starts at n×0.5" (457200 emu), even with no lstStyle.
+    match typo_ppr_lvl(ppr) {
+        Some(lvl) if (1..=3).contains(&lvl) => (i64::from(lvl) * 457_200, 0),
+        _ => (0, 0),
+    }
 }
 
 fn para_lines(
@@ -11510,6 +11662,7 @@ fn para_lines(
     dpi: RenderDpi,
     default_color: Option<([u8; 3], u8)>,
     lst: Option<&Element>,
+    allow_autonum: bool,
 ) -> Vec<TextLine> {
     let ppr = para.child_by_local("pPr");
     let align = ppr
@@ -11518,20 +11671,30 @@ fn para_lines(
         .to_string();
     let space_before = para_spc_px(ppr, "spcBef", dpi);
     let space_after = para_spc_px(ppr, "spcAft", dpi);
-    let margin_left = ppr
-        .and_then(|el| el.attr("marL"))
-        .and_then(|raw| raw.parse().ok())
-        .map(|emu| emu_f(emu, dpi))
-        .unwrap_or(0.0);
-    let first_indent = ppr
-        .and_then(|el| el.attr("indent"))
-        .and_then(|raw| raw.parse().ok())
-        .map(|emu| emu_f(emu, dpi))
-        .unwrap_or(0.0);
+    let (margin_left, first_indent) = typo_para_indent(ppr, lst, dpi);
     let mut lines = Vec::new();
     // Official typo-prepend of buChar (no added space) on a short unwrapped
-    // text-box line. buAutoNum and hanging-indent packing are not invented.
-    let mut text = bullet_char_prefix(ppr).unwrap_or_default();
+    // text-box line that is not hanging. Official buChar + hanging paints the
+    // bullet at the hang origin and the body at marL, not typo-prepend.
+    // Measured single-para buAutoNum is typo-prepended the same way as a
+    // flush buChar; hanging autonum packing is not invented.
+    let hanging = first_indent < 0.0;
+    let hang_bullet = if hanging && !ppr_has_bu_autonum(ppr) {
+        bullet_char_prefix(ppr).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let mut text = if !hang_bullet.is_empty() {
+        String::new()
+    } else if allow_autonum {
+        bu_autonum_prefix(ppr)
+            .or_else(|| bullet_char_prefix(ppr))
+            .unwrap_or_default()
+    } else if ppr_has_bu_autonum(ppr) {
+        String::new()
+    } else {
+        bullet_char_prefix(ppr).unwrap_or_default()
+    };
     let mut rpr: Option<&Element> = None;
     let mut flush = |text: &mut String, rpr: &mut Option<&Element>| {
         if text.trim().is_empty() {
@@ -11555,21 +11718,22 @@ fn para_lines(
             "r" | "fld" => {
                 if let Some(t) = child.child_by_local("t") {
                     if rpr.is_none() {
-                        // Official pPr defRPr, then lstStyle lvl1pPr defRPr
-                        // (default level 0), is typo-identical to the same
-                        // attributes on a:rPr when the run has no rPr.
-                        // A partial run rPr still wins on attributes it
-                        // writes, including explicit off values; missing
-                        // sz, solidFill, latin, cap, baseline, spc, b, or i
-                        // are filled from that same defRPr (official
-                        // typo-identical to the completed rPr). Official
-                        // lstStyle defPPr defRPr was a no-op and is not
-                        // invented. Other list levels and unmeasured
-                        // merged attributes (including ea) are not invented.
+                        // Official pPr defRPr, then lstStyle lvl{n+1}pPr
+                        // defRPr for measured pPr lvl="n" (n = 0..=3), is
+                        // typo-identical to the same attributes on a:rPr
+                        // when the run has no rPr. A partial run rPr still
+                        // wins on attributes it writes, including explicit
+                        // off values; missing sz, solidFill, latin, cap,
+                        // baseline, spc, b, or i are filled from that same
+                        // defRPr (official typo-identical to the completed
+                        // rPr). Official lstStyle defPPr defRPr was a no-op
+                        // and is not invented. Missing run ea is filled
+                        // from that same defRPr (official typo-identical
+                        // to the completed rPr). cs / sym remain unmeasured.
                         rpr = child
                             .child_by_local("rPr")
                             .or_else(|| ppr.and_then(|el| el.child_by_local("defRPr")))
-                            .or_else(|| lst_lvl1_def_rpr(lst, ppr));
+                            .or_else(|| lst_lvl_def_rpr(lst, ppr));
                     }
                     text.push_str(&t.text_content());
                 }
@@ -11583,6 +11747,7 @@ fn para_lines(
         first.space_before = space_before;
         first.margin_left = margin_left;
         first.first_indent = first_indent;
+        first.hang_bullet = hang_bullet;
     }
     if let Some(last) = lines.last_mut() {
         last.space_after = space_after;
@@ -11597,13 +11762,13 @@ fn para_lines(
 
 #[cfg(test)]
 fn para_line(pkg: &Package, part: &str, para: &Element, dpi: RenderDpi) -> Option<TextLine> {
-    para_lines(pkg, part, para, dpi, None, None).into_iter().next()
+    para_lines(pkg, part, para, dpi, None, None, false).into_iter().next()
 }
 
 
 fn typo_def_rpr<'a>(ppr: Option<&'a Element>, lst: Option<&'a Element>) -> Option<&'a Element> {
     ppr.and_then(|el| el.child_by_local("defRPr"))
-        .or_else(|| lst_lvl1_def_rpr(lst, ppr))
+        .or_else(|| lst_lvl_def_rpr(lst, ppr))
 }
 
 fn typo_rpr_attr<'a>(
@@ -11644,10 +11809,12 @@ fn text_line(
     fallback: Option<&Element>,
 ) -> TextLine {
     // Official typo: missing run sz / solidFill / latin / cap / baseline /
-    // spc / b / i are filled from pPr defRPr or lstStyle lvl1pPr defRPr
-    // (not defPPr). Present run attributes still win, including explicit
-    // off values (b=0, i=0, cap=none, spc=0). ea and other unmeasured
-    // attributes are not merged.
+    // spc / b / i / ea are filled from pPr defRPr or lstStyle lvl1pPr
+    // defRPr (not defPPr). Present run attributes still win, including
+    // explicit off values (b=0, i=0, cap=none, spc=0) and an explicit
+    // run ea. Official typo of a short unwrapped 你好: no run rPr, or a
+    // run rPr that omits ea, plus defRPr ea is typo-identical to the
+    // same ea on a:rPr (微软雅黑 / 黑体). cs / sym remain unmeasured.
     let sz = typo_rpr_attr(rpr, fallback, "sz")
         .and_then(|raw| raw.parse::<f32>().ok())
         .unwrap_or(1800.0);
@@ -11658,21 +11825,34 @@ fn text_line(
         .and_then(|fill| solid_fill_rgba(pkg, part, fill))
         .or(default_color)
         .unwrap_or(([0, 0, 0], 255));
-    // Official non-negative rPr spc (hundredths of a point) is typo-advance
-    // plus that spacing after each character except the last. Negative spacing
-    // is not invented.
+    let sz_raw = typo_rpr_attr(rpr, fallback, "sz").unwrap_or("");
+    // Official rPr spc (hundredths of a point) on a short unwrapped 18 pt
+    // text-box Hello is typo-advance plus that spacing after each character
+    // except the last. spc=0 is a no-op. Measured negative values down to
+    // -300 match the same typo-advance. Official -600 already diverges, and
+    // -1200 is typo-identical to -2400, so collapsing/inverted advances are
+    // not invented.
     let spc_px = typo_rpr_attr(rpr, fallback, "spc")
         .and_then(|raw| raw.parse::<f64>().ok())
-        .filter(|val| *val >= 0.0)
+        .and_then(|val| {
+            if val >= 0.0 {
+                Some(val)
+            } else if val >= -300.0 && (sz_raw == "1800" || (sz_raw.is_empty() && (sz - 1800.0).abs() < f32::EPSILON)) {
+                Some(val)
+            } else {
+                None
+            }
+        })
         .map(|val| dpi.pt_to_px_font(val / 100.0))
         .unwrap_or(0.0);
-    let sz_raw = typo_rpr_attr(rpr, fallback, "sz").unwrap_or("");
-    // Official cap=small on a short unwrapped 18 pt (sz=1800) Calibri text box:
-    // already-uppercase ASCII stays 18 pt; lowercase ASCII becomes uppercase at
-    // 14.4 pt (sz=1440, 80% of the run size) on the 18 pt typo baseline.
-    // Other sizes, wrap, non-ASCII, digits/punct, or combos are not invented.
+    // Official cap=small on a short unwrapped Calibri text box at measured
+    // sizes 11/14/18/24/36 pt (sz=1100/1400/1800/2400/3600): already-uppercase
+    // ASCII stays the run size; lowercase ASCII becomes uppercase at 80% of
+    // the run size on the run typo baseline. Wrap, non-ASCII, digits/punct,
+    // other sizes, or combos are not invented.
+    const MEASURED_SMALL_CAP_SZ: &[&str] = &["1100", "1400", "1800", "2400", "3600"];
     let apply_small = cap == "small"
-        && sz_raw == "1800"
+        && MEASURED_SMALL_CAP_SZ.contains(&sz_raw)
         && !bold
         && !italic
         && spc_px == 0.0
@@ -11683,7 +11863,7 @@ fn text_line(
         Vec::new()
     };
     let small_cap_px = if apply_small {
-        dpi.pt_to_px_font(14.4) as f32
+        dpi.pt_to_px_font(f64::from(sz) / 100.0 * 0.8) as f32
     } else {
         0.0
     };
@@ -11692,18 +11872,20 @@ fn text_line(
     } else {
         text
     };
-    // Official non-zero a:rPr/@baseline on a short unwrapped 18 pt (sz=1800)
-    // Calibri text box (measured |val| 1000-50000) paints at 12 pt (sz=1200,
-    // 2/3 of the run size) using the 12 pt typo origin, then shifts by
-    // -round(val/100000 * 18pt * 96/72) pixels. For a negative val, official
+    // Official non-zero a:rPr/@baseline on a short unwrapped Calibri text box
+    // at measured sizes 11/14/18/24/36 pt (sz=1100/1400/1800/2400/3600) and
+    // |val| 1000-50000 paints at round(sz*2/3) hundredths, then shifts by
+    // -round(val/100000 * pt * 96/72) pixels. For a negative val, official
     // is 1 px less down than that when the rounded offset is not 0.
-    // val 0 and ±1 are official no-ops. Other sizes, wrap, or combos are
-    // not invented; a general vertAlign y formula is not invented.
+    // val 0 and ±1 are official no-ops. Official vertAlign superscript and
+    // subscript on the 18 pt fixture were no-ops. Wrap, other sizes, or
+    // combos are not invented.
     let baseline = typo_rpr_attr(rpr, fallback, "baseline")
         .and_then(|raw| raw.parse::<i32>().ok());
+    const MEASURED_BASELINE_SZ: &[&str] = &["1100", "1400", "1800", "2400", "3600"];
     let apply_baseline = cap.is_empty()
         && !apply_small
-        && sz_raw == "1800"
+        && MEASURED_BASELINE_SZ.contains(&sz_raw)
         && !bold
         && !italic
         && spc_px == 0.0
@@ -11714,11 +11896,13 @@ fn text_line(
         });
     let (px, baseline_dy) = if apply_baseline {
         let val = baseline.unwrap() as f64;
-        let mut dy = -(val / 100000.0 * 18.0 * 96.0 / 72.0).round();
+        let pt = f64::from(sz) / 100.0;
+        let mut dy = -(val / 100000.0 * pt * 96.0 / 72.0).round();
         if val < 0.0 && dy > 0.0 {
             dy -= 1.0;
         }
-        (dpi.pt_to_px_font(12.0) as f32, dy)
+        let two3 = (f64::from(sz) * 2.0 / 3.0).round() / 100.0;
+        (dpi.pt_to_px_font(two3) as f32, dy)
     } else {
         (dpi.pt_to_px_font((sz / 100.0) as f64) as f32, 0.0)
     };
@@ -11729,7 +11913,7 @@ fn text_line(
         italic,
         color,
         latin: typo_typeface(rpr, fallback, "latin"),
-        ea: typeface(rpr, "ea"),
+        ea: typo_typeface(rpr, fallback, "ea"),
         cs: typeface(rpr, "cs"),
         sym: typeface(rpr, "sym"),
         lang: rpr.and_then(|el| el.attr("lang")).unwrap_or("").to_string(),
@@ -11738,6 +11922,7 @@ fn text_line(
         space_after: 0.0,
         margin_left: 0.0,
         first_indent: 0.0,
+        hang_bullet: String::new(),
         alpha,
         spc_px,
         small_cap_px,
@@ -11937,7 +12122,7 @@ fn piece_width(line: &TextLine, text: &str) -> f64 {
                 .unwrap_or(0.0)
         })
         .sum();
-    if line.spc_px <= 0.0 {
+    if line.spc_px == 0.0 {
         typo
     } else {
         typo + line.spc_px * text.chars().count().saturating_sub(1) as f64
@@ -11973,6 +12158,113 @@ fn wrap_text(text: &str, max_w: f64, width: impl Fn(&str) -> f64) -> Vec<String>
         vec![text.to_string()]
     } else {
         lines
+    }
+}
+
+fn wrap_text_first(
+    text: &str,
+    first_w: f64,
+    rest_w: f64,
+    width: impl Fn(&str) -> f64,
+) -> Vec<String> {
+    // Official hanging wrap: the first line starts at the hang origin and
+    // uses the wider first-line width; continuation is at marL. Official
+    // net-zero hanging first line is typo-identical to flush.
+    let mut first = String::new();
+    let mut rest_at = text.len();
+    for (i, ch) in text.char_indices() {
+        let mut trial = first.clone();
+        trial.push(ch);
+        if width(&trial) > first_w && !first.is_empty() {
+            rest_at = i;
+            break;
+        }
+        first = trial;
+        rest_at = i + ch.len_utf8();
+    }
+    if rest_at >= text.len() {
+        return vec![text.to_string()];
+    }
+    let mut out = vec![first];
+    out.extend(wrap_text(&text[rest_at..], rest_w, width));
+    out
+}
+
+fn typo_line_ascent(line: &TextLine, text: &str) -> f64 {
+    let spans = sized_spans(line, text);
+    let mut line_ascent = spans
+        .iter()
+        .filter_map(|(name, _, px)| {
+            open_slide_face_px(line, name, *px).map(|face| face.line_height())
+        })
+        .fold(0.0f64, f64::max);
+    // Official cap=small keeps the original 18 pt typo baseline even
+    // when every letter is painted at 14.4 pt.
+    if line.small_cap_px > 0.0 {
+        if let Some((name, _, _)) = spans.first() {
+            if let Some(face) = open_slide_face(line, name) {
+                line_ascent = line_ascent.max(face.line_height());
+            }
+        }
+    }
+    line_ascent
+}
+
+fn paint_line_text(
+    line: &TextLine,
+    text: &str,
+    mut cursor_x: f64,
+    cursor_y: f64,
+    line_ascent: f64,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+) {
+    let spans = sized_spans(line, text);
+    if line.spc_px == 0.0 {
+        for (name, span, px) in spans {
+            let Some(face) = open_slide_face_px(line, &name, px) else {
+                continue;
+            };
+            let draw_top = cursor_y + (line_ascent - face.line_height()) + line.baseline_dy;
+            // 幻灯片独立路径：Windows 单元格基线，不改图表共用的 typographic draw。
+            face.draw_slide(&span, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
+                let cov = if line.alpha == 255 {
+                    cov
+                } else {
+                    ((u16::from(cov) * u16::from(line.alpha) + 127) / 255) as u8
+                };
+                blend(rgb, width, height, cx, cy, ink, cov);
+            });
+            cursor_x += face.width(&span);
+        }
+    } else {
+        let mut chars = Vec::new();
+        for (name, span, px) in &spans {
+            for ch in span.chars() {
+                chars.push((name.as_str(), ch, *px));
+            }
+        }
+        let last = chars.len().saturating_sub(1);
+        for (index, (name, ch, px)) in chars.iter().enumerate() {
+            let Some(face) = open_slide_face_px(line, name, *px) else {
+                continue;
+            };
+            let glyph = ch.to_string();
+            let draw_top = cursor_y + (line_ascent - face.line_height()) + line.baseline_dy;
+            face.draw_slide(&glyph, cursor_x, draw_top, line.color, |cx, cy, ink, cov| {
+                let cov = if line.alpha == 255 {
+                    cov
+                } else {
+                    ((u16::from(cov) * u16::from(line.alpha) + 127) / 255) as u8
+                };
+                blend(rgb, width, height, cx, cy, ink, cov);
+            });
+            cursor_x += face.width(&glyph);
+            if index != last {
+                cursor_x += line.spc_px;
+            }
+        }
     }
 }
 
@@ -18953,7 +19245,7 @@ mod tests {
         let doc = crate::xml::parse(xml.as_bytes()).unwrap();
         let pkg = Package::create();
         let part = "ppt/slides/slide1.xml";
-        let lines = para_lines(&pkg, part, &doc.root, RenderDpi::DEFAULT, None, None);
+        let lines = para_lines(&pkg, part, &doc.root, RenderDpi::DEFAULT, None, None, false);
         assert_eq!(
             lines
                 .iter()
@@ -19094,6 +19386,7 @@ mod tests {
             space_after: 0.0,
             margin_left: 0.0,
             first_indent: 0.0,
+            hang_bullet: String::new(),
             alpha: 255,
             spc_px: 0.0,
             small_cap_px: 0.0,
@@ -19995,6 +20288,7 @@ mod tests {
             space_after: 0.0,
             margin_left: 0.0,
             first_indent: 0.0,
+            hang_bullet: String::new(),
             alpha: 255,
             spc_px: 0.0,
             small_cap_px: 0.0,

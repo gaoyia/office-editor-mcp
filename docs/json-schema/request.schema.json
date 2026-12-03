@@ -16095,6 +16095,11 @@
           "type": "integer",
           "minimum": 24,
           "maximum": 600
+        },
+        "includeSupported": {
+          "description": "可选。为 true 时，画不了的页在错误文案里附上已支持与还不画的清单。省略或 false 时只返回短句，不附清单。不影响出图结果。",
+          "descriptionEn": "Optional. When true, a page that cannot be drawn includes the already-supported and not-yet-drawn list in the error message. Omitted or false returns only the short sentence, without the list. Does not change the rasterization.",
+          "type": "boolean"
         }
       }
     },

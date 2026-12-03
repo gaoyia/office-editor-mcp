@@ -18092,7 +18092,7 @@ fn colbar_fill_percent_drop_scatter_accept_serlines_sppr_export() {
     // upDownBars (official Export paints none; none are invented), and
     // official-like solid serLines spPr on a stacked column. Residuals
     // stay under review and are not auto-marked pass. Excel leftover
-    // thresholds are unchanged. Path shade is not invented. Missing
+    // thresholds are unchanged. Measured column/bar path shade with fillToRect 50000 is painted; other fillToRect stays rejected. Missing
     // up/down children are not invented. 3D bar projection stays skipped
     // so leftover_3d is unchanged.
     export_chart_ok("cht-col-gradfill", "col", series_ser_two(), Some(first_ser_gradfill_xml));
@@ -18252,7 +18252,7 @@ fn colbar_dpt_stacked_fill_frame_piegrad_bubble_nofill_export() {
     // with series smooth=0 is accepted so the chart is not skipped; official
     // paints no curve and none is invented. Residuals stay under review and
     // are not auto-marked pass. Excel leftover and leftover_3d are unchanged.
-    // Path shade is not invented. Bubble size labels are not invented when
+    // Measured pie path shade with fillToRect 50000 is painted. Bubble size labels are not invented when
     // the flags are off. 3D bar stays skipped.
     export_chart_ok("cht-col-dpt-solid", "col", series_ser_two(), Some(first_ser_dpt_solid_xml));
     export_chart_ok("cht-bar-dpt-solid", "bar", series_ser_two(), Some(first_ser_dpt_solid_xml));
@@ -18754,7 +18754,7 @@ fn val_ax_crosses_max_export() {
 #[test]
 fn val_axis_solid_ln_export() {
     // Official PowerPoint 16 paints an official-like solid a:ln on valAx.
-    // Fancy dashes are not invented. Residuals stay under review.
+    // Measured fancy prstDash reuses the existing dash table. Residuals stay under review.
     export_chart_ok(
         "cht-valax-ln",
         "col",
@@ -20916,7 +20916,8 @@ fn inject_smartart_drawing_cache(mid: &std::path::Path, tag: &str) -> PathBuf {
 fn official_bu_char_is_typo_prepend() {
     // Official typo-prepend of buChar (no added space) on a short unwrapped
     // text-box Hello. buFont typeface=Calibri is a no-op versus the run font.
-    // empty pPr and buNone are official no-ops. buAutoNum is not invented.
+    // empty pPr and buNone are official no-ops. Measured single-para buAutoNum
+    // is typo-prepended in official_bu_autonum_is_typo_prepend.
     let cases: &[(&str, &str, &str)] = &[
         ("buchar-bullet", r#"<a:buChar char="•"/>"#, "•Hello"),
         ("buchar-hyphen", r#"<a:buChar char="-"/>"#, "-Hello"),
@@ -20948,12 +20949,126 @@ fn official_bu_char_is_typo_prepend() {
     }
 }
 
+fn with_two_paras(xml: String, first: &str, second: &str, ppr_children: &str) -> String {
+    let xml = xml.replacen(">Hello<", &format!(">{first}<"), 1);
+    let xml = with_first_ppr(xml, "", ppr_children);
+    let start = xml
+        .find("<a:p>")
+        .or_else(|| xml.find("<a:p "))
+        .unwrap_or_else(|| panic!("missing a:p {xml}"));
+    let rel_end = xml[start..]
+        .find("</a:p>")
+        .unwrap_or_else(|| panic!("unterminated a:p {xml}"));
+    let first_p = xml[start..start + rel_end + "</a:p>".len()].to_string();
+    let second_p = first_p.replacen(&format!(">{first}<"), &format!(">{second}<"), 1);
+    xml.replacen(&first_p, &format!("{first_p}{second_p}"), 1)
+}
+
+#[test]
+fn official_bu_autonum_is_typo_prepend() {
+    // Official typo-prepend (no added space) of measured single-para buAutoNum
+    // on a short unwrapped text-box Hello. Other types and multi-para packing
+    // are not invented; those bodies omit the number rather than invent a suffix
+    // or a second-line advance.
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "auto-arabicperiod",
+            r#"<a:buAutoNum type="arabicPeriod"/>"#,
+            "1.Hello",
+        ),
+        (
+            "auto-arabicplain",
+            r#"<a:buAutoNum type="arabicPlain"/>"#,
+            "1Hello",
+        ),
+        (
+            "auto-romanucperiod",
+            r#"<a:buAutoNum type="romanUcPeriod"/>"#,
+            "I.Hello",
+        ),
+        (
+            "auto-arabicperiod-start3",
+            r#"<a:buAutoNum type="arabicPeriod" startAt="3"/>"#,
+            "3.Hello",
+        ),
+        (
+            "auto-arabicperiod-font",
+            r#"<a:buFont typeface="Calibri"/><a:buAutoNum type="arabicPeriod"/>"#,
+            "1.Hello",
+        ),
+    ];
+    for (tag, children, literal) in cases {
+        let src = text_shape_deck(&format!("{tag}-src"), "Hello");
+        let painted = tmp(&format!("{tag}-painted"));
+        rewrite_slide(&src, &painted, |xml| with_first_ppr(xml, "", children));
+        let (_, got) = export_slide_png(&painted, &format!("{tag}-out"));
+        let lit = text_shape_deck(&format!("{tag}-lit-src"), literal);
+        let (_, want) = export_slide_png(&lit, &format!("{tag}-lit-out"));
+        assert_eq!(got, want, "buAutoNum typo-prepend {tag}");
+    }
+
+    let base = text_shape_deck("auto-base", "Hello");
+    let (_, base_rgb) = export_slide_png(&base, "auto-base-out");
+    for (tag, children, guessed) in [
+        (
+            "auto-arabicparenr",
+            r#"<a:buAutoNum type="arabicParenR"/>"#,
+            "1)Hello",
+        ),
+        (
+            "auto-romanlcperiod",
+            r#"<a:buAutoNum type="romanLcPeriod"/>"#,
+            "i.Hello",
+        ),
+        (
+            "auto-alphaucperiod",
+            r#"<a:buAutoNum type="alphaUcPeriod"/>"#,
+            "A.Hello",
+        ),
+        (
+            "auto-alphalcperiod",
+            r#"<a:buAutoNum type="alphaLcPeriod"/>"#,
+            "a.Hello",
+        ),
+    ] {
+        let painted = tmp(&format!("{tag}-painted"));
+        rewrite_slide(&base, &painted, |xml| with_first_ppr(xml, "", children));
+        let (_, got) = export_slide_png(&painted, &format!("{tag}-out"));
+        assert_eq!(got, base_rgb, "unmeasured buAutoNum omits the number {tag}");
+        let lit = text_shape_deck(&format!("{tag}-lit-src"), guessed);
+        let (_, want) = export_slide_png(&lit, &format!("{tag}-lit-out"));
+        assert_ne!(got, want, "unmeasured buAutoNum is not the guessed literal {tag}");
+    }
+
+    let two_src = text_shape_deck("auto-two-src", "Hello");
+    let two_painted = tmp("auto-two-painted");
+    rewrite_slide(&two_src, &two_painted, |xml| {
+        with_two_paras(xml, "Hello", "World", r#"<a:buAutoNum type="arabicPeriod"/>"#)
+    });
+    let (_, two_got) = export_slide_png(&two_painted, "auto-two-out");
+    let two_plain = tmp("auto-two-plain");
+    rewrite_slide(&two_src, &two_plain, |xml| with_two_paras(xml, "Hello", "World", ""));
+    let (_, two_plain_rgb) = export_slide_png(&two_plain, "auto-two-plain-out");
+    assert_eq!(
+        two_got, two_plain_rgb,
+        "two-para buAutoNum packing is not invented"
+    );
+    let two_lit = tmp("auto-two-lit");
+    rewrite_slide(&two_src, &two_lit, |xml| with_two_paras(xml, "1.Hello", "2.World", ""));
+    let (_, two_lit_rgb) = export_slide_png(&two_lit, "auto-two-lit-out");
+    assert_ne!(
+        two_got, two_lit_rgb,
+        "two-para buAutoNum is not typo-identical to 1.Hello/2.World"
+    );
+}
+
 #[test]
 fn official_rpr_spc_is_typo_advance() {
-    // Official non-negative rPr spc (hundredths of a point) on a short
-    // unwrapped text-box Hello is typo-advance plus that spacing after each
-    // character except the last. spc=0 is a no-op. Negative spacing is not
-    // invented.
+    // Official rPr spc (hundredths of a point) on a short unwrapped 18 pt
+    // text-box Hello is typo-advance plus that spacing after each character
+    // except the last. spc=0 is a no-op. Measured negative values down to
+    // -300 match the same typo-advance. Official -600 diverges and -1200 is
+    // typo-identical to -2400; collapsing or inverted advances are not invented.
     let base_src = tmp("rpr-spc-base-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -21024,14 +21139,45 @@ fn official_rpr_spc_is_typo_advance() {
         let expected = (bx1 as f64 + gap_px * 4.0).round() as u32;
         assert_eq!(x1, expected, "ink right for {tag}");
     }
+
+    // Negative typo-advance, same 4 gaps. -1 is a subpixel tighten with the
+    // same ink box. Official -600 already diverges from -8px*4, so it stays NI
+    // (library omits the spacing rather than invent a clamp).
+    let (nx0, _, nx1, _) = ink_box(&base_rgb, w);
+    for (tag, spc, gap_px) in [("spc-n75", "-75", -1.0), ("spc-n150", "-150", -2.0), ("spc-n300", "-300", -4.0)]
+    {
+        let painted = tmp(&format!("rpr-{tag}-painted"));
+        rewrite_slide(&base_src, &painted, |xml| {
+            xml.replacen(r#"sz="1800""#, &format!(r#"sz="1800" spc="{spc}""#), 1)
+        });
+        let (_, got) = export_slide_png(&painted, &format!("rpr-{tag}-out"));
+        let (x0, _, x1, _) = ink_box(&got, w);
+        assert_eq!(x0, nx0, "first letter origin moved at {tag}");
+        let expected = (nx1 as f64 + gap_px * 4.0).round() as u32;
+        assert_eq!(x1, expected, "ink right for {tag}");
+    }
+    let n1 = tmp("rpr-spc-n1-painted");
+    rewrite_slide(&base_src, &n1, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" spc="-1""#, 1)
+    });
+    let (_, n1_rgb) = export_slide_png(&n1, "rpr-spc-n1-out");
+    assert_eq!(ink_box(&n1_rgb, w), ink_box(&base_rgb, w), "spc=-1 should keep the omitted ink box");
+
+    let n1200 = tmp("rpr-spc-n1200-painted");
+    rewrite_slide(&base_src, &n1200, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" spc="-1200""#, 1)
+    });
+    let (_, n1200_rgb) = export_slide_png(&n1200, "rpr-spc-n1200-out");
+    assert_eq!(n1200_rgb, base_rgb, "collapsed negative spc is not invented");
 }
 
 #[test]
 fn official_rpr_cap_small_is_18pt_and_1440_on_18pt_baseline() {
     // Official cap=small on a short unwrapped 18 pt (sz=1800) Calibri text box
     // keeps already-uppercase ASCII at 18 pt and paints former lowercase ASCII
-    // as uppercase 14.4 pt (sz=1440) on the 18 pt typo baseline. Other sizes,
-    // wrap, non-ASCII, digits/punct, or combos are not invented.
+    // as uppercase 14.4 pt (sz=1440) on the 18 pt typo baseline. Other measured
+    // sizes are covered by official_rpr_cap_small_at_measured_sizes. Wrap,
+    // non-ASCII, digits/punct, other sizes, or combos are not invented.
     let base_src = tmp("rpr-cap-small-base-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -21139,13 +21285,99 @@ fn official_rpr_cap_small_is_18pt_and_1440_on_18pt_baseline() {
 }
 
 #[test]
+fn official_rpr_cap_small_at_measured_sizes() {
+    // Official cap=small on a short unwrapped Calibri text box at measured
+    // sizes 11/14/18/24/36 pt: already-uppercase ASCII matches the full-size
+    // HELLO typo; all-lowercase hello matches 80% HELLO width and typo origin
+    // x, and sits on the run typo baseline. Wrap, digits/punct, non-ASCII,
+    // other sizes, or combos are not invented.
+    fn ink_box(rgb: &[u8], w: u32) -> (u32, u32, u32, u32) {
+        let h = (rgb.len() / 3 / w as usize) as u32;
+        let mut x0 = w;
+        let mut x1 = 0u32;
+        let mut y0 = h;
+        let mut y1 = 0u32;
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                if rgb[i] < 250 || rgb[i + 1] < 250 || rgb[i + 2] < 250 {
+                    x0 = x0.min(x);
+                    x1 = x1.max(x);
+                    y0 = y0.min(y);
+                    y1 = y1.max(y);
+                }
+            }
+        }
+        (x0, y0, x1, y1)
+    }
+    let base_src = tmp("rpr-cap-small-sz-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 1371600
+                }]
+            }]
+        }
+    }));
+    for sz in [1100, 1400, 1800, 2400, 3600] {
+        let small = sz * 8 / 10;
+        let hello_upper = tmp(&format!("rpr-cap-small-sz{sz}-HELLO-src"));
+        rewrite_slide(&base_src, &hello_upper, |xml| {
+            xml.replacen(r#"sz="1800""#, &format!(r#"sz="{sz}""#), 1)
+                .replacen("<a:t>Hello</a:t>", "<a:t>HELLO</a:t>", 1)
+        });
+        let (w, upper_rgb) = export_slide_png(&hello_upper, &format!("rpr-cap-small-sz{sz}-HELLO-out"));
+
+        let cap_upper = tmp(&format!("rpr-cap-small-sz{sz}-on-HELLO-src"));
+        rewrite_slide(&hello_upper, &cap_upper, |xml| {
+            xml.replacen(&format!(r#"sz="{sz}""#), &format!(r#"sz="{sz}" cap="small""#), 1)
+        });
+        let (_, cap_upper_rgb) = export_slide_png(&cap_upper, &format!("rpr-cap-small-sz{sz}-on-HELLO-out"));
+        assert_eq!(
+            cap_upper_rgb, upper_rgb,
+            "cap=small on already-uppercase HELLO should match {sz} hundredths HELLO"
+        );
+
+        let lit_80 = tmp(&format!("rpr-cap-small-sz{sz}-lit80-src"));
+        rewrite_slide(&hello_upper, &lit_80, |xml| {
+            xml.replacen(&format!(r#"sz="{sz}""#), &format!(r#"sz="{small}""#), 1)
+        });
+        let (_, lit_rgb) = export_slide_png(&lit_80, &format!("rpr-cap-small-sz{sz}-lit80-out"));
+        let (lx0, ly0, lx1, ly1) = ink_box(&lit_rgb, w);
+
+        let cap_lower = tmp(&format!("rpr-cap-small-sz{sz}-hello-src"));
+        rewrite_slide(&base_src, &cap_lower, |xml| {
+            xml.replacen(r#"sz="1800""#, &format!(r#"sz="{sz}" cap="small""#), 1)
+                .replacen("<a:t>Hello</a:t>", "<a:t>hello</a:t>", 1)
+        });
+        let (_, lower_rgb) = export_slide_png(&cap_lower, &format!("rpr-cap-small-sz{sz}-hello-out"));
+        let (sx0, sy0, sx1, sy1) = ink_box(&lower_rgb, w);
+        assert_eq!(sx1 - sx0, lx1 - lx0, "all-small width should match 80% HELLO at {sz}");
+        assert_eq!(sx0, lx0, "all-small should start at the same typo origin at {sz}");
+        assert!(sy0 > ly0, "all-small should sit on the run typo baseline at {sz}, got top {sy0} vs {ly0}");
+        assert!(sy1 > ly1, "all-small bottom should be lower than 80% HELLO at {sz}, got {sy1} vs {ly1}");
+    }
+}
+
+#[test]
 fn official_rpr_baseline_is_12pt_with_typo_y_shift() {
     // Official non-zero a:rPr/@baseline on a short unwrapped 18 pt (sz=1800)
     // Calibri Hello (measured |val| 1000-50000) is typo-identical to literal
     // 12 pt Hello plus a vertical shift: -round(val/100000 * 18pt * 96/72)
     // pixels, and 1 px less down when val is negative and that rounded offset
-    // is not 0. val 0 and ±1 are no-ops. Other sizes or a general vertAlign
-    // y formula are not invented.
+    // is not 0. val 0 and ±1 are no-ops. Other measured sizes are covered by
+    // official_rpr_baseline_at_measured_sizes. Wrap, combos, or a general
+    // vertAlign y formula are not invented (18 pt superscript/subscript were
+    // official no-ops).
     let base_src = tmp("rpr-baseline-base-src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -21212,6 +21444,107 @@ fn official_rpr_baseline_is_12pt_with_typo_y_shift() {
         let expected = shift_down(&lit_rgb, w, h, dy);
         assert_eq!(got, expected, "{tag} should match 12 pt Hello shifted by {dy}");
     }
+}
+
+#[test]
+fn official_rpr_baseline_at_measured_sizes() {
+    // Official non-zero a:rPr/@baseline on a short unwrapped Calibri Hello at
+    // measured 11/14/18/24/36 pt is typo-identical to literal round(sz*2/3)
+    // Hello plus a vertical shift: -round(val/100000 * pt * 96/72) pixels,
+    // and 1 px less down when val is negative and that rounded offset is not
+    // 0. val 0 and ±1 are no-ops. Official vertAlign superscript and subscript
+    // at 18 pt are no-ops. Wrap, other sizes, or combos are not invented.
+    fn shift_down(rgb: &[u8], w: u32, h: u32, dy: i32) -> Vec<u8> {
+        let mut out = vec![255u8; rgb.len()];
+        for y in 0..h as i32 {
+            let sy = y - dy;
+            if sy < 0 || sy >= h as i32 {
+                continue;
+            }
+            let dst = (y as usize * w as usize) * 3;
+            let src = (sy as usize * w as usize) * 3;
+            out[dst..dst + w as usize * 3].copy_from_slice(&rgb[src..src + w as usize * 3]);
+        }
+        out
+    }
+    let base_src = tmp("rpr-bl-sz-base-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": base_src.to_string_lossy(),
+        "presentation": {
+            "slides": [{
+                "shapes": [{
+                    "text": "Hello",
+                    "prst": "rect",
+                    "x": 914400,
+                    "y": 914400,
+                    "cx": 5486400,
+                    "cy": 2743200
+                }]
+            }]
+        }
+    }));
+    for sz in [1100, 1400, 1800, 2400, 3600] {
+        let sized = tmp(&format!("rpr-bl-sz{sz}-base-src"));
+        rewrite_slide(&base_src, &sized, |xml| {
+            xml.replacen(r#"sz="1800""#, &format!(r#"sz="{sz}""#), 1)
+        });
+        let (w, base_rgb) = export_slide_png(&sized, &format!("rpr-bl-sz{sz}-base-out"));
+        for (tag, attr) in [
+            ("bl-0", format!(r#"sz="{sz}" baseline="0""#)),
+            ("bl-1", format!(r#"sz="{sz}" baseline="1""#)),
+            ("bl-n1", format!(r#"sz="{sz}" baseline="-1""#)),
+        ] {
+            let painted = tmp(&format!("rpr-bl-sz{sz}-{tag}-src"));
+            rewrite_slide(&sized, &painted, |xml| {
+                xml.replacen(&format!(r#"sz="{sz}""#), &attr, 1)
+            });
+            let (_, got) = export_slide_png(&painted, &format!("rpr-bl-sz{sz}-{tag}-out"));
+            assert_eq!(got, base_rgb, "{tag} at {sz} should match omitted Hello");
+        }
+        let two3 = ((sz * 2) as f64 / 3.0).round() as i32;
+        let lit = tmp(&format!("rpr-bl-sz{sz}-lit23-src"));
+        rewrite_slide(&sized, &lit, |xml| {
+            xml.replacen(&format!(r#"sz="{sz}""#), &format!(r#"sz="{two3}""#), 1)
+        });
+        let (_, lit_rgb) = export_slide_png(&lit, &format!("rpr-bl-sz{sz}-lit23-out"));
+        let h = (lit_rgb.len() / 3 / w as usize) as u32;
+        let pt = sz as f64 / 100.0;
+        for (tag, val) in [
+            ("bl-1000", 1000),
+            ("bl-30000", 30000),
+            ("bl-40000", 40000),
+            ("bl-n1000", -1000),
+            ("bl-n25000", -25000),
+            ("bl-n40000", -40000),
+        ] {
+            let mut dy = -((val as f64) / 100000.0 * pt * 96.0 / 72.0).round() as i32;
+            if val < 0 && dy > 0 {
+                dy -= 1;
+            }
+            let painted = tmp(&format!("rpr-bl-sz{sz}-{tag}-src"));
+            rewrite_slide(&sized, &painted, |xml| {
+                xml.replacen(&format!(r#"sz="{sz}""#), &format!(r#"sz="{sz}" baseline="{val}""#), 1)
+            });
+            let (_, got) = export_slide_png(&painted, &format!("rpr-bl-sz{sz}-{tag}-out"));
+            let expected = shift_down(&lit_rgb, w, h, dy);
+            assert_eq!(got, expected, "{tag} at {sz} should match {two3} hundredths Hello shifted by {dy}");
+        }
+    }
+    let va_super = tmp("rpr-va-super-1800-src");
+    rewrite_slide(&base_src, &va_super, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" vertAlign="superscript""#, 1)
+    });
+    let va_sub = tmp("rpr-va-sub-1800-src");
+    rewrite_slide(&base_src, &va_sub, |xml| {
+        xml.replacen(r#"sz="1800""#, r#"sz="1800" vertAlign="subscript""#, 1)
+    });
+    let (_, base_18) = export_slide_png(&base_src, "rpr-va-base-1800-out");
+    let (_, super_rgb) = export_slide_png(&va_super, "rpr-va-super-1800-out");
+    let (_, sub_rgb) = export_slide_png(&va_sub, "rpr-va-sub-1800-out");
+    assert_eq!(super_rgb, base_18, "vertAlign superscript at 18 pt is an official no-op");
+    assert_eq!(sub_rgb, base_18, "vertAlign subscript at 18 pt is an official no-op");
 }
 
 #[test]
@@ -21627,4 +21960,549 @@ fn official_partial_run_rpr_merges_missing_cap_baseline_spc_bold_italic_from_def
     off_of("i0", r#"i="0""#, r#"i="1""#, &lit_italic, "explicit run i=0 should win over defRPr i=1");
     off_of("capnone", r#"cap="none""#, r#"cap="small""#, &lit_cap, "explicit run cap=none should win over defRPr cap=small");
     off_of("spc0", r#"spc="0""#, r#"spc="300""#, &lit_spc, "explicit run spc=0 should win over defRPr spc=300");
+}
+
+fn drop_first_run_rpr(xml: String) -> String {
+    let start = xml
+        .find("<a:r>")
+        .or_else(|| xml.find("<a:r "))
+        .unwrap_or_else(|| panic!("missing a:r {xml}"));
+    let rel_t = xml[start..]
+        .find("<a:t>")
+        .unwrap_or_else(|| panic!("missing a:t in run {xml}"));
+    let t_at = start + rel_t;
+    format!("{}<a:r>{}", &xml[..start], &xml[t_at..])
+}
+
+fn export_hello_ppr(tag: &str, attrs: &str, children: &str, lst: &str, drop_rpr: bool) -> (u32, Vec<u8>) {
+    let src = text_shape_deck(tag, "Hello");
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        let mut xml = with_first_ppr(xml, attrs, children);
+        if !lst.is_empty() {
+            xml = xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle>{lst}</a:lstStyle>"), 1);
+        }
+        if drop_rpr {
+            xml = drop_first_run_rpr(xml);
+        }
+        xml
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+fn export_hello_sz_ppr(tag: &str, sz: &str, attrs: &str) -> (u32, Vec<u8>) {
+    let src = text_shape_deck(tag, "Hello");
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        let xml = xml.replacen(r#"sz="1800""#, &format!(r#"sz="{sz}""#), 1);
+        with_first_ppr(xml, attrs, "")
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+fn export_wrap_hello8(tag: &str, attrs: &str, children: &str, lst: &str) -> (u32, Vec<u8>) {
+    let src = text_shape_deck(tag, "HelloHelloHelloHelloHelloHelloHelloHello");
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        let mut xml = shrink_text_box_and_wrap(xml, 3_200_400, "square");
+        xml = with_first_ppr(xml, attrs, children);
+        if !lst.is_empty() {
+            xml = xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle>{lst}</a:lstStyle>"), 1);
+        }
+        xml
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+fn rgb_band_eq(a: &[u8], b: &[u8], w: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> bool {
+    rgb_band_eq_shifted(a, b, w, x0, y0, x1, y1, 0)
+}
+
+fn rgb_band_eq_shifted(
+    a: &[u8],
+    b: &[u8],
+    w: u32,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    dx: i32,
+) -> bool {
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let sx = x as i32 - dx;
+            if sx < 0 || sx >= w as i32 {
+                if pixel(a, w, x, y) != [0xAA, 0xBB, 0xCC] {
+                    return false;
+                }
+                continue;
+            }
+            if pixel(a, w, x, y) != pixel(b, w, sx as u32, y) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[test]
+fn official_list_level_and_hanging_indent_typo() {
+    // Official typo on a short unwrapped text-box Hello, and on wrapped
+    // Hello×8 in a 3200400 emu box. Only measured packing is drawn:
+    // default lvl n indent n×0.5" (n=1,2,3) even without lstStyle;
+    // pPr marL="0" wins over that default; lstStyle level marL/indent
+    // inheritance when the net is visible; hanging wrap first line typo-
+    // identical to flush and continuation at marL; first-line clamp so
+    // negative indent alone stays at the inset; buChar + hanging is the
+    // bullet at the hang origin and the body at marL, not typo-prepend.
+    // Unmeasured levels and packing are not invented.
+    let (w, flush) = export_hello_ppr("lvlhang-flush", r#"algn="l""#, "", "", false);
+    let (_, net0) = export_hello_ppr(
+        "lvlhang-net0",
+        r#"algn="l" marL="457200" indent="-457200""#,
+        "",
+        "",
+        false,
+    );
+    assert_eq!(net0, flush, "net-zero hanging should match flush");
+
+    let (_, half) = export_hello_ppr(
+        "lvlhang-half",
+        r#"algn="l" marL="457200" indent="-228600""#,
+        "",
+        "",
+        false,
+    );
+    let (_, plus24) = export_hello_ppr("lvlhang-plus24", r#"algn="l" marL="228600""#, "", "", false);
+    assert_eq!(half, plus24, "half hanging should match marL 0.25in");
+    assert_ne!(half, flush, "half hanging should shift from flush");
+
+    let (_, neg) = export_hello_ppr("lvlhang-neg", r#"algn="l" indent="-457200""#, "", "", false);
+    assert_eq!(neg, flush, "negative indent alone should clamp to flush");
+
+    let (_, marl48) = export_hello_ppr("lvlhang-marl48", r#"algn="l" marL="457200""#, "", "", false);
+    let (_, marl96) = export_hello_ppr("lvlhang-marl96", r#"algn="l" marL="914400""#, "", "", false);
+    let (_, marl144) = export_hello_ppr("lvlhang-marl144", r#"algn="l" marL="1371600""#, "", "", false);
+    let (_, lvl1) = export_hello_ppr("lvlhang-lvl1", r#"lvl="1""#, "", "", false);
+    let (_, lvl2) = export_hello_ppr("lvlhang-lvl2", r#"lvl="2""#, "", "", false);
+    let (_, lvl3) = export_hello_ppr("lvlhang-lvl3", r#"lvl="3""#, "", "", false);
+    assert_eq!(lvl1, marl48, "lvl=1 without lstStyle should match default 0.5in");
+    assert_eq!(lvl2, marl96, "lvl=2 without lstStyle should match default 1.0in");
+    assert_eq!(lvl3, marl144, "lvl=3 without lstStyle should match default 1.5in");
+    let (_, lvl1_0) = export_hello_ppr("lvlhang-lvl1-marl0", r#"lvl="1" marL="0""#, "", "", false);
+    assert_eq!(lvl1_0, flush, r#"pPr marL="0" should win over default lvl indent"#);
+
+    let (_, lst_marl) = export_hello_ppr(
+        "lvlhang-lst-marl",
+        r#"algn="l""#,
+        "",
+        r#"<a:lvl1pPr marL="457200"/>"#,
+        false,
+    );
+    assert_eq!(lst_marl, marl48, "lstStyle lvl1pPr marL should inherit");
+    let (_, lst_half) = export_hello_ppr(
+        "lvlhang-lst-half",
+        r#"algn="l""#,
+        "",
+        r#"<a:lvl1pPr marL="457200" indent="-228600"/>"#,
+        false,
+    );
+    assert_eq!(lst_half, plus24, "lstStyle half hanging should inherit");
+
+    let defrpr24 = concat!(
+        r#"<a:defRPr lang="zh-CN" dirty="0" sz="2400">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+    );
+    let (_, lit24_48) = export_hello_sz_ppr("lvlhang-lit24-48", "2400", r#"algn="l" marL="457200""#);
+    let (_, lit24_24) = export_hello_sz_ppr("lvlhang-lit24-24", "2400", r#"algn="l" marL="228600""#);
+    let (_, lit24_144) = export_hello_sz_ppr("lvlhang-lit24-144", "2400", r#"algn="l" marL="1371600""#);
+    let (_, lvl1_lvl2def) = export_hello_ppr(
+        "lvlhang-lvl1-lvl2def",
+        r#"lvl="1""#,
+        "",
+        &format!("<a:lvl2pPr>{defrpr24}</a:lvl2pPr>"),
+        true,
+    );
+    assert_eq!(
+        lvl1_lvl2def, lit24_48,
+        "lvl=1 + lvl2pPr defRPr should be 24 pt plus default 0.5in"
+    );
+    let (_, lvl1_norpr) = export_hello_ppr("lvlhang-lvl1-norpr", r#"lvl="1""#, "", "", true);
+    let (_, lvl1_lvl1def) = export_hello_ppr(
+        "lvlhang-lvl1-lvl1def",
+        r#"lvl="1""#,
+        "",
+        &format!("<a:lvl1pPr>{defrpr24}</a:lvl1pPr>"),
+        true,
+    );
+    assert_eq!(
+        lvl1_lvl1def, lvl1_norpr,
+        "wrong-level defRPr must not be used; default indent still applies"
+    );
+    assert_ne!(
+        lvl1_lvl1def, lit24_48,
+        "wrong-level defRPr must not take 24 pt typo"
+    );
+    let (_, lvl3_lvl4def) = export_hello_ppr(
+        "lvlhang-lvl3-lvl4def",
+        r#"lvl="3""#,
+        "",
+        &format!("<a:lvl4pPr>{defrpr24}</a:lvl4pPr>"),
+        true,
+    );
+    assert_eq!(
+        lvl3_lvl4def, lit24_144,
+        "lvl=3 + lvl4pPr defRPr should be 24 pt plus default 1.5in"
+    );
+    let (_, lvl1_runwins) = export_hello_ppr(
+        "lvlhang-lvl1-runwins",
+        r#"lvl="1""#,
+        "",
+        &format!("<a:lvl2pPr>{defrpr24}</a:lvl2pPr>"),
+        false,
+    );
+    assert_eq!(
+        lvl1_runwins, marl48,
+        "run rPr typo should win size; default lvl indent still applies"
+    );
+    let (_, lvl1_lst_marl) = export_hello_ppr(
+        "lvlhang-lvl1-lst-marl",
+        r#"lvl="1""#,
+        "",
+        &format!(r#"<a:lvl2pPr marL="228600">{defrpr24}</a:lvl2pPr>"#),
+        true,
+    );
+    assert_eq!(
+        lvl1_lst_marl, lit24_24,
+        "explicit lstStyle level marL should replace the default indent"
+    );
+    let (_, lvl1_hang) = export_hello_ppr(
+        "lvlhang-lvl1-hang",
+        r#"lvl="1""#,
+        "",
+        r#"<a:lvl2pPr marL="457200" indent="-457200"/>"#,
+        false,
+    );
+    assert_eq!(
+        lvl1_hang, flush,
+        "explicit level hanging should override the default lvl indent"
+    );
+
+    let (ww, wrap_flush) = export_wrap_hello8("lvlhang-wrap-flush", r#"algn="l""#, "", "");
+    let (_, wrap_hang) = export_wrap_hello8(
+        "lvlhang-wrap-hang",
+        r#"algn="l" marL="457200" indent="-457200""#,
+        "",
+        "",
+    );
+    let (_, wrap_marl) = export_wrap_hello8("lvlhang-wrap-marl", r#"algn="l" marL="457200""#, "", "");
+    let (_, wrap_neg) = export_wrap_hello8(
+        "lvlhang-wrap-neg",
+        r#"algn="l" indent="-457200""#,
+        "",
+        "",
+    );
+    let (_, wrap_lvl1) = export_wrap_hello8("lvlhang-wrap-lvl1", r#"lvl="1""#, "", "");
+    assert!(
+        rgb_band_eq(&wrap_hang, &wrap_flush, ww, 0, 100, 500, 128),
+        "hanging wrap first line should match flush"
+    );
+    assert!(
+        rgb_band_eq_shifted(&wrap_hang, &wrap_flush, ww, 0, 129, 500, 160, 48),
+        "hanging wrap second line should match flush continuation shifted by marL"
+    );
+    assert_ne!(wrap_hang, wrap_flush, "hanging wrap should differ on the second line");
+    assert_eq!(wrap_neg, wrap_flush, "wrapped negative indent alone should clamp to flush");
+    assert_eq!(wrap_lvl1, wrap_marl, "wrapped lvl=1 should match wrapped marL 0.5in");
+
+    let bu = r#"<a:buChar char="•"/>"#;
+    let (_, bu_hang) = export_hello_ppr(
+        "lvlhang-bu-hang",
+        r#"algn="l" marL="457200" indent="-457200""#,
+        bu,
+        "",
+        false,
+    );
+    let (_, bu_lit) = export_hello_ppr(
+        "lvlhang-bu-hang-lit",
+        r#"algn="l" marL="457200" indent="-457200""#,
+        "",
+        "",
+        false,
+    );
+    // typo-prepend would paint "•Hello" at the hang origin; official does not.
+    let src_lit = text_shape_deck("lvlhang-bu-hang-lit2-src", "•Hello");
+    let painted_lit = tmp("lvlhang-bu-hang-lit2-painted");
+    rewrite_slide(&src_lit, &painted_lit, |xml| {
+        with_first_ppr(xml, r#"algn="l" marL="457200" indent="-457200""#, "")
+    });
+    let bu_prepend = export_slide_png(&painted_lit, "lvlhang-bu-hang-lit2-out").1;
+    assert_ne!(
+        bu_hang, bu_prepend,
+        "buChar + hanging must not typo-prepend at the hang origin"
+    );
+    assert_ne!(bu_hang, bu_lit);
+    // Body typo is identical to Hello at marL (official x>=156 band).
+    assert!(
+        rgb_band_eq(&bu_hang, &marl48, w, 156, 100, 300, 130),
+        "buChar hanging body should match Hello at marL"
+    );
+
+    let (_, bu_wrap) = export_wrap_hello8(
+        "lvlhang-bu-wrap-hang",
+        r#"algn="l" marL="457200" indent="-457200""#,
+        bu,
+        "",
+    );
+    assert!(
+        rgb_band_eq(&bu_wrap, &wrap_marl, ww, 156, 100, 500, 128),
+        "buChar hanging wrap first-line body should match wrap marL"
+    );
+    assert!(
+        rgb_band_eq(&bu_wrap, &wrap_marl, ww, 0, 129, 500, 160),
+        "buChar hanging wrap continuation should match wrap marL"
+    );
+}
+
+
+fn export_cjk_edit(tag: &str, edit: impl FnOnce(String) -> String) -> Vec<u8> {
+    let src = text_shape_deck(tag, "你好");
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, edit);
+    export_slide_png(&painted, &format!("{tag}-out")).1
+}
+
+fn drop_first_run_ea(xml: String) -> String {
+    let next = xml.replacen("<a:ea typeface=\"宋体\"/>", "", 1);
+    if next == xml {
+        panic!("missing default ea 宋体 {xml}");
+    }
+    next
+}
+
+fn set_first_run_ea(xml: String, face: &str) -> String {
+    let next = xml.replacen(
+        "<a:ea typeface=\"宋体\"/>",
+        &format!("<a:ea typeface=\"{face}\"/>"),
+        1,
+    );
+    if next == xml {
+        panic!("missing default ea 宋体 {xml}");
+    }
+    next
+}
+
+#[test]
+fn official_defrpr_ea_typo() {
+    // Official typo on a short unwrapped 你好: no run rPr, or a run rPr
+    // that omits ea, plus pPr or lstStyle lvl1pPr defRPr ea is typo-
+    // identical to the same ea on a:rPr (微软雅黑 / 黑体). An explicit
+    // run ea wins. Hello (latin) is a no-op when only ea changes.
+    let defrpr = |ea: &str| {
+        format!(
+            concat!(
+                r#"<a:defRPr lang="zh-CN" dirty="0" sz="1800">"#,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+                r#"<a:latin typeface="Calibri"/><a:ea typeface="{ea}"/></a:defRPr>"#,
+            ),
+            ea = ea
+        )
+    };
+    let base = export_cjk_edit("ea-cjk-base", |xml| xml);
+    let yahei = export_cjk_edit("ea-cjk-yahei", |xml| set_first_run_ea(xml, "微软雅黑"));
+    let hei = export_cjk_edit("ea-cjk-hei", |xml| set_first_run_ea(xml, "黑体"));
+    assert_ne!(yahei, base, "rPr 微软雅黑 should differ from default 宋体");
+    assert_ne!(hei, base, "rPr 黑体 should differ from default 宋体");
+    assert_ne!(yahei, hei, "微软雅黑 typo should differ from 黑体");
+
+    let ppr_yahei = export_cjk_edit("ea-ppr-yahei-norpr", |xml| {
+        drop_first_run_rpr(with_first_ppr(xml, "", &defrpr("微软雅黑")))
+    });
+    let ppr_hei = export_cjk_edit("ea-ppr-hei-norpr", |xml| {
+        drop_first_run_rpr(with_first_ppr(xml, "", &defrpr("黑体")))
+    });
+    assert_eq!(ppr_yahei, yahei, "pPr defRPr ea without run rPr should match rPr 微软雅黑");
+    assert_eq!(ppr_hei, hei, "pPr defRPr ea without run rPr should match rPr 黑体");
+
+    let lst_yahei = export_cjk_edit("ea-lst-yahei-norpr", |xml| {
+        drop_first_run_rpr(xml.replacen(
+            "<a:lstStyle/>",
+            &format!("<a:lstStyle><a:lvl1pPr>{}</a:lvl1pPr></a:lstStyle>", defrpr("微软雅黑")),
+            1,
+        ))
+    });
+    assert_eq!(lst_yahei, yahei, "lstStyle lvl1pPr defRPr ea without run rPr should match rPr 微软雅黑");
+
+    let runwins = export_cjk_edit("ea-runwins-song", |xml| {
+        with_first_ppr(xml, "", &defrpr("微软雅黑"))
+    });
+    assert_eq!(runwins, base, "explicit run ea 宋体 should win over defRPr 微软雅黑");
+
+    let norea = export_cjk_edit("ea-ppr-yahei-norea", |xml| {
+        drop_first_run_ea(with_first_ppr(xml, "", &defrpr("微软雅黑")))
+    });
+    assert_eq!(norea, yahei, "run rPr that omits ea should take defRPr ea");
+    assert_ne!(norea, base, "omitted run ea plus defRPr 微软雅黑 must not stay 宋体");
+
+    let hello_base = {
+        let src = text_shape_deck("ea-hello-base", "Hello");
+        export_slide_png(&src, "ea-hello-base-out").1
+    };
+    let hello_ppr = {
+        let src = text_shape_deck("ea-hello-ppr", "Hello");
+        let painted = tmp("ea-hello-ppr-painted");
+        rewrite_slide(&src, &painted, |xml| {
+            drop_first_run_rpr(with_first_ppr(xml, "", &defrpr("微软雅黑")))
+        });
+        export_slide_png(&painted, "ea-hello-ppr-out").1
+    };
+    assert_eq!(hello_ppr, hello_base, "Hello typo should be a no-op when only defRPr ea changes");
+}
+
+fn first_ser_path_gradfill(xml: String, path: &str) -> String {
+    first_ser_inject(
+        xml,
+        &format!(
+            concat!(
+                r#"<c:spPr><a:gradFill><a:gsLst>"#,
+                r#"<a:gs pos="0"><a:srgbClr val="156082"/></a:gs>"#,
+                r#"<a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs>"#,
+                r#"</a:gsLst>"#,
+                r#"<a:path path="{path}"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path>"#,
+                r#"</a:gradFill></c:spPr>"#,
+            ),
+            path = path
+        ),
+        "<a:path path=",
+        "missing series path gradFill",
+    )
+}
+
+fn chart_edit_rgb(
+    tag: &str,
+    typ: &str,
+    series: serde_json::Value,
+    edit: impl Fn(String) -> String,
+) -> Vec<u8> {
+    let src = chart_deck_ex(tag, typ, series, None);
+    let dst = tmp(&format!("{tag}-edit"));
+    rewrite_chart(&src, &dst, edit);
+    export_chart(&dst, tag).2
+}
+
+#[test]
+fn official_series_path_shade_typo() {
+    // Official typo: column and pie series path shade with fillToRect
+    // l=t=r=b=50000. path=circle is distinct from omitted-path linear;
+    // path=rect is typo-identical to path=shape. Other fillToRect values
+    // and path+lin are not invented. Area series path shade stays NI.
+    let col = series_ser_two();
+    let pie = series_one();
+    let linear_col = chart_edit_rgb("path-col-lin", "col", col.clone(), first_ser_gradfill_xml);
+    let circle_col = chart_edit_rgb("path-col-circle", "col", col.clone(), |xml| {
+        first_ser_path_gradfill(xml, "circle")
+    });
+    let rect_col = chart_edit_rgb("path-col-rect", "col", col.clone(), |xml| {
+        first_ser_path_gradfill(xml, "rect")
+    });
+    let shape_col = chart_edit_rgb("path-col-shape", "col", col, |xml| {
+        first_ser_path_gradfill(xml, "shape")
+    });
+    assert_ne!(circle_col, linear_col, "col path=circle typo should differ from linear");
+    assert_ne!(rect_col, linear_col, "col path=rect typo should differ from linear");
+    assert_ne!(circle_col, rect_col, "col path=circle typo should differ from rect");
+    assert_eq!(rect_col, shape_col, "col path=rect typo should match path=shape");
+
+    let linear_pie = chart_edit_rgb("path-pie-lin", "pie", pie.clone(), first_ser_gradfill_xml);
+    let circle_pie = chart_edit_rgb("path-pie-circle", "pie", pie, |xml| {
+        first_ser_path_gradfill(xml, "circle")
+    });
+    assert_ne!(circle_pie, linear_pie, "pie path=circle typo should differ from linear");
+}
+
+fn show_bubble_size_xml(xml: String) -> String {
+    let xml = if xml.contains(r#"showBubbleSize val="0""#) {
+        xml.replace(r#"showBubbleSize val="0""#, r#"showBubbleSize val="1""#)
+    } else if xml.contains("<c:dLbls>") {
+        xml.replacen("<c:dLbls>", r#"<c:dLbls><c:showBubbleSize val="1"/>"#, 1)
+    } else {
+        panic!("missing dLbls for showBubbleSize {xml}")
+    };
+    assert!(xml.contains(r#"showBubbleSize val="1""#), "missing showBubbleSize");
+    xml
+}
+
+fn show_val_and_bubble_size_xml(xml: String) -> String {
+    show_bubble_size_xml(show_val_xml(xml))
+}
+
+fn bubble_three_series() -> serde_json::Value {
+    json!([{"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3], "sizes": [10, 20, 15]}])
+}
+
+#[test]
+fn official_bubble_size_label_typo() {
+    // Official typo: showBubbleSize alone is typo-identical to no labels.
+    // showVal paints the y value only. showVal+showBubbleSize paints
+    // "y size" with a single space and is typo-distinct from showVal.
+    // A comma, size-only labels, or another packing are not invented.
+    let ser = bubble_three_series();
+    let none = chart_edit_rgb("bub-nolbl", "bubble", ser.clone(), |xml| xml);
+    let size = chart_edit_rgb("bub-showsize", "bubble", ser.clone(), show_bubble_size_xml);
+    let val = chart_edit_rgb("bub-showval", "bubble", ser.clone(), show_val_xml);
+    let both = chart_edit_rgb("bub-showsize-val", "bubble", ser, show_val_and_bubble_size_xml);
+    assert_eq!(size, none, "showBubbleSize alone should be typo-identical to no labels");
+    assert_ne!(val, none, "showVal typo should differ from no labels");
+    assert_ne!(both, val, "showVal+showBubbleSize typo should differ from showVal alone");
+    assert_ne!(both, none, "showVal+showBubbleSize typo should differ from no labels");
+}
+
+fn val_axis_prst_dash_xml(xml: String, prst: &str) -> String {
+    let dash = if prst.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<a:prstDash val="{prst}"/>"#)
+    };
+    let piece = format!(
+        concat!(
+            r#"<c:spPr><a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#,
+            r#"{dash}</a:ln></c:spPr>"#,
+        ),
+        dash = dash
+    );
+    let start = xml.find("<c:valAx>").expect("valAx");
+    let rel_end = xml[start..].find("</c:valAx>").expect("valAx close");
+    let end = start + rel_end + "</c:valAx>".len();
+    let ax = &xml[start..end];
+    assert!(!ax.contains("<c:spPr>"), "valAx spPr already present");
+    let ax = ax.replacen("</c:valAx>", &format!("{piece}</c:valAx>"), 1);
+    format!("{}{}{}", &xml[..start], ax, &xml[end..])
+}
+
+#[test]
+fn official_valax_fancy_dash_typo() {
+    // Official typo: valAx a:ln w=25400 with a measured prstDash is
+    // distinct from solid and from dash. The pattern reuses the existing
+    // ST_PresetLineDashVal width-percent table. Unknown dashes stay unread.
+    let ser = series_ser_two();
+    let rgb = |tag: &str, prst: &str| {
+        let prst = prst.to_string();
+        chart_edit_rgb(tag, "col", ser.clone(), move |xml| val_axis_prst_dash_xml(xml, &prst))
+    };
+    let solid = rgb("valax-solid", "");
+    let dash = rgb("valax-dash", "dash");
+    let dash_dot = rgb("valax-dashDot", "dashDot");
+    let lg = rgb("valax-lgDash", "lgDash");
+    let sys = rgb("valax-sysDash", "sysDash");
+    let dot = rgb("valax-dot", "dot");
+    assert_ne!(dash, solid, "valAx dash typo should differ from solid");
+    assert_ne!(dash_dot, solid, "valAx dashDot typo should differ from solid");
+    assert_ne!(lg, solid, "valAx lgDash typo should differ from solid");
+    assert_ne!(sys, solid, "valAx sysDash typo should differ from solid");
+    assert_ne!(dot, solid, "valAx dot typo should differ from solid");
+    assert_ne!(dash_dot, dash, "valAx dashDot typo should differ from dash");
+    assert_ne!(lg, dash, "valAx lgDash typo should differ from dash");
+    assert_ne!(sys, dash, "valAx sysDash typo should differ from dash");
+    assert_ne!(dot, dash, "valAx dot typo should differ from dash");
 }

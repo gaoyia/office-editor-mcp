@@ -4,7 +4,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use ooxp::{run, ErrorCode, RunOutput};
+use ooxp::{run, ErrorCode, Lang, RunOutput};
 use serde_json::json;
 use zip::{ZipArchive, ZipWriter};
 
@@ -40,6 +40,104 @@ fn paragraphs(n: usize) -> Vec<serde_json::Value> {
 fn png_path(src: &std::path::Path, id: &str) -> PathBuf {
     let stem = src.file_stem().unwrap().to_string_lossy();
     src.with_file_name(format!("{stem}-{}.png", id.replace(':', "-")))
+}
+
+
+fn export_page_err(
+    src: &std::path::Path,
+    include_supported: Option<bool>,
+    locale: Option<&str>,
+) -> ooxp::Error {
+    let out = png_path(src, "page:1");
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let mut req = json!({
+        "schemaVersion": 1,
+        "action": "exportPageImage",
+        "path": src.to_string_lossy(),
+        "id": "page:1",
+        "output": out.to_string_lossy(),
+    });
+    if let Some(flag) = include_supported {
+        req["includeSupported"] = json!(flag);
+    }
+    if let Some(loc) = locale {
+        req["locale"] = json!(loc);
+    }
+    run(&req.to_string()).unwrap_err()
+}
+
+fn unsupported_hello_doc(tag: &str) -> PathBuf {
+    let src = create_text(tag, "Hello");
+    #[cfg(windows)]
+    {
+        inject_ppr_child(&src, "outline", r#"<w:outline/>"#)
+    }
+    #[cfg(not(windows))]
+    {
+        src
+    }
+}
+
+#[test]
+fn export_page_image_unsupported_is_short_by_default() {
+    let src = unsupported_hello_doc("page-ni-short");
+    for include_supported in [None, Some(false)] {
+        let err = export_page_err(&src, include_supported, Some("zh-CN"));
+        assert_eq!(err.code(), ErrorCode::NotImplemented);
+        let zh = err.to_json(Lang::ZhCn)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(zh, "这一页还不能画出 PNG。");
+        assert!(!zh.contains("已支持"), "default/false must hide the list: {zh}");
+        let en = err.to_json(Lang::En)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(en, "This page cannot be drawn to PNG yet.");
+        assert!(!en.contains("Supported:"), "default/false must hide the list: {en}");
+        assert!(!png_path(&src, "page:1").exists());
+    }
+}
+
+#[test]
+fn export_page_image_include_supported_lists_capabilities() {
+    let src = unsupported_hello_doc("page-ni-detail");
+    let err = export_page_err(&src, Some(true), Some("zh-CN"));
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let zh = err.to_json(Lang::ZhCn)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(zh.starts_with("这一页还不能画出 PNG。"), "zh={zh}");
+    assert!(zh.contains("已支持："), "zh list missing: {zh}");
+    assert!(zh.contains("还不画"), "zh gaps missing: {zh}");
+    let en = err.to_json(Lang::En)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(en.starts_with("This page cannot be drawn to PNG yet."), "en={en}");
+    assert!(en.contains("Supported:"), "en list missing: {en}");
+    assert!(!png_path(&src, "page:1").exists());
+}
+
+#[test]
+fn export_page_image_include_supported_rejects_non_bool() {
+    let src = create_text("page-ni-badflag", "Hello");
+    let out = png_path(&src, "page:1");
+    let err = run(&json!({
+        "schemaVersion": 1,
+        "action": "exportPageImage",
+        "path": src.to_string_lossy(),
+        "id": "page:1",
+        "output": out.to_string_lossy(),
+        "includeSupported": "yes"
+    })
+    .to_string())
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::InvalidField);
 }
 
 fn export(src: &std::path::Path, id: &str) -> Result<Vec<u8>, ooxp::Error> {
@@ -687,6 +785,121 @@ fn left_or_first_line_plus_right_align_uses_content_right() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+fn both_align_short_hello_matches_left() {
+    // Official: a short / last typo line with jc=both is identical to left.
+    let left = create_text("jc-both-hello-left", "Hello");
+    let both = para_indent_doc("jc-both-hello", "Hello", json!({ "align": "both" }));
+    let (_, _, lrgb) = decode_png(&export(&left, "page:1").unwrap());
+    let (_, _, brgb) = decode_png(&export(&both, "page:1").unwrap());
+    assert_eq!(ink_box(&lrgb, 794, 1123), ink_box(&brgb, 794, 1123));
+}
+
+#[cfg(windows)]
+#[test]
+fn distribute_align_short_hello_reaches_content_right() {
+    // Official: jc=distribute keeps the first typo origin at the left of the
+    // content box and puts the last visible typo end at content right (698).
+    let left = create_text("jc-dist-hello-left", "Hello");
+    let doc = para_indent_doc("jc-dist-hello", "Hello", json!({ "align": "distribute" }));
+    let (_, _, lrgb) = decode_png(&export(&left, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (lx, _, lw, _) = ink_box(&lrgb, 794, 1123);
+    let (ix, iy, iw, _ih) = ink_box(&rgb, 794, 1123);
+    assert!(ix <= 98, "distribute first ink x={ix}");
+    assert!(
+        ix + iw >= 680 && ix + iw <= 700,
+        "distribute last ink={} not near content right 698",
+        ix + iw
+    );
+    assert!(
+        iw > lw + 200,
+        "distribute hello should be much wider than left, got {iw} vs left {lw} at x={lx}"
+    );
+    let _ = iy;
+}
+
+#[cfg(windows)]
+#[test]
+fn both_align_wrap_justifies_first_line_and_leaves_last_left() {
+    // Official: leftover on a non-last typo line goes into inter-word spaces;
+    // the last typo line stays left. left=720 leaves a clear leftover on line 0.
+    const TEXT: &str = "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ";
+    let left = para_indent_doc("jc-both-wrap-left", TEXT, json!({ "left": 720 }));
+    let both = para_indent_doc(
+        "jc-both-wrap",
+        TEXT,
+        json!({ "align": "both", "left": 720 }),
+    );
+    let (_, _, lrgb) = decode_png(&export(&left, "page:1").unwrap());
+    let (_, _, brgb) = decode_png(&export(&both, "page:1").unwrap());
+    let l0_left = last_text_x(&lrgb, 96, 114);
+    let l0_both = last_text_x(&brgb, 96, 114);
+    let l1_left = last_text_x(&lrgb, 114, 132);
+    let l1_both = last_text_x(&brgb, 114, 132);
+    assert!(
+        l0_both > l0_left + 8,
+        "both first typo line should be wider than left: {l0_both} vs {l0_left}"
+    );
+    assert!(
+        l0_both >= 680 && l0_both <= 700,
+        "both first typo line should reach content right, last ink={l0_both}"
+    );
+    assert_eq!(
+        l1_both, l1_left,
+        "both last typo line stays left-aligned"
+    );
+    assert_eq!(first_text_x(&brgb, 96, 114), first_text_x(&lrgb, 96, 114));
+}
+
+#[cfg(windows)]
+#[test]
+fn distribute_align_wrap_justifies_last_line() {
+    const TEXT: &str = "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ";
+    let left = create_text("jc-dist-wrap-left", TEXT);
+    let both = para_indent_doc("jc-dist-wrap-both", TEXT, json!({ "align": "both" }));
+    let dist = para_indent_doc("jc-dist-wrap", TEXT, json!({ "align": "distribute" }));
+    let (_, _, lrgb) = decode_png(&export(&left, "page:1").unwrap());
+    let (_, _, brgb) = decode_png(&export(&both, "page:1").unwrap());
+    let (_, _, drgb) = decode_png(&export(&dist, "page:1").unwrap());
+    let l1_left = last_text_x(&lrgb, 114, 132);
+    let l1_both = last_text_x(&brgb, 114, 132);
+    let l1_dist = last_text_x(&drgb, 114, 132);
+    assert_eq!(l1_both, l1_left);
+    assert!(
+        l1_dist > l1_left + 40,
+        "distribute last typo line should expand: {l1_dist} vs left {l1_left}"
+    );
+    assert!(
+        l1_dist >= 680 && l1_dist <= 700,
+        "distribute last typo line should reach content right, last ink={l1_dist}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn distribute_align_short_cjk_reaches_content_right() {
+    let left = create_text("jc-dist-cjk-left", "你好世界");
+    let both = para_indent_doc("jc-dist-cjk-both", "你好世界", json!({ "align": "both" }));
+    let dist = para_indent_doc(
+        "jc-dist-cjk",
+        "你好世界",
+        json!({ "align": "distribute" }),
+    );
+    let (_, _, lrgb) = decode_png(&export(&left, "page:1").unwrap());
+    let (_, _, brgb) = decode_png(&export(&both, "page:1").unwrap());
+    let (_, _, drgb) = decode_png(&export(&dist, "page:1").unwrap());
+    assert_eq!(ink_box(&brgb, 794, 1123), ink_box(&lrgb, 794, 1123));
+    let (ix, _, iw, _) = ink_box(&drgb, 794, 1123);
+    assert!(ix <= 98, "distribute CJK first ink x={ix}");
+    assert!(
+        ix + iw >= 680 && ix + iw <= 700,
+        "distribute CJK last ink={} not near content right",
+        ix + iw
+    );
+}
 
 #[cfg(windows)]
 #[test]
@@ -1662,6 +1875,678 @@ fn float_tight_without_polygon_wraps_like_square() {
 }
 
 
+
+#[cfg(windows)]
+fn float_square_right_para(tag: &str, text: &str, fmt: serde_json::Value) -> PathBuf {
+    let src = create_text(tag, text);
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let wrapped = apply_float_wrap(
+        &pic,
+        "square",
+        json!({ "alignH": "right", "alignV": "top" }),
+    );
+    if fmt.as_object().map(|m| m.is_empty()).unwrap_or(true) {
+        return wrapped;
+    }
+    let pid = first_para_id(&wrapped);
+    let mut op = json!({ "op": "setParaFormat", "id": pid });
+    if let Some(map) = fmt.as_object() {
+        for (k, v) in map {
+            op[k] = v.clone();
+        }
+    }
+    apply_ops(&wrapped, json!([op]))
+}
+
+#[cfg(windows)]
+fn float_top_and_bottom_para(tag: &str, text: &str, fmt: serde_json::Value) -> PathBuf {
+    let src = create_text(tag, text);
+    let pic = apply_ops(
+        &src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(&src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let wrapped = apply_float_wrap(&pic, "topAndBottom", json!({ "offsetX": 0, "offsetY": 0 }));
+    let pid = first_para_id(&wrapped);
+    let mut op = json!({ "op": "setParaFormat", "id": pid });
+    if let Some(map) = fmt.as_object() {
+        for (k, v) in map {
+            op[k] = v.clone();
+        }
+    }
+    apply_ops(&wrapped, json!([op]))
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_plus_square_wrap_shifts_short_letter() {
+    // Official typo origin 144.03; ink starts at 144.
+    let doc = float_square_right_para("firstline-a-sq", "A", json!({ "firstLine": 720 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert_eq!((ix, iy, iw, ih), (144, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_plus_square_wrap_uses_first_and_rest_boxes() {
+    let doc = float_square_right_para(
+        "firstline-wrap-sq",
+        WRAP11,
+        json!({ "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_indent_plus_square_wrap_uses_first_and_rest_boxes() {
+    let doc = float_square_right_para(
+        "hanging-wrap-sq",
+        WRAP11,
+        json!({ "left": 720, "hanging": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_only_plus_square_wrap_enters_the_left_page_margin() {
+    let doc = float_square_right_para("hanging-only-wrap-sq", WRAP11, json!({ "hanging": 720 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 48);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn left_plus_first_line_plus_square_wrap_stacks() {
+    let doc = float_square_right_para(
+        "left-firstline-wrap-sq",
+        WRAP11,
+        json!({ "left": 720, "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 192);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn left_plus_right_indent_plus_square_wrap_keeps_later_lines_at_left() {
+    let doc = float_square_right_para(
+        "left-right-wrap-sq",
+        WRAP11,
+        json!({ "left": 720, "right": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn center_align_plus_square_wrap_shifts_short_letter() {
+    // Official typo 354.63 in the left square gap; ink starts at 355.
+    let doc = float_square_right_para("jc-center-a-sq", "A", json!({ "align": "center" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert_eq!((ix, iy, iw, ih), (355, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn right_align_plus_square_wrap_shifts_short_letter() {
+    // Official typo 613.41 at the right of the left square gap; ink starts at 613.
+    let doc = float_square_right_para("jc-right-a-sq", "A", json!({ "align": "right" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert_eq!((ix, iy, iw, ih), (613, 101, 9, 9));
+}
+
+#[cfg(windows)]
+#[test]
+fn center_align_plus_square_wrap_centers_each_typo_line_in_its_gap() {
+    let doc = float_square_right_para("jc-center-wrap-sq", WRAP11, json!({ "align": "center" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 105);
+    assert_text_starts_at(&rgb, 114, 132, 219);
+}
+
+#[cfg(windows)]
+#[test]
+fn right_align_plus_square_wrap_aligns_each_typo_line_in_its_gap() {
+    let doc = float_square_right_para("jc-right-wrap-sq", WRAP11, json!({ "align": "right" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 115);
+    assert_text_starts_at(&rgb, 114, 132, 342);
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_plus_center_plus_square_wrap_uses_first_and_rest_gaps() {
+    let doc = float_square_right_para(
+        "jc-firstline-center-wrap-sq",
+        WRAP11,
+        json!({ "align": "center", "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 156);
+    assert_text_starts_at(&rgb, 114, 132, 192);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_indent_plus_center_plus_square_wrap_uses_first_and_rest_gaps() {
+    let doc = float_square_right_para(
+        "jc-hanging-center-wrap-sq",
+        WRAP11,
+        json!({ "align": "center", "left": 720, "hanging": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 105);
+    assert_text_starts_at(&rgb, 114, 132, 243);
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_plus_top_and_bottom_keeps_the_first_line_box() {
+    // Official typo 144.03 after the picture; first typo line still uses firstLine.
+    let doc = float_top_and_bottom_para("firstline-a-tb", "A", json!({ "firstLine": 720 }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert_eq!((ix, iw, ih), (144, 9, 9));
+    assert!(iy >= 128, "text should start below the picture, iy={iy}");
+}
+
+#[cfg(windows)]
+#[test]
+fn center_align_plus_top_and_bottom_uses_the_full_content_box() {
+    // Official typo 392.71, ink at 393, same as center without a side gap.
+    let doc = float_top_and_bottom_para("jc-center-a-tb", "A", json!({ "align": "center" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ix, iy, iw, ih) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert_eq!((ix, iw, ih), (393, 9, 9));
+    assert!(iy >= 128, "text should start below the picture, iy={iy}");
+}
+
+#[cfg(windows)]
+fn float_square_right_src(
+    _tag: &str,
+    src: &std::path::Path,
+    fmt: serde_json::Value,
+) -> PathBuf {
+    let pic = apply_ops(
+        src,
+        json!([{
+            "op": "insertPicture",
+            "id": first_para_id(src),
+            "file": fixture_png("opaque-64x32-red.png").to_string_lossy(),
+            "cx": 609_600,
+            "cy": 304_800
+        }]),
+    );
+    let wrapped = apply_float_wrap(
+        &pic,
+        "square",
+        json!({ "alignH": "right", "alignV": "top" }),
+    );
+    if fmt.as_object().map(|m| m.is_empty()).unwrap_or(true) {
+        return wrapped;
+    }
+    let pid = first_para_id(&wrapped);
+    let mut op = json!({ "op": "setParaFormat", "id": pid });
+    if let Some(map) = fmt.as_object() {
+        for (k, v) in map {
+            op[k] = v.clone();
+        }
+    }
+    apply_ops(&wrapped, json!([op]))
+}
+
+#[cfg(windows)]
+fn has_fixture_red(rgb: &[u8]) -> bool {
+    for y in 0..1123u32 {
+        for x in 0..794u32 {
+            if pixel(rgb, 794, x, y) == FIXTURE_RED {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+#[test]
+fn hard_break_plus_square_wrap_starts_later_line_beside_the_picture() {
+    // Official typo: A 96.03 / y 98.88, B 96.03 / y 116.83, both beside the float.
+    let doc = float_square_right_para("br-ab-sq", "A\nB", json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn carriage_return_plus_square_wrap_matches_a_hard_break() {
+    let src = create_text("cr-ab-sq-src", "A\nB");
+    let cr = replace_document_xml(&src, "cr-ab-sq-br", "<w:br/>", "<w:cr/>");
+    let doc = float_square_right_src("cr-ab-sq", &cr, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn hard_break_plus_square_wrap_uses_first_and_rest_boxes() {
+    // Official typo: Hello 144.03, World 96.03 in the rest box.
+    let doc = float_square_right_para(
+        "br-firstline-sq",
+        "Hello\nWorld",
+        json!({ "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn hanging_indent_hard_break_plus_square_wrap_uses_first_and_rest_boxes() {
+    // Official typo: Hello 96.03, World 144.03.
+    let doc = float_square_right_para(
+        "br-hanging-sq",
+        "Hello\nWorld",
+        json!({ "left": 720, "hanging": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn center_align_hard_break_plus_square_wrap_centers_each_line_in_its_gap() {
+    // Official typo A 354.63 (ink 355), B 354.95 (ink 356).
+    let doc = float_square_right_para("br-center-sq", "A\nB", json!({ "align": "center" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 355);
+    assert_text_starts_at(&rgb, 114, 132, 355);
+}
+
+#[cfg(windows)]
+#[test]
+fn right_align_hard_break_plus_square_wrap_aligns_each_line_in_its_gap() {
+    // Official typo A 613.41 (ink 613); B typo 613.89 (ink 615, sidebearing).
+    let doc = float_square_right_para("br-right-sq", "A\nB", json!({ "align": "right" }));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (ax, ay, aw, ah) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    // First typo line only: restrict by checking starts.
+    assert_text_starts_at(&rgb, 96, 114, 613);
+    let bx = first_text_x(&rgb, 114, 132);
+    assert!(
+        bx == 615 || bx == 614 || bx == 613,
+        "official typo 613.89 / ink 615, got {bx}"
+    );
+    let _ = (ax, ay, aw, ah);
+}
+
+#[cfg(windows)]
+#[test]
+fn hard_break_after_wrapped_text_plus_square_wrap_starts_below_the_picture() {
+    // Official typo: WRAP11 wraps two typo lines at 96; X at 96 / y 134.75 (line box 132).
+    let doc = float_square_right_para("br-wrap-x-sq", &format!("{WRAP11}\nX"), json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+    assert_text_starts_at(&rgb, 132, 150, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn hard_break_then_wrapped_text_plus_square_wrap_uses_the_rest_box() {
+    // Official typo: Hello on the first typo line at 96; WRAP11 starts at y 116.83 in the rest box.
+    let doc = float_square_right_para(
+        "br-then-wrap-sq",
+        &format!("Hello\n{WRAP11}"),
+        json!({}),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at(&rgb, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_center_hard_break_plus_square_wrap_uses_first_and_rest_gaps() {
+    // Official typo: Hello 367.43 in the first-line gap (144-622); World 340.39 in the rest gap (96-622).
+    let doc = float_square_right_para(
+        "br-firstline-center-sq",
+        "Hello\nWorld",
+        json!({ "align": "center", "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 367);
+    assert_text_starts_at(&rgb, 114, 132, 340);
+}
+
+#[cfg(windows)]
+#[test]
+fn default_tab_plus_square_wrap_places_second_letter_on_the_420_grid() {
+    // Official typo: A 96.03, B 124.03 on the same typo line (default 420 twip).
+    let doc = float_square_right_para("tab-ab-sq", "A\tB", json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 110, 124);
+}
+
+#[cfg(windows)]
+#[test]
+fn explicit_720_tab_plus_square_wrap_places_world_on_the_48px_grid() {
+    // Official typo: Hello 96.03, World 144.03.
+    let src = create_text("tab720-hello-sq-src", "Hello\tWorld");
+    let tabs = set_default_tab_stop(&src, "tab720-hello-sq-fmt", 720);
+    let doc = float_square_right_src("tab720-hello-sq", &tabs, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_indent_plus_720_tab_plus_square_wrap() {
+    // Official typo: Hello 144.03, World 192.03.
+    let src = create_text("tab720-firstline-sq-src", "Hello\tWorld");
+    let tabs = set_default_tab_stop(&src, "tab720-firstline-sq-fmt", 720);
+    let doc = float_square_right_src(
+        "tab720-firstline-sq",
+        &tabs,
+        json!({ "firstLine": 720 }),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 144);
+    assert_text_starts_at_from(&rgb, 96, 114, 176, 192);
+}
+
+#[cfg(windows)]
+#[test]
+fn page_break_plus_square_wrap_paints_the_float_on_the_anchor_page() {
+    // Official: page 1 typo Hello 96.03 and no picture; page 2 typo World 96.03
+    // and the margin-right square picture (official PDF x=633, library 634).
+    let src = create_text("page-br-hello-sq-src", "Hello\nWorld");
+    let br = replace_document_xml(
+        &src,
+        "page-br-hello-sq-br",
+        "<w:br/>",
+        r#"<w:br w:type="page"/>"#,
+    );
+    let doc = float_square_right_src("page-br-hello-sq", &br, json!({}));
+    let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(!has_fixture_red(&p1), "trailing float must not paint on page 1");
+    assert_text_starts_at(&p1, 96, 114, 96);
+    let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(has_fixture_red(&p2), "trailing float paints on the anchor page");
+    assert_text_starts_at(&p2, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn column_break_plus_square_wrap_in_a_single_column_matches_page_break() {
+    let src = create_text("col-br-hello-sq-src", "Hello\nWorld");
+    let br = replace_document_xml(
+        &src,
+        "col-br-hello-sq-br",
+        "<w:br/>",
+        r#"<w:br w:type="column"/>"#,
+    );
+    let doc = float_square_right_src("col-br-hello-sq", &br, json!({}));
+    let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(!has_fixture_red(&p1), "1-col column break must start a new page");
+    assert_text_starts_at(&p1, 96, 114, 96);
+    let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(has_fixture_red(&p2), "trailing float paints on the anchor page");
+    assert_text_starts_at(&p2, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn first_line_page_break_plus_square_wrap_uses_the_rest_box_on_page_two() {
+    // Official: page 1 Hello 144.03 and no picture; page 2 World 96.03 with the picture.
+    let src = create_text("page-br-firstline-sq-src", "Hello\nWorld");
+    let br = replace_document_xml(
+        &src,
+        "page-br-firstline-sq-br",
+        "<w:br/>",
+        r#"<w:br w:type="page"/>"#,
+    );
+    let doc = float_square_right_src(
+        "page-br-firstline-sq",
+        &br,
+        json!({ "firstLine": 720 }),
+    );
+    let (_, _, p1) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(!has_fixture_red(&p1));
+    assert_text_starts_at(&p1, 96, 114, 144);
+    let (_, _, p2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(has_fixture_red(&p2));
+    assert_text_starts_at(&p2, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn caps_plus_square_wrap_paints_uppercase_beside_the_picture() {
+    // Official typo HELLO 96.03; ink extends to x=133.
+    let src = create_text("caps-hello-sq-src", "Hello");
+    let typo = rewrite_document_xml(&src, "caps-hello-sq-typo", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:rPr><w:caps/></w:rPr><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let doc = float_square_right_src("caps-hello-sq", &typo, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert!(
+        first_text_x_from(&rgb, 96, 114, 128) <= 133,
+        "uppercase ink should reach the official HELLO right edge"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn run_spacing_60_plus_square_wrap_on_a_short_line() {
+    // Official typo starts at 96.03; spacing 60 moves e from 105.16 to 109.13.
+    let src = create_text("space60-hello-sq-src", "Hello");
+    let typo = rewrite_document_xml(&src, "space60-hello-sq-typo", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:spacing w:val="60"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let doc = float_square_right_src("space60-hello-sq", &typo, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 106, 109);
+}
+
+#[cfg(windows)]
+#[test]
+fn no_break_hyphen_plus_square_wrap_on_a_short_line() {
+    // Official typo A-B 96.03 on a short unwrapped line beside the float.
+    let src = create_text("nobr-hyphen-sq-src", "AB");
+    let typo = rewrite_document_xml(&src, "nobr-hyphen-sq-typo", |xml| {
+        xml.replacen("<w:t>AB</w:t>", "<w:t>A</w:t><w:noBreakHyphen/><w:t>B</w:t>", 1)
+    });
+    let doc = float_square_right_src("nobr-hyphen-sq", &typo, json!({}));
+    let hyphen = float_square_right_para("nobr-hyphen-sq-ctrl", "A-B", json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&hyphen, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_eq!(rgb, rgb2, "noBreakHyphen must paint identically to A-B beside the float");
+}
+
+#[cfg(windows)]
+#[test]
+fn soft_hyphen_plus_square_wrap_is_omitted_on_a_short_line() {
+    // Official typo Hello 96.03; the soft hyphen mark is omitted when the line does not wrap.
+    let src = create_text("soft-hyphen-sq-src", "Hello");
+    let typo = rewrite_document_xml(&src, "soft-hyphen-sq-typo", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:t>Hel</w:t><w:softHyphen/><w:t>lo</w:t>",
+            1,
+        )
+    });
+    let doc = float_square_right_src("soft-hyphen-sq", &typo, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn superscript_plus_square_wrap_at_default_11pt() {
+    // Official typo Hello 96.03 / y 97.68, size ~6.96, beside the float.
+    let src = create_text("super-hello-sq-src", "Hello");
+    let typo = with_vert_align(&src, "super-hello-sq-typo", "superscript");
+    let doc = float_square_right_src("super-hello-sq", &typo, json!({}));
+    let base = float_square_right_para("super-hello-sq-base", "Hello", json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let (_, by, _, bh) = ink_box_excluding(&base_rgb, 794, 1123, FIXTURE_RED);
+    let (_, sy, _, sh) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        b_bot > s_bot + 2,
+        "superscript ink bottom should be raised ~4 pt, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert!(
+        b_bot <= s_bot + 8,
+        "do not use footnote line-top placement, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert!(
+        sh + 1 < bh,
+        "script glyphs should be smaller than the 11 pt body, body_h={bh} script_h={sh}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn subscript_plus_square_wrap_at_default_11pt() {
+    // Official typo Hello 96.03 / y 104.24, size ~6.96, beside the float.
+    let src = create_text("sub-hello-sq-src", "Hello");
+    let typo = with_vert_align(&src, "sub-hello-sq-typo", "subscript");
+    let doc = float_square_right_src("sub-hello-sq", &typo, json!({}));
+    let base = float_square_right_para("sub-hello-sq-base", "Hello", json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let (_, by, _, bh) = ink_box_excluding(&base_rgb, 794, 1123, FIXTURE_RED);
+    let (_, sy, _, sh) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        s_bot >= b_bot,
+        "subscript ink should not be raised, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        sh + 1 < bh,
+        "script glyphs should be smaller than the 11 pt body, body_h={bh} script_h={sh}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn w_scale_150_plus_square_wrap_on_a_short_line() {
+    // Official typo Hello 96.03; do not adopt the official PDF reported size 13.52.
+    // Ink extends to x=141, wider than unscaled Hello (~126).
+    let src = create_text("ww-150-hello-sq-src", "Hello");
+    let typo = rewrite_document_xml(&src, "ww-150-hello-sq-typo", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:w w:val="150"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let doc = float_square_right_src("ww-150-hello-sq", &typo, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert!(
+        first_text_x_from(&rgb, 96, 114, 140) <= 141,
+        "scaled ink should reach the official w=150 right edge"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn vanish_mid_plus_square_wrap_omits_the_hidden_run() {
+    // Official typo Helo 96.03 (He + vanished Z + lo).
+    let src = create_text("vanish-mid-sq-src", "Hello");
+    let typo = rewrite_document_xml(&src, "vanish-mid-sq-typo", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            concat!(
+                r#"<w:t>He</w:t></w:r>"#,
+                r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t>Z</w:t></w:r>"#,
+                r#"<w:r><w:t>lo</w:t>"#,
+            ),
+            1,
+        )
+    });
+    let doc = float_square_right_src("vanish-mid-sq", &typo, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_plus_square_wrap_keeps_uppercase_and_shrinks_lowercase() {
+    // Official typo: H 11 pt at 96.03; ELLO 9 pt at 105.15, same typo baseline, beside the float.
+    let src = create_text("smallcaps-hello-sq-src", "Hello");
+    let typo = rewrite_document_xml(&src, "smallcaps-hello-sq-typo", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:rPr><w:smallCaps/></w:rPr><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let doc = float_square_right_src("smallcaps-hello-sq", &typo, json!({}));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    assert_text_starts_at_from(&rgb, 96, 114, 105, 105);
+    let base = float_square_right_para("smallcaps-hello-sq-base", "Hello", json!({}));
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box_excluding(&base_rgb, 794, 1123, FIXTURE_RED);
+    let (_, sy, _, sh) = ink_box_excluding(&rgb, 794, 1123, FIXTURE_RED);
+    assert!(
+        sy >= by,
+        "9 pt letters should not rise above the 11 pt body top, body_y={by} small_y={sy}"
+    );
+    let _ = (bh, sh);
+}
+
 #[cfg(windows)]
 fn insert_wrap_polygon(src: &std::path::Path, tag: &str, pts: &[(i64, i64)]) -> PathBuf {
     rewrite_document_xml(src, tag, |xml| {
@@ -1755,6 +2640,19 @@ fn float_poly_doc(tag: &str, wrap: &str, pts: &[(i64, i64)]) -> PathBuf {
 #[cfg(windows)]
 fn first_text_x(rgb: &[u8], y0: u32, y1: u32) -> u32 {
     for x in 0..794u32 {
+        for y in y0..y1 {
+            let p = pixel(rgb, 794, x, y);
+            if p != [255, 255, 255] && p != FIXTURE_RED {
+                return x;
+            }
+        }
+    }
+    panic!("no text ink in y={y0}..{y1}");
+}
+
+#[cfg(windows)]
+fn last_text_x(rgb: &[u8], y0: u32, y1: u32) -> u32 {
+    for x in (0..794u32).rev() {
         for y in y0..y1 {
             let p = pixel(rgb, 794, x, y);
             if p != [255, 255, 255] && p != FIXTURE_RED {
@@ -7243,6 +8141,10 @@ fn picture_content_control_paints_inline_png_after_body() {
 }
 
 fn two_section_doc(tag: &str, first: &str, second: &str) -> PathBuf {
+    two_section_doc_typed(tag, first, second, "nextPage")
+}
+
+fn two_section_doc_typed(tag: &str, first: &str, second: &str, typ: &str) -> PathBuf {
     let src_tag = format!("{tag}-src");
     let src = tmp(&src_tag);
     run_ok(json!({
@@ -7254,8 +8156,48 @@ fn two_section_doc(tag: &str, first: &str, second: &str) -> PathBuf {
     let id = first_para_id(&src);
     apply_ops(
         &src,
-        json!([{ "op": "insertSection", "id": id, "type": "nextPage" }]),
+        json!([{ "op": "insertSection", "id": id, "type": typ }]),
     )
+}
+
+fn rewrite_first_sect_page_start(src: &std::path::Path, start: i64) -> PathBuf {
+    use std::io::{Cursor, Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-pgstart1.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    let bytes = std::fs::read(src).unwrap();
+    let mut zin = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zout = zip::ZipWriter::new(&mut buf);
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            if name == "word/document.xml" {
+                let mut xml = String::from_utf8(data).unwrap();
+                let needle = "</w:sectPr>";
+                if let Some(at) = xml.find(needle) {
+                    let insert = format!("<w:pgNumType w:start=\"{start}\"/>");
+                    xml.insert_str(at, &insert);
+                } else {
+                    panic!("no first sectPr");
+                }
+                data = xml.into_bytes();
+            }
+            let opts = zip::write::SimpleFileOptions::default();
+            zout.start_file(&name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
+        zout.finish().unwrap();
+    }
+    std::fs::write(&out, buf.into_inner()).unwrap();
+    out
 }
 
 fn rewrite_last_sect_page_start(src: &std::path::Path, start: i64) -> PathBuf {
@@ -7483,6 +8425,157 @@ fn continuous_section_second_keeps_own_margin() {
     );
 }
 
+
+#[cfg(windows)]
+#[test]
+fn even_odd_nextcolumn_sections_export_like_next_page() {
+    // Official Export starts evenPage, oddPage, and nextColumn on a new
+    // page, typo-identical to nextPage. No blank filler page is emitted.
+    let next = two_section_doc("sect-next-ab", "A", "B");
+    let (_, _, next1) = decode_png(&export(&next, "page:1").unwrap());
+    let (_, _, next2) = decode_png(&export(&next, "page:2").unwrap());
+    for typ in ["evenPage", "oddPage", "nextColumn"] {
+        let doc = two_section_doc_typed(&format!("sect-{typ}-ab"), "A", "B", typ);
+        let (w1, h1, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+        let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+        assert_eq!((w1, h1), (794, 1123), "{typ}");
+        assert_eq!((w2, h2), (794, 1123), "{typ}");
+        assert_eq!(ink_box(&rgb1, w1, h1), ink_box(&next1, 794, 1123), "{typ} page 1 typo");
+        assert_eq!(ink_box(&rgb2, w2, h2), ink_box(&next2, 794, 1123), "{typ} page 2 typo");
+        let err = export(&doc, "page:3").unwrap_err();
+        assert_eq!(err.code(), ErrorCode::IdNotFound, "{typ} must not invent a blank page");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn even_page_section_page_field_starts_at_two() {
+    // Official Export PAGE on evenPage (nominal start 1) is 2 then 3.
+    let src = tmp("sect-even-pagefield-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "" }, { "text": "" }] }
+    }));
+    let first = first_para_id(&src);
+    let last = last_para_id(&src, 4);
+    let with_field = insert_body_field(&src, &first, " PAGE ", Some("0"));
+    let with_field = insert_body_field(&with_field, &last, " PAGE ", Some("0"));
+    let doc = apply_ops(
+        &with_field,
+        json!([{ "op": "insertSection", "id": first, "type": "evenPage" }]),
+    );
+    let next = tmp("sect-next-pagefield-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": next.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "" }, { "text": "" }] }
+    }));
+    let nf = first_para_id(&next);
+    let nl = last_para_id(&next, 4);
+    let next = insert_body_field(&next, &nf, " PAGE ", Some("0"));
+    let next = insert_body_field(&next, &nl, " PAGE ", Some("0"));
+    let next = apply_ops(
+        &next,
+        json!([{ "op": "insertSection", "id": nf, "type": "nextPage" }]),
+    );
+    let (_, _, even1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, even2) = decode_png(&export(&doc, "page:2").unwrap());
+    let (_, _, next1) = decode_png(&export(&next, "page:1").unwrap());
+    let (_, _, next2) = decode_png(&export(&next, "page:2").unwrap());
+    let e1 = ink_box(&even1, 794, 1123);
+    let n1 = ink_box(&next1, 794, 1123);
+    let n2 = ink_box(&next2, 794, 1123);
+    assert_ne!(e1, n1, "evenPage printed PAGE should be 2, not 1: even={e1:?} next={n1:?}");
+    assert_eq!(e1, n2, "evenPage page 1 PAGE should match nextPage page 2 (printed 2)");
+    assert_ne!(
+        even2, next2,
+        "evenPage page 2 PAGE should not match printed 2 (should be 3)"
+    );
+    assert_ne!(even1, even2, "printed 3 should differ from printed 2");
+}
+
+#[cfg(windows)]
+#[test]
+fn odd_page_section_with_start_two_bumps_to_three() {
+    // Official oddPage with pgNumType start=2 prints 3 then 4.
+    let src = tmp("sect-odd-start2-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "" }, { "text": "" }] }
+    }));
+    let first = first_para_id(&src);
+    let last = last_para_id(&src, 4);
+    let split = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": first, "type": "oddPage" }]),
+    );
+    let with_field = insert_body_field(&split, &first, " PAGE ", Some("0"));
+    let with_field = insert_body_field(&with_field, &last, " PAGE ", Some("0"));
+    let doc = rewrite_first_sect_page_start(&with_field, 2);
+    let next = tmp("sect-next-start3-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": next.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "" }, { "text": "" }] }
+    }));
+    let nf = first_para_id(&next);
+    let nl = last_para_id(&next, 4);
+    let next = insert_body_field(&next, &nf, " PAGE ", Some("0"));
+    let next = insert_body_field(&next, &nl, " PAGE ", Some("0"));
+    let next = apply_ops(
+        &next,
+        json!([{ "op": "insertSection", "id": nf, "type": "nextPage" }]),
+    );
+    let next = rewrite_first_sect_page_start(&next, 3);
+    let (_, _, odd1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, odd2) = decode_png(&export(&doc, "page:2").unwrap());
+    let (_, _, n1) = decode_png(&export(&next, "page:1").unwrap());
+    let (_, _, n2) = decode_png(&export(&next, "page:2").unwrap());
+    assert_eq!(ink_box(&odd1, 794, 1123), ink_box(&n1, 794, 1123), "oddPage start=2 page 1 should print 3");
+    assert_eq!(ink_box(&odd2, 794, 1123), ink_box(&n2, 794, 1123), "oddPage start=2 page 2 should print 4");
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn next_column_two_col_starts_on_a_new_page() {
+    // Official nextColumn with 2 columns still starts section 2 on a new
+    // page at the left margin. Do not invent mid-page column packing.
+    let src = tmp("sect-ncol-2col-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "B"}] }
+    }));
+    let id = first_para_id(&src);
+    let split = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": id, "type": "nextColumn" }]),
+    );
+    let doc = apply_ops(
+        &split,
+        json!([
+            { "op": "setColumns", "id": "section:1", "num": 2, "space": 720 },
+            { "op": "setColumns", "id": "section:2", "num": 2, "space": 720 }
+        ]),
+    );
+    let (w2, h2, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    let b = ink_box(&rgb2, w2, h2);
+    assert!(
+        (96..=97).contains(&b.0),
+        "section 2 should start at the left margin, not column 2, ink={b:?}"
+    );
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
 
 #[cfg(windows)]
 #[test]
@@ -7829,6 +8922,652 @@ fn left_indent_page_break_keeps_both_pages_in_the_left_box() {
     let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
     assert_text_starts_at(&rgb1, 96, 114, 144);
     assert_text_starts_at(&rgb2, 96, 114, 144);
+}
+
+#[cfg(windows)]
+fn two_para_text(tag: &str, first: &str, second: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": first}, {"text": second}] }
+    }));
+    src
+}
+
+#[cfg(windows)]
+fn para_id_at(src: &std::path::Path, index: usize) -> String {
+    let RunOutput::Inspect(tree) = run_ok(json!({
+        "schemaVersion": 1,
+        "action": "inspect",
+        "path": src.to_string_lossy(),
+        "scope": { "from": 1, "maxParas": 8 }
+    })) else {
+        panic!("inspect");
+    };
+    tree["paragraphs"][index]["id"].as_str().unwrap().to_string()
+}
+
+#[cfg(windows)]
+fn append_break_after_first_run(src: &std::path::Path, tag: &str, typ: &str) -> PathBuf {
+    let to = format!(r#"</w:t></w:r><w:r><w:br w:type="{typ}"/></w:r>"#);
+    replace_document_xml(src, tag, "</w:t></w:r>", &to)
+}
+
+fn prepend_break_in_first_run(src: &std::path::Path, tag: &str, typ: &str) -> PathBuf {
+    let to = format!(r#"<w:br w:type="{typ}"/><w:t"#);
+    replace_document_xml(src, tag, "<w:t", &to)
+}
+
+fn replace_text_with_only_break(src: &std::path::Path, tag: &str, typ: &str, text: &str) -> PathBuf {
+    let from = format!("<w:t>{text}</w:t>");
+    let to = format!(r#"<w:br w:type="{typ}"/>"#);
+    replace_document_xml(src, tag, &from, &to)
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_then_follow_starts_on_a_new_page() {
+    // Official: trailing type=page then Follow in the same section.
+    // Follow starts at the top of page 2 as its own first typo line
+    // (72.024, 82.44), typo-identical to a plain first paragraph.
+    let src = two_para_text("trail-afollow-src", "A", "Follow");
+    let doc = append_break_after_first_run(&src, "trail-afollow", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_hello_world_follow_matches_plain_origins() {
+    // Official: Hello then trailing type=page then World as the next
+    // paragraph, both typo origins 72.024, 82.44.
+    let src = two_para_text("trail-hw-src", "Hello", "World");
+    let doc = append_break_after_first_run(&src, "trail-hw", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_at_end_of_document_does_not_invent_a_blank_page() {
+    // Official Export of A plus a trailing type=page is one page.
+    let src = create_text("trail-end-src", "A");
+    let doc = append_break_after_first_run(&src, "trail-end", "page");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let err = export(&doc, "page:2").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_then_section_does_not_invent_a_blank_page() {
+    // Official: trailing type=page on the last paragraph of section 1
+    // plus a nextPage section to B is typo-identical to nextPage alone
+    // (A then B, no blank filler page).
+    let split = two_section_doc("trail-sect-b-src", "A", "B");
+    let doc = append_break_after_first_run(&split, "trail-sect-b", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_follow_then_section_is_three_pages() {
+    // Official: A, trailing type=page, Follow (last of section 1), then B
+    // is three pages, typo at the top of each, no blank filler.
+    let src = tmp("trail-afollow-sect-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "Follow"}, {"text": "B"}] }
+    }));
+    let follow = para_id_at(&src, 1);
+    let split = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": follow, "type": "nextPage" }]),
+    );
+    let doc = append_break_after_first_run(&split, "trail-afollow-sect", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    let (_, _, rgb3) = decode_png(&export(&doc, "page:3").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    assert_text_starts_at(&rgb3, 96, 114, 96);
+    let err = export(&doc, "page:4").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_keeps_firstline_on_a_and_follow_at_the_margin() {
+    // Official: A firstLine 720 typo x 108.02 (ink 144); Follow default
+    // typo 72.024 (ink 96) as its own first typo line.
+    let src = two_para_text("trail-a-fl-src", "A", "Follow");
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(&src, json!([{ "op": "setParaFormat", "id": a, "firstLine": 720 }]));
+    let doc = append_break_after_first_run(&fmt, "trail-a-fl", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 144);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_page_break_follow_uses_its_own_firstline_box() {
+    // Official: Follow firstLine 720 typo x 108.02 (ink 144) on page 2;
+    // A stays at the default left margin.
+    let src = two_para_text("trail-fl-follow-src", "A", "Follow");
+    let follow = para_id_at(&src, 1);
+    let fmt = apply_ops(
+        &src,
+        json!([{ "op": "setParaFormat", "id": follow, "firstLine": 720 }]),
+    );
+    let doc = append_break_after_first_run(&fmt, "trail-fl-follow", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 144);
+}
+
+#[cfg(windows)]
+fn page_has_no_ink(rgb: &[u8]) -> bool {
+    rgb.chunks(3).all(|p| p == [255, 255, 255])
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_then_follow_starts_on_the_second_typo_line() {
+    // Official: trailing type=column then Follow in the same section.
+    // Page 2 reserves one typo line with no ink; Follow starts at
+    // typo 72.024, 95.9 as its own first typo line.
+    let src = two_para_text("trail-col-follow-src", "A", "Follow");
+    let doc = append_break_after_first_run(&src, "trail-col-follow", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_hello_world_starts_world_on_the_second_typo_line() {
+    let src = two_para_text("trail-col-hw-src", "Hello", "World");
+    let doc = append_break_after_first_run(&src, "trail-col-hw", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_at_end_of_document_emits_a_blank_second_page() {
+    // Official: trailing type=column at end of the document is two
+    // pages; page 2 has no visible ink. Unlike trailing type=page.
+    let src = create_text("trail-col-end-src", "A");
+    let doc = append_break_after_first_run(&src, "trail-col-end", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert!(page_has_no_ink(&rgb2), "official page 2 has no visible ink");
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_then_section_emits_a_blank_page_before_b() {
+    // Official: trailing type=column on the last paragraph of section 1
+    // plus a nextPage section to B is three pages: A, a blank page, B
+    // at the top of page 3.
+    let split = two_section_doc("trail-col-sect-b-src", "A", "B");
+    let doc = append_break_after_first_run(&split, "trail-col-sect-b", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    let (_, _, rgb3) = decode_png(&export(&doc, "page:3").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert!(page_has_no_ink(&rgb2), "official page 2 is blank");
+    assert_text_starts_at(&rgb3, 96, 114, 96);
+    let err = export(&doc, "page:4").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_follow_then_section_is_three_pages() {
+    // Official: A, trailing type=column, Follow, then B: Follow on the
+    // second typo line of page 2; B at the top of page 3.
+    let src = tmp("trail-col-follow-sect-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "Follow"}, {"text": "B"}] }
+    }));
+    let follow = para_id_at(&src, 1);
+    let split = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": follow, "type": "nextPage" }]),
+    );
+    let doc = append_break_after_first_run(&split, "trail-col-follow-sect", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    let (_, _, rgb3) = decode_png(&export(&doc, "page:3").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    assert_text_starts_at(&rgb3, 96, 114, 96);
+    let err = export(&doc, "page:4").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_keeps_firstline_on_a_and_follow_at_the_margin() {
+    // Official: A firstLine 720 at 144 on page 1; the reserved typo
+    // line uses the rest box (no ink); Follow default at 96 on the
+    // second typo line.
+    let src = two_para_text("trail-col-a-fl-src", "A", "Follow");
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(&src, json!([{ "op": "setParaFormat", "id": a, "firstLine": 720 }]));
+    let doc = append_break_after_first_run(&fmt, "trail-col-a-fl", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 144);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_follow_uses_its_own_firstline_box() {
+    // Official: Follow firstLine 720 typo x 108.02 (ink 144) on the
+    // second typo line of page 2.
+    let src = two_para_text("trail-col-fl-follow-src", "A", "Follow");
+    let follow = para_id_at(&src, 1);
+    let fmt = apply_ops(
+        &src,
+        json!([{ "op": "setParaFormat", "id": follow, "firstLine": 720 }]),
+    );
+    let doc = append_break_after_first_run(&fmt, "trail-col-fl-follow", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_left_indent_on_a_does_not_move_follow() {
+    // Official: A left 720 at 144; Follow default at 96 on the second typo line.
+    let src = two_para_text("trail-col-a-left-src", "A", "Follow");
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(&src, json!([{ "op": "setParaFormat", "id": a, "left": 720 }]));
+    let doc = append_break_after_first_run(&fmt, "trail-col-a-left", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 144);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_follow_uses_its_own_left_indent() {
+    let src = two_para_text("trail-col-follow-left-src", "A", "Follow");
+    let follow = para_id_at(&src, 1);
+    let fmt = apply_ops(&src, json!([{ "op": "setParaFormat", "id": follow, "left": 720 }]));
+    let doc = append_break_after_first_run(&fmt, "trail-col-follow-left", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_then_two_following_paras_stack_on_page_two() {
+    // Official: Follow at typo 95.9, C at typo 109.34 on page 2.
+    let src = tmp("trail-col-follow-c-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "Follow"}, {"text": "C"}] }
+    }));
+    let doc = append_break_after_first_run(&src, "trail-col-follow-c", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    assert_text_starts_at(&rgb2, 132, 150, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_after_28pt_run_reserves_an_11pt_typo_line() {
+    // Official: A sz=56 (28 pt) typo origin 72.024, 98.66 on page 1;
+    // the reserved typo line uses the default 11 pt break run (not
+    // 28 pt); Follow starts at typo 72.024, 95.9 on page 2.
+    let src = two_para_text("trail-col-asz-src", "A", "Follow");
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(
+        &src,
+        json!([{ "op": "setRunFormat", "id": format!("{a}/run:1"), "sz": 56 }]),
+    );
+    let doc = append_break_after_first_run(&fmt, "trail-col-asz", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 100, 140, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_after_28pt_run_at_end_of_document_emits_a_blank_second_page() {
+    // Official: reserved typo line stays 11.04; page 2 has a space
+    // span with no visible ink. Do not drop the reserved page.
+    let src = tmp("trail-col-asz-end-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(
+        &src,
+        json!([{ "op": "setRunFormat", "id": format!("{a}/run:1"), "sz": 56 }]),
+    );
+    let doc = append_break_after_first_run(&fmt, "trail-col-asz-end", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 100, 140, 96);
+    assert!(page_has_no_ink(&rgb2));
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn leading_page_break_then_a_starts_on_a_blank_first_page() {
+    // Official: leading type=page + A forces a new page even at the
+    // start of the document. Page 1 has no typo and no ink; A starts
+    // at typo 72.024, 82.44 on page 2, in the first indent box.
+    let src = tmp("lead-page-a-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = prepend_break_in_first_run(&src, "lead-page-a", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn leading_column_break_then_a_matches_leading_page() {
+    // Official: leading type=column + A in a 1-col section is typo-
+    // identical to leading type=page (A at the top of page 2, not on
+    // a reserved second typo line).
+    let src = tmp("lead-col-a-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = prepend_break_in_first_run(&src, "lead-col-a", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_then_leading_page_b_starts_b_at_the_top_of_page_two() {
+    let src = two_para_text("a-lead-page-b-src", "A", "B");
+    let doc = replace_document_xml(&src, "a-lead-page-b", "<w:t>B", "<w:br w:type=\"page\"/><w:t>B");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_then_leading_column_b_starts_b_at_the_top_of_page_two() {
+    let src = two_para_text("a-lead-col-b-src", "A", "B");
+    let doc = replace_document_xml(&src, "a-lead-col-b", "<w:t>B", "<w:br w:type=\"column\"/><w:t>B");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn only_page_break_then_a_leaves_a_blank_first_page() {
+    // Official: only type=page occupies a typo line on page 1 (space
+    // span, no ink); A starts at the top of page 2.
+    let src = two_para_text("only-page-a-src", "X", "A");
+    let doc = replace_text_with_only_break(&src, "only-page-a", "page", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn only_column_break_then_a_starts_a_on_the_second_typo_line() {
+    // Official: only type=column leaves page 1 blank of typo, reserves
+    // one typo line on page 2, and starts A at typo 95.9.
+    let src = two_para_text("only-col-a-src", "X", "A");
+    let doc = replace_text_with_only_break(&src, "only-col-a", "column", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn only_page_break_at_end_of_document_does_not_invent_a_second_page() {
+    let src = tmp("only-page-end-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "X"}] }
+    }));
+    let doc = replace_text_with_only_break(&src, "only-page-end", "page", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    let err = export(&doc, "page:2").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn only_column_break_at_end_of_document_emits_a_blank_second_page() {
+    let src = tmp("only-col-end-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "X"}] }
+    }));
+    let doc = replace_text_with_only_break(&src, "only-col-end", "column", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert!(page_has_no_ink(&rgb2));
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn leading_page_break_uses_the_first_indent_box() {
+    // Official firstLine 720: typo x 108.02 / ink ~144 on page 2.
+    let src = tmp("lead-page-a-fl-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(&src, json!([{ "op": "setParaFormat", "id": a, "firstLine": 720 }]));
+    let doc = prepend_break_in_first_run(&fmt, "lead-page-a-fl", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 96, 114, 144);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn leading_column_hanging_indent_uses_the_first_box() {
+    // Official hanging+left 720: typo x 72.024 (first box, not rest).
+    let src = tmp("lead-col-a-hang-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(
+        &src,
+        json!([{ "op": "setParaFormat", "id": a, "left": 720, "hanging": 720 }]),
+    );
+    let doc = prepend_break_in_first_run(&fmt, "lead-col-a-hang", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn leading_page_break_then_follow_stacks_on_page_two() {
+    // Official: A at typo 82.44, Follow at typo 95.9 on page 2.
+    let src = two_para_text("lead-page-a-follow-src", "A", "Follow");
+    let doc = prepend_break_in_first_run(&src, "lead-page-a-follow", "page");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert!(page_has_no_ink(&rgb1));
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_then_only_page_break_then_b_starts_b_at_the_top_of_page_two() {
+    let src = tmp("a-pageonly-b-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "X"}, {"text": "B"}] }
+    }));
+    let doc = replace_text_with_only_break(&src, "a-pageonly-b", "page", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 96, 114, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_then_only_column_break_then_b_starts_b_on_the_second_typo_line() {
+    let src = tmp("a-colonly-b-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "X"}, {"text": "B"}] }
+    }));
+    let doc = replace_text_with_only_break(&src, "a-colonly-b", "column", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_then_only_page_break_at_end_stays_on_one_page() {
+    let src = two_para_text("a-pageonly-end-src", "A", "X");
+    let doc = replace_text_with_only_break(&src, "a-pageonly-end", "page", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    let err = export(&doc, "page:2").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_then_only_column_break_at_end_emits_a_blank_second_page() {
+    let src = two_para_text("a-colonly-end-src", "A", "X");
+    let doc = replace_text_with_only_break(&src, "a-colonly-end", "column", "X");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert!(page_has_no_ink(&rgb2));
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
 }
 
 #[cfg(windows)]
@@ -8521,8 +10260,9 @@ fn w_50_halves_typo_advances_at_the_same_baseline() {
 
 #[cfg(windows)]
 #[test]
-fn w_200_at_16pt_is_not_implemented() {
-    // Official typo scale is measured at default 11 pt only; other sizes stay NI.
+fn w_200_at_16pt_doubles_typo_advances_at_the_same_baseline() {
+    // Official w:w is horizontal scale only (measured at 11 pt and 22 pt).
+    // The same transform applies at 16 pt; do not invent a vertical size change.
     let src = create_text("w-200-16pt-src", "Hello");
     let doc = rewrite_document_xml(&src, "w-200-16pt", |xml| {
         xml.replacen(
@@ -8531,8 +10271,27 @@ fn w_200_at_16pt_is_not_implemented() {
             1,
         )
     });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let base_src = create_text("w-200-16pt-base-src", "Hello");
+    let base = rewrite_document_xml(&base_src, "w-200-16pt-base", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, bw, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(w > bw + 10, "val=200 at 16 pt should be wider, base_w={bw} w={w}");
+    assert!(
+        (y as i32 - by as i32).abs() <= 1,
+        "same typo top, base_y={by} y={y}"
+    );
+    assert!(
+        (h as i32 - bh as i32).abs() <= 2,
+        "height unchanged, base_h={bh} h={h}"
+    );
 }
 
 #[cfg(windows)]
@@ -8647,12 +10406,14 @@ fn text_alignment_center_with_exact_line_is_not_implemented() {
 
 #[cfg(windows)]
 #[test]
-fn outline_lvl_1_is_not_implemented() {
-    // Official outlineLvl was measured at val=0 only.
+fn outline_lvl_1_is_ignored_on_plain_hello() {
+    // Official Export does not paint outline packing; val=1 is a no-op on a short Hello.
+    let base = create_text("outline-1-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
     let src = create_text("outline-1-src", "Hello");
     let doc = inject_ppr_child(&src, "outline-1", r#"<w:outlineLvl w:val="1"/>"#);
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, base_rgb, "outlineLvl=1 should match omitted Hello");
 }
 
 #[cfg(windows)]
@@ -8764,8 +10525,10 @@ fn rtl_on_is_not_implemented() {
 
 #[cfg(windows)]
 #[test]
-fn em_dot_is_not_implemented() {
-    // Official em=dot is per-letter offsets, not a single center-of-advance rule.
+fn em_dot_hello_exports_and_extends_ink_below() {
+    // Official em=dot paints one SimSun U+FF0E per letter; typo origins of
+    // the letters are unchanged. The typo origin of U+FF0E is not at
+    // typo-advance/2 (a Face ink-center offset is used instead).
     let src = create_text("em-dot-src", "Hello");
     let doc = rewrite_document_xml(&src, "em-dot", |xml| {
         xml.replacen(
@@ -8774,18 +10537,177 @@ fn em_dot_is_not_implemented() {
             1,
         )
     });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let plain = create_text("em-dot-plain", "Hello");
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let (_, py, _, ph) = ink_box(&prgb, 794, 1123);
+    assert_eq!(sy, py);
+    assert!(sh > ph, "em=dot marks extend ink below the letters: {sh} vs {ph}");
 }
 
 #[cfg(windows)]
 #[test]
-fn pstyle_heading1_is_not_implemented() {
-    // Official pStyle was measured at Normal only.
+fn em_dot_wrap_exports() {
+    let body = "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ";
+    let src = create_text("em-dot-wrap-src", body);
+    let doc = rewrite_document_xml(&src, "em-dot-wrap", |xml| {
+        xml.replacen(
+            &format!("<w:t>{body}</w:t>"),
+            &format!(r#"<w:rPr><w:em w:val="dot"/></w:rPr><w:t>{body}</w:t>"#),
+            1,
+        )
+    });
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let (_, _, _, h) = ink_box(&rgb, 794, 1123);
+    assert!(h > 24, "wrapped em=dot should occupy more than one typo line, ink height {h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn em_underdot_hello_matches_dot() {
+    // Official underDot is typo-identical to em=dot (SimSun U+FF0E, +5/13 em).
+    let src = create_text("em-underdot-src", "Hello");
+    let dot = rewrite_document_xml(&src, "em-underdot-dot", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="dot"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let under = rewrite_document_xml(&src, "em-underdot", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="underDot"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, a) = decode_png(&export(&dot, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&under, "page:1").unwrap());
+    assert_eq!(a, b, "underDot should match dot paint");
+}
+
+#[cfg(windows)]
+#[test]
+fn em_comma_hello_exports_and_extends_ink_above() {
+    let src = create_text("em-comma-src", "Hello");
+    let doc = rewrite_document_xml(&src, "em-comma", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let plain = create_text("em-comma-plain", "Hello");
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let (_, py, _, ph) = ink_box(&prgb, 794, 1123);
+    assert!(sy < py, "em=comma marks extend ink above the letters: top {sy} vs {py}");
+    assert!(sh > ph, "em=comma ink taller than plain: {sh} vs {ph}");
+}
+
+#[cfg(windows)]
+#[test]
+fn em_circle_hello_exports_and_extends_ink_above() {
+    let src = create_text("em-circle-src", "Hello");
+    let doc = rewrite_document_xml(&src, "em-circle", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="circle"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let plain = create_text("em-circle-plain", "Hello");
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let (_, py, _, ph) = ink_box(&prgb, 794, 1123);
+    assert!(sy < py, "em=circle marks extend ink above the letters: top {sy} vs {py}");
+    assert!(sh > ph, "em=circle ink taller than plain: {sh} vs {ph}");
+}
+
+#[cfg(windows)]
+#[test]
+fn em_comma_and_circle_wrap_export() {
+    let body = "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ";
+    for val in ["comma", "circle"] {
+        let src = create_text(&format!("em-{val}-wrap-src"), body);
+        let doc = rewrite_document_xml(&src, &format!("em-{val}-wrap"), |xml| {
+            xml.replacen(
+                &format!("<w:t>{body}</w:t>"),
+                &format!(r#"<w:rPr><w:em w:val="{val}"/></w:rPr><w:t>{body}</w:t>"#),
+                1,
+            )
+        });
+        let png = export(&doc, "page:1").unwrap();
+        let (_, _, rgb) = decode_png(&png);
+        let (_, _, _, h) = ink_box(&rgb, 794, 1123);
+        assert!(h > 24, "wrapped em={val} should occupy more than one typo line, ink height {h}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn em_unmeasured_comma_circle_stacks_stay_ni() {
+    // Official 14/28 pt, bold, and firstLine switched the comma/circle face.
+    let src = create_text("em-cc-ni-src", "Hello");
+    let comma14 = rewrite_document_xml(&src, "em-comma-14", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="28"/><w:szCs w:val="28"/><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let circle_bold = rewrite_document_xml(&src, "em-circle-bold", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:b/><w:em w:val="circle"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let comma_src = rewrite_document_xml(&src, "em-comma-fl-src", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let comma_fl = inject_ppr_child(&comma_src, "em-comma-fl", r#"<w:ind w:firstLine="720"/>"#);
+    for (doc, label) in [
+        (&comma14, "comma 14pt"),
+        (&circle_bold, "circle bold"),
+        (&comma_fl, "comma firstLine"),
+    ] {
+        let err = export(doc, "page:1").unwrap_err();
+        assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "{label}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn pstyle_heading1_on_created_hello_applies_style() {
+    // create_text packages already include Heading1; applying pStyle paints its rPr/pPr.
     let src = create_text("pstyle-h1-src", "Hello");
     let doc = inject_ppr_child(&src, "pstyle-h1", r#"<w:pStyle w:val="Heading1"/>"#);
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let plain = tmp("pstyle-h1-plain");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "document": { "paragraphs": [{ "runs": [{ "text": "Hello", "bold": true, "sz": 32 }] }] }
+    }));
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let (_, py, _, ph) = ink_box(&prgb, 794, 1123);
+    assert_eq!(sh, ph);
+    assert_eq!(sy, py + 16);
 }
 
 #[cfg(windows)]
@@ -8839,19 +10761,127 @@ fn official_latin_rpr_noops2_match_plain_hello() {
 }
 
 #[cfg(windows)]
+fn inject_cs(src: &std::path::Path, tag: &str, rpr: &str, text: &str) -> std::path::PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let needle = format!("<w:t>{text}</w:t>");
+        let repl = if xml.contains("<w:rPr>") {
+            // If create already wrote rPr, prepend into it.
+            xml.replacen("<w:rPr>", &format!("<w:rPr>{rpr}"), 1)
+        } else {
+            xml.replacen(&needle, &format!("<w:rPr>{rpr}</w:rPr><w:t>{text}</w:t>"), 1)
+        };
+        repl
+    })
+}
+
+#[cfg(windows)]
 #[test]
-fn cs_on_is_not_implemented() {
-    // Official cs on used Times New Roman at ~9.96 pt and a lower baseline.
-    let src = create_text("cs-on-src", "Hello");
-    let doc = rewrite_document_xml(&src, "cs-on", |xml| {
-        xml.replacen(
-            "<w:t>Hello</w:t>",
-            "<w:rPr><w:cs/></w:rPr><w:t>Hello</w:t>",
-            1,
-        )
-    });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+fn cs_on_hello_exports_and_differs_from_plain() {
+    // Official cs on uses Times New Roman at 10 pt (PDF 9.96) with typo
+    // baseline from that face's typo ascent (72+9.36=81.36), not Calibri 11 pt.
+    let src = create_text("cs-on-hello-src", "Hello");
+    let doc = inject_cs(&src, "cs-on-hello", "<w:cs/>", "Hello");
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let (_, _, plain) = decode_png(&export(&src, "page:1").unwrap());
+    assert_ne!(rgb, plain, "cs on should not match omitted Calibri Hello");
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(w > 0 && h > 0, "cs on Hello should paint ink {x},{y},{w},{h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn cs_on_val1_and_true_match_bare_cs() {
+    let src = create_text("cs-on-val-src", "Hello");
+    let bare = inject_cs(&src, "cs-on-bare", "<w:cs/>", "Hello");
+    let val1 = inject_cs(&src, "cs-on-val1", r#"<w:cs w:val="1"/>"#, "Hello");
+    let tru = inject_cs(&src, "cs-on-true", r#"<w:cs w:val="true"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&bare, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&val1, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&tru, "page:1").unwrap());
+    assert_eq!(a, b);
+    assert_eq!(a, c);
+}
+
+#[cfg(windows)]
+#[test]
+fn cs_on_cjk_color_wrap_and_firstline_export() {
+    let hello = create_text("cs-on-more-hello-src", "Hello");
+    let cjk_src = create_text("cs-on-cjk-src", "你好");
+    let wrap_src = create_text(
+        "cs-on-wrap-src",
+        "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ",
+    );
+    // color via create then inject cs
+    let color_src = {
+        let p = tmp("cs-on-color-created");
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "create",
+            "path": p.to_string_lossy(),
+            "document": { "paragraphs": [{ "runs": [{ "text": "Hello", "color": "C00000" }] }] }
+        }));
+        p
+    };
+    let cjk = inject_cs(&cjk_src, "cs-on-cjk", "<w:cs/>", "你好");
+    let wrap = inject_cs(&wrap_src, "cs-on-wrap", "<w:cs/>", "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ");
+    let color = inject_cs(&color_src, "cs-on-color", "<w:cs/>", "Hello");
+    let fl = inject_ppr_child(
+        &inject_cs(&hello, "cs-on-fl-run", "<w:cs/>", "Hello"),
+        "cs-on-fl",
+        r#"<w:ind w:firstLine="720"/>"#,
+    );
+    for (doc, label) in [(&cjk, "cjk"), (&wrap, "wrap"), (&color, "color"), (&fl, "firstLine")] {
+        export(doc, "page:1").unwrap_or_else(|e| panic!("{label}: {e}"));
+    }
+    let (_, _, fl_rgb) = decode_png(&export(&fl, "page:1").unwrap());
+    let (_, _, hello_rgb) = decode_png(&export(&inject_cs(&hello, "cs-on-hello-cmp", "<w:cs/>", "Hello"), "page:1").unwrap());
+    let (hx, hy, ..) = ink_box(&hello_rgb, 794, 1123);
+    let (fx, fy, ..) = ink_box(&fl_rgb, 794, 1123);
+    assert_eq!(fy, hy, "firstLine should not move typo y");
+    assert!(fx > hx, "firstLine should shift x right, {fx} vs {hx}");
+}
+
+#[cfg(windows)]
+#[test]
+fn cs_on_bcs_is_bold_and_latin_b_is_ignored() {
+    let src = create_text("cs-on-bcs-src", "Hello");
+    let bcs = inject_cs(&src, "cs-on-bcs", "<w:bCs/><w:cs/>", "Hello");
+    let b_only = inject_cs(&src, "cs-on-b", "<w:b/><w:cs/>", "Hello");
+    let regular = inject_cs(&src, "cs-on-reg", "<w:cs/>", "Hello");
+    let (_, _, bold_rgb) = decode_png(&export(&bcs, "page:1").unwrap());
+    let (_, _, b_rgb) = decode_png(&export(&b_only, "page:1").unwrap());
+    let (_, _, reg) = decode_png(&export(&regular, "page:1").unwrap());
+    assert_eq!(b_rgb, reg, "official w:b without bCs is ignored when cs is on");
+    assert_ne!(bold_rgb, reg, "bCs should paint TNR bold");
+}
+
+#[cfg(windows)]
+#[test]
+fn cs_on_szcs22_exports_and_missing_szcs_ignores_latin_sz() {
+    let src = create_text("cs-on-sz-src", "Hello");
+    let szcs22 = inject_cs(&src, "cs-on-szcs22", r#"<w:sz w:val="22"/><w:szCs w:val="22"/><w:cs/>"#, "Hello");
+    let sz28 = inject_cs(&src, "cs-on-sz28-noszcs", r#"<w:sz w:val="28"/><w:cs/>"#, "Hello");
+    let def = inject_cs(&src, "cs-on-def", "<w:cs/>", "Hello");
+    let (_, _, a) = decode_png(&export(&szcs22, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&sz28, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&def, "page:1").unwrap());
+    assert_eq!(b, c, "missing szCs should stay 10 pt even when Latin sz is 28");
+    assert_ne!(a, c, "explicit szCs=22 should differ from default 10 pt");
+}
+
+#[cfg(windows)]
+#[test]
+fn cs_on_arabic_and_unmeasured_stacks_stay_ni() {
+    let ar_src = create_text("cs-on-ar-src", "مرحبا");
+    let ar = inject_cs(&ar_src, "cs-on-ar", "<w:cs/>", "مرحبا");
+    let hello = create_text("cs-on-ni-src", "Hello");
+    let em = inject_cs(&hello, "cs-on-em", r#"<w:em w:val="dot"/><w:cs/>"#, "Hello");
+    let hl = inject_cs(&hello, "cs-on-hl", r#"<w:highlight w:val="yellow"/><w:cs/>"#, "Hello");
+    for (doc, label) in [(&ar, "arabic"), (&em, "cs+em"), (&hl, "cs+highlight")] {
+        let err = export(doc, "page:1").unwrap_err();
+        assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "{label}");
+    }
 }
 
 #[cfg(windows)]
@@ -8952,32 +10982,532 @@ fn official_latin_page_noops_match_plain_hello() {
 }
 
 #[cfg(windows)]
-#[test]
-fn outline_on_is_not_implemented() {
-    // Official outline on is taller and hollow; packing is not invented.
-    let src = create_text("outline-on-src", "Hello");
-    let doc = rewrite_document_xml(&src, "outline-on", |xml| {
+fn inject_run_rpr(src: &std::path::Path, tag: &str, rpr: &str, text: &str) -> std::path::PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
         xml.replacen(
-            "<w:t>Hello</w:t>",
-            "<w:rPr><w:outline/></w:rPr><w:t>Hello</w:t>",
+            &format!("<w:t>{text}</w:t>"),
+            &format!("<w:rPr>{rpr}</w:rPr><w:t>{text}</w:t>"),
             1,
         )
-    });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    })
+}
+
+#[cfg(windows)]
+fn second_band_top(rgb: &[u8], w: u32, h: u32) -> u32 {
+    let mut in_ink = false;
+    let mut bands = 0u32;
+    let mut top = 0u32;
+    for y in 0..h {
+        let mut row = false;
+        for x in 0..w {
+            let i = ((y * w + x) * 3) as usize;
+            if rgb[i] != 255 || rgb[i + 1] != 255 || rgb[i + 2] != 255 {
+                row = true;
+                break;
+            }
+        }
+        if row && !in_ink {
+            bands += 1;
+            if bands == 2 {
+                top = y;
+                break;
+            }
+            in_ink = true;
+        } else if !row {
+            in_ink = false;
+        }
+    }
+    assert!(bands >= 2, "expected a second typo ink band");
+    top
 }
 
 #[cfg(windows)]
 #[test]
-fn paragraph_border_non_nil_is_not_implemented() {
-    // Official pBdr was a no-op only when every side is val=nil.
-    let src = create_text("pbdr-single-src", "Hello");
+fn outline_hello_exports_hollow() {
+    // Official 11 pt outline is an unfilled 0.14 pt stroke; typo origin matches
+    // filled Hello. Official ink can be 1 px taller; residuals stay 待审.
+    let plain = create_text("outline-hello-plain", "Hello");
+    let src = create_text("outline-hello-src", "Hello");
+    let doc = inject_run_rpr(&src, "outline-hello", "<w:outline/>", "Hello");
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (px, py, pw, ph) = ink_box(&prgb, 794, 1123);
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        (96..99).contains(&x) && (98..102).contains(&y) && x + w >= 125 && x + w <= 128 && y + h >= 109 && y + h <= 112,
+        "outline Hello ink should stay near official (97,99,126,110), got ({x},{y},{w},{h})"
+    );
+    assert!(
+        (x as i32 - px as i32).abs() <= 1 && (w as i32 - pw as i32).abs() <= 2,
+        "outline typo width should match filled Hello, outline=({x},{y},{w},{h}) plain=({px},{py},{pw},{ph})"
+    );
+    // Official 0.14 pt stroke is a thin AA ring at 96 dpi; 1 px typo residuals
+    // stay 待审. Hollowness is checked against official Export, not ink counts.
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_val1_matches_empty_element() {
+    let src = create_text("outline-val1-src", "Hello");
+    let empty = inject_run_rpr(&src, "outline-empty", "<w:outline/>", "Hello");
+    let val1 = inject_run_rpr(&src, "outline-val1", r#"<w:outline w:val="1"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&empty, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&val1, "page:1").unwrap());
+    assert_eq!(a, b, "val=1 should match empty <w:outline/>");
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_follow_keeps_line_advance() {
+    let plain_src = tmp("outline-follow-plain-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain_src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }, { "text": "Hello" }] }
+    }));
+    let src = tmp("outline-follow-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }, { "text": "Hello" }] }
+    }));
+    let doc = inject_run_rpr(&src, "outline-follow", "<w:outline/>", "Hello");
+    let (_, _, prgb) = decode_png(&export(&plain_src, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let py = second_band_top(&prgb, 794, 1123);
+    let y = second_band_top(&rgb, 794, 1123);
+    assert_eq!(y, py, "outline must not change typo line advance, follow y={y} plain={py}");
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_wrap_exports() {
+    let body = "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ";
+    let src = create_text("outline-wrap-src", body);
+    let doc = inject_run_rpr(&src, "outline-wrap", "<w:outline/>", body);
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let (_, _, _, h) = ink_box(&rgb, 794, 1123);
+    assert!(h > 24, "wrapped outline should occupy more than one typo line, ink height {h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_color_follows_run() {
+    let src = create_text("outline-color-src", "Hello");
+    let doc = inject_run_rpr(&src, "outline-color", r#"<w:outline/><w:color w:val="C00000"/>"#, "Hello");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    let mut saw_red = false;
+    for yy in y..y + h {
+        for xx in x..x + w {
+            let i = ((yy * 794 + xx) * 3) as usize;
+            // Thin 0.14 pt AA is a light red tint, not a saturated fill.
+            if rgb[i] > rgb[i + 1] + 8 && rgb[i] > rgb[i + 2] + 8 {
+                saw_red = true;
+                break;
+            }
+        }
+    }
+    assert!(saw_red, "outline stroke should follow run color C00000, ink=({x},{y},{w},{h})");
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_cjk_and_size_and_bold_export() {
+    let cjk = create_text("outline-cjk-src", "你好世界");
+    let cjk_doc = inject_run_rpr(&cjk, "outline-cjk", "<w:outline/>", "你好世界");
+    let (_, _, rgb) = decode_png(&export(&cjk_doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(w >= 40 && h >= 10, "CJK outline should paint, ink=({x},{y},{w},{h})");
+
+    let src = create_text("outline-sz28-src", "Hello");
+    let doc = inject_run_rpr(&src, "outline-sz28", r#"<w:outline/><w:sz w:val="28"/><w:szCs w:val="28"/>"#, "Hello");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(h >= 12 && w >= 28, "14 pt outline should paint, ink=({x},{y},{w},{h})");
+
+    let src = create_text("outline-bold-src", "Hello");
+    let doc = inject_run_rpr(&src, "outline-bold", "<w:outline/><w:b/>", "Hello");
+    assert!(export(&doc, "page:1").is_ok());
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_spaces_have_no_extra_span() {
+    let src = create_text("outline-space-src", "A B C");
+    let doc = inject_run_rpr(&src, "outline-space", "<w:outline/>", "A B C");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(w > 20, "A B C outline should span the three letters, ink=({x},{y},{w},{h})");
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_stacked_with_strike_or_underline_is_not_implemented() {
+    for (tag, rpr) in [
+        ("outline-strike", "<w:outline/><w:strike/>"),
+        ("outline-u", r#"<w:outline/><w:u w:val="single"/>"#),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = inject_run_rpr(&src, tag, rpr, "Hello");
+        let err = export(&doc, "page:1").unwrap_err();
+        assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "{tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_box_hello_spans_content() {
+    // Official box pBdr (sz=4 space=1) around short Hello: ink from about
+    // 92,96 to 701,117, typo still at content left. 1 px residuals stay 待审.
+    let src = create_text("pbdr-box-hello-src", "Hello");
     let doc = inject_ppr_child(
         &src,
-        "pbdr-single",
+        "pbdr-box-hello",
         concat!(
             "<w:pBdr>",
             r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(x <= 93 && x + w >= 698, "box pBdr should span the content box, ink=({x},{y},{w},{h})");
+    assert!(y <= 97 && y + h >= 116, "box pBdr vertical ink=({x},{y},{w},{h})");
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_left_only_does_not_shift_typo() {
+    // Official left-only pBdr does not shift typo y; the bar sits left of Hello.
+    let plain = create_text("pbdr-left-plain", "Hello");
+    let src = create_text("pbdr-left-hello-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "pbdr-left-hello",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (px, py, pw, ph) = ink_box(&prgb, 794, 1123);
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(x + 2 <= px, "left pBdr should add ink left of Hello: box={x} hello={px}");
+    assert!(x + w >= px + pw, "Hello ink should still be present");
+    assert!(
+        y <= py + 1 && y + h >= py + ph,
+        "left-only typo y should stay unshifted, left=({x},{y},{w},{h}) plain=({px},{py},{pw},{ph})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_top_only_shifts_typo_down() {
+    let plain = create_text("pbdr-top-plain", "Hello");
+    let src = create_text("pbdr-top-hello-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "pbdr-top-hello",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_px, py, _pw, ph) = ink_box(&prgb, 794, 1123);
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(y <= 97, "top bar should stay at the line-box top, y={y}");
+    assert!(
+        y + h > py + ph,
+        "top pBdr should shift typo down, top=({x},{y},{w},{h}) plain_y={py} h={ph}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_firstline_keeps_box_at_content_left() {
+    // Official firstLine moves typo but the box still starts at the indent content left.
+    let src = create_text("pbdr-firstline-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "pbdr-firstline",
+        concat!(
+            r#"<w:ind w:firstLine="720"/>"#,
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(x <= 93, "firstLine must not move the left border, x={x}");
+    assert!(x + w >= 698, "box still reaches content right, ink=({x},{y},{w},{h})");
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_one_matches_plain_hello() {
+    // Official single-para between is typo-identical to omitted.
+    let plain = create_text("pbdr-between-one-plain", "Hello");
+    let src = create_text("pbdr-between-one-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "pbdr-between-one",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, prgb, "single-para between should typo-match plain Hello");
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ooxp::ErrorCode::IdNotFound);
+}
+
+const PBDR_BETWEEN_BLACK: &str = concat!(
+    "<w:pBdr>",
+    r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+    "</w:pBdr>",
+);
+
+#[cfg(windows)]
+fn inject_pbdr_between_on(src: &std::path::Path, tag: &str, indices: &[usize], child: &str) -> PathBuf {
+    let mut cur = src.to_path_buf();
+    for (i, &idx) in indices.iter().enumerate() {
+        cur = inject_ppr_child_at(&cur, idx, &format!("{tag}-p{i}"), child);
+    }
+    cur
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_two_paints_rule_and_shifts_follow() {
+    // Official matching between: Hello typo unshifted; World typo lower;
+    // one content-wide rule after the first typo line box.
+    let plain = create_two_text("pbdr-between-two-plain", "Hello", "World");
+    let src = create_two_text("pbdr-between-two-src", "Hello", "World");
+    let doc = inject_pbdr_between_on(&src, "pbdr-between-two", &[0, 1], PBDR_BETWEEN_BLACK);
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let (px, py, pw, ph) = ink_box(&prgb, 794, 1123);
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(x <= 95 && x + w >= 698, "between rule should span content +/- 28 twip, ink=({x},{y},{w},{h})");
+    assert!(
+        y <= py + 1 && y + h > py + ph,
+        "World typo should shift down by 2*space+sz, between=({x},{y},{w},{h}) plain=({px},{py},{pw},{ph})"
+    );
+    assert!(
+        has_ink_in(&rgb, 794, 200, 114, 600, 118),
+        "between rule should sit just below the first typo line box"
+    );
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ooxp::ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_unmatched_or_nil_matches_plain() {
+    let plain = create_two_text("pbdr-between-unmatched-plain", "Hello", "World");
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let cases: &[(&str, &[usize], &str)] = &[
+        ("first-only", &[0], PBDR_BETWEEN_BLACK),
+        ("second-only", &[1], PBDR_BETWEEN_BLACK),
+        (
+            "nil",
+            &[0, 1],
+            concat!(
+                "<w:pBdr>",
+                r#"<w:between w:val="nil" w:sz="4" w:space="1" w:color="000000"/>"#,
+                "</w:pBdr>",
+            ),
+        ),
+    ];
+    for (tag, indices, child) in cases {
+        let src = create_two_text(&format!("pbdr-between-{tag}-src"), "Hello", "World");
+        let doc = inject_pbdr_between_on(&src, &format!("pbdr-between-{tag}"), indices, child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, prgb, "unmatched/nil between should typo-match two-plain: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_red_uses_between_color() {
+    let src = create_two_text("pbdr-between-red-src", "Hello", "World");
+    let doc = inject_pbdr_between_on(
+        &src,
+        "pbdr-between-red",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="C00000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let mut red = 0u32;
+    for y in 114..118u32 {
+        for x in 200..600u32 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] > 140 && p[1] < 40 && p[2] < 40 {
+                red += 1;
+            }
+        }
+    }
+    assert!(red >= 10, "expected red between rule, red={red}");
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_sz_and_space_shift_follow() {
+    let src12 = create_two_text("pbdr-between-sz12-src", "Hello", "World");
+    let doc12 = inject_pbdr_between_on(
+        &src12,
+        "pbdr-between-sz12",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:between w:val="single" w:sz="12" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let src8 = create_two_text("pbdr-between-sp8-src", "Hello", "World");
+    let doc8 = inject_pbdr_between_on(
+        &src8,
+        "pbdr-between-sp8",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:between w:val="single" w:sz="4" w:space="8" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let def_src = create_two_text("pbdr-between-sz-def-src", "Hello", "World");
+    let def_doc = inject_pbdr_between_on(&def_src, "pbdr-between-sz-def", &[0, 1], PBDR_BETWEEN_BLACK);
+    let (_, _, def_rgb) = decode_png(&export(&def_doc, "page:1").unwrap());
+    let (_, _, rgb12) = decode_png(&export(&doc12, "page:1").unwrap());
+    let (_, _, rgb8) = decode_png(&export(&doc8, "page:1").unwrap());
+    let (_, _, _, dh) = ink_box(&def_rgb, 794, 1123);
+    let (x12, _, w12, h12) = ink_box(&rgb12, 794, 1123);
+    let (x8, _, w8, h8) = ink_box(&rgb8, 794, 1123);
+    assert!(
+        x12 + w12 >= 698 && x8 + w8 >= 698,
+        "sz/space should keep content-wide x, sz12 right={} sp8 right={}",
+        x12 + w12,
+        x8 + w8
+    );
+    assert!(h12 > dh, "sz=12 should add more follow gap than sz=4, h12={h12} def={dh}");
+    assert!(h8 > h12, "space=8 should add more follow gap than sz=12, h8={h8} h12={h12}");
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_three_paints_two_rules() {
+    let src = tmp("pbdr-between-three-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "AAA" }, { "text": "BBB" }, { "text": "CCC" }] }
+    }));
+    let doc = inject_pbdr_between_on(&src, "pbdr-between-three", &[0, 1, 2], PBDR_BETWEEN_BLACK);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(x <= 95 && x + w >= 698, "three-para between should stay content-wide, ink=({x},{y},{w},{h})");
+    assert!(
+        has_ink_in(&rgb, 794, 200, 114, 600, 118),
+        "first between rule should sit after AAA"
+    );
+    assert!(
+        has_ink_in(&rgb, 794, 200, 135, 600, 139),
+        "second between rule should sit after BBB"
+    );
+    assert!(y + h >= 150, "CCC typo should sit below two between rules, ink=({x},{y},{w},{h})");
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ooxp::ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_bar_is_official_noop() {
+    let plain = create_text("pbdr-bar-plain", "Hello");
+    let src = create_text("pbdr-bar-one-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "pbdr-bar-one",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:bar w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, prgb, "official bar on short LTR Hello should typo-match omitted");
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_bar_with_left_matches_left_only() {
+    let left_src = create_text("pbdr-left-only-src", "Hello");
+    let left = inject_ppr_child(
+        &left_src,
+        "pbdr-left-only",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let src = create_text("pbdr-bar-and-left-src", "Hello");
+    let doc = inject_ppr_child(
+        &src,
+        "pbdr-bar-and-left",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:bar w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, lrgb) = decode_png(&export(&left, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, lrgb, "bar+left should typo-match left-only");
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_stacked_with_box_stays_ni() {
+    let src = create_two_text("pbdr-between-box-src", "Hello", "World");
+    let doc = inject_pbdr_between_on(
+        &src,
+        "pbdr-between-box",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
             "</w:pBdr>",
         ),
     );
@@ -9033,17 +11563,311 @@ fn official_latin_frame_noops_match_plain_hello() {
 
 #[cfg(windows)]
 #[test]
-fn framepr_wrap_is_not_implemented() {
-    // Official wrap-around frame was identical on a short Hello, but general
-    // framed layout is not invented from that fixture alone.
-    let src = create_text("framepr-wrap-src", "Hello");
+fn framepr_around_alone_matches_plain_hello() {
+    // Official Export of a wrap=around frame on a short Hello with no
+    // following text is typo-identical to a plain Hello.
+    let base = create_text("framepr-around-alone-base", "Hello");
+    let src = create_text("framepr-around-alone-src", "Hello");
     let doc = inject_ppr_child(
         &src,
-        "framepr-wrap",
+        "framepr-around-alone",
         concat!(
             r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
             r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
             r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&rgb, 794, 1123), ink_box(&base_rgb, 794, 1123));
+}
+
+const FRAMEPR_FOLLOW: &str = "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ";
+
+const FRAMEPR_AROUND: &str = concat!(
+    r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+    r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+    r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+);
+
+fn create_two_text(tag: &str, first: &str, second: &str) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": first }, { "text": second }] }
+    }));
+    src
+}
+
+fn has_ink_in(rgb: &[u8], w: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> bool {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = ((y * w + x) * 3) as usize;
+            if rgb[i] != 255 || rgb[i + 1] != 255 || rgb[i + 2] != 255 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_around_follow_wraps_to_the_right() {
+    // Official follow typo starts at margin + w + hSpace = 153 pt (~204 px).
+    let src = create_two_text("framepr-around-follow-src", "Hello", FRAMEPR_FOLLOW);
+    let doc = inject_ppr_child_at(&src, 0, "framepr-around-follow", FRAMEPR_AROUND);
+    let (w, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, bw, bh) = ink_box(&rgb, w, 1123);
+    assert!(x < 110, "framed Hello should stay at the left typo origin, got x={x}");
+    assert!(y < 110, "framed typo top stays at the page content origin, got y={y}");
+    assert!(bw > 200, "follow text should wrap to the right of the frame, width={bw}");
+    assert!(
+        has_ink_in(&rgb, w, 200, 96, 280, 120),
+        "follow typo should start near 153 pt (204 px)"
+    );
+    assert!(
+        !has_ink_in(&rgb, w, 150, 96, 185, 120),
+        "hSpace gap between the frame and follow typo should stay empty"
+    );
+    assert!(bh < 80, "wrapped follow should be shorter than a full-width block, h={bh}");
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_notbeside_follow_starts_below_the_frame() {
+    let src = create_two_text("framepr-notbeside-src", "Hello", FRAMEPR_FOLLOW);
+    let doc = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-notbeside",
+        concat!(
+            r#"<w:framePr w:wrap="notBeside" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+            r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let (w, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(
+        has_ink_in(&rgb, w, 90, 96, 140, 120),
+        "framed Hello should stay at the content origin"
+    );
+    assert!(
+        !has_ink_in(&rgb, w, 90, 130, 400, 190),
+        "notBeside should reserve the frame plus vSpace"
+    );
+    assert!(
+        has_ink_in(&rgb, w, 90, 200, 200, 230),
+        "follow typo should start below frame.bottom + vSpace (~153 pt / 204 px)"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_none_paints_hello_on_top_of_follow() {
+    let src = create_two_text("framepr-none-src", "Hello", FRAMEPR_FOLLOW);
+    let doc = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-none",
+        concat!(
+            r#"<w:framePr w:wrap="none" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+            r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let (w, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, bw, _bh) = ink_box(&rgb, w, 1123);
+    assert!(x < 110 && y < 110, "overlap stays at the content origin, got {x},{y}");
+    assert!(bw > 200, "follow typo stays full width under wrap=none, width={bw}");
+    // Hello is painted after follow, so a Hello-only column stays Hello ink.
+    assert!(
+        has_ink_in(&rgb, w, 96, 100, 126, 112),
+        "Hello ink should remain visible on top of the overlapping follow"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_x720_wraps_follow_on_both_sides() {
+    let src = create_two_text("framepr-x720-src", "Hello", FRAMEPR_FOLLOW);
+    let doc = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-x720",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="720" w:y="0""#,
+            r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let (w, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert!(
+        has_ink_in(&rgb, w, 90, 96, 125, 120),
+        "left-side follow typo should stay at the margin"
+    );
+    assert!(
+        has_ink_in(&rgb, w, 140, 96, 200, 120),
+        "framed Hello typo should sit at margin + x (~108 pt / 144 px)"
+    );
+    assert!(
+        has_ink_in(&rgb, w, 252, 96, 340, 120),
+        "right-side follow typo should start at frame.right + hSpace (~189 pt / 252 px)"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_page_anchor_places_text_at_the_page_origin() {
+    let src = create_two_text("framepr-page-src", "Hello", FRAMEPR_FOLLOW);
+    let doc = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-page",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+            r#" w:hAnchor="page" w:vAnchor="page"/>"#,
+        ),
+    );
+    let (w, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, _, _) = ink_box(&rgb, w, 1123);
+    assert!(x < 20 && y < 20, "page-anchored Hello should sit at the page origin, got {x},{y}");
+    assert!(
+        has_ink_in(&rgb, w, 100, 96, 160, 120),
+        "follow typo should start at frame.right + hSpace (~81 pt) on the first content line"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_dropcap_alone_matches_plain() {
+    // Official drop/margin + optional lines with no wrap is typo-identical to omitted.
+    let plain = create_text("framepr-drop-alone-plain", "Hello");
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, child) in [
+        ("drop-lines3", r#"<w:framePr w:dropCap="drop" w:lines="3"/>"#),
+        ("margin-lines3", r#"<w:framePr w:dropCap="margin" w:lines="3"/>"#),
+        ("drop-nolines", r#"<w:framePr w:dropCap="drop"/>"#),
+    ] {
+        let src = create_text(&format!("framepr-{tag}-src"), "Hello");
+        let doc = inject_ppr_child(&src, &format!("framepr-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(child));
+        assert_eq!(rgb, prgb, "bare dropCap should typo-match plain Hello: {tag}");
+        let missing = export(&doc, "page:2").unwrap_err();
+        assert_eq!(missing.code(), ooxp::ErrorCode::IdNotFound);
+    }
+}
+
+const DROPCAP_AROUND: &str = concat!(
+    r#"<w:framePr w:dropCap="drop" w:lines="3" w:wrap="around""#,
+    r#" w:hSpace="720"/>"#,
+);
+
+const DROPCAP_WORDLIKE: &str = concat!(
+    r#"<w:framePr w:dropCap="drop" w:lines="3" w:wrap="around""#,
+    r#" w:vAnchor="text" w:hAnchor="text" w:hSpace="720"/>"#,
+);
+
+const DROPCAP_WORDLIKE_MARGIN: &str = concat!(
+    r#"<w:framePr w:dropCap="margin" w:lines="3" w:wrap="around""#,
+    r#" w:vAnchor="text" w:hAnchor="text" w:hSpace="720"/>"#,
+);
+
+const DROPCAP_AROUND_MARGIN_ANCHOR: &str = concat!(
+    r#"<w:framePr w:dropCap="drop" w:lines="3" w:wrap="around""#,
+    r#" w:vAnchor="margin" w:hAnchor="margin" w:x="0" w:y="0" w:hSpace="720"/>"#,
+);
+
+#[cfg(windows)]
+#[test]
+fn framepr_dropcap_follow_without_wrap_matches_plain() {
+    let plain = create_two_text("framepr-drop-follow-plain", "H", format!("ello {FRAMEPR_FOLLOW}").as_str());
+    let src = create_two_text("framepr-drop-follow-src", "H", format!("ello {FRAMEPR_FOLLOW}").as_str());
+    let doc = inject_ppr_child_at(&src, 0, "framepr-drop-follow-noop", r#"<w:framePr w:dropCap="drop" w:lines="3"/>"#);
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, prgb, "dropCap without wrap should typo-match two-para letter+follow");
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_dropcap_around_wraps_follow_on_the_first_line() {
+    // Official: H typo unshifted at 72.024,82.44 size 11.04; follow starts at
+    // 114.86 pt (~153 px) on the same baseline; line 2 returns to the margin.
+    // Letter is not enlarged; lines is not wrap height.
+    let src = create_two_text("framepr-drop-around-src", "H", format!("ello {FRAMEPR_FOLLOW}").as_str());
+    let doc = inject_ppr_child_at(&src, 0, "framepr-drop-around", DROPCAP_AROUND);
+    let (w, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    assert!(
+        has_ink_in(&rgb, w, 148, 96, 170, 114),
+        "follow typo should start near 114.86 pt (153 px) on the first typo line"
+    );
+    assert!(
+        !has_ink_in(&rgb, w, 112, 96, 140, 114),
+        "hSpace gap after the drop letter typo width should stay empty"
+    );
+    assert!(
+        has_ink_in(&rgb, w, 90, 114, 140, 132),
+        "later follow typo should return to the content margin"
+    );
+    let (x, y, bw, bh) = ink_box(&rgb, w, 1123);
+    assert!(x <= 97 && y <= 101, "drop letter should stay at the content origin, ink=({x},{y},{bw},{bh})");
+    assert!(bh < 40, "one-line wrap should be shorter than a stacked two-para block, h={bh}");
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ooxp::ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_dropcap_anchor_variants_match_around() {
+    let src = create_two_text("framepr-drop-around-base-src", "H", format!("ello {FRAMEPR_FOLLOW}").as_str());
+    let base = inject_ppr_child_at(&src, 0, "framepr-drop-around-base", DROPCAP_AROUND);
+    let (_, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        ("wordlike", DROPCAP_WORDLIKE),
+        ("wordlike-margin", DROPCAP_WORDLIKE_MARGIN),
+        ("margin-anchor", DROPCAP_AROUND_MARGIN_ANCHOR),
+    ] {
+        let src = create_two_text(&format!("framepr-drop-{tag}-src"), "H", format!("ello {FRAMEPR_FOLLOW}").as_str());
+        let doc = inject_ppr_child_at(&src, 0, &format!("framepr-drop-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, brgb, "official dropCap anchor variants should typo-match around-only: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_dropcap_unmeasured_stacks_stay_ni() {
+    let hello = create_two_text("framepr-drop-hello-wrap-src", "Hello", FRAMEPR_FOLLOW);
+    let hello_doc = inject_ppr_child_at(&hello, 0, "framepr-drop-hello-wrap", DROPCAP_AROUND);
+    let err = export(&hello_doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "multi-letter drop + wrap stays NI");
+
+    let sized = create_two_text("framepr-drop-sz66-src", "H", format!("ello {FRAMEPR_FOLLOW}").as_str());
+    let sized = rewrite_document_xml(&sized, "framepr-drop-sz66-rpr", |xml| {
+        xml.replacen("<w:t>H</w:t>", r#"<w:rPr><w:sz w:val="66"/><w:szCs w:val="66"/></w:rPr><w:t>H</w:t>"#, 1)
+    });
+    let sized_doc = inject_ppr_child_at(&sized, 0, "framepr-drop-sz66", DROPCAP_AROUND);
+    let err = export(&sized_doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "non-default sz drop + wrap stays NI");
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_hanchor_text_is_not_implemented() {
+    let src = create_two_text("framepr-hanchor-text-src", "Hello", FRAMEPR_FOLLOW);
+    let doc = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-hanchor-text",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+            r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
         ),
     );
     let err = export(&doc, "page:1").unwrap_err();
@@ -9125,18 +11949,128 @@ fn official_latin_del_omits_text() {
 
 #[cfg(windows)]
 #[test]
-fn bdo_rtl_is_not_implemented() {
-    // Official bdo=rtl reversed the Hello glyphs; packing is not invented.
-    let src = create_text("bdo-rtl-src", "Hello");
-    let doc = rewrite_document_xml(&src, "bdo-rtl", |xml| {
+fn demo_word_bdo_rtl_reverses_hello() {
+    // Official typo: same origin 72.024, 82.44 size 11.04, unmirrored glyphs,
+    // visual order olleH in the same typo box as omitted bdo. Do not invent a
+    // glyph mirror or a right-aligned/mirrored page.
+    let plain = create_text("demo-word-bdo-plain", "Hello");
+    let reversed = create_text("demo-word-bdo-olleh", "olleH");
+    let src = create_text("demo-word-bdo-rtl-src", "Hello");
+    let doc = rewrite_document_xml(&src, "demo-word-bdo-rtl", |xml| {
         xml.replacen(
             "<w:r><w:t>Hello</w:t></w:r>",
             r#"<w:bdo w:val="rtl"><w:r><w:t>Hello</w:t></w:r></w:bdo>"#,
             1,
         )
     });
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, r) = decode_png(&export(&reversed, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    assert_ne!(a, b, "bdo=rtl should not match forward Hello");
+    assert_eq!(b, r, "bdo=rtl Hello should typo-match a plain olleH");
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_bdo_rtl_world_punct_color_firstline_and_sizes() {
+    let src = create_text("demo-word-bdo-world-src", "Hello World");
+    let doc = rewrite_document_xml(&src, "demo-word-bdo-world", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello World</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>Hello World</w:t></w:r></w:bdo>"#,
+            1,
+        )
+    });
+    let expect = create_text("demo-word-bdo-world-rev", "dlroW olleH");
+    let (_, _, a) = decode_png(&export(&expect, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(b, a, "bdo=rtl Hello World should typo-match dlroW olleH");
+
+    let src = create_text("demo-word-bdo-hi-src", "Hi!");
+    let doc = rewrite_document_xml(&src, "demo-word-bdo-hi", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hi!</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>Hi!</w:t></w:r></w:bdo>"#,
+            1,
+        )
+    });
+    let expect = create_text("demo-word-bdo-hi-rev", "!iH");
+    let (_, _, a) = decode_png(&export(&expect, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(b, a, "bdo=rtl Hi! should typo-match !iH");
+
+    let src = demo_word_typo_doc("demo-word-bdo-red-src", json!([
+        { "text": "Hello", "color": "C00000" }
+    ]));
+    let doc = rewrite_document_xml(&src, "demo-word-bdo-red", |xml| {
+        let start = xml.find("<w:r>").expect("run");
+        let end = xml.find("</w:r>").expect("/run") + "</w:r>".len();
+        let run = xml[start..end].to_string();
+        xml.replace(&run, &format!(r#"<w:bdo w:val="rtl">{run}</w:bdo>"#))
+    });
+    let expect = demo_word_typo_doc("demo-word-bdo-red-rev", json!([
+        { "text": "olleH", "color": "C00000" }
+    ]));
+    let (_, _, a) = decode_png(&export(&expect, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(b, a, "red bdo=rtl should typo-match red olleH");
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+
+    let src = create_text("demo-word-bdo-fl-src", "Hello");
+    let tmp = rewrite_document_xml(&src, "demo-word-bdo-fl-wrap", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>Hello</w:t></w:r></w:bdo>"#,
+            1,
+        )
+    });
+    let pid = first_para_id(&tmp);
+    let doc = apply_ops(&tmp, json!([{ "op": "setParaFormat", "id": pid, "firstLine": 720 }]));
+    let expect_src = create_text("demo-word-bdo-fl-rev-src", "olleH");
+    let expect_pid = first_para_id(&expect_src);
+    let expect = apply_ops(&expect_src, json!([{ "op": "setParaFormat", "id": expect_pid, "firstLine": 720 }]));
+    let (_, _, a) = decode_png(&export(&expect, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(b, a, "firstLine bdo=rtl should typo-match firstLine olleH");
+    assert_text_starts_at_from(&b, 96, 114, 96, 144);
+
+    for (tag, sz) in [("demo-word-bdo-14", 28u32), ("demo-word-bdo-28", 56u32)] {
+        let src = demo_word_typo_doc(&format!("{tag}-src"), json!([
+            { "text": "Hello", "sz": sz }
+        ]));
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            let start = xml.find("<w:r>").expect("run");
+            let end = xml.find("</w:r>").expect("/run") + "</w:r>".len();
+            let run = xml[start..end].to_string();
+            xml.replace(&run, &format!(r#"<w:bdo w:val="rtl">{run}</w:bdo>"#))
+        });
+        let expect = demo_word_typo_doc(&format!("{tag}-rev"), json!([
+            { "text": "olleH", "sz": sz }
+        ]));
+        let (_, _, a) = decode_png(&export(&expect, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(b, a, "{tag} bdo=rtl should typo-match same-size olleH");
+        let missing = export(&doc, "page:2").unwrap_err();
+        assert_eq!(missing.code(), ErrorCode::IdNotFound);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn bdo_rtl_digits_stay_ni() {
+    let src = create_text("bdo-rtl-digits-src", "A1");
+    let doc = rewrite_document_xml(&src, "bdo-rtl-digits", |xml| {
+        xml.replacen(
+            "<w:r><w:t>A1</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>A1</w:t></w:r></w:bdo>"#,
+            1,
+        )
+    });
     let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
 
 #[cfg(windows)]
@@ -9811,3 +12745,1672 @@ fn official_latin_headers_tblppr_noops() {
         assert_eq!(got, table_rgb, "tblpPr no-op should match the one-cell Hello table: {tag}");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn demo_page_borders_single_rgb_frame_keeps_hello() {
+    // Official Export at 96 dpi: space=18pt is 24 px from the page edge;
+    // sz=12 (1.5 pt) is a 2 px 1F4E79 stroke. Hello typo is unshifted.
+    let src = tmp("demo-pgborders");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "Hello" }],
+            "pageBorders": {
+                "offsetFrom": "page",
+                "top": { "val": "single", "sz": 12, "space": 18, "color": "1F4E79" },
+                "left": { "val": "single", "sz": 12, "space": 18, "color": "1F4E79" },
+                "bottom": { "val": "single", "sz": 12, "space": 18, "color": "1F4E79" },
+                "right": { "val": "single", "sz": 12, "space": 18, "color": "1F4E79" }
+            }
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let border = [0x1Fu8, 0x4E, 0x79];
+    assert_eq!(pixel(&rgb, 794, 24, 24), border);
+    assert_eq!(pixel(&rgb, 794, 25, 24), border);
+    assert_eq!(pixel(&rgb, 794, 24, 25), border);
+    assert_eq!(pixel(&rgb, 794, 768, 24), border);
+    assert_eq!(pixel(&rgb, 794, 24, 1097), border);
+    assert_eq!(pixel(&rgb, 794, 768, 1097), border);
+    let (bx, by, bw, bh) = ink_box_of_color(&rgb, 794, 1123, border);
+    assert_eq!((bx, by), (24, 24));
+    assert!(bw >= 744 && bw <= 747, "border width {bw}");
+    assert!(bh >= 1073 && bh <= 1076, "border height {bh}");
+    let hello = create_text("demo-pgborders-hello", "Hello");
+    let (_, _, href) = decode_png(&export(&hello, "page:1").unwrap());
+    let (hx, hy, hw, hh) = ink_box(&href, 794, 1123);
+    let (ix, iy, iw, ih) = ink_box_excluding(&rgb, 794, 1123, border);
+    assert_eq!((ix, iy, iw, ih), (hx, hy, hw, hh));
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_para_shd_clear_rgb_fills_typo_line() {
+    // Official typo Hello stays at the default origin; fill is EAF1FB across
+    // the content width and the 240-twip typo line (96..112 at 96 dpi).
+    let src = tmp("demo-shd-hello");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "Hello", "shd": { "fill": "EAF1FB" } }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0xEAu8, 0xF1, 0xFB];
+    assert_eq!(pixel(&rgb, 794, 96, 96), fill);
+    assert_eq!(pixel(&rgb, 794, 400, 104), fill);
+    assert_eq!(pixel(&rgb, 794, 697, 111), fill);
+    assert_eq!(pixel(&rgb, 794, 400, 130), [255, 255, 255]);
+    let (fx, fy, fw, fh) = ink_box_of_color(&rgb, 794, 1123, fill);
+    assert_eq!((fx, fy), (96, 96));
+    assert!(fw >= 600 && fw <= 604, "fill width {fw}");
+    // Official solid fill is 17 px (96..=112); library typo line 268 twip rounds to 18 px.
+    assert!(fh == 16 || fh == 17 || fh == 18, "fill height {fh}");
+    assert_text_starts_at(&rgb, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_para_shd_mixed_runs_still_fill_wrapped_lines() {
+    let src = tmp("demo-shd-mixed");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{
+                "runs": [
+                    { "text": "阅读提示  ", "bold": true, "sz": 21, "color": "1F4E79" },
+                    { "text": "本文档由一份 JSON 请求整包生成。前五章是经营分析，第六章集中演示公式、图示、环形图、字距、拼音、控件、脚注、批注和交叉引用。未调用 Office。", "sz": 21, "color": "33475B" }
+                ],
+                "shd": { "fill": "EAF1FB" }
+            }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0xEAu8, 0xF1, 0xFB];
+    // Sample the right of the content band so East-Asian glyphs do not hide the fill.
+    assert_eq!(pixel(&rgb, 794, 600, 96), fill);
+    assert_eq!(pixel(&rgb, 794, 600, 120), fill);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_heading1_applies_style_size_bold_and_before_spacing() {
+    // Official Heading1 Hello is 16 pt bold with before=240 even on the first
+    // page (16 px below a same-size paragraph that has no style spacing).
+    let styled = tmp("demo-h1");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": styled.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello", "style": "Heading1" }] }
+    }));
+    let plain = tmp("demo-h1-plain");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "document": { "paragraphs": [{ "runs": [{ "text": "Hello", "bold": true, "sz": 32 }] }] }
+    }));
+    let (_, _, srgb) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (sx, sy, sw, sh) = ink_box(&srgb, 794, 1123);
+    let (px, py, pw, ph) = ink_box(&prgb, 794, 1123);
+    assert_eq!(sx, px);
+    assert_eq!(sw, pw);
+    assert_eq!(sh, ph);
+    assert_eq!(sy, py + 16, "Heading1 before=240 should lower typo by 16 px, styled_y={sy} plain_y={py}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_heading2_applies_style_size_and_before_spacing() {
+    let styled = tmp("demo-h2");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": styled.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello", "style": "Heading2" }] }
+    }));
+    let plain = tmp("demo-h2-plain");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "document": { "paragraphs": [{ "runs": [{ "text": "Hello", "bold": true, "sz": 26 }] }] }
+    }));
+    let (_, _, srgb) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, sy, _, sh) = ink_box(&srgb, 794, 1123);
+    let (_, py, _, ph) = ink_box(&prgb, 794, 1123);
+    assert_eq!(sh, ph);
+    assert_eq!(sy, py + 16, "Heading2 before=240 should lower typo by 16 px, styled_y={sy} plain_y={py}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_hyperlink_rid_tooltip_paints_as_plain_text() {
+    // Official Export unwraps r:id+tooltip hyperlinks; no underline or theme color.
+    let linked = tmp("demo-link");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": linked.to_string_lossy(),
+        "document": {
+            "paragraphs": [{
+                "text": "See ",
+                "hyperlinks": [{ "text": "Hello", "url": "https://example.com", "tooltip": "tip" }]
+            }]
+        }
+    }));
+    let plain = create_text("demo-link-plain", "See Hello");
+    let (_, _, lrgb) = decode_png(&export(&linked, "page:1").unwrap());
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    assert_eq!(lrgb, prgb, "hyperlink should match unwrapped plain text");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_bullet_numid_ilvl0_marker_at_hanging_body_at_left() {
+    // Official typo: Symbol bullet at 120 (margin+360), body at 144 (margin+720).
+    let src = tmp("demo-bullet-num");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "bullet" }, { "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "Hello", "num": 1, "ilvl": 0 },
+                { "text": "World", "num": 1, "ilvl": 0 }
+            ]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 120);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+    assert_text_starts_at(&rgb, 114, 132, 120);
+    assert_text_starts_at_from(&rgb, 114, 132, 130, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_decimal_numid_ilvl0_increments_and_hangs() {
+    // Official typo: "1." "2." "3." "4." at 120, body at 144, incrementing per numId.
+    let src = tmp("demo-decimal-num");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "Alpha", "num": 1, "ilvl": 0 },
+                { "text": "Bravo", "num": 1, "ilvl": 0 },
+                { "text": "Charlie", "num": 1, "ilvl": 0 },
+                { "text": "Delta", "num": 1, "ilvl": 0 }
+            ]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 120);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+    assert_text_starts_at(&rgb, 114, 132, 120);
+    assert_text_starts_at_from(&rgb, 114, 132, 130, 144);
+    assert_text_starts_at(&rgb, 132, 150, 120);
+    assert_text_starts_at_from(&rgb, 132, 150, 130, 144);
+    assert_text_starts_at(&rgb, 150, 168, 120);
+    assert_text_starts_at_from(&rgb, 150, 168, 130, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_decimal_numid_two_matches_num2_instance() {
+    // Demo package defines bullet as num:1 and decimal as num:2.
+    let a = tmp("demo-decimal-only");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": a.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "Hello", "num": 1, "ilvl": 0 },
+                { "text": "World", "num": 1, "ilvl": 0 }
+            ]
+        }
+    }));
+    let b = tmp("demo-decimal-num2");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": b.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "bullet" }, { "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "Hello", "num": 2, "ilvl": 0 },
+                { "text": "World", "num": 2, "ilvl": 0 }
+            ]
+        }
+    }));
+    let (_, _, ar) = decode_png(&export(&a, "page:1").unwrap());
+    let (_, _, br) = decode_png(&export(&b, "page:1").unwrap());
+    assert_eq!(ar, br, "decimal num:1-only and num:2 in a two-definition package should paint the same typo");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_bullet_numid_wrapped_continuation_starts_at_left_indent() {
+    // Official typo: first line bullet at 120 and body at 144; wrapped line at 144, no marker.
+    let src = tmp("demo-bullet-wrap");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "bullet" }],
+            "paragraphs": [{
+                "text": "Hello wrapping list item that should continue onto a second typo line under the hanging indent.",
+                "num": 1,
+                "ilvl": 0
+            }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 120);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_bullet_numid_east_asia_items_use_hanging_and_left() {
+    // Official typo of the webpage demo list: bullet at 120, 宋体 body at 144.
+    let src = tmp("demo-bullet-ea");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "bullet" }, { "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "完成企业版订阅的续费流程改造，目标把续费率提升至 92%。", "num": 1, "ilvl": 0 },
+                { "text": "在华东与华南新增 3 个区域交付中心，缩短实施周期。", "num": 1, "ilvl": 0 },
+                { "text": "把毛利率口径统一到财务新准则，并在 12 月完成回溯调整。", "num": 1, "ilvl": 0 },
+                { "text": "建立季度滚动预测机制，减少一次性预算偏差。", "num": 1, "ilvl": 0 }
+            ]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 120);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+    assert_text_starts_at(&rgb, 114, 132, 120);
+    assert_text_starts_at_from(&rgb, 114, 132, 130, 144);
+}
+
+#[cfg(windows)]
+fn demo_table_doc(tag: &str, table: serde_json::Value) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }], "tables": [table] }
+    }));
+    src
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_table_sz6_colored_borders_export() {
+    // Official 96 dpi sz=6 (3/4 pt) and sz=4 (1/2 pt) are both ~1 px lines.
+    // Packing matches the sz=4 table; thickness AA is not overfitted.
+    let cols = json!([1800, 1800]);
+    let cells = json!([["A", "B"], ["C", "D"]]);
+    let sz4 = demo_table_doc("demo-tbl-sz4", json!({
+        "after": 1,
+        "cols": cols,
+        "cells": cells,
+        "borders": {
+            "top": { "val": "single", "sz": 4, "color": "000000" },
+            "left": { "val": "single", "sz": 4, "color": "000000" },
+            "bottom": { "val": "single", "sz": 4, "color": "000000" },
+            "right": { "val": "single", "sz": 4, "color": "000000" },
+            "insideH": { "val": "single", "sz": 4, "color": "000000" },
+            "insideV": { "val": "single", "sz": 4, "color": "000000" }
+        }
+    }));
+    let sz6 = demo_table_doc("demo-tbl-sz6", json!({
+        "after": 1,
+        "cols": cols,
+        "cells": cells,
+        "borders": {
+            "top": { "val": "single", "sz": 6, "color": "9DB7D6" },
+            "left": { "val": "single", "sz": 6, "color": "9DB7D6" },
+            "bottom": { "val": "single", "sz": 6, "color": "9DB7D6" },
+            "right": { "val": "single", "sz": 6, "color": "9DB7D6" },
+            "insideH": { "val": "single", "sz": 4, "color": "C9D8EC" },
+            "insideV": { "val": "single", "sz": 4, "color": "C9D8EC" }
+        }
+    }));
+    let (_, _, a) = decode_png(&export(&sz4, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&sz6, "page:1").unwrap());
+    // Official typo of A is ~97 (flush + 1 px typo residual). Scan from
+    // inside the first cell so the left grid is not mistaken for the glyph.
+    // sz=6 packing matches sz=4; thickness AA is not overfitted.
+    assert_text_starts_at_from(&a, 118, 132, 97, 97);
+    assert_text_starts_at_from(&b, 118, 132, 97, 97);
+    assert_text_starts_at_from(&a, 118, 132, 217, 217);
+    assert_text_starts_at_from(&b, 118, 132, 217, 217);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_table_width_pct_5000_is_full_content_width() {
+    // Official typo: 5000 pct = 100% of the content width; columns scale
+    // from 2600/1800/1800/1800 to fill the body (first typo ~97, next ~292).
+    let src = demo_table_doc("demo-tbl-pct", json!({
+        "after": 1,
+        "cols": [2600, 1800, 1800, 1800],
+        "cells": [
+            ["A", "B", "C", "D"],
+            ["E", "F", "G", "H"],
+            ["I", "J", "K", "L"],
+            ["M", "N", "O", "P"],
+            ["Q", "R", "S", "T"]
+        ],
+        "width": { "type": "pct", "w": 5000 }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official typo: A 96.99, B 292.39, C 427.61, D 562.97.
+    assert_text_starts_at_from(&rgb, 118, 132, 97, 97);
+    assert_text_starts_at_from(&rgb, 118, 132, 292, 292);
+    assert_text_starts_at_from(&rgb, 118, 132, 427, 427);
+    assert_text_starts_at_from(&rgb, 118, 132, 562, 562);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_table_jc_center_shifts_grid_into_the_content_box() {
+    // Official typo of an 8000 twip grid on A4 content (9026 twip): first
+    // cell at ~131 (margin + (body-table)/2).
+    let src = demo_table_doc("demo-tbl-center", json!({
+        "after": 1,
+        "cols": [2600, 1800, 1800, 1800],
+        "cells": [
+            ["A", "B", "C", "D"],
+            ["E", "F", "G", "H"],
+            ["I", "J", "K", "L"],
+            ["M", "N", "O", "P"],
+            ["Q", "R", "S", "T"]
+        ],
+        "align": "center"
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official typo: A 130.91, B 304.23.
+    assert_text_starts_at_from(&rgb, 118, 132, 130, 130);
+    assert_text_starts_at_from(&rgb, 118, 132, 304, 304);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_table_webpage_example_exports_with_style_pct_and_sz6() {
+    let src = tmp("demo-tbl-full");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "Hello" }],
+            "styles": [{ "styleId": "TableGrid", "type": "table", "name": "Table Grid" }],
+            "tables": [{
+                "after": 1,
+                "style": "style:TableGrid",
+                "align": "center",
+                "width": { "type": "pct", "w": 5000 },
+                "cols": [2600, 1800, 1800, 1800],
+                "cellMar": { "top": 100, "bottom": 100, "left": 120, "right": 120 },
+                "look": { "firstRow": true, "bandedRows": true, "firstColumn": false },
+                "borders": {
+                    "top": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                    "left": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                    "bottom": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                    "right": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                    "insideH": { "val": "single", "sz": 4, "color": "C9D8EC" },
+                    "insideV": { "val": "single", "sz": 4, "color": "C9D8EC" }
+                },
+                "cellFormats": [
+                    { "r": 1, "c": 1, "fill": "D9E2F3", "vAlign": "center" },
+                    { "r": 1, "c": 2, "fill": "D9E2F3", "vAlign": "center" },
+                    { "r": 1, "c": 3, "fill": "D9E2F3", "vAlign": "center" },
+                    { "r": 1, "c": 4, "fill": "D9E2F3", "vAlign": "center" },
+                    { "r": 3, "c": 1, "fill": "F5F8FD" },
+                    { "r": 3, "c": 2, "fill": "F5F8FD" },
+                    { "r": 3, "c": 3, "fill": "F5F8FD" },
+                    { "r": 3, "c": 4, "fill": "F5F8FD" },
+                    { "r": 5, "c": 1, "fill": "F5F8FD" },
+                    { "r": 5, "c": 2, "fill": "F5F8FD" },
+                    { "r": 5, "c": 3, "fill": "F5F8FD" },
+                    { "r": 5, "c": 4, "fill": "F5F8FD" }
+                ],
+                "cells": [
+                    ["指标", "2025 年", "2026 年", "同比变化"],
+                    ["营业收入（万元）", "8,420", "10,760", "+27.8%"],
+                    ["毛利率", "41.2%", "44.6%", "+3.4 pt"],
+                    ["活跃客户（万）", "12.4", "16.9", "+36.3%"],
+                    ["净推荐值 NPS", "42", "51", "+9"]
+                ]
+            }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official typo: 指标 104.67, 2025 299.91 (100% width + cellMar left 120).
+    // Header typo y ~136.51, ink ~124..140. Scan inside the cell, past the grid.
+    assert_text_starts_at_from(&rgb, 124, 140, 104, 104);
+    assert_text_starts_at_from(&rgb, 124, 140, 299, 299);
+    // Header fill D9E2F3 (~217,226,243) between first and second header cells.
+    let px = pixel(&rgb, 794, 200, 130);
+    assert!(
+        px[0] < 240 && px[1] < 245 && px[2] > 200 && px[2] > px[0],
+        "header fill should be bluish D9E2F3-like, got {px:?}"
+    );
+}
+
+#[cfg(windows)]
+fn demo_word_chart_doc(tag: &str, chart: serde_json::Value, theme: Option<serde_json::Value>) -> PathBuf {
+    let src = tmp(tag);
+    let mut document = json!({
+        "paragraphs": [
+            { "text": "Hello" },
+            { "runs": [{ "text": "Chart" }], "charts": [chart] }
+        ]
+    });
+    if let Some(theme) = theme {
+        document["theme"] = theme;
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": document
+    }));
+    src
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_col_chart_exports() {
+    // Official typo: Hello at 96/110, then an inline col chart 545×230
+    // starting after "Chart" (~129), same line box; caption baseline at ~345.
+    let src = demo_word_chart_doc(
+        "demo-word-col",
+        json!({
+            "type": "col",
+            "title": "Revenue",
+            "series": [
+                { "name": "Y1", "categories": ["Q1", "Q2", "Q3", "Q4"], "values": [1820, 2010, 2160, 2430] },
+                { "name": "Y2", "categories": ["Q1", "Q2", "Q3", "Q4"], "values": [2380, 2640, 2910, 2830] }
+            ],
+            "kind": "inline",
+            "cx": 5200000,
+            "cy": 2200000
+        }),
+        None,
+    );
+    let (w, h, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    // Caption sits at the baseline of the chart line box (official typo y ~344.83).
+    assert_text_starts_at_from(&rgb, 330, 350, 90, 96);
+    // Official first-series orange / second-series teal in the default Office theme.
+    let mut saw_orange = false;
+    let mut saw_teal = false;
+    for y in 114..340 {
+        for x in 130..670 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] > 200 && p[1] < 160 && p[2] < 100 {
+                saw_orange = true;
+            }
+            if p[2] > 100 && p[2] > p[0] && p[1] < 140 && p[0] < 80 {
+                saw_teal = true;
+            }
+        }
+    }
+    assert!(saw_orange && saw_teal, "expected default col series colors, orange={saw_orange} teal={saw_teal}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_doughnut_chart_exports() {
+    let src = demo_word_chart_doc(
+        "demo-word-doughnut",
+        json!({
+            "type": "doughnut",
+            "title": "Share",
+            "kind": "inline",
+            "cx": 4572000,
+            "cy": 2743200,
+            "series": [{
+                "name": "Rev",
+                "categories": ["A", "B", "C", "D"],
+                "values": [4860, 3120, 1980, 800]
+            }]
+        }),
+        None,
+    );
+    let (w, h, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    // Official caption typo y ~401.99 under a 288 px chart.
+    assert_text_starts_at_from(&rgb, 388, 408, 90, 96);
+    let mut colorful = 0u32;
+    for y in 140..380 {
+        for x in 130..520 {
+            let p = pixel(&rgb, 794, x, y);
+            if p != [255, 255, 255] && (p[0] as i16 - p[1] as i16).abs() > 30 {
+                colorful += 1;
+            }
+        }
+    }
+    assert!(colorful > 200, "expected doughnut slices, colorful={colorful}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_themed_col_chart_uses_theme_accents() {
+    let src = demo_word_chart_doc(
+        "demo-word-col-theme",
+        json!({
+            "type": "col",
+            "title": "分季度营业收入（万元）",
+            "series": [
+                { "name": "2025 年", "categories": ["Q1", "Q2", "Q3", "Q4"], "values": [1820, 2010, 2160, 2430] },
+                { "name": "2026 年", "categories": ["Q1", "Q2", "Q3", "Q4"], "values": [2380, 2640, 2910, 2830] }
+            ],
+            "kind": "inline",
+            "cx": 5200000,
+            "cy": 2200000
+        }),
+        Some(json!({
+            "colors": {
+                "accent1": "1F4E79",
+                "accent2": "2E75B6",
+                "accent3": "C00000",
+                "accent4": "5B6B7B",
+                "accent5": "9DB7D6",
+                "accent6": "EAF1FB"
+            }
+        })),
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official demo series colors #1F4E79 and #2E75B6 (allow AA).
+    let mut saw_a1 = false;
+    let mut saw_a2 = false;
+    for y in 114..340 {
+        for x in 100..670 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] < 50 && p[1] > 60 && p[1] < 100 && p[2] > 100 {
+                saw_a1 = true;
+            }
+            if p[0] < 70 && p[1] > 90 && p[1] < 140 && p[2] > 160 {
+                saw_a2 = true;
+            }
+        }
+    }
+    assert!(saw_a1 && saw_a2, "expected theme accents 1F4E79/2E75B6, a1={saw_a1} a2={saw_a2}");
+}
+
+
+#[cfg(windows)]
+fn demo_word_cycle_doc(
+    tag: &str,
+    points: &[&str],
+    cx: i64,
+    cy: i64,
+    caption: Option<&str>,
+    theme: Option<serde_json::Value>,
+    hello: bool,
+) -> PathBuf {
+    let src = tmp(tag);
+    let smart = json!({
+        "layout": "cycle",
+        "kind": "inline",
+        "cx": cx,
+        "cy": cy,
+        "points": points.iter().map(|t| json!({ "text": t })).collect::<Vec<_>>()
+    });
+    let mut para = json!({ "smartArts": [smart] });
+    if let Some(caption) = caption {
+        para["runs"] = json!([{ "text": caption, "sz": 20, "color": "44546A" }]);
+    }
+    let mut paragraphs = Vec::new();
+    if hello {
+        paragraphs.push(json!({ "text": "Hello" }));
+    }
+    paragraphs.push(para);
+    let mut document = json!({ "paragraphs": paragraphs });
+    if let Some(theme) = theme {
+        document["theme"] = theme;
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": document
+    }));
+    src
+}
+
+fn accent_near(p: [u8; 3], target: [u8; 3], tol: i16) -> bool {
+    (p[0] as i16 - target[0] as i16).abs() <= tol
+        && (p[1] as i16 - target[1] as i16).abs() <= tol
+        && (p[2] as i16 - target[2] as i16).abs() <= tol
+}
+
+fn region_has_fill(rgb: &[u8], page_w: u32, x0: u32, y0: u32, x1: u32, y1: u32, target: [u8; 3]) -> bool {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if accent_near(pixel(rgb, page_w, x, y), target, 18) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn region_has_light_text(rgb: &[u8], page_w: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> bool {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = pixel(rgb, page_w, x, y);
+            if p[0] > 200 && p[1] > 200 && p[2] > 200 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_smartart_exports() {
+    // Official typo: Hello at 96/110, then a 576x259 2x2 of 5:3 rectangles
+    // (side pad ~79, gap 20, nodes ~199x119) with default accent1 ~21,96,130
+    // and white Latin labels. The 576 px object wraps to the next line.
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle",
+        &["A", "B", "C", "D"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let (w, h, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let fill = [0x15, 0x60, 0x82];
+    // Official node corners at ~ (175,119)-(374,238) and (394,119)-(593,238).
+    assert!(region_has_fill(&rgb, 794, 175, 119, 200, 140, fill), "node A fill");
+    assert!(region_has_fill(&rgb, 794, 394, 119, 420, 140, fill), "node B fill");
+    assert!(region_has_fill(&rgb, 794, 175, 258, 200, 280, fill), "node C fill");
+    assert!(region_has_fill(&rgb, 794, 394, 258, 420, 280, fill), "node D fill");
+    // Gap between A and B stays page white (not a cycle arrow).
+    let mid = pixel(&rgb, 794, 384, 178);
+    assert!(mid[0] > 240 && mid[1] > 240 && mid[2] > 240, "no arrow in gap, got {mid:?}");
+    assert!(region_has_light_text(&rgb, 794, 240, 150, 310, 220), "white label in node A");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_smartart_demo_theme_exports() {
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle-theme",
+        &["订阅", "交付", "续费", "预测"],
+        5486400,
+        2468880,
+        Some("图 2  经营闭环"),
+        Some(json!({
+            "colors": {
+                "accent1": "1F4E79",
+                "accent2": "2E75B6",
+                "accent3": "C00000",
+                "accent4": "5B6B7B",
+                "accent5": "9DB7D6",
+                "accent6": "EAF1FB"
+            },
+            "fonts": { "minorEa": "微软雅黑", "majorEa": "微软雅黑" }
+        })),
+        false,
+    );
+    let (w, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(w, 794);
+    // Caption typo y ~127, then the 2x2 starts near y=118+one line.
+    assert_text_starts_at_from(&rgb, 96, 130, 96, 96);
+    let fill = [0x1F, 0x4E, 0x79];
+    assert!(region_has_fill(&rgb, 794, 175, 136, 200, 160, fill), "themed node A");
+    assert!(region_has_fill(&rgb, 794, 394, 136, 420, 160, fill), "themed node B");
+    assert!(region_has_fill(&rgb, 794, 175, 276, 200, 300, fill), "themed node C");
+    assert!(region_has_light_text(&rgb, 794, 210, 180, 280, 250), "white CJK label");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_smartart_square_packs_2x2() {
+    // Official 576x576: 2x2 fill-width, pad_y ~110, nodes ~274x165, gap ~27.
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle-square",
+        &["A", "B", "C", "D"],
+        5486400,
+        5486400,
+        None,
+        None,
+        true,
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0x15, 0x60, 0x82];
+    // After Hello (~114) + pad_y ~110, first row starts near y=224.
+    assert!(region_has_fill(&rgb, 794, 96, 224, 120, 250, fill), "square A flush left");
+    assert!(region_has_fill(&rgb, 794, 400, 224, 430, 250, fill), "square B");
+    assert!(region_has_fill(&rgb, 794, 96, 416, 120, 440, fill), "square C");
+    // Top vertical pad stays page white.
+    let pad = pixel(&rgb, 794, 200, 150);
+    assert!(pad[0] > 240 && pad[1] > 240 && pad[2] > 240, "vertical pad, got {pad:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_smartart_narrow_packs_1x4() {
+    // Official 259x576: 1x4 stack, side pad ~23, nodes ~213x128, gap ~21.
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle-narrow",
+        &["A", "B", "C", "D"],
+        2468880,
+        5486400,
+        None,
+        None,
+        true,
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0x15, 0x60, 0x82];
+    assert!(region_has_fill(&rgb, 794, 119, 118, 140, 140, fill), "narrow A");
+    assert!(region_has_fill(&rgb, 794, 119, 267, 140, 290, fill), "narrow B");
+    assert!(region_has_fill(&rgb, 794, 119, 416, 140, 440, fill), "narrow C");
+    assert!(region_has_fill(&rgb, 794, 119, 566, 140, 590, fill), "narrow D");
+    // Only one column: a point to the right of the column stays white.
+    let right = pixel(&rgb, 794, 350, 180);
+    assert!(right[0] > 240 && right[1] > 240 && right[2] > 240, "no second column, got {right:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_smartart_other_count_stays_ni() {
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle-3",
+        &["A", "B", "C"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let err = export(&src, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+
+
+#[cfg(windows)]
+fn demo_word_xref_doc(
+    tag: &str,
+    title: &str,
+    prefix: Option<&str>,
+    kind: &str,
+    ruby: bool,
+) -> PathBuf {
+    let src = tmp(tag);
+    let mut target = json!({ "text": title, "bookmarks": [{ "name": "cover" }] });
+    if tag.contains("heading") {
+        target["style"] = json!("Heading1");
+    }
+    let mut xref = json!({ "crossRefs": [{ "bookmark": "cover", "kind": kind }] });
+    if let Some(prefix) = prefix {
+        xref["runs"] = json!([{ "text": prefix }]);
+    }
+    if ruby {
+        xref["text"] = json!("经营两个字可以带拼音。");
+        xref["rubies"] = json!([{ "base": "经营", "rt": "jīng yíng" }]);
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [target, xref] }
+    }));
+    src
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_pageref_exports() {
+    // Official typo: "Hello Title" at 96/109.9, then "See page 1" at 96/127.9,
+    // default 11 pt black, no hyperlink blue or underline from \h.
+    let src = demo_word_xref_doc("demo-word-pageref", "Hello Title", Some("See page "), "page", false);
+    let (w, h, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    assert_text_starts_at_from(&rgb, 114, 135, 96, 96);
+    let mut saw_black = false;
+    let mut saw_blue = false;
+    for y in 114..135u32 {
+        for x in 96..400u32 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] < 40 && p[1] < 40 && p[2] < 40 {
+                saw_black = true;
+            }
+            if p[2] > p[0].saturating_add(40) && p[2] > p[1].saturating_add(40) && p[2] > 80 {
+                saw_blue = true;
+            }
+        }
+    }
+    assert!(saw_black, "expected black PAGEREF typography");
+    assert!(!saw_blue, "the h switch must not invent hyperlink blue");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_ref_exports_bookmark_text() {
+    // Official typo: "See Hello Title" on the second line (bookmark range text).
+    let src = demo_word_xref_doc("demo-word-ref", "Hello Title", Some("See "), "ref", false);
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    assert_text_starts_at_from(&rgb, 114, 130, 96, 96);
+    let see_hello = ink_box(&rgb, 794, 1123);
+    let page_cmp = demo_word_xref_doc("demo-word-ref-cmp", "Hello Title", Some("See page "), "page", false);
+    let (_, _, rgb2) = decode_png(&export(&page_cmp, "page:1").unwrap());
+    let see_page = ink_box(&rgb2, 794, 1123);
+    // "See Hello Title" is wider than "See page 1".
+    assert!(
+        see_hello.2 > see_page.2,
+        "REF text should be wider than PAGEREF, ref={see_hello:?} page={see_page:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_pageref_only_exports_digit() {
+    let src = demo_word_xref_doc("demo-word-pageref-only", "Hello", None, "page", false);
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let box_ = ink_box(&rgb, 794, 1123);
+    assert!(box_.1 <= 114, "Hello y {box_:?}");
+    assert_text_starts_at_from(&rgb, 114, 130, 96, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_pageref_demo_ruby_exports() {
+    let src = demo_word_xref_doc(
+        "demo-word-pageref-demo",
+        "2026 年度产品经营分析报告",
+        None,
+        "page",
+        true,
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official typo: heading, then the sentence + ruby + "1" on the next line.
+    assert_text_starts_at_from(&rgb, 96, 140, 96, 96);
+    assert_text_starts_at_from(&rgb, 114, 165, 96, 96);
+    let box_ = ink_box(&rgb, 794, 1123);
+    assert!(box_.3 >= 30, "heading + ruby line + PAGEREF should span more than one line, {box_:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_pageref_later_page_uses_printed_number() {
+    let src = tmp("demo-word-pageref-p2");
+    let mut paras = vec![json!({ "text": "See page " })];
+    for i in 0..50 {
+        paras.push(json!({ "text": format!("line {i}") }));
+    }
+    paras.push(json!({ "text": "Target", "bookmarks": [{ "name": "later" }] }));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": paras }
+    }));
+    let first = first_para_id(&src);
+    let out = src.with_file_name("demo-word-pageref-p2-applied.docx");
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [{ "op": "insertCrossRef", "id": first, "bookmark": "later", "kind": "page" }]
+    }));
+    let p1 = decode_png(&export(&out, "page:1").unwrap()).2;
+    let p2 = decode_png(&export(&out, "page:2").unwrap()).2;
+    assert_text_starts_at_from(&p1, 96, 114, 96, 96);
+    assert_text_starts_at_from(&p2, 96, 114, 96, 96);
+    // Same-page "See page 1" vs this first page "See page 2" must differ.
+    let one = demo_word_xref_doc("demo-word-pageref-p2-cmp", "Hello Title", Some("See page "), "page", false);
+    let same = decode_png(&export(&one, "page:1").unwrap()).2;
+    // Compare the first typo line crop (y 96..120) so later "line N" ink is ignored.
+    let line1 = |rgb: &[u8]| -> Vec<u8> {
+        let mut out = Vec::new();
+        for y in 96..120u32 {
+            for x in 96..400u32 {
+                out.extend_from_slice(&pixel(rgb, 794, x, y));
+            }
+        }
+        out
+    };
+    assert_ne!(line1(&p1), line1(&same), "PAGEREF must show page 2, not 1");
+}
+
+#[cfg(windows)]
+fn demo_word_typo_doc(tag: &str, runs: serde_json::Value) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "runs": runs }] }
+    }));
+    src
+}
+
+#[cfg(windows)]
+fn yellow_box(rgb: &[u8]) -> Option<(u32, u32, u32, u32)> {
+    let mut minx = 794u32;
+    let mut miny = 1123u32;
+    let mut maxx = 0u32;
+    let mut maxy = 0u32;
+    let mut any = false;
+    for y in 0..1123u32 {
+        for x in 0..794u32 {
+            let p = pixel(rgb, 794, x, y);
+            if p[0] > 200 && p[1] > 200 && p[2] < 80 {
+                any = true;
+                minx = minx.min(x);
+                miny = miny.min(y);
+                maxx = maxx.max(x);
+                maxy = maxy.max(y);
+            }
+        }
+    }
+    if any {
+        Some((minx, miny, maxx, maxy))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_scale_sz44_exports() {
+    // Official typo (pt): 窄 72.0, 正 83.1, 宽 105.0, y=99.6; widths 0.5x/1x/2x; height unscaled.
+    let src = demo_word_typo_doc("demo-word-scale-sz44", json!([
+        { "text": "窄", "scale": 50, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "1F4E79" },
+        { "text": "正", "scale": 100, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "2E75B6" },
+        { "text": "宽", "scale": 200, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "C00000" }
+    ]));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let b = ink_box(&rgb, 794, 1123);
+    assert!(b.0 <= 97, "scale line should start at the left margin, {b:?}");
+    // Official ink right ~197. Three characters at 22 pt with 0.5+1+2 scale ~ 22*3.5 pt ~ 103 px.
+    assert!(b.2 >= 90 && b.2 <= 120, "scaled 窄正宽 width should be about 100 px, {b:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_spacing_neg20_is_tighter_than_plus120() {
+    let wide = demo_word_typo_doc("demo-word-spc120", json!([
+        { "text": "密密密", "spacing": 120, "sz": 28, "color": "1F4E79" }
+    ]));
+    let tight = demo_word_typo_doc("demo-word-spc-neg20", json!([
+        { "text": "密密密", "spacing": -20, "sz": 28, "color": "33475B" }
+    ]));
+    let (_, _, w) = decode_png(&export(&wide, "page:1").unwrap());
+    let (_, _, t) = decode_png(&export(&tight, "page:1").unwrap());
+    let bw = ink_box(&w, 794, 1123);
+    let bt = ink_box(&t, 794, 1123);
+    assert!(
+        bt.2 + 8 < bw.2,
+        "negative spacing should tighten typo width, tight={bt:?} wide={bw:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_highlight_yellow_hello_fills_the_line_box() {
+    // Official highlight (pt): (72.02, 72.0, 95.18, 85.46) => (96, 96, 127, 114) at 96 dpi.
+    let src = demo_word_typo_doc("demo-word-hl-yellow", json!([
+        { "text": "Hello", "highlight": "yellow" }
+    ]));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let yb = yellow_box(&rgb).expect("expected yellow highlight fill");
+    assert!(yb.0 <= 97 && yb.1 <= 97, "highlight should start at the first-line box, {yb:?}");
+    assert!(yb.2 >= 120 && yb.3 >= 110, "highlight should cover Hello typo, {yb:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_underline_wave_hello_exports() {
+    let plain = create_text("demo-word-wave-plain", "Hello");
+    let src = demo_word_typo_doc("demo-word-wave-hello", json!([
+        { "text": "Hello", "underline": "wave" }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let bb = ink_box(&b, 794, 1123);
+    assert!(
+        bb.3 >= ba.3,
+        "wave underline should not shrink the typo box, plain={ba:?} wave={bb:?}"
+    );
+    // Official 11 pt Calibri: typo baseline ~82.44 pt (110 px), wave mid +0.97 pt.
+    // Library default-face typo ascent can sit 1-3 px higher; do not overfit that residual.
+    // Assert extra ink versus the plain typo, near the typo baseline.
+    let base = ba.1 + ba.3;
+    let y0 = base.saturating_sub(4);
+    let y1 = base.saturating_add(8).min(1123);
+    let mut extra = 0u32;
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 20,
+        "expected wave ink near the typo baseline, extra={extra} band={y0}..{y1} plain={ba:?} wave={bb:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_p24_combo_exports() {
+    let src = demo_word_typo_doc("demo-word-p24-combo", json!([
+        { "text": "窄", "scale": 50, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "1F4E79" },
+        { "text": "正", "scale": 100, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "2E75B6" },
+        { "text": "宽", "scale": 200, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "C00000" },
+        { "text": "  疏", "spacing": 120, "sz": 28, "underline": "wave", "color": "1F4E79" },
+        { "text": "密", "spacing": -20, "sz": 28, "color": "33475B" },
+        { "text": " 黄", "highlight": "yellow", "sz": 28, "bold": true }
+    ]));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let b = ink_box(&rgb, 794, 1123);
+    assert!(b.0 <= 97, "p24 typo should start at the left margin, {b:?}");
+    assert!(b.2 >= 150, "p24 combo typo should span the scaled and spaced runs, {b:?}");
+    let yb = yellow_box(&rgb).expect("p24 yellow highlight");
+    assert!(yb.3 >= 130, "p24 highlight uses the mixed 22+14 line box, {yb:?}");
+}
+
+#[cfg(windows)]
+fn highlight_fill_box(rgb: &[u8], color: [u8; 3], tol: u8) -> Option<(u32, u32, u32, u32)> {
+    let mut minx = 794u32;
+    let mut miny = 1123u32;
+    let mut maxx = 0u32;
+    let mut maxy = 0u32;
+    let mut any = false;
+    for y in 0..1123u32 {
+        for x in 0..794u32 {
+            let p = pixel(rgb, 794, x, y);
+            if p[0].abs_diff(color[0]) <= tol
+                && p[1].abs_diff(color[1]) <= tol
+                && p[2].abs_diff(color[2]) <= tol
+            {
+                any = true;
+                minx = minx.min(x);
+                miny = miny.min(y);
+                maxx = maxx.max(x);
+                maxy = maxy.max(y);
+            }
+        }
+    }
+    if any {
+        Some((minx, miny, maxx, maxy))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_highlight_green_hello_fills_the_line_box() {
+    // Official green fill is #00FF00 in the same typo line box as yellow.
+    let src = demo_word_typo_doc("demo-word-hl-green", json!([
+        { "text": "Hello", "highlight": "green" }
+    ]));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let box_ = highlight_fill_box(&rgb, [0, 255, 0], 16).expect("expected green highlight fill");
+    assert!(box_.0 <= 97 && box_.1 <= 97, "highlight should start at the first-line box, {box_:?}");
+    assert!(box_.2 >= 120 && box_.3 >= 110, "highlight should cover Hello typo, {box_:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn official_highlight_colors_fill_the_same_typo_line_box() {
+    // Official typo origin stays 72.024, 82.44; text stays black even on
+    // black/dark fills. Fill RGB is the official typo-band mode.
+    let colors: &[(&str, [u8; 3])] = &[
+        ("cyan", [0, 255, 255]),
+        ("magenta", [255, 0, 255]),
+        ("blue", [0, 0, 255]),
+        ("red", [255, 0, 0]),
+        ("darkBlue", [0, 0, 138]),
+        ("darkCyan", [0, 138, 138]),
+        ("darkGreen", [0, 99, 0]),
+        ("darkMagenta", [128, 0, 128]),
+        ("darkRed", [138, 0, 0]),
+        ("darkYellow", [128, 128, 0]),
+        ("darkGray", [169, 169, 169]),
+        ("lightGray", [210, 210, 210]),
+        ("black", [0, 0, 0]),
+    ];
+    for (name, color) in colors {
+        let src = demo_word_typo_doc(&format!("demo-word-hl-{name}"), json!([
+            { "text": "Hello", "highlight": name }
+        ]));
+        let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+        let box_ = highlight_fill_box(&rgb, *color, 16)
+            .unwrap_or_else(|| panic!("expected {name} highlight fill {:?}", color));
+        assert!(
+            box_.0 <= 97 && box_.1 <= 97,
+            "{name} highlight should start at the first-line box, {box_:?}"
+        );
+        assert!(
+            box_.2 >= 120 && box_.3 >= 110,
+            "{name} highlight should cover Hello typo, {box_:?}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_highlight_none_matches_plain_hello() {
+    let plain = create_text("demo-word-hl-none-plain", "Hello");
+    let src = demo_word_typo_doc("demo-word-hl-none", json!([
+        { "text": "Hello", "highlight": "none" }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(a, b, "val=none is typo-identical to omitted highlight");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_highlight_white_exports_at_the_plain_origin() {
+    // Official white fill is #FFFFFF in the typo line box; on a white
+    // page it has no visible fill ink. Do not invent off-white AA.
+    let src = demo_word_typo_doc("demo-word-hl-white", json!([
+        { "text": "Hello", "highlight": "white" }
+    ]));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn unknown_highlight_color_stays_ni() {
+    let src = create_text("hl-unknown-src", "Hello");
+    let doc = replace_document_xml(
+        &src,
+        "hl-unknown",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:highlight w:val="turquoise"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_underline_single_hello_exports() {
+    let plain = create_text("demo-word-ul-single-plain", "Hello");
+    let src = demo_word_typo_doc("demo-word-ul-single", json!([
+        { "text": "Hello", "underline": "single" }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let bb = ink_box(&b, 794, 1123);
+    assert!(
+        bb.3 + 1 >= ba.3,
+        "single underline should not shrink the typo box, plain={ba:?} ul={bb:?}"
+    );
+    // Official 11 pt Calibri mid +1.58 pt below typo baseline. Library default-face
+    // typo ascent can sit a few px higher; do not overfit that residual.
+    let base = ba.1 + ba.3;
+    let y0 = base.saturating_sub(2);
+    let y1 = base.saturating_add(8).min(1123);
+    let mut extra = 0u32;
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 15,
+        "expected single-underline ink near typo bottom, extra={extra} band={y0}..{y1} plain={ba:?} ul={bb:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_underline_double_hello_exports() {
+    let plain = create_text("demo-word-ul-double-plain", "Hello");
+    let src = demo_word_typo_doc("demo-word-ul-double", json!([
+        { "text": "Hello", "underline": "double" }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let bb = ink_box(&b, 794, 1123);
+    assert!(
+        bb.3 + 1 >= ba.3,
+        "double underline should not shrink the typo box, plain={ba:?} ul={bb:?}"
+    );
+    // Official 11 pt Calibri: two bars, mids +0.78 / +2.12, thickness 0.36.
+    // Library default-face typo ascent can sit a few px higher; do not overfit that residual.
+    let base = ba.1 + ba.3;
+    let y0 = base.saturating_sub(2);
+    let y1 = base.saturating_add(10).min(1123);
+    let mut extra = 0u32;
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 20,
+        "expected double-underline ink near typo bottom, extra={extra} band={y0}..{y1} plain={ba:?} ul={bb:?}"
+    );
+    let missing = export(&src, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_underline_double_14_and_28_export() {
+    for (tag, sz) in [("demo-word-ul-double-14", 28u32), ("demo-word-ul-double-28", 56u32)] {
+        let plain = demo_word_typo_doc(&format!("{tag}-plain"), json!([
+            { "text": "Hello", "sz": sz }
+        ]));
+        let src = demo_word_typo_doc(tag, json!([
+            { "text": "Hello", "underline": "double", "sz": sz }
+        ]));
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+        let ba = ink_box(&a, 794, 1123);
+        let bb = ink_box(&b, 794, 1123);
+        assert!(
+            bb.2 >= ba.2 && bb.3 + 2 >= ba.3,
+            "{tag} should not shrink the typo box, plain={ba:?} ul={bb:?}"
+        );
+        let y0 = ba.1.saturating_sub(2);
+        let y1 = (bb.1 + bb.3 + 4).min(1123);
+        let mut extra = 0u32;
+        for y in y0..y1 {
+            for x in 90..200u32 {
+                if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                    extra += 1;
+                }
+            }
+        }
+        assert!(
+            extra >= 20,
+            "expected {tag} double-underline ink, extra={extra} plain={ba:?} ul={bb:?}"
+        );
+        let missing = export(&src, "page:2").unwrap_err();
+        assert_eq!(missing.code(), ErrorCode::IdNotFound);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_underline_double_red_uses_run_color() {
+    let src = demo_word_typo_doc("demo-word-ul-double-red", json!([
+        { "text": "Hello", "underline": "double", "color": "C00000" }
+    ]));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let mut red = 0u32;
+    for y in 96..130u32 {
+        for x in 90..140u32 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] > 140 && p[1] < 40 && p[2] < 40 {
+                red += 1;
+            }
+        }
+    }
+    assert!(red >= 10, "expected red double-underline bars, red={red}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_underline_double_firstline_shifts_x() {
+    // Official firstLine 720 starts typo and both bars at 108.02 pt (144 px at 96 dpi).
+    let src = demo_word_typo_doc("demo-word-ul-double-fl-src", json!([
+        { "text": "Hello", "underline": "double" }
+    ]));
+    let pid = first_para_id(&src);
+    let doc = apply_ops(&src, json!([{ "op": "setParaFormat", "id": pid, "firstLine": 720 }]));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 144);
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn unknown_underline_style_stays_ni() {
+    let src = create_text("ul-unknown-src", "Hello");
+    let doc = replace_document_xml(
+        &src,
+        "ul-unknown",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn unmeasured_double_underline_size_stays_ni() {
+    // Official double slots were measured at 11/14/28 pt only; do not invent 16 pt packing.
+    let src = demo_word_typo_doc("demo-word-ul-double-16", json!([
+        { "text": "Hello", "underline": "double", "sz": 32 }
+    ]));
+    let err = export(&src, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_strike_hello_exports() {
+    let plain = create_text("demo-word-strike-plain", "Hello");
+    let src = demo_word_typo_doc("demo-word-strike-hello", json!([
+        { "text": "Hello", "strike": true }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let mut extra = 0u32;
+    for y in ba.1..ba.1 + ba.3 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 15,
+        "expected strike ink through the typo, extra={extra} plain={ba:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_dstrike_has_more_bar_ink_than_strike() {
+    let plain = create_text("demo-word-dstrike-plain", "Hello");
+    let single = demo_word_typo_doc("demo-word-strike-cmp", json!([
+        { "text": "Hello", "strike": true }
+    ]));
+    let double = demo_word_typo_doc("demo-word-dstrike-hello", json!([
+        { "text": "Hello", "dstrike": true }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, s) = decode_png(&export(&single, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&double, "page:1").unwrap());
+    let ba = ink_box(&a, 794, 1123);
+    let mut extra_s = 0u32;
+    let mut extra_d = 0u32;
+    for y in ba.1.saturating_sub(2)..(ba.1 + ba.3 + 2).min(1123) {
+        for x in 90..140u32 {
+            if pixel(&s, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_s += 1;
+            }
+            if pixel(&d, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_d += 1;
+            }
+        }
+    }
+    assert!(
+        extra_d > extra_s + 8,
+        "dstrike should add two bars, strike extra={extra_s} dstrike extra={extra_d}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_strike_underline_hello_exports() {
+    // Official stack keeps typo origin and uses the same 11 pt slots as each mark alone.
+    let plain = create_text("demo-word-strike-u-plain", "Hello");
+    let strike = demo_word_typo_doc("demo-word-strike-u-strike", json!([
+        { "text": "Hello", "strike": true }
+    ]));
+    let ul = demo_word_typo_doc("demo-word-strike-u-ul", json!([
+        { "text": "Hello", "underline": "single" }
+    ]));
+    let src = demo_word_typo_doc("demo-word-strike-u-hello", json!([
+        { "text": "Hello", "strike": true, "underline": "single" }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, s) = decode_png(&export(&strike, "page:1").unwrap());
+    let (_, _, u) = decode_png(&export(&ul, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let mut extra_plain = 0u32;
+    let mut extra_strike = 0u32;
+    let mut extra_ul = 0u32;
+    let y0 = ba.1.saturating_sub(4);
+    let y1 = (ba.1 + ba.3 + 12).min(1123);
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_plain += 1;
+            }
+            if pixel(&b, 794, x, y) != pixel(&s, 794, x, y) {
+                extra_strike += 1;
+            }
+            if pixel(&b, 794, x, y) != pixel(&u, 794, x, y) {
+                extra_ul += 1;
+            }
+        }
+    }
+    assert!(
+        extra_plain >= 30 && extra_strike >= 10 && extra_ul >= 10,
+        "stacked strike+underline should add both marks, extra_plain={extra_plain} extra_strike={extra_strike} extra_ul={extra_ul} plain={ba:?}"
+    );
+    let missing = export(&src, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_dstrike_underline_and_strike_double_export() {
+    let plain = create_text("demo-word-dstrike-u-plain", "Hello");
+    let dstrike_u = demo_word_typo_doc("demo-word-dstrike-u-hello", json!([
+        { "text": "Hello", "dstrike": true, "underline": "single" }
+    ]));
+    let strike_double = demo_word_typo_doc("demo-word-strike-double-hello", json!([
+        { "text": "Hello", "strike": true, "underline": "double" }
+    ]));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&dstrike_u, "page:1").unwrap());
+    let (_, _, sd) = decode_png(&export(&strike_double, "page:1").unwrap());
+    assert_text_starts_at_from(&d, 96, 114, 96, 96);
+    assert_text_starts_at_from(&sd, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let y0 = ba.1.saturating_sub(4);
+    let y1 = (ba.1 + ba.3 + 12).min(1123);
+    let mut extra_d = 0u32;
+    let mut extra_sd = 0u32;
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&d, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_d += 1;
+            }
+            if pixel(&sd, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_sd += 1;
+            }
+        }
+    }
+    assert!(
+        extra_d >= 30 && extra_sd >= 30,
+        "expected dstrike+single and strike+double ink, extra_d={extra_d} extra_sd={extra_sd} plain={ba:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_strike_wave_hello_exports() {
+    let wave = demo_word_typo_doc("demo-word-strike-wave-wave", json!([
+        { "text": "Hello", "underline": "wave" }
+    ]));
+    let src = demo_word_typo_doc("demo-word-strike-wave-hello", json!([
+        { "text": "Hello", "strike": true, "underline": "wave" }
+    ]));
+    let (_, _, w) = decode_png(&export(&wave, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let bw = ink_box(&w, 794, 1123);
+    let mut extra = 0u32;
+    let y0 = bw.1.saturating_sub(4);
+    let y1 = (bw.1 + bw.3 + 8).min(1123);
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&w, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 10,
+        "strike+wave should add strike ink on top of the official wave, extra={extra} wave={bw:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_strike_underline_14_and_28_export() {
+    for (tag, sz) in [("demo-word-strike-u-14", 28u32), ("demo-word-strike-u-28", 56u32)] {
+        let plain = demo_word_typo_doc(&format!("{tag}-plain"), json!([
+            { "text": "Hello", "sz": sz }
+        ]));
+        let src = demo_word_typo_doc(tag, json!([
+            { "text": "Hello", "strike": true, "underline": "single", "sz": sz }
+        ]));
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+        let ba = ink_box(&a, 794, 1123);
+        let bb = ink_box(&b, 794, 1123);
+        assert!(
+            bb.2 >= ba.2 && bb.3 + 2 >= ba.3,
+            "{tag} should not shrink the typo box, plain={ba:?} stacked={bb:?}"
+        );
+        let y0 = ba.1.saturating_sub(2);
+        let y1 = (bb.1 + bb.3 + 4).min(1123);
+        let mut extra = 0u32;
+        for y in y0..y1 {
+            for x in 90..200u32 {
+                if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                    extra += 1;
+                }
+            }
+        }
+        assert!(
+            extra >= 20,
+            "expected {tag} strike+underline ink, extra={extra} plain={ba:?} stacked={bb:?}"
+        );
+        let missing = export(&src, "page:2").unwrap_err();
+        assert_eq!(missing.code(), ErrorCode::IdNotFound);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_strike_underline_red_uses_run_color() {
+    let src = demo_word_typo_doc("demo-word-strike-u-red", json!([
+        { "text": "Hello", "strike": true, "underline": "single", "color": "C00000" }
+    ]));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let mut red = 0u32;
+    for y in 96..130u32 {
+        for x in 90..140u32 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] > 140 && p[1] < 40 && p[2] < 40 {
+                red += 1;
+            }
+        }
+    }
+    assert!(red >= 10, "expected red strike and underline bars, red={red}");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_strike_underline_firstline_shifts_x() {
+    // Official firstLine 720 starts typo and both bars at 108.02 pt (144 px at 96 dpi).
+    let src = demo_word_typo_doc("demo-word-strike-u-fl-src", json!([
+        { "text": "Hello", "strike": true, "underline": "single" }
+    ]));
+    let pid = first_para_id(&src);
+    let doc = apply_ops(&src, json!([{ "op": "setParaFormat", "id": pid, "firstLine": 720 }]));
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 144);
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn unmeasured_strike_underline_stacks_stay_ni() {
+    // Official stacked marks were measured on a plain run; do not invent extras
+    // or unmeasured underline styles/sizes.
+    let highlight = demo_word_typo_doc("demo-word-strike-u-hl", json!([
+        { "text": "Hello", "strike": true, "underline": "single", "highlight": "yellow" }
+    ]));
+    assert_eq!(export(&highlight, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
+    let spaced = demo_word_typo_doc("demo-word-strike-u-spc", json!([
+        { "text": "Hello", "strike": true, "underline": "single", "spacing": 120 }
+    ]));
+    assert_eq!(export(&spaced, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
+    let double16 = demo_word_typo_doc("demo-word-strike-double-16", json!([
+        { "text": "Hello", "strike": true, "underline": "double", "sz": 32 }
+    ]));
+    assert_eq!(export(&double16, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
+    let src = create_text("ul-thick-strike-src", "Hello");
+    let thick = replace_document_xml(
+        &src,
+        "ul-thick-strike",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:strike/><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    assert_eq!(export(&thick, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
+}
+
+

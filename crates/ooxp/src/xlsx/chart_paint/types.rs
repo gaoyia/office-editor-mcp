@@ -224,6 +224,7 @@ pub(super) struct ValueLabelSpec {
     pub(super) show_percent: bool,
     pub(super) show_ser: bool,
     pub(super) show_legend_key: bool,
+    pub(super) show_bubble_size: bool,
     pub(super) num_format: LabelNumFormat,
 }
 
@@ -255,6 +256,9 @@ pub(super) struct Series {
     pub(super) label_show_percent: bool,
     pub(super) label_show_ser: bool,
     pub(super) label_show_legend_key: bool,
+    /// Official PowerPoint typo: with showVal, showBubbleSize appends
+    /// " {size}" (a single space). showBubbleSize alone is a no-op.
+    pub(super) label_show_bubble_size: bool,
     /// Slide-only dLbl numFmt. Official PowerPoint 16 formatCode=0.00
     /// uses two fixed decimals. Excel leftover still rejects it.
     pub(super) label_num_format: LabelNumFormat,
@@ -459,6 +463,7 @@ impl Default for Series {
             label_show_percent: false,
             label_show_ser: false,
             label_show_legend_key: false,
+            label_show_bubble_size: false,
             label_num_format: LabelNumFormat::General,
             deleted_label_points: Vec::new(),
             shown_label_points: Vec::new(),
@@ -817,6 +822,10 @@ pub(super) struct FrameLine {
     pub(super) color: [u8; 3],
     pub(super) alpha: u8,
     pub(super) width_emu: f64,
+    /// Slide-only official-like valAx `a:prstDash`. Converted at paint
+    /// time with the existing preset width-percent table. Solid or omitted
+    /// stays None so the landed 1px solid axis typo is unchanged.
+    pub(super) dash_preset: Option<String>,
 }
 
 /// Chart-area `a:outerShdw`. Dist/blur stay in EMU; `dir` is DrawingML

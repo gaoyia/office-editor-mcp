@@ -1145,7 +1145,7 @@ pub(super) fn paint_bar(
         }
     }
     if !scale.deleted {
-        canvas.hline_i(plot_x, plot_r, axis_y, axis_ink(chart.val_axis_line.as_ref()));
+        stroke_axis_ink(canvas, plot_x, axis_y, plot_r, axis_y, chart.val_axis_line.as_ref());
     }
     // With an interior autoZero crossing, official category labels sit next
     // to that axis rather than remaining in the unused left label gutter.
@@ -2498,7 +2498,7 @@ pub(super) fn paint(
         axis_x
     };
     if !scale.deleted {
-        canvas.vline_i(val_axis_x, plot_y, plot_b, axis_ink(chart.val_axis_line.as_ref()));
+        stroke_axis_ink(canvas, val_axis_x, plot_y, val_axis_x, plot_b, chart.val_axis_line.as_ref());
     }
     // 次刻度在类目正中，会穿过柱底。先画柱再画刻度，向上的那一截才留得住。
     let category_y =
@@ -6345,6 +6345,39 @@ fn cat_label_visible(chart: &ColumnChart, index: usize) -> bool {
     match chart.tick_lbl_skip {
         Some(n) if n >= 2 => index % n as usize == 0,
         _ => true,
+    }
+}
+
+
+fn stroke_axis_ink(
+    canvas: &mut Canvas,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    line: Option<&FrameLine>,
+) {
+    if let Some(line) = line {
+        if let Some(name) = line.dash_preset.as_deref() {
+            let width = canvas.dpi.emu_to_px_f(line.width_emu);
+            if let (true, Some(pattern)) = (
+                width.is_finite() && width > 0.0,
+                stroke::DashPattern::from_preset_width(name, width),
+            ) {
+                if let Some(style) = stroke::Style::new(width, stroke::Cap::Round) {
+                    let pts = [(f64::from(x0), f64::from(y0)), (f64::from(x1), f64::from(y1))];
+                    if stroke_run_pattern(canvas, &pts, style, Some(&pattern), line.color).is_ok() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    let color = axis_ink(line);
+    if x0 == x1 {
+        canvas.vline_i(x0, y0, y1, color);
+    } else {
+        canvas.hline_i(x0, x1, y0, color);
     }
 }
 

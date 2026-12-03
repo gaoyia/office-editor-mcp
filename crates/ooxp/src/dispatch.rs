@@ -788,12 +788,17 @@ fn export_page_image_bytes(req: &Request, bytes: &[u8]) -> Result<Exported, Erro
             ))
         },
         || {
+            let include_supported =
+                json::optional_bool_field(&req.obj, "includeSupported")?.unwrap_or(false);
             let dpi = RenderDpi::from_request(&req.obj)?;
-            let exported = docx::export_page_image_at(bytes, id, dpi)?;
-            Ok(Exported {
-                bytes: exported.bytes,
-                content_type: exported.content_type,
-            })
+            match docx::export_page_image_at(bytes, id, dpi) {
+                Ok(exported) => Ok(Exported {
+                    bytes: exported.bytes,
+                    content_type: exported.content_type,
+                }),
+                Err(err) if include_supported => Err(err.with_page_supported_list()),
+                Err(err) => Err(err),
+            }
         },
         || {
             Err(Error::with_path(
