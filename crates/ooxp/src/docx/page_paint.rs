@@ -8080,9 +8080,15 @@ fn push_small_caps_parts(
     sz_set: bool,
     fonts_set: bool,
 ) -> Result<(), Error> {
-    // Official: already-uppercase ASCII stays at run_sz; lowercase ASCII becomes
-    // uppercase at small_caps_reduced_sz(run_sz) on the same typo baseline; a
-    // space stays at run_sz. Measured at 11/14/15/16/18/20 pt.
+    // Official ExportAsFixedFormat typo at 11/16 pt (letter sizes also measured
+    // at 14/15/18/20 pt): already-uppercase letters stay at run_sz (ASCII, ÄÖÜ,
+    // CAFÉ, ΑΒΓ); lowercase letters become 1:1 uppercase at
+    // small_caps_reduced_sz(run_sz) on the same typo baseline (ASCII, café,
+    // äöü, niño, αβγ); official ß stays the ß glyph at the reduced size (not
+    // SS); spaces in the run use the reduced size (leading, mid, trailing,
+    // spaces-only, CJK-adjacent U+0020); digits, punctuation, symbols such as
+    // $, and uncased letters including CJK stay at run_sz unchanged. ASCII
+    // uppercase/lowercase sizes stay run_sz / round(run_sz*4/5).
     let reduced = small_caps_reduced_sz(sz)?;
     let mut buf = String::new();
     let mut buf_small = false;
@@ -8123,28 +8129,58 @@ fn push_small_caps_parts(
         });
     };
     for ch in text.chars() {
-        if ch.is_ascii_lowercase() {
-            if !buf.is_empty() && !buf_small {
-                flush(parts, &mut buf, false);
-            }
-            buf.push(ch.to_ascii_uppercase());
-            buf_small = true;
-        } else if ch.is_ascii_uppercase() || ch == ' ' {
-            if !buf.is_empty() && buf_small {
-                flush(parts, &mut buf, true);
-            }
-            buf.push(ch);
-            buf_small = false;
-        } else if ch.is_alphabetic() {
-            // Non-ASCII letters were not official-exported.
-            return Err(unsupported());
-        } else {
-            // Digits and punctuation were not official-exported.
-            return Err(unsupported());
+        let (paint, small) = small_caps_paint_unit(ch)?;
+        if !buf.is_empty() && buf_small != small {
+            flush(parts, &mut buf, buf_small);
         }
+        buf.push(paint);
+        buf_small = small;
     }
     flush(parts, &mut buf, buf_small);
     Ok(())
+}
+
+
+/// Official smallCaps paint unit: (`glyph`, use reduced size).
+fn small_caps_paint_unit(ch: char) -> Result<(char, bool), Error> {
+    if ch == ' ' {
+        // Official typo: a space in the smallCaps run is the reduced size on
+        // the same typo baseline (Hello World, leading, trailing, A B,
+        // spaces-only, and CJK-adjacent U+0020 at 11/16 pt). The 11 pt trailing
+        // space in official PDFs is a paragraph-end artifact, not a run space.
+        return Ok((ch, true));
+    }
+    if ch.is_whitespace() {
+        // Non-space whitespace was not official-exported.
+        return Err(unsupported());
+    }
+    if ch.is_lowercase() {
+        let mut up = ch.to_uppercase();
+        let first = up.next().ok_or_else(unsupported)?;
+        if up.next().is_some() {
+            // Official ß stays ß at the reduced size; do not invent SS.
+            if ch == 'ß' {
+                return Ok((ch, true));
+            }
+            return Err(unsupported());
+        }
+        return Ok((first, true));
+    }
+    if ch.is_uppercase() {
+        return Ok((ch, false));
+    }
+    if ch.is_alphabetic() {
+        // Titlecase and other cased forms were not official-exported.
+        // Uncased letters including CJK stay at run_sz (你好 typo-identical
+        // to plain at 11/16 pt).
+        let upper_same = ch.to_uppercase().next() == Some(ch);
+        let lower_same = ch.to_lowercase().next() == Some(ch);
+        if !upper_same && !lower_same {
+            return Err(unsupported());
+        }
+    }
+    // Digits, punctuation, symbols, and uncased letters: run_sz, unchanged.
+    Ok((ch, false))
 }
 
 fn emit_field_part(

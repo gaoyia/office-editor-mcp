@@ -10564,6 +10564,201 @@ fn small_caps_abc_at_20pt_paints_sixteen_point_uppercase() {
     );
 }
 
+fn with_small_caps_rpr(src: &std::path::Path, tag: &str, text: &str, extra_rpr: &str) -> std::path::PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let rpr = if extra_rpr.is_empty() {
+            "<w:rPr><w:smallCaps/></w:rPr>".to_string()
+        } else {
+            format!("<w:rPr>{extra_rpr}<w:smallCaps/></w:rPr>")
+        };
+        let plain = format!("<w:t>{text}</w:t>");
+        let preserve = format!("<w:t xml:space=\"preserve\">{text}</w:t>");
+        if xml.contains(&plain) {
+            xml.replacen(&plain, &format!("{rpr}<w:t>{text}</w:t>"), 1)
+        } else if xml.contains(&preserve) {
+            xml.replacen(
+                &preserve,
+                &format!("{rpr}<w:t xml:space=\"preserve\">{text}</w:t>"),
+                1,
+            )
+        } else {
+            panic!("text {text:?} not found in document.xml")
+        }
+    })
+}
+
+fn with_rpr(src: &std::path::Path, tag: &str, text: &str, rpr_inner: &str) -> std::path::PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let rpr = format!("<w:rPr>{rpr_inner}</w:rPr>");
+        let plain = format!("<w:t>{text}</w:t>");
+        let preserve = format!("<w:t xml:space=\"preserve\">{text}</w:t>");
+        if xml.contains(&plain) {
+            xml.replacen(&plain, &format!("{rpr}<w:t>{text}</w:t>"), 1)
+        } else if xml.contains(&preserve) {
+            xml.replacen(
+                &preserve,
+                &format!("{rpr}<w:t xml:space=\"preserve\">{text}</w:t>"),
+                1,
+            )
+        } else {
+            panic!("text {text:?} not found in document.xml")
+        }
+    })
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_digits_and_punct_match_plain_at_run_size() {
+    // Official typo: digits, punctuation, and $ stay at run size, unchanged.
+    // 11 pt smallCaps 123 / ...,;:!? / $100 are typo-identical to plain.
+    for (tag, text) in [("digits", "123"), ("punct", "...,;:!?"), ("money", "$100")] {
+        let src = create_text(&format!("smallcaps-{tag}-src"), text);
+        let sc = with_small_caps_rpr(&src, &format!("smallcaps-{tag}"), text, "");
+        let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+        let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+        assert_eq!(
+            sc_rgb, plain_rgb,
+            "11 pt smallCaps {text:?} should match plain at run size"
+        );
+    }
+    let src = create_text("smallcaps-digits16-src", "123");
+    let sc = with_small_caps_rpr(&src, "smallcaps-digits16", "123", r#"<w:sz w:val="32"/><w:szCs w:val="32"/>"#);
+    let plain = with_rpr(&src, "smallcaps-digits16-plain", "123", r#"<w:sz w:val="32"/><w:szCs w:val="32"/>"#);
+    let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    assert_eq!(sc_rgb, plain_rgb, "16 pt smallCaps 123 should match plain 16 pt 123");
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_cjk_matches_plain_at_run_size() {
+    // Official typo: 你好 stays at run size, typo-identical to plain at 11/16 pt.
+    let src = create_text("smallcaps-cjk-src", "你好");
+    let sc = with_small_caps_rpr(&src, "smallcaps-cjk", "你好", "");
+    let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(sc_rgb, plain_rgb, "11 pt smallCaps 你好 should match plain");
+    let sc16 = with_small_caps_rpr(&src, "smallcaps-cjk16", "你好", r#"<w:sz w:val="32"/><w:szCs w:val="32"/>"#);
+    let plain16 = with_rpr(&src, "smallcaps-cjk16-plain", "你好", r#"<w:sz w:val="32"/><w:szCs w:val="32"/>"#);
+    let (_, _, sc16_rgb) = decode_png(&export(&sc16, "page:1").unwrap());
+    let (_, _, plain16_rgb) = decode_png(&export(&plain16, "page:1").unwrap());
+    assert_eq!(sc16_rgb, plain16_rgb, "16 pt smallCaps 你好 should match plain 16 pt");
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_latin_and_greek_lowercase_become_uppercase_at_reduced_size() {
+    // Official typo: café / αβγ become CAFÉ / ΑΒΓ at 9 pt on the 11 pt baseline.
+    for (tag, lower, upper) in [("cafe", "café", "CAFÉ"), ("greek", "αβγ", "ΑΒΓ")] {
+        let src = create_text(&format!("smallcaps-{tag}-src"), lower);
+        let sc = with_small_caps_rpr(&src, &format!("smallcaps-{tag}"), lower, "");
+        let eleven = create_text(&format!("smallcaps-{tag}-11"), upper);
+        let (_, _, rgb) = decode_png(&export(&sc, "page:1").unwrap());
+        let (_, _, eleven_rgb) = decode_png(&export(&eleven, "page:1").unwrap());
+        assert_text_starts_at(&rgb, 96, 114, 96);
+        let (_, ey, _, eh) = ink_box(&eleven_rgb, 794, 1123);
+        let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+        assert!(
+            sh < eh,
+            "9 pt small-caps {lower} should be shorter than 11 pt {upper}, eleven_h={eh} small_h={sh}"
+        );
+        assert!(
+            sy + sh <= ey + eh + 1,
+            "9 pt {lower} ink should not drop past the 11 pt baseline, eleven_bot={} small_bot={}",
+            ey + eh,
+            sy + sh
+        );
+    }
+    let src = create_text("smallcaps-cafe-upper-src", "CAFÉ");
+    let sc = with_small_caps_rpr(&src, "smallcaps-cafe-upper", "CAFÉ", "");
+    let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(sc_rgb, plain_rgb, "already-uppercase CAFÉ smallCaps should match plain");
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_eszett_stays_eszett_at_reduced_size() {
+    // Official typo: ß stays the ß glyph at 9 pt (not SS) on the 11 pt baseline.
+    let src = create_text("smallcaps-eszett-src", "ß");
+    let sc = with_small_caps_rpr(&src, "smallcaps-eszett", "ß", "");
+    let (_, _, rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let ss = with_rpr(
+        &create_text("smallcaps-eszett-ss-src", "SS"),
+        "smallcaps-eszett-ss",
+        "SS",
+        r#"<w:sz w:val="18"/><w:szCs w:val="18"/>"#,
+    );
+    let (_, _, ss_rgb) = decode_png(&export(&ss, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let (_, py, _, ph) = ink_box(&plain_rgb, 794, 1123);
+    let (sx, sy, sw, sh) = ink_box(&rgb, 794, 1123);
+    let (ssx, _, ssw, ssh) = ink_box(&ss_rgb, 794, 1123);
+    let _ = (sx, ssx, ssh);
+    assert!(
+        sh < ph,
+        "9 pt ß should be shorter than 11 pt ß, plain_h={ph} small_h={sh}"
+    );
+    assert!(
+        sy + sh <= py + ph + 1,
+        "9 pt ß should keep the 11 pt baseline, plain_bot={} small_bot={}",
+        py + ph,
+        sy + sh
+    );
+    assert!(
+        sw + 4 < ssw,
+        "official ß must not become SS, ss_w={ssw} small_w={sw}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_space_in_the_run_uses_reduced_size() {
+    // Official typo: a space in the smallCaps run is 9 pt (11 pt) / 13 pt (16 pt)
+    // on the same typo baseline. Already-uppercase "A B" is therefore narrower
+    // than plain "A B", while "AB" stays typo-identical to plain.
+    let src_ab = create_text("smallcaps-ab-src", "AB");
+    let sc_ab = with_small_caps_rpr(&src_ab, "smallcaps-ab", "AB", "");
+    let (_, _, sc_ab_rgb) = decode_png(&export(&sc_ab, "page:1").unwrap());
+    let (_, _, plain_ab_rgb) = decode_png(&export(&src_ab, "page:1").unwrap());
+    assert_eq!(sc_ab_rgb, plain_ab_rgb, "smallCaps AB should match plain AB");
+
+    let src = create_text("smallcaps-a-sp-b-src", "A B");
+    let sc = with_small_caps_rpr(&src, "smallcaps-a-sp-b", "A B", "");
+    let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&sc_rgb, 96, 114, 96);
+    let (_, py, pw, ph) = ink_box(&plain_rgb, 794, 1123);
+    let (_, sy, sw, sh) = ink_box(&sc_rgb, 794, 1123);
+    assert!(
+        sw < pw,
+        "official run space shrinks, so A B smallCaps should be narrower than plain, plain_w={pw} small_w={sw}"
+    );
+    assert!(
+        (sy as i32 - py as i32).abs() <= 1 && (sh as i32 - ph as i32).abs() <= 1,
+        "A B should keep the 11 pt typo box, plain=({py},{ph}) small=({sy},{sh})"
+    );
+
+    let src = create_text("smallcaps-hello-world-src", "Hello World");
+    let sc = with_small_caps_rpr(&src, "smallcaps-hello-world", "Hello World", "");
+    let (_, _, rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let base = create_text("smallcaps-hello-world-base", "Hello World");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 96);
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    assert!(
+        sy >= by,
+        "Hello World small-caps should not rise above the body top, body_y={by} small_y={sy}"
+    );
+    assert!(
+        sy + sh <= by + bh + 1,
+        "Hello World small-caps should keep the body baseline, body_bot={} small_bot={}",
+        by + bh,
+        sy + sh
+    );
+}
 
 #[cfg(windows)]
 #[test]
