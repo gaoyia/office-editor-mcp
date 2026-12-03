@@ -15628,17 +15628,59 @@ fn demo_word_bdo_rtl_world_punct_color_firstline_and_sizes() {
 
 #[cfg(windows)]
 #[test]
-fn bdo_rtl_digits_stay_ni() {
-    let src = create_text("bdo-rtl-digits-src", "A1");
-    let doc = rewrite_document_xml(&src, "bdo-rtl-digits", |xml| {
+fn bdo_rtl_digits_match_reversed_plain() {
+    // Official typo: ASCII digits reverse in the same typo box, typo-identical
+    // to the reversed plain run (A1->1A, 12->21, Hello1->1olleH, A12B->B21A).
+    for (tag, text, expect) in [
+        ("bdo-rtl-A1", "A1", "1A"),
+        ("bdo-rtl-12", "12", "21"),
+        ("bdo-rtl-Hello1", "Hello1", "1olleH"),
+        ("bdo-rtl-A12B", "A12B", "B21A"),
+    ] {
+        let src = create_text(&format!("{tag}-src"), text);
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen(
+                &format!("<w:r><w:t>{text}</w:t></w:r>"),
+                &format!(r#"<w:bdo w:val="rtl"><w:r><w:t>{text}</w:t></w:r></w:bdo>"#),
+                1,
+            )
+        });
+        let expect_doc = create_text(&format!("{tag}-rev"), expect);
+        let (_, _, a) = decode_png(&export(&expect_doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(b, a, "{tag} bdo=rtl should typo-match {expect}");
+        assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn bdo_rtl_unmeasured_stacks_stay_ni() {
+    // Official typo locked Latin letters, spaces, '!', and ASCII digits only.
+    let src = create_text("bdo-rtl-ea-src", "你好");
+    let doc = rewrite_document_xml(&src, "bdo-rtl-ea", |xml| {
         xml.replacen(
-            "<w:r><w:t>A1</w:t></w:r>",
-            r#"<w:bdo w:val="rtl"><w:r><w:t>A1</w:t></w:r></w:bdo>"#,
+            "<w:r><w:t>你好</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>你好</w:t></w:r></w:bdo>"#,
             1,
         )
     });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
+    let src = create_text("bdo-rtl-comma-src", "Hi,");
+    let doc = rewrite_document_xml(&src, "bdo-rtl-comma", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hi,</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>Hi,</w:t></w:r></w:bdo>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
 }
 
 #[cfg(windows)]

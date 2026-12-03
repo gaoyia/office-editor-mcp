@@ -9921,12 +9921,13 @@ fn para_jc_is_left_or_default(p: &Element) -> bool {
 }
 
 fn bdo_rtl_text_allowed(text: &str) -> bool {
-    // Official Export was measured on short Latin letters, spaces, and '!'.
-    // Do not invent digit / East-Asian / other-punctuation packing.
+    // Official typo: short unwrapped left Latin, spaces, '!', and ASCII
+    // digits reverse in the same typo box, typo-identical to the reversed
+    // plain run. Do not invent East-Asian or other-punctuation packing.
     !text.is_empty()
         && text
             .chars()
-            .all(|ch| ch.is_ascii_alphabetic() || ch == ' ' || ch == '!')
+            .all(|ch| ch.is_ascii_alphabetic() || ch.is_ascii_digit() || ch == ' ' || ch == '!')
 }
 
 fn accept_named_wrapper(el: &Element, required: &[&str]) -> Result<(), Error> {
