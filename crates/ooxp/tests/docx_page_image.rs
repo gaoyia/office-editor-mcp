@@ -15018,6 +15018,85 @@ fn framepr_xalign_right_matches_measured_x() {
 
 #[cfg(windows)]
 #[test]
+fn framepr_y_and_align_center_and_page_and_right_text_match_official_typo() {
+    // Official typo: y=0 + yAlign=center follows y (same as x over xAlign)
+    // and is typo-identical to around-margin. xAlign=right + hAnchor=text at
+    // the body origin is typo-identical to hAnchor=margin right. yAlign=center
+    // + vAnchor=page on default equal-margin A4 is typo-identical to
+    // vAnchor=margin center.
+    let src = create_two_text("framepr-remain-align-src", "Hello", FRAMEPR_FOLLOW);
+    let around = inject_ppr_child_at(&src, 0, "framepr-remain-around", FRAMEPR_AROUND);
+    let y_and_center = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-y-and-yalign-center",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0" w:yAlign="center""#,
+            r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let right_margin = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-xalign-right-margin-base",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:xAlign="right" w:y="0""#,
+            r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let right_text = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-xalign-right-text",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:xAlign="right" w:y="0""#,
+            r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let center_margin = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-yalign-center-margin-base",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="center""#,
+            r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+        ),
+    );
+    let center_page = inject_ppr_child_at(
+        &src,
+        0,
+        "framepr-yalign-center-page",
+        concat!(
+            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="center""#,
+            r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
+        ),
+    );
+    let (_, _, around_rgb) = decode_png(&export(&around, "page:1").unwrap());
+    let (_, _, yboth) = decode_png(&export(&y_and_center, "page:1").unwrap());
+    let (w, _, right_m) = decode_png(&export(&right_margin, "page:1").unwrap());
+    let (_, _, right_t) = decode_png(&export(&right_text, "page:1").unwrap());
+    let (_, _, center_m) = decode_png(&export(&center_margin, "page:1").unwrap());
+    let (_, _, center_p) = decode_png(&export(&center_page, "page:1").unwrap());
+    assert_eq!(yboth, around_rgb, "y=0 + yAlign=center should typo-follow y");
+    assert_eq!(right_t, right_m, "xAlign=right + hAnchor=text should typo-match margin right");
+    assert_eq!(center_p, center_m, "yAlign=center + vAnchor=page should typo-match margin center");
+    assert!(
+        has_ink_in(&right_m, w, 590, 96, 640, 120),
+        "right-aligned Hello typo should sit near 451.3 pt (~602 px)"
+    );
+    assert!(
+        has_ink_in(&center_m, w, 90, 510, 140, 540),
+        "centered Hello typo should sit near 395.45 pt (~527 px)"
+    );
+}
+
+#[cfg(windows)]
+#[test]
 fn framepr_unmeasured_align_stacks_stay_ni() {
     let src = create_two_text("framepr-unmeasured-src", "Hello", FRAMEPR_FOLLOW);
     for (tag, child) in [
@@ -15030,26 +15109,26 @@ fn framepr_unmeasured_align_stacks_stay_ni() {
             ),
         ),
         (
-            "y-and-yalign-center",
+            "y-and-yalign-bottom",
             concat!(
                 r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
-                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0" w:yAlign="center""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0" w:yAlign="bottom""#,
                 r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
             ),
         ),
         (
-            "xalign-right-text",
+            "xalign-outside-text",
             concat!(
                 r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
-                r#" w:hSpace="180" w:vSpace="180" w:xAlign="right" w:y="0""#,
+                r#" w:hSpace="180" w:vSpace="180" w:xAlign="outside" w:y="0""#,
                 r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
             ),
         ),
         (
-            "yalign-center-page",
+            "yalign-bottom-page",
             concat!(
                 r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
-                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="center""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="bottom""#,
                 r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
             ),
         ),
