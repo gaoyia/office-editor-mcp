@@ -12676,13 +12676,15 @@ fn try_decode_hosted_chart(
 
 
 /// Word-hosted dgm diagram in wp:inline/anchor. Official Word 16 Export of
-/// cache-less 4-node cycle SmartArt (cycle2) is usable: 5:3 rectangles in a
-/// 2x2 or 1x4 (or 4x1) grid, theme accent1 fill, lt1/white text, no arrows,
-/// no ellipses, and no visible outer frame (the 0.14 pt PDF hairline is not
-/// painted at 96 dpi). Do not reuse the PPT circular-ellipse+arrow fallback,
-/// and do not invent an SVG rasterizer or official-blank output. Other
-/// layouts or node counts stay NI; a present-but-unpaintable diagram fails
-/// the page (do not silently skip).
+/// cache-less cycle and list SmartArt (1..=8 visible nodes) is usable: 5:3
+/// rectangles in a measured grid (last row centered), theme accent1 fill,
+/// lt1/white text, no arrows, no ellipses, and no visible outer frame (the
+/// 0.14 pt PDF hairline is not painted at 96 dpi). Do not reuse the PPT
+/// circular-ellipse+arrow fallback, and do not invent an SVG rasterizer or
+/// official-blank output. Official org typo was blank, so org stays NI; more
+/// than 8 nodes stay NI. A present-but-unpaintable diagram fails the page
+/// (do not silently skip). 4-node packing stays on the originally measured
+/// word_cycle4_boxes path.
 fn try_decode_hosted_smartart(
     pkg: &Package,
     doc_part: &str,
@@ -12719,7 +12721,11 @@ fn try_decode_hosted_smartart(
         .and_then(|lo| crate::smartart::unique_id_of(pkg, doc_part, lo))
         .as_deref()
         .and_then(crate::smartart::family_of);
-    if layout != Some(crate::smartart::LayoutKind::Cycle) || texts.len() != 4 {
+    if !matches!(
+        layout,
+        Some(crate::smartart::LayoutKind::Cycle) | Some(crate::smartart::LayoutKind::List)
+    ) || !(1..=8).contains(&texts.len())
+    {
         return Err(unsupported());
     }
     if width_px == 0 || height_px == 0 {
@@ -12729,8 +12735,9 @@ fn try_decode_hosted_smartart(
     {
         return Err(unsupported());
     }
-    let boxes = word_cycle4_boxes(width_px as i32, height_px as i32).ok_or_else(unsupported)?;
-    if boxes.len() != 4 {
+    let boxes = word_cycle_boxes(texts.len(), width_px as i32, height_px as i32)
+        .ok_or_else(unsupported)?;
+    if boxes.len() != texts.len() {
         return Err(unsupported());
     }
     let fill = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, "accent1")
@@ -12845,6 +12852,92 @@ fn word_diagram_fonts(pkg: &Package) -> RunFonts {
         }
     }
     fonts
+}
+
+/// Official typo of Word-hosted cycle and list diagrams (1..=8 nodes, no
+/// drawing cache): 5:3 rectangles, gap = node_h/6 on both axes, choose the
+/// (cols, rows=ceil(n/cols)) grid that fits and has the largest node area,
+/// filling height or width, and center a short last row in the object width.
+/// 4-node packing stays on the originally measured word_cycle4_boxes path
+/// (including its 4x1 fill-width candidate).
+fn word_cycle_boxes(n: usize, w: i32, h: i32) -> Option<Vec<(i32, i32, i32, i32)>> {
+    if n == 4 {
+        return word_cycle4_boxes(w, h);
+    }
+    if n == 0 || n > 8 || w <= 0 || h <= 0 {
+        return None;
+    }
+    let n_i = i32::try_from(n).ok()?;
+    let w = w as f64;
+    let h = h as f64;
+    let mut best: Option<(f64, f64, f64, f64, f64, i32, i32)> = None;
+    let consider = |nw: f64,
+                    nh: f64,
+                    gap: f64,
+                    pad_x: f64,
+                    pad_y: f64,
+                    cols: i32,
+                    rows: i32,
+                    best: &mut Option<(f64, f64, f64, f64, f64, i32, i32)>| {
+        if nw <= 1.0 || nh <= 1.0 || gap < 0.0 {
+            return;
+        }
+        if pad_x < -0.51 || pad_y < -0.51 {
+            return;
+        }
+        let area = nw * nh;
+        if best
+            .as_ref()
+            .map(|(bnw, bnh, _, _, _, _, _)| area > bnw * bnh + 0.5)
+            .unwrap_or(true)
+        {
+            *best = Some((nw, nh, gap, pad_x.max(0.0), pad_y.max(0.0), cols, rows));
+        }
+    };
+    for cols in 1..=n_i {
+        let rows = (n_i + cols - 1) / cols;
+        // Fill height: nh = 6h/(7R-1), gap = nh/6.
+        {
+            let nh = 6.0 * h / f64::from(7 * rows - 1);
+            let gap = nh / 6.0;
+            let nw = nh * 5.0 / 3.0;
+            let total_w = f64::from(cols) * nw + f64::from(cols - 1) * gap;
+            consider(nw, nh, gap, (w - total_w) / 2.0, 0.0, cols, rows, &mut best);
+        }
+        // Fill width: nw = 10w/(11C-1), gap = nh/6.
+        {
+            let nw = 10.0 * w / f64::from(11 * cols - 1);
+            let nh = nw * 3.0 / 5.0;
+            let gap = nh / 6.0;
+            let total_h = f64::from(rows) * nh + f64::from(rows - 1) * gap;
+            consider(nw, nh, gap, 0.0, (h - total_h) / 2.0, cols, rows, &mut best);
+        }
+    }
+    let (nw, nh, gap, pad_x, pad_y, cols, rows) = best?;
+    let mut out = Vec::with_capacity(n);
+    let mut placed = 0usize;
+    for r in 0..rows {
+        let remaining = n - placed;
+        let count = remaining.min(cols as usize);
+        let count_i = i32::try_from(count).ok()?;
+        let row_w = f64::from(count_i) * nw + f64::from((count_i - 1).max(0)) * gap;
+        let xorg = if count_i < cols {
+            (w - row_w) / 2.0
+        } else {
+            pad_x
+        };
+        let y0 = pad_y + f64::from(r) * (nh + gap);
+        for c in 0..count_i {
+            let x0 = xorg + f64::from(c) * (nw + gap);
+            let x = x0.round() as i32;
+            let y = y0.round() as i32;
+            let rw = ((x0 + nw).round() as i32 - x).max(1);
+            let rh = ((y0 + nh).round() as i32 - y).max(1);
+            out.push((x, y, rw, rh));
+            placed += 1;
+        }
+    }
+    Some(out)
 }
 
 /// Official-measured packing for a 4-node Word cycle with no drawing cache:

@@ -14255,7 +14255,9 @@ fn demo_word_cycle_smartart_narrow_packs_1x4() {
 
 #[cfg(windows)]
 #[test]
-fn demo_word_cycle_smartart_other_count_stays_ni() {
+fn demo_word_cycle_smartart_three_nodes_packs_2_plus_1() {
+    // Official typo 576x259 3-node cycle: same 5:3 2x2 fill-height packing
+    // as the 4-node case, with the third node centered on the second row.
     let src = demo_word_cycle_doc(
         "demo-word-cycle-3",
         &["A", "B", "C"],
@@ -14265,8 +14267,126 @@ fn demo_word_cycle_smartart_other_count_stays_ni() {
         None,
         true,
     );
-    let err = export(&src, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0x15, 0x60, 0x82];
+    assert!(region_has_fill(&rgb, 794, 176, 119, 200, 140, fill), "node A");
+    assert!(region_has_fill(&rgb, 794, 395, 119, 420, 140, fill), "node B");
+    assert!(region_has_fill(&rgb, 794, 286, 259, 310, 280, fill), "node C centered");
+    let mid = pixel(&rgb, 794, 384, 178);
+    assert!(mid[0] > 240 && mid[1] > 240 && mid[2] > 240, "no arrow in gap, got {mid:?}");
+    assert!(region_has_light_text(&rgb, 794, 240, 150, 310, 220), "white label in node A");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_smartart_two_and_five_nodes_match_official_grid() {
+    let fill = [0x15, 0x60, 0x82];
+    // Official typo 576x259 2-node: 2x1 fill-width, nodes ~274x165 at x=97/399, y~163.
+    let src2 = demo_word_cycle_doc(
+        "demo-word-cycle-2",
+        &["A", "B"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let (_, _, rgb2) = decode_png(&export(&src2, "page:1").unwrap());
+    assert!(region_has_fill(&rgb2, 794, 97, 163, 120, 185, fill), "2-node A");
+    assert!(region_has_fill(&rgb2, 794, 399, 163, 420, 185, fill), "2-node B");
+    let mid = pixel(&rgb2, 794, 384, 200);
+    assert!(mid[0] > 240 && mid[1] > 240 && mid[2] > 240, "2-node gap, got {mid:?}");
+
+    // Official typo 576x259 5-node: 3+2 fill-width, first row at x=97/295/493, y~128.
+    let src5 = demo_word_cycle_doc(
+        "demo-word-cycle-5",
+        &["A", "B", "C", "D", "E"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let (_, _, rgb5) = decode_png(&export(&src5, "page:1").unwrap());
+    assert!(region_has_fill(&rgb5, 794, 97, 128, 120, 150, fill), "5-node A");
+    assert!(region_has_fill(&rgb5, 794, 295, 128, 320, 150, fill), "5-node B");
+    assert!(region_has_fill(&rgb5, 794, 493, 128, 515, 150, fill), "5-node C");
+    assert!(region_has_fill(&rgb5, 794, 196, 254, 220, 275, fill), "5-node D centered");
+    assert!(region_has_fill(&rgb5, 794, 394, 254, 420, 275, fill), "5-node E centered");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_list_smartart_matches_cycle_packing() {
+    // Official typo: list and cycle of the same size and count are
+    // pixel-identical 5:3 grids (measured on 1/2/3/4/5-node wide, and 3-node
+    // square/narrow).
+    let src = tmp("demo-word-list-3");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [
+                { "text": "Hello" },
+                { "smartArts": [{
+                    "layout": "list",
+                    "kind": "inline",
+                    "cx": 5486400,
+                    "cy": 2468880,
+                    "points": [{ "text": "A" }, { "text": "B" }, { "text": "C" }]
+                }] }
+            ]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0x15, 0x60, 0x82];
+    assert!(region_has_fill(&rgb, 794, 176, 119, 200, 140, fill), "list A");
+    assert!(region_has_fill(&rgb, 794, 395, 119, 420, 140, fill), "list B");
+    assert!(region_has_fill(&rgb, 794, 286, 259, 310, 280, fill), "list C centered");
+}
+
+#[cfg(windows)]
+#[test]
+fn demo_word_cycle_nine_nodes_and_org_stay_ni() {
+    // Official typo locked 1..=8 cycle/list nodes; 9-node and org were not
+    // typo-identical (org official Export was blank), so they stay NI.
+    let src9 = demo_word_cycle_doc(
+        "demo-word-cycle-9",
+        &["A", "B", "C", "D", "E", "F", "G", "H", "I"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let err9 = export(&src9, "page:1").unwrap_err();
+    assert_eq!(err9.code(), ooxp::ErrorCode::NotImplemented);
+
+    let src_org = tmp("demo-word-org-3");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src_org.to_string_lossy(),
+        "document": {
+            "paragraphs": [
+                { "text": "Hello" },
+                { "smartArts": [{
+                    "layout": "org",
+                    "kind": "inline",
+                    "cx": 5486400,
+                    "cy": 2468880,
+                    "points": [
+                        { "text": "Root" },
+                        { "text": "L", "parent": 0 },
+                        { "text": "R", "parent": 0 }
+                    ]
+                }] }
+            ]
+        }
+    }));
+    let err_org = export(&src_org, "page:1").unwrap_err();
+    assert_eq!(err_org.code(), ooxp::ErrorCode::NotImplemented);
 }
 
 
