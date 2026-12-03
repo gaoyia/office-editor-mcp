@@ -43,6 +43,10 @@ const WRAP_POLYGON_SPACE: i64 = 21600;
 struct RunFonts {
     ascii: String,
     east_asia: String,
+    /// rFonts/@cs; empty means official default Times New Roman when cs is on.
+    cs: String,
+    /// w:cs on. Official uses the cs font slot and szCs (10 pt when szCs is missing).
+    cs_on: bool,
 }
 
 impl Default for RunFonts {
@@ -50,6 +54,8 @@ impl Default for RunFonts {
         Self {
             ascii: "Calibri".into(),
             east_asia: "宋体".into(),
+            cs: String::new(),
+            cs_on: false,
         }
     }
 }
@@ -76,6 +82,39 @@ fn reject_theme_font(name: &str) -> Result<(), Error> {
     }
     Ok(())
 }
+
+/// Official w:cs with no szCs uses 10 pt (sz=20), not the Latin w:sz default.
+const DEFAULT_CS_SZ: u32 = 20;
+const DEFAULT_CS_FONT: &str = "Times New Roman";
+
+fn is_unmeasured_cs_char(ch: char) -> bool {
+    let u = ch as u32;
+    matches!(
+        u,
+        0x0590..=0x05FF
+            | 0x0600..=0x06FF
+            | 0x0700..=0x074F
+            | 0x0750..=0x077F
+            | 0x0780..=0x07BF
+            | 0x07C0..=0x07FF
+            | 0x0800..=0x083F
+            | 0x0840..=0x085F
+            | 0x08A0..=0x08FF
+            | 0xFB1D..=0xFB4F
+            | 0xFB50..=0xFDFF
+            | 0xFE70..=0xFEFF
+            | 0x10800..=0x10FFF
+            | 0x1E800..=0x1E95F
+    )
+}
+
+fn reject_unmeasured_cs_text(fonts: &RunFonts, text: &str) -> Result<(), Error> {
+    if fonts.cs_on && text.chars().any(is_unmeasured_cs_char) {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 
 #[allow(dead_code)]
 pub fn export_page_image(bytes: &[u8], id: &str) -> Result<ExportedMedia, Error> {
@@ -3359,6 +3398,8 @@ fn place_em_marks(
     let mark_fonts = RunFonts {
         ascii: font.into(),
         east_asia: font.into(),
+        cs: String::new(),
+        cs_on: false,
     };
     let mark_face = open_run_face(line.sz, dpi, &mark_fonts.east_asia, false, false)?;
     let Some(ink_cx_px) = mark_face.typo_ink_center_x(glyph) else {
@@ -5053,6 +5094,8 @@ fn apply_list_pack(
         RunFonts {
             ascii: name,
             east_asia: body_fonts.east_asia.clone(),
+            cs: String::new(),
+            cs_on: false,
         }
     } else {
         body_fonts.clone()
@@ -6003,8 +6046,12 @@ fn paragraph_kind(
                 outline,
                 ..
             } => {
-                if (em != EmKind::None || outline) && !floats.is_empty() {
-                    // Official em=dot or outline plus float wrap was not measured.
+                if (em != EmKind::None || outline || fonts.cs_on) && !floats.is_empty() {
+                    // Official em=dot, outline, or w:cs plus float wrap was not measured.
+                    return Err(unsupported());
+                }
+                if fonts.cs_on && flow.frame.is_some() {
+                    // Official w:cs plus a paragraph frame was not measured.
                     return Err(unsupported());
                 }
                 if flow.frame.is_some()
@@ -6037,8 +6084,8 @@ fn paragraph_kind(
                         &flow,
                         &fonts,
                     )?);
-                    if em != EmKind::None || outline {
-                        // Official em=dot or outline plus numbering was not measured.
+                    if em != EmKind::None || outline || fonts.cs_on {
+                        // Official em=dot, outline, or w:cs plus numbering was not measured.
                         return Err(unsupported());
                     }
                 }
@@ -6926,8 +6973,8 @@ fn place_note_def(
                 *y = y.saturating_add(flow.before.max(0)).saturating_add(adv);
             }
             StoryPara::Text(text) => {
-                if text.em != EmKind::None || text.outline {
-                    // Official em=dot or outline in a footnote/endnote body was not measured.
+                if text.em != EmKind::None || text.outline || text.fonts.cs_on {
+                    // Official em=dot, outline, or w:cs in a footnote/endnote body was not measured.
                     return Err(unsupported());
                 }
                 *y = y.saturating_add(text.before_twip.max(0));
@@ -7778,6 +7825,25 @@ fn push_resolved_text(
     {
         return Err(unsupported());
     }
+    if fonts.cs_on
+        && (em != EmKind::None
+            || outline
+            || highlight.is_some()
+            || underline != UnderlineKind::None
+            || strike != StrikeKind::None
+            || vert_align != VertAlign::Baseline
+            || caps
+            || small_caps
+            || vanish
+            || char_spacing_twip != 0
+            || w_scale_pct != 100
+            || has_no_break_hyphen
+            || has_soft_hyphen)
+    {
+        // Official w:cs was measured on a plain run (plus firstLine, wrap, color, bold/italic via bCs/iCs).
+        return Err(unsupported());
+    }
+    reject_unmeasured_cs_text(fonts, &text)?;
     if em != EmKind::None
         && (w_scale_pct != 100
             || caps
@@ -8533,6 +8599,7 @@ fn push_para_parts_with_fields(
                         || strike != StrikeKind::None
                         || em != EmKind::None
                         || outline
+                        || fonts.cs_on
                     {
                         // Official bdo=rtl was measured on a plain run only.
                         return Err(unsupported());
@@ -9975,11 +10042,8 @@ fn parse_plain_rpr(
                 }
             }
             "cs" => {
-                // Official cs=off is pixel-identical to omitted. On (Times New Roman
-                // at ~9.96 pt and a lower baseline) was measured and is not invented.
-                if parse_on_off(child, true)? {
-                    return Err(unsupported());
-                }
+                // Official cs=off is pixel-identical to omitted.
+                fonts.cs_on = parse_on_off(child, true)?;
             }
             // Official outline/shadow/emboss/imprint off is pixel-identical to omitted.
             // Official outline on is a 0.14 pt unfilled glyph stroke in the run color.
@@ -10253,29 +10317,48 @@ fn parse_plain_rpr(
             _ => return Err(unsupported()),
         }
     }
-    if let Some(other) = bold_cs {
-        if *bold_set {
-            if other != *bold {
+    if fonts.cs_on {
+        // Official cs on uses szCs (10 pt / sz=20 when szCs is missing, even if
+        // Latin w:sz is 14 or 28 pt), the cs font slot (Times New Roman when
+        // rFonts/@cs is missing; ascii/hAnsi is ignored), and bCs/iCs (Latin
+        // w:b / w:i are ignored). Typo baseline is the face typo ascent at that
+        // size; a baseline shift is not invented.
+        *sz = sz_cs.unwrap_or(DEFAULT_CS_SZ);
+        *sz_set = true;
+        *bold = bold_cs.unwrap_or(false);
+        *bold_set = true;
+        *italic = italic_cs.unwrap_or(false);
+        *italic_set = true;
+        if fonts.cs.is_empty() {
+            fonts.ascii = DEFAULT_CS_FONT.into();
+        } else {
+            fonts.ascii = fonts.cs.clone();
+        }
+    } else {
+        if let Some(other) = bold_cs {
+            if *bold_set {
+                if other != *bold {
+                    return Err(unsupported());
+                }
+            } else {
+                *bold = other;
+                *bold_set = true;
+            }
+        }
+        if let Some(other) = italic_cs {
+            if *italic_set {
+                if other != *italic {
+                    return Err(unsupported());
+                }
+            } else {
+                *italic = other;
+                *italic_set = true;
+            }
+        }
+        if let Some(other) = sz_cs {
+            if other != *sz {
                 return Err(unsupported());
             }
-        } else {
-            *bold = other;
-            *bold_set = true;
-        }
-    }
-    if let Some(other) = italic_cs {
-        if *italic_set {
-            if other != *italic {
-                return Err(unsupported());
-            }
-        } else {
-            *italic = other;
-            *italic_set = true;
-        }
-    }
-    if let Some(other) = sz_cs {
-        if other != *sz {
-            return Err(unsupported());
         }
     }
     if *vert_align != VertAlign::Baseline {
@@ -10554,7 +10637,11 @@ fn apply_rfonts_attrs(rfonts: &Element, fonts: &mut RunFonts) -> Result<(), Erro
                 reject_theme_font(value)?;
                 fonts.east_asia = value.to_string();
             }
-            "cs" | "hint" => {}
+            "cs" => {
+                reject_theme_font(value)?;
+                fonts.cs = value.to_string();
+            }
+            "hint" => {}
             _ => return Err(unsupported()),
         }
     }
@@ -12108,7 +12195,7 @@ fn render_text_watermark(
                                         &mut em,
 
                                         &mut outline,)?;
-                                        if em != EmKind::None {
+                                        if em != EmKind::None || fonts.cs_on {
                                             return Err(unsupported());
                                         }
                                         saw_rpr = true;
@@ -12146,7 +12233,7 @@ fn render_text_watermark(
                                         &mut em,
 
                                         &mut outline,)?;
-                                        if em != EmKind::None {
+                                        if em != EmKind::None || fonts.cs_on {
                                             return Err(unsupported());
                                         }
                                         saw_rpr = true;
@@ -12165,7 +12252,7 @@ fn render_text_watermark(
         }
     }
     let _ = saw_rpr;
-    if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None {
+    if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
         return Err(unsupported());
     }
     if text.is_empty() {
@@ -15359,7 +15446,7 @@ fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result<(), Error>
     &mut em,
 
     &mut outline,)?;
-    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None {
+    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
         return Err(unsupported());
     }
     if bold_set {
@@ -17601,7 +17688,7 @@ fn apply_style_rpr(rpr: &Element, run: &mut StyleRunDefaults) -> Result<(), Erro
     &mut em,
 
     &mut outline,)?;
-    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None
+    if caps || spacing_twip != 0 || vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on
     {
         return Err(unsupported());
     }
@@ -17674,6 +17761,8 @@ fn typo_width_control(
         let fallback = RunFonts {
             ascii: name.into(),
             east_asia: name.into(),
+            cs: String::new(),
+            cs_on: false,
         };
         if let Ok(w) = typo_width_twip(text, sz, &fallback, dpi, bold, italic) {
             return Ok((w, fallback));
@@ -17759,7 +17848,7 @@ fn first_sdt_run_style(
                 &mut em,
 
                 &mut outline,)?;
-                if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None {
+                if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
                     return Err(unsupported());
                 }
             }
@@ -17803,6 +17892,8 @@ fn push_inline_picture_sdt(
                             let mut fonts = RunFonts {
                                 ascii: String::new(),
                                 east_asia: String::new(),
+                                cs: String::new(),
+                                cs_on: false,
                             };
                             let mut color = [0u8, 0, 0];
                             let mut color_set = false;
@@ -17847,7 +17938,7 @@ fn push_inline_picture_sdt(
                             &mut em,
 
                             &mut outline,)?;
-                            if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None {
+                            if vert_align != VertAlign::Baseline || vanish || small_caps || w_scale_pct != 100 || highlight.is_some() || underline != UnderlineKind::None || strike != StrikeKind::None || em != EmKind::None || fonts.cs_on {
                                 return Err(unsupported());
                             }
                         }

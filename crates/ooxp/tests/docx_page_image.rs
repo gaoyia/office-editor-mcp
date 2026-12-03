@@ -10761,19 +10761,127 @@ fn official_latin_rpr_noops2_match_plain_hello() {
 }
 
 #[cfg(windows)]
+fn inject_cs(src: &std::path::Path, tag: &str, rpr: &str, text: &str) -> std::path::PathBuf {
+    rewrite_document_xml(src, tag, |xml| {
+        let needle = format!("<w:t>{text}</w:t>");
+        let repl = if xml.contains("<w:rPr>") {
+            // If create already wrote rPr, prepend into it.
+            xml.replacen("<w:rPr>", &format!("<w:rPr>{rpr}"), 1)
+        } else {
+            xml.replacen(&needle, &format!("<w:rPr>{rpr}</w:rPr><w:t>{text}</w:t>"), 1)
+        };
+        repl
+    })
+}
+
+#[cfg(windows)]
 #[test]
-fn cs_on_is_not_implemented() {
-    // Official cs on used Times New Roman at ~9.96 pt and a lower baseline.
-    let src = create_text("cs-on-src", "Hello");
-    let doc = rewrite_document_xml(&src, "cs-on", |xml| {
-        xml.replacen(
-            "<w:t>Hello</w:t>",
-            "<w:rPr><w:cs/></w:rPr><w:t>Hello</w:t>",
-            1,
-        )
-    });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+fn cs_on_hello_exports_and_differs_from_plain() {
+    // Official cs on uses Times New Roman at 10 pt (PDF 9.96) with typo
+    // baseline from that face's typo ascent (72+9.36=81.36), not Calibri 11 pt.
+    let src = create_text("cs-on-hello-src", "Hello");
+    let doc = inject_cs(&src, "cs-on-hello", "<w:cs/>", "Hello");
+    let png = export(&doc, "page:1").unwrap();
+    let (_, _, rgb) = decode_png(&png);
+    let (_, _, plain) = decode_png(&export(&src, "page:1").unwrap());
+    assert_ne!(rgb, plain, "cs on should not match omitted Calibri Hello");
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(w > 0 && h > 0, "cs on Hello should paint ink {x},{y},{w},{h}");
+}
+
+#[cfg(windows)]
+#[test]
+fn cs_on_val1_and_true_match_bare_cs() {
+    let src = create_text("cs-on-val-src", "Hello");
+    let bare = inject_cs(&src, "cs-on-bare", "<w:cs/>", "Hello");
+    let val1 = inject_cs(&src, "cs-on-val1", r#"<w:cs w:val="1"/>"#, "Hello");
+    let tru = inject_cs(&src, "cs-on-true", r#"<w:cs w:val="true"/>"#, "Hello");
+    let (_, _, a) = decode_png(&export(&bare, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&val1, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&tru, "page:1").unwrap());
+    assert_eq!(a, b);
+    assert_eq!(a, c);
+}
+
+#[cfg(windows)]
+#[test]
+fn cs_on_cjk_color_wrap_and_firstline_export() {
+    let hello = create_text("cs-on-more-hello-src", "Hello");
+    let cjk_src = create_text("cs-on-cjk-src", "你好");
+    let wrap_src = create_text(
+        "cs-on-wrap-src",
+        "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ",
+    );
+    // color via create then inject cs
+    let color_src = {
+        let p = tmp("cs-on-color-created");
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "create",
+            "path": p.to_string_lossy(),
+            "document": { "paragraphs": [{ "runs": [{ "text": "Hello", "color": "C00000" }] }] }
+        }));
+        p
+    };
+    let cjk = inject_cs(&cjk_src, "cs-on-cjk", "<w:cs/>", "你好");
+    let wrap = inject_cs(&wrap_src, "cs-on-wrap", "<w:cs/>", "AAA BBB CCC DDD EEE FFF GGG HHH III JJJ KKK LLL MMM NNN OOO PPP QQQ RRR SSS TTT UUU VVV WWW XXX YYY ZZZ");
+    let color = inject_cs(&color_src, "cs-on-color", "<w:cs/>", "Hello");
+    let fl = inject_ppr_child(
+        &inject_cs(&hello, "cs-on-fl-run", "<w:cs/>", "Hello"),
+        "cs-on-fl",
+        r#"<w:ind w:firstLine="720"/>"#,
+    );
+    for (doc, label) in [(&cjk, "cjk"), (&wrap, "wrap"), (&color, "color"), (&fl, "firstLine")] {
+        export(doc, "page:1").unwrap_or_else(|e| panic!("{label}: {e}"));
+    }
+    let (_, _, fl_rgb) = decode_png(&export(&fl, "page:1").unwrap());
+    let (_, _, hello_rgb) = decode_png(&export(&inject_cs(&hello, "cs-on-hello-cmp", "<w:cs/>", "Hello"), "page:1").unwrap());
+    let (hx, hy, ..) = ink_box(&hello_rgb, 794, 1123);
+    let (fx, fy, ..) = ink_box(&fl_rgb, 794, 1123);
+    assert_eq!(fy, hy, "firstLine should not move typo y");
+    assert!(fx > hx, "firstLine should shift x right, {fx} vs {hx}");
+}
+
+#[cfg(windows)]
+#[test]
+fn cs_on_bcs_is_bold_and_latin_b_is_ignored() {
+    let src = create_text("cs-on-bcs-src", "Hello");
+    let bcs = inject_cs(&src, "cs-on-bcs", "<w:bCs/><w:cs/>", "Hello");
+    let b_only = inject_cs(&src, "cs-on-b", "<w:b/><w:cs/>", "Hello");
+    let regular = inject_cs(&src, "cs-on-reg", "<w:cs/>", "Hello");
+    let (_, _, bold_rgb) = decode_png(&export(&bcs, "page:1").unwrap());
+    let (_, _, b_rgb) = decode_png(&export(&b_only, "page:1").unwrap());
+    let (_, _, reg) = decode_png(&export(&regular, "page:1").unwrap());
+    assert_eq!(b_rgb, reg, "official w:b without bCs is ignored when cs is on");
+    assert_ne!(bold_rgb, reg, "bCs should paint TNR bold");
+}
+
+#[cfg(windows)]
+#[test]
+fn cs_on_szcs22_exports_and_missing_szcs_ignores_latin_sz() {
+    let src = create_text("cs-on-sz-src", "Hello");
+    let szcs22 = inject_cs(&src, "cs-on-szcs22", r#"<w:sz w:val="22"/><w:szCs w:val="22"/><w:cs/>"#, "Hello");
+    let sz28 = inject_cs(&src, "cs-on-sz28-noszcs", r#"<w:sz w:val="28"/><w:cs/>"#, "Hello");
+    let def = inject_cs(&src, "cs-on-def", "<w:cs/>", "Hello");
+    let (_, _, a) = decode_png(&export(&szcs22, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&sz28, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&def, "page:1").unwrap());
+    assert_eq!(b, c, "missing szCs should stay 10 pt even when Latin sz is 28");
+    assert_ne!(a, c, "explicit szCs=22 should differ from default 10 pt");
+}
+
+#[cfg(windows)]
+#[test]
+fn cs_on_arabic_and_unmeasured_stacks_stay_ni() {
+    let ar_src = create_text("cs-on-ar-src", "مرحبا");
+    let ar = inject_cs(&ar_src, "cs-on-ar", "<w:cs/>", "مرحبا");
+    let hello = create_text("cs-on-ni-src", "Hello");
+    let em = inject_cs(&hello, "cs-on-em", r#"<w:em w:val="dot"/><w:cs/>"#, "Hello");
+    let hl = inject_cs(&hello, "cs-on-hl", r#"<w:highlight w:val="yellow"/><w:cs/>"#, "Hello");
+    for (doc, label) in [(&ar, "arabic"), (&em, "cs+em"), (&hl, "cs+highlight")] {
+        let err = export(doc, "page:1").unwrap_err();
+        assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "{label}");
+    }
 }
 
 #[cfg(windows)]
