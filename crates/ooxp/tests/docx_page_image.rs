@@ -9076,16 +9076,180 @@ fn trailing_page_break_follow_uses_its_own_firstline_box() {
 }
 
 #[cfg(windows)]
+fn page_has_no_ink(rgb: &[u8]) -> bool {
+    rgb.chunks(3).all(|p| p == [255, 255, 255])
+}
+
+#[cfg(windows)]
 #[test]
-fn trailing_column_break_plus_follow_is_still_unsupported() {
-    // Official trailing type=column plus a following paragraph in a
-    // single-column section is not typo-identical to type=page: Follow
-    // starts on the second typo line of the new page. Do not invent that
-    // packing here.
+fn trailing_column_break_then_follow_starts_on_the_second_typo_line() {
+    // Official: trailing type=column then Follow in the same section.
+    // Page 2 reserves one typo line with no ink; Follow starts at
+    // typo 72.024, 95.9 as its own first typo line.
     let src = two_para_text("trail-col-follow-src", "A", "Follow");
     let doc = append_break_after_first_run(&src, "trail-col-follow", "column");
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_hello_world_starts_world_on_the_second_typo_line() {
+    let src = two_para_text("trail-col-hw-src", "Hello", "World");
+    let doc = append_break_after_first_run(&src, "trail-col-hw", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_at_end_of_document_emits_a_blank_second_page() {
+    // Official: trailing type=column at end of the document is two
+    // pages; page 2 has no visible ink. Unlike trailing type=page.
+    let src = create_text("trail-col-end-src", "A");
+    let doc = append_break_after_first_run(&src, "trail-col-end", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert!(page_has_no_ink(&rgb2), "official page 2 has no visible ink");
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_then_section_emits_a_blank_page_before_b() {
+    // Official: trailing type=column on the last paragraph of section 1
+    // plus a nextPage section to B is three pages: A, a blank page, B
+    // at the top of page 3.
+    let split = two_section_doc("trail-col-sect-b-src", "A", "B");
+    let doc = append_break_after_first_run(&split, "trail-col-sect-b", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    let (_, _, rgb3) = decode_png(&export(&doc, "page:3").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert!(page_has_no_ink(&rgb2), "official page 2 is blank");
+    assert_text_starts_at(&rgb3, 96, 114, 96);
+    let err = export(&doc, "page:4").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_follow_then_section_is_three_pages() {
+    // Official: A, trailing type=column, Follow, then B: Follow on the
+    // second typo line of page 2; B at the top of page 3.
+    let src = tmp("trail-col-follow-sect-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "Follow"}, {"text": "B"}] }
+    }));
+    let follow = para_id_at(&src, 1);
+    let split = apply_ops(
+        &src,
+        json!([{ "op": "insertSection", "id": follow, "type": "nextPage" }]),
+    );
+    let doc = append_break_after_first_run(&split, "trail-col-follow-sect", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    let (_, _, rgb3) = decode_png(&export(&doc, "page:3").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    assert_text_starts_at(&rgb3, 96, 114, 96);
+    let err = export(&doc, "page:4").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_keeps_firstline_on_a_and_follow_at_the_margin() {
+    // Official: A firstLine 720 at 144 on page 1; the reserved typo
+    // line uses the rest box (no ink); Follow default at 96 on the
+    // second typo line.
+    let src = two_para_text("trail-col-a-fl-src", "A", "Follow");
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(&src, json!([{ "op": "setParaFormat", "id": a, "firstLine": 720 }]));
+    let doc = append_break_after_first_run(&fmt, "trail-col-a-fl", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 144);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_follow_uses_its_own_firstline_box() {
+    // Official: Follow firstLine 720 typo x 108.02 (ink 144) on the
+    // second typo line of page 2.
+    let src = two_para_text("trail-col-fl-follow-src", "A", "Follow");
+    let follow = para_id_at(&src, 1);
+    let fmt = apply_ops(
+        &src,
+        json!([{ "op": "setParaFormat", "id": follow, "firstLine": 720 }]),
+    );
+    let doc = append_break_after_first_run(&fmt, "trail-col-fl-follow", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_left_indent_on_a_does_not_move_follow() {
+    // Official: A left 720 at 144; Follow default at 96 on the second typo line.
+    let src = two_para_text("trail-col-a-left-src", "A", "Follow");
+    let a = para_id_at(&src, 0);
+    let fmt = apply_ops(&src, json!([{ "op": "setParaFormat", "id": a, "left": 720 }]));
+    let doc = append_break_after_first_run(&fmt, "trail-col-a-left", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 144);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_follow_uses_its_own_left_indent() {
+    let src = two_para_text("trail-col-follow-left-src", "A", "Follow");
+    let follow = para_id_at(&src, 1);
+    let fmt = apply_ops(&src, json!([{ "op": "setParaFormat", "id": follow, "left": 720 }]));
+    let doc = append_break_after_first_run(&fmt, "trail-col-follow-left", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+fn trailing_column_break_then_two_following_paras_stack_on_page_two() {
+    // Official: Follow at typo 95.9, C at typo 109.34 on page 2.
+    let src = tmp("trail-col-follow-c-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}, {"text": "Follow"}, {"text": "C"}] }
+    }));
+    let doc = append_break_after_first_run(&src, "trail-col-follow-c", "column");
+    let (_, _, rgb1) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, rgb2) = decode_png(&export(&doc, "page:2").unwrap());
+    assert_text_starts_at(&rgb1, 96, 114, 96);
+    assert_text_starts_at(&rgb2, 114, 132, 96);
+    assert_text_starts_at(&rgb2, 132, 150, 96);
+    let err = export(&doc, "page:3").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::IdNotFound);
 }
 
 #[cfg(windows)]
