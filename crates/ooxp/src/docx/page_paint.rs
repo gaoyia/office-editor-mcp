@@ -6398,8 +6398,26 @@ fn super_sz(sz: u32) -> u32 {
 /// Official default 11 pt only: superscript baseline is raised 4 pt, subscript lowered 1 pt.
 const VERT_ALIGN_SUPER_RAISE_TWIP: i64 = 80;
 const VERT_ALIGN_SUB_LOWER_TWIP: i64 = 20;
-/// Official default 11 pt only: small-caps lowercase is 9 pt (18 half-points), not 80% or super_sz.
+/// Official default 11 pt: small-caps lowercase is 9 pt (18 half-points).
 const SMALL_CAPS_SZ: u32 = 18;
+
+/// Official ExportAsFixedFormat: lowercase small-caps paints as uppercase at
+/// round(run_sz * 4/5) half-points on the run typo baseline. Uppercase ASCII
+/// and spaces stay run_sz. Measured at 11/14/15/16/18/20 pt (22→18, 28→22,
+/// 30→24, 32→26, 36→29, 40→32). 4*run_sz is never a halfway tie.
+fn small_caps_reduced_sz(run_sz: u32) -> Result<u32, Error> {
+    if run_sz == 0 {
+        return Err(unsupported());
+    }
+    if run_sz == DEFAULT_SZ {
+        return Ok(SMALL_CAPS_SZ);
+    }
+    let reduced = ((4u64 * u64::from(run_sz) + 2) / 5) as u32;
+    if reduced == 0 {
+        return Err(unsupported());
+    }
+    Ok(reduced)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VertAlign {
@@ -6450,10 +6468,14 @@ fn vert_align_top_twip(
         VertAlign::Sub => VERT_ALIGN_SUB_LOWER_TWIP,
         VertAlign::SameBaseline => 0,
     };
-    if body_sz != DEFAULT_SZ {
-        return Err(unsupported());
-    }
-    if align == VertAlign::SameBaseline && paint_sz != SMALL_CAPS_SZ {
+    if align == VertAlign::SameBaseline {
+        // Official typo ascent match at the run baseline; measured with the
+        // reduced small-caps size, not only the 11 pt → 9 pt pair.
+        if paint_sz != small_caps_reduced_sz(body_sz)? {
+            return Err(unsupported());
+        }
+    } else if body_sz != DEFAULT_SZ {
+        // Official superscript/subscript y-offset is measured at 11 pt only.
         return Err(unsupported());
     }
     let body = open_run_face(body_sz, dpi, &fonts.ascii, bold, italic)?;
@@ -7873,14 +7895,11 @@ fn push_resolved_text(
         if outline {
             return Err(unsupported());
         }
-        if sz != DEFAULT_SZ {
-            return Err(unsupported());
-        }
         if text.contains('\t') || text.contains('\n') || text.contains('\u{0c}') || text.contains('\u{0e}') {
             return Err(unsupported());
         }
         return push_small_caps_parts(
-            parts, &text, fonts, color, color_set, bold, bold_set, italic, italic_set, sz_set, fonts_set,
+            parts, &text, sz, fonts, color, color_set, bold, bold_set, italic, italic_set, sz_set, fonts_set,
         );
     }
     let text = if caps { apply_caps_ascii(&text)? } else { text };
@@ -7920,6 +7939,7 @@ fn push_resolved_text(
 fn push_small_caps_parts(
     parts: &mut Vec<InlinePart>,
     text: &str,
+    sz: u32,
     fonts: &RunFonts,
     color: [u8; 3],
     color_set: bool,
@@ -7930,8 +7950,10 @@ fn push_small_caps_parts(
     sz_set: bool,
     fonts_set: bool,
 ) -> Result<(), Error> {
-    // Official 11 pt: already-uppercase ASCII stays 11 pt; lowercase ASCII becomes
-    // uppercase at 9 pt on the same typo baseline; a space stays 11 pt.
+    // Official: already-uppercase ASCII stays at run_sz; lowercase ASCII becomes
+    // uppercase at small_caps_reduced_sz(run_sz) on the same typo baseline; a
+    // space stays at run_sz. Measured at 11/14/15/16/18/20 pt.
+    let reduced = small_caps_reduced_sz(sz)?;
     let mut buf = String::new();
     let mut buf_small = false;
     let flush = |parts: &mut Vec<InlinePart>, buf: &mut String, small: bool| {
@@ -7941,7 +7963,7 @@ fn push_small_caps_parts(
         let chunk = std::mem::take(buf);
         parts.push(InlinePart::Text {
             text: chunk,
-            sz: if small { SMALL_CAPS_SZ } else { DEFAULT_SZ },
+            sz: if small { reduced } else { sz },
             fonts: fonts.clone(),
             color,
             color_set,
@@ -7952,7 +7974,7 @@ fn push_small_caps_parts(
             sz_set,
             fonts_set,
             super_script: false,
-            line_sz: DEFAULT_SZ,
+            line_sz: sz,
             char_spacing_twip: 0,
             has_no_break_hyphen: false,
             has_soft_hyphen: false,
@@ -10379,9 +10401,6 @@ fn parse_plain_rpr(
         return Err(unsupported());
     }
     if *small_caps {
-        if *sz != DEFAULT_SZ {
-            return Err(unsupported());
-        }
         if *caps || *spacing_twip != 0 || *vert_align != VertAlign::Baseline {
             return Err(unsupported());
         }

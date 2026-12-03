@@ -10168,18 +10168,136 @@ fn small_caps_abc_paints_nine_point_uppercase() {
 
 #[cfg(windows)]
 #[test]
-fn small_caps_at_16pt_is_not_implemented() {
-    // Official size is measured at default 11 pt only; other sizes stay NI.
-    let src = create_text("smallcaps-16pt-src", "Hello");
-    let doc = rewrite_document_xml(&src, "smallcaps-16pt", |xml| {
+fn small_caps_hello_at_16pt_keeps_uppercase_and_shrinks_lowercase() {
+    // Official 16 pt: H stays 16 pt; ELLO is 13 pt (round(32*4/5)=26) starting
+    // at the typo end of H (~109.3 px), same typo baseline as 16 pt Hello.
+    let src = create_text("smallcaps-16-hello-src", "Hello");
+    let doc = rewrite_document_xml(&src, "smallcaps-16-hello", |xml| {
         xml.replacen(
             "<w:t>Hello</w:t>",
             r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:smallCaps/></w:rPr><w:t>Hello</w:t>"#,
             1,
         )
     });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 132, 96);
+    assert_text_starts_at_from(&rgb, 96, 132, 109, 109);
+    let base = rewrite_document_xml(&src, "smallcaps-16-hello-base", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    assert!(
+        sy >= by,
+        "13 pt letters should not rise above the 16 pt body top, body_y={by} small_y={sy}"
+    );
+    assert!(
+        sy + sh <= by + bh + 1,
+        "16 pt small-caps should keep the body baseline, body_bot={} small_bot={}",
+        by + bh,
+        sy + sh
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_abc_at_16pt_paints_thirteen_point_uppercase() {
+    // Official 16 pt: abc becomes ABC at 13 pt on the 16 pt typo baseline.
+    let src = create_text("smallcaps-16-abc-src", "abc");
+    let doc = rewrite_document_xml(&src, "smallcaps-16-abc", |xml| {
+        xml.replacen(
+            "<w:t>abc</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:smallCaps/></w:rPr><w:t>abc</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 132, 96);
+    let sixteen = rewrite_document_xml(&src, "smallcaps-16-abc-16", |xml| {
+        xml.replacen(
+            "<w:t>abc</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>ABC</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, sixteen_rgb) = decode_png(&export(&sixteen, "page:1").unwrap());
+    let (_, ey, _, eh) = ink_box(&sixteen_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    assert!(
+        sh < eh,
+        "13 pt small-caps should be shorter than 16 pt ABC, sixteen_h={eh} small_h={sh}"
+    );
+    assert!(
+        sy + sh <= ey + eh + 1,
+        "13 pt ink should not drop past the 16 pt baseline, sixteen_bot={} small_bot={}",
+        ey + eh,
+        sy + sh
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_upper_at_16pt_matches_plain_16pt() {
+    // Official: already-uppercase 16 pt smallCaps is typo-identical to plain 16 pt ABC.
+    let src = create_text("smallcaps-16-upper-src", "ABC");
+    let sc = rewrite_document_xml(&src, "smallcaps-16-upper", |xml| {
+        xml.replacen(
+            "<w:t>ABC</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:smallCaps/></w:rPr><w:t>ABC</w:t>"#,
+            1,
+        )
+    });
+    let plain = rewrite_document_xml(&src, "smallcaps-16-upper-plain", |xml| {
+        xml.replacen(
+            "<w:t>ABC</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>ABC</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    assert_eq!(sc_rgb, plain_rgb, "16 pt smallCaps ABC should match plain 16 pt ABC");
+}
+
+#[cfg(windows)]
+#[test]
+fn small_caps_abc_at_20pt_paints_sixteen_point_uppercase() {
+    // Official 20 pt: round(40*4/5)=32, abc becomes 16 pt ABC on the 20 pt baseline.
+    let src = create_text("smallcaps-20-abc-src", "abc");
+    let doc = rewrite_document_xml(&src, "smallcaps-20-abc", |xml| {
+        xml.replacen(
+            "<w:t>abc</w:t>",
+            r#"<w:rPr><w:sz w:val="40"/><w:szCs w:val="40"/><w:smallCaps/></w:rPr><w:t>abc</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 140, 96);
+    let twenty = rewrite_document_xml(&src, "smallcaps-20-abc-20", |xml| {
+        xml.replacen(
+            "<w:t>abc</w:t>",
+            r#"<w:rPr><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr><w:t>ABC</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, twenty_rgb) = decode_png(&export(&twenty, "page:1").unwrap());
+    let (_, ey, _, eh) = ink_box(&twenty_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    assert!(
+        sh < eh,
+        "16 pt small-caps should be shorter than 20 pt ABC, twenty_h={eh} small_h={sh}"
+    );
+    assert!(
+        sy + sh <= ey + eh + 1,
+        "16 pt ink should not drop past the 20 pt baseline, twenty_bot={} small_bot={}",
+        ey + eh,
+        sy + sh
+    );
 }
 
 
