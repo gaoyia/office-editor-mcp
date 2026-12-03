@@ -1480,9 +1480,13 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
                     &line.fonts,
                     line.bold,
                     line.italic,
+                    line.word_wrap_off,
                 )?
             };
-            reject_if_word_wrap_off(line.word_wrap_off, section, &rows)?;
+            if line.word_wrap_off && first_w != rest_w {
+                // Official typo was measured on default indents only.
+                return Err(unsupported());
+            }
             let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
             if n <= 0 {
                 return Err(unsupported());
@@ -3185,6 +3189,10 @@ fn typo_rows_of_text(
         // Wrapping plus character spacing, hyphen marks, vertAlign, or w:w was not official-exported.
         return Err(unsupported());
     }
+    if line.word_wrap_off && first_w != rest_w {
+        // Official typo was measured on default indents only.
+        return Err(unsupported());
+    }
     let rows = wrap_text_lines_var(
         &line.text,
         line.sz,
@@ -3194,8 +3202,8 @@ fn typo_rows_of_text(
         &line.fonts,
         line.bold,
         line.italic,
+        line.word_wrap_off,
     )?;
-    reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
     Ok(rows)
 }
 
@@ -3718,6 +3726,7 @@ fn layout_page_break_text(
             &line.fonts,
             line.bold,
             line.italic,
+            line.word_wrap_off,
         )?;
         reject_if_word_wrap_off(line.word_wrap_off, section, &rows)?;
         let n = rows.len();
@@ -3824,6 +3833,7 @@ fn layout_trailing_column_break_text(
         &line.fonts,
         line.bold,
         line.italic,
+                    line.word_wrap_off,
     )?;
     reject_if_word_wrap_off(line.word_wrap_off, pre, &rows)?;
     let n = rows.len();
@@ -3955,6 +3965,7 @@ fn layout_column_break_text(
             &line.fonts,
             line.bold,
             line.italic,
+            line.word_wrap_off,
         )?;
         reject_if_word_wrap_off(line.word_wrap_off, section, &rows)?;
         if rows.len() != 1 {
@@ -4932,6 +4943,7 @@ fn wrap_text_lines(
     fonts: &RunFonts,
     bold: bool,
     italic: bool,
+    word_wrap_off: bool,
 ) -> Result<Vec<String>, Error> {
     if text.contains('\n') {
         if text.split('\n').any(|seg| seg.is_empty()) {
@@ -4940,7 +4952,7 @@ fn wrap_text_lines(
         let mut out = Vec::new();
         for seg in text.split('\n') {
             out.extend(wrap_text_lines(
-                seg, sz, body_w_twip, dpi, fonts, bold, italic,
+                seg, sz, body_w_twip, dpi, fonts, bold, italic, word_wrap_off,
             )?);
         }
         return Ok(out);
@@ -4975,6 +4987,20 @@ fn wrap_text_lines(
             i += 1;
             continue;
         }
+        // Official typo: wordWrap=off breaks at the line extent, mid-word, and
+        // does not hyphenate. A single Latin word wider than the line also
+        // breaks at the last fitting character whether wordWrap is on or off
+        // (official 150 X's default/on/off are pixel-identical).
+        if word_wrap_off || last_space.filter(|&sp| sp >= start).is_none() {
+            if i > start {
+                let line: String = chars[start..i].iter().collect();
+                lines.push(line);
+                start = i;
+                last_space = None;
+                continue;
+            }
+            return Err(unsupported());
+        }
         if let Some(sp) = last_space.filter(|&sp| sp >= start) {
             let line: String = chars[start..=sp].iter().collect();
             if line.trim().is_empty() {
@@ -4984,29 +5010,6 @@ fn wrap_text_lines(
             start = sp + 1;
             last_space = None;
             i = start;
-            if start >= chars.len() {
-                break;
-            }
-            if chars[start] != ' ' {
-                let mut j = start;
-                while j < chars.len() && chars[j] != ' ' {
-                    j += 1;
-                }
-                let word: String = chars[start..j].iter().collect();
-                if typo_width_mixed(&word, &ascii, east.as_ref()) + autospace_extra_px(&word, sz, dpi, AutoSpace::default()) > max_w {
-                    // 整词超宽：若是东亚则按字切，拉丁词仍 NI（与历史一致）。
-                    if !word.chars().any(is_east_asia_char) {
-                        return Err(unsupported());
-                    }
-                }
-            }
-            continue;
-        }
-        if i > start && (is_east_asia_char(chars[i]) || is_east_asia_char(chars[i - 1])) {
-            let line: String = chars[start..i].iter().collect();
-            lines.push(line);
-            start = i;
-            last_space = None;
             continue;
         }
         return Err(unsupported());
@@ -5030,6 +5033,7 @@ fn wrap_text_lines_var(
     fonts: &RunFonts,
     bold: bool,
     italic: bool,
+    word_wrap_off: bool,
 ) -> Result<Vec<String>, Error> {
     if text.contains('\n') {
         if text.split('\n').any(|seg| seg.is_empty()) {
@@ -5040,22 +5044,22 @@ fn wrap_text_lines_var(
         for seg in text.split('\n') {
             if use_first {
                 out.extend(wrap_text_lines_var(
-                    seg, sz, first_w, rest_w, dpi, fonts, bold, italic,
+                    seg, sz, first_w, rest_w, dpi, fonts, bold, italic, word_wrap_off,
                 )?);
                 use_first = false;
             } else {
                 // Official: typo lines after w:br use the rest box (same as wrap).
                 out.extend(wrap_text_lines(
-                    seg, sz, rest_w, dpi, fonts, bold, italic,
+                    seg, sz, rest_w, dpi, fonts, bold, italic, word_wrap_off,
                 )?);
             }
         }
         return Ok(out);
     }
     if first_w == rest_w {
-        return wrap_text_lines(text, sz, first_w, dpi, fonts, bold, italic);
+        return wrap_text_lines(text, sz, first_w, dpi, fonts, bold, italic, word_wrap_off);
     }
-    let first_rows = wrap_text_lines(text, sz, first_w, dpi, fonts, bold, italic)?;
+    let first_rows = wrap_text_lines(text, sz, first_w, dpi, fonts, bold, italic, word_wrap_off)?;
     let first_line = first_rows[0].clone();
     if first_rows.len() == 1 {
         return Ok(first_rows);
@@ -5064,7 +5068,7 @@ fn wrap_text_lines_var(
     if rest.is_empty() {
         return Ok(vec![first_line]);
     }
-    let mut rest_rows = wrap_text_lines(rest, sz, rest_w, dpi, fonts, bold, italic)?;
+    let mut rest_rows = wrap_text_lines(rest, sz, rest_w, dpi, fonts, bold, italic, word_wrap_off)?;
     let mut out = vec![first_line];
     out.append(&mut rest_rows);
     Ok(out)
@@ -9055,8 +9059,10 @@ fn explicit_break_segments(text: &str) -> usize {
 }
 
 fn reject_if_word_wrap_off(off: bool, source: &str, rows: &[String]) -> Result<(), Error> {
-    // Official wordWrap on/off is pixel-identical on a short unwrapped Hello.
-    // Overflow instead of wrapping was not official-exported.
+    // Official typo: wordWrap on/off is pixel-identical on a short unwrapped
+    // Hello. On a wrapping Latin line, val=0 still wraps but breaks mid-word
+    // at the line extent (measured). Body text uses wrap_text_lines.
+    // Unmeasured stacks (table cells, page/column-break text, float) stay NI.
     if off && rows.len() > explicit_break_segments(source) {
         return Err(unsupported());
     }
@@ -10877,11 +10883,11 @@ fn place_comment_balloons(
             };
             let body = def.text.clone();
             let author_rows =
-                wrap_text_lines(&author, COMMENT_AUTHOR_SZ, inner_w, dpi, &fonts, true, false)?;
+                wrap_text_lines(&author, COMMENT_AUTHOR_SZ, inner_w, dpi, &fonts, true, false, false)?;
             let text_rows = if body.trim().is_empty() {
                 Vec::new()
             } else {
-                wrap_text_lines(&body, COMMENT_TEXT_SZ, inner_w, dpi, &fonts, false, false)?
+                wrap_text_lines(&body, COMMENT_TEXT_SZ, inner_w, dpi, &fonts, false, false, false)?
             };
             let author_adv = line_advance_twip(COMMENT_AUTHOR_SZ)?;
             let text_adv = line_advance_twip(COMMENT_TEXT_SZ)?;
@@ -14808,6 +14814,7 @@ fn cell_paras_height(
                     &line.fonts,
                     line.bold,
                     line.italic,
+                    line.word_wrap_off,
                 )?;
                 reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
                 let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
@@ -15049,6 +15056,7 @@ fn place_table_cells(
                         &line.fonts,
                         line.bold,
                         line.italic,
+                    line.word_wrap_off,
                     )?;
                     reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
                     let adv = cell_line_box_spaced(line.sz, line.line)?;

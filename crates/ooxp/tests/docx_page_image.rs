@@ -10888,15 +10888,59 @@ fn autospace_de_on_cjk_lat_cjk_inserts_two_gaps() {
 
 #[cfg(windows)]
 #[test]
-fn word_wrap_off_wrapping_text_is_not_implemented() {
-    // Official wordWrap=off is identical on a short Hello; overflow instead of
-    // wrapping was not official-exported.
+fn word_wrap_off_breaks_mid_word_at_the_line_extent() {
+    // Official typo (ExportAsFixedFormat, 96 dpi): wordWrap omitted equals
+    // val=1 (word wrap). val=0 still wraps to two typo lines, but breaks the
+    // overflowing word at the line extent ("Hel" / "lo"), with no hyphen.
+    // First-line ink is wider (official right edge 697 vs 674).
     let long = "Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello";
     let src = create_text("wordwrap-off-wrap-src", long);
-    assert!(export(&src, "page:1").is_ok());
-    let doc = inject_ppr_child(&src, "wordwrap-off-wrap", r#"<w:wordWrap w:val="0"/>"#);
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let on = inject_ppr_child(&src, "wordwrap-on-wrap", r#"<w:wordWrap w:val="1"/>"#);
+    let off = inject_ppr_child(&src, "wordwrap-off-wrap", r#"<w:wordWrap w:val="0"/>"#);
+    let (_, _, def_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let (_, _, on_rgb) = decode_png(&export(&on, "page:1").unwrap());
+    let (_, _, off_rgb) = decode_png(&export(&off, "page:1").unwrap());
+    assert_eq!(on_rgb, def_rgb, "official typo: wordWrap=1 equals omitted");
+    let (dx, dy, dw, dh) = ink_box(&def_rgb, 794, 1123);
+    let (ox, oy, ow, oh) = ink_box(&off_rgb, 794, 1123);
+    assert_eq!(ox, dx);
+    assert!((oy as i32 - dy as i32).abs() <= 1, "same typo top, def_y={dy} off_y={oy}");
+    assert!((oh as i32 - dh as i32).abs() <= 2, "two typo lines, def_h={dh} off_h={oh}");
+    assert!(
+        ow >= dw + 20 && ow <= dw + 26,
+        "off first line should be officially ~23 px wider, def_w={dw} off_w={ow}"
+    );
+    assert!(
+        (ox + ow).abs_diff(697) <= 2,
+        "official off first-line right edge is 697, got {}",
+        ox + ow
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn long_latin_word_breaks_at_the_line_extent() {
+    // Official typo: a Latin word wider than the content box breaks at the
+    // last fitting character. default, wordWrap=1, and wordWrap=0 are
+    // pixel-identical (150 X's → two typo lines, first-line right edge 697).
+    let long = "X".repeat(150);
+    let src = create_text("wordwrap-xxxx-src", &long);
+    let on = inject_ppr_child(&src, "wordwrap-xxxx-on", r#"<w:wordWrap w:val="1"/>"#);
+    let off = inject_ppr_child(&src, "wordwrap-xxxx-off", r#"<w:wordWrap w:val="0"/>"#);
+    let (_, _, def_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let (_, _, on_rgb) = decode_png(&export(&on, "page:1").unwrap());
+    let (_, _, off_rgb) = decode_png(&export(&off, "page:1").unwrap());
+    assert_eq!(on_rgb, def_rgb);
+    assert_eq!(off_rgb, def_rgb);
+    let (x, y, w, h) = ink_box(&def_rgb, 794, 1123);
+    assert_eq!(x, 96);
+    assert!((97..=101).contains(&y), "typo top, y={y}");
+    assert!(
+        (x + w).abs_diff(697) <= 2,
+        "official first-line right edge is 697, got {}",
+        x + w
+    );
+    assert!(h >= 20, "two typo lines, h={h}");
 }
 
 #[cfg(windows)]
