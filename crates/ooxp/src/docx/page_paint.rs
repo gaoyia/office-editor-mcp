@@ -534,7 +534,8 @@ enum FrameWrap {
 enum FrameHAnchor {
     Margin,
     Page,
-    /// Official dropCap+around typo at body start is typo-identical to margin 0.
+    /// Official typo at the body origin (dropCap+around, and a measured
+    /// rectangular wrap) is typo-identical to margin with the same x.
     Text,
 }
 
@@ -542,8 +543,17 @@ enum FrameHAnchor {
 enum FrameVAnchor {
     Margin,
     Page,
-    /// Official dropCap+around typo at body start is typo-identical to margin 0.
+    /// Official typo at the body origin is typo-identical to margin with the same y.
     Text,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FrameXAlign {
+    Offset,
+    /// Official typo: typo_left = margin + (body_w - frame_w) / 2, hAnchor=margin.
+    Center,
+    /// Official typo: typo_left = margin + body_w - frame_w, hAnchor=margin.
+    Right,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -555,6 +565,7 @@ struct ParaFrame {
     v_space: i64,
     x_twip: i64,
     y_twip: i64,
+    x_align: FrameXAlign,
     h_anchor: FrameHAnchor,
     v_anchor: FrameVAnchor,
     /// Official dropCap+around with no explicit w/h uses the typo width
@@ -2102,8 +2113,11 @@ fn layout_story(
                         current_page(&pages),
                         margin_left,
                         margin_top,
+                        body_w,
                         page_w,
                         page_h,
+                        y,
+                        at_page_top,
                         dpi,
                     )?;
                     continue;
@@ -2484,6 +2498,10 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
     let mut y_twip = None;
     let mut h_anchor = None;
     let mut v_anchor = None;
+    let mut x_align = None;
+    let mut y_align = None;
+    let mut anchor_lock = None;
+    let mut h_rule = None;
     let mut drop_cap = None;
     let mut lines = None;
     for (name, value) in el.attrs.iter() {
@@ -2594,6 +2612,43 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
                     _ => return Err(unsupported()),
                 });
             }
+            "xAlign" => {
+                if x_align.is_some() {
+                    return Err(unsupported());
+                }
+                x_align = Some(match value.as_str() {
+                    "left" | "center" | "right" => value.as_str(),
+                    _ => return Err(unsupported()),
+                });
+            }
+            "yAlign" => {
+                if y_align.is_some() {
+                    return Err(unsupported());
+                }
+                y_align = Some(match value.as_str() {
+                    "top" => value.as_str(),
+                    _ => return Err(unsupported()),
+                });
+            }
+            "anchorLock" => {
+                if anchor_lock.is_some() {
+                    return Err(unsupported());
+                }
+                // Official typo of true on the measured rectangle is a no-op.
+                match value.as_str() {
+                    "true" | "false" | "1" | "0" | "on" | "off" => anchor_lock = Some(value.as_str()),
+                    _ => return Err(unsupported()),
+                }
+            }
+            "hRule" => {
+                if h_rule.is_some() {
+                    return Err(unsupported());
+                }
+                h_rule = Some(match value.as_str() {
+                    "exact" | "auto" | "atLeast" => value.as_str(),
+                    _ => return Err(unsupported()),
+                });
+            }
             _ => return Err(unsupported()),
         }
     }
@@ -2607,7 +2662,11 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
         || x_twip.is_some()
         || y_twip.is_some()
         || h_anchor.is_some()
-        || v_anchor.is_some();
+        || v_anchor.is_some()
+        || x_align.is_some()
+        || y_align.is_some()
+        || anchor_lock.is_some()
+        || h_rule.is_some();
     // Official dropCap=none, and official drop/margin with only optional
     // lines, are typo-identical to omitted when no wrap or geometry is set.
     if !has_geom {
@@ -2645,6 +2704,10 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
             }
             _ => return Err(unsupported()),
         };
+        if x_align.is_some() || y_align.is_some() || anchor_lock.is_some() || h_rule.is_some() {
+            // Official drop typo-extent did not measure these attrs.
+            return Err(unsupported());
+        }
         return Ok(Some(ParaFrame {
             wrap: FrameWrap::Around,
             w_twip: 0,
@@ -2653,6 +2716,7 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
             v_space: 0,
             x_twip,
             y_twip,
+            x_align: FrameXAlign::Offset,
             h_anchor,
             v_anchor,
             typo_extent: true,
@@ -2662,15 +2726,36 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
         // Official dropCap with explicit w/h or other unmeasured stacks.
         return Err(unsupported());
     }
-    let (Some(wrap), Some(w_twip), Some(h_twip), Some(x_twip), Some(y_twip), Some(h_anchor), Some(v_anchor)) =
-        (wrap, w_twip, h_twip, x_twip, y_twip, h_anchor, v_anchor)
+    let (Some(wrap), Some(w_twip), Some(h_twip), Some(h_anchor), Some(v_anchor)) =
+        (wrap, w_twip, h_twip, h_anchor, v_anchor)
     else {
         return Err(unsupported());
     };
-    if matches!(h_anchor, FrameHAnchor::Text) || matches!(v_anchor, FrameVAnchor::Text) {
-        // General hAnchor/vAnchor=text without official drop typo-extent packing.
+    // Official typo of hRule=exact when h is set is a no-op. auto without
+    // h is official-hash-identical to h=1440 on the short follow packing
+    // but the height would not show if follow only needs one beside-line;
+    // do not invent auto height. atLeast is unmeasured.
+    match h_rule {
+        None | Some("exact") => {}
+        _ => return Err(unsupported()),
+    }
+    let (x_twip, x_align) = match (x_twip, x_align) {
+        (Some(x), None) => (x, FrameXAlign::Offset),
+        (None, Some("left")) => (0, FrameXAlign::Offset),
+        (None, Some("center")) => (0, FrameXAlign::Center),
+        (None, Some("right")) => (0, FrameXAlign::Right),
+        _ => return Err(unsupported()),
+    };
+    if !matches!(x_align, FrameXAlign::Offset) && !matches!(h_anchor, FrameHAnchor::Margin) {
+        // Official center/right typo was measured only with hAnchor=margin.
         return Err(unsupported());
     }
+    let y_twip = match (y_twip, y_align) {
+        (Some(y), None) => y,
+        (None, Some("top")) => 0,
+        _ => return Err(unsupported()),
+    };
+    let _ = anchor_lock;
     Ok(Some(ParaFrame {
         wrap,
         w_twip,
@@ -2679,6 +2764,7 @@ fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error> {
         v_space: v_space.unwrap_or(0),
         x_twip,
         y_twip,
+        x_align,
         h_anchor,
         v_anchor,
         typo_extent: false,
@@ -2692,8 +2778,11 @@ fn stash_frame_para(
     page_index: usize,
     margin_left: i64,
     margin_top: i64,
+    body_w: i64,
     page_w: i64,
     page_h: i64,
+    story_y: i64,
+    at_page_top: bool,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let frame = line.frame.ok_or_else(unsupported)?;
@@ -2729,9 +2818,36 @@ fn stash_frame_para(
         None | Some(AlignPara::Left) => {}
         _ => return Err(unsupported()),
     }
-    let typo_left = match frame.h_anchor {
-        FrameHAnchor::Margin | FrameHAnchor::Text => margin_left.saturating_add(frame.x_twip),
-        FrameHAnchor::Page => frame.x_twip,
+    if (matches!(frame.h_anchor, FrameHAnchor::Text)
+        || matches!(frame.v_anchor, FrameVAnchor::Text))
+        && (!at_page_top || story_y != margin_top)
+    {
+        // Official text-anchor typo was measured only at the body origin.
+        return Err(unsupported());
+    }
+    let (frame_w, frame_h) = if frame.typo_extent {
+        official_dropcap_typo_extent(line, dpi)?
+    } else {
+        (frame.w_twip, frame.h_twip)
+    };
+    let typo_left = match (frame.h_anchor, frame.x_align) {
+        (FrameHAnchor::Margin | FrameHAnchor::Text, FrameXAlign::Offset) => {
+            margin_left.saturating_add(frame.x_twip)
+        }
+        (FrameHAnchor::Page, FrameXAlign::Offset) => frame.x_twip,
+        (FrameHAnchor::Margin, FrameXAlign::Center) => {
+            if frame_w > body_w {
+                return Err(unsupported());
+            }
+            margin_left.saturating_add((body_w.saturating_sub(frame_w)) / 2)
+        }
+        (FrameHAnchor::Margin, FrameXAlign::Right) => {
+            if frame_w > body_w {
+                return Err(unsupported());
+            }
+            margin_left.saturating_add(body_w.saturating_sub(frame_w))
+        }
+        _ => return Err(unsupported()),
     };
     let typo_top = match frame.v_anchor {
         FrameVAnchor::Margin | FrameVAnchor::Text => margin_top.saturating_add(frame.y_twip),
@@ -2740,11 +2856,6 @@ fn stash_frame_para(
     if typo_left < 0 || typo_top < 0 {
         return Err(unsupported());
     }
-    let (frame_w, frame_h) = if frame.typo_extent {
-        official_dropcap_typo_extent(line, dpi)?
-    } else {
-        (frame.w_twip, frame.h_twip)
-    };
     let right = typo_left.saturating_add(frame_w);
     let bottom = typo_top.saturating_add(frame_h);
     if right > page_w || bottom > page_h {

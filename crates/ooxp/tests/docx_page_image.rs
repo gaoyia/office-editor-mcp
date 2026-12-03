@@ -14381,20 +14381,240 @@ fn framepr_dropcap_unmeasured_stacks_stay_ni() {
 
 #[cfg(windows)]
 #[test]
-fn framepr_hanchor_text_is_not_implemented() {
-    let src = create_two_text("framepr-hanchor-text-src", "Hello", FRAMEPR_FOLLOW);
-    let doc = inject_ppr_child_at(
-        &src,
-        0,
-        "framepr-hanchor-text",
-        concat!(
-            r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
-            r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
-            r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+fn framepr_text_anchors_and_align_noops_match_around() {
+    // Official typo at the body origin: hAnchor/vAnchor=text, xAlign=left,
+    // yAlign=top, anchorLock, and hRule=exact (when h is set) are typo-identical
+    // to the already-landed margin around packing.
+    let src = create_two_text("framepr-alias-src", "Hello", FRAMEPR_FOLLOW);
+    let base = inject_ppr_child_at(&src, 0, "framepr-alias-base", FRAMEPR_AROUND);
+    let (_, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        (
+            "hanchor-text",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+            ),
         ),
+        (
+            "vanchor-text",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="text"/>"#,
+            ),
+        ),
+        (
+            "both-text",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="text" w:vAnchor="text"/>"#,
+            ),
+        ),
+        (
+            "xalign-left",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:xAlign="left" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "yalign-top",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="top""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "anchorlock",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin" w:anchorLock="true"/>"#,
+            ),
+        ),
+        (
+            "hrule-exact",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin" w:hRule="exact"/>"#,
+            ),
+        ),
+    ] {
+        let doc = inject_ppr_child_at(&src, 0, &format!("framepr-alias-{tag}"), child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, brgb, "official typo should match around-margin: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_text_anchor_x720_matches_around_x720() {
+    // Official typo of hAnchor=text with x=720 at the body origin is typo-identical
+    // to the already-landed margin x=720 packing.
+    let src = create_two_text("framepr-text-x720-src", "Hello", FRAMEPR_FOLLOW);
+    let child_margin = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="720" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let child_text = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="720" w:y="0""#,
+        r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+    );
+    let base = inject_ppr_child_at(&src, 0, "framepr-text-x720-base", child_margin);
+    let doc = inject_ppr_child_at(&src, 0, "framepr-text-x720", child_text);
+    let (_, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, brgb, "hAnchor=text x=720 should typo-match margin x=720");
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_xalign_center_matches_measured_x() {
+    // Official typo of xAlign=center, hAnchor=margin: typo_left = margin +
+    // (body_w - frame_w) / 2. On default A4 that is x=3793 (Hello at 261.65 pt).
+    let src = create_two_text("framepr-xalign-center-src", "Hello", FRAMEPR_FOLLOW);
+    let explicit = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="3793" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let aligned = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="center" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let base = inject_ppr_child_at(&src, 0, "framepr-xalign-center-x", explicit);
+    let doc = inject_ppr_child_at(&src, 0, "framepr-xalign-center", aligned);
+    let (w, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, brgb, "xAlign=center should typo-match x=(body_w-w)/2");
+    assert!(
+        has_ink_in(&brgb, w, 340, 96, 370, 120),
+        "centered Hello typo should sit near 261.65 pt (~349 px)"
+    );
+    assert!(
+        has_ink_in(&brgb, w, 90, 96, 140, 120),
+        "follow typo should start at the left typo origin beside the centered frame"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_xalign_right_matches_measured_x() {
+    // Official typo of xAlign=right, hAnchor=margin: typo_left = margin +
+    // body_w - frame_w. On default A4 that is x=7586 (Hello at 451.3 pt).
+    let src = create_two_text("framepr-xalign-right-src", "Hello", FRAMEPR_FOLLOW);
+    let explicit = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="7586" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let aligned = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="right" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let base = inject_ppr_child_at(&src, 0, "framepr-xalign-right-x", explicit);
+    let doc = inject_ppr_child_at(&src, 0, "framepr-xalign-right", aligned);
+    let (w, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(rgb, brgb, "xAlign=right should typo-match x=body_w-w");
+    assert!(
+        has_ink_in(&brgb, w, 590, 96, 640, 120),
+        "right-aligned Hello typo should sit near 451.3 pt (~602 px)"
+    );
+    assert!(
+        has_ink_in(&brgb, w, 90, 96, 140, 120),
+        "follow typo should start at the left typo origin beside the right-aligned frame"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn framepr_unmeasured_align_stacks_stay_ni() {
+    let src = create_two_text("framepr-unmeasured-src", "Hello", FRAMEPR_FOLLOW);
+    for (tag, child) in [
+        (
+            "hrule-auto-no-h",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin" w:hRule="auto"/>"#,
+            ),
+        ),
+        (
+            "hrule-auto-with-h",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin" w:hRule="auto"/>"#,
+            ),
+        ),
+        (
+            "xalign-inside",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:xAlign="inside" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "yalign-center",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="center""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "x-and-xalign",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:xAlign="left" w:y="0""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "y-and-yalign",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0" w:yAlign="top""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "xalign-center-text",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:xAlign="center" w:y="0""#,
+                r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "xalign-center-page",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:xAlign="center" w:y="0""#,
+                r#" w:hAnchor="page" w:vAnchor="margin"/>"#,
+            ),
+        ),
+    ] {
+        let doc = inject_ppr_child_at(&src, 0, &format!("framepr-unmeasured-{tag}"), child);
+        let err = export(&doc, "page:1").unwrap_err();
+        assert_eq!(
+            err.code(),
+            ooxp::ErrorCode::NotImplemented,
+            "unmeasured framePr stack should stay NI: {tag}"
+        );
+    }
 }
 
 
