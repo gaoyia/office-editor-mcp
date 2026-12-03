@@ -12555,29 +12555,190 @@ fn official_latin_markup_noops_match_plain_hello() {
 
 #[cfg(windows)]
 #[test]
-fn bidi_on_is_not_implemented() {
-    // Official bidi on packs Hello at the right of the content box; do not invent it.
+fn bidi_on_packs_to_the_right_start_edge() {
+    // Official typo: bare bidi, val=1, val=on, and jc=left+bidi on a short
+    // unwrapped Latin Hello are typo-identical. The letters pack to the
+    // RTL start edge (physical right). This is not invented as jc=right:
+    // official jc=right keeps a trailing Export space on the right, and
+    // w:ind left does not move LTR right-aligned text, but on a bidi
+    // paragraph it is start indent (physical right).
     let src = create_text("bidi-on-src", "Hello");
-    let doc = inject_ppr_child(&src, "bidi-on", "<w:bidi/>");
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let bidi = inject_ppr_child(&src, "bidi-on", "<w:bidi/>");
+    let val1 = inject_ppr_child(&src, "bidi-val1", r#"<w:bidi w:val="1"/>"#);
+    let on = inject_ppr_child(&src, "bidi-val-on", r#"<w:bidi w:val="on"/>"#);
+    let left = inject_ppr_child(&src, "bidi-jc-left", r#"<w:jc w:val="left"/><w:bidi/>"#);
+    let png = export(&bidi, "page:1").unwrap();
+    let (w, h, rgb) = decode_png(&png);
+    assert_eq!((w, h), (794, 1123));
+    for (tag, doc) in [("val1", &val1), ("on", &on), ("jc-left", &left)] {
+        let (_, _, other) = decode_png(&export(doc, "page:1").expect(tag));
+        assert_eq!(other, rgb, "{tag} should typo-match bare bidi");
+    }
+    let (x, y, bw, bh) = ink_box(&rgb, w, h);
+    assert!(
+        (660..680).contains(&x) && (98..104).contains(&y) && bw >= 28 && bh >= 8,
+        "bidi Hello should pack to the right, got ink=({x},{y},{bw},{bh})"
+    );
+    let jc_right = inject_ppr_child(&src, "bidi-cmp-jc-right", r#"<w:jc w:val="right"/>"#);
+    let (_, _, rrgb) = decode_png(&export(&jc_right, "page:1").unwrap());
+    let (rx, ry, rw, rh) = ink_box(&rrgb, w, h);
+    assert_eq!(
+        (x, y),
+        (rx, ry),
+        "bidi start-edge typo origin should match jc=right origin; size may differ by official Export space"
+    );
+    let _ = (rw, rh);
 }
 
 #[cfg(windows)]
 #[test]
-fn rtl_on_is_not_implemented() {
-    // Official rtl on used a ~9.96 pt face and a lower baseline; do not invent it.
+fn bidi_jc_and_start_indent_follow_rtl_edges() {
+    let src = create_text("bidi-jc-src", "Hello");
+    let hello = export(&src, "page:1").unwrap();
+    let (_, _, hello_rgb) = decode_png(&hello);
+    let (hx, hy, hw, hh) = ink_box(&hello_rgb, 794, 1123);
+    let right_bidi = inject_ppr_child(&src, "jc-right-bidi", r#"<w:jc w:val="right"/><w:bidi/>"#);
+    let (_, _, rb) = decode_png(&export(&right_bidi, "page:1").unwrap());
+    let (x, y, bw, bh) = ink_box(&rb, 794, 1123);
+    assert_eq!(
+        (x, y, bw, bh),
+        (hx, hy, hw, hh),
+        "jc=right+bidi (RTL end) should typo-match left-aligned Hello"
+    );
+    let center = inject_ppr_child(&src, "jc-center", r#"<w:jc w:val="center"/>"#);
+    let center_bidi =
+        inject_ppr_child(&src, "jc-center-bidi", r#"<w:jc w:val="center"/><w:bidi/>"#);
+    let (_, _, c) = decode_png(&export(&center, "page:1").unwrap());
+    let (_, _, cb) = decode_png(&export(&center_bidi, "page:1").unwrap());
+    assert_eq!(c, cb, "jc=center+bidi should typo-match jc=center");
+    let ind_bidi =
+        inject_ppr_child(&src, "ind-left-bidi", r#"<w:ind w:left="720"/><w:bidi/>"#);
+    let ind_right = inject_ppr_child(
+        &src,
+        "ind-left-jc-right",
+        r#"<w:ind w:left="720"/><w:jc w:val="right"/>"#,
+    );
+    let (_, _, ib) = decode_png(&export(&ind_bidi, "page:1").unwrap());
+    let (_, _, ir) = decode_png(&export(&ind_right, "page:1").unwrap());
+    let (bx, by, bbw, bbh) = ink_box(&ib, 794, 1123);
+    let (rx, ry, _, _) = ink_box(&ir, 794, 1123);
+    assert_eq!(by, ry, "start-indent bidi should stay on the same typo line");
+    assert_eq!(
+        bx,
+        rx - 48,
+        "w:ind left=720 on bidi is start indent (36 pt / 48 px at 96 dpi) off the right; LTR jc=right is unmoved"
+    );
+    assert!(bbw >= 28 && bbh >= 8);
+}
+
+#[cfg(windows)]
+#[test]
+fn rtl_on_matches_measured_cs_on() {
+    // Official typo of w:rtl / w:rtl val=1 on a short Latin Hello is
+    // typo-identical to w:cs (Times New Roman, 10 pt when szCs is missing).
     let src = create_text("rtl-on-src", "Hello");
-    let doc = rewrite_document_xml(&src, "rtl-on", |xml| {
+    let rtl = rewrite_document_xml(&src, "rtl-on", |xml| {
         xml.replacen(
             "<w:t>Hello</w:t>",
             "<w:rPr><w:rtl/></w:rPr><w:t>Hello</w:t>",
             1,
         )
     });
-    let err = export(&doc, "page:1").unwrap_err();
+    let val1 = rewrite_document_xml(&src, "rtl-val1", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:rtl w:val="1"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let cs = rewrite_document_xml(&src, "rtl-cs-on", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:rPr><w:cs/></w:rPr><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let (_, _, a) = decode_png(&export(&rtl, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&val1, "page:1").unwrap());
+    let (_, _, c) = decode_png(&export(&cs, "page:1").unwrap());
+    assert_eq!(a, b, "rtl val=1 should typo-match bare rtl");
+    assert_eq!(a, c, "rtl on should typo-match measured w:cs");
+}
+
+#[cfg(windows)]
+#[test]
+fn dir_rtl_on_latin_hello_is_a_noop() {
+    // Official typo of dir=rtl on a short unwrapped left-aligned Latin Hello
+    // is typo-identical to omitted. Glyphs are not mirrored or reversed.
+    let src = create_text("dir-rtl-src", "Hello");
+    let doc = rewrite_document_xml(&src, "dir-rtl", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:dir w:val="rtl"><w:r><w:t>Hello</w:t></w:r></w:dir>"#,
+            1,
+        )
+    });
+    let (_, _, a) = decode_png(&export(&src, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(a, b, "dir=rtl Hello should typo-match plain Hello");
+}
+
+#[cfg(windows)]
+#[test]
+fn bidi_rtl_dir_unmeasured_stacks_are_not_implemented() {
+    let hello = create_text("bidi-ni-hello", "Hello");
+    let wrap = create_text(
+        "bidi-ni-wrap",
+        "This line is intentionally long enough that it should not fit on one A4 content width at Calibri eleven point without wrapping in Word.",
+    );
+    let arabic = create_text("bidi-ni-ar", "مرحبا");
+    for (tag, src, child) in [
+        (
+            "bidi-wrap",
+            &wrap,
+            "<w:bidi/>",
+        ),
+        (
+            "bidi-arabic",
+            &arabic,
+            "<w:bidi/>",
+        ),
+        (
+            "bidi-firstline",
+            &hello,
+            r#"<w:ind w:firstLine="720"/><w:bidi/>"#,
+        ),
+        (
+            "bidi-right-ind",
+            &hello,
+            r#"<w:ind w:right="720"/><w:bidi/>"#,
+        ),
+    ] {
+        let doc = inject_ppr_child(src, tag, child);
+        let err = export(&doc, "page:1").unwrap_err();
+        assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "{tag}");
+    }
+    let rtl_cs_off = rewrite_document_xml(&hello, "rtl-cs-off", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:rtl/><w:cs w:val="0"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let err = export(&rtl_cs_off, "page:1").unwrap_err();
+    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let dir_ar = rewrite_document_xml(&arabic, "dir-rtl-ar", |xml| {
+        xml.replacen(
+            "<w:r><w:t>مرحبا</w:t></w:r>",
+            r#"<w:dir w:val="rtl"><w:r><w:t>مرحبا</w:t></w:r></w:dir>"#,
+            1,
+        )
+    });
+    let err = export(&dir_ar, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
+
+
 
 #[cfg(windows)]
 #[test]
@@ -14141,20 +14302,6 @@ fn framepr_hanchor_text_is_not_implemented() {
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
 
-#[cfg(windows)]
-#[test]
-fn dir_rtl_is_not_implemented() {
-    let src = create_text("dir-rtl-src", "Hello");
-    let doc = rewrite_document_xml(&src, "dir-rtl", |xml| {
-        xml.replacen(
-            "<w:r><w:t>Hello</w:t></w:r>",
-            r#"<w:dir w:val="rtl"><w:r><w:t>Hello</w:t></w:r></w:dir>"#,
-            1,
-        )
-    });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
-}
 
 #[cfg(windows)]
 #[test]

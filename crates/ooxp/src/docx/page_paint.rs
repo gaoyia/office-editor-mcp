@@ -1412,13 +1412,7 @@ fn para_first_need(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i64,
                 // Official framed paragraphs are out of typo flow.
                 return Ok(0);
             }
-            let _ = indent_boxes(
-                0,
-                body_w,
-                line.indent_twip,
-                line.indent_first_delta,
-                line.indent_right,
-            )?;
+            let _ = indent_boxes_of(line, 0, body_w)?;
             let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
             Ok(line
                 .before_twip
@@ -1458,13 +1452,7 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
             if line.frame.is_some() {
                 return Ok(0);
             }
-            let (_, _, first_w, rest_w) = indent_boxes(
-                0,
-                body_w,
-                line.indent_twip,
-                line.indent_first_delta,
-                line.indent_right,
-            )?;
+            let (_, _, first_w, rest_w) = indent_boxes_of(line, 0, body_w)?;
             let section = first_section_text(&line.text);
             let rows = if section.contains('\t') {
                 if section.contains('\n') {
@@ -1484,6 +1472,7 @@ fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i6
                     line.word_wrap_off,
                 )?
             };
+            reject_bidi_wrap(line, &rows)?;
             if line.word_wrap_off && first_w != rest_w {
                 // Official typo was measured on default indents only.
                 return Err(unsupported());
@@ -1826,6 +1815,10 @@ fn layout_story(
         }
         match para {
             StoryPara::Empty(flow) => {
+                if flow.bidi {
+                    // Official bidi on an empty paragraph was not measured.
+                    return Err(unsupported());
+                }
                 if flow.pbdr.is_some() {
                     // Official empty-paragraph pBdr was not measured in this batch.
                     return Err(unsupported());
@@ -2139,13 +2132,8 @@ fn layout_story(
                     )?;
                     continue;
                 }
-                let (first_left, rest_left, first_w, rest_w) = indent_boxes(
-                    col_left,
-                    paint_w,
-                    line.indent_twip,
-                    line.indent_first_delta,
-                    line.indent_right,
-                )?;
+                reject_unmeasured_bidi(line)?;
+                let (first_left, rest_left, first_w, rest_w) = indent_boxes_of(line, col_left, paint_w)?;
                 let content_right = first_left.saturating_add(first_w);
                 if line.text.contains('\u{0c}') || line.text.contains('\u{0e}') {
                     if line.pbdr.is_some() {
@@ -3211,6 +3199,7 @@ fn typo_rows_of_text(
         line.italic,
         line.word_wrap_off,
     )?;
+    reject_bidi_wrap(line, &rows)?;
     Ok(rows)
 }
 
@@ -3387,7 +3376,7 @@ fn place_text_row(
         dpi,
         line.bold,
         line.italic,
-        line.jc,
+        resolve_bidi_jc(line.jc, line.bidi),
     )?;
     let (paint_sz, top_twip) = if line.vert_align == VertAlign::Baseline {
         (line.sz, y)
@@ -3736,6 +3725,7 @@ fn layout_page_break_text(
             line.word_wrap_off,
         )?;
         reject_if_word_wrap_off(line.word_wrap_off, section, &rows)?;
+                    reject_bidi_wrap(line, &rows)?;
         let n = rows.len();
         if n == 0 {
             return Err(unsupported());
@@ -3843,6 +3833,7 @@ fn layout_trailing_column_break_text(
                     line.word_wrap_off,
     )?;
     reject_if_word_wrap_off(line.word_wrap_off, pre, &rows)?;
+                    reject_bidi_wrap(line, &rows)?;
     let n = rows.len();
     if n == 0 || n > 1 {
         // Wrapping plus a trailing column break was not official-exported.
@@ -3919,6 +3910,9 @@ fn layout_column_break_text(
     body_limit: &dyn Fn(&[Page]) -> i64,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    if line.bidi {
+        return Err(unsupported());
+    }
     if line.text.contains('\t') || line.text.contains('\u{0c}') || line.text.contains('\n') {
         return Err(unsupported());
     }
@@ -3951,13 +3945,7 @@ fn layout_column_break_text(
                 margin_top,
             )?;
         }
-        let (first_left, rest_left, first_w, rest_w) = indent_boxes(
-            *col_left,
-            col_w,
-            line.indent_twip,
-            line.indent_first_delta,
-            line.indent_right,
-        )?;
+        let (first_left, rest_left, first_w, rest_w) = indent_boxes_of(line, *col_left, col_w)?;
         let (base_first_left, base_first_w) = if si == 0 {
             (first_left, first_w)
         } else {
@@ -3975,6 +3963,7 @@ fn layout_column_break_text(
             line.word_wrap_off,
         )?;
         reject_if_word_wrap_off(line.word_wrap_off, section, &rows)?;
+                    reject_bidi_wrap(line, &rows)?;
         if rows.len() != 1 {
             // Wrap overflow inside a column, or wrapping plus a column
             // break, was not official-exported.
@@ -5109,6 +5098,85 @@ fn indent_boxes(
     Ok((first_left, rest_left, first_w, rest_w))
 }
 
+fn indent_boxes_of(
+    line: &PendingText,
+    origin_left: i64,
+    origin_width: i64,
+) -> Result<(i64, i64, i64, i64), Error> {
+    if line.bidi {
+        // Official typo: w:ind left/start on a bidi paragraph is start indent
+        // (physical right). firstLine/hanging/right indent were not measured.
+        if line.indent_first_delta != 0 || line.indent_right != 0 {
+            return Err(unsupported());
+        }
+        indent_boxes(
+            origin_left,
+            origin_width,
+            0,
+            0,
+            line.indent_twip.max(0),
+        )
+    } else {
+        indent_boxes(
+            origin_left,
+            origin_width,
+            line.indent_twip,
+            line.indent_first_delta,
+            line.indent_right,
+        )
+    }
+}
+
+fn resolve_bidi_jc(jc: Option<AlignPara>, bidi: bool) -> Option<AlignPara> {
+    if !bidi {
+        return jc;
+    }
+    match jc {
+        None | Some(AlignPara::Left) => Some(AlignPara::Right),
+        Some(AlignPara::Right) => Some(AlignPara::Left),
+        other => other,
+    }
+}
+
+fn bidi_text_allowed(text: &str) -> bool {
+    // Official typo was measured on a short unwrapped Latin Hello.
+    !text.is_empty() && text.chars().all(|ch| ch.is_ascii_alphabetic())
+}
+
+fn reject_unmeasured_bidi(line: &PendingText) -> Result<(), Error> {
+    if !line.bidi {
+        return Ok(());
+    }
+    if !bidi_text_allowed(&line.text)
+        || line.indent_first_delta != 0
+        || line.indent_right != 0
+        || line.frame.is_some()
+        || line.pbdr.is_some()
+        || line.list_marker.is_some()
+        || line.fonts.cs_on
+        || line.word_wrap_off
+        || line.shd_fill.is_some()
+        || line.highlight.is_some()
+        || line.em != EmKind::None
+        || line.outline
+        || line.text.contains('\t')
+        || line.text.contains('\n')
+        || line.text.contains('\u{0c}')
+        || line.text.contains('\u{0e}')
+        || matches!(line.jc, Some(AlignPara::Both) | Some(AlignPara::Distribute))
+    {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn reject_bidi_wrap(line: &PendingText, rows: &[String]) -> Result<(), Error> {
+    if line.bidi && rows.len() != 1 {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 struct ListMarker {
     text: String,
@@ -5328,6 +5396,8 @@ struct PendingText {
     sz_set: bool,
     fonts_set: bool,
     jc: Option<AlignPara>,
+    /// Official typo: w:bidi on packs a short unwrapped Latin run to the RTL start edge.
+    bidi: bool,
     indent_first_delta: i64,
     indent_right: i64,
     shd_fill: Option<[u8; 3]>,
@@ -5381,6 +5451,8 @@ struct ParaFlow {
     keep_lines: bool,
     widow_control: bool,
     jc: Option<AlignPara>,
+    /// Official typo: w:bidi on a short unwrapped Latin body para packs to the RTL start edge.
+    bidi: bool,
     /// firstLine (positive) or -hanging. First typo line starts at left + this delta.
     indent_first_delta: i64,
     indent_right: i64,
@@ -5416,6 +5488,7 @@ impl Default for ParaFlow {
             keep_lines: false,
             widow_control: true,
             jc: None,
+            bidi: false,
             indent_first_delta: 0,
             indent_right: 0,
             word_wrap_off: false,
@@ -6213,6 +6286,7 @@ fn paragraph_kind(
                 sz_set,
                 fonts_set,
                 jc: flow.jc,
+                bidi: flow.bidi,
                 indent_first_delta: flow.indent_first_delta,
                 indent_right: flow.indent_right,
                 shd_fill: flow.shd_fill,
@@ -7124,8 +7198,8 @@ fn place_note_def(
                 *y = y.saturating_add(flow.before.max(0)).saturating_add(adv);
             }
             StoryPara::Text(text) => {
-                if text.em != EmKind::None || text.outline || text.fonts.cs_on {
-                    // Official em=dot, outline, or w:cs in a footnote/endnote body was not measured.
+                if text.em != EmKind::None || text.outline || text.fonts.cs_on || text.bidi {
+                    // Official em=dot, outline, w:cs, or bidi in a footnote/endnote body was not measured.
                     return Err(unsupported());
                 }
                 *y = y.saturating_add(text.before_twip.max(0));
@@ -8252,6 +8326,7 @@ fn push_para_parts_with_fields(
     let mut pending: Vec<&Element> = p.element_children().collect();
     let mut i = 0;
     let mut reverse_next_run = false;
+    let mut dir_rtl_noop = false;
     while i < pending.len() {
         let child = pending[i];
         if child.local_name() == "bdo" && accept_bdo(child)? {
@@ -8277,6 +8352,35 @@ fn push_para_parts_with_fields(
             }
             pending.splice(i..=i, kids);
             reverse_next_run = true;
+            continue;
+        }
+        if child.local_name() == "dir" {
+            // Official typo of dir=rtl on a short unwrapped left-aligned Latin
+            // Hello is typo-identical to omitted. Do not invent glyph
+            // mirroring, reversing, or unmeasured stacks.
+            let rtl = accept_dir(child)?;
+            if rtl {
+                if reverse_next_run || dir_rtl_noop {
+                    return Err(unsupported());
+                }
+                if !para_jc_is_left_or_default(p) {
+                    return Err(unsupported());
+                }
+                let others_ok = p.element_children().all(|sib| {
+                    let name = sib.local_name();
+                    name == "pPr" || std::ptr::eq(sib, child)
+                });
+                if !others_ok {
+                    return Err(unsupported());
+                }
+                let kids: Vec<&Element> = child.element_children().collect();
+                if kids.len() != 1 || kids[0].local_name() != "r" {
+                    return Err(unsupported());
+                }
+                dir_rtl_noop = true;
+            }
+            let kids: Vec<&Element> = child.element_children().collect();
+            pending.splice(i..=i, kids);
             continue;
         }
         if let Some(inners) = unwrap_inline_markup(child)? {
@@ -8829,6 +8933,31 @@ fn push_para_parts_with_fields(
                     pending_text = pending_text.chars().rev().collect();
                     reverse_next_run = false;
                 }
+                if dir_rtl_noop {
+                    if handled_field
+                        || !saw_text
+                        || caps
+                        || spacing_twip != 0
+                        || has_no_break_hyphen
+                        || has_soft_hyphen
+                        || vert_align != VertAlign::Baseline
+                        || vanish
+                        || small_caps
+                        || w_scale_pct != 100
+                        || highlight.is_some()
+                        || underline != UnderlineKind::None
+                        || strike != StrikeKind::None
+                        || em != EmKind::None
+                        || outline
+                        || fonts.cs_on
+                    {
+                        return Err(unsupported());
+                    }
+                    if !bidi_text_allowed(&pending_text) {
+                        return Err(unsupported());
+                    }
+                    dir_rtl_noop = false;
+                }
                 if !handled_field && saw_text {
                     push_resolved_text(
                         parts,
@@ -8853,7 +8982,7 @@ fn push_para_parts_with_fields(
     if open.is_some() {
         return Err(unsupported());
     }
-    if reverse_next_run {
+    if reverse_next_run || dir_rtl_noop {
         return Err(unsupported());
     }
     Ok(())
@@ -9343,12 +9472,13 @@ fn reject_unmeasured_ppr_noops(
 }
 
 
-fn accept_dir_ltr(el: &Element) -> Result<(), Error> {
+fn accept_dir(el: &Element) -> Result<bool, Error> {
     if el.attrs.iter().any(|(name, _)| local_of(name) != "val") {
         return Err(unsupported());
     }
     match el.attr_local("val").unwrap_or("") {
-        "ltr" => Ok(()),
+        "ltr" => Ok(false),
+        "rtl" => Ok(true),
         _ => Err(unsupported()),
     }
 }
@@ -9683,7 +9813,10 @@ fn accept_tbl_pr_ex_noop(el: &Element) -> Result<(), Error> {
 fn unwrap_inline_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>, Error> {
     Ok(Some(match el.local_name() {
         "dir" => {
-            accept_dir_ltr(el)?;
+            // Official typo of dir=ltr/rtl on a short Latin Hello is handled
+            // in push_para_parts_with_fields; unwrap here so the pre-walk
+            // sees the inner run.
+            let _ = accept_dir(el)?;
             el.element_children().collect()
         }
         "bdo" => {
@@ -10132,11 +10265,12 @@ fn parse_plain_ppr(
                 mirror_indents = parse_on_off(child, true)?;
             }
             "bidi" => {
-                // Official bidi=off is pixel-identical to omitted. On (RTL pack)
-                // was measured and is not invented.
-                if parse_on_off(child, true)? {
-                    return Err(unsupported());
-                }
+                // Official bidi=off is typo-identical to omitted. On packs a
+                // short unwrapped Latin Hello to the RTL start edge (physical
+                // right). jc left/omitted is start; jc=right is end (physical
+                // left); jc=center stays center. w:ind left/start is start
+                // indent (physical right). Unmeasured stacks stay NI.
+                flow.bidi = parse_on_off(child, true)?;
             }
             "pStyle" => {
                 if child.element_children().next().is_some() {
@@ -10290,6 +10424,8 @@ fn parse_plain_rpr(
     theme: Option<(&Package, &str)>,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
+    let mut rtl_on = false;
+    let mut cs_seen = false;
     let mut bold_cs: Option<bool> = None;
     let mut italic_cs: Option<bool> = None;
     for child in rpr.element_children() {
@@ -10326,15 +10462,15 @@ fn parse_plain_rpr(
                 let _ = parse_on_off(child, true)?;
             }
             "rtl" => {
-                // Official rtl=off is pixel-identical to omitted. On (a different
-                // font and baseline) was measured and is not invented.
-                if parse_on_off(child, true)? {
-                    return Err(unsupported());
-                }
+                // Official rtl=off is typo-identical to omitted. Official rtl=on
+                // on a short Latin Hello is typo-identical to w:cs (Times New
+                // Roman, 10 pt when szCs is missing).
+                rtl_on = parse_on_off(child, true)?;
             }
             "cs" => {
                 // Official cs=off is pixel-identical to omitted.
                 fonts.cs_on = parse_on_off(child, true)?;
+                cs_seen = true;
             }
             // Official outline/shadow/emboss/imprint off is pixel-identical to omitted.
             // Official outline on is a 0.14 pt unfilled glyph stroke in the run color.
@@ -10641,6 +10777,13 @@ fn parse_plain_rpr(
             }
             _ => return Err(unsupported()),
         }
+    }
+    if rtl_on {
+        if cs_seen && !fonts.cs_on {
+            // Official rtl on plus explicit cs=off was not measured.
+            return Err(unsupported());
+        }
+        fonts.cs_on = true;
     }
     if fonts.cs_on {
         // Official cs on uses szCs (10 pt / sz=20 when szCs is missing, even if
@@ -14135,6 +14278,10 @@ fn push_pending_float_text(
         return Err(unsupported());
     }
     let measured = text.trim_end_matches(' ');
+    if line.bidi {
+        // Official bidi plus float wrap was not measured.
+        return Err(unsupported());
+    }
     let left_twip = align_text_left(
         gx,
         gw,
@@ -14368,13 +14515,7 @@ fn layout_text_with_floats(
         // was not measured with float wrap.
         return Err(unsupported());
     }
-    let (first_left, rest_left, first_w, rest_w) = indent_boxes(
-        margin_left,
-        body_w,
-        line.indent_twip,
-        line.indent_first_delta,
-        line.indent_right,
-    )?;
+    let (first_left, rest_left, first_w, rest_w) = indent_boxes_of(line, margin_left, body_w)?;
     let adv = text_line_advance_twip(line)?;
     let first_lead = line.before_twip.max(0);
     ensure_space(
@@ -15091,14 +15232,11 @@ fn cell_paras_height(
                     .saturating_add(flow.after.max(0));
             }
             CellPara::Text(line) => {
+                    if line.bidi {
+                        return Err(unsupported());
+                    }
                 let inner = inner_cell_width(col_w, table, 0)?;
-                let (_, _, first_w, rest_w) = indent_boxes(
-                    0,
-                    inner,
-                    line.indent_twip,
-                    line.indent_first_delta,
-                    line.indent_right,
-                )?;
+                let (_, _, first_w, rest_w) = indent_boxes_of(line, 0, inner)?;
                 let rows = wrap_text_lines_var(
                     &line.text,
                     line.sz,
@@ -15111,6 +15249,7 @@ fn cell_paras_height(
                     line.word_wrap_off,
                 )?;
                 reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
+                    reject_bidi_wrap(line, &rows)?;
                 let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
                 if n <= 0 {
                     return Err(unsupported());
@@ -15335,15 +15474,12 @@ fn place_table_cells(
                         .saturating_add(flow.after.max(0));
                 }
                 CellPara::Text(line) => {
+                    if line.bidi {
+                        return Err(unsupported());
+                    }
                     let inner = inner_cell_width(col_w, table, 0)?;
                     let origin_left = cell_left.saturating_add(table.margin_left.max(0));
-                    let (first_left, rest_left, first_w, rest_w) = indent_boxes(
-                        origin_left,
-                        inner,
-                        line.indent_twip,
-                        line.indent_first_delta,
-                        line.indent_right,
-                    )?;
+                    let (first_left, rest_left, first_w, rest_w) = indent_boxes_of(line, origin_left, inner)?;
                     let rows = wrap_text_lines_var(
                         &line.text,
                         line.sz,
@@ -15356,6 +15492,7 @@ fn place_table_cells(
                     line.word_wrap_off,
                     )?;
                     reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
+                    reject_bidi_wrap(line, &rows)?;
                     let adv = cell_line_box_spaced(line.sz, line.line)?;
                     y = y.saturating_add(line.before_twip.max(0));
                     let n_rows = rows.len();
