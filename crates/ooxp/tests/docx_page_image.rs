@@ -3971,8 +3971,8 @@ fn header_date_field_uses_cached_result() {
 
 #[test]
 fn header_unsupported_field_is_not_implemented() {
-    let src = create_hf("hdr-toc-src", 1, "", &[("default", "")], &[]);
-    let doc = insert_hf_field(&src, "default", "header", " TOC ", Some("x"));
+    let src = create_hf("hdr-index-src", 1, "", &[("default", "")], &[]);
+    let doc = insert_hf_field(&src, "default", "header", " INDEX ", Some("x"));
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
 }
@@ -6576,10 +6576,105 @@ fn body_date_field_uses_cached_result() {
 #[cfg(windows)]
 #[test]
 fn body_unsupported_field_is_not_implemented() {
-    let src = create_text("body-toc", "");
-    let doc = insert_body_field(&src, &first_para_id(&src), " TOC ", Some("x"));
+    let src = create_text("body-index", "");
+    let doc = insert_body_field(&src, &first_para_id(&src), " INDEX ", Some("x"));
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn body_toc_cached_x_matches_plain_x() {
+    let plain = create_text("toc-plain-x", "x");
+    let src = create_text("toc-body-x", "");
+    let doc = insert_body_field(&src, &first_para_id(&src), " TOC ", Some("x"));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&a, 794, 1123), ink_box(&b, 794, 1123));
+    assert_eq!(a, b, "cached body TOC x should typo-match plain x");
+}
+
+#[cfg(windows)]
+#[test]
+fn body_toc_default_switches_match_plain_x() {
+    let plain = create_text("toc-plain-o13", "x");
+    let src = create_text("toc-body-o13", "");
+    let doc = insert_body_field(
+        &src,
+        &first_para_id(&src),
+        r#" TOC \o "1-3" \h \z \u"#,
+        Some("x"),
+    );
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&a, 794, 1123), ink_box(&b, 794, 1123));
+    assert_eq!(a, b, "default TOC switches should typo-match cached x");
+}
+
+#[cfg(windows)]
+#[test]
+fn body_empty_toc_after_hello_matches_hello() {
+    let hello = create_text("toc-hello-plain", "Hello");
+    let src = create_text("toc-hello-src", "Hello");
+    let doc = apply_ops(
+        &src,
+        json!([{ "op": "insertToc", "id": first_para_id(&src), "kind": "toc" }]),
+    );
+    let (_, _, a) = decode_png(&export(&hello, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&a, 794, 1123), ink_box(&b, 794, 1123));
+    assert_eq!(a, b, "empty TOC after Hello should typo-match Hello");
+}
+
+#[cfg(windows)]
+#[test]
+fn header_toc_cached_x_matches_header_x() {
+    let plain = create_hf("hdr-plain-x", 1, "", &[("default", "x")], &[]);
+    let src = create_hf("hdr-toc-x-src", 1, "", &[("default", "")], &[]);
+    let doc = insert_hf_field(&src, "default", "header", " TOC ", Some("x"));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&a, 794, 1123), ink_box(&b, 794, 1123));
+    assert_eq!(a, b, "cached header TOC x should typo-match header x");
+}
+
+#[cfg(windows)]
+#[test]
+fn footer_toc_cached_x_matches_footer_x() {
+    let plain = create_with_footer("ftr-plain-x", "", "x");
+    let src = create_with_footer("ftr-toc-x-src", "", "");
+    let doc = insert_hf_field(&src, "default", "footer", " TOC ", Some("x"));
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(ink_box(&a, 794, 1123), ink_box(&b, 794, 1123));
+    assert_eq!(a, b, "cached footer TOC x should typo-match footer x");
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_toc_cached_x_is_not_implemented() {
+    let src = create_empty_table("cell-toc-x-src", 2, 2);
+    let doc = insert_body_field(
+        &src,
+        &first_table_cell_para_id(&src, false),
+        " TOC ",
+        Some("x"),
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+fn toc_unmeasured_stacks_are_not_implemented() {
+    let src = create_text("toc-ni-src", "");
+    let pid = first_para_id(&src);
+    let tab = insert_body_field(&src, &pid, " TOC ", Some("Hello\t1"));
+    assert_eq!(export(&tab, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
+    let range = insert_body_field(&src, &pid, r#" TOC \o "1-9" "#, Some("x"));
+    assert_eq!(export(&range, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
+    let caption = insert_body_field(&src, &pid, r#" TOC \c "Figure" "#, Some("x"));
+    assert_eq!(export(&caption, "page:1").unwrap_err().code(), ErrorCode::NotImplemented);
 }
 
 #[cfg(windows)]

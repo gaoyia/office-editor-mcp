@@ -6534,6 +6534,15 @@ fn parts_have_fields(parts: &[InlinePart]) -> bool {
         .any(|part| matches!(part, InlinePart::Field { .. }))
 }
 
+fn parts_have_toc(parts: &[InlinePart]) -> bool {
+    parts.iter().any(|part| match part {
+        InlinePart::Field { instr, .. } => field_instr_name(instr)
+            .map(|name| name == "TOC")
+            .unwrap_or(false),
+        _ => false,
+    })
+}
+
 fn cell_para_has_fields(para: &CellPara) -> bool {
     match para {
         CellPara::Mixed(mixed) => parts_have_fields(&mixed.parts),
@@ -7587,9 +7596,18 @@ fn clone_mixed_with_parts(mixed: &PendingMixed, parts: Vec<InlinePart>) -> Pendi
 
 fn resolve_cell_para(para: &CellPara, ctx: &FieldCtx) -> Result<CellPara, Error> {
     match para {
-        CellPara::Mixed(mixed) if parts_have_fields(&mixed.parts) => Ok(CellPara::Mixed(
-            clone_mixed_with_parts(mixed, resolve_parts(&mixed.parts, ctx)?),
-        )),
+        CellPara::Mixed(mixed) if parts_have_fields(&mixed.parts) => {
+            // Official typo of a cell TOC cached "x" is typo-identical to
+            // a plain cell "x", but library typo of that field is still a
+            // 1px letter shift off the already-locked cell typo. Do not
+            // invent a cell field packing until it typo-matches.
+            if parts_have_toc(&mixed.parts) {
+                return Err(unsupported());
+            }
+            Ok(CellPara::Mixed(
+                clone_mixed_with_parts(mixed, resolve_parts(&mixed.parts, ctx)?),
+            ))
+        }
         CellPara::Table(table) if cell_para_has_fields(para) => {
             Ok(CellPara::Table(Box::new(resolve_table(table, ctx)?)))
         }
@@ -7663,6 +7681,20 @@ fn resolve_field_instr(instr: &str, cached: &str, ctx: &FieldCtx) -> Result<Stri
         "DATE" | "TIME" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TITLE" | "AUTHOR"
         | "LASTSAVEDBY" | "FILENAME" | "SUBJECT" | "KEYWORDS" | "COMMENTS" | "COMPANY"
         | "MANAGER" | "DOCPROPERTY" => Ok(cached.to_string()),
+        // Official typo of a short unwrapped TOC field paints the cached
+        // result only. Word ExportAsFixedFormat did not rebuild the TOC
+        // from headings, even when the field was dirty. Do not invent
+        // tab leaders, hyperlinks, or outline collection.
+        "TOC" => {
+            if cached.contains('\t')
+                || cached.contains('\n')
+                || cached.contains('\u{0c}')
+                || cached.contains('\u{0e}')
+            {
+                return Err(unsupported());
+            }
+            Ok(cached.to_string())
+        }
         "PAGEREF" => {
             let bookmark = field_bookmark_name(instr)?;
             match ctx.bookmark_pages.get(&bookmark) {
@@ -7726,6 +7758,33 @@ fn field_instr_name(instr: &str) -> Result<String, Error> {
             }
             'P' if name == "FILENAME" => {}
             'H' if name == "REF" || name == "PAGEREF" || name == "NOTEREF" => {}
+            // Official typo of TOC \o "1-3" \h \z \u with a cached
+            // result is typo-identical to a bare TOC field that paints
+            // the same cache. Other ranges and switches stay NI.
+            'O' if name == "TOC" => {
+                let range = if !arg.is_empty() {
+                    arg.trim_matches('"').to_string()
+                } else {
+                    let trimmed = leftover.trim_start();
+                    if trimmed.starts_with('"') {
+                        if let Some(end) = trimmed[1..].find('"') {
+                            trimmed[1..=end].to_string()
+                        } else {
+                            return Err(unsupported());
+                        }
+                    } else {
+                        return Err(unsupported());
+                    }
+                };
+                if range != "1-3" {
+                    return Err(unsupported());
+                }
+            }
+            'H' | 'Z' | 'U' if name == "TOC" => {
+                if !arg.is_empty() {
+                    return Err(unsupported());
+                }
+            }
             _ => return Err(unsupported()),
         }
         pending = leftover;
@@ -8281,7 +8340,7 @@ fn emit_field_part(
             false, 0, false, false, VertAlign::Baseline, false, false, 100, None, UnderlineKind::None, StrikeKind::None, EmKind::None, false,
         )
     } else {
-        let _ = resolve_field_instr(
+        let text = resolve_field_instr(
             instr,
             cached,
             &FieldCtx {
@@ -8293,6 +8352,14 @@ fn emit_field_part(
                 bookmarks_ready: false,
             },
         )?;
+        // Official typo of an empty cached TOC is typo-identical to an empty
+        // paragraph (Word did not rebuild the field). Do not keep a TOC
+        // Field part that later layout would NI as an empty mixed run.
+        // REF may resolve to empty on this provisional pass and is filled
+        // later; other fields must keep the Field part.
+        if text.is_empty() && field_instr_name(instr).map(|name| name == "TOC").unwrap_or(false) {
+            return Ok(());
+        }
         parts.push(InlinePart::Field {
             instr: instr.to_string(),
             cached: cached.to_string(),
