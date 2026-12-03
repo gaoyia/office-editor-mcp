@@ -22264,3 +22264,98 @@ fn official_list_level_and_hanging_indent_typo() {
         "buChar hanging wrap continuation should match wrap marL"
     );
 }
+
+
+fn export_cjk_edit(tag: &str, edit: impl FnOnce(String) -> String) -> Vec<u8> {
+    let src = text_shape_deck(tag, "你好");
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, edit);
+    export_slide_png(&painted, &format!("{tag}-out")).1
+}
+
+fn drop_first_run_ea(xml: String) -> String {
+    let next = xml.replacen("<a:ea typeface=\"宋体\"/>", "", 1);
+    if next == xml {
+        panic!("missing default ea 宋体 {xml}");
+    }
+    next
+}
+
+fn set_first_run_ea(xml: String, face: &str) -> String {
+    let next = xml.replacen(
+        "<a:ea typeface=\"宋体\"/>",
+        &format!("<a:ea typeface=\"{face}\"/>"),
+        1,
+    );
+    if next == xml {
+        panic!("missing default ea 宋体 {xml}");
+    }
+    next
+}
+
+#[test]
+fn official_defrpr_ea_typo() {
+    // Official typo on a short unwrapped 你好: no run rPr, or a run rPr
+    // that omits ea, plus pPr or lstStyle lvl1pPr defRPr ea is typo-
+    // identical to the same ea on a:rPr (微软雅黑 / 黑体). An explicit
+    // run ea wins. Hello (latin) is a no-op when only ea changes.
+    let defrpr = |ea: &str| {
+        format!(
+            concat!(
+                r#"<a:defRPr lang="zh-CN" dirty="0" sz="1800">"#,
+                r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+                r#"<a:latin typeface="Calibri"/><a:ea typeface="{ea}"/></a:defRPr>"#,
+            ),
+            ea = ea
+        )
+    };
+    let base = export_cjk_edit("ea-cjk-base", |xml| xml);
+    let yahei = export_cjk_edit("ea-cjk-yahei", |xml| set_first_run_ea(xml, "微软雅黑"));
+    let hei = export_cjk_edit("ea-cjk-hei", |xml| set_first_run_ea(xml, "黑体"));
+    assert_ne!(yahei, base, "rPr 微软雅黑 should differ from default 宋体");
+    assert_ne!(hei, base, "rPr 黑体 should differ from default 宋体");
+    assert_ne!(yahei, hei, "微软雅黑 typo should differ from 黑体");
+
+    let ppr_yahei = export_cjk_edit("ea-ppr-yahei-norpr", |xml| {
+        drop_first_run_rpr(with_first_ppr(xml, "", &defrpr("微软雅黑")))
+    });
+    let ppr_hei = export_cjk_edit("ea-ppr-hei-norpr", |xml| {
+        drop_first_run_rpr(with_first_ppr(xml, "", &defrpr("黑体")))
+    });
+    assert_eq!(ppr_yahei, yahei, "pPr defRPr ea without run rPr should match rPr 微软雅黑");
+    assert_eq!(ppr_hei, hei, "pPr defRPr ea without run rPr should match rPr 黑体");
+
+    let lst_yahei = export_cjk_edit("ea-lst-yahei-norpr", |xml| {
+        drop_first_run_rpr(xml.replacen(
+            "<a:lstStyle/>",
+            &format!("<a:lstStyle><a:lvl1pPr>{}</a:lvl1pPr></a:lstStyle>", defrpr("微软雅黑")),
+            1,
+        ))
+    });
+    assert_eq!(lst_yahei, yahei, "lstStyle lvl1pPr defRPr ea without run rPr should match rPr 微软雅黑");
+
+    let runwins = export_cjk_edit("ea-runwins-song", |xml| {
+        with_first_ppr(xml, "", &defrpr("微软雅黑"))
+    });
+    assert_eq!(runwins, base, "explicit run ea 宋体 should win over defRPr 微软雅黑");
+
+    let norea = export_cjk_edit("ea-ppr-yahei-norea", |xml| {
+        drop_first_run_ea(with_first_ppr(xml, "", &defrpr("微软雅黑")))
+    });
+    assert_eq!(norea, yahei, "run rPr that omits ea should take defRPr ea");
+    assert_ne!(norea, base, "omitted run ea plus defRPr 微软雅黑 must not stay 宋体");
+
+    let hello_base = {
+        let src = text_shape_deck("ea-hello-base", "Hello");
+        export_slide_png(&src, "ea-hello-base-out").1
+    };
+    let hello_ppr = {
+        let src = text_shape_deck("ea-hello-ppr", "Hello");
+        let painted = tmp("ea-hello-ppr-painted");
+        rewrite_slide(&src, &painted, |xml| {
+            drop_first_run_rpr(with_first_ppr(xml, "", &defrpr("微软雅黑")))
+        });
+        export_slide_png(&painted, "ea-hello-ppr-out").1
+    };
+    assert_eq!(hello_ppr, hello_base, "Hello typo should be a no-op when only defRPr ea changes");
+}

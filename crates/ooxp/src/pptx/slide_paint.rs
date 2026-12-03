@@ -11727,8 +11727,9 @@ fn para_lines(
                         // baseline, spc, b, or i are filled from that same
                         // defRPr (official typo-identical to the completed
                         // rPr). Official lstStyle defPPr defRPr was a no-op
-                        // and is not invented. Unmeasured merged attributes
-                        // (including ea) are not invented.
+                        // and is not invented. Missing run ea is filled
+                        // from that same defRPr (official typo-identical
+                        // to the completed rPr). cs / sym remain unmeasured.
                         rpr = child
                             .child_by_local("rPr")
                             .or_else(|| ppr.and_then(|el| el.child_by_local("defRPr")))
@@ -11808,10 +11809,12 @@ fn text_line(
     fallback: Option<&Element>,
 ) -> TextLine {
     // Official typo: missing run sz / solidFill / latin / cap / baseline /
-    // spc / b / i are filled from pPr defRPr or lstStyle lvl1pPr defRPr
-    // (not defPPr). Present run attributes still win, including explicit
-    // off values (b=0, i=0, cap=none, spc=0). ea and other unmeasured
-    // attributes are not merged.
+    // spc / b / i / ea are filled from pPr defRPr or lstStyle lvl1pPr
+    // defRPr (not defPPr). Present run attributes still win, including
+    // explicit off values (b=0, i=0, cap=none, spc=0) and an explicit
+    // run ea. Official typo of a short unwrapped 你好: no run rPr, or a
+    // run rPr that omits ea, plus defRPr ea is typo-identical to the
+    // same ea on a:rPr (微软雅黑 / 黑体). cs / sym remain unmeasured.
     let sz = typo_rpr_attr(rpr, fallback, "sz")
         .and_then(|raw| raw.parse::<f32>().ok())
         .unwrap_or(1800.0);
@@ -11910,7 +11913,7 @@ fn text_line(
         italic,
         color,
         latin: typo_typeface(rpr, fallback, "latin"),
-        ea: typeface(rpr, "ea"),
+        ea: typo_typeface(rpr, fallback, "ea"),
         cs: typeface(rpr, "cs"),
         sym: typeface(rpr, "sym"),
         lang: rpr.and_then(|el| el.attr("lang")).unwrap_or("").to_string(),
