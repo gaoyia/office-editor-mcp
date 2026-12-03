@@ -1306,7 +1306,9 @@ fn hf_story(
     for child in root.element_children() {
         match child.local_name() {
             "p" => {
-                story.push(paragraph_kind(pkg, part, child, dpi, defaults, field_ctx, None)?);
+                let item = paragraph_kind(pkg, part, child, dpi, defaults, field_ctx, None)?;
+                reject_mirror_indents_outside_body(&item)?;
+                story.push(item);
             }
             "tbl" => {
                 story.push(StoryItem {
@@ -2321,6 +2323,11 @@ fn layout_story(
                 if n == 0 {
                     return Err(unsupported());
                 }
+                reject_unmeasured_mirror_indents(
+                    line,
+                    pages.len().saturating_sub(1),
+                    n,
+                )?;
                 if n_cols > 1 && (n > 1 || line.vert_align != VertAlign::Baseline || line.pbdr.is_some()) {
                     // Wrap overflow inside a column, or vertAlign plus columns, was not official-exported.
                     return Err(unsupported());
@@ -3411,6 +3418,11 @@ fn typo_rows_of_text(
         line.word_wrap_off,
     )?;
     reject_bidi_wrap(line, &rows)?;
+    if line.mirror_indents && rows.len() > 1 {
+        // Official typo of mirrorIndents plus indent was measured on a
+        // short unwrapped first-page Hello only.
+        return Err(unsupported());
+    }
     if !matches!(line.text_align, TextAlign::None) && rows.len() > 1 {
         // Official typo of textAlignment was measured on a short unwrapped Hello.
         return Err(unsupported());
@@ -3811,6 +3823,7 @@ fn layout_leading_page_break_text(
     if rows.len() != 1 {
         return Err(unsupported());
     }
+    reject_unmeasured_mirror_indents(&rest_line, pages.len().saturating_sub(1), rows.len())?;
     let adv = text_line_advance_twip(line)?;
     let fn_limit = body_limit(pages);
     ensure_space(
@@ -5652,6 +5665,7 @@ struct PendingText {
     jc: Option<AlignPara>,
     /// Official typo: w:bidi on packs a short unwrapped Latin run to the RTL start edge.
     bidi: bool,
+    mirror_indents: bool,
     indent_first_delta: i64,
     indent_right: i64,
     shd_fill: Option<[u8; 3]>,
@@ -5709,6 +5723,9 @@ struct ParaFlow {
     jc: Option<AlignPara>,
     /// Official typo: w:bidi on a short unwrapped Latin body para packs to the RTL start edge.
     bidi: bool,
+    /// Official typo: on the first page, short unwrapped left Hello,
+    /// mirrorIndents is typo-identical to the same left/right/firstLine without it.
+    mirror_indents: bool,
     /// firstLine (positive) or -hanging. First typo line starts at left + this delta.
     indent_first_delta: i64,
     indent_right: i64,
@@ -5747,6 +5764,7 @@ impl Default for ParaFlow {
             widow_control: true,
             jc: None,
             bidi: false,
+            mirror_indents: false,
             indent_first_delta: 0,
             indent_right: 0,
             word_wrap_off: false,
@@ -6545,6 +6563,7 @@ fn paragraph_kind(
                 fonts_set,
                 jc: flow.jc,
                 bidi: flow.bidi,
+                mirror_indents: flow.mirror_indents,
                 indent_first_delta: flow.indent_first_delta,
                 indent_right: flow.indent_right,
                 shd_fill: flow.shd_fill,
@@ -10413,6 +10432,52 @@ fn ignore_last_rendered_page_break(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
+
+fn reject_unmeasured_mirror_indents(
+    line: &PendingText,
+    page_index: usize,
+    n_rows: usize,
+) -> Result<(), Error> {
+    if !line.mirror_indents {
+        return Ok(());
+    }
+    // Official typo: first-page short unwrapped left-aligned Hello with
+    // left/right/firstLine is typo-identical to the same indent without
+    // mirrorIndents. Do not invent even-page swapping, wrapping, hanging,
+    // or non-left alignment.
+    if page_index != 0
+        || n_rows != 1
+        || line.indent_first_delta < 0
+        || !matches!(line.jc, None | Some(AlignPara::Left))
+        || line.bidi
+        || line.frame.is_some()
+        || line.list_marker.is_some()
+        || line.page_break_before
+    {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn reject_mirror_indents_outside_body(item: &StoryItem) -> Result<(), Error> {
+    let measured_body_only = match &item.para {
+        StoryPara::Text(t) => {
+            t.mirror_indents
+                && (t.indent_twip != 0 || t.indent_right != 0 || t.indent_first_delta != 0)
+        }
+        StoryPara::Empty(flow) => {
+            flow.mirror_indents
+                && (flow.indent_right != 0 || flow.indent_first_delta != 0)
+        }
+        StoryPara::Mixed(_) | StoryPara::Image(_) | StoryPara::Table(_) => false,
+    };
+    if measured_body_only {
+        // Official typo was a body first-page Hello only.
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 fn parse_plain_ppr(
     ppr: &Element,
     indent: &mut i64,
@@ -10724,8 +10789,9 @@ fn parse_plain_ppr(
             _ => return Err(unsupported()),
         }
     }
-    if mirror_indents && (*indent != 0 || flow.indent_right != 0 || flow.indent_first_delta != 0) {
-        // Official mirrorIndents is a no-op only on a no-indent left Hello.
+    flow.mirror_indents = mirror_indents;
+    if mirror_indents && flow.indent_first_delta < 0 {
+        // Official typo did not lock hanging plus mirrorIndents.
         return Err(unsupported());
     }
     Ok(())
@@ -17977,6 +18043,7 @@ fn parse_plain_cell(
             }
             "p" => {
                 let item = paragraph_kind(pkg, doc_part, child, dpi, defaults, None, None)?;
+                reject_mirror_indents_outside_body(&item)?;
                 if !item.floats.is_empty() {
                     match item.para {
                         StoryPara::Empty(flow) => {

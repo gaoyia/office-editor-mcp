@@ -13170,16 +13170,89 @@ fn pstyle_heading1_on_created_hello_applies_style() {
 
 #[cfg(windows)]
 #[test]
-fn mirror_indents_with_left_indent_is_not_implemented() {
-    // Official mirrorIndents is a no-op only on a no-indent left Hello.
-    let src = create_text("mirror-ind-src", "Hello");
+fn mirror_indents_with_left_right_firstline_match_omitted_on_first_page() {
+    // Official typo on first-page short unwrapped left 11 pt Hello:
+    // mirrorIndents is typo-identical to the same left/right/firstLine without it.
+    let cases: &[(&str, &str)] = &[
+        ("mirror-left-720", r#"<w:ind w:left="720"/>"#),
+        ("mirror-right-720", r#"<w:ind w:right="720"/>"#),
+        (
+            "mirror-left-right",
+            r#"<w:ind w:left="720" w:right="1440"/>"#,
+        ),
+        ("mirror-firstline-720", r#"<w:ind w:firstLine="720"/>"#),
+    ];
+    for &(tag, ind) in cases {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let plain = inject_ppr_child(&src, &format!("{tag}-plain"), ind);
+        let mirrored = inject_ppr_child(
+            &src,
+            tag,
+            &format!("{ind}<w:mirrorIndents/>"),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&mirrored, "page:1").unwrap());
+        assert_eq!(
+            a, b,
+            "{tag}: official typo of mirrorIndents plus indent should match the indent alone"
+        );
+    }
+    let src = create_text("mirror-left-ink-src", "Hello");
     let doc = inject_ppr_child(
         &src,
-        "mirror-ind",
+        "mirror-left-ink",
         r#"<w:ind w:left="720"/><w:mirrorIndents/>"#,
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        (144..147).contains(&x)
+            && (99..102).contains(&y)
+            && (29..32).contains(&w)
+            && (9..12).contains(&h),
+        "mirror+left=720 should keep official left indent typo near (145,100,30,11); 1 px residuals stay pending, got ({x},{y},{w},{h})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn mirror_indents_unmeasured_stacks_stay_ni() {
+    // Official typo locked first-page short unwrapped left/right/firstLine
+    // only. Do not invent even-page swapping, wrapping, or hanging.
+    let src = create_text("mirror-ni-src", "Hello");
+    let hanging = inject_ppr_child(
+        &src,
+        "mirror-hanging",
+        r#"<w:ind w:left="720" w:hanging="360"/><w:mirrorIndents/>"#,
+    );
+    assert_eq!(
+        export(&hanging, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let wrap_src = create_text(
+        "mirror-wrap-src",
+        "Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello Hello",
+    );
+    let wrap = inject_ppr_child(
+        &wrap_src,
+        "mirror-wrap",
+        r#"<w:ind w:left="720"/><w:mirrorIndents/>"#,
+    );
+    assert_eq!(
+        export(&wrap, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let even_src = create_two_text("mirror-even-src", "Hello", "Hello");
+    let even = inject_ppr_child_at(
+        &even_src,
+        1,
+        "mirror-even",
+        r#"<w:pageBreakBefore/><w:ind w:left="720"/><w:mirrorIndents/>"#,
+    );
+    assert_eq!(
+        export(&even, "page:2").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
 }
 
 #[cfg(windows)]
