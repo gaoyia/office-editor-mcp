@@ -21961,3 +21961,306 @@ fn official_partial_run_rpr_merges_missing_cap_baseline_spc_bold_italic_from_def
     off_of("capnone", r#"cap="none""#, r#"cap="small""#, &lit_cap, "explicit run cap=none should win over defRPr cap=small");
     off_of("spc0", r#"spc="0""#, r#"spc="300""#, &lit_spc, "explicit run spc=0 should win over defRPr spc=300");
 }
+
+fn drop_first_run_rpr(xml: String) -> String {
+    let start = xml
+        .find("<a:r>")
+        .or_else(|| xml.find("<a:r "))
+        .unwrap_or_else(|| panic!("missing a:r {xml}"));
+    let rel_t = xml[start..]
+        .find("<a:t>")
+        .unwrap_or_else(|| panic!("missing a:t in run {xml}"));
+    let t_at = start + rel_t;
+    format!("{}<a:r>{}", &xml[..start], &xml[t_at..])
+}
+
+fn export_hello_ppr(tag: &str, attrs: &str, children: &str, lst: &str, drop_rpr: bool) -> (u32, Vec<u8>) {
+    let src = text_shape_deck(tag, "Hello");
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        let mut xml = with_first_ppr(xml, attrs, children);
+        if !lst.is_empty() {
+            xml = xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle>{lst}</a:lstStyle>"), 1);
+        }
+        if drop_rpr {
+            xml = drop_first_run_rpr(xml);
+        }
+        xml
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+fn export_hello_sz_ppr(tag: &str, sz: &str, attrs: &str) -> (u32, Vec<u8>) {
+    let src = text_shape_deck(tag, "Hello");
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        let xml = xml.replacen(r#"sz="1800""#, &format!(r#"sz="{sz}""#), 1);
+        with_first_ppr(xml, attrs, "")
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+fn export_wrap_hello8(tag: &str, attrs: &str, children: &str, lst: &str) -> (u32, Vec<u8>) {
+    let src = text_shape_deck(tag, "HelloHelloHelloHelloHelloHelloHelloHello");
+    let painted = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&src, &painted, |xml| {
+        let mut xml = shrink_text_box_and_wrap(xml, 3_200_400, "square");
+        xml = with_first_ppr(xml, attrs, children);
+        if !lst.is_empty() {
+            xml = xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle>{lst}</a:lstStyle>"), 1);
+        }
+        xml
+    });
+    export_slide_png(&painted, &format!("{tag}-out"))
+}
+
+fn rgb_band_eq(a: &[u8], b: &[u8], w: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> bool {
+    rgb_band_eq_shifted(a, b, w, x0, y0, x1, y1, 0)
+}
+
+fn rgb_band_eq_shifted(
+    a: &[u8],
+    b: &[u8],
+    w: u32,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    dx: i32,
+) -> bool {
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let sx = x as i32 - dx;
+            if sx < 0 || sx >= w as i32 {
+                if pixel(a, w, x, y) != [0xAA, 0xBB, 0xCC] {
+                    return false;
+                }
+                continue;
+            }
+            if pixel(a, w, x, y) != pixel(b, w, sx as u32, y) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[test]
+fn official_list_level_and_hanging_indent_typo() {
+    // Official typo on a short unwrapped text-box Hello, and on wrapped
+    // Hello×8 in a 3200400 emu box. Only measured packing is drawn:
+    // default lvl n indent n×0.5" (n=1,2,3) even without lstStyle;
+    // pPr marL="0" wins over that default; lstStyle level marL/indent
+    // inheritance when the net is visible; hanging wrap first line typo-
+    // identical to flush and continuation at marL; first-line clamp so
+    // negative indent alone stays at the inset; buChar + hanging is the
+    // bullet at the hang origin and the body at marL, not typo-prepend.
+    // Unmeasured levels and packing are not invented.
+    let (w, flush) = export_hello_ppr("lvlhang-flush", r#"algn="l""#, "", "", false);
+    let (_, net0) = export_hello_ppr(
+        "lvlhang-net0",
+        r#"algn="l" marL="457200" indent="-457200""#,
+        "",
+        "",
+        false,
+    );
+    assert_eq!(net0, flush, "net-zero hanging should match flush");
+
+    let (_, half) = export_hello_ppr(
+        "lvlhang-half",
+        r#"algn="l" marL="457200" indent="-228600""#,
+        "",
+        "",
+        false,
+    );
+    let (_, plus24) = export_hello_ppr("lvlhang-plus24", r#"algn="l" marL="228600""#, "", "", false);
+    assert_eq!(half, plus24, "half hanging should match marL 0.25in");
+    assert_ne!(half, flush, "half hanging should shift from flush");
+
+    let (_, neg) = export_hello_ppr("lvlhang-neg", r#"algn="l" indent="-457200""#, "", "", false);
+    assert_eq!(neg, flush, "negative indent alone should clamp to flush");
+
+    let (_, marl48) = export_hello_ppr("lvlhang-marl48", r#"algn="l" marL="457200""#, "", "", false);
+    let (_, marl96) = export_hello_ppr("lvlhang-marl96", r#"algn="l" marL="914400""#, "", "", false);
+    let (_, marl144) = export_hello_ppr("lvlhang-marl144", r#"algn="l" marL="1371600""#, "", "", false);
+    let (_, lvl1) = export_hello_ppr("lvlhang-lvl1", r#"lvl="1""#, "", "", false);
+    let (_, lvl2) = export_hello_ppr("lvlhang-lvl2", r#"lvl="2""#, "", "", false);
+    let (_, lvl3) = export_hello_ppr("lvlhang-lvl3", r#"lvl="3""#, "", "", false);
+    assert_eq!(lvl1, marl48, "lvl=1 without lstStyle should match default 0.5in");
+    assert_eq!(lvl2, marl96, "lvl=2 without lstStyle should match default 1.0in");
+    assert_eq!(lvl3, marl144, "lvl=3 without lstStyle should match default 1.5in");
+    let (_, lvl1_0) = export_hello_ppr("lvlhang-lvl1-marl0", r#"lvl="1" marL="0""#, "", "", false);
+    assert_eq!(lvl1_0, flush, r#"pPr marL="0" should win over default lvl indent"#);
+
+    let (_, lst_marl) = export_hello_ppr(
+        "lvlhang-lst-marl",
+        r#"algn="l""#,
+        "",
+        r#"<a:lvl1pPr marL="457200"/>"#,
+        false,
+    );
+    assert_eq!(lst_marl, marl48, "lstStyle lvl1pPr marL should inherit");
+    let (_, lst_half) = export_hello_ppr(
+        "lvlhang-lst-half",
+        r#"algn="l""#,
+        "",
+        r#"<a:lvl1pPr marL="457200" indent="-228600"/>"#,
+        false,
+    );
+    assert_eq!(lst_half, plus24, "lstStyle half hanging should inherit");
+
+    let defrpr24 = concat!(
+        r#"<a:defRPr lang="zh-CN" dirty="0" sz="2400">"#,
+        r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+        r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
+    );
+    let (_, lit24_48) = export_hello_sz_ppr("lvlhang-lit24-48", "2400", r#"algn="l" marL="457200""#);
+    let (_, lit24_24) = export_hello_sz_ppr("lvlhang-lit24-24", "2400", r#"algn="l" marL="228600""#);
+    let (_, lit24_144) = export_hello_sz_ppr("lvlhang-lit24-144", "2400", r#"algn="l" marL="1371600""#);
+    let (_, lvl1_lvl2def) = export_hello_ppr(
+        "lvlhang-lvl1-lvl2def",
+        r#"lvl="1""#,
+        "",
+        &format!("<a:lvl2pPr>{defrpr24}</a:lvl2pPr>"),
+        true,
+    );
+    assert_eq!(
+        lvl1_lvl2def, lit24_48,
+        "lvl=1 + lvl2pPr defRPr should be 24 pt plus default 0.5in"
+    );
+    let (_, lvl1_norpr) = export_hello_ppr("lvlhang-lvl1-norpr", r#"lvl="1""#, "", "", true);
+    let (_, lvl1_lvl1def) = export_hello_ppr(
+        "lvlhang-lvl1-lvl1def",
+        r#"lvl="1""#,
+        "",
+        &format!("<a:lvl1pPr>{defrpr24}</a:lvl1pPr>"),
+        true,
+    );
+    assert_eq!(
+        lvl1_lvl1def, lvl1_norpr,
+        "wrong-level defRPr must not be used; default indent still applies"
+    );
+    assert_ne!(
+        lvl1_lvl1def, lit24_48,
+        "wrong-level defRPr must not take 24 pt typo"
+    );
+    let (_, lvl3_lvl4def) = export_hello_ppr(
+        "lvlhang-lvl3-lvl4def",
+        r#"lvl="3""#,
+        "",
+        &format!("<a:lvl4pPr>{defrpr24}</a:lvl4pPr>"),
+        true,
+    );
+    assert_eq!(
+        lvl3_lvl4def, lit24_144,
+        "lvl=3 + lvl4pPr defRPr should be 24 pt plus default 1.5in"
+    );
+    let (_, lvl1_runwins) = export_hello_ppr(
+        "lvlhang-lvl1-runwins",
+        r#"lvl="1""#,
+        "",
+        &format!("<a:lvl2pPr>{defrpr24}</a:lvl2pPr>"),
+        false,
+    );
+    assert_eq!(
+        lvl1_runwins, marl48,
+        "run rPr typo should win size; default lvl indent still applies"
+    );
+    let (_, lvl1_lst_marl) = export_hello_ppr(
+        "lvlhang-lvl1-lst-marl",
+        r#"lvl="1""#,
+        "",
+        &format!(r#"<a:lvl2pPr marL="228600">{defrpr24}</a:lvl2pPr>"#),
+        true,
+    );
+    assert_eq!(
+        lvl1_lst_marl, lit24_24,
+        "explicit lstStyle level marL should replace the default indent"
+    );
+    let (_, lvl1_hang) = export_hello_ppr(
+        "lvlhang-lvl1-hang",
+        r#"lvl="1""#,
+        "",
+        r#"<a:lvl2pPr marL="457200" indent="-457200"/>"#,
+        false,
+    );
+    assert_eq!(
+        lvl1_hang, flush,
+        "explicit level hanging should override the default lvl indent"
+    );
+
+    let (ww, wrap_flush) = export_wrap_hello8("lvlhang-wrap-flush", r#"algn="l""#, "", "");
+    let (_, wrap_hang) = export_wrap_hello8(
+        "lvlhang-wrap-hang",
+        r#"algn="l" marL="457200" indent="-457200""#,
+        "",
+        "",
+    );
+    let (_, wrap_marl) = export_wrap_hello8("lvlhang-wrap-marl", r#"algn="l" marL="457200""#, "", "");
+    let (_, wrap_neg) = export_wrap_hello8(
+        "lvlhang-wrap-neg",
+        r#"algn="l" indent="-457200""#,
+        "",
+        "",
+    );
+    let (_, wrap_lvl1) = export_wrap_hello8("lvlhang-wrap-lvl1", r#"lvl="1""#, "", "");
+    assert!(
+        rgb_band_eq(&wrap_hang, &wrap_flush, ww, 0, 100, 500, 128),
+        "hanging wrap first line should match flush"
+    );
+    assert!(
+        rgb_band_eq_shifted(&wrap_hang, &wrap_flush, ww, 0, 129, 500, 160, 48),
+        "hanging wrap second line should match flush continuation shifted by marL"
+    );
+    assert_ne!(wrap_hang, wrap_flush, "hanging wrap should differ on the second line");
+    assert_eq!(wrap_neg, wrap_flush, "wrapped negative indent alone should clamp to flush");
+    assert_eq!(wrap_lvl1, wrap_marl, "wrapped lvl=1 should match wrapped marL 0.5in");
+
+    let bu = r#"<a:buChar char="•"/>"#;
+    let (_, bu_hang) = export_hello_ppr(
+        "lvlhang-bu-hang",
+        r#"algn="l" marL="457200" indent="-457200""#,
+        bu,
+        "",
+        false,
+    );
+    let (_, bu_lit) = export_hello_ppr(
+        "lvlhang-bu-hang-lit",
+        r#"algn="l" marL="457200" indent="-457200""#,
+        "",
+        "",
+        false,
+    );
+    // typo-prepend would paint "•Hello" at the hang origin; official does not.
+    let src_lit = text_shape_deck("lvlhang-bu-hang-lit2-src", "•Hello");
+    let painted_lit = tmp("lvlhang-bu-hang-lit2-painted");
+    rewrite_slide(&src_lit, &painted_lit, |xml| {
+        with_first_ppr(xml, r#"algn="l" marL="457200" indent="-457200""#, "")
+    });
+    let bu_prepend = export_slide_png(&painted_lit, "lvlhang-bu-hang-lit2-out").1;
+    assert_ne!(
+        bu_hang, bu_prepend,
+        "buChar + hanging must not typo-prepend at the hang origin"
+    );
+    assert_ne!(bu_hang, bu_lit);
+    // Body typo is identical to Hello at marL (official x>=156 band).
+    assert!(
+        rgb_band_eq(&bu_hang, &marl48, w, 156, 100, 300, 130),
+        "buChar hanging body should match Hello at marL"
+    );
+
+    let (_, bu_wrap) = export_wrap_hello8(
+        "lvlhang-bu-wrap-hang",
+        r#"algn="l" marL="457200" indent="-457200""#,
+        bu,
+        "",
+    );
+    assert!(
+        rgb_band_eq(&bu_wrap, &wrap_marl, ww, 156, 100, 500, 128),
+        "buChar hanging wrap first-line body should match wrap marL"
+    );
+    assert!(
+        rgb_band_eq(&bu_wrap, &wrap_marl, ww, 0, 129, 500, 160),
+        "buChar hanging wrap continuation should match wrap marL"
+    );
+}
