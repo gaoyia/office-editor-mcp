@@ -237,6 +237,7 @@ pub(super) fn read_visible_frame_line(
         color,
         alpha,
         width_emu,
+        dash_preset: None,
     }))
 }
 
@@ -1749,6 +1750,9 @@ pub(super) fn read_chart_hosted(
         let label_show_percent = label_spec.map(|spec| spec.show_percent).unwrap_or(false);
         let label_show_ser = label_spec.map(|spec| spec.show_ser).unwrap_or(false);
         let label_show_legend_key = label_spec.map(|spec| spec.show_legend_key).unwrap_or(false);
+        let label_show_bubble_size = label_spec
+            .map(|spec| spec.show_bubble_size)
+            .unwrap_or(false);
         let label_num_format = label_spec
             .map(|spec| spec.num_format)
             .unwrap_or(LabelNumFormat::General);
@@ -2162,6 +2166,7 @@ pub(super) fn read_chart_hosted(
             label_show_percent,
             label_show_ser,
             label_show_legend_key,
+            label_show_bubble_size,
             label_num_format,
             deleted_label_points,
             shown_label_points,
@@ -2983,7 +2988,7 @@ fn read_slide_axis_view(
         .and_then(|e| e.attr_local("val"))
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|n| *n >= 2);
-    let val_axis_line = val.and_then(read_slide_explicit_frame_line);
+    let val_axis_line = val.and_then(read_slide_axis_line);
     let cat_axis_line = cat.and_then(read_slide_explicit_frame_line);
     let val_ax_crosses = match val
         .and_then(|e| e.child_by_local("crosses"))
@@ -4940,13 +4945,20 @@ fn read_pie_sector_linear(grad: &Element, slide: bool) -> Result<LinearFrameGrad
     }
     let mut gs_lst = None;
     let mut lin = None;
+    let mut path = None;
     for child in grad.element_children() {
         match child.local_name() {
             "gsLst" if gs_lst.is_none() => gs_lst = Some(child),
             "lin" if lin.is_none() => lin = Some(child),
+            "path" if slide && path.is_none() => {
+                path = Some(read_measured_center_path_shade(child)?);
+            }
             "tileRect" => {}
             _ => return Err(unsupported()),
         }
+    }
+    if path.is_some() && lin.is_some() {
+        return Err(unsupported());
     }
     let gs_lst = gs_lst.ok_or_else(unsupported)?;
     // Official PowerPoint 16 of omitted a:lin, or a:lin ang=0 scaled=0, is
@@ -5033,7 +5045,7 @@ fn read_pie_sector_linear(grad: &Element, slide: bool) -> Result<LinearFrameGrad
     Ok(LinearFrameGrad {
         stops,
         ang,
-        path: None,
+        path,
     })
 }
 
@@ -5498,6 +5510,73 @@ fn merge_point_label_visibility(
 /// explicit width. Fancy dash, compound, cap, or line ends are ignored
 /// (no outline), not invented, and do not skip the chart. Excel leftover
 /// does not paint this series outline.
+
+/// Slide-only official-like valAx `a:ln`: opaque srgb solid with an
+/// explicit width, plus a measured `a:prstDash` preset. Unknown dashes
+/// stay unread (default axis, chart not skipped). Compound, cap, or
+/// line ends other than the accepted solid-outline defaults are not
+/// invented. Excel leftover still ignores this axis outline.
+fn read_slide_axis_line(node: &Element) -> Option<FrameLine> {
+    let sp = node.child_by_local("spPr")?;
+    let ln = sp.child_by_local("ln")?;
+    if let Some(cap) = ln.attr_local("cap") {
+        if cap != "rnd" {
+            return None;
+        }
+    }
+    if let Some(cmpd) = ln.attr_local("cmpd") {
+        if cmpd != "sng" {
+            return None;
+        }
+    }
+    if let Some(algn) = ln.attr_local("algn") {
+        if algn != "ctr" {
+            return None;
+        }
+    }
+    let width_emu: f64 = ln
+        .attr_local("w")?
+        .parse()
+        .ok()
+        .filter(|v: &f64| v.is_finite() && *v > 0.0)?;
+    let mut color = None;
+    let mut dash_preset = None;
+    for child in ln.element_children() {
+        match child.local_name() {
+            "solidFill" if color.is_none() => {
+                if color_has_non_opaque_alpha(child) {
+                    return None;
+                }
+                let node = pie_color_node(child)?;
+                if node.local_name() != "srgbClr" || node.element_children().next().is_some() {
+                    return None;
+                }
+                color = Some(color_of_slot(child, &FALLBACK_ACCENTS)?);
+            }
+            "prstDash" => {
+                let val = child.attr_local("val").unwrap_or("solid");
+                if val == "solid" {
+                    continue;
+                }
+                // Reuse the existing ST_PresetLineDashVal table. Unknown
+                // tokens stay unread so the chart is not skipped.
+                if stroke::DashPattern::from_preset_width(val, 1.0).is_none() {
+                    return None;
+                }
+                dash_preset = Some(val.to_string());
+            }
+            "extLst" => {}
+            _ => return None,
+        }
+    }
+    Some(FrameLine {
+        color: color?,
+        alpha: 255,
+        width_emu,
+        dash_preset,
+    })
+}
+
 fn read_slide_official_like_bar_outline(
     sp: &Element,
     accents: [[u8; 3]; 6],
@@ -5550,6 +5629,7 @@ fn read_slide_official_like_bar_outline(
         color: color?,
         alpha: 255,
         width_emu,
+        dash_preset: None,
     })
 }
 
@@ -5569,7 +5649,7 @@ fn read_slide_col_bar_complex_fill(
                 ));
             }
             "gradFill" if fill.is_none() => {
-                fill = Some(SlideColBarFill::Linear(read_slide_area_grad(child).ok()?));
+                fill = Some(SlideColBarFill::Linear(read_slide_area_grad_ex(child, true).ok()?));
             }
             "solidFill" if fill.is_none() => {
                 if color_has_non_opaque_alpha(child) {
@@ -5584,7 +5664,46 @@ fn read_slide_col_bar_complex_fill(
     fill
 }
 
+/// Official PowerPoint typo of a column/bar or pie series path shade
+/// with fillToRect l=t=r=b=50000: path=circle is distinct from omitted-
+/// path linear; path=rect is typo-identical to path=shape. Other
+/// fillToRect values and a path+lin combination are not invented. Area
+/// series path shade is still unmeasured and stays rejected.
+fn read_measured_center_path_shade(path: &Element) -> Result<PathShade, Error> {
+    let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
+    let kind = match path.attr_local("path").unwrap_or("") {
+        "circle" => PathShade::Circle,
+        "rect" => PathShade::Rect,
+        "shape" => PathShade::Shape,
+        _ => return Err(unsupported()),
+    };
+    let mut fill_to = None;
+    for child in path.element_children() {
+        if child.local_name() == "fillToRect" && fill_to.is_none() {
+            fill_to = Some(child);
+        } else {
+            return Err(unsupported());
+        }
+    }
+    let fill_to = fill_to.ok_or_else(unsupported)?;
+    let attr = |name: &str| fill_to.attr_local(name).unwrap_or("0");
+    if !matches!(
+        (attr("l"), attr("t"), attr("r"), attr("b")),
+        ("50000", "50000", "50000", "50000")
+    ) {
+        return Err(unsupported());
+    }
+    Ok(kind)
+}
+
 fn read_slide_area_grad(grad: &Element) -> Result<LinearFrameGrad, Error> {
+    read_slide_area_grad_ex(grad, false)
+}
+
+fn read_slide_area_grad_ex(
+    grad: &Element,
+    allow_path: bool,
+) -> Result<LinearFrameGrad, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let flip = grad.attr_local("flip").unwrap_or("none");
     if flip != "none" {
@@ -5596,13 +5715,20 @@ fn read_slide_area_grad(grad: &Element) -> Result<LinearFrameGrad, Error> {
     }
     let mut gs_lst = None;
     let mut lin = None;
+    let mut path = None;
     for child in grad.element_children() {
         match child.local_name() {
             "gsLst" if gs_lst.is_none() => gs_lst = Some(child),
             "lin" if lin.is_none() => lin = Some(child),
+            "path" if allow_path && path.is_none() => {
+                path = Some(read_measured_center_path_shade(child)?);
+            }
             "tileRect" => {}
             _ => return Err(unsupported()),
         }
+    }
+    if path.is_some() && lin.is_some() {
+        return Err(unsupported());
     }
     let gs_lst = gs_lst.ok_or_else(unsupported)?;
     let mut ang = LINEAR_ANG_HORIZONTAL;
@@ -5675,7 +5801,7 @@ fn read_slide_area_grad(grad: &Element) -> Result<LinearFrameGrad, Error> {
     Ok(LinearFrameGrad {
         stops,
         ang,
-        path: None,
+        path,
     })
 }
 
@@ -6056,6 +6182,7 @@ pub(super) fn read_value_label_spec(
     let mut show_percent = false;
     let mut show_ser = false;
     let mut show_legend_key = false;
+    let mut show_bubble_size = false;
     let mut num_format = LabelNumFormat::General;
     let mut position = if matches!(kind, PlotKind::StandardLine | PlotKind::Scatter { .. }) {
         "r"
@@ -6115,6 +6242,11 @@ pub(super) fn read_value_label_spec(
         // visible (leader geometry is not locked).
         if let Some(v) = flag(labels, "showVal") {
             show_val = v;
+        }
+        if let Some(v) = flag(labels, "showBubbleSize") {
+            // Official typo: showBubbleSize alone is a no-op and does not
+            // make labels visible. Combined with showVal it appends size.
+            show_bubble_size = v;
         }
         visible = show_val || show_cat || show_percent || show_ser || show_legend_key;
         if let Some(p) = labels
@@ -6233,6 +6365,7 @@ pub(super) fn read_value_label_spec(
         show_percent,
         show_ser,
         show_legend_key,
+        show_bubble_size,
         num_format,
     }))
 }

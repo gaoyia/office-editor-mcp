@@ -18092,7 +18092,7 @@ fn colbar_fill_percent_drop_scatter_accept_serlines_sppr_export() {
     // upDownBars (official Export paints none; none are invented), and
     // official-like solid serLines spPr on a stacked column. Residuals
     // stay under review and are not auto-marked pass. Excel leftover
-    // thresholds are unchanged. Path shade is not invented. Missing
+    // thresholds are unchanged. Measured column/bar path shade with fillToRect 50000 is painted; other fillToRect stays rejected. Missing
     // up/down children are not invented. 3D bar projection stays skipped
     // so leftover_3d is unchanged.
     export_chart_ok("cht-col-gradfill", "col", series_ser_two(), Some(first_ser_gradfill_xml));
@@ -18252,7 +18252,7 @@ fn colbar_dpt_stacked_fill_frame_piegrad_bubble_nofill_export() {
     // with series smooth=0 is accepted so the chart is not skipped; official
     // paints no curve and none is invented. Residuals stay under review and
     // are not auto-marked pass. Excel leftover and leftover_3d are unchanged.
-    // Path shade is not invented. Bubble size labels are not invented when
+    // Measured pie path shade with fillToRect 50000 is painted. Bubble size labels are not invented when
     // the flags are off. 3D bar stays skipped.
     export_chart_ok("cht-col-dpt-solid", "col", series_ser_two(), Some(first_ser_dpt_solid_xml));
     export_chart_ok("cht-bar-dpt-solid", "bar", series_ser_two(), Some(first_ser_dpt_solid_xml));
@@ -18754,7 +18754,7 @@ fn val_ax_crosses_max_export() {
 #[test]
 fn val_axis_solid_ln_export() {
     // Official PowerPoint 16 paints an official-like solid a:ln on valAx.
-    // Fancy dashes are not invented. Residuals stay under review.
+    // Measured fancy prstDash reuses the existing dash table. Residuals stay under review.
     export_chart_ok(
         "cht-valax-ln",
         "col",
@@ -22358,4 +22358,151 @@ fn official_defrpr_ea_typo() {
         export_slide_png(&painted, "ea-hello-ppr-out").1
     };
     assert_eq!(hello_ppr, hello_base, "Hello typo should be a no-op when only defRPr ea changes");
+}
+
+fn first_ser_path_gradfill(xml: String, path: &str) -> String {
+    first_ser_inject(
+        xml,
+        &format!(
+            concat!(
+                r#"<c:spPr><a:gradFill><a:gsLst>"#,
+                r#"<a:gs pos="0"><a:srgbClr val="156082"/></a:gs>"#,
+                r#"<a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs>"#,
+                r#"</a:gsLst>"#,
+                r#"<a:path path="{path}"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path>"#,
+                r#"</a:gradFill></c:spPr>"#,
+            ),
+            path = path
+        ),
+        "<a:path path=",
+        "missing series path gradFill",
+    )
+}
+
+fn chart_edit_rgb(
+    tag: &str,
+    typ: &str,
+    series: serde_json::Value,
+    edit: impl Fn(String) -> String,
+) -> Vec<u8> {
+    let src = chart_deck_ex(tag, typ, series, None);
+    let dst = tmp(&format!("{tag}-edit"));
+    rewrite_chart(&src, &dst, edit);
+    export_chart(&dst, tag).2
+}
+
+#[test]
+fn official_series_path_shade_typo() {
+    // Official typo: column and pie series path shade with fillToRect
+    // l=t=r=b=50000. path=circle is distinct from omitted-path linear;
+    // path=rect is typo-identical to path=shape. Other fillToRect values
+    // and path+lin are not invented. Area series path shade stays NI.
+    let col = series_ser_two();
+    let pie = series_one();
+    let linear_col = chart_edit_rgb("path-col-lin", "col", col.clone(), first_ser_gradfill_xml);
+    let circle_col = chart_edit_rgb("path-col-circle", "col", col.clone(), |xml| {
+        first_ser_path_gradfill(xml, "circle")
+    });
+    let rect_col = chart_edit_rgb("path-col-rect", "col", col.clone(), |xml| {
+        first_ser_path_gradfill(xml, "rect")
+    });
+    let shape_col = chart_edit_rgb("path-col-shape", "col", col, |xml| {
+        first_ser_path_gradfill(xml, "shape")
+    });
+    assert_ne!(circle_col, linear_col, "col path=circle typo should differ from linear");
+    assert_ne!(rect_col, linear_col, "col path=rect typo should differ from linear");
+    assert_ne!(circle_col, rect_col, "col path=circle typo should differ from rect");
+    assert_eq!(rect_col, shape_col, "col path=rect typo should match path=shape");
+
+    let linear_pie = chart_edit_rgb("path-pie-lin", "pie", pie.clone(), first_ser_gradfill_xml);
+    let circle_pie = chart_edit_rgb("path-pie-circle", "pie", pie, |xml| {
+        first_ser_path_gradfill(xml, "circle")
+    });
+    assert_ne!(circle_pie, linear_pie, "pie path=circle typo should differ from linear");
+}
+
+fn show_bubble_size_xml(xml: String) -> String {
+    let xml = if xml.contains(r#"showBubbleSize val="0""#) {
+        xml.replace(r#"showBubbleSize val="0""#, r#"showBubbleSize val="1""#)
+    } else if xml.contains("<c:dLbls>") {
+        xml.replacen("<c:dLbls>", r#"<c:dLbls><c:showBubbleSize val="1"/>"#, 1)
+    } else {
+        panic!("missing dLbls for showBubbleSize {xml}")
+    };
+    assert!(xml.contains(r#"showBubbleSize val="1""#), "missing showBubbleSize");
+    xml
+}
+
+fn show_val_and_bubble_size_xml(xml: String) -> String {
+    show_bubble_size_xml(show_val_xml(xml))
+}
+
+fn bubble_three_series() -> serde_json::Value {
+    json!([{"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3], "sizes": [10, 20, 15]}])
+}
+
+#[test]
+fn official_bubble_size_label_typo() {
+    // Official typo: showBubbleSize alone is typo-identical to no labels.
+    // showVal paints the y value only. showVal+showBubbleSize paints
+    // "y size" with a single space and is typo-distinct from showVal.
+    // A comma, size-only labels, or another packing are not invented.
+    let ser = bubble_three_series();
+    let none = chart_edit_rgb("bub-nolbl", "bubble", ser.clone(), |xml| xml);
+    let size = chart_edit_rgb("bub-showsize", "bubble", ser.clone(), show_bubble_size_xml);
+    let val = chart_edit_rgb("bub-showval", "bubble", ser.clone(), show_val_xml);
+    let both = chart_edit_rgb("bub-showsize-val", "bubble", ser, show_val_and_bubble_size_xml);
+    assert_eq!(size, none, "showBubbleSize alone should be typo-identical to no labels");
+    assert_ne!(val, none, "showVal typo should differ from no labels");
+    assert_ne!(both, val, "showVal+showBubbleSize typo should differ from showVal alone");
+    assert_ne!(both, none, "showVal+showBubbleSize typo should differ from no labels");
+}
+
+fn val_axis_prst_dash_xml(xml: String, prst: &str) -> String {
+    let dash = if prst.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<a:prstDash val="{prst}"/>"#)
+    };
+    let piece = format!(
+        concat!(
+            r#"<c:spPr><a:ln w="25400"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#,
+            r#"{dash}</a:ln></c:spPr>"#,
+        ),
+        dash = dash
+    );
+    let start = xml.find("<c:valAx>").expect("valAx");
+    let rel_end = xml[start..].find("</c:valAx>").expect("valAx close");
+    let end = start + rel_end + "</c:valAx>".len();
+    let ax = &xml[start..end];
+    assert!(!ax.contains("<c:spPr>"), "valAx spPr already present");
+    let ax = ax.replacen("</c:valAx>", &format!("{piece}</c:valAx>"), 1);
+    format!("{}{}{}", &xml[..start], ax, &xml[end..])
+}
+
+#[test]
+fn official_valax_fancy_dash_typo() {
+    // Official typo: valAx a:ln w=25400 with a measured prstDash is
+    // distinct from solid and from dash. The pattern reuses the existing
+    // ST_PresetLineDashVal width-percent table. Unknown dashes stay unread.
+    let ser = series_ser_two();
+    let rgb = |tag: &str, prst: &str| {
+        let prst = prst.to_string();
+        chart_edit_rgb(tag, "col", ser.clone(), move |xml| val_axis_prst_dash_xml(xml, &prst))
+    };
+    let solid = rgb("valax-solid", "");
+    let dash = rgb("valax-dash", "dash");
+    let dash_dot = rgb("valax-dashDot", "dashDot");
+    let lg = rgb("valax-lgDash", "lgDash");
+    let sys = rgb("valax-sysDash", "sysDash");
+    let dot = rgb("valax-dot", "dot");
+    assert_ne!(dash, solid, "valAx dash typo should differ from solid");
+    assert_ne!(dash_dot, solid, "valAx dashDot typo should differ from solid");
+    assert_ne!(lg, solid, "valAx lgDash typo should differ from solid");
+    assert_ne!(sys, solid, "valAx sysDash typo should differ from solid");
+    assert_ne!(dot, solid, "valAx dot typo should differ from solid");
+    assert_ne!(dash_dot, dash, "valAx dashDot typo should differ from dash");
+    assert_ne!(lg, dash, "valAx lgDash typo should differ from dash");
+    assert_ne!(sys, dash, "valAx sysDash typo should differ from dash");
+    assert_ne!(dot, dash, "valAx dot typo should differ from dash");
 }

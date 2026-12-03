@@ -583,15 +583,17 @@ pub(super) fn paint_bubble(
                 }
             }
             if ser.value_label.is_some() {
-                // Official bubble showVal writes "y, size" even without
-                // showBubbleSize in the package.
+                // Official PowerPoint typo: showVal alone paints the y
+                // value. showVal+showBubbleSize paints "y size" with a
+                // single space. showBubbleSize alone is typo-identical
+                // to no labels and is not invented here.
                 let Some(mut text) = point_label_text(chart, ser, i, y, None) else {
                     continue;
                 };
-                if ser.label_show_val {
+                if ser.label_show_val && ser.label_show_bubble_size {
                     if let Some(sz_text) = value_label_text(sz) {
                         if !text.is_empty() {
-                            text.push_str(", ");
+                            text.push(' ');
                         }
                         text.push_str(&sz_text);
                     }
