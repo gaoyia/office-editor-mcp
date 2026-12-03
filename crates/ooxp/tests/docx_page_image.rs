@@ -2993,10 +2993,88 @@ fn float_line_none_center_uses_typo_line_box() {
 
 #[cfg(windows)]
 #[test]
-fn float_char_after_wrapped_text_stays_unsupported() {
-    // Do not invent wrap-iteration packing when preceding typo does not fit on one line.
-    let doc = float_char_line_doc("float-char-wrap11", WRAP11, "square", "left", "top", Some("character"), None, None, false);
-    export(&doc, "page:1").unwrap_err();
+fn float_char_after_wrapped_text_uses_last_line_origin() {
+    // Official typo: character origin is the last-character typo origin of
+    // precede text wrapped in the body width without this float. The picture
+    // is then placed at that point. Text wrap around the float does not move
+    // the origin.
+    let left = float_char_line_doc(
+        "float-char-wrap11-left",
+        WRAP11,
+        "square",
+        "left",
+        "top",
+        Some("character"),
+        None,
+        None,
+        false,
+    );
+    let center = float_char_line_doc(
+        "float-char-wrap11-center",
+        WRAP11,
+        "square",
+        "center",
+        "top",
+        Some("character"),
+        None,
+        None,
+        false,
+    );
+    let right = float_char_line_doc(
+        "float-char-wrap11-right",
+        WRAP11,
+        "square",
+        "right",
+        "top",
+        Some("character"),
+        None,
+        None,
+        false,
+    );
+    let (_, _, rgb) = decode_png(&export(&left, "page:1").unwrap());
+    assert_eq!(ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED), (288, 96, 64, 32));
+    let (_, _, rgb) = decode_png(&export(&center, "page:1").unwrap());
+    assert_eq!(ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED), (256, 96, 64, 32));
+    let (_, _, rgb) = decode_png(&export(&right, "page:1").unwrap());
+    assert_eq!(ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED), (224, 96, 64, 32));
+}
+
+#[cfg(windows)]
+#[test]
+fn float_char_wrapped_unmeasured_stacks_stay_ni() {
+    // Official typo locked default unindented Latin only. Do not invent
+    // indent packing or a later-line line-anchor origin.
+    let left = float_char_line_doc(
+        "float-char-wrap11-ind-src",
+        WRAP11,
+        "square",
+        "left",
+        "top",
+        Some("character"),
+        None,
+        None,
+        false,
+    );
+    let indented = inject_ppr_child(&left, "ind", r#"<w:ind w:left="720"/>"#);
+    assert_eq!(
+        export(&indented, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let line = float_char_line_doc(
+        "float-char-wrap11-line",
+        WRAP11,
+        "square",
+        "left",
+        "top",
+        Some("character"),
+        Some("line"),
+        None,
+        false,
+    );
+    assert_eq!(
+        export(&line, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
 }
 
 #[cfg(windows)]
