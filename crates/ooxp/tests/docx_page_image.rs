@@ -5187,10 +5187,8 @@ fn table_cell_theme_fill_wins_last_row_first_col_corner() {
     );
 }
 
-#[cfg(windows)]
-#[test]
-fn table_style_theme_fill_shade_is_not_implemented() {
-    let src = tmp("style-theme-fill-shade");
+fn themed_empty_table(tag: &str) -> std::path::PathBuf {
+    let src = tmp(tag);
     run_ok(json!({
         "schemaVersion": 1,
         "action": "create",
@@ -5201,6 +5199,24 @@ fn table_style_theme_fill_shade_is_not_implemented() {
             "theme": {}
         }
     }));
+    src
+}
+
+#[cfg(windows)]
+fn add_first_cell_shd(src: &std::path::Path, tag: &str, shd_attrs: &str) -> std::path::PathBuf {
+    let shd = format!(r#"<w:shd w:val="clear" {shd_attrs}/>"#);
+    rewrite_pkg_xml(src, tag, "word/document.xml", |xml| {
+        xml.replacen("<w:tcPr>", &format!("<w:tcPr>{shd}"), 1)
+    })
+}
+
+
+
+/// Official typo: only tblStylePr/wholeTable does not paint cell fill.
+#[cfg(windows)]
+#[test]
+fn table_style_whole_table_theme_fill_shade_matches_plain_grid() {
+    let src = themed_empty_table("style-theme-fill-shade");
     let styled = add_table_style(
         &src,
         "style",
@@ -5219,6 +5235,149 @@ fn table_style_theme_fill_shade_is_not_implemented() {
             "id": "table:1",
             "style": "style:ThemeShade"
         }]),
+    );
+    let plain = themed_empty_table("style-theme-fill-shade-plain");
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&plain, "page:1").unwrap());
+    assert_eq!(a, b, "wholeTable-only themeFillShade typo-identical to plain grid");
+    assert_eq!(pixel(&a, 794, 144, 123), [255, 255, 255], "first cell stays unfilled");
+}
+
+/// Official typo: accent1+shade=80 is explicit 244061 ([36,64,97]).
+#[cfg(windows)]
+#[test]
+fn table_cell_theme_fill_shade_80_matches_explicit() {
+    let src = themed_empty_table("cell-theme-shade80");
+    let doc = add_first_cell_shd(
+        &src,
+        "shd",
+        r#"w:themeFill="accent1" w:themeFillShade="80""#,
+    );
+    let exp = add_first_cell_shd(&src, "ex", r#"w:fill="244061""#);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "cell themeFillShade 80 typo-identical to 244061");
+    assert_eq!(pixel(&a, 794, 144, 123), [36, 64, 97]);
+    assert_eq!(pixel(&a, 794, 240, 123), [255, 255, 255], "other cell");
+}
+
+/// Official typo: accent1+tint=80 is explicit A6BFDD ([166,191,221]).
+#[cfg(windows)]
+#[test]
+fn table_cell_theme_fill_tint_80_matches_explicit() {
+    let src = themed_empty_table("cell-theme-tint80");
+    let doc = add_first_cell_shd(
+        &src,
+        "shd",
+        r#"w:themeFill="accent1" w:themeFillTint="80""#,
+    );
+    let exp = add_first_cell_shd(&src, "ex", r#"w:fill="A6BFDD""#);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b, "cell themeFillTint 80 typo-identical to A6BFDD");
+    assert_eq!(pixel(&a, 794, 144, 123), [166, 191, 221]);
+}
+
+/// Official typo: accent2+shade=80 is [99,36,35].
+#[cfg(windows)]
+#[test]
+fn table_cell_theme_fill_accent2_shade_80_matches_explicit() {
+    let src = themed_empty_table("cell-theme-a2-shade80");
+    let doc = add_first_cell_shd(
+        &src,
+        "shd",
+        r#"w:themeFill="accent2" w:themeFillShade="80""#,
+    );
+    let exp = add_first_cell_shd(&src, "ex", r#"w:fill="632423""#);
+    let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+    assert_eq!(a, b);
+    assert_eq!(pixel(&a, 794, 144, 123), [99, 36, 35]);
+}
+
+/// Official typo: firstRow style + look firstRow matches the cell fill, second row white.
+#[cfg(windows)]
+#[test]
+fn table_style_first_row_theme_fill_shade_80_matches_explicit() {
+    let src = themed_empty_table("style-first-shade80");
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="FrShade">"#,
+            r#"<w:name w:val="FrShade"/>"#,
+            r#"<w:tblStylePr w:type="firstRow">"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/></w:tcPr>"#,
+            r#"</w:tblStylePr></w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:FrShade",
+            "look": {
+                "firstRow": true,
+                "lastRow": false,
+                "firstColumn": false,
+                "lastColumn": false,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(pixel(&rgb, 794, 144, 123), [36, 64, 97], "first row first cell");
+    assert_eq!(pixel(&rgb, 794, 240, 123), [36, 64, 97], "first row second cell");
+    assert_eq!(pixel(&rgb, 794, 144, 141), [255, 255, 255], "second row");
+}
+
+/// Official typo: style-root w:tcPr shade matches the cell fill on every cell.
+#[cfg(windows)]
+#[test]
+fn table_style_root_tcpr_theme_fill_shade_80_matches_explicit() {
+    let src = themed_empty_table("style-root-shade80");
+    let styled = add_table_style(
+        &src,
+        "style",
+        concat!(
+            r#"<w:style w:type="table" w:styleId="RootShade">"#,
+            r#"<w:name w:val="RootShade"/>"#,
+            r#"<w:tcPr><w:shd w:val="clear" w:themeFill="accent1" w:themeFillShade="80"/></w:tcPr>"#,
+            r#"</w:style>"#,
+        ),
+    );
+    let doc = apply_ops(
+        &styled,
+        json!([{
+            "op": "setTableStyle",
+            "id": "table:1",
+            "style": "style:RootShade",
+            "look": {
+                "firstRow": false,
+                "lastRow": false,
+                "firstColumn": false,
+                "lastColumn": false,
+                "bandedRows": false,
+                "bandedColumns": false
+            }
+        }]),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(pixel(&rgb, 794, 144, 123), [36, 64, 97]);
+    assert_eq!(pixel(&rgb, 794, 240, 123), [36, 64, 97]);
+    assert_eq!(pixel(&rgb, 794, 144, 141), [36, 64, 97]);
+}
+
+#[cfg(windows)]
+#[test]
+fn table_cell_theme_fill_shade_and_tint_together_stay_ni() {
+    let src = themed_empty_table("cell-theme-shade-tint");
+    let doc = add_first_cell_shd(
+        &src,
+        "shd",
+        r#"w:themeFill="accent1" w:themeFillShade="80" w:themeFillTint="80""#,
     );
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);

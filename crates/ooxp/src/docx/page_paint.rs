@@ -15778,6 +15778,209 @@ fn theme_fill_slot(name: &str) -> Option<&'static str> {
     })
 }
 
+fn parse_uchar_hex(raw: &str) -> Result<u8, Error> {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 2 || !s.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(unsupported());
+    }
+    u8::from_str_radix(s, 16).map_err(|_| unsupported())
+}
+
+/// Exact rational a/b in lowest terms, denominator > 0.
+#[derive(Clone, Copy)]
+struct Frac {
+    n: i128,
+    d: i128,
+}
+
+fn gcd_i128(mut a: i128, mut b: i128) -> i128 {
+    a = a.abs();
+    b = b.abs();
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    if a == 0 {
+        1
+    } else {
+        a
+    }
+}
+
+impl Frac {
+    fn new(n: i128, d: i128) -> Self {
+        assert!(d != 0);
+        let (mut n, mut d) = (n, d);
+        if d < 0 {
+            n = -n;
+            d = -d;
+        }
+        let g = gcd_i128(n, d);
+        Self { n: n / g, d: d / g }
+    }
+
+    fn from_u8_over_255(v: u8) -> Self {
+        Self::new(i128::from(v), 255)
+    }
+
+    fn zero() -> Self {
+        Self { n: 0, d: 1 }
+    }
+
+    fn one() -> Self {
+        Self { n: 1, d: 1 }
+    }
+
+    fn add(self, o: Self) -> Self {
+        Self::new(self.n * o.d + o.n * self.d, self.d * o.d)
+    }
+
+    fn sub(self, o: Self) -> Self {
+        Self::new(self.n * o.d - o.n * self.d, self.d * o.d)
+    }
+
+    fn mul(self, o: Self) -> Self {
+        Self::new(self.n * o.n, self.d * o.d)
+    }
+
+    fn rem_one(self) -> Self {
+        Self::new(self.n.rem_euclid(self.d), self.d)
+    }
+
+    fn cmp(self, o: Self) -> std::cmp::Ordering {
+        (self.n * o.d).cmp(&(o.n * self.d))
+    }
+
+    fn le(self, o: Self) -> bool {
+        self.cmp(o) != std::cmp::Ordering::Greater
+    }
+
+    fn lt(self, o: Self) -> bool {
+        self.cmp(o) == std::cmp::Ordering::Less
+    }
+
+    fn max(self, o: Self) -> Self {
+        if self.lt(o) {
+            o
+        } else {
+            self
+        }
+    }
+
+    fn min(self, o: Self) -> Self {
+        if self.lt(o) {
+            self
+        } else {
+            o
+        }
+    }
+
+    fn clamp01(self) -> Self {
+        self.max(Self::zero()).min(Self::one())
+    }
+
+    /// Word-measured typo: truncate (floor for non-negative) of channel*255.
+    fn trunc_times_255(self) -> u8 {
+        let n = self.n * 255;
+        let q = if n >= 0 {
+            n / self.d
+        } else {
+            -((n.abs() + self.d - 1) / self.d)
+        };
+        q.clamp(0, 255) as u8
+    }
+}
+
+/// Official typo (ECMA-376 17.18.40, exact rationals, channel truncate):
+/// HSL L' = L * (shade/255). shade=FF is identity; 00 is black.
+fn theme_fill_shade(rgb: [u8; 3], shade: u8) -> [u8; 3] {
+    let (h, lum, sat) = rgb_to_hsl_exact(rgb);
+    hsl_to_rgb_trunc(h, lum.mul(Frac::from_u8_over_255(shade)), sat)
+}
+
+/// Official typo: HSL L' = L * t + (1-t), t = tint/255. tint=FF is identity; 00 is white.
+fn theme_fill_tint(rgb: [u8; 3], tint: u8) -> [u8; 3] {
+    let (h, lum, sat) = rgb_to_hsl_exact(rgb);
+    let t = Frac::from_u8_over_255(tint);
+    hsl_to_rgb_trunc(h, lum.mul(t).add(Frac::one().sub(t)), sat)
+}
+
+fn rgb_to_hsl_exact(rgb: [u8; 3]) -> (Frac, Frac, Frac) {
+    let rf = Frac::from_u8_over_255(rgb[0]);
+    let gf = Frac::from_u8_over_255(rgb[1]);
+    let bf = Frac::from_u8_over_255(rgb[2]);
+    let hi = rf.max(gf).max(bf);
+    let lo = rf.min(gf).min(bf);
+    let lum = hi.add(lo).mul(Frac::new(1, 2));
+    if hi.cmp(lo) == std::cmp::Ordering::Equal {
+        return (Frac::zero(), lum, Frac::zero());
+    }
+    let span = hi.sub(lo);
+    let sat = if lum.le(Frac::new(1, 2)) {
+        let den = hi.add(lo);
+        Frac::new(span.n * den.d, span.d * den.n)
+    } else {
+        let den = Frac::new(2, 1).sub(hi).sub(lo);
+        Frac::new(span.n * den.d, span.d * den.n)
+    };
+    let hue = if hi.cmp(rf) == std::cmp::Ordering::Equal {
+        Frac::new((gf.n * bf.d - bf.n * gf.d) * span.d, gf.d * bf.d * span.n)
+    } else if hi.cmp(gf) == std::cmp::Ordering::Equal {
+        Frac::new(2, 1).add(Frac::new(
+            (bf.n * rf.d - rf.n * bf.d) * span.d,
+            bf.d * rf.d * span.n,
+        ))
+    } else {
+        Frac::new(4, 1).add(Frac::new(
+            (rf.n * gf.d - gf.n * rf.d) * span.d,
+            rf.d * gf.d * span.n,
+        ))
+    };
+    (hue.mul(Frac::new(1, 6)).rem_one(), lum, sat)
+}
+
+fn hue_to_channel(m1: Frac, m2: Frac, hue: Frac) -> Frac {
+    let hue = hue.rem_one();
+    let sixth = Frac::new(1, 6);
+    let half = Frac::new(1, 2);
+    let two_thirds = Frac::new(2, 3);
+    if hue.lt(sixth) {
+        m1.add(m2.sub(m1).mul(Frac::new(6, 1)).mul(hue))
+    } else if hue.lt(half) {
+        m2
+    } else if hue.lt(two_thirds) {
+        m1.add(m2.sub(m1).mul(two_thirds.sub(hue)).mul(Frac::new(6, 1)))
+    } else {
+        m1
+    }
+}
+
+fn hsl_to_rgb_trunc(h: Frac, lum: Frac, s: Frac) -> [u8; 3] {
+    let lum = lum.clamp01();
+    let channels = if s.cmp(Frac::zero()) == std::cmp::Ordering::Equal {
+        [lum, lum, lum]
+    } else {
+        let half = Frac::new(1, 2);
+        let m2 = if lum.le(half) {
+            lum.mul(Frac::one().add(s))
+        } else {
+            lum.add(s).sub(lum.mul(s))
+        };
+        let m1 = lum.mul(Frac::new(2, 1)).sub(m2);
+        [
+            hue_to_channel(m1, m2, h.add(Frac::new(1, 3))),
+            hue_to_channel(m1, m2, h),
+            hue_to_channel(m1, m2, h.sub(Frac::new(1, 3))),
+        ]
+    };
+    [
+        channels[0].trunc_times_255(),
+        channels[1].trunc_times_255(),
+        channels[2].trunc_times_255(),
+    ]
+}
+
 fn parse_theme_fill(
     pkg: &Package,
     doc_part: &str,
@@ -15786,11 +15989,20 @@ fn parse_theme_fill(
     let Some(name) = shd.attr_local("themeFill") else {
         return Ok(None);
     };
-    if shd.attr_local("themeFillTint").is_some() || shd.attr_local("themeFillShade").is_some() {
+    let tint = shd.attr_local("themeFillTint");
+    let shade = shd.attr_local("themeFillShade");
+    // Official typo was not locked for both attributes together.
+    if tint.is_some() && shade.is_some() {
         return Err(unsupported());
     }
     let slot = theme_fill_slot(name).ok_or_else(unsupported)?;
     let rgb = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported)?;
+    if let Some(raw) = shade {
+        return Ok(Some(theme_fill_shade(rgb, parse_uchar_hex(raw)?)));
+    }
+    if let Some(raw) = tint {
+        return Ok(Some(theme_fill_tint(rgb, parse_uchar_hex(raw)?)));
+    }
     Ok(Some(rgb))
 }
 
@@ -15971,6 +16183,7 @@ fn apply_style_pr(
     el: &Element,
     bits: &mut CellStyleBits,
     mut borders: Option<&mut Option<BorderSet>>,
+    apply_fill: bool,
 ) -> Result<(), Error> {
     match el.local_name() {
         "tblPr" => {
@@ -15981,7 +16194,12 @@ fn apply_style_pr(
                             **slot = Some(parse_border_set(p)?);
                         }
                     }
-                    "shd" => bits.fill = parse_style_fill(pkg, doc_part, p)?,
+                    "shd" => {
+                        let fill = parse_style_fill(pkg, doc_part, p)?;
+                        if apply_fill {
+                            bits.fill = fill;
+                        }
+                    }
                     "tblStyleRowBandSize"
                     | "tblStyleColBandSize"
                     | "tblW"
@@ -15998,7 +16216,12 @@ fn apply_style_pr(
         "tcPr" => {
             for p in el.element_children() {
                 match p.local_name() {
-                    "shd" => bits.fill = parse_style_fill(pkg, doc_part, p)?,
+                    "shd" => {
+                        let fill = parse_style_fill(pkg, doc_part, p)?;
+                        if apply_fill {
+                            bits.fill = fill;
+                        }
+                    }
                     "tcBorders" => {
                         // 条件单元格边框本切片不画，避免假称完整；有 theme 时仍 NI。
                         if p.element_children().any(attr_has_theme) {
@@ -16056,9 +16279,9 @@ fn apply_table_style_el(
                 }
             }
             "trPr" => {}
-            "tcPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, Some(&mut def.borders))?,
-            "pPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, None)?,
-            "rPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, None)?,
+            "tcPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, Some(&mut def.borders), true)?,
+            "pPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, None, true)?,
+            "rPr" => apply_style_pr(pkg, doc_part, child, &mut def.whole, None, true)?,
             "tblStylePr" => {
                 let ty = child.attr_local("type").ok_or_else(unsupported)?;
                 let is_whole = ty == "wholeTable";
@@ -16080,9 +16303,12 @@ fn apply_table_style_el(
                 };
                 for p in child.element_children() {
                     if is_whole {
-                        apply_style_pr(pkg, doc_part, p, bits, Some(&mut def.borders))?;
+                        // Official typo: tblStylePr type=wholeTable does not paint
+                        // cell fill; style-root tcPr and firstRow/etc. do.
+                        // Still parse shd so unmeasured attrs stay NI.
+                        apply_style_pr(pkg, doc_part, p, bits, Some(&mut def.borders), false)?;
                     } else {
-                        apply_style_pr(pkg, doc_part, p, bits, None)?;
+                        apply_style_pr(pkg, doc_part, p, bits, None, true)?;
                     }
                 }
             }
