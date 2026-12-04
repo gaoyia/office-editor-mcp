@@ -1325,7 +1325,7 @@ fn civil_from_days(z: i64) -> Option<(i32, u32, u32)> {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = y + if m <= 2 { 1 } else { 0 };
-    if y < 0 || m < 1 || m > 12 || d < 1 || d > 31 {
+    if y < 0 || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
     Some((y as i32, m as u32, d as u32))

@@ -14,7 +14,6 @@ use crate::error::{Error, ErrorKind};
 #[allow(unused_imports)]
 use crate::xml::Element;
 #[allow(unused_imports)]
-#[allow(unused_imports)]
 use fontdue::{Font, FontSettings};
 
 mod axis;

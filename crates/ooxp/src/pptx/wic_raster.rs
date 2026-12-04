@@ -271,7 +271,7 @@ mod win {
                 return None;
             }
             let mut out = Vec::with_capacity(total);
-            for px in bgra.chunks_exact(4) {
+            for px in bgra.as_chunks::<4>().0 {
                 out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
             }
             Some((width, height, out))

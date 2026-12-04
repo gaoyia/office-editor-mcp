@@ -6,6 +6,9 @@ publish = false
 description = "浏览器演示：把 run_bytes 交给页面"
 license-file = "../../LICENSE"
 
+[lints]
+workspace = true
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 

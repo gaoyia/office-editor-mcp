@@ -186,8 +186,8 @@ impl PatternPreset {
             Self::DotDmnd => from_pred(|x, y| (x + y) % 4 == 0 && (x % 2 == 0)),
             Self::Plaid => from_pred(|x, y| y % 4 < 2 || x % 4 < 2 || ((x / 2) + (y / 2)) % 2 == 0),
             Self::Sphere => from_pred(|x, y| {
-                let dx = x as i32 - 3;
-                let dy = y as i32 - 3;
+                let dx = x - 3;
+                let dy = y - 3;
                 dx * dx + dy * dy <= 10
             }),
             Self::Weave => from_pred(|x, y| {

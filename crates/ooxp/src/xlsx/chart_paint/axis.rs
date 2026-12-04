@@ -173,10 +173,11 @@ fn read_cat_crosses(plot: &Element, slide: bool) -> Result<(Option<f64>, CatCros
     // Official PowerPoint 16 Export of catAx crosses=autoZero plus
     // crossesAt matches a package that only writes crossesAt. Excel
     // leftover still rejects the pair. Other crosses values stay NI.
-    if cat.child_by_local("crossesAt").is_some() && crosses.is_some() {
-        if !(slide && crosses == Some("autoZero")) {
-            return Err(unsupported());
-        }
+    if cat.child_by_local("crossesAt").is_some()
+        && crosses.is_some()
+        && !(slide && crosses == Some("autoZero"))
+    {
+        return Err(unsupported());
     }
     if let Some(el) = cat.child_by_local("crossesAt") {
         let value = el
@@ -333,15 +334,13 @@ impl Spec {
         let val_crosses = axis
             .child_by_local("crosses")
             .and_then(|e| e.attr_local("val"));
-        if axis.child_by_local("crossesAt").is_some()
-            || val_crosses.is_some_and(|v| v != "autoZero")
-        {
-            if !(slide
+        if (axis.child_by_local("crossesAt").is_some()
+            || val_crosses.is_some_and(|v| v != "autoZero"))
+            && !(slide
                 && axis.child_by_local("crossesAt").is_none()
                 && matches!(val_crosses, Some("min") | Some("max")))
-            {
-                return Err(unsupported());
-            }
+        {
+            return Err(unsupported());
         }
         let tick_format = read_tick_format_kind(axis, percent_stacked, slide)?;
         // Official F20-5: valAx tickLblPos=none hides labels and releases the
@@ -514,7 +513,7 @@ fn locked_hidden_secondary_cat(cat: &Element, val_id: &str, pos: &str) -> bool {
         && cat.child_by_local("majorGridlines").is_none()
         && cat
             .child_by_local("scaling")
-            .map_or(true, |s| s.child_by_local("logBase").is_none())
+            .is_none_or(|s| s.child_by_local("logBase").is_none())
         && cat.child_by_local("crosses").is_none()
         && cat.child_by_local("crossesAt").is_none()
         && cat
@@ -530,7 +529,7 @@ fn locked_primary_cat(cat: &Element, val_id: &str, pos: &str) -> bool {
         && cat.child_by_local("majorGridlines").is_none()
         && cat
             .child_by_local("scaling")
-            .map_or(true, |s| s.child_by_local("logBase").is_none())
+            .is_none_or(|s| s.child_by_local("logBase").is_none())
         && cat.child_by_local("crossesAt").is_none()
         && matches!(axis_crosses(cat), None | Some("autoZero"))
         && cat
@@ -1105,13 +1104,12 @@ fn bar_axes_kind(
     let crosses = cat
         .child_by_local("crosses")
         .and_then(|e| e.attr_local("val"));
-    if cat.child_by_local("crossesAt").is_some() || crosses.is_some_and(|v| v != "autoZero") {
-        if !(slide
+    if (cat.child_by_local("crossesAt").is_some() || crosses.is_some_and(|v| v != "autoZero"))
+        && !(slide
             && cat.child_by_local("crossesAt").is_some()
             && (crosses.is_none() || crosses == Some("autoZero")))
-        {
-            return Err(unsupported());
-        }
+    {
+        return Err(unsupported());
     }
     let from_bottom = match cat_orient {
         "minMax" => true,

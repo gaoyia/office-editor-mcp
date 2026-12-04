@@ -352,10 +352,8 @@ fn walk_dag_node<'a>(
                 nodes.blur = Some(node);
             }
         }
-        "fillOverlay" => {
-            if nodes.fill_overlay.is_none() {
-                nodes.fill_overlay = Some(node);
-            }
+        "fillOverlay" if nodes.fill_overlay.is_none() => {
+            nodes.fill_overlay = Some(node);
         }
         _ => {}
     }
@@ -424,10 +422,8 @@ fn parse_effect_children(list: Option<&Element>) -> Result<EffectNodes<'_>, Erro
                     nodes.blur = Some(child);
                 }
             }
-            "fillOverlay" => {
-                if nodes.fill_overlay.is_none() {
-                    nodes.fill_overlay = Some(child);
-                }
+            "fillOverlay" if nodes.fill_overlay.is_none() => {
+                nodes.fill_overlay = Some(child);
             }
             // 未知子项、extLst，或暂不能画的变体：跳过该效果，继续解析已覆盖的项。
             _ => {}

@@ -467,9 +467,7 @@ mod win {
             if text.is_empty() {
                 return;
             }
-            if self.draw_gdiplus_outline(text, x, top, color, &mut blend) {
-                return;
-            }
+            if self.draw_gdiplus_outline(text, x, top, color, &mut blend) {}
         }
 
         /// Horizontal typo scale at the same 11 pt size and typo baseline.

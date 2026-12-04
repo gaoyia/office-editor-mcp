@@ -1,5 +1,6 @@
 //! ooxp：用领域 JSON 对 OOXML 做 inspect / create / apply / exportMedia / exportChartData / exportChartImage / exportSparklineImage / exportSheetImage / exportSlideImage / exportPageImage / help。
 // apply / inspect 会同时传入包、脏部件和领域字段，参数经常超过 7 个，不另包一层上下文结构。
+// 其余 rustc 1.100 样式告警放在工作区 Cargo.toml 的 lints 里，集成测试也吃得到。
 #![allow(clippy::too_many_arguments)]
 
 mod chart;

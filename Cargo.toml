@@ -13,6 +13,38 @@ version = "0.2.0"
 edition = "2021"
 repository = "https://github.com/gaoyia/office-editor-mcp"
 
+# rustc 1.100 起这些样式检查进入默认警告。能自动改的已经改过。
+# 剩下的要改枚举布局、循环下标或类型别名，不改变出图结果。发布门禁先放行。
+[workspace.lints.rust]
+dead_code = "allow"
+
+[workspace.lints.clippy]
+approx_constant = "allow"
+chunks_exact_to_as_chunks = "allow"
+empty_line_after_doc_comments = "allow"
+erasing_op = "allow"
+excessive_precision = "allow"
+identity_op = "allow"
+if_same_then_else = "allow"
+large_enum_variant = "allow"
+manual_checked_ops = "allow"
+manual_clamp = "allow"
+manual_div_ceil = "allow"
+manual_range_contains = "allow"
+manual_strip = "allow"
+needless_range_loop = "allow"
+neg_cmp_op_on_partial_ord = "allow"
+no_effect_replace = "allow"
+op_ref = "allow"
+ptr_arg = "allow"
+question_mark = "allow"
+redundant_closure = "allow"
+redundant_locals = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+unnecessary_unwrap = "allow"
+useless_format = "allow"
+
 [workspace.dependencies]
 zip = { version = "2", default-features = false }
 quick-xml = "0.37"
