@@ -293,6 +293,10 @@ fn normal_mdw(name: &str, pt: f64, bold: bool, italic: bool, dpi: f64) -> Result
     let face =
         super::chart_gdi::Face::open_cell_dpi((pt * dpi / 72.0) as f32, bold, italic, name, dpi)
             .ok_or_else(unsupported)?;
+    // 内嵌回退字形的数字宽不是所请求字体的 MDW。交给调用方走 96 像素再 scale_px。
+    if face.is_embedded_fallback() {
+        return Err(unsupported());
+    }
     let mut mdw = 0.0_f64;
     for digit in '0'..='9' {
         let w = face.width(&digit.to_string());
