@@ -2280,9 +2280,7 @@ fn sheet_png(
                 && h <= image_h
                 && (w < image_w || h < image_h)
             {
-                match scale_crop_rgb(
-                    &rgb, image_w, image_h, 0, 0, image_w, image_h, x0, y0, w, h,
-                ) {
+                match scale_crop_rgb(&rgb, image_w, image_h, 0, 0, image_w, image_h, x0, y0, w, h) {
                     Ok(scaled) => scaled,
                     // Windows 走 GDI+。没有 GDI+ 时按面积平均缩小进同一残余框。
                     Err(err) if cfg!(windows) => return Err(err),
