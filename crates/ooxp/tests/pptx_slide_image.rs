@@ -10123,6 +10123,8 @@ fn jpeg_gif_bmp_and_tiff_pictures_are_drawn() {
             export_picture_bytes_err("pic-bmp-ni", &raster_fixture("unique-4x4.bmp"), "bmp"),
             ErrorCode::NotImplemented
         );
+        // 页底色只在 Windows 上参与像素比较。非 Windows 这条路径不画图。
+        let _ = bg;
     }
 }
 
