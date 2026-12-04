@@ -380,7 +380,8 @@ fn read_existing_bar_part_exports_and_unsupported_details_stay_ni() {
         ),
     );
     let inend_source = std::fs::read(&inend).unwrap();
-    let inend_png = export_chart_png(&inend, "sheet:Sheet1/chart:1", "read-labels-inend-png").unwrap();
+    let inend_png =
+        export_chart_png(&inend, "sheet:Sheet1/chart:1", "read-labels-inend-png").unwrap();
     assert_eq!(std::fs::read(&inend).unwrap(), inend_source);
     let (iw, ih, inend_rgb) = decode_rgb(&std::fs::read(inend_png).unwrap());
     assert_eq!((iw, ih), (w, h));

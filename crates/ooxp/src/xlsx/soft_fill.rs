@@ -48,9 +48,7 @@ fn emit_coverage(
 }
 
 fn page_ok(rgb: &[u8], page_w: u32, page_h: u32) -> bool {
-    page_w > 0
-        && page_h > 0
-        && rgb.len() == (page_w as usize) * (page_h as usize) * 3
+    page_w > 0 && page_h > 0 && rgb.len() == (page_w as usize) * (page_h as usize) * 3
 }
 
 fn page_pixel(rgb: &[u8], page_w: u32, page_h: u32, x: i32, y: i32) -> [u8; 3] {
@@ -130,11 +128,7 @@ fn unique_points(points: &[(f32, f32)]) -> Option<Vec<(f32, f32)>> {
     Some(pts)
 }
 
-fn stroke_points(
-    points: &[(f32, f32)],
-    width_px: i32,
-    blend: impl FnMut(i32, i32, u8),
-) -> bool {
+fn stroke_points(points: &[(f32, f32)], width_px: i32, blend: impl FnMut(i32, i32, u8)) -> bool {
     if width_px < 1 {
         return false;
     }
@@ -166,7 +160,13 @@ fn stroke_points(
     )
 }
 
-fn flatten_cubic(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), out: &mut Vec<(f32, f32)>) {
+fn flatten_cubic(
+    p0: (f32, f32),
+    p1: (f32, f32),
+    p2: (f32, f32),
+    p3: (f32, f32),
+    out: &mut Vec<(f32, f32)>,
+) {
     const STEPS: i32 = 24;
     if out.is_empty() {
         out.push(p0);
@@ -320,7 +320,11 @@ pub fn fill_device_line(
     width_px: i32,
     blend: impl FnMut(i32, i32, u8),
 ) -> bool {
-    stroke_points(&[(x0 as f32, y0 as f32), (x1 as f32, y1 as f32)], width_px, blend)
+    stroke_points(
+        &[(x0 as f32, y0 as f32), (x1 as f32, y1 as f32)],
+        width_px,
+        blend,
+    )
 }
 
 pub fn fill_device_polyline(
@@ -345,7 +349,13 @@ pub fn fill_device_beziers(
     let mut flat = Vec::new();
     let mut i = 0;
     while i + 3 < points.len() {
-        flatten_cubic(points[i], points[i + 1], points[i + 2], points[i + 3], &mut flat);
+        flatten_cubic(
+            points[i],
+            points[i + 1],
+            points[i + 2],
+            points[i + 3],
+            &mut flat,
+        );
         i += 3;
     }
     stroke_points(&flat, width_px, blend)
@@ -490,11 +500,13 @@ mod tests {
     #[test]
     fn software_ellipse_covers_center_and_leaves_corners() {
         let hits = collect(|b| {
-            assert!(fill_device_ellipse(10, 20, 40, 20, |x, y, cov| b(x, y, cov)));
+            assert!(fill_device_ellipse(10, 20, 40, 20, |x, y, cov| b(
+                x, y, cov
+            )));
         });
-        assert!(hits.iter().any(|&(x, y, cov)| {
-            x == 30 && y == 30 && cov >= 200
-        }));
+        assert!(hits
+            .iter()
+            .any(|&(x, y, cov)| { x == 30 && y == 30 && cov >= 200 }));
         assert!(!hits.iter().any(|&(x, y, _)| x == 10 && y == 20));
         assert!(hits.len() > 80);
     }
@@ -502,9 +514,13 @@ mod tests {
     #[test]
     fn software_round_rect_fills_body() {
         let hits = collect(|b| {
-            assert!(fill_device_round_rect(4, 4, 30, 20, 6.0, |x, y, cov| b(x, y, cov)));
+            assert!(fill_device_round_rect(4, 4, 30, 20, 6.0, |x, y, cov| b(
+                x, y, cov
+            )));
         });
-        assert!(hits.iter().any(|&(x, y, cov)| x == 19 && y == 14 && cov == 255));
+        assert!(hits
+            .iter()
+            .any(|&(x, y, cov)| x == 19 && y == 14 && cov == 255));
         assert!(hits.len() > 100);
     }
 
@@ -539,7 +555,15 @@ mod tests {
     fn software_rotated_rect_is_not_axis_aligned() {
         let mut rgb = vec![255u8; 80 * 80 * 3];
         assert!(fill_device_rotated_rect(
-            &mut rgb, 80, 80, 25.0, 25.0, 30.0, 12.0, 35.0, [0, 0, 180],
+            &mut rgb,
+            80,
+            80,
+            25.0,
+            25.0,
+            30.0,
+            12.0,
+            35.0,
+            [0, 0, 180],
         ));
         let mut ink = 0usize;
         let mut outside_aabb = 0usize;
@@ -560,7 +584,15 @@ mod tests {
             "rotation must spill outside the unrotated box, outside={outside_aabb}"
         );
         assert!(!fill_device_rotated_rect(
-            &mut rgb, 80, 80, 25.0, 25.0, 0.0, 12.0, 35.0, [0, 0, 180],
+            &mut rgb,
+            80,
+            80,
+            25.0,
+            25.0,
+            0.0,
+            12.0,
+            35.0,
+            [0, 0, 180],
         ));
     }
 
@@ -594,7 +626,15 @@ mod tests {
         assert!(line.len() > 20);
         let mut rgb = vec![255u8; 60 * 60 * 3];
         assert!(fill_device_opaque_round_rect(
-            &mut rgb, 60, 60, 8, 8, 30, 24, 6.0, [20, 40, 180],
+            &mut rgb,
+            60,
+            60,
+            8,
+            8,
+            30,
+            24,
+            6.0,
+            [20, 40, 180],
         ));
         let mid = ((20 * 60 + 22) * 3) as usize;
         assert!(rgb[mid + 2] < 200, "opaque round rect should paint blue");

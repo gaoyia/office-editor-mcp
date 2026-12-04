@@ -71,7 +71,12 @@ fn ink_bbox(rgb: &[u8], w: u32, h: u32, pred: impl Fn([u8; 3]) -> bool) -> (i32,
     (min_x, min_y, max_x + 1, max_y + 1)
 }
 
-fn export_bytes(action: &str, src: &Path, id: &str, dpi: Option<i64>) -> Result<Vec<u8>, ooxp::Error> {
+fn export_bytes(
+    action: &str,
+    src: &Path,
+    id: &str,
+    dpi: Option<i64>,
+) -> Result<Vec<u8>, ooxp::Error> {
     let png = tmp(action, "png");
     if png.exists() {
         std::fs::remove_file(&png).unwrap();
@@ -226,7 +231,11 @@ fn slide_106_uses_native_emu_not_96_scaled_px() {
     let (_, _, x1_106, y1_106) = ink_bbox(&rgb106, w106, h106, |c| c == [0xEE, 0x44, 0x55]);
     let (_, _, x1_192, y1_192) = ink_bbox(&rgb192, w192, h192, |c| c == [0xEE, 0x44, 0x55]);
     assert_eq!((x1_96, y1_96), (10, 10));
-    assert_eq!((x1_106, y1_106), (10, 10), "不得把 96 dpi 的 10 px 放大成 11");
+    assert_eq!(
+        (x1_106, y1_106),
+        (10, 10),
+        "不得把 96 dpi 的 10 px 放大成 11"
+    );
     assert_eq!((x1_192, y1_192), (19, 19));
     assert_no_phys(&at96);
     assert_phys_dpi(&at106, 106);

@@ -243,7 +243,7 @@ impl Error {
         }
     }
 
-        pub fn code(&self) -> ErrorCode {
+    pub fn code(&self) -> ErrorCode {
         match &self.inner {
             Inner::App { kind, .. } => kind.code(),
             Inner::Io { .. } => ErrorCode::Io,

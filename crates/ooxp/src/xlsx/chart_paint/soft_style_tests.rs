@@ -67,10 +67,7 @@ fn decode_rgb(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
     let raw = &buf[..frame.buffer_size()];
     let rgb = match frame.color_type {
         png::ColorType::Rgb => raw.to_vec(),
-        png::ColorType::Rgba => raw
-            .chunks(4)
-            .flat_map(|p| p[..3].iter().copied())
-            .collect(),
+        png::ColorType::Rgba => raw.chunks(4).flat_map(|p| p[..3].iter().copied()).collect(),
         _ => panic!("unexpected color type"),
     };
     (frame.width, frame.height, rgb)

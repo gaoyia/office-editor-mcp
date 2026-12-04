@@ -8,36 +8,36 @@
 //! 饼图本切片只画单系列 `c:pieChart`：扇区从 12 点方向按 firstSliceAng（缺省 0，顺时针，单位度）起算，只把有限正值按总和比例切开；空值跳过该扇区但仍出现在图例并占用 accent 槽，零值不占角度但仍可出现在图例；负值、多系列、三维、环形、复合饼、爆炸、可见数据标签、半透明或非纯色扇区、非右侧缺省图例及其余类型仍是 NotImplemented，不用缺一块的图充数。
 
 #[allow(unused_imports)]
-#[allow(unused_imports)]
-use fontdue::{Font, FontSettings};
-#[allow(unused_imports)]
 use super::RenderDpi;
 #[allow(unused_imports)]
 use crate::error::{Error, ErrorKind};
 #[allow(unused_imports)]
 use crate::xml::Element;
+#[allow(unused_imports)]
+#[allow(unused_imports)]
+use fontdue::{Font, FontSettings};
 
 mod axis;
 mod canvas;
 mod color;
+mod funnel;
 mod gradient;
 mod layout;
 mod legend;
+mod other;
 mod paint;
 mod pattern;
 mod read;
 mod render;
 mod stroke;
-mod typography;
 mod types;
-mod other;
+mod typography;
 mod view3d;
-mod funnel;
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod soft_style_tests;
+#[cfg(test)]
+mod tests;
 
 // Private re-exports keep the pre-split flat namespace for child modules and unit tests.
 #[allow(unused_imports)]
@@ -46,6 +46,7 @@ use canvas::*;
 use color::*;
 #[allow(unused_imports)]
 use layout::*;
+use other::*;
 #[allow(unused_imports)]
 use paint::*;
 #[allow(unused_imports)]
@@ -53,17 +54,16 @@ use read::*;
 #[allow(unused_imports)]
 use render::*;
 #[allow(unused_imports)]
-use typography::*;
-#[allow(unused_imports)]
 use types::*;
-use other::*;
+#[allow(unused_imports)]
+use typography::*;
 use view3d::*;
 
 pub(crate) use color::{theme_accents, SystemColorPalette};
+pub(crate) use funnel::render_funnel_at;
 pub(crate) use layout::bitmap_px;
 #[allow(unused_imports)]
 pub(crate) use render::{
     render_chart, render_chart_at, render_chart_with_media, render_chart_with_sys_palette,
     render_chart_with_theme, ChartHost,
 };
-pub(crate) use funnel::render_funnel_at;

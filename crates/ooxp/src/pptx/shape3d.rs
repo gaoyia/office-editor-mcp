@@ -403,7 +403,9 @@ pub(crate) fn paint_bevel(
     let Some(bevel) = three.bevel_t else {
         return;
     };
-    paint_bevel_at(rgb, width, height, three, bevel, 0.0, 0.0, x0, y0, x1, y1, cover);
+    paint_bevel_at(
+        rgb, width, height, three, bevel, 0.0, 0.0, x0, y0, x1, y1, cover,
+    );
 }
 
 /// 在挤出后的背面叠底棱台。
@@ -424,7 +426,9 @@ pub(crate) fn paint_bevel_back(
     let Some((ox, oy)) = three.extrusion_offset else {
         return;
     };
-    paint_bevel_at(rgb, width, height, three, bevel, ox, oy, x0, y0, x1, y1, cover);
+    paint_bevel_at(
+        rgb, width, height, three, bevel, ox, oy, x0, y0, x1, y1, cover,
+    );
 }
 
 fn paint_bevel_at(
@@ -746,9 +750,7 @@ fn preset_camera_angles(prst: &str) -> (f64, f64, f64, bool, f64) {
 
 fn rig_params(_cam_prst: &str, rig: &str) -> (f64, f64) {
     match rig {
-        "harsh" | "legacyHarsh1" | "legacyHarsh2" | "legacyHarsh3" | "legacyHarsh4" => {
-            (1.35, 0.42)
-        }
+        "harsh" | "legacyHarsh1" | "legacyHarsh2" | "legacyHarsh3" | "legacyHarsh4" => (1.35, 0.42),
         "soft" | "flood" | "glow" | "legacyFlat1" | "legacyFlat2" | "legacyFlat3"
         | "legacyFlat4" => (0.70, 0.85),
         "bright" | "sunrise" | "sunset" => (1.15, 0.70),
@@ -923,11 +925,7 @@ pub(crate) fn paint_projected_mesh(
                 } else {
                     let (wx, wy, wz) = rotate_cam(gx as f64, gy as f64, 0.0, three);
                     let (ex, ey, ez) = rotate_cam(0.0, 0.0, -1.0, three);
-                    let (sx, sy, sz) = (
-                        wy * ez - wz * ey,
-                        wz * ex - wx * ez,
-                        wx * ey - wy * ex,
-                    );
+                    let (sx, sy, sz) = (wy * ez - wz * ey, wz * ex - wx * ez, wx * ey - wy * ex);
                     let sl = (sx * sx + sy * sy + sz * sz).sqrt().max(1e-9);
                     (sx / sl, sy / sl, sz / sl)
                 };
@@ -956,19 +954,32 @@ pub(crate) fn paint_projected_mesh(
         }
         if three.has_bevel_b() {
             let back_cover = |px: i32, py: i32| -> u8 {
-                let Some((ux, uy)) = unproject_plane(px as f64 + 0.5, py as f64 + 0.5, -depth, three, cx, cy) else {
+                let Some((ux, uy)) =
+                    unproject_plane(px as f64 + 0.5, py as f64 + 0.5, -depth, three, cx, cy)
+                else {
                     return 0;
                 };
                 cover(ux.floor() as i32, uy.floor() as i32)
             };
             paint_bevel_at(
-                rgb, width, height, three, three.bevel_b.unwrap(), 0.0, 0.0, sx0, sy0, sx1, sy1,
+                rgb,
+                width,
+                height,
+                three,
+                three.bevel_b.unwrap(),
+                0.0,
+                0.0,
+                sx0,
+                sy0,
+                sx1,
+                sy1,
                 back_cover,
             );
         }
     }
     let front_cover = |px: i32, py: i32| -> u8 {
-        let Some((ux, uy)) = unproject_plane(px as f64 + 0.5, py as f64 + 0.5, 0.0, three, cx, cy) else {
+        let Some((ux, uy)) = unproject_plane(px as f64 + 0.5, py as f64 + 0.5, 0.0, three, cx, cy)
+        else {
             return 0;
         };
         cover(ux.floor() as i32, uy.floor() as i32)
@@ -992,7 +1003,18 @@ pub(crate) fn paint_projected_mesh(
         paint_bevel(rgb, width, height, three, sx0, sy0, sx1, sy1, front_cover);
     }
     if three.has_contour() {
-        paint_contour(rgb, width, height, three, sx0, sy0, sx1, sy1, front_cover, face_color);
+        paint_contour(
+            rgb,
+            width,
+            height,
+            three,
+            sx0,
+            sy0,
+            sx1,
+            sy1,
+            front_cover,
+            face_color,
+        );
     }
 }
 
@@ -1078,8 +1100,14 @@ mod tests {
         let tr = project_cam(40.0, -40.0, 0.0, &three, cx, cy);
         let bl = project_cam(-40.0, 40.0, 0.0, &three, cx, cy);
         let back_tl = project_cam(-40.0, -40.0, -48.0, &three, cx, cy);
-        assert!((tr.0 - 267.0).abs() < 2.0 && (tr.1 - 92.0).abs() < 3.0, "{tr:?}");
-        assert!((bl.0 - 197.0).abs() < 2.0 && (bl.1 - 180.0).abs() < 3.0, "{bl:?}");
+        assert!(
+            (tr.0 - 267.0).abs() < 2.0 && (tr.1 - 92.0).abs() < 3.0,
+            "{tr:?}"
+        );
+        assert!(
+            (bl.0 - 197.0).abs() < 2.0 && (bl.1 - 180.0).abs() < 3.0,
+            "{bl:?}"
+        );
         assert!(back_tl.0 < 178.0 && back_tl.1 < 94.0, "{back_tl:?}");
         assert!(three.projects_mesh());
     }

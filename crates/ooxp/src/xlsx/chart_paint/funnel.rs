@@ -42,7 +42,10 @@ fn peek_layout(root: &Element) -> Option<String> {
         .child_by_local("plotAreaRegion")?;
     let mut first = None;
     let mut pareto = false;
-    for ser in region.element_children().filter(|el| el.local_name() == "series") {
+    for ser in region
+        .element_children()
+        .filter(|el| el.local_name() == "series")
+    {
         let id = ser.attr_local("layoutId").unwrap_or("").to_string();
         if id == "paretoLine" {
             pareto = true;
@@ -69,10 +72,15 @@ struct CxSeries {
 
 fn read_cx_series(root: &Element) -> Option<Vec<CxSeries>> {
     let chart = root.child_by_local("chart")?;
-    let region = chart.child_by_local("plotArea")?.child_by_local("plotAreaRegion")?;
+    let region = chart
+        .child_by_local("plotArea")?
+        .child_by_local("plotAreaRegion")?;
     let data_root = root.child_by_local("chartData")?;
     let mut out = Vec::new();
-    for series in region.element_children().filter(|el| el.local_name() == "series") {
+    for series in region
+        .element_children()
+        .filter(|el| el.local_name() == "series")
+    {
         let layout = series.attr_local("layoutId").unwrap_or("").to_string();
         let data_id = series
             .child_by_local("dataId")
@@ -95,9 +103,9 @@ fn read_cx_series(root: &Element) -> Option<Vec<CxSeries>> {
             .and_then(|tx| tx.child_by_local("v"))
             .map(|v| v.text_content().to_string())
             .unwrap_or_default();
-        let data = data_root.element_children().find(|el| {
-            el.local_name() == "data" && el.attr_local("id").unwrap_or("") == data_id
-        })?;
+        let data = data_root
+            .element_children()
+            .find(|el| el.local_name() == "data" && el.attr_local("id").unwrap_or("") == data_id)?;
         let mut cats = Vec::new();
         let mut values = Vec::new();
         for dim in data.element_children() {
@@ -261,7 +269,9 @@ fn open_frame(width: u32, height: u32, theme_xml: Option<&[u8]>, dpi: RenderDpi)
 }
 
 fn nice_max(values: impl Iterator<Item = f64>) -> f64 {
-    let m = values.filter(|v| v.is_finite()).fold(0.0_f64, |a, v| a.max(v));
+    let m = values
+        .filter(|v| v.is_finite())
+        .fold(0.0_f64, |a, v| a.max(v));
     if m <= 0.0 {
         return 1.0;
     }
@@ -290,7 +300,12 @@ fn draw_value_axis(frame: &mut Frame, min: f64, max: f64, ticks: usize) {
     let axis_x = frame.plot_x;
     let top = frame.plot_y;
     let bot = frame.plot_y + frame.plot_h;
-    frame.canvas.vline_i(axis_x.round() as i32, top.round() as i32, bot.round() as i32, INK);
+    frame.canvas.vline_i(
+        axis_x.round() as i32,
+        top.round() as i32,
+        bot.round() as i32,
+        INK,
+    );
     frame.canvas.hline_i(
         axis_x.round() as i32,
         (axis_x + frame.plot_w).round() as i32,
@@ -307,7 +322,12 @@ fn draw_value_axis(frame: &mut Frame, min: f64, max: f64, ticks: usize) {
             INK,
         );
         if let Some(text) = value_label_text(v) {
-            let tw = text_width(frame.font.as_ref(), frame.gdi.as_ref(), &text, frame.label_px);
+            let tw = text_width(
+                frame.font.as_ref(),
+                frame.gdi.as_ref(),
+                &text,
+                frame.label_px,
+            );
             let th = value_label_height(frame.font.as_ref(), frame.gdi.as_ref(), frame.label_px);
             draw_text(
                 &mut frame.canvas,
@@ -366,7 +386,12 @@ fn draw_legend(frame: &mut Frame, items: &[(String, [u8; 3])]) {
             *color,
             255,
         );
-        let tw = text_width(frame.font.as_ref(), frame.gdi.as_ref(), name, frame.label_px);
+        let tw = text_width(
+            frame.font.as_ref(),
+            frame.gdi.as_ref(),
+            name,
+            frame.label_px,
+        );
         draw_text(
             &mut frame.canvas,
             frame.font.as_ref(),
@@ -405,7 +430,12 @@ fn render_waterfall(
         running += value;
         ends.push(running);
     }
-    let max_v = nice_max(ends.iter().copied().chain(std::iter::once(0.0)).map(|v| v.max(0.0)));
+    let max_v = nice_max(
+        ends.iter()
+            .copied()
+            .chain(std::iter::once(0.0))
+            .map(|v| v.max(0.0)),
+    );
     draw_value_axis(&mut frame, 0.0, max_v, 5);
     draw_cats(&mut frame, &ser.cats);
     draw_legend(
@@ -445,8 +475,17 @@ fn render_waterfall(
         );
         if ser.show_val {
             if let Some(text) = value_label_text(value) {
-                let tw = text_width(frame.font.as_ref(), frame.gdi.as_ref(), &text, frame.label_px);
-                let ty = if value >= 0.0 { y1 - ch - 2.0 } else { y0 + 2.0 };
+                let tw = text_width(
+                    frame.font.as_ref(),
+                    frame.gdi.as_ref(),
+                    &text,
+                    frame.label_px,
+                );
+                let ty = if value >= 0.0 {
+                    y1 - ch - 2.0
+                } else {
+                    y0 + 2.0
+                };
                 draw_text(
                     &mut frame.canvas,
                     frame.font.as_ref(),
@@ -488,7 +527,13 @@ fn render_treemap(
         return Err(unsupported());
     }
     let mut frame = open_frame(width, height, theme_xml, dpi);
-    let rects = squarify(&items, frame.plot_x, frame.plot_y, frame.plot_w, frame.plot_h);
+    let rects = squarify(
+        &items,
+        frame.plot_x,
+        frame.plot_y,
+        frame.plot_w,
+        frame.plot_h,
+    );
     let ch = value_label_height(frame.font.as_ref(), frame.gdi.as_ref(), frame.label_px);
     for (idx, x, y, w, h) in rects {
         let color = frame.accents[idx % 6];
@@ -512,7 +557,12 @@ fn render_treemap(
             String::new()
         };
         if !label.is_empty() {
-            let tw = text_width(frame.font.as_ref(), frame.gdi.as_ref(), &label, frame.label_px);
+            let tw = text_width(
+                frame.font.as_ref(),
+                frame.gdi.as_ref(),
+                &label,
+                frame.label_px,
+            );
             draw_text(
                 &mut frame.canvas,
                 frame.font.as_ref(),
@@ -634,16 +684,9 @@ fn render_sunburst(
             continue;
         }
         let end = start + 360.0 * (value / sum);
-        frame.canvas.fill_ring_wedge(
-            cx,
-            cy,
-            inner,
-            outer,
-            start,
-            end,
-            frame.accents[i % 6],
-            255,
-        );
+        frame
+            .canvas
+            .fill_ring_wedge(cx, cy, inner, outer, start, end, frame.accents[i % 6], 255);
         if ser.show_cat || ser.show_val {
             let mid = (start + end) * 0.5;
             let mid_rad = mid.to_radians();
@@ -654,7 +697,12 @@ fn render_sunburst(
                 value_label_text(value).unwrap_or_default()
             };
             if !text.is_empty() {
-                let tw = text_width(frame.font.as_ref(), frame.gdi.as_ref(), &text, frame.label_px);
+                let tw = text_width(
+                    frame.font.as_ref(),
+                    frame.gdi.as_ref(),
+                    &text,
+                    frame.label_px,
+                );
                 let x = cx + mid_rad.sin() * r - tw * 0.5;
                 let y = cy - mid_rad.cos() * r - ch * 0.5;
                 draw_text(
@@ -744,7 +792,12 @@ fn render_cx_columns(
         );
         if cols.show_val {
             if let Some(text) = value_label_text(value) {
-                let tw = text_width(frame.font.as_ref(), frame.gdi.as_ref(), &text, frame.label_px);
+                let tw = text_width(
+                    frame.font.as_ref(),
+                    frame.gdi.as_ref(),
+                    &text,
+                    frame.label_px,
+                );
                 draw_text(
                     &mut frame.canvas,
                     frame.font.as_ref(),
@@ -769,7 +822,12 @@ fn render_cx_columns(
         );
         // Right-hand cumulative scale; close-enough, not a unique lock.
         let rx = frame.plot_x + frame.plot_w;
-        frame.canvas.vline_i(rx.round() as i32, frame.plot_y.round() as i32, (frame.plot_y + frame.plot_h).round() as i32, INK);
+        frame.canvas.vline_i(
+            rx.round() as i32,
+            frame.plot_y.round() as i32,
+            (frame.plot_y + frame.plot_h).round() as i32,
+            INK,
+        );
         let mut pts: Vec<(f64, f64)> = Vec::new();
         for (i, value) in line.values.iter().enumerate() {
             let Some(value) = *value else {
@@ -783,7 +841,12 @@ fn render_cx_columns(
             pts.push((x, y));
             if line.show_val {
                 if let Some(text) = value_label_text(value) {
-                    let tw = text_width(frame.font.as_ref(), frame.gdi.as_ref(), &text, frame.label_px);
+                    let tw = text_width(
+                        frame.font.as_ref(),
+                        frame.gdi.as_ref(),
+                        &text,
+                        frame.label_px,
+                    );
                     draw_text(
                         &mut frame.canvas,
                         frame.font.as_ref(),
@@ -807,7 +870,12 @@ fn render_cx_columns(
             frame.canvas.fill_circle(*x, *y, 3.0, frame.accents[1]);
         }
         if let Some(text) = value_label_text(line_max) {
-            let tw = text_width(frame.font.as_ref(), frame.gdi.as_ref(), &text, frame.label_px);
+            let tw = text_width(
+                frame.font.as_ref(),
+                frame.gdi.as_ref(),
+                &text,
+                frame.label_px,
+            );
             draw_text(
                 &mut frame.canvas,
                 frame.font.as_ref(),
@@ -838,7 +906,12 @@ fn render_box_whisker(
     }
     let cats = series[0].cats.clone();
     let mut frame = open_frame(width, height, theme_xml, dpi);
-    let max_v = nice_max(series.iter().flat_map(|s| s.values.iter().copied().flatten()).map(|v| v.max(0.0)));
+    let max_v = nice_max(
+        series
+            .iter()
+            .flat_map(|s| s.values.iter().copied().flatten())
+            .map(|v| v.max(0.0)),
+    );
     draw_value_axis(&mut frame, 0.0, max_v, 5);
     draw_cats(&mut frame, &cats);
     let legend: Vec<(String, [u8; 3])> = series
@@ -862,12 +935,21 @@ fn render_box_whisker(
             if !value.is_finite() {
                 continue;
             }
-            let cx = frame.plot_x + slot * (ci as f64 + 0.5) + (si as f64 - (n_ser - 1.0) * 0.5) * mark_w * 0.15;
+            let cx = frame.plot_x
+                + slot * (ci as f64 + 0.5)
+                + (si as f64 - (n_ser - 1.0) * 0.5) * mark_w * 0.15;
             let y = y_at(&frame, value, 0.0, max_v);
-            frame.canvas.stroke_segment(cx - mark_w * 0.5, y, cx + mark_w * 0.5, y, 2.0, color);
+            frame
+                .canvas
+                .stroke_segment(cx - mark_w * 0.5, y, cx + mark_w * 0.5, y, 2.0, color);
             if ser.show_val {
                 if let Some(text) = value_label_text(value) {
-                    let tw = text_width(frame.font.as_ref(), frame.gdi.as_ref(), &text, frame.label_px);
+                    let tw = text_width(
+                        frame.font.as_ref(),
+                        frame.gdi.as_ref(),
+                        &text,
+                        frame.label_px,
+                    );
                     draw_text(
                         &mut frame.canvas,
                         frame.font.as_ref(),
@@ -911,7 +993,11 @@ fn lvl_nums(lvl: &Element) -> Vec<Option<f64>> {
             .attr_local("idx")
             .and_then(|s| s.parse().ok())
             .unwrap_or(pts.len() as u32);
-        let n = pt.text_content().parse::<f64>().ok().filter(|v| v.is_finite());
+        let n = pt
+            .text_content()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite());
         pts.push((idx, n));
     }
     pts.sort_by_key(|(i, _)| *i);

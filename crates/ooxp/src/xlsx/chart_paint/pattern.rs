@@ -158,9 +158,13 @@ impl PatternPreset {
             Self::LgCheck => from_pred(|x, y| ((x / 4) + (y / 4)) % 2 == 0),
             Self::SmGrid => from_pred(|x, y| x % 4 == 0 || y % 4 == 0),
             Self::LgGrid => from_pred(|x, y| x == 0 || y == 0),
-            Self::DotGrid => from_pred(|x, y| (x % 4 == 0 && y % 4 == 0) || (x % 4 == 2 && y % 4 == 2)),
+            Self::DotGrid => {
+                from_pred(|x, y| (x % 4 == 0 && y % 4 == 0) || (x % 4 == 2 && y % 4 == 2))
+            }
             Self::SmConfetti => bayer_pct(20),
-            Self::LgConfetti => from_pred(|x, y| ((x * 3 + y * 5) % 8) == 0 || ((x * 5 + y * 3) % 8) == 3),
+            Self::LgConfetti => {
+                from_pred(|x, y| ((x * 3 + y * 5) % 8) == 0 || ((x * 5 + y * 3) % 8) == 3)
+            }
             Self::HorzBrick => from_pred(|x, y| {
                 if y % 4 == 0 {
                     true
@@ -387,6 +391,9 @@ mod tests {
                 }
             }
         }
-        assert!(fg > 0 && fg < 16, "pct10 should be a light dither, got {fg}/64");
+        assert!(
+            fg > 0 && fg < 16,
+            "pct10 should be a light dither, got {fg}/64"
+        );
     }
 }

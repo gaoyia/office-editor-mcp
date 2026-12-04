@@ -351,9 +351,13 @@ fn split_normal_style_still_uses_first_font_for_columns() {
     // Excel 16.0 @106 CopyPicture is 325x23 (MDW 8), not Arial MDW 9 (365).
     let book = {
         let seed = temp("split-seed");
-        ok(json!({"schemaVersion":1,"action":"create","path":seed.to_string_lossy(),"workbook":{"sheets":[{"name":"Sheet1","cells":[{"ref":"B1","value":1},{"ref":"C1","value":4},{"ref":"D1","value":2}]}]}}));
+        ok(
+            json!({"schemaVersion":1,"action":"create","path":seed.to_string_lossy(),"workbook":{"sheets":[{"name":"Sheet1","cells":[{"ref":"B1","value":1},{"ref":"C1","value":4},{"ref":"D1","value":2}]}]}}),
+        );
         let sparked = temp("split-sparked");
-        ok(json!({"schemaVersion":1,"action":"apply","path":seed.to_string_lossy(),"output":sparked.to_string_lossy(),"ops":[{"op":"insertSparkline","id":"sheet:Sheet1","ref":"A1","formula":"B1:D1"}]}));
+        ok(
+            json!({"schemaVersion":1,"action":"apply","path":seed.to_string_lossy(),"output":sparked.to_string_lossy(),"ops":[{"op":"insertSparkline","id":"sheet:Sheet1","ref":"A1","formula":"B1:D1"}]}),
+        );
         let mut src = ZipArchive::new(Cursor::new(std::fs::read(sparked).unwrap())).unwrap();
         let mut out = ZipWriter::new(Cursor::new(Vec::new()));
         for i in 0..src.len() {
@@ -377,8 +381,16 @@ fn split_normal_style_still_uses_first_font_for_columns() {
     };
     let (w96, h96, _) = png_at(&book, "exportSheetImage", "sheet:Sheet1", Some(96));
     let (w106, h106, _) = png_at(&book, "exportSheetImage", "sheet:Sheet1", Some(106));
-    assert_eq!((w96, h96), (4 * 71 + 1, 21), "lib96 uses Calibri MDW 7, not Arial 8");
-    assert_eq!((w106, h106), (4 * 81 + 1, 23), "lib106 uses Calibri MDW 8, not Arial 9");
+    assert_eq!(
+        (w96, h96),
+        (4 * 71 + 1, 21),
+        "lib96 uses Calibri MDW 7, not Arial 8"
+    );
+    assert_eq!(
+        (w106, h106),
+        (4 * 81 + 1, 23),
+        "lib106 uses Calibri MDW 8, not Arial 9"
+    );
 }
 
 #[test]

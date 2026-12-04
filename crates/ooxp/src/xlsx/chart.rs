@@ -2138,9 +2138,8 @@ pub(crate) fn render_anchored_chart_png(
     dpi: RenderDpi,
     sheet: &str,
 ) -> Result<Vec<u8>, Error> {
-    let rid = chart_rid(frame).ok_or_else(|| {
-        Error::with_path(ErrorKind::ChartImageUnsupported, "id")
-    })?;
+    let rid =
+        chart_rid(frame).ok_or_else(|| Error::with_path(ErrorKind::ChartImageUnsupported, "id"))?;
     let chart_part = crate::opc::resolve_id(pkg, drawing_part, &rid)?;
     let space = super::list_pin::parse_part(pkg, &chart_part)?;
     let theme_xml = pkg.get("/xl/theme/theme1.xml").ok();
@@ -2299,7 +2298,6 @@ impl FromLocalName for AnchorKind {
         }
     }
 }
-
 
 fn load_chart_blips(
     pkg: &crate::opc::Package,

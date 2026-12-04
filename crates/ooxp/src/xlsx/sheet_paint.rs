@@ -24,8 +24,8 @@ use super::chart_gdi::Face;
 use super::eval::{self, Displayed, FormulaOutcome, FormulaSession};
 use super::inspect;
 use super::picture::{self, AnchorKind};
-use super::RenderDpi;
 use super::ExportedMedia;
+use super::RenderDpi;
 use crate::xlsx::fill_device_rotated_rect;
 use crate::xlsx::fill_device_stroked_rect;
 use crate::xlsx::scale_device_rgba_window;
@@ -8192,6 +8192,12 @@ mod tests {
         else {
             return;
         };
+        // open_cell substitutes a fallback face when 等线 is missing;
+        // official wrap gold stays locked to 等线 / DengXian only.
+        let name = face.family_name();
+        if !(name == "等线" || name.eq_ignore_ascii_case("DengXian")) {
+            return;
+        }
         let col_a = super::super::geometry::xml_width_px(10.625, 8.0).unwrap();
         let col_c = super::super::geometry::xml_width_px(14.625, 8.0).unwrap();
         let pad = face.cell_pad();
@@ -8581,17 +8587,24 @@ mod wrap_indent_space_overflow {
     use super::wrap_cell_lines;
     use crate::xlsx::chart_gdi::Face;
 
-    fn dengxian_11_at_106() -> Face {
+    fn dengxian_11_at_106() -> Option<Face> {
         let dpi = 106.0;
         let px = (11.0 * dpi / 72.0) as f32;
-        Face::open_cell_dpi(px, false, false, "等线", dpi)
-            .or_else(|| Face::open_cell_dpi(px, false, false, "DengXian", dpi))
-            .expect("DengXian/等线 11 @106")
+        let face = Face::open_cell_dpi(px, false, false, "等线", dpi)
+            .or_else(|| Face::open_cell_dpi(px, false, false, "DengXian", dpi))?;
+        let name = face.family_name();
+        if name == "等线" || name.eq_ignore_ascii_case("DengXian") {
+            Some(face)
+        } else {
+            None
+        }
     }
 
     #[test]
     fn indent_space_overflow_keeps_previous_word_on_the_line() {
-        let face = dengxian_11_at_106();
+        let Some(face) = dengxian_11_at_106() else {
+            return;
+        };
         let text = "one two three four five";
         // 与探针 B1 同级：列宽 10.625@MDW8=85，右缘 -2，cell_pad=3，indent=1 为 3 个空格=12，max_w=68。
         // "three four"=67 能放下，随后空格使 "three four " 变为 71，不得退回到 "three"。
@@ -8615,7 +8628,9 @@ mod wrap_indent_space_overflow {
 
     #[test]
     fn unindented_same_text_still_wraps_as_three_lines() {
-        let face = dengxian_11_at_106();
+        let Some(face) = dengxian_11_at_106() else {
+            return;
+        };
         let pad = face.cell_pad();
         let max_w = (85.0 - 2.0 - pad).max(1.0);
         let lines = wrap_cell_lines(&face, "one two three four five", max_w);
