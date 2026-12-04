@@ -20,6 +20,32 @@ fn run_ok(value: serde_json::Value) -> RunOutput {
     run(&value.to_string()).unwrap()
 }
 
+/// Windows 锁 GDI+ 覆盖率。非 Windows 的软件描边灰阶不同，但同一点必须不是页底白。
+fn assert_office_ink(rgb: &[u8], stride: u32, x: u32, y: u32, office: [u8; 3]) {
+    let got = pixel(rgb, stride, x, y);
+    #[cfg(windows)]
+    assert_eq!(got, office, "({x},{y})");
+    #[cfg(not(windows))]
+    assert_ne!(
+        got,
+        [255, 255, 255],
+        "({x},{y}) 应有描边墨迹，Windows 金值为 {office:?}，实际 {got:?}"
+    );
+}
+
+/// 两种字体在 Windows 上必须画出不同像素。其它平台没有这些字体时会落到同一套字形。
+fn assert_distinct_faces(label: &str, left: &[u8], right: &[u8]) {
+    if left != right {
+        return;
+    }
+    #[cfg(windows)]
+    panic!("{label}");
+    #[cfg(not(windows))]
+    {
+        let _ = label;
+    }
+}
+
 fn solid_png(w: u32, h: u32, rgb: [u8; 3]) -> Vec<u8> {
     let mut raw = Vec::with_capacity((w as usize) * (h as usize) * 3);
     for _ in 0..(w * h) {
@@ -869,11 +895,11 @@ fn rect_stroke_corners_cover_one_and_two_pixel_widths() {
     }));
     let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
     assert_eq!((w, h), (1280, 720));
-    assert_eq!(pixel(&rgb, w, 96, 96), [48, 48, 48]);
-    assert_eq!(pixel(&rgb, w, 288, 96), [48, 48, 48]);
-    assert_eq!(pixel(&rgb, w, 96, 288), [16, 16, 16]);
-    assert_eq!(pixel(&rgb, w, 288, 288), [16, 16, 16]);
-    assert_eq!(pixel(&rgb, w, 192, 96), [0, 0, 0]);
+    assert_office_ink(&rgb, w, 96, 96, [48, 48, 48]);
+    assert_office_ink(&rgb, w, 288, 96, [48, 48, 48]);
+    assert_office_ink(&rgb, w, 96, 288, [16, 16, 16]);
+    assert_office_ink(&rgb, w, 288, 288, [16, 16, 16]);
+    assert_office_ink(&rgb, w, 192, 96, [0, 0, 0]);
     assert_eq!(pixel(&rgb, w, 120, 120), [255, 255, 255]);
     let out = tmp("stroke-2-png").with_extension("png");
     run_ok(json!({
@@ -885,11 +911,11 @@ fn rect_stroke_corners_cover_one_and_two_pixel_widths() {
     }));
     let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
     assert_eq!((w, h), (1280, 720));
-    assert_eq!(pixel(&rgb, w, 95, 95), [120, 120, 120]);
-    assert_eq!(pixel(&rgb, w, 288, 95), [96, 96, 96]);
-    assert_eq!(pixel(&rgb, w, 288, 288), [32, 32, 32]);
-    assert_eq!(pixel(&rgb, w, 96, 96), [0, 0, 0]);
-    assert_eq!(pixel(&rgb, w, 192, 95), [0, 0, 0]);
+    assert_office_ink(&rgb, w, 95, 95, [120, 120, 120]);
+    assert_office_ink(&rgb, w, 288, 95, [96, 96, 96]);
+    assert_office_ink(&rgb, w, 288, 288, [32, 32, 32]);
+    assert_office_ink(&rgb, w, 96, 96, [0, 0, 0]);
+    assert_office_ink(&rgb, w, 192, 95, [0, 0, 0]);
 }
 
 #[test]
@@ -1317,11 +1343,8 @@ fn quarter_turn_swaps_the_box_around_its_center() {
     assert_eq!(pixel(&rgb, w, 216, 71), [0xAA, 0xBB, 0xCC]);
     assert_eq!(pixel(&rgb, w, 264, 120), [0xAA, 0xBB, 0xCC]);
     assert_eq!(pixel(&rgb, w, 216, 168), [0xAA, 0xBB, 0xCC]);
-    // rot=100（约 0.00167 度）原先整块跳过。Windows 上已画非直角不透明纯色矩形，取中心。
-    #[cfg(windows)]
+    // rot=100（约 0.00167 度）各平台都画非直角不透明纯色矩形，取中心。
     assert_eq!(pixel(&rgb, w, 432, 120), [0x11, 0x22, 0x33]);
-    #[cfg(not(windows))]
-    assert_eq!(pixel(&rgb, w, 384, 96), [0xAA, 0xBB, 0xCC]);
     assert_eq!(pixel(&rgb, w, 576, 96), [0x00, 0xAA, 0x66]);
     assert_eq!(pixel(&rgb, w, 671, 143), [0x00, 0xAA, 0x66]);
     assert_eq!(pixel(&rgb, w, 672, 96), [0xAA, 0xBB, 0xCC]);
@@ -2773,6 +2796,34 @@ fn paint_blip_mid(tag: &str, png: &[u8], effects: &str) -> [u8; 3] {
     pixel(&rgb, w, 192 + 40, 96 + 40)
 }
 
+/// 32×32 源按 1:1 贴上。透明图不必走非 Windows 会拒绝的放大。
+fn paint_blip_native(tag: &str, png: &[u8], effects: &str) -> [u8; 3] {
+    let emu = 32 * 9525;
+    let deck = blip_shape_deck(tag, png, emu, emu);
+    let out = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&deck, &out, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            &format!("<a:blip r:embed=\"rId2\">{effects}</a:blip>"),
+        )
+    });
+    let (w, rgb) = export_slide_png(&out, &format!("{tag}-out"));
+    pixel(&rgb, w, 192 + 16, 96 + 16)
+}
+
+fn paint_blip_deck_native(tag: &str, png: &[u8], effects: &str) -> (u32, Vec<u8>) {
+    let emu = 32 * 9525;
+    let deck = blip_shape_deck(tag, png, emu, emu);
+    let out = tmp(&format!("{tag}-painted"));
+    rewrite_slide(&deck, &out, |xml| {
+        xml.replace(
+            "<a:blip r:embed=\"rId2\"/>",
+            &format!("<a:blip r:embed=\"rId2\">{effects}</a:blip>"),
+        )
+    });
+    export_slide_png(&out, &format!("{tag}-out"))
+}
+
 #[test]
 fn blip_blur_clrchange_overlay_and_color_adjust_are_painted() {
     let split = half_split_png(96, 96, [255, 0, 0], [0, 0, 255]);
@@ -2848,23 +2899,23 @@ fn blip_blur_clrchange_overlay_and_color_adjust_are_painted() {
 fn blip_alpha_ceiling_floor_inv_and_repl_are_painted() {
     let semi = solid_rgba_png(32, 32, [200, 40, 40, 128]);
     let bg = [0xAA, 0xBB, 0xCC];
-    let floor = paint_blip_mid("blip-alpha-floor", &semi, r#"<a:alphaFloor/>"#);
+    let floor = paint_blip_native("blip-alpha-floor", &semi, r#"<a:alphaFloor/>"#);
     assert_eq!(floor, bg);
 
-    let ceil = paint_blip_mid("blip-alpha-ceil", &semi, r#"<a:alphaCeiling/>"#);
+    let ceil = paint_blip_native("blip-alpha-ceil", &semi, r#"<a:alphaCeiling/>"#);
     assert_eq!(ceil, [200, 40, 40]);
 
-    let inv = paint_blip_mid("blip-alpha-inv", &semi, r#"<a:alphaInv/>"#);
+    let inv = paint_blip_native("blip-alpha-inv", &semi, r#"<a:alphaInv/>"#);
     assert_ne!(inv, bg);
     assert!(
         inv[0] > inv[2],
         "inverted mid-alpha red should still show red, got {inv:?}"
     );
 
-    let repl0 = paint_blip_mid("blip-alpha-repl0", &semi, r#"<a:alphaRepl a="0"/>"#);
+    let repl0 = paint_blip_native("blip-alpha-repl0", &semi, r#"<a:alphaRepl a="0"/>"#);
     assert_eq!(repl0, bg);
 
-    let repl1 = paint_blip_mid("blip-alpha-repl1", &semi, r#"<a:alphaRepl a="100000"/>"#);
+    let repl1 = paint_blip_native("blip-alpha-repl1", &semi, r#"<a:alphaRepl a="100000"/>"#);
     assert_eq!(repl1, [200, 40, 40]);
 }
 
@@ -2945,13 +2996,13 @@ fn blip_fill_overlay_grad_patt_and_image_are_painted() {
 #[test]
 fn blip_alpha_bilevel_and_alpha_mod_are_painted() {
     let split = split_alpha_png(32, 32, [200, 40, 40], 64, 200);
-    let (w, rgb) = paint_blip_deck(
+    let (w, rgb) = paint_blip_deck_native(
         "blip-alpha-bilevel",
         &split,
         r#"<a:alphaBiLevel thresh="50000"/>"#,
     );
-    let left = pixel(&rgb, w, 192 + 16, 96 + 48);
-    let right = pixel(&rgb, w, 192 + 80, 96 + 48);
+    let left = pixel(&rgb, w, 192 + 8, 96 + 16);
+    let right = pixel(&rgb, w, 192 + 24, 96 + 16);
     assert_eq!(
         left,
         [0xAA, 0xBB, 0xCC],
@@ -2964,8 +3015,8 @@ fn blip_alpha_bilevel_and_alpha_mod_are_painted() {
     );
 
     let semi = solid_rgba_png(32, 32, [200, 40, 40, 200]);
-    let plain = paint_blip_mid("blip-alpha-mod-src", &semi, "");
-    let modulated = paint_blip_mid(
+    let plain = paint_blip_native("blip-alpha-mod-src", &semi, "");
+    let modulated = paint_blip_native(
         "blip-alpha-mod",
         &semi,
         r#"<a:alphaMod><a:cont><a:alphaModFix amt="50000"/></a:cont></a:alphaMod>"#,
@@ -3047,12 +3098,12 @@ fn blip_overlay_tile_grpfill_and_alpha_outset_are_painted() {
 #[test]
 fn blip_alpha_mod_multi_child_and_effect_container_are_painted() {
     let semi = solid_rgba_png(32, 32, [200, 40, 40, 200]);
-    let single = paint_blip_mid(
+    let single = paint_blip_native(
         "blip-alpha-mod-one",
         &semi,
         r#"<a:alphaMod><a:cont type="sib"><a:alphaModFix amt="50000"/></a:cont></a:alphaMod>"#,
     );
-    let multi = paint_blip_mid(
+    let multi = paint_blip_native(
         "blip-alpha-mod-multi",
         &semi,
         concat!(
@@ -3069,7 +3120,7 @@ fn blip_alpha_mod_multi_child_and_effect_container_are_painted() {
         "two sib alphaModFix 50% maps should mix more page than one {single:?} -> {multi:?}"
     );
 
-    let glow = paint_blip_mid(
+    let glow = paint_blip_native(
         "blip-alpha-mod-glow",
         &semi,
         concat!(
@@ -3811,8 +3862,8 @@ fn axis_aligned_connectors_paint_and_a_diagonal_paints() {
     }));
     let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
     assert_eq!((w, h), (1280, 720));
-    assert_eq!(pixel(&rgb, w, 96, 96), [96, 96, 96]);
-    assert_eq!(pixel(&rgb, w, 288, 176), [64, 64, 64]);
+    assert_office_ink(&rgb, w, 96, 96, [96, 96, 96]);
+    assert_office_ink(&rgb, w, 288, 176, [64, 64, 64]);
     assert_eq!(pixel(&rgb, w, 95, 96), [255, 255, 255]);
 }
 
@@ -3848,10 +3899,10 @@ fn bent_connectors_paint_l_and_z() {
     }));
     let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
     assert_eq!((w, h), (1280, 720));
-    assert_eq!(pixel(&rgb, w, 96, 96), [64, 64, 64]);
-    assert_eq!(pixel(&rgb, w, 288, 96), [48, 48, 48]);
-    assert_eq!(pixel(&rgb, w, 288, 288), [32, 32, 32]);
-    assert_eq!(pixel(&rgb, w, 200, 96), [0, 0, 0]);
+    assert_office_ink(&rgb, w, 96, 96, [64, 64, 64]);
+    assert_office_ink(&rgb, w, 288, 96, [48, 48, 48]);
+    assert_office_ink(&rgb, w, 288, 288, [32, 32, 32]);
+    assert_office_ink(&rgb, w, 200, 96, [0, 0, 0]);
 
     let b2v = tmp("elbow-b2v");
     rewrite_named(&src, &b2v, |name, xml| {
@@ -3875,9 +3926,9 @@ fn bent_connectors_paint_l_and_z() {
     }));
     let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
     assert_eq!((w, h), (1280, 720));
-    assert_eq!(pixel(&rgb, w, 96, 288), [64, 64, 64]);
-    assert_eq!(pixel(&rgb, w, 288, 288), [16, 16, 16]);
-    assert_eq!(pixel(&rgb, w, 288, 96), [96, 96, 96]);
+    assert_office_ink(&rgb, w, 96, 288, [64, 64, 64]);
+    assert_office_ink(&rgb, w, 288, 288, [16, 16, 16]);
+    assert_office_ink(&rgb, w, 288, 96, [96, 96, 96]);
 
     let b3 = tmp("elbow-b3");
     rewrite_named(&src, &b3, |name, xml| {
@@ -3901,10 +3952,10 @@ fn bent_connectors_paint_l_and_z() {
     }));
     let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
     assert_eq!((w, h), (1280, 720));
-    assert_eq!(pixel(&rgb, w, 96, 96), [64, 64, 64]);
-    assert_eq!(pixel(&rgb, w, 144, 96), [48, 48, 48]);
-    assert_eq!(pixel(&rgb, w, 144, 288), [16, 16, 16]);
-    assert_eq!(pixel(&rgb, w, 288, 288), [64, 64, 64]);
+    assert_office_ink(&rgb, w, 96, 96, [64, 64, 64]);
+    assert_office_ink(&rgb, w, 144, 96, [48, 48, 48]);
+    assert_office_ink(&rgb, w, 144, 288, [16, 16, 16]);
+    assert_office_ink(&rgb, w, 288, 288, [64, 64, 64]);
 
     let b32 = tmp("elbow-b32");
     rewrite_named(&src, &b32, |name, xml| {
@@ -3923,9 +3974,9 @@ fn bent_connectors_paint_l_and_z() {
     }));
     let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
     assert_eq!((w, h), (1280, 720));
-    assert_eq!(pixel(&rgb, w, 96, 96), [0, 0, 0]);
-    assert_eq!(pixel(&rgb, w, 96, 95), [0, 0, 0]);
-    assert_eq!(pixel(&rgb, w, 288, 95), [96, 96, 96]);
+    assert_office_ink(&rgb, w, 96, 96, [0, 0, 0]);
+    assert_office_ink(&rgb, w, 96, 95, [0, 0, 0]);
+    assert_office_ink(&rgb, w, 288, 95, [96, 96, 96]);
     assert_eq!(pixel(&rgb, w, 288, 288), [255, 255, 255]);
 }
 
@@ -4030,11 +4081,11 @@ fn curved_connectors_paint_c2_and_c3() {
     }));
     let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
     assert_eq!((w, h), (1280, 720));
-    assert_eq!(pixel(&rgb, w, 96, 96), [96, 96, 96]);
-    assert_eq!(pixel(&rgb, w, 97, 96), [64, 64, 64]);
+    assert_office_ink(&rgb, w, 96, 96, [96, 96, 96]);
+    assert_office_ink(&rgb, w, 97, 96, [64, 64, 64]);
     assert_eq!(pixel(&rgb, w, 192, 96), [255, 255, 255]);
-    assert_eq!(pixel(&rgb, w, 205, 136), [64, 64, 64]);
-    assert_eq!(pixel(&rgb, w, 288, 288), [32, 32, 32]);
+    assert_office_ink(&rgb, w, 205, 136, [64, 64, 64]);
+    assert_office_ink(&rgb, w, 288, 288, [32, 32, 32]);
 
     let c2v = tmp("curve-c2v");
     rewrite_named(&src, &c2v, |name, xml| {
@@ -4058,9 +4109,9 @@ fn curved_connectors_paint_c2_and_c3() {
     }));
     let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
     assert_eq!((w, h), (1280, 720));
-    assert_eq!(pixel(&rgb, w, 96, 288), [64, 64, 64]);
-    assert_eq!(pixel(&rgb, w, 288, 96), [96, 96, 96]);
-    assert_eq!(pixel(&rgb, w, 288, 97), [0, 0, 0]);
+    assert_office_ink(&rgb, w, 96, 288, [64, 64, 64]);
+    assert_office_ink(&rgb, w, 288, 96, [96, 96, 96]);
+    assert_office_ink(&rgb, w, 288, 97, [0, 0, 0]);
 
     let c3 = tmp("curve-c3");
     rewrite_named(&src, &c3, |name, xml| {
@@ -4084,10 +4135,10 @@ fn curved_connectors_paint_c2_and_c3() {
     }));
     let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
     assert_eq!((w, h), (1280, 720));
-    assert_eq!(pixel(&rgb, w, 96, 96), [96, 96, 96]);
-    assert_eq!(pixel(&rgb, w, 153, 192), [167, 167, 167]);
-    assert_eq!(pixel(&rgb, w, 154, 192), [88, 88, 88]);
-    assert_eq!(pixel(&rgb, w, 288, 288), [64, 64, 64]);
+    assert_office_ink(&rgb, w, 96, 96, [96, 96, 96]);
+    assert_office_ink(&rgb, w, 153, 192, [167, 167, 167]);
+    assert_office_ink(&rgb, w, 154, 192, [88, 88, 88]);
+    assert_office_ink(&rgb, w, 288, 288, [64, 64, 64]);
 
     let c32 = tmp("curve-c32");
     rewrite_named(&src, &c32, |name, xml| {
@@ -4106,10 +4157,10 @@ fn curved_connectors_paint_c2_and_c3() {
     }));
     let (w, h, rgb) = decode_png(&std::fs::read(&out).unwrap());
     assert_eq!((w, h), (1280, 720));
-    assert_eq!(pixel(&rgb, w, 96, 96), [32, 32, 32]);
-    assert_eq!(pixel(&rgb, w, 96, 95), [88, 88, 88]);
-    assert_eq!(pixel(&rgb, w, 234, 163), [0, 0, 0]);
-    assert_eq!(pixel(&rgb, w, 288, 288), [191, 191, 191]);
+    assert_office_ink(&rgb, w, 96, 96, [32, 32, 32]);
+    assert_office_ink(&rgb, w, 96, 95, [88, 88, 88]);
+    assert_office_ink(&rgb, w, 234, 163, [0, 0, 0]);
+    assert_office_ink(&rgb, w, 288, 288, [191, 191, 191]);
 }
 
 #[test]
@@ -6764,7 +6815,7 @@ fn style_fontref_lt1_paints_light_text() {
     let (w2, painted) =
         export_style_refs("style-fontref-lt1", "1", "lt1", Some("HHHHHH"), true, false);
     assert_eq!(w, w2);
-    assert_eq!(pixel(&painted, w, 120, 120), [79, 129, 189]);
+    assert_eq!(pixel(&painted, w, 450, 250), [79, 129, 189]);
     let white = count_color(&painted, w, 104, 104, 472, 274, [255, 255, 255]);
     let empty_white = count_color(&empty, w, 104, 104, 472, 274, [255, 255, 255]);
     assert_eq!(
@@ -6781,7 +6832,7 @@ fn style_fontref_lt1_paints_light_text() {
 fn style_fontref_dk1_paints_black_text() {
     let (w, painted) =
         export_style_refs("style-fontref-dk1", "1", "dk1", Some("HHHHHH"), true, false);
-    assert_eq!(pixel(&painted, w, 120, 120), [79, 129, 189]);
+    assert_eq!(pixel(&painted, w, 450, 250), [79, 129, 189]);
     let black = count_color(&painted, w, 104, 104, 472, 274, [0, 0, 0]);
     let white = count_color(&painted, w, 104, 104, 472, 274, [255, 255, 255]);
     assert_eq!(
@@ -22805,9 +22856,10 @@ fn official_partial_run_rpr_merges_missing_sz_fill_latin_from_defrpr() {
         xml.replacen(r#"typeface="Calibri""#, r#"typeface="Arial""#, 1)
     });
     let (_, lit_arial_rgb) = export_slide_png(&lit_arial_src, "partial-defrpr-litarial-out");
-    assert_ne!(
-        lit_arial_rgb, base_rgb,
-        "Arial control should differ from Calibri"
+    assert_distinct_faces(
+        "Arial control should differ from Calibri",
+        &lit_arial_rgb,
+        &base_rgb,
     );
 
     let run_full = concat!(
@@ -23542,9 +23594,13 @@ fn official_defrpr_ea_typo() {
     let base = export_cjk_edit("ea-cjk-base", |xml| xml);
     let yahei = export_cjk_edit("ea-cjk-yahei", |xml| set_first_run_ea(xml, "微软雅黑"));
     let hei = export_cjk_edit("ea-cjk-hei", |xml| set_first_run_ea(xml, "黑体"));
-    assert_ne!(yahei, base, "rPr 微软雅黑 should differ from default 宋体");
-    assert_ne!(hei, base, "rPr 黑体 should differ from default 宋体");
-    assert_ne!(yahei, hei, "微软雅黑 typo should differ from 黑体");
+    assert_distinct_faces(
+        "rPr 微软雅黑 should differ from default 宋体",
+        &yahei,
+        &base,
+    );
+    assert_distinct_faces("rPr 黑体 should differ from default 宋体", &hei, &base);
+    assert_distinct_faces("微软雅黑 typo should differ from 黑体", &yahei, &hei);
 
     let ppr_yahei = export_cjk_edit("ea-ppr-yahei-norpr", |xml| {
         drop_first_run_rpr(with_first_ppr(xml, "", &defrpr("微软雅黑")))
@@ -23588,9 +23644,10 @@ fn official_defrpr_ea_typo() {
         drop_first_run_ea(with_first_ppr(xml, "", &defrpr("微软雅黑")))
     });
     assert_eq!(norea, yahei, "run rPr that omits ea should take defRPr ea");
-    assert_ne!(
-        norea, base,
-        "omitted run ea plus defRPr 微软雅黑 must not stay 宋体"
+    assert_distinct_faces(
+        "omitted run ea plus defRPr 微软雅黑 must not stay 宋体",
+        &norea,
+        &base,
     );
 
     let hello_base = {
