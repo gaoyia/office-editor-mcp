@@ -5872,10 +5872,11 @@ pub(super) fn draw_horizontal_value_labels(
                 reversed,
             );
             let fallback_outside = position == ValueLabel::InsideEnd && *value == 0.0;
-            if position == ValueLabel::InsideEnd && !fallback_outside {
-                if (end - zero).abs() < width + 2.0 * pad || bar_h < height {
-                    return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
-                }
+            if position == ValueLabel::InsideEnd
+                && !fallback_outside
+                && ((end - zero).abs() < width + 2.0 * pad || bar_h < height)
+            {
+                return Err(Error::with_path(ErrorKind::ChartImageUnsupported, "id"));
             }
             let place_as = if fallback_outside {
                 ValueLabel::OutsideEnd
@@ -6695,7 +6696,7 @@ fn cat_label_visible(chart: &ColumnChart, index: usize) -> bool {
         return false;
     }
     match chart.tick_lbl_skip {
-        Some(n) if n >= 2 => index % n as usize == 0,
+        Some(n) if n >= 2 => index.is_multiple_of(n as usize),
         _ => true,
     }
 }
@@ -6779,7 +6780,7 @@ pub(super) fn draw_tick_labels(
     // Official tickLblPos=high places category labels at the far (top)
     // side of the plot. Close-enough; gutter residuals stay under review.
     let baseline = if chart.cat_tick_lbl_high {
-        f64::from(plot.y) - gap - text_height(font, px)
+        plot.y - gap - text_height(font, px)
     } else if labels_above {
         f64::from(category_y) - gap - text_height(font, px)
     } else {

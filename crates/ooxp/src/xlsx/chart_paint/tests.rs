@@ -7448,14 +7448,19 @@ fn slide_legend_keeps_the_category_span_from_growing() {
     assert_eq!(excel_r, slide_r, "Excel 和幻灯片应按同一段排版宽度留白");
     let face = super::super::chart_gdi::Face::open((10.0_f64 * 96.0 / 72.0) as f32, false);
     if let Some(face) = face {
-        let adv = face.width("2025 年").max(face.width("2026 年")).ceil() as i32;
-        let advance_edge = 576
-            - (LEGEND_PLOT_GAP + LEGEND_SWATCH + LEGEND_GAP + adv + LEGEND_PAD).max(INSET_RIGHT)
-            + 1;
-        assert!(
-            excel_r + 4 <= advance_edge,
-            "排版宽度应把绘图区向左推 excel={excel_r} advance={advance_edge}"
-        );
+        // 这条金值锁的是等线字宽。Linux 和 macOS 的回退字体差 1 像素，不再拿来比。
+        let name = face.family_name();
+        if name == "等线" || name.eq_ignore_ascii_case("DengXian") {
+            let adv = face.width("2025 年").max(face.width("2026 年")).ceil() as i32;
+            let advance_edge = 576
+                - (LEGEND_PLOT_GAP + LEGEND_SWATCH + LEGEND_GAP + adv + LEGEND_PAD)
+                    .max(INSET_RIGHT)
+                + 1;
+            assert!(
+                excel_r + 4 <= advance_edge,
+                "排版宽度应把绘图区向左推 excel={excel_r} advance={advance_edge}"
+            );
+        }
     }
 }
 

@@ -133,7 +133,7 @@ fn typo_width_twip(text: &str, sz: u32, dpi: RenderDpi, italic: bool) -> Result<
     let drawn = math_draw_text(text, italic);
     let face = open_math_face(sz, dpi)?;
     let px = face.typo_width(&drawn);
-    Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
+    Ok((px * 1440.0 / dpi.get()).round() as i64)
 }
 
 fn typo_ink_vertical_twip(
@@ -148,7 +148,7 @@ fn typo_ink_vertical_twip(
     let drawn = math_draw_text(text, italic);
     let face = open_math_face(sz, dpi)?;
     let (above, below) = face.typo_ink_vertical(&drawn);
-    let scale = 1440.0 / f64::from(dpi.get());
+    let scale = 1440.0 / dpi.get();
     Ok((
         (above * scale).round() as i64,
         (below * scale).round() as i64,

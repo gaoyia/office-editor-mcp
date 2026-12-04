@@ -853,7 +853,7 @@ fn both_align_wrap_justifies_first_line_and_leaves_last_left() {
         "both first typo line should be wider than left: {l0_both} vs {l0_left}"
     );
     assert!(
-        l0_both >= 680 && l0_both <= 700,
+        (680..=700).contains(&l0_both),
         "both first typo line should reach content right, last ink={l0_both}"
     );
     assert_eq!(l1_both, l1_left, "both last typo line stays left-aligned");
@@ -879,7 +879,7 @@ fn distribute_align_wrap_justifies_last_line() {
         "distribute last typo line should expand: {l1_dist} vs left {l1_left}"
     );
     assert!(
-        l1_dist >= 680 && l1_dist <= 700,
+        (680..=700).contains(&l1_dist),
         "distribute last typo line should reach content right, last ink={l1_dist}"
     );
 }
@@ -1205,7 +1205,7 @@ fn keep_lines_keeps_wrapped_paragraph_together_when_widow_is_off() {
     );
     let (_, ky, _, kh) = ink_box(&k2, 794, 1123);
     assert!(
-        ky >= 96 && ky <= 105,
+        (96..=105).contains(&ky),
         "kept wrapped para should start near the page-2 body top, ky={ky}"
     );
     assert!(kh >= 20, "page 2 should show both wrapped lines, kh={kh}");
@@ -1439,7 +1439,10 @@ fn mixed_letter_then_inline_png_shares_the_line() {
     assert_eq!(y, 96);
     assert_eq!(h, 32);
     assert!(x <= 97, "x={x}");
-    assert!(w >= 70 && w <= 90, "expected A plus 64px image, got {w}");
+    assert!(
+        (70..=90).contains(&w),
+        "expected A plus 64px image, got {w}"
+    );
 }
 
 #[cfg(windows)]
@@ -1456,7 +1459,10 @@ fn mixed_inline_png_then_letter_shares_the_line() {
     let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
     let (x, y, w, h) = ink_box(&rgb, 794, 1123);
     assert_eq!((x, y, h), (96, 96, 32));
-    assert!(w >= 70 && w <= 90, "expected 64px image plus A, got {w}");
+    assert!(
+        (70..=90).contains(&w),
+        "expected 64px image plus A, got {w}"
+    );
 }
 
 #[cfg(windows)]
@@ -3384,8 +3390,8 @@ fn table_cell_latin_text_stays_inside_default_grid() {
             let i = ((y * 794 + x) * 3) as usize;
             if rgb[i..i + 3] != [255, 255, 255] {
                 marked += 1;
-                if (x as i32) < min_x {
-                    min_x = x as i32;
+                if x < min_x {
+                    min_x = x;
                 }
             }
         }
@@ -3515,7 +3521,7 @@ fn auto_table_uses_consistent_tcw_not_stale_grid() {
         let new_tc = r#"<w:tcW w:w="2880" w:type="dxa"/>"#;
         let n = out.matches(&old_tc).count();
         assert_eq!(n, 4, "expected four default tcW, got {n}");
-        out = out.replace(&old_tc, &new_tc);
+        out = out.replace(old_tc, new_tc);
         out
     });
     let (pw, ph, rgb) = decode_png(&export(&doc, "page:1").unwrap());
@@ -4179,8 +4185,8 @@ fn east_asia_ideograph_is_drawn() {
     let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
     let (x, y, w, h) = ink_box(&rgb, 794, 1123);
     // 正文原点附近；宋体字形大小不必与 Calibri「A」的 9×9 一致。
-    assert!(x >= 90 && x <= 120, "x={x} y={y} w={w} h={h}");
-    assert!(y >= 90 && y <= 130, "x={x} y={y} w={w} h={h}");
+    assert!((90..=120).contains(&x), "x={x} y={y} w={w} h={h}");
+    assert!((90..=130).contains(&y), "x={x} y={y} w={w} h={h}");
     assert!(w >= 8 && h >= 8, "w={w} h={h}");
 }
 
@@ -4191,8 +4197,8 @@ fn mixed_latin_and_cjk_is_drawn() {
     let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
     let (x, y, w, h) = ink_box(&rgb, 794, 1123);
     assert_eq!(ink_box(&rgb, 794, 1123).1, y);
-    assert!(x >= 90 && x <= 110, "x={x}");
-    assert!(y >= 90 && y <= 130, "y={y}");
+    assert!((90..=110).contains(&x), "x={x}");
+    assert!((90..=130).contains(&y), "y={y}");
     assert!(w >= 24, "w={w} h={h}");
 }
 
@@ -4208,8 +4214,8 @@ fn named_latin_font_is_drawn() {
     }));
     let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
     let (x, y, w, h) = ink_box(&rgb, 794, 1123);
-    assert!(x >= 90 && x <= 120, "x={x} y={y} w={w} h={h}");
-    assert!(y >= 90 && y <= 130, "x={x} y={y} w={w} h={h}");
+    assert!((90..=120).contains(&x), "x={x} y={y} w={w} h={h}");
+    assert!((90..=130).contains(&y), "x={x} y={y} w={w} h={h}");
     assert!(w >= 6 && h >= 6, "w={w} h={h}");
 }
 
@@ -4219,7 +4225,7 @@ fn footer_cjk_is_drawn_near_bottom() {
     let doc = create_with_footer("ftr-cjk", "", "页");
     let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
     let (x, y, w, h) = ink_box(&rgb, 794, 1123);
-    assert!(x >= 90 && x <= 120, "x={x} y={y} w={w} h={h}");
+    assert!((90..=120).contains(&x), "x={x} y={y} w={w} h={h}");
     // 默认页脚内容底在 16130 twip 一带，墨迹应靠近页底而非正文 101。
     assert!(y >= 1000, "y={y}");
     assert!(w >= 8 && h >= 8, "w={w} h={h}");
@@ -6616,7 +6622,7 @@ fn table_cell_inline_png_is_drawn_and_grows_the_row() {
     let (x, y, w, h) = ink_box(&rgb, 794, 1123);
     let (rx, ry, rw, rh) = fixture_red_box(&rgb, 794, 1123).expect("red picture ink");
     assert!(
-        rx >= 96 && rx <= 120,
+        (96..=120).contains(&rx),
         "image should sit in the first cell, red={:?}",
         (rx, ry, rw, rh)
     );
@@ -9556,7 +9562,7 @@ fn picture_content_control_paints_inline_png_after_body() {
         "body A should stay at the left, box=({x},{y},{w},{h})"
     );
     assert!(
-        w >= 70 && w <= 90,
+        (70..=90).contains(&w),
         "expected A plus a 64 px image, not a control frame, box=({x},{y},{w},{h})"
     );
     // First red column after A; image is exactly 64×32 of FIXTURE_RED.
@@ -12647,12 +12653,11 @@ fn autospace_de_at_16pt_inserts_quarter_em() {
     // Official 16 pt: 0.25 em = 80 twip / 4 pt between 你好 and Hello.
     let de0_src = create_text("as-cjk-lat-16-de0-src", "你好Hello");
     let de0 = rewrite_document_xml(&de0_src, "as-cjk-lat-16-de0", |xml| {
-        let xml = xml.replacen(
+        xml.replacen(
             "<w:t>你好Hello</w:t>",
             r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t>你好Hello</w:t>"#,
             1,
-        );
-        xml
+        )
     });
     let de0 = inject_ppr_child(
         &de0,
@@ -17315,8 +17320,8 @@ fn demo_page_borders_single_rgb_frame_keeps_hello() {
     assert_eq!(pixel(&rgb, 794, 768, 1097), border);
     let (bx, by, bw, bh) = ink_box_of_color(&rgb, 794, 1123, border);
     assert_eq!((bx, by), (24, 24));
-    assert!(bw >= 744 && bw <= 747, "border width {bw}");
-    assert!(bh >= 1073 && bh <= 1076, "border height {bh}");
+    assert!((744..=747).contains(&bw), "border width {bw}");
+    assert!((1073..=1076).contains(&bh), "border height {bh}");
     let hello = create_text("demo-pgborders-hello", "Hello");
     let (_, _, href) = decode_png(&export(&hello, "page:1").unwrap());
     let (hx, hy, hw, hh) = ink_box(&href, 794, 1123);
@@ -17346,7 +17351,7 @@ fn demo_para_shd_clear_rgb_fills_typo_line() {
     assert_eq!(pixel(&rgb, 794, 400, 130), [255, 255, 255]);
     let (fx, fy, fw, fh) = ink_box_of_color(&rgb, 794, 1123, fill);
     assert_eq!((fx, fy), (96, 96));
-    assert!(fw >= 600 && fw <= 604, "fill width {fw}");
+    assert!((600..=604).contains(&fw), "fill width {fw}");
     // Official solid fill is 17 px (96..=112); library typo line 268 twip rounds to 18 px.
     assert!(fh == 16 || fh == 17 || fh == 18, "fill height {fh}");
     assert_text_starts_at(&rgb, 96, 114, 96);

@@ -122,7 +122,7 @@ fn autospace_gap_twip(sz: u32) -> i64 {
 }
 
 fn autospace_gap_px(sz: u32, dpi: RenderDpi) -> f64 {
-    f64::from(dpi.get()) * autospace_gap_twip(sz) as f64 / 1440.0
+    dpi.get() * autospace_gap_twip(sz) as f64 / 1440.0
 }
 
 fn autospace_extra_px(text: &str, sz: u32, dpi: RenderDpi, policy: AutoSpace) -> f64 {
@@ -1141,7 +1141,7 @@ fn layout_header_part(
     if pages.len() != 1 {
         return Err(unsupported());
     }
-    Ok(pages.into_iter().next().ok_or_else(unsupported)?)
+    pages.into_iter().next().ok_or_else(unsupported)
 }
 
 fn layout_footer_part(
@@ -1802,17 +1802,18 @@ fn layout_story(
                     let next_first =
                         para_first_need(&resolve_notes_para(next_para, plan)?, paint_w, dpi)?;
                     let group = this_h.saturating_add(next_first);
-                    if y.saturating_add(group) > body_limit(&pages) && !at_page_top {
-                        if margin_top.saturating_add(group) <= body_limit(&pages) {
-                            start_new_page_in_story(
-                                &mut pages,
-                                &mut y,
-                                &mut at_page_top,
-                                margin_top,
-                                n_cols,
-                            )?;
-                            bind(&pages, &mut resolved_store, &item.para, bookmark_pages)?;
-                        }
+                    if y.saturating_add(group) > body_limit(&pages)
+                        && !at_page_top
+                        && margin_top.saturating_add(group) <= body_limit(&pages)
+                    {
+                        start_new_page_in_story(
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            margin_top,
+                            n_cols,
+                        )?;
+                        bind(&pages, &mut resolved_store, &item.para, bookmark_pages)?;
                     }
                 }
             }
@@ -3822,7 +3823,7 @@ fn place_em_marks(
     let Some(ink_cx_px) = mark_face.typo_ink_center_x(glyph) else {
         return Err(unsupported());
     };
-    let dpi_f = f64::from(dpi.get());
+    let dpi_f = dpi.get();
     let ink_cx_twip = (ink_cx_px * 1440.0 / dpi_f).round() as i64;
     let mark_top = y.saturating_add(dy_twip);
     let mut x = left_twip;
@@ -4358,7 +4359,7 @@ fn typo_width_twip_as(
     };
     let px = typo_width_mixed(text, &ascii, east.as_ref())
         + autospace_extra_px(text, sz, dpi, auto_space);
-    Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
+    Ok((px * 1440.0 / dpi.get()).round() as i64)
 }
 
 fn typo_width_twip_scaled(
@@ -4381,7 +4382,7 @@ fn typo_width_twip_scaled(
     };
     let px = typo_width_mixed(text, &ascii, east.as_ref()) * f64::from(w_scale_pct) / 100.0
         + autospace_extra_px(text, sz, dpi, AutoSpace::default());
-    Ok((px * 1440.0 / f64::from(dpi.get())).round() as i64)
+    Ok((px * 1440.0 / dpi.get()).round() as i64)
 }
 
 fn typo_width_spaced(
@@ -5735,7 +5736,7 @@ fn open_run_face(
     let pt = (sz as f32) / 2.0;
     let px = dpi.pt_to_px_font(f64::from(pt)) as f32;
     if italic {
-        Face::open_cell_dpi(px, bold, true, name, f64::from(dpi.get())).ok_or_else(unsupported)
+        Face::open_cell_dpi(px, bold, true, name, dpi.get()).ok_or_else(unsupported)
     } else {
         Face::open_named(px, bold, name).ok_or_else(unsupported)
     }
@@ -6445,7 +6446,7 @@ fn paragraph_kind(
             // Official empty framed paragraphs were not measured.
             return Err(unsupported());
         }
-        return Ok(attach_para_bookmarks(
+        return attach_para_bookmarks(
             StoryItem {
                 para: StoryPara::Empty(flow),
                 floats: Vec::new(),
@@ -6453,7 +6454,7 @@ fn paragraph_kind(
                 bookmark_texts: Vec::new(),
             },
             p,
-        )?);
+        );
     }
     let mut parts: Vec<InlinePart> = Vec::new();
     let mut floats: Vec<PendingFloat> = Vec::new();
@@ -6512,7 +6513,7 @@ fn paragraph_kind(
         if flow.frame.is_some() {
             return Err(unsupported());
         }
-        return Ok(attach_para_bookmarks(
+        return attach_para_bookmarks(
             StoryItem {
                 para: StoryPara::Empty(flow),
                 floats,
@@ -6520,7 +6521,7 @@ fn paragraph_kind(
                 bookmark_texts: Vec::new(),
             },
             p,
-        )?);
+        );
     }
     if parts.len() == 1
         && !parts.iter().any(|p| {
@@ -6765,7 +6766,7 @@ fn paragraph_kind(
             | InlinePart::CommentRef { .. }
             | InlinePart::Control { .. } => return Err(unsupported()),
         };
-        return Ok(attach_para_bookmarks(
+        return attach_para_bookmarks(
             StoryItem {
                 para,
                 floats,
@@ -6773,7 +6774,7 @@ fn paragraph_kind(
                 bookmark_texts: Vec::new(),
             },
             p,
-        )?);
+        );
     }
     if flow.num_id.filter(|&id| id > 0).is_some() {
         // Mixed-run numbering was not official-exported.
@@ -6891,7 +6892,7 @@ fn paragraph_kind(
         // Official framePr wrap was measured on a single plain run.
         return Err(unsupported());
     }
-    Ok(attach_para_bookmarks(
+    attach_para_bookmarks(
         StoryItem {
             para: StoryPara::Mixed(PendingMixed {
                 parts,
@@ -6913,7 +6914,7 @@ fn paragraph_kind(
             bookmark_texts: Vec::new(),
         },
         p,
-    )?)
+    )
 }
 
 struct FieldCtx {
@@ -7265,11 +7266,7 @@ fn to_letters(n: u32, upper: bool) -> Option<String> {
         if remaining <= last {
             let idx = (remaining - first) as u8;
             let ch = if upper { b'A' + idx } else { b'a' + idx };
-            return Some(
-                std::iter::repeat(char::from(ch))
-                    .take(width as usize)
-                    .collect(),
-            );
+            return Some(std::iter::repeat_n(char::from(ch), width as usize).collect());
         }
         first = last + 1;
         width = width.saturating_add(1);
@@ -7863,12 +7860,7 @@ fn apply_footnote_areas(
         if ids.is_empty() {
             continue;
         }
-        let reserve = footnote_area_height(
-            &page.note_refs.iter().cloned().collect::<Vec<_>>(),
-            plan,
-            body_w,
-            dpi,
-        )?;
+        let reserve = footnote_area_height(&page.note_refs.to_vec(), plan, body_w, dpi)?;
         if reserve <= 0 {
             continue;
         }
@@ -9974,7 +9966,7 @@ fn reject_unmeasured_body_contextual(sections: &[(Vec<StoryItem>, &Element)]) ->
 }
 
 fn explicit_break_segments(text: &str) -> usize {
-    text.split(|c: char| c == '\n' || c == '\u{0c}' || c == '\u{0e}')
+    text.split(['\n', '\u{0c}', '\u{0e}'])
         .filter(|s| !s.is_empty())
         .count()
         .max(1)
@@ -10423,7 +10415,7 @@ fn accept_tbl_pr_ex_noop(el: &Element) -> Result<(), Error> {
 /// `del`, which official omits entirely (no revision chrome). Official `bdo`
 /// val=rtl reverses the contained characters in the same typo box; that packing
 /// is applied in push_para_parts_with_fields, not invented as a glyph mirror.
-fn unwrap_inline_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>, Error> {
+fn unwrap_inline_markup(el: &Element) -> Result<Option<Vec<&Element>>, Error> {
     Ok(Some(match el.local_name() {
         "dir" => {
             // Official typo of dir=ltr/rtl on a short Latin Hello is handled
@@ -10511,7 +10503,7 @@ fn accept_hyperlink_paint(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-fn unwrap_block_markup<'a>(el: &'a Element) -> Result<Option<Vec<&'a Element>>, Error> {
+fn unwrap_block_markup(el: &Element) -> Result<Option<Vec<&Element>>, Error> {
     Ok(Some(match el.local_name() {
         "ins" | "moveTo" => {
             accept_track_change(el)?;
@@ -10883,7 +10875,7 @@ fn parse_plain_ppr(
                     }
                     seen_val = true;
                     let n: i64 = value.parse().map_err(|_| unsupported())?;
-                    if n < 0 || n > 8 {
+                    if !(0..=8).contains(&n) {
                         return Err(unsupported());
                     }
                 }
@@ -11558,15 +11550,14 @@ fn parse_plain_rpr(
     // 11/14/28 pt for double, 11/14 pt for wave; run color; firstLine only
     // shifts x). Do not invent a shifted stack. Extra typography stacked with
     // both marks is rejected in push_resolved_text.
-    if *strike != StrikeKind::None {
-        if *w_scale_pct != 100
+    if *strike != StrikeKind::None
+        && (*w_scale_pct != 100
             || *caps
             || *small_caps
             || *vert_align != VertAlign::Baseline
-            || *vanish
-        {
-            return Err(unsupported());
-        }
+            || *vanish)
+    {
+        return Err(unsupported());
     }
     Ok(())
 }
@@ -12145,7 +12136,7 @@ fn paint_image(
     if img.rgba.len() != expect {
         return Err(unsupported());
     }
-    let opaque = img.rgba.chunks_exact(4).all(|px| px[3] == 255);
+    let opaque = img.rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255);
     for row in 0..img.height_px {
         let src_off = (row as usize) * src_stride;
         let dst_y = (y0 as u32).saturating_add(row);
@@ -12201,7 +12192,7 @@ fn paint_text(
         )?)
     };
     let body_w = f64::from(twip_px_unclamped(line.body_w_twip, dpi)?);
-    let spacing_px = f64::from(line.char_spacing_twip as i32) * f64::from(dpi.get()) / 1440.0;
+    let spacing_px = f64::from(line.char_spacing_twip as i32) * dpi.get() / 1440.0;
     let scale_x = f64::from(line.w_scale_pct) / 100.0;
     // Trailing spaces kept on a wrapped typo line may hang past the content
     // box (official line-break space stays on the upper line). Do not fail
@@ -12335,7 +12326,7 @@ fn paint_wave_underline(
     if line.underline != UnderlineKind::Wave {
         return Ok(());
     }
-    let spacing_px = f64::from(line.char_spacing_twip as i32) * f64::from(dpi.get()) / 1440.0;
+    let spacing_px = f64::from(line.char_spacing_twip as i32) * dpi.get() / 1440.0;
     let scale_x = f64::from(line.w_scale_pct) / 100.0;
     let east = if line.fonts.east_asia == line.fonts.ascii {
         None
@@ -12358,7 +12349,7 @@ fn paint_wave_underline(
     let x0 = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
     let top = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
     let baseline = top + ascii.typo_ascent_px();
-    let dpi_f = f64::from(dpi.get());
+    let dpi_f = dpi.get();
     let (mid_pt, amp_pt) = wave_slot_pt(line.sz);
     let mid = mid_pt * dpi_f / 72.0;
     let amp = amp_pt * dpi_f / 72.0;
@@ -12423,7 +12414,7 @@ fn paint_run_bars(
     {
         return Ok(());
     }
-    let spacing_px = f64::from(line.char_spacing_twip as i32) * f64::from(dpi.get()) / 1440.0;
+    let spacing_px = f64::from(line.char_spacing_twip as i32) * dpi.get() / 1440.0;
     let scale_x = f64::from(line.w_scale_pct) / 100.0;
     let east = if line.fonts.east_asia == line.fonts.ascii {
         None
@@ -12446,7 +12437,7 @@ fn paint_run_bars(
     let x0 = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
     let top = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
     let baseline = top + ascii.typo_ascent_px();
-    let dpi_f = f64::from(dpi.get());
+    let dpi_f = dpi.get();
     let x1 = x0 + tw;
     if line.strike != StrikeKind::None {
         let (mid_pt, th_pt) = strike_slot_pt(line.sz);
@@ -13296,7 +13287,7 @@ fn render_vml_outlined_textpath(
         },
     );
     // 白色填充打成透明，只留黑色勾边（含抗锯齿）。
-    for px in src.chunks_exact_mut(4) {
+    for px in src.as_chunks_mut::<4>().0 {
         let a = px[3];
         if a == 0 {
             continue;
@@ -15085,7 +15076,7 @@ fn square_gaps(
 
 fn typo_last_line_for_precede(text: &str) -> String {
     let last = text
-        .rsplit(|ch| ch == '\n' || ch == '\u{0c}' || ch == '\u{0e}')
+        .rsplit(['\n', '\u{0c}', '\u{0e}'])
         .next()
         .unwrap_or(text);
     last.replace('\t', "")
@@ -15968,7 +15959,7 @@ fn blip_alpha_mod(blip: &Element) -> Result<Option<u32>, Error> {
 }
 
 fn apply_alpha_mod(rgba: &mut [u8], amt: u32) {
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = u32::from(px[3]);
         px[3] = ((a * amt + 50_000) / 100_000).min(255) as u8;
     }
@@ -16587,17 +16578,12 @@ impl TableLook {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum FillSpec {
+    #[default]
     Unset,
     Auto,
     Solid([u8; 3]),
-}
-
-impl Default for FillSpec {
-    fn default() -> Self {
-        Self::Unset
-    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -16696,7 +16682,7 @@ fn resolve_cell_style(
         };
         if r >= start && r < end && end > start {
             let band = (r - start) / row_band;
-            if band % 2 == 0 {
+            if band.is_multiple_of(2) {
                 overlay_bits(&mut bits, &def.band1_h);
             } else {
                 overlay_bits(&mut bits, &def.band2_h);
@@ -16712,7 +16698,7 @@ fn resolve_cell_style(
         };
         if c >= start && c < end && end > start {
             let band = (c - start) / col_band;
-            if band % 2 == 0 {
+            if band.is_multiple_of(2) {
                 overlay_bits(&mut bits, &def.band1_v);
             } else {
                 overlay_bits(&mut bits, &def.band2_v);
@@ -17638,11 +17624,11 @@ fn normalize_merges(rows: &[PendingRowBuild], n_cols: usize) -> Result<Vec<Merge
     Ok(merges)
 }
 
-fn origin_cell_at<'a>(
-    rows: &'a [PendingRowBuild],
+fn origin_cell_at(
+    rows: &[PendingRowBuild],
     r: usize,
     c: usize,
-) -> Result<&'a PendingCellBuild, Error> {
+) -> Result<&PendingCellBuild, Error> {
     let row = rows.get(r).ok_or_else(unsupported)?;
     let mut ci = 0usize;
     for cell in &row.cells {
@@ -17655,11 +17641,11 @@ fn origin_cell_at<'a>(
     Err(unsupported())
 }
 
-fn origin_cell_at_mut<'a>(
-    rows: &'a mut [PendingRowBuild],
+fn origin_cell_at_mut(
+    rows: &mut [PendingRowBuild],
     r: usize,
     c: usize,
-) -> Result<&'a mut PendingCellBuild, Error> {
+) -> Result<&mut PendingCellBuild, Error> {
     let row = rows.get_mut(r).ok_or_else(unsupported)?;
     let mut ci = 0usize;
     for cell in &mut row.cells {
@@ -20190,10 +20176,10 @@ fn push_inline_sdt(
     Ok(())
 }
 
-fn push_block_sdt<'a>(
+fn push_block_sdt(
     pkg: &Package,
     doc_part: &str,
-    sdt: &'a Element,
+    sdt: &Element,
     dpi: RenderDpi,
     defaults: &RunFonts,
     story: &mut Vec<StoryItem>,

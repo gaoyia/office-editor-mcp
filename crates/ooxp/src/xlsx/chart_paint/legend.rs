@@ -537,10 +537,7 @@ impl TextStyle {
                 "cs" if fill
                     .attr_local("typeface")
                     .is_some_and(|name| Some(name) == latin.or(ea))
-                    && !unhandled_attrs(fill, &["typeface"]) =>
-                {
-                    ()
-                }
+                    && !unhandled_attrs(fill, &["typeface"]) => {}
                 "latin" | "ea" | "extLst" => (),
                 "effectLst" | "effectDag" if fill.element_children().next().is_none() => (),
                 _ => return Err(unsupported()),
@@ -904,10 +901,8 @@ impl<'a> Layout<'a> {
         let mut row = Vec::new();
         let mut used = 0.0;
         for (idx, item) in self.items.iter().enumerate() {
-            if item.width + self.space * 2.0 > self.frame.w {
-                if self.spec.manual.is_none() {
-                    return Err(unsupported());
-                }
+            if item.width + self.space * 2.0 > self.frame.w && self.spec.manual.is_none() {
+                return Err(unsupported());
             }
             if !row.is_empty()
                 && (!self.horizontal

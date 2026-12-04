@@ -7,6 +7,9 @@ license-file = "../../LICENSE"
 readme = "../../README.md"
 description = "Office Open XML Patch：用领域 JSON 读写 .xlsx / .docx / .pptx"
 
+[lints]
+workspace = true
+
 [dependencies]
 # `time` 的默认时间会调用系统时钟。wasm32 没有这项，所以只在本机依赖里打开。
 zip = { workspace = true, default-features = false, features = ["deflate", "deflate64", "aes-crypto"] }

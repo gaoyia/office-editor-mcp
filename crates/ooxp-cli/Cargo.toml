@@ -7,6 +7,9 @@ license-file = "../../LICENSE"
 readme = "../../README.md"
 description = "ooxp 命令行：用领域 JSON 读写 .xlsx / .docx / .pptx"
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "ooxp"
 path = "src/main.rs"

@@ -1573,8 +1573,8 @@ pub(super) fn read_chart_hosted(
                 .filter(|el| el.local_name() == "axId")
                 .filter_map(|el| el.attr_local("val"))
                 .collect();
-            let uses_primary = ids.iter().any(|id| *id == sec.primary_val_id.as_str());
-            let uses_secondary = ids.iter().any(|id| *id == sec.secondary_val_id.as_str());
+            let uses_primary = ids.contains(&sec.primary_val_id.as_str());
+            let uses_secondary = ids.contains(&sec.secondary_val_id.as_str());
             if uses_primary == uses_secondary {
                 return Err(unsupported());
             }
@@ -2699,18 +2699,17 @@ pub(super) fn read_chart_hosted(
         // reuses the existing log scale. Excel leftover still rejects
         // those encodings. percentStacked auto and log, custom crosses,
         // and invert stay NI.
-        if axis.min.is_none() || axis.max.is_none() {
-            if stacking != Stacking::Stacked
+        if (axis.min.is_none() || axis.max.is_none())
+            && (stacking != Stacking::Stacked
                 || !matches!(
                     kind,
                     PlotKind::ClusteredColumn
                         | PlotKind::ClusteredBar
                         | PlotKind::StandardLine
                         | PlotKind::StandardArea
-                )
-            {
-                return Err(unsupported());
-            }
+                ))
+        {
+            return Err(unsupported());
         }
         if (axis.log_base.is_some()
             && !(slide
@@ -2751,13 +2750,12 @@ pub(super) fn read_chart_hosted(
         }
         // Official F23 line/area evidence has every cache point finite.
         // Blanks, packing, and percentStacked mixed/missing stay NI.
-        if matches!(kind, PlotKind::StandardLine | PlotKind::StandardArea) {
-            if series
+        if matches!(kind, PlotKind::StandardLine | PlotKind::StandardArea)
+            && series
                 .iter()
                 .any(|ser| ser.values.iter().any(|v| !v.is_some_and(|n| n.is_finite())))
-            {
-                return Err(unsupported());
-            }
+        {
+            return Err(unsupported());
         }
         // Official xlLineStacked / Excel export writes c:marker/symbol=none.
         // A slide may also paint auto or shaped markers on a stacked line.
@@ -2799,10 +2797,8 @@ pub(super) fn read_chart_hosted(
     };
     if let Some(u) = disp_unit {
         for ser in &mut series {
-            for v in &mut ser.values {
-                if let Some(n) = v {
-                    *n /= u;
-                }
+            for n in ser.values.iter_mut().flatten() {
+                *n /= u;
             }
         }
     }
@@ -3063,7 +3059,7 @@ pub(super) fn series_cat(bar: &Element) -> Option<&Element> {
         .and_then(|ser| ser.child_by_local("cat"))
 }
 
-fn pie_or_first_series_cat<'a>(wrapper: &'a Element, kind: PlotKind) -> Option<&'a Element> {
+fn pie_or_first_series_cat(wrapper: &Element, kind: PlotKind) -> Option<&Element> {
     if kind == PlotKind::Pie {
         pie_painted_series(wrapper).and_then(|(ser, _)| ser.child_by_local("cat"))
     } else {
@@ -5594,9 +5590,7 @@ fn read_slide_axis_line(node: &Element) -> Option<FrameLine> {
                 }
                 // Reuse the existing ST_PresetLineDashVal table. Unknown
                 // tokens stay unread so the chart is not skipped.
-                if stroke::DashPattern::from_preset_width(val, 1.0).is_none() {
-                    return None;
-                }
+                stroke::DashPattern::from_preset_width(val, 1.0)?;
                 dash_preset = Some(val.to_string());
             }
             "extLst" => {}
@@ -6027,14 +6021,10 @@ pub(super) fn point_label_text(
     value: f64,
     percent_sum: Option<f64>,
 ) -> Option<String> {
-    if ser.value_label.is_none() {
-        return None;
-    }
+    ser.value_label?;
     let mut parts: Vec<String> = Vec::new();
-    if ser.label_show_ser {
-        if !ser.name.is_empty() {
-            parts.push(ser.name.clone());
-        }
+    if ser.label_show_ser && !ser.name.is_empty() {
+        parts.push(ser.name.clone());
     }
     if ser.label_show_cat {
         if let Some(cat) = chart.categories.get(index) {

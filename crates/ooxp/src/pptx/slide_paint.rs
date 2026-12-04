@@ -913,7 +913,7 @@ fn ink_brush(
         }
         let id = el.attr_local("id").map(ink_ref_id);
         if let Some(want) = want {
-            if id.as_deref() != Some(want) {
+            if id != Some(want) {
                 continue;
             }
         }
@@ -3930,7 +3930,7 @@ fn dash_polylines(pts: &[(f64, f64)], pattern: &[f64]) -> Vec<Vec<(f64, f64)>> {
                     current.clear();
                 }
                 slot = (slot + 1) % pattern.len();
-                on = slot % 2 == 0;
+                on = slot.is_multiple_of(2);
                 remain = pattern[slot];
                 if on {
                     let t = t0;
@@ -4951,22 +4951,22 @@ fn paint_rect(
         }
     }
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    if !effects.is_empty() {
-        if paint_rect_effects(pkg, part, sp_pr, chain, dpi, rgb, width, height, &effects)? {
-            if let Some(xfrm) = sp_pr.child_by_local("xfrm") {
-                let (x, y, cx, cy) = map_box(xfrm, chain);
-                let (x, y, w, h) = (
-                    emu_px(x, dpi),
-                    emu_px(y, dpi),
-                    emu_px(cx, dpi),
-                    emu_px(cy, dpi),
-                );
-                paint_rect_inner_and_tx(
-                    pkg, part, sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
-                );
-            }
-            return Ok(());
+    if !effects.is_empty()
+        && paint_rect_effects(pkg, part, sp_pr, chain, dpi, rgb, width, height, &effects)?
+    {
+        if let Some(xfrm) = sp_pr.child_by_local("xfrm") {
+            let (x, y, cx, cy) = map_box(xfrm, chain);
+            let (x, y, w, h) = (
+                emu_px(x, dpi),
+                emu_px(y, dpi),
+                emu_px(cx, dpi),
+                emu_px(cy, dpi),
+            );
+            paint_rect_inner_and_tx(
+                pkg, part, sp, sp_pr, chain, dpi, rgb, width, height, &effects, x, y, w, h,
+            );
         }
+        return Ok(());
     }
     if let Some(stroked) = stroked_rect(pkg, part, sp_pr, chain, dpi)? {
         if !paint_stroked_rect(
@@ -6374,7 +6374,7 @@ fn paint_ellipse_turned(
             y0,
             x1,
             y1,
-            &cover,
+            cover,
             |px, py| sampler.color_at(px, py),
         );
         if paint_fill_effects_if_any(
@@ -6390,11 +6390,11 @@ fn paint_ellipse_turned(
             y0,
             x1,
             y1,
-            &cover,
+            cover,
             |px, py| sampler.color_at(px, py),
         )? {
             paint_inner_shadow_if_any(
-                rgb, width, height, dpi, effects, oval.ang, x0, y0, x1, y1, &cover,
+                rgb, width, height, dpi, effects, oval.ang, x0, y0, x1, y1, cover,
             );
             paint_tx(
                 pkg,
@@ -6458,13 +6458,13 @@ fn paint_ellipse_turned(
         );
     }
     if uses_bg_fill(sp) {
-        paint_bg_fill(rgb, bg, width, height, x0, y0, x1, y1, &cover);
+        paint_bg_fill(rgb, bg, width, height, x0, y0, x1, y1, cover);
     } else {
         fill_ellipse_turned(rgb, width, height, oval);
     }
     overlay_ellipse_line(pkg, part, sp_pr, rgb, width, height, dpi, oval, true)?;
     paint_inner_shadow_if_any(
-        rgb, width, height, dpi, effects, oval.ang, x0, y0, x1, y1, &cover,
+        rgb, width, height, dpi, effects, oval.ang, x0, y0, x1, y1, cover,
     );
     paint_tx(
         pkg,
@@ -6555,7 +6555,7 @@ fn paint_round_turned(
             y0,
             x1,
             y1,
-            &cover,
+            cover,
             |px, py| sampler.color_at(px, py),
         );
         if paint_fill_effects_if_any(
@@ -6571,11 +6571,11 @@ fn paint_round_turned(
             y0,
             x1,
             y1,
-            &cover,
+            cover,
             |px, py| sampler.color_at(px, py),
         )? {
             paint_inner_shadow_if_any(
-                rgb, width, height, dpi, effects, round.ang, x0, y0, x1, y1, &cover,
+                rgb, width, height, dpi, effects, round.ang, x0, y0, x1, y1, cover,
             );
             paint_tx(
                 pkg, part, sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
@@ -6657,13 +6657,13 @@ fn paint_round_turned(
         );
     }
     if uses_bg_fill(sp) {
-        paint_bg_fill(rgb, bg, width, height, x0, y0, x1, y1, &cover);
+        paint_bg_fill(rgb, bg, width, height, x0, y0, x1, y1, cover);
     } else {
         fill_round_turned(rgb, width, height, round);
     }
     overlay_round_line(pkg, part, sp_pr, rgb, width, height, dpi, round, true)?;
     paint_inner_shadow_if_any(
-        rgb, width, height, dpi, effects, round.ang, x0, y0, x1, y1, &cover,
+        rgb, width, height, dpi, effects, round.ang, x0, y0, x1, y1, cover,
     );
     paint_tx(
         pkg, part, sp, round.x, round.y, round.w, round.h, rgb, width, height, dpi,
@@ -8257,7 +8257,7 @@ fn smartart_snake_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i
     }
     let cols = (n as f64).sqrt().ceil() as usize;
     let cols = cols.max(1);
-    let rows = (n + cols - 1) / cols;
+    let rows = n.div_ceil(cols);
     let pad_y = ((h as f64) * 25.0 / 300.0).round() as i32;
     let gap = ((w.min(h) as f64) * 17.0 / 300.0).round() as i32;
     let inner_h = (h - pad_y * 2).max(1);
@@ -10526,7 +10526,7 @@ fn style_body_band1(look: MediumStyle2Look, row_index: usize, col_index: usize) 
         None
     };
     let col_band1 = if look.band_col {
-        Some(col_index % 2 == 0)
+        Some(col_index.is_multiple_of(2))
     } else {
         None
     };
@@ -11753,9 +11753,7 @@ fn bu_autonum_prefix(ppr: Option<&Element>) -> Option<String> {
                         _ => return None,
                     }
                 }
-                if typ.is_none() {
-                    return None;
-                }
+                typ.as_ref()?;
             }
             "buFont" => {
                 if child.element_children().next().is_some() {
@@ -13011,7 +13009,7 @@ fn paint_color(oval: &Oval, px: i32, py: i32) -> ([u8; 3], u8) {
             oval.w.round() as i32,
             oval.h.round() as i32,
         );
-        grad_at_px(&grad, px, py, x, y, w, h)
+        grad_at_px(grad, px, py, x, y, w, h)
     } else {
         (oval.fill.color, oval.fill.alpha)
     }
@@ -13067,9 +13065,9 @@ fn oval_paint_color(oval: &Oval, lx: f64, ly: f64) -> ([u8; 3], u8) {
     if let Some(grad) = oval.grad.as_ref() {
         let w = oval.w.round().clamp(1.0, 100_000.0) as i32;
         let h = oval.h.round().clamp(1.0, 100_000.0) as i32;
-        let outline = shape_ellipse_outline(&grad, w, h);
+        let outline = shape_ellipse_outline(grad, w, h);
         grad_at_ex(
-            &grad,
+            grad,
             (lx - oval.x).floor() as i32,
             (ly - oval.y).floor() as i32,
             w,
@@ -13174,9 +13172,9 @@ fn round_paint_color(round: &Round, lx: f64, ly: f64) -> ([u8; 3], u8) {
     if let Some(grad) = round.grad.as_ref() {
         let w = round.wf.round().clamp(1.0, 100_000.0) as i32;
         let h = round.hf.round().clamp(1.0, 100_000.0) as i32;
-        let outline = shape_round_outline(&grad, w, h, round.radius_f);
+        let outline = shape_round_outline(grad, w, h, round.radius_f);
         grad_at_ex(
-            &grad,
+            grad,
             (lx - round.xf).floor() as i32,
             (ly - round.yf).floor() as i32,
             w,
@@ -13603,8 +13601,8 @@ fn paint_grad_cover(
         return;
     }
     if let Some(grad) = grad {
-        if grad_is_translucent(&grad) {
-            let (color, alpha) = grad_at_f(&grad, px - x, py - y, w, h);
+        if grad_is_translucent(grad) {
+            let (color, alpha) = grad_at_f(grad, px - x, py - y, w, h);
             blend_f(
                 rgb,
                 width,
@@ -13615,7 +13613,7 @@ fn paint_grad_cover(
                 alpha * f64::from(cov) / 255.0,
             );
         } else {
-            let (color, alpha) = grad_at_px(&grad, px, py, x, y, w, h);
+            let (color, alpha) = grad_at_px(grad, px, py, x, y, w, h);
             let cov = ((u16::from(cov) * u16::from(alpha) + 127) / 255) as u8;
             blend(rgb, width, height, px, py, color, cov);
         }
@@ -13679,8 +13677,8 @@ fn fill_round(
             if inside_round(px, py, x, y, w, h, radius) {
                 let (color, alpha) = match grad {
                     Some(grad) => {
-                        let outline = shape_round_outline(&grad, w, h, f64::from(radius));
-                        grad_at_px_ex(&grad, px, py, x, y, w, h, outline.as_deref())
+                        let outline = shape_round_outline(grad, w, h, f64::from(radius));
+                        grad_at_px_ex(grad, px, py, x, y, w, h, outline.as_deref())
                     }
                     None => (fill.color, fill.alpha),
                 };
@@ -13756,8 +13754,8 @@ fn paint_round_corners(
                 }
                 let (color, alpha) = match grad {
                     Some(grad) if fill.on => {
-                        let outline = shape_round_outline(&grad, w, h, radius_f);
-                        grad_at_px_ex(&grad, px, py, x, y, w, h, outline.as_deref())
+                        let outline = shape_round_outline(grad, w, h, radius_f);
+                        grad_at_px_ex(grad, px, py, x, y, w, h, outline.as_deref())
                     }
                     _ => (fill.color, fill.alpha),
                 };
@@ -15276,11 +15274,11 @@ fn paint_pic_effects(
     };
     paint_shape_effects(
         rgb, width, height, dpi, effects, rot, xf, yf, wf, hf, flip_h, flip_v, x0, y0, x1, y1,
-        &cover, &color_at,
+        cover, color_at,
     );
-    Ok(paint_fill_effects_if_any(
-        pkg, part, sp_pr, rgb, width, height, dpi, effects, x0, y0, x1, y1, &cover, &color_at,
-    )?)
+    paint_fill_effects_if_any(
+        pkg, part, sp_pr, rgb, width, height, dpi, effects, x0, y0, x1, y1, cover, color_at,
+    )
 }
 
 enum FillSampler {
@@ -15929,17 +15927,17 @@ fn blit_pic(
     }
     if let Some(sp_pr) = pic.child_by_local("spPr") {
         let effects = parse_shape_effects(pkg, slide_part, sp_pr)?;
-        if !effects.is_empty() {
-            if paint_pic_effects(
+        if !effects.is_empty()
+            && paint_pic_effects(
                 pkg, slide_part, sp_pr, rgb, width, height, dpi, &effects, &image, crop, dest_x,
                 dest_y, dest_w, dest_h, flip_h, flip_v, rot,
-            )? {
-                paint_pic_inner_shadow(
-                    rgb, width, height, dpi, &effects, dest_x, dest_y, dest_w, dest_h, flip_h,
-                    flip_v, rot,
-                );
-                return Ok(());
-            }
+            )?
+        {
+            paint_pic_inner_shadow(
+                rgb, width, height, dpi, &effects, dest_x, dest_y, dest_w, dest_h, flip_h, flip_v,
+                rot,
+            );
+            return Ok(());
         }
     }
     if let Some(tile) = tiled {
@@ -17027,7 +17025,7 @@ fn blit_tile_clipped(
         image,
         sx0,
         sy0,
-        |px, py| cover(px, py),
+        cover,
     );
 }
 
@@ -17099,7 +17097,7 @@ fn apply_duotone(pkg: &Package, part: &str, image: &mut Rgba, duo: &Element) -> 
     }
     let c0 = duotone_color(pkg, part, colors[0])?;
     let c1 = duotone_color(pkg, part, colors[1])?;
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         let y =
             (u32::from(px[0]) * 77 + u32::from(px[1]) * 150 + u32::from(px[2]) * 29 + 128) / 256;
         let y = y.min(255);
@@ -17122,7 +17120,7 @@ fn duotone_color(pkg: &Package, part: &str, clr: &Element) -> Result<[u8; 3], Er
 
 fn apply_bilevel(image: &mut Rgba, thresh: i64) {
     let cut = ((thresh.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u32;
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         let y =
             (u32::from(px[0]) * 77 + u32::from(px[1]) * 150 + u32::from(px[2]) * 29 + 128) / 256;
         let v = if y >= cut { 255 } else { 0 };
@@ -17146,7 +17144,7 @@ fn apply_clr_repl(
         }
     }
     let color = color.ok_or_else(unsupported)?;
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         px[0] = color[0];
         px[1] = color[1];
         px[2] = color[2];
@@ -17215,7 +17213,7 @@ fn box_blur_rgba(image: &mut Rgba, radius: i32) {
 
 fn box_blur_rgba_pass(w: u32, h: u32, src: &[u8], radius: i32) -> Vec<u8> {
     let (wi, hi) = (w as i32, h as i32);
-    let denom = (2 * radius + 1) as i32;
+    let denom = 2 * radius + 1;
     let sample = |buf: &[u8], x: i32, y: i32, c: usize| -> i32 {
         if x < 0 || y < 0 || x >= wi || y >= hi {
             return 0;
@@ -17266,7 +17264,7 @@ fn apply_clr_change(
     let to_el = node.child_by_local("clrTo").ok_or_else(unsupported)?;
     let (from_rgb, from_a) = first_rgba(pkg, part, from_el).ok_or_else(unsupported)?;
     let (to_rgb, to_a) = first_rgba(pkg, part, to_el).ok_or_else(unsupported)?;
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         let rgb_hit = px[0] == from_rgb[0] && px[1] == from_rgb[1] && px[2] == from_rgb[2];
         let hit = if use_a {
             rgb_hit && px[3] == from_a
@@ -17430,7 +17428,7 @@ fn sample_tiled_blip(tile: &PreparedTile, x: i32, y: i32) -> ([u8; 3], u8) {
 
 fn apply_alpha_bilevel(image: &mut Rgba, thresh: i64) {
     let cut = ((thresh.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u8;
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         px[3] = if px[3] >= cut { 255 } else { 0 };
     }
 }
@@ -17612,7 +17610,7 @@ fn alpha_mod_container(
         for kid in kids {
             apply_alpha_mod_step(pkg, part, &mut work, kid, dpi, ctx)?;
         }
-        return Ok(work.px.chunks_exact(4).map(|px| px[3]).collect());
+        return Ok(work.px.as_chunks::<4>().0.iter().map(|px| px[3]).collect());
     }
     if kind != "sib" {
         return Err(unsupported());
@@ -17707,7 +17705,7 @@ fn apply_fill_as_alpha_source(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     if effect.child_by_local("noFill").is_some() || effect.child_by_local("grpFill").is_some() {
-        for px in work.px.chunks_exact_mut(4) {
+        for px in work.px.as_chunks_mut::<4>().0 {
             px[3] = 0;
         }
         return Ok(());
@@ -17773,7 +17771,7 @@ fn alpha_mod_map(
         | "reflection" | "relOff" | "xfrm" | "blend" => {
             let mut work = image.clone();
             apply_alpha_mod_step(pkg, part, &mut work, effect, dpi, ctx)?;
-            Ok(work.px.chunks_exact(4).map(|px| px[3]).collect())
+            Ok(work.px.as_chunks::<4>().0.iter().map(|px| px[3]).collect())
         }
         "grayscl" | "lum" | "tint" | "hsl" | "lumMod" | "lumOff" | "biLevel" | "clrRepl"
         | "clrChange" | "duotone" => Ok(vec![255; n]),
@@ -17855,7 +17853,7 @@ fn apply_blip_lum(image: &mut Rgba, node: &Element) {
     let b = (bright as f64 / 100_000.0).clamp(-1.0, 1.0);
     let c = (contrast as f64 / 100_000.0).clamp(-0.9999, 1.0);
     let cf = if c >= 0.0 { 1.0 + c } else { 1.0 / (1.0 - c) };
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         for ch in &mut px[..3] {
             let mut v = f64::from(*ch) / 255.0;
             if b < 0.0 {
@@ -17882,7 +17880,7 @@ fn apply_blip_tint(image: &mut Rgba, node: &Element) -> Result<(), Error> {
         .map_err(|_| unsupported())?;
     let h = (hue as f64 / 21_600_000.0).rem_euclid(1.0);
     let t = (amt as f64 / 100_000.0).clamp(0.0, 1.0);
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         let rgb = [px[0], px[1], px[2]];
         let (_, _, l) = dml_rgb_hsl(rgb);
         let tinted = dml_hsl_rgb(h, 1.0, l);
@@ -17912,7 +17910,7 @@ fn apply_blip_hsl(image: &mut Rgba, node: &Element) -> Result<(), Error> {
     let dh = (hue as f64 / 21_600_000.0).rem_euclid(1.0);
     let ds = sat as f64 / 100_000.0;
     let dl = lum as f64 / 100_000.0;
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         let (h, s, l) = dml_rgb_hsl([px[0], px[1], px[2]]);
         let out = dml_hsl_rgb(
             (h + dh).rem_euclid(1.0),
@@ -17927,7 +17925,7 @@ fn apply_blip_hsl(image: &mut Rgba, node: &Element) -> Result<(), Error> {
 }
 
 fn apply_alpha_ceiling(image: &mut Rgba) {
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         if px[3] > 0 {
             px[3] = 255;
         }
@@ -17935,7 +17933,7 @@ fn apply_alpha_ceiling(image: &mut Rgba) {
 }
 
 fn apply_alpha_floor(image: &mut Rgba) {
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         if px[3] < 255 {
             px[3] = 0;
         }
@@ -17943,7 +17941,7 @@ fn apply_alpha_floor(image: &mut Rgba) {
 }
 
 fn apply_alpha_inv(image: &mut Rgba) {
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         px[3] = 255 - px[3];
     }
 }
@@ -17955,7 +17953,7 @@ fn apply_alpha_repl(image: &mut Rgba, node: &Element) -> Result<(), Error> {
         .parse()
         .map_err(|_| unsupported())?;
     let a = ((val.clamp(0, 100_000) * 255 + 50_000) / 100_000) as u8;
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         px[3] = a;
     }
     Ok(())
@@ -18152,7 +18150,7 @@ fn composite_under(image: &mut Rgba, under: &Rgba) {
 }
 
 fn recolor_keep_alpha(image: &mut Rgba, color: [u8; 3], alpha: u8) {
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         px[0] = color[0];
         px[1] = color[1];
         px[2] = color[2];
@@ -18167,7 +18165,13 @@ fn apply_rel_off(image: &mut Rgba, node: &Element) -> Result<(), Error> {
     let dy = (i64::from(image.h) * ty / 100_000) as i32;
     // 官方对本批 relOff 只移动不透明度、不移动 RGB：左半露出页底，右半仍是原来的蓝色。
     let shifted = shift_rgba(image, dx, dy);
-    for (dst, src) in image.px.chunks_exact_mut(4).zip(shifted.px.chunks_exact(4)) {
+    for (dst, src) in image
+        .px
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(shifted.px.chunks_exact(4))
+    {
         dst[3] = src[3];
     }
     Ok(())
@@ -18288,7 +18292,13 @@ fn apply_inner_shdw_effect(
     }
     recolor_keep_alpha(&mut shadow, color, alpha);
     // 只叠在原图不透明区域内。
-    for (dst, sh) in image.px.chunks_exact_mut(4).zip(shadow.px.chunks_exact(4)) {
+    for (dst, sh) in image
+        .px
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(shadow.px.chunks_exact(4))
+    {
         let cover = dst[3];
         let sh_a = ((u32::from(sh[3]) * u32::from(cover) + 127) / 255) as u8;
         let mixed = blend_over([dst[0], dst[1], dst[2]], [sh[0], sh[1], sh[2]], sh_a);
@@ -18455,7 +18465,7 @@ fn apply_effect_container(
         }
     }
     if had_map {
-        for (px, a) in image.px.chunks_exact_mut(4).zip(acc) {
+        for (px, a) in image.px.as_chunks_mut::<4>().0.iter_mut().zip(acc) {
             px[3] = ((u32::from(px[3]) * u32::from(a) + 127) / 255) as u8;
         }
     }
@@ -18463,7 +18473,7 @@ fn apply_effect_container(
 }
 
 fn grayscale_image(image: &mut Rgba) {
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         let y =
             (u32::from(px[0]) * 77 + u32::from(px[1]) * 150 + u32::from(px[2]) * 29 + 128) / 256;
         let y = y.min(255) as u8;
@@ -18474,7 +18484,7 @@ fn grayscale_image(image: &mut Rgba) {
 }
 
 fn apply_lum(image: &mut Rgba, lum_mod: i64, lum_off: i64) {
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         for c in &mut px[..3] {
             let v = i64::from(*c) * lum_mod / 100_000 + 255 * lum_off / 100_000;
             *c = v.clamp(0, 255) as u8;
@@ -18483,7 +18493,7 @@ fn apply_lum(image: &mut Rgba, lum_mod: i64, lum_off: i64) {
 }
 
 fn apply_alpha_mod(image: &mut Rgba, amt: i64) {
-    for px in image.px.chunks_exact_mut(4) {
+    for px in image.px.as_chunks_mut::<4>().0 {
         let v = i64::from(px[3]) * amt / 100_000;
         px[3] = v.clamp(0, 255) as u8;
     }

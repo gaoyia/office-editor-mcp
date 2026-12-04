@@ -461,14 +461,14 @@ impl Canvas {
         let dpi_scale = if dpi == 0 {
             1.0
         } else {
-            f64::from(self.dpi.get()) / f64::from(dpi)
+            self.dpi.get() / f64::from(dpi)
         };
         let tile_w = ((f64::from(crop_w) * sx * dpi_scale).round() as u32).clamp(1, MAX_PX);
         let tile_h = ((f64::from(crop_h) * sy * dpi_scale).round() as u32).clamp(1, MAX_PX);
         let Ok(cell) = scale_blip_rgba(crop, crop_w, crop_h, tile_w, tile_h) else {
             return;
         };
-        let emu = f64::from(self.dpi.get()) / 914_400.0;
+        let emu = self.dpi.get() / 914_400.0;
         let ox = tile.tx as f64 * emu;
         let oy = tile.ty as f64 * emu;
         let (ax, ay) = tile.algn.origin_frac();
@@ -1774,7 +1774,7 @@ fn fill_rect_window(dest_w: u32, dest_h: u32, fill_rect: Option<[i64; 4]>) -> (u
     let y1 = (((100_000 - rect[3]) as f64 / 100_000.0) * h)
         .round()
         .clamp(f64::from(y0), h) as u32;
-    (x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
+    (x0, y0, (x1 - x0), (y1 - y0))
 }
 
 fn scale_blip_rgba(
@@ -1817,7 +1817,7 @@ fn decode_blip_png(bytes: &[u8]) -> Result<BlipRgba, Error> {
     let px = match frame.color_type {
         png::ColorType::Rgb => {
             let mut out = Vec::with_capacity(raw.len() / 3 * 4);
-            for chunk in raw.chunks_exact(3) {
+            for chunk in raw.as_chunks::<3>().0 {
                 out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
             }
             out
