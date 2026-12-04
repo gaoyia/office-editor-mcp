@@ -2280,7 +2280,14 @@ fn sheet_png(
                 && h <= image_h
                 && (w < image_w || h < image_h)
             {
-                scale_crop_rgb(&rgb, image_w, image_h, 0, 0, image_w, image_h, x0, y0, w, h)?
+                match scale_crop_rgb(
+                    &rgb, image_w, image_h, 0, 0, image_w, image_h, x0, y0, w, h,
+                ) {
+                    Ok(scaled) => scaled,
+                    // Windows 走 GDI+。没有 GDI+ 时按面积平均缩小进同一残余框。
+                    Err(err) if cfg!(windows) => return Err(err),
+                    Err(_) => area_average_downscale(&rgb, image_w, image_h, w, h)?,
+                }
             } else {
                 return Err(unsupported());
             }
@@ -2339,6 +2346,56 @@ fn source_window(
         return Err(unsupported());
     }
     Ok(Some((left, top, src_w, src_h)))
+}
+
+/// 把整张不透明图按面积平均缩进更小的目标框。每个目标像素覆盖一组源像素。
+fn area_average_downscale(
+    rgb: &[u8],
+    image_w: u32,
+    image_h: u32,
+    dest_w: u32,
+    dest_h: u32,
+) -> Result<Vec<u8>, Error> {
+    if image_w == 0
+        || image_h == 0
+        || dest_w == 0
+        || dest_h == 0
+        || dest_w > image_w
+        || dest_h > image_h
+        || rgb.len() != (image_w as usize) * (image_h as usize) * 3
+    {
+        return Err(unsupported());
+    }
+    let mut out = vec![0u8; (dest_w as usize) * (dest_h as usize) * 3];
+    for dy in 0..dest_h {
+        let y0 = (u64::from(dy) * u64::from(image_h)) / u64::from(dest_h);
+        let y1 = ((u64::from(dy) + 1) * u64::from(image_h)).div_ceil(u64::from(dest_h));
+        let y1 = y1.max(y0 + 1).min(u64::from(image_h));
+        for dx in 0..dest_w {
+            let x0 = (u64::from(dx) * u64::from(image_w)) / u64::from(dest_w);
+            let x1 = ((u64::from(dx) + 1) * u64::from(image_w)).div_ceil(u64::from(dest_w));
+            let x1 = x1.max(x0 + 1).min(u64::from(image_w));
+            let mut acc = [0u32; 3];
+            let mut n = 0u32;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = ((y as u32 * image_w + x as u32) as usize) * 3;
+                    acc[0] += u32::from(rgb[i]);
+                    acc[1] += u32::from(rgb[i + 1]);
+                    acc[2] += u32::from(rgb[i + 2]);
+                    n += 1;
+                }
+            }
+            if n == 0 {
+                return Err(unsupported());
+            }
+            let o = ((dy * dest_w + dx) as usize) * 3;
+            out[o] = ((acc[0] + n / 2) / n) as u8;
+            out[o + 1] = ((acc[1] + n / 2) / n) as u8;
+            out[o + 2] = ((acc[2] + n / 2) / n) as u8;
+        }
+    }
+    Ok(out)
 }
 
 /// 不透明 RGB → RGBA → GDI+ 窗口放大 → RGB。透明通道本刀不扩。
@@ -7826,6 +7883,16 @@ fn encode_png(w: i32, h: i32, rgb: &[u8], dpi: RenderDpi) -> Result<Vec<u8>, Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remnant_downscale_averages_both_source_rows() {
+        let rgb = [
+            255, 0, 0, 0, 255, 0, //
+            0, 0, 255, 255, 255, 0,
+        ];
+        let out = area_average_downscale(&rgb, 2, 2, 2, 1).unwrap();
+        assert_eq!(out, [128, 0, 128, 128, 255, 0]);
+    }
 
     #[cfg(windows)]
     #[test]

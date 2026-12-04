@@ -274,7 +274,7 @@ fn rectangle_covers_an_interior_border_and_leaves_the_frame() {
 
 #[test]
 fn a_rectangle_with_9525_stroke_paints_on_windows() {
-    // insertShape 默认 w=9525 实线：本刀已接线，整表应成功（Windows GDI+）。
+    // insertShape 默认 w=9525 实线：各平台都应画出，非 Windows 走软件描边。
     let src = tmp("src");
     run_ok(json!({
         "schemaVersion": 1,
@@ -304,19 +304,7 @@ fn a_rectangle_with_9525_stroke_paints_on_windows() {
         "output": out.to_string_lossy(),
     })
     .to_string());
-    #[cfg(windows)]
-    {
-        assert!(written.is_ok(), "{written:?}");
-    }
-    #[cfg(not(windows))]
-    {
-        let err = written.unwrap_err();
-        let text = err.to_string();
-        assert!(
-            text.contains("工作表") || text.contains("worksheet"),
-            "{text}"
-        );
-    }
+    assert!(written.is_ok(), "{written:?}");
 }
 
 #[test]
@@ -1045,31 +1033,14 @@ fn absolute_extent_uses_rounded_pos_plus_ext() {
             );
         }
     });
-    #[cfg(windows)]
-    {
-        let (w, h, rgb) = decode_png(&export_dpi(&abs, 106));
-        assert!(w >= 28 && h >= 20, "{w}x{h}");
-        // 原点与官方 far=round(pos+ext) 的右/下边有墨；单独 round(ext) 的旧远边内侧不应再是外框。
-        assert_ne!(pixel(&rgb, w, 11, 2), [255, 255, 255]);
-        assert_ne!(pixel(&rgb, w, 27, 2), [255, 255, 255]);
-        assert_ne!(pixel(&rgb, w, 11, 18), [255, 255, 255]);
-        assert_ne!(pixel(&rgb, w, 27, 18), [255, 255, 255]);
-        // 空心：旧错误远边 x=26 在官方是内部，不应再当外框实线（允许抗锯齿灰，但不能当实黑外框独占）。
-        // 至少右缘必须到达 27。
-        assert_eq!(pixel(&rgb, w, 28, 10), [255, 255, 255]);
-    }
-    #[cfg(not(windows))]
-    {
-        let png = abs.with_extension("dpi106.png");
-        let written = run(&json!({
-            "schemaVersion": 1,
-            "action": "exportSheetImage",
-            "path": abs.to_string_lossy(),
-            "id": "sheet:Sheet1",
-            "output": png.to_string_lossy(),
-            "dpi": 106,
-        })
-        .to_string());
-        assert!(written.is_err());
-    }
+    let (w, h, rgb) = decode_png(&export_dpi(&abs, 106));
+    assert!(w >= 28 && h >= 20, "{w}x{h}");
+    // 原点与官方 far=round(pos+ext) 的右/下边有墨；单独 round(ext) 的旧远边内侧不应再是外框。
+    assert_ne!(pixel(&rgb, w, 11, 2), [255, 255, 255]);
+    assert_ne!(pixel(&rgb, w, 27, 2), [255, 255, 255]);
+    assert_ne!(pixel(&rgb, w, 11, 18), [255, 255, 255]);
+    assert_ne!(pixel(&rgb, w, 27, 18), [255, 255, 255]);
+    // 空心：旧错误远边 x=26 在官方是内部，不应再当外框实线（允许抗锯齿灰，但不能当实黑外框独占）。
+    // 至少右缘必须到达 27。
+    assert_eq!(pixel(&rgb, w, 28, 10), [255, 255, 255]);
 }
