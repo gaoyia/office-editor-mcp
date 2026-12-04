@@ -2497,7 +2497,7 @@ docx 的 3D 模型 id 写出 `/word/media/…` 的 GLB 原字节。嵌入图表�
 - `iconSet` 条件格式：cfvo/reverse/showValue/gte **选择语义**在库内可测；**出图仍 NotImplemented**（无公开可合法复现标准图标字形前不绘制）。最小锁定：`3Arrows` / `3ArrowsGray` / `3TrafficLights1`。不声称完整图标集或与 Excel 差 0。
 - 公式差分边框 `dashed` / `slantDashDot`：与格子边框共用绘制；`expression`+dxf 可出图。`cellIs` 带边框、差分对角线仍 NotImplemented。整图与 Excel CopyPicture 若屏 DPI≠96 可能 sizeDiffer，不以缩金样宣称差 0。
 - 像素对齐 Excel 16.0 的 `Range.CopyPicture`（`xlScreen`、`xlBitmap`）。不乘工作表 `zoomScale`
-- 工作表、切块、迷你图及图表 twoCell 锚点共用同一套列几何。MDW 按请求 `dpi`（缺省 96）用公开 GDI 重测，再套列宽公式，不把 96 dpi 像素按 `dpi/96` 放大；不读取本机显示 DPI，也不改系统 DPI。非 Windows 无法重测时，仅普通 Calibri 11 在非 96 dpi 下退回旧的 96 像素再 `scale_px` 路径，不把本机 106 写成常量。
+- 工作表、切块、迷你图及图表 twoCell 锚点共用同一套列几何。MDW 按请求 `dpi`（缺省 96）用公开 GDI 重测，再套列宽公式，不把 96 dpi 像素按 `dpi/96` 放大；不读取本机显示 DPI，也不改系统 DPI。非 Windows 打不开所请求的字体时，不用内嵌回退字形的数字宽度冒充 MDW。仅普通 Calibri 11 在非 96 dpi 下退回旧的 96 像素再 `scale_px`，不把本机 106 写成常量。
 - 先按 `builtinId=0` 找 Normal 样式，再回退英文名 Normal 和字体 0。列宽的 MDW 是这个字体、字号及粗斜体在该导出 dpi 下数字 0–9 的最大前进宽，不取格子的局部字体。
 - 显式 `col/@width` 和 `defaultColWidth` 都直接按 `floor(((256 * width + floor(128 / MDW)) / 256) * MDW)` 换像素，不经过 UI 两位小数字符宽，也不重复加 5 像素。这里的 MDW 是导出 dpi 下的值。
 - 没写上述宽度时，缺省是 `8×MDW+8` 像素（8 个字符宽再加 8 像素）。Calibri 11 / MDW=7 在 96 dpi 仍为 64；MDW=8 为 72；MDW=10 为 88（不再用 `floor(8.43×MDW+5)` 的 89）；MDW=11 为 96（不是 97）。`16.7109375` 在 MDW=7 仍为 117 像素。写入路径的 `setColWidth` 仍按规范示例 MDW=7 存 OOXML，导出按实际 MDW 解释已存值。

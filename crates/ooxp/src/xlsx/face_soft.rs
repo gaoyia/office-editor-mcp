@@ -19,6 +19,8 @@ pub struct Face {
     font: Arc<Font>,
     #[allow(dead_code)]
     name: String,
+    /// 系统里没有所请求的字体，字形来自内嵌子集。
+    embedded: bool,
     px: f32,
     fake_bold: bool,
     fake_italic: bool,
@@ -69,6 +71,11 @@ impl Face {
     #[allow(dead_code)]
     pub fn family_name(&self) -> &str {
         &self.name
+    }
+
+    /// 系统里没有所请求的字体，当前字形是内嵌子集。
+    pub fn is_embedded_fallback(&self) -> bool {
+        self.embedded
     }
 
     pub fn width(&self, text: &str) -> f64 {
@@ -316,7 +323,7 @@ fn rotate_escapement(x: f64, y: f64, deg: f64) -> (f64, f64) {
 }
 
 fn from_embedded(px: f32, bold: bool, italic: bool, name: &str) -> Option<Face> {
-    from_font(embedded_font(), px, name, bold, italic)
+    from_font(embedded_font(), px, name, bold, italic, true)
 }
 
 fn from_font(
@@ -325,6 +332,7 @@ fn from_font(
     name: &str,
     fake_bold: bool,
     fake_italic: bool,
+    embedded: bool,
 ) -> Option<Face> {
     let line = font.horizontal_line_metrics(px)?;
     let ascent = f64::from(line.ascent);
@@ -335,6 +343,7 @@ fn from_font(
     Some(Face {
         font,
         name: name.to_string(),
+        embedded,
         px,
         fake_bold,
         fake_italic,
@@ -363,6 +372,7 @@ fn try_named(px: f32, bold: bool, italic: bool, name: &str) -> Option<Face> {
         name,
         bold && !file_is_bold,
         italic && !file_is_italic,
+        false,
     )
 }
 

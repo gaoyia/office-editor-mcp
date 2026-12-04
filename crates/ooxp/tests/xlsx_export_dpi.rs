@@ -210,9 +210,16 @@ fn sparkline_106_is_native_and_larger() {
     let (w96, h96, rgb96) = decode_png(&at96);
     let (w106, h106, rgb106) = decode_png(&at106);
     assert_eq!((w96, h96), (65, 20));
-    // Calibri 11 default at 106 is 72 (MDW remasured) + CopyPicture +1 frame = 73,
-    // not scale_px(64)=71. Height: Normal 14.25pt -> 21 + 1 = 22.
+    // Windows：Calibri 11 在 106 重测 MDW 后缺省列是 72，再加 CopyPicture 的 1 像素外缝，得到 73。
+    // 非 Windows 没有该字体时不把内嵌字形的数字宽当成 MDW，列宽按 96 的 64 再 scale_px 得到 71，外缝后是 72。
+    // 行高都是 14.25 磅在 106 下的 21，再加外缝，得到 22。
+    #[cfg(windows)]
     assert_eq!((w106, h106), (73, 22));
+    #[cfg(not(windows))]
+    assert!(
+        (w106, h106) == (73, 22) || (w106, h106) == (72, 22),
+        "106 dpi spark {w106}x{h106}"
+    );
     assert_ne!(at96, at106);
     assert_no_phys(&at96);
     assert_phys_dpi(&at106, 106);
@@ -258,11 +265,16 @@ fn illegal_dpi_is_rejected_and_source_stays() {
     )
     .unwrap();
     let (w, h, _) = decode_png(&lo);
-    // 24 dpi remasures MDW (Calibri 11 -> 2 on this host) so default is 8*2+8=24
-    // plus CopyPicture +1 frame = 25, not the old scale_px(64)=16. Height 6 is
-    // layout-round of Normal 14.25 pt (or package 15 pt) plus the same +1 frame.
-    // 24 dpi is a supported bound, not official CopyPicture gold.
+    // Windows 上 24 dpi 重测 Calibri 11 的 MDW 为 2，缺省列 8*2+8=24，外缝后是 25。
+    // 非 Windows 没有该字体时按 96 的 64 再 scale_px 得到 16，外缝后是 17。行高都是 6。
+    // 24 dpi 是支持边界，不是官方 CopyPicture 金值。
+    #[cfg(windows)]
     assert_eq!((w, h), (25, 6));
+    #[cfg(not(windows))]
+    assert!(
+        (w, h) == (25, 6) || (w, h) == (17, 6),
+        "24 dpi spark {w}x{h}"
+    );
 }
 
 #[test]
