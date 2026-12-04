@@ -16425,6 +16425,8 @@ fn scale_bilinear_window(image: &Rgba, win: CropBox, dest_w: u32, dest_h: u32) -
     }
 }
 
+// dest_x / dest_y 只参与 Windows 的 GDI+ 相位。其它平台走双线性缩放，不读这两个参数。
+#[cfg_attr(not(windows), allow(unused_variables))]
 fn raster_frac_window(
     image: &Rgba,
     win: CropBox,

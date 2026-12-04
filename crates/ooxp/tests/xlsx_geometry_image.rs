@@ -23,17 +23,39 @@ fn png(book: &Path, action: &str, id: &str) -> (u32, u32, Vec<u8>) {
     png_at(book, action, id, None)
 }
 fn png_at(book: &Path, action: &str, id: &str, dpi: Option<i64>) -> (u32, u32, Vec<u8>) {
+    try_png_at(book, action, id, dpi).unwrap()
+}
+fn try_png_at(
+    book: &Path,
+    action: &str,
+    id: &str,
+    dpi: Option<i64>,
+) -> Result<(u32, u32, Vec<u8>), ooxp::Error> {
     let dest = temp("png").with_extension("png");
     let mut req = json!({"schemaVersion":1,"action":action,"path":book.to_string_lossy(),"id":id,"output":dest.to_string_lossy()});
     if let Some(dpi) = dpi {
         req["dpi"] = json!(dpi);
     }
-    ok(req);
+    run(&req.to_string())?;
     let bytes = std::fs::read(dest).unwrap();
     let mut reader = png::Decoder::new(Cursor::new(bytes)).read_info().unwrap();
     let mut buf = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).unwrap();
-    (info.width, info.height, buf[..info.buffer_size()].to_vec())
+    Ok((info.width, info.height, buf[..info.buffer_size()].to_vec()))
+}
+/// 本机没有请求的字体时，导出会拒绝，而不是换成别的字再交图。
+/// 这种环境不拿像素尺寸当金值。
+fn png_at_or_skip(
+    book: &Path,
+    action: &str,
+    id: &str,
+    dpi: Option<i64>,
+) -> Option<(u32, u32, Vec<u8>)> {
+    match try_png_at(book, action, id, dpi) {
+        Ok(image) => Some(image),
+        Err(err) if err.code() == ooxp::ErrorCode::NotImplemented => None,
+        Err(err) => panic!("{action} {id}: {err:?}"),
+    }
 }
 fn corpus(face: &str, pt: u32, default_width: bool, hidden: bool, non_a1: bool) -> PathBuf {
     let seed = temp("seed");
@@ -125,8 +147,15 @@ fn normal_font_matrix_matches_across_exports() {
                 ((256.0 * 10.125 + (128.0 / f64::from(mdw)).floor()) / 256.0 * f64::from(mdw))
                     .floor() as u32
             };
-            let (sw, sh, _) = png(&book, "exportSheetImage", "sheet:Sheet1");
-            let (pw, ph, _) = png(&book, "exportSparklineImage", "sheet:Sheet1/spark:1");
+            let Some((sw, sh, _)) = png_at_or_skip(&book, "exportSheetImage", "sheet:Sheet1", None)
+            else {
+                continue;
+            };
+            let Some((pw, ph, _)) =
+                png_at_or_skip(&book, "exportSparklineImage", "sheet:Sheet1/spark:1", None)
+            else {
+                continue;
+            };
             assert_eq!(
                 (sw, sh),
                 (4 * col + 1, 21),
@@ -134,11 +163,15 @@ fn normal_font_matrix_matches_across_exports() {
             );
             // standalone spark uses the same CopyPicture +1 frame as a one-cell sheet
             assert_eq!((pw, ph), (col + 1, 21), "spark {face}");
-            let (cw, ch, _) = png(
-                &chart(&book, false),
+            let chart_book = chart(&book, false);
+            let Some((cw, ch, _)) = png_at_or_skip(
+                &chart_book,
                 "exportChartImage",
                 "sheet:Sheet1/chart:1",
-            );
+                None,
+            ) else {
+                continue;
+            };
             assert_eq!((cw, ch), (4 * col, 200), "chart {face} {pt}");
         }
     }
@@ -404,8 +437,16 @@ fn official_locked_column_and_row_geometry() {
         ("Calibri", 14, 10, 11, 14.0 * 15.0 / 11.0),
     ] {
         let book = official_probe(face, pt);
-        let (w96, h96, _) = png_at(&book, "exportSheetImage", "sheet:Sheet1", Some(96));
-        let (w106, h106, _) = png_at(&book, "exportSheetImage", "sheet:Sheet1", Some(106));
+        let Some((w96, h96, _)) =
+            png_at_or_skip(&book, "exportSheetImage", "sheet:Sheet1", Some(96))
+        else {
+            continue;
+        };
+        let Some((w106, h106, _)) =
+            png_at_or_skip(&book, "exportSheetImage", "sheet:Sheet1", Some(106))
+        else {
+            continue;
+        };
         assert_eq!(
             (w96, h96),
             expected_probe(mdw96, auto_pt, 96),

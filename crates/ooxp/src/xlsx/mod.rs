@@ -82,9 +82,11 @@ pub(crate) use sparkline::export_sparkline_image_at;
 pub(crate) use chart_gdi::{
     decode_device_raster, fill_device_beziers, fill_device_ellipse, fill_device_line,
     fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
-    fill_device_round_rect, fill_device_stroked_rect, scale_device_rgba, scale_device_rgba_window,
-    scale_device_rgba_window_f, Face,
+    fill_device_round_rect, fill_device_stroked_rect, scale_device_rgba_window, Face,
 };
+// 这两个只被幻灯片的 Windows 缩放路径引用。非 Windows 上再导出就会变成未使用导入。
+#[cfg(windows)]
+pub(crate) use chart_gdi::{scale_device_rgba, scale_device_rgba_window_f};
 
 #[allow(dead_code)]
 pub(crate) fn render_clustered_chart(
