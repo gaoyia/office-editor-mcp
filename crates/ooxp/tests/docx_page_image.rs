@@ -68,15 +68,42 @@ fn export_page_err(
 }
 
 fn unsupported_hello_doc(tag: &str) -> PathBuf {
-    let src = create_text(tag, "Hello");
-    #[cfg(windows)]
-    {
-        inject_ppr_child(&src, "outline", r#"<w:outline/>"#)
+    // 开启的 w:shadow 在各平台都还不画。用它测错误文案，不再把已经能画的正文当成未实现。
+    with_run_shadow(create_text(tag, "Hello"))
+}
+
+fn with_run_shadow(src: PathBuf) -> PathBuf {
+    use std::io::{Read, Write};
+    let out = src.with_file_name(format!(
+        "{}-shadow.docx",
+        src.file_stem().unwrap().to_string_lossy()
+    ));
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
     }
-    #[cfg(not(windows))]
-    {
-        src
+    let bytes = std::fs::read(&src).unwrap();
+    let mut zin = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut zout = ZipWriter::new(std::fs::File::create(&out).unwrap());
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for i in 0..zin.len() {
+        let mut file = zin.by_index(i).unwrap();
+        let name = file.name().to_string();
+        let mut data = Vec::new();
+        file.read_to_end(&mut data).unwrap();
+        if name == "word/document.xml" {
+            let xml = String::from_utf8(data).unwrap();
+            let injected = xml.replacen("<w:r>", "<w:r><w:rPr><w:shadow/></w:rPr>", 1);
+            assert_ne!(injected, xml, "document.xml 里没有可插入阴影的 run");
+            zout.start_file(name, opts).unwrap();
+            zout.write_all(injected.as_bytes()).unwrap();
+        } else {
+            zout.start_file(name, opts).unwrap();
+            zout.write_all(&data).unwrap();
+        }
     }
+    zout.finish().unwrap();
+    out
 }
 
 #[test]
@@ -1232,11 +1259,16 @@ fn accepted_plain_ppr_still_exports() {
 
 #[cfg(not(windows))]
 #[test]
-fn text_is_not_drawn_off_windows() {
+fn text_is_drawn_off_windows() {
     let src = create_text("letter", "A");
-    let err = export(&src, "page:1").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
-    assert!(!png_path(&src, "page:1").exists());
+    let png = export(&src, "page:1").unwrap();
+    let (w, h, rgb) = decode_png(&png);
+    assert_eq!((w, h), (794, 1123));
+    let (x, y, bw, bh) = ink_box(&rgb, w, h);
+    assert!(
+        bw >= 1 && bh >= 1 && x < 400 && y < 400,
+        "letter should leave ink in the body, box=({x},{y},{bw},{bh})"
+    );
 }
 
 #[test]
