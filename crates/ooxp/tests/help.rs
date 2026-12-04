@@ -27,6 +27,9 @@ fn index_says_there_is_no_preview() {
     assert!(limits.contains("ExportAsFixedFormat"));
     assert!(limits.contains("kwps"));
     assert!(limits.contains("不调用它们"));
+    assert!(limits.contains("可以选用上面这些内置导出"));
+    assert!(limits.contains("自己绘制 SVG"));
+    assert!(limits.contains("设计技能"));
     let english = help(serde_json::json!({"locale": "en"})).unwrap();
     let help_action = english["actions"]
         .as_array()
@@ -38,6 +41,9 @@ fn index_says_there_is_no_preview() {
     assert!(limits.to_lowercase().contains("does not preview"));
     assert!(limits.contains("ExportAsFixedFormat"));
     assert!(limits.contains("kwpp"));
+    assert!(limits.contains("choose one of those built-in exports"));
+    assert!(limits.contains("draw an SVG yourself"));
+    assert!(limits.contains("design skill"));
     let found = help(serde_json::json!({"q": "预览"})).unwrap();
     assert!(found["matches"]
         .as_array()
