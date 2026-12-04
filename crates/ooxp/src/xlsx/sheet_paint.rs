@@ -2377,7 +2377,8 @@ fn area_average_downscale(
             let mut n = 0u32;
             for y in y0..y1 {
                 for x in x0..x1 {
-                    let i = ((y as u32 * image_w + x as u32) as usize) * 3;
+                    // 下标用 usize 累加，避免宽图在 u32 里乘溢出后越界读。
+                    let i = (y as usize * image_w as usize + x as usize) * 3;
                     acc[0] += u32::from(rgb[i]);
                     acc[1] += u32::from(rgb[i + 1]);
                     acc[2] += u32::from(rgb[i + 2]);
@@ -2387,7 +2388,7 @@ fn area_average_downscale(
             if n == 0 {
                 return Err(unsupported());
             }
-            let o = ((dy * dest_w + dx) as usize) * 3;
+            let o = (dy as usize * dest_w as usize + dx as usize) * 3;
             out[o] = ((acc[0] + n / 2) / n) as u8;
             out[o + 1] = ((acc[1] + n / 2) / n) as u8;
             out[o + 2] = ((acc[2] + n / 2) / n) as u8;
