@@ -4,8 +4,8 @@ use serde_json::{json, Map, Value};
 
 use super::a1::{self, CellRef};
 use super::cell;
-use super::RenderDpi;
 use super::request::{MergeRangeOp, SetColWidthOp, SetRowHeightOp, UnmergeRangeOp};
+use super::RenderDpi;
 use crate::error::{Error, ErrorKind};
 use crate::xml::{Element, Node};
 

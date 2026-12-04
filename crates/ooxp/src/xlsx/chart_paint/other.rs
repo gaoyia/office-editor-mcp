@@ -270,14 +270,8 @@ fn draw_of_pie_slices(
         let mid_a = ((other_start + other_end) / 2.0).to_radians();
         let a0 = other_start.to_radians();
         let a1 = other_end.to_radians();
-        let p0 = (
-            main_cx + a0.sin() * main_r,
-            main_cy - a0.cos() * main_r,
-        );
-        let p1 = (
-            main_cx + a1.sin() * main_r,
-            main_cy - a1.cos() * main_r,
-        );
+        let p0 = (main_cx + a0.sin() * main_r, main_cy - a0.cos() * main_r);
+        let p1 = (main_cx + a1.sin() * main_r, main_cy - a1.cos() * main_r);
         let left = (sec_cx - sec_r, sec_cy);
         let left_top = if spec.of_pie_bar {
             (bar_x, bar_top)
@@ -438,7 +432,13 @@ pub(super) fn paint_radar(
         }
         if radar_style == RadarStyle::Marker {
             for p in &pts {
-                paint_marker(canvas, ser.marker, p.0, p.1, ser.marker_color.unwrap_or(color));
+                paint_marker(
+                    canvas,
+                    ser.marker,
+                    p.0,
+                    p.1,
+                    ser.marker_color.unwrap_or(color),
+                );
             }
         }
         if ser.value_label.is_some() {
@@ -531,7 +531,16 @@ pub(super) fn paint_bubble(
     // Close-enough: area scales with bubbleSize; max diameter is a fraction
     // of the shorter plot side times bubbleScale/100. Not a unique lock.
     let max_d = plot.w.min(plot.h) * 0.28 * scale_pct;
-    draw_val_grid(canvas, chart, &plot, &x_scale, &y_scale, font, gdi.as_ref(), label_px);
+    draw_val_grid(
+        canvas,
+        chart,
+        &plot,
+        &x_scale,
+        &y_scale,
+        font,
+        gdi.as_ref(),
+        label_px,
+    );
     for ser in &chart.series {
         let color = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
         let n = ser
@@ -553,15 +562,19 @@ pub(super) fn paint_bubble(
                 continue;
             }
             let px = x_map(x, x_scale.min, x_scale.max, &plot, x_scale.reversed);
-            let py = y_map(y, y_scale.min, y_scale.max, &plot, y_scale.log_base, y_scale.reversed);
+            let py = y_map(
+                y,
+                y_scale.min,
+                y_scale.max,
+                &plot,
+                y_scale.log_base,
+                y_scale.reversed,
+            );
             // Default / sizeRepresents=area: area scales with size.
             // Slide-only sizeRepresents=w: width (diameter) scales with size.
             // The largest bubble still uses max_d; smaller ones stay relative
             // to package sizes. Size labels are not invented here.
-            let width_mode = chart
-                .other
-                .as_ref()
-                .is_some_and(|o| o.bubble_size_width);
+            let width_mode = chart.other.as_ref().is_some_and(|o| o.bubble_size_width);
             let ratio = if width_mode {
                 sz / max_size
             } else {
@@ -574,10 +587,13 @@ pub(super) fn paint_bubble(
                 // simple highlight. Not a view3d projection and not a unique
                 // official lighting lock.
                 if chart.other.as_ref().is_some_and(|o| o.bubble_3d) && r > 1.5 {
-                    let mix = |c: u8, amt: f64| {
-                        ((c as f64) * (1.0 - amt) + 255.0 * amt).round() as u8
-                    };
-                    let hi = [mix(color[0], 0.55), mix(color[1], 0.55), mix(color[2], 0.55)];
+                    let mix =
+                        |c: u8, amt: f64| ((c as f64) * (1.0 - amt) + 255.0 * amt).round() as u8;
+                    let hi = [
+                        mix(color[0], 0.55),
+                        mix(color[1], 0.55),
+                        mix(color[2], 0.55),
+                    ];
                     canvas.fill_circle(px - r * 0.28, py - r * 0.30, r * 0.42, hi);
                     canvas.fill_circle(px - r * 0.25, py - r * 0.32, r * 0.16, [255, 255, 255]);
                 }
@@ -603,7 +619,8 @@ pub(super) fn paint_bubble(
                     .then_some(series_label_color(chart, ser, i));
                 let h = value_label_height(font, gdi.as_ref(), label_px);
                 let pad = canvas.dpi.pt_to_px_font(4.0);
-                let w = label_block_width(canvas, font, gdi.as_ref(), &text, label_px, key.is_some());
+                let w =
+                    label_block_width(canvas, font, gdi.as_ref(), &text, label_px, key.is_some());
                 // Official-like bubble dLblPos reuses the scatter label
                 // sides. Close-enough; size text is unchanged. Excel
                 // leftover still rejects non-default positions.
@@ -614,16 +631,7 @@ pub(super) fn paint_bubble(
                     Some(ValueLabel::Center) => (px - w / 2.0, py - h / 2.0),
                     _ => (px + r + pad, py - h / 2.0),
                 };
-                draw_label_block(
-                    canvas,
-                    font,
-                    gdi.as_ref(),
-                    &text,
-                    lx,
-                    top,
-                    label_px,
-                    key,
-                );
+                draw_label_block(canvas, font, gdi.as_ref(), &text, lx, top, label_px, key);
             }
         }
     }
@@ -665,7 +673,17 @@ pub(super) fn paint_stock(
         .unwrap_or(0)
         .max(chart.categories.len())
         .max(1);
-    draw_val_grid_y_only(canvas, chart, &plot, &scale, font, gdi.as_ref(), label_px, n, true);
+    draw_val_grid_y_only(
+        canvas,
+        chart,
+        &plot,
+        &scale,
+        font,
+        gdi.as_ref(),
+        label_px,
+        n,
+        true,
+    );
     let ohlc = chart.series.len() == 4;
     let (open, high, low, close) = if ohlc {
         (
@@ -693,8 +711,22 @@ pub(super) fn paint_stock(
         if !h.is_finite() || !l.is_finite() {
             continue;
         }
-        let y_h = y_map(h, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
-        let y_l = y_map(l, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
+        let y_h = y_map(
+            h,
+            scale.min,
+            scale.max,
+            &plot,
+            scale.log_base,
+            scale.reversed,
+        );
+        let y_l = y_map(
+            l,
+            scale.min,
+            scale.max,
+            &plot,
+            scale.log_base,
+            scale.reversed,
+        );
         canvas.stroke_segment(x, y_h, x, y_l, 1.25, stem);
         if ohlc {
             if let (Some(open), Some(o), Some(c)) = (
@@ -704,8 +736,22 @@ pub(super) fn paint_stock(
             ) {
                 let _ = open;
                 if o.is_finite() && c.is_finite() && (c - o).abs() > 1e-12 {
-                    let y_o = y_map(o, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
-                    let y_c = y_map(c, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
+                    let y_o = y_map(
+                        o,
+                        scale.min,
+                        scale.max,
+                        &plot,
+                        scale.log_base,
+                        scale.reversed,
+                    );
+                    let y_c = y_map(
+                        c,
+                        scale.min,
+                        scale.max,
+                        &plot,
+                        scale.log_base,
+                        scale.reversed,
+                    );
                     let top = y_o.min(y_c);
                     let bot = y_o.max(y_c);
                     let left = x - bar_w / 2.0;
@@ -728,7 +774,14 @@ pub(super) fn paint_stock(
         }
         if let Some(c) = close.values.get(i).copied().flatten() {
             if c.is_finite() {
-                let y_c = y_map(c, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
+                let y_c = y_map(
+                    c,
+                    scale.min,
+                    scale.max,
+                    &plot,
+                    scale.log_base,
+                    scale.reversed,
+                );
                 let color = close.color.unwrap_or(chart.accents[close.slot % 6]);
                 paint_marker(
                     canvas,
@@ -767,7 +820,14 @@ pub(super) fn paint_stock(
                 .then_some(series_label_color(chart, ser, i));
             let h = value_label_height(font, gdi.as_ref(), label_px);
             let x = cat_center(i, n, &plot);
-            let y = y_map(value, scale.min, scale.max, &plot, scale.log_base, scale.reversed);
+            let y = y_map(
+                value,
+                scale.min,
+                scale.max,
+                &plot,
+                scale.log_base,
+                scale.reversed,
+            );
             draw_label_block(
                 canvas,
                 font,
@@ -943,7 +1003,10 @@ fn fill_band_tri(
     scale: &axis::Scale,
 ) {
     let avg = (a.2 + b.2 + c.2) / 3.0;
-    canvas.fill_polygon(&[(a.0, a.1), (b.0, b.1), (c.0, c.1)], band_color(avg, scale));
+    canvas.fill_polygon(
+        &[(a.0, a.1), (b.0, b.1), (c.0, c.1)],
+        band_color(avg, scale),
+    );
 }
 
 fn band_color(v: f64, scale: &axis::Scale) -> [u8; 3] {
@@ -954,12 +1017,7 @@ fn band_color(v: f64, scale: &axis::Scale) -> [u8; 3] {
         ((scale.max - scale.min).abs() / 4.0).max(1.0)
     };
     let idx = ((v - scale.min) / step).floor().max(0.0) as usize;
-    const BANDS: [[u8; 3]; 4] = [
-        [47, 84, 150],
-        [237, 125, 49],
-        [84, 130, 53],
-        [68, 158, 191],
-    ];
+    const BANDS: [[u8; 3]; 4] = [[47, 84, 150], [237, 125, 49], [84, 130, 53], [68, 158, 191]];
     BANDS[idx.min(BANDS.len() - 1)]
 }
 
@@ -1185,7 +1243,14 @@ fn draw_val_grid_y_only(
     let hide_val = !scale.value_labels_visible();
     let ticks = tick_values(scale.min, scale.max, scale.major);
     for t in &ticks {
-        let y = y_map(*t, scale.min, scale.max, plot, scale.log_base, scale.reversed);
+        let y = y_map(
+            *t,
+            scale.min,
+            scale.max,
+            plot,
+            scale.log_base,
+            scale.reversed,
+        );
         if chart.grid {
             canvas.stroke_segment(plot.x, y, plot.x + plot.w, y, 1.0, [200, 200, 200]);
         }

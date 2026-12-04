@@ -27,12 +27,13 @@ pub(super) fn paint_3d(
     font: Option<&Font>,
     host: ChartHost,
 ) -> Result<(), Error> {
-    let kind = chart.chart3d.ok_or_else(|| {
-        Error::with_path(crate::error::ErrorKind::ChartImageUnsupported, "id")
-    })?;
-    let view = chart.view3d.as_ref().ok_or_else(|| {
-        Error::with_path(crate::error::ErrorKind::ChartImageUnsupported, "id")
-    })?;
+    let kind = chart
+        .chart3d
+        .ok_or_else(|| Error::with_path(crate::error::ErrorKind::ChartImageUnsupported, "id"))?;
+    let view = chart
+        .view3d
+        .as_ref()
+        .ok_or_else(|| Error::with_path(crate::error::ErrorKind::ChartImageUnsupported, "id"))?;
 
     let legend_layout = legend::Layout::new(canvas, chart, font)?;
     let label_px = canvas.dpi.pt_to_px_font(LABEL_PT) as f32;
@@ -72,8 +73,7 @@ pub(super) fn paint_3d(
         pie_legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi)
     } else if matches!(kind, Chart3DKind::Surface) {
         legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi).max(
-            (text_width(font, gdi.as_ref(), "60-80", label_px) as i32)
-                + canvas.dpi.scale_px(28),
+            (text_width(font, gdi.as_ref(), "60-80", label_px) as i32) + canvas.dpi.scale_px(28),
         )
     } else {
         legend_right_inset(chart, font, gdi.as_ref(), label_px, canvas.dpi)
@@ -109,9 +109,17 @@ pub(super) fn paint_3d(
             gdi.as_ref(),
             label_px,
         )?,
-        Chart3DKind::Surface => {
-            draw_cartesian_3d(canvas, chart, view, kind, &viewport, &scale, font, gdi.as_ref(), label_px)?
-        }
+        Chart3DKind::Surface => draw_cartesian_3d(
+            canvas,
+            chart,
+            view,
+            kind,
+            &viewport,
+            &scale,
+            font,
+            gdi.as_ref(),
+            label_px,
+        )?,
         _ => draw_cartesian_3d(
             canvas,
             chart,
@@ -131,7 +139,15 @@ pub(super) fn paint_3d(
     }
     let legend_plot_r = plot_r;
     if matches!(kind, Chart3DKind::Surface) {
-        draw_surface_legend(canvas, chart, font, gdi.as_ref(), label_px, &scale, legend_plot_r);
+        draw_surface_legend(
+            canvas,
+            chart,
+            font,
+            gdi.as_ref(),
+            label_px,
+            &scale,
+            legend_plot_r,
+        );
     } else if matches!(kind, Chart3DKind::Pie) {
         draw_pie_legend(canvas, chart, font, gdi.as_ref(), label_px, legend_plot_r);
     } else if chart.legend.is_some() {
@@ -155,7 +171,14 @@ fn draw_cartesian_3d(
     let n_cat = chart
         .categories
         .len()
-        .max(chart.series.iter().map(|s| s.values.len()).max().unwrap_or(0))
+        .max(
+            chart
+                .series
+                .iter()
+                .map(|s| s.values.len())
+                .max()
+                .unwrap_or(0),
+        )
         .max(1);
     let n_ser = chart.series.len().max(1);
     let x_max = n_cat as f64;
@@ -182,45 +205,27 @@ fn draw_cartesian_3d(
     draw_walls(canvas, &proj, x_max, y_world_h, z_max, scale, map_y);
 
     match kind {
-        Chart3DKind::ColumnClustered => {
-            draw_column_boxes(canvas, chart, &proj, x_max, z_max, n_cat, n_ser, map_y, y_min)
+        Chart3DKind::ColumnClustered => draw_column_boxes(
+            canvas, chart, &proj, x_max, z_max, n_cat, n_ser, map_y, y_min,
+        ),
+        Chart3DKind::Line => {
+            draw_line_ribbons(canvas, chart, &proj, x_max, z_max, n_cat, n_ser, map_y)
         }
-        Chart3DKind::Line => draw_line_ribbons(canvas, chart, &proj, x_max, z_max, n_cat, n_ser, map_y),
-        Chart3DKind::Area => draw_area_prisms(canvas, chart, &proj, x_max, z_max, n_cat, n_ser, map_y),
-        Chart3DKind::Surface => draw_surface_mesh(canvas, chart, &proj, x_max, z_max, n_cat, n_ser, map_y, scale),
+        Chart3DKind::Area => {
+            draw_area_prisms(canvas, chart, &proj, x_max, z_max, n_cat, n_ser, map_y)
+        }
+        Chart3DKind::Surface => draw_surface_mesh(
+            canvas, chart, &proj, x_max, z_max, n_cat, n_ser, map_y, scale,
+        ),
         Chart3DKind::Pie => {}
     }
 
     draw_3d_labels(
-        canvas,
-        chart,
-        kind,
-        &proj,
-        x_max,
-        y_world_h,
-        z_max,
-        n_cat,
-        n_ser,
-        scale,
-        map_y,
-        font,
-        gdi,
+        canvas, chart, kind, &proj, x_max, y_world_h, z_max, n_cat, n_ser, scale, map_y, font, gdi,
         label_px,
     );
     draw_3d_value_labels(
-        canvas,
-        chart,
-        kind,
-        &proj,
-        x_max,
-        z_max,
-        n_cat,
-        n_ser,
-        map_y,
-        y_min,
-        font,
-        gdi,
-        label_px,
+        canvas, chart, kind, &proj, x_max, z_max, n_cat, n_ser, map_y, y_min, font, gdi, label_px,
     );
     Ok(())
 }
@@ -395,21 +400,50 @@ fn shade(rgb: [u8; 3], k: f64) -> [u8; 3] {
 }
 
 fn series_color(chart: &ColumnChart, si: usize) -> [u8; 3] {
-    chart.series.get(si).and_then(|s| s.color).unwrap_or(chart.accents[si % 6])
+    chart
+        .series
+        .get(si)
+        .and_then(|s| s.color)
+        .unwrap_or(chart.accents[si % 6])
 }
 
-fn draw_box(canvas: &mut Canvas, proj: &Projector, x0: f64, x1: f64, y0: f64, y1: f64, z0: f64, z1: f64, rgb: [u8; 3]) {
+fn draw_box(
+    canvas: &mut Canvas,
+    proj: &Projector,
+    x0: f64,
+    x1: f64,
+    y0: f64,
+    y1: f64,
+    z0: f64,
+    z1: f64,
+    rgb: [u8; 3],
+) {
     let faces = [
         // front z=z0
-        ([ (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0) ], 1.0),
+        (
+            [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)],
+            1.0,
+        ),
         // back z=z1
-        ([ (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1) ], 0.7),
+        (
+            [(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)],
+            0.7,
+        ),
         // top y=y1
-        ([ (x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1) ], 1.12),
+        (
+            [(x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1)],
+            1.12,
+        ),
         // right x=x1
-        ([ (x1, y0, z0), (x1, y0, z1), (x1, y1, z1), (x1, y1, z0) ], 0.75),
+        (
+            [(x1, y0, z0), (x1, y0, z1), (x1, y1, z1), (x1, y1, z0)],
+            0.75,
+        ),
         // left x=x0
-        ([ (x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0) ], 0.82),
+        (
+            [(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)],
+            0.82,
+        ),
     ];
     let mut ordered: Vec<(f64, [(f64, f64, f64); 4], f64)> = faces
         .iter()
@@ -458,8 +492,12 @@ fn draw_column_boxes(
     }
     items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     for (_, ci, si) in items {
-        let Some(ser) = chart.series.get(si) else { continue };
-        let Some(Some(v)) = ser.values.get(ci).copied() else { continue };
+        let Some(ser) = chart.series.get(si) else {
+            continue;
+        };
+        let Some(Some(v)) = ser.values.get(ci).copied() else {
+            continue;
+        };
         if !v.is_finite() || v == 0.0 {
             continue;
         }
@@ -470,7 +508,17 @@ fn draw_column_boxes(
         };
         let x0 = ci as f64 * slot + pad + si as f64 * bar_w;
         let x1 = x0 + bar_w * 0.92;
-        draw_box(canvas, proj, x0, x1, y0.min(y1), y0.max(y1), z0, z1, series_color(chart, si));
+        draw_box(
+            canvas,
+            proj,
+            x0,
+            x1,
+            y0.min(y1),
+            y0.max(y1),
+            z0,
+            z1,
+            series_color(chart, si),
+        );
     }
 }
 
@@ -512,12 +560,18 @@ fn draw_line_ribbons(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     for si in order {
-        let Some(ser) = chart.series.get(si) else { continue };
+        let Some(ser) = chart.series.get(si) else {
+            continue;
+        };
         let (z0, z1) = series_z(si, n_ser, z_max);
         let rgb = series_color(chart, si);
         for ci in 0..n_cat.saturating_sub(1) {
-            let Some(Some(v0)) = ser.values.get(ci).copied() else { continue };
-            let Some(Some(v1)) = ser.values.get(ci + 1).copied() else { continue };
+            let Some(Some(v0)) = ser.values.get(ci).copied() else {
+                continue;
+            };
+            let Some(Some(v1)) = ser.values.get(ci + 1).copied() else {
+                continue;
+            };
             if !v0.is_finite() || !v1.is_finite() {
                 continue;
             }
@@ -570,12 +624,18 @@ fn draw_area_prisms(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     for si in order {
-        let Some(ser) = chart.series.get(si) else { continue };
+        let Some(ser) = chart.series.get(si) else {
+            continue;
+        };
         let (z0, z1) = series_z(si, n_ser, z_max);
         let rgb = series_color(chart, si);
         for ci in 0..n_cat.saturating_sub(1) {
-            let Some(Some(v0)) = ser.values.get(ci).copied() else { continue };
-            let Some(Some(v1)) = ser.values.get(ci + 1).copied() else { continue };
+            let Some(Some(v0)) = ser.values.get(ci).copied() else {
+                continue;
+            };
+            let Some(Some(v1)) = ser.values.get(ci + 1).copied() else {
+                continue;
+            };
             if !v0.is_finite() || !v1.is_finite() {
                 continue;
             }
@@ -603,8 +663,16 @@ fn draw_area_prisms(
                 proj.project(x1, y1, z0),
             ];
             let mut faces = vec![
-                (proj.depth((x0 + x1) * 0.5, (y0 + y1) * 0.25, z0), front, 1.0),
-                (proj.depth((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5), top, 1.1),
+                (
+                    proj.depth((x0 + x1) * 0.5, (y0 + y1) * 0.25, z0),
+                    front,
+                    1.0,
+                ),
+                (
+                    proj.depth((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5),
+                    top,
+                    1.1,
+                ),
                 (proj.depth(x1, (yb + y1) * 0.5, (z0 + z1) * 0.5), side, 0.75),
             ];
             faces.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -671,7 +739,10 @@ fn draw_surface_mesh(
     }
     quads.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     for (_, world, mean) in quads {
-        let poly: Vec<(f64, f64)> = world.iter().map(|&(x, y, z)| proj.project(x, y, z)).collect();
+        let poly: Vec<(f64, f64)> = world
+            .iter()
+            .map(|&(x, y, z)| proj.project(x, y, z))
+            .collect();
         if !chart.wireframe {
             canvas.fill_polygon(&poly, band_color(chart, scale, mean));
         }
@@ -713,24 +784,56 @@ fn draw_3d_labels(
         let (x, y) = proj.project(-x_max * 0.06, map_y(*v), 0.0);
         let label = fmt_tick_with(*v, scale.tick_format);
         let w = text_width(font, gdi, &label, label_px);
-        draw_text(canvas, font, gdi, &label, x - w - 2.0, y - f64::from(label_px) * 0.5, label_px, LABEL_RGB);
+        draw_text(
+            canvas,
+            font,
+            gdi,
+            &label,
+            x - w - 2.0,
+            y - f64::from(label_px) * 0.5,
+            label_px,
+            LABEL_RGB,
+        );
         let _ = y_h;
     }
     for (ci, name) in chart.categories.iter().enumerate() {
         if ci >= n_cat {
             break;
         }
-        let xw = cat_x(ci, n_cat, x_max, matches!(kind, Chart3DKind::Area | Chart3DKind::Surface));
+        let xw = cat_x(
+            ci,
+            n_cat,
+            x_max,
+            matches!(kind, Chart3DKind::Area | Chart3DKind::Surface),
+        );
         let (x, y) = proj.project(xw, 0.0, -z_max * 0.06);
         let w = text_width(font, gdi, name, label_px);
-        draw_text(canvas, font, gdi, name, x - w * 0.5, y + 2.0, label_px, LABEL_RGB);
+        draw_text(
+            canvas,
+            font,
+            gdi,
+            name,
+            x - w * 0.5,
+            y + 2.0,
+            label_px,
+            LABEL_RGB,
+        );
     }
     if matches!(kind, Chart3DKind::Line | Chart3DKind::Area) {
         for (si, ser) in chart.series.iter().enumerate() {
             let (z0, z1) = series_z(si, n_ser, z_max);
             let z = (z0 + z1) * 0.5;
             let (x, y) = proj.project(x_max + x_max * 0.04, 0.0, z);
-            draw_text(canvas, font, gdi, &ser.name, x, y - f64::from(label_px) * 0.4, label_px, LABEL_RGB);
+            draw_text(
+                canvas,
+                font,
+                gdi,
+                &ser.name,
+                x,
+                y - f64::from(label_px) * 0.4,
+                label_px,
+                LABEL_RGB,
+            );
         }
     }
 }
@@ -791,12 +894,7 @@ fn draw_pie_3d(
             if (y0 + y1) * 0.5 < cy {
                 continue;
             }
-            let poly = [
-                (x0, y0),
-                (x1, y1),
-                (x1, y1 + thick),
-                (x0, y0 + thick),
-            ];
+            let poly = [(x0, y0), (x1, y1), (x1, y1 + thick), (x0, y0 + thick)];
             canvas.fill_polygon(&poly, shade(*color, 0.68));
         }
     }
@@ -821,7 +919,6 @@ fn draw_pie_3d(
     draw_pie_3d_value_labels(canvas, chart, cx, cy, rx, ry, font, gdi, label_px);
     Ok(())
 }
-
 
 fn draw_3d_value_labels(
     canvas: &mut Canvas,
@@ -945,7 +1042,16 @@ fn draw_pie_3d_value_labels(
         let (x, y) = pie_ellipse(cx, cy, rx * 0.55, ry * 0.55, mid);
         let w = text_width(font, gdi, &text, label_px);
         let h = value_label_height(font, gdi, label_px);
-        draw_text(canvas, font, gdi, &text, x - w * 0.5, y - h * 0.5, label_px, INK);
+        draw_text(
+            canvas,
+            font,
+            gdi,
+            &text,
+            x - w * 0.5,
+            y - h * 0.5,
+            label_px,
+            INK,
+        );
         start = end;
     }
 }
@@ -984,14 +1090,25 @@ fn draw_surface_legend(
     for (i, (lo, hi)) in bands.iter().enumerate() {
         let mean = (*lo + *hi) * 0.5;
         let color = band_color(chart, scale, mean);
-        canvas.fill_rect(x as i32, y as i32, (x + box_s) as i32, (y + box_s) as i32, color);
-        let label = format!("{}-{}", fmt_tick_with(*lo, scale.tick_format), fmt_tick_with(*hi, scale.tick_format));
+        canvas.fill_rect(
+            x as i32,
+            y as i32,
+            (x + box_s) as i32,
+            (y + box_s) as i32,
+            color,
+        );
+        let label = format!(
+            "{}-{}",
+            fmt_tick_with(*lo, scale.tick_format),
+            fmt_tick_with(*hi, scale.tick_format)
+        );
         // Prefer compact integers for the official 0-20 style.
-        let label = if step >= 1.0 && (*lo - lo.floor()).abs() < 1e-9 && (*hi - hi.floor()).abs() < 1e-9 {
-            format!("{}-{}", *lo as i64, *hi as i64)
-        } else {
-            label
-        };
+        let label =
+            if step >= 1.0 && (*lo - lo.floor()).abs() < 1e-9 && (*hi - hi.floor()).abs() < 1e-9 {
+                format!("{}-{}", *lo as i64, *hi as i64)
+            } else {
+                label
+            };
         draw_text(
             canvas,
             font,

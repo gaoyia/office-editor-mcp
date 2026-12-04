@@ -5,7 +5,6 @@ use crate::xml::Element;
 
 use super::*;
 
-
 /// Excel 导出带圆角外框，绘图区从标题布局顶起算。
 /// 幻灯片导出没有这圈外框，有标题时绘图区再低一截。
 #[derive(Clone, Copy)]
@@ -66,17 +65,7 @@ pub(crate) fn render_chart_with_theme(
     theme_xml: Option<&[u8]>,
 ) -> Result<Vec<u8>, Error> {
     render_chart_with_sys_palette(
-        root,
-        width,
-        height,
-        accents,
-        font_bytes,
-        host,
-        cells,
-        sheet,
-        dpi,
-        theme_xml,
-        None,
+        root, width, height, accents, font_bytes, host, cells, sheet, dpi, theme_xml, None,
     )
 }
 
@@ -213,7 +202,6 @@ pub(crate) fn render_chart_with_media(
     }
     canvas.encode_png()
 }
-
 
 fn apply_slide_frame_fill(
     canvas: &mut Canvas,

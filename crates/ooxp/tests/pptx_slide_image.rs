@@ -1032,8 +1032,14 @@ fn scheme_rect_uses_the_theme_slot_and_applies_lum_mod() {
     let (w, _h, rgb) = decode_png(&std::fs::read(&lum_png).unwrap());
     let p = pixel(&rgb, w, 200, 100);
     let base = [0xEEu8, 0x44, 0x55];
-    assert!(p[0] < base[0] && p[0] > 40, "lumMod should darken accent1 red {p:?}");
-    assert!(p[1] <= base[1] && p[2] <= base[2], "lumMod should not lighten green/blue {p:?}");
+    assert!(
+        p[0] < base[0] && p[0] > 40,
+        "lumMod should darken accent1 red {p:?}"
+    );
+    assert!(
+        p[1] <= base[1] && p[2] <= base[2],
+        "lumMod should not lighten green/blue {p:?}"
+    );
     assert_ne!(p, base);
     assert_ne!(p, [0xAA, 0xBB, 0xCC]);
     assert_eq!(pixel(&rgb, w, 400, 120), [0, 0, 0], "plain dk1 stays black");
@@ -1985,7 +1991,10 @@ fn theme_page_background_follows_the_measured_color() {
     assert_eq!((w, h), (1280, 720));
     let p = pixel(&rgb, w, 640, 360);
     let accent = [0x4Fu8, 0x81, 0xBD];
-    assert!(p[0] < accent[0] && p[2] < accent[2] && p[2] > 40, "page bg lumMod should darken accent1 {p:?}");
+    assert!(
+        p[0] < accent[0] && p[2] < accent[2] && p[2] > 40,
+        "page bg lumMod should darken accent1 {p:?}"
+    );
     assert_ne!(p, [255, 255, 255]);
     assert_eq!(pixel(&rgb, w, 0, 0), p);
     assert_eq!(pixel(&rgb, w, w - 1, h - 1), p);
@@ -2348,7 +2357,11 @@ fn negative_fill_rect_is_clipped_to_the_shape() {
     // l=-10% on a 96px box expands dest 10px left; ink stays inside the 96x96 shape.
     assert_eq!(pixel(&rgb, w, 192, 96), ink);
     assert_eq!(pixel(&rgb, w, 192 + 95, 96 + 95), ink);
-    assert_eq!(pixel(&rgb, w, 191, 96), page, "overflow left of the shape is clipped");
+    assert_eq!(
+        pixel(&rgb, w, 191, 96),
+        page,
+        "overflow left of the shape is clipped"
+    );
     assert_eq!(pixel(&rgb, w, 288, 96), page);
 }
 
@@ -2462,9 +2475,18 @@ fn mid_stop_and_scrgb_and_scheme_gradients_are_painted() {
     assert_ne!(left, page);
     assert_ne!(midp, page);
     assert_ne!(right, page);
-    assert!(left[0] > 200 && left[1] < 80, "left should stay red {left:?}");
-    assert!(midp[1] > 150 && midp[0] < 120 && midp[2] < 120, "mid stop should be green {midp:?}");
-    assert!(right[2] > 200 && right[0] < 80, "right should stay blue {right:?}");
+    assert!(
+        left[0] > 200 && left[1] < 80,
+        "left should stay red {left:?}"
+    );
+    assert!(
+        midp[1] > 150 && midp[0] < 120 && midp[2] < 120,
+        "mid stop should be green {midp:?}"
+    );
+    assert!(
+        right[2] > 200 && right[0] < 80,
+        "right should stay blue {right:?}"
+    );
 
     // 非末端停点：20% 之前是红，80% 之后是黄。
     let band = tmp("band-grad-deck");
@@ -2477,8 +2499,14 @@ fn mid_stop_and_scrgb_and_scheme_gradients_are_painted() {
     let (w, rgb) = export_slide_png(&band, "band-grad-out");
     let left = pixel(&rgb, w, 192, 120);
     let right = pixel(&rgb, w, 287, 120);
-    assert!(left[0] > 200 && left[1] < 40 && left[2] < 40, "before first stop stays red {left:?}");
-    assert!(right[0] > 200 && right[1] > 200 && right[2] < 40, "after last stop stays yellow {right:?}");
+    assert!(
+        left[0] > 200 && left[1] < 40 && left[2] < 40,
+        "before first stop stays red {left:?}"
+    );
+    assert!(
+        right[0] > 200 && right[1] > 200 && right[2] < 40,
+        "after last stop stays yellow {right:?}"
+    );
 
     // schemeClr dk1 -> lt1：左暗右亮。
     let scheme = tmp("scheme-grad-deck");
@@ -2561,8 +2589,14 @@ fn hsl_and_transformed_and_many_gradient_stops_are_painted() {
     let right = pixel(&rgb, w, 287, 120);
     assert_ne!(left, page);
     assert_ne!(right, page);
-    assert!(left[0] > 200 && left[1] < 80 && left[2] < 80, "hsl hue 0 should be red {left:?}");
-    assert!(right[1] > 200 && right[0] < 80 && right[2] < 80, "hsl hue 120deg should be green {right:?}");
+    assert!(
+        left[0] > 200 && left[1] < 80 && left[2] < 80,
+        "hsl hue 0 should be red {left:?}"
+    );
+    assert!(
+        right[1] > 200 && right[0] < 80 && right[2] < 80,
+        "hsl hue 120deg should be green {right:?}"
+    );
 
     let lum = tmp("lum-grad-deck");
     rewrite_slide(&mid, &lum, |xml| {
@@ -2574,7 +2608,10 @@ fn hsl_and_transformed_and_many_gradient_stops_are_painted() {
     let (w, rgb) = export_slide_png(&lum, "lum-grad-out");
     let left = pixel(&rgb, w, 192, 120);
     let right = pixel(&rgb, w, 287, 120);
-    assert!(left[0] > 200 && left[1] < 40, "unmodified stop stays red {left:?}");
+    assert!(
+        left[0] > 200 && left[1] < 40,
+        "unmodified stop stays red {left:?}"
+    );
     assert!(
         right[0] < left[0] && right[0] > 40 && right[1] < 80,
         "lumMod 50% should darken the red stop {left:?} {right:?}"
@@ -2599,8 +2636,14 @@ fn hsl_and_transformed_and_many_gradient_stops_are_painted() {
     let (w, rgb) = export_slide_png(&many_deck, "many-grad-out");
     let left = pixel(&rgb, w, 192, 120);
     let right = pixel(&rgb, w, 287, 120);
-    assert!(left[0] > 200 && left[2] < 80, "20-stop left should stay red {left:?}");
-    assert!(right[2] > 200 && right[0] < 80, "20-stop right should stay blue {right:?}");
+    assert!(
+        left[0] > 200 && left[2] < 80,
+        "20-stop left should stay red {left:?}"
+    );
+    assert!(
+        right[2] > 200 && right[0] < 80,
+        "20-stop right should stay blue {right:?}"
+    );
 }
 
 #[test]
@@ -2623,12 +2666,17 @@ fn blip_duotone_scheme_colors_are_painted() {
     let (w, rgb) = export_slide_png(&painted, "blip-duo-scheme-out");
     let p = pixel(&rgb, w, 192 + 40, 96 + 40);
     let luma = u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
-    assert!(p[0].abs_diff(p[1]) < 20 && p[1].abs_diff(p[2]) < 20, "dk1-lt1 duotone should stay neutral {p:?}");
-    assert!(luma > 150 && luma < 550, "red luma should map between dark and light {p:?}");
+    assert!(
+        p[0].abs_diff(p[1]) < 20 && p[1].abs_diff(p[2]) < 20,
+        "dk1-lt1 duotone should stay neutral {p:?}"
+    );
+    assert!(
+        luma > 150 && luma < 550,
+        "red luma should map between dark and light {p:?}"
+    );
     assert_ne!(p, [200, 40, 40]);
     assert_ne!(p, [0xAA, 0xBB, 0xCC]);
 }
-
 
 #[test]
 fn blip_bilevel_and_clr_repl_are_painted() {
@@ -2666,7 +2714,11 @@ fn blip_bilevel_and_clr_repl_are_painted() {
     });
     let (w, rgb) = export_slide_png(&bilevel_hi, "blip-bilevel-hi-out");
     let p = pixel(&rgb, w, 192 + 40, 96 + 40);
-    assert_eq!(p, [255, 255, 255], "biLevel high luma should go white {p:?}");
+    assert_eq!(
+        p,
+        [255, 255, 255],
+        "biLevel high luma should go white {p:?}"
+    );
 
     let repl = tmp("blip-clrrepl-painted");
     rewrite_slide(&deck, &repl, |xml| {
@@ -2677,7 +2729,11 @@ fn blip_bilevel_and_clr_repl_are_painted() {
     });
     let (w, rgb) = export_slide_png(&repl, "blip-clrrepl-out");
     let p = pixel(&rgb, w, 192 + 40, 96 + 40);
-    assert_eq!(p, [0x00, 0xAA, 0x44], "clrRepl should replace the source red {p:?}");
+    assert_eq!(
+        p,
+        [0x00, 0xAA, 0x44],
+        "clrRepl should replace the source red {p:?}"
+    );
     assert_eq!(pixel(&rgb, w, 50, 50), [0xAA, 0xBB, 0xCC]);
 }
 
@@ -2751,7 +2807,10 @@ fn blip_blur_clrchange_overlay_and_color_adjust_are_painted() {
     );
     assert!(over[0] < 40, "mult blue should kill red, got {over:?}");
     assert!(over[1] < 40, "mult blue should kill green, got {over:?}");
-    assert!(over[2] > 160, "mult blue should keep some blue, got {over:?}");
+    assert!(
+        over[2] > 160,
+        "mult blue should keep some blue, got {over:?}"
+    );
 
     let source = paint_blip_mid("blip-lum-src", &solid_png(32, 32, [0x80, 0x80, 0x80]), "");
     let bright = paint_blip_mid(
@@ -2802,18 +2861,10 @@ fn blip_alpha_ceiling_floor_inv_and_repl_are_painted() {
         "inverted mid-alpha red should still show red, got {inv:?}"
     );
 
-    let repl0 = paint_blip_mid(
-        "blip-alpha-repl0",
-        &semi,
-        r#"<a:alphaRepl a="0"/>"#,
-    );
+    let repl0 = paint_blip_mid("blip-alpha-repl0", &semi, r#"<a:alphaRepl a="0"/>"#);
     assert_eq!(repl0, bg);
 
-    let repl1 = paint_blip_mid(
-        "blip-alpha-repl1",
-        &semi,
-        r#"<a:alphaRepl a="100000"/>"#,
-    );
+    let repl1 = paint_blip_mid("blip-alpha-repl1", &semi, r#"<a:alphaRepl a="100000"/>"#);
     assert_eq!(repl1, [200, 40, 40]);
 }
 
@@ -2875,7 +2926,10 @@ fn blip_fill_overlay_grad_patt_and_image_are_painted() {
             saw_gray = true;
         }
     }
-    assert!(saw_blue && saw_gray, "ltHorz overlay should show both blue and gray rows");
+    assert!(
+        saw_blue && saw_gray,
+        "ltHorz overlay should show both blue and gray rows"
+    );
 
     let mid = paint_blip_mid(
         "blip-overlay-blip",
@@ -2898,8 +2952,16 @@ fn blip_alpha_bilevel_and_alpha_mod_are_painted() {
     );
     let left = pixel(&rgb, w, 192 + 16, 96 + 48);
     let right = pixel(&rgb, w, 192 + 80, 96 + 48);
-    assert_eq!(left, [0xAA, 0xBB, 0xCC], "low alpha should floor to the page {left:?}");
-    assert_eq!(right, [200, 40, 40], "high alpha should become opaque red {right:?}");
+    assert_eq!(
+        left,
+        [0xAA, 0xBB, 0xCC],
+        "low alpha should floor to the page {left:?}"
+    );
+    assert_eq!(
+        right,
+        [200, 40, 40],
+        "high alpha should become opaque red {right:?}"
+    );
 
     let semi = solid_rgba_png(32, 32, [200, 40, 40, 200]);
     let plain = paint_blip_mid("blip-alpha-mod-src", &semi, "");
@@ -3016,7 +3078,11 @@ fn blip_alpha_mod_multi_child_and_effect_container_are_painted() {
             r#"</a:cont></a:alphaMod>"#,
         ),
     );
-    assert_ne!(glow, [0xAA, 0xBB, 0xCC], "glow in alphaMod should still paint {glow:?}");
+    assert_ne!(
+        glow,
+        [0xAA, 0xBB, 0xCC],
+        "glow in alphaMod should still paint {glow:?}"
+    );
 }
 
 #[test]
@@ -3112,7 +3178,11 @@ fn blip_alpha_mod_shadow_reflection_and_spatial_are_painted() {
     );
     let center = pixel(&rgb, w, 192 + 48, 96 + 48);
     let inner_edge = pixel(&rgb, w, 192 + 48, 96 + 42);
-    assert_ne!(center, [0xAA, 0xBB, 0xCC], "inner shadow should keep the blob {center:?}");
+    assert_ne!(
+        center,
+        [0xAA, 0xBB, 0xCC],
+        "inner shadow should keep the blob {center:?}"
+    );
     assert!(
         inner_edge[0] < center[0],
         "inner shadow with downward dir should darken the top interior of the blob {center:?} vs {inner_edge:?}"
@@ -3194,8 +3264,16 @@ fn blip_effect_references_are_painted() {
         ),
     );
     let mid = pixel(&rgb, w, 192 + 48, 96 + 48);
-    assert_ne!(mid, [200, 0, 0], "named half alpha should not stay fully opaque red {mid:?}");
-    assert_ne!(mid, [0xAA, 0xBB, 0xCC], "named half alpha should still show the red fill {mid:?}");
+    assert_ne!(
+        mid,
+        [200, 0, 0],
+        "named half alpha should not stay fully opaque red {mid:?}"
+    );
+    assert_ne!(
+        mid,
+        [0xAA, 0xBB, 0xCC],
+        "named half alpha should still show the red fill {mid:?}"
+    );
     assert!(
         mid[0] > mid[1] + 20 && mid[0] > mid[2] + 20,
         "half-alpha red over the page should stay reddish {mid:?}"
@@ -3290,10 +3368,16 @@ fn unrotated_rect_gradient_keeps_a_simple_stroke() {
     let fill = pixel(&rgb, w, 240, 120);
     let edge = pixel(&rgb, w, 192, 96);
     assert_ne!(fill, page, "gradient fill should paint");
-    assert!(fill[0] > 200, "interior stays in the red-yellow gradient {fill:?}");
+    assert!(
+        fill[0] > 200,
+        "interior stays in the red-yellow gradient {fill:?}"
+    );
     assert!(fill[1] > 40, "interior is not a flat red stroke {fill:?}");
     assert_ne!(edge, page, "stroke should paint on the edge");
-    assert!(edge[0] < 40 && edge[1] < 40 && edge[2] < 40, "edge should be a black stroke {edge:?}");
+    assert!(
+        edge[0] < 40 && edge[1] < 40 && edge[2] < 40,
+        "edge should be a black stroke {edge:?}"
+    );
     // 2px 描边可能略出框 1 像素，更外侧仍是页底。
     assert_eq!(pixel(&rgb, w, 189, 94), page);
 }
@@ -4229,7 +4313,11 @@ fn shape_text_italic_differs_from_roman() {
 fn shape_text_cap_all_matches_uppercase() {
     let (w, caps) = export_text_run("tx-cap-all", "hhhhhh", r#"cap="all""#);
     let (w2, upper) = export_text_run("tx-cap-upper", "HHHHHH", "");
-    assert_eq!((w, caps), (w2, upper), "cap=all should paint the run in uppercase");
+    assert_eq!(
+        (w, caps),
+        (w2, upper),
+        "cap=all should paint the run in uppercase"
+    );
 }
 
 #[test]
@@ -4480,7 +4568,10 @@ fn shape_text_spc_bef_matches_spc_aft_and_differs_from_tight() {
     );
     assert_eq!(w, w2);
     assert_eq!(w, w3);
-    assert_ne!(before, tight, "spcBef 24pt should move the second paragraph");
+    assert_ne!(
+        before, tight,
+        "spcBef 24pt should move the second paragraph"
+    );
     assert_eq!(
         (w2, before),
         (w3, after),
@@ -4558,9 +4649,14 @@ fn count_redish_on_top_edge(rgb: &[u8], w: u32) -> (usize, usize) {
 #[test]
 fn table_explicit_dash_borders_paint_with_gaps() {
     let borders = EXPLICIT_CELL_BORDERS.replace(r#"val="solid""#, r#"val="dash""#);
-    let (w, rgb) = export_plain_table("tbl-border-dash", |xml| with_first_tcpr_inner(xml, &borders));
+    let (w, rgb) = export_plain_table("tbl-border-dash", |xml| {
+        with_first_tcpr_inner(xml, &borders)
+    });
     let (ink, gap) = count_redish_on_top_edge(&rgb, w);
-    assert!(ink > 40, "dashed top edge should paint red dashes, ink={ink}");
+    assert!(
+        ink > 40,
+        "dashed top edge should paint red dashes, ink={ink}"
+    );
     assert!(gap > 40, "dashed top edge should leave gaps, gap={gap}");
 }
 
@@ -4570,7 +4666,10 @@ fn table_explicit_dot_borders_paint_with_gaps() {
     let (w, rgb) = export_plain_table("tbl-border-dot", |xml| with_first_tcpr_inner(xml, &borders));
     let (ink, gap) = count_redish_on_top_edge(&rgb, w);
     assert!(ink > 10, "dotted top edge should paint red dots, ink={ink}");
-    assert!(ink < gap, "dots should occupy less than the gaps, ink={ink} gap={gap}");
+    assert!(
+        ink < gap,
+        "dots should occupy less than the gaps, ink={ink} gap={gap}"
+    );
 }
 
 #[test]
@@ -4616,7 +4715,11 @@ fn export_solid_fill_style_lnref(tag: &str, empty_ln: bool) -> (u32, Vec<u8>) {
     rewrite_slide(&src, &painted, |xml| {
         let fill = r#"<a:solidFill><a:srgbClr val="EE4455"/></a:solidFill>"#;
         let line = if empty_ln { "<a:ln/>" } else { "" };
-        let xml = xml.replacen("<a:noFill/><a:ln><a:noFill/></a:ln>", &format!("{fill}{line}"), 1);
+        let xml = xml.replacen(
+            "<a:noFill/><a:ln><a:noFill/></a:ln>",
+            &format!("{fill}{line}"),
+            1,
+        );
         with_style_refs(xml, "1", "lt1", false, true)
     });
     export_slide_png(&painted, &format!("{tag}-out"))
@@ -4624,7 +4727,10 @@ fn export_solid_fill_style_lnref(tag: &str, empty_ln: bool) -> (u32, Vec<u8>) {
 
 #[test]
 fn style_lnref_on_solid_fill_absent_or_empty_ln_paints_outline() {
-    for (tag, empty) in [("style-lnref-solid-nolin", false), ("style-lnref-solid-emptyln", true)] {
+    for (tag, empty) in [
+        ("style-lnref-solid-nolin", false),
+        ("style-lnref-solid-emptyln", true),
+    ] {
         let (w, rgb) = export_solid_fill_style_lnref(tag, empty);
         assert_eq!(pixel(&rgb, w, 288, 192), [0xEE, 0x44, 0x55], "{tag} fill");
         let outline = pixel(&rgb, w, 96, 192);
@@ -4652,7 +4758,11 @@ fn shape_solid_rect_with_dash_outline_keeps_fill_and_gaps() {
         )
     });
     let (w, rgb) = export_slide_png(&painted, "rect-dash-out");
-    assert_eq!(pixel(&rgb, w, 288, 192), [0xEE, 0x44, 0x55], "fill should stay");
+    assert_eq!(
+        pixel(&rgb, w, 288, 192),
+        [0xEE, 0x44, 0x55],
+        "fill should stay"
+    );
     let mut ink = 0usize;
     let mut gap = 0usize;
     for y in 96..96 + 192 {
@@ -4663,7 +4773,10 @@ fn shape_solid_rect_with_dash_outline_keeps_fill_and_gaps() {
             gap += 1;
         }
     }
-    assert!(ink > 20, "dashed left edge should paint blue dashes, ink={ink}");
+    assert!(
+        ink > 20,
+        "dashed left edge should paint blue dashes, ink={ink}"
+    );
     assert!(gap > 10, "dashed left edge should leave gaps, gap={gap}");
 }
 
@@ -4716,8 +4829,14 @@ fn table_cell_grad_fill_differs_from_empty() {
     assert_ne!(ctrl, grad, "cell gradFill should paint over the empty cell");
     let left = pixel(&grad, w, 136, 136);
     let right = pixel(&grad, w, 400, 136);
-    assert!(left[0] > left[2] + 40, "left side should stay reddish, got {left:?}");
-    assert!(right[2] > right[0] + 40, "right side should stay bluish, got {right:?}");
+    assert!(
+        left[0] > left[2] + 40,
+        "left side should stay reddish, got {left:?}"
+    );
+    assert!(
+        right[2] > right[0] + 40,
+        "right side should stay bluish, got {right:?}"
+    );
 }
 
 #[test]
@@ -4740,7 +4859,10 @@ fn table_first_col_body_uses_accent1() {
     assert_eq!(pixel(&first, w, 192 + 40, 96 + 20), [0x4F, 0x81, 0xBD]);
     assert_eq!(pixel(&first, w, 192 + 40, 96 + 64 + 20), [0x4F, 0x81, 0xBD]);
     assert_eq!(pixel(&ctrl, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
-    assert_eq!(pixel(&first, w, 192 + 96 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(
+        pixel(&first, w, 192 + 96 + 40, 96 + 64 + 20),
+        [208, 216, 232]
+    );
 }
 
 #[test]
@@ -4763,8 +4885,14 @@ fn table_last_col_body_uses_accent1() {
     let (w2, last) = export_style_flag("style-lastcol", "lastCol", "1");
     assert_eq!(w, w2);
     assert_ne!(ctrl, last);
-    assert_eq!(pixel(&last, w, 192 + 192 + 40, 96 + 64 + 20), [0x4F, 0x81, 0xBD]);
-    assert_eq!(pixel(&ctrl, w, 192 + 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(
+        pixel(&last, w, 192 + 192 + 40, 96 + 64 + 20),
+        [0x4F, 0x81, 0xBD]
+    );
+    assert_eq!(
+        pixel(&ctrl, w, 192 + 192 + 40, 96 + 64 + 20),
+        [208, 216, 232]
+    );
     assert_eq!(pixel(&last, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
 }
 
@@ -4776,11 +4904,16 @@ fn table_band_col_without_band_row_alternates_columns() {
     });
     assert_eq!(pixel(&band, w, 192 + 40, 96 + 20), [0x4F, 0x81, 0xBD]);
     assert_eq!(pixel(&band, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
-    assert_eq!(pixel(&band, w, 192 + 96 + 40, 96 + 64 + 20), [233, 237, 244]);
-    assert_eq!(pixel(&band, w, 192 + 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(
+        pixel(&band, w, 192 + 96 + 40, 96 + 64 + 20),
+        [233, 237, 244]
+    );
+    assert_eq!(
+        pixel(&band, w, 192 + 192 + 40, 96 + 64 + 20),
+        [208, 216, 232]
+    );
     assert_eq!(pixel(&band, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
 }
-
 
 #[test]
 fn table_band_row_and_band_col_uses_or_of_band1() {
@@ -4792,8 +4925,14 @@ fn table_band_row_and_band_col_uses_or_of_band1() {
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [208, 216, 232]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
-    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [233, 237, 244]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20),
+        [233, 237, 244]
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20),
+        [208, 216, 232]
+    );
 }
 
 fn letter_table_cells(rows: usize, cols: usize) -> Vec<Vec<serde_json::Value>> {
@@ -4864,9 +5003,18 @@ fn table_first_col_body_text_is_light() {
     let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert_eq!(empty_white, 0, "empty first-col body should stay accent, white={empty_white}");
-    assert!(text_white > 20, "first-col body text should be light, white={text_white}");
-    assert_eq!(text_black, 0, "first-col body text should not stay black, black={text_black}");
+    assert_eq!(
+        empty_white, 0,
+        "empty first-col body should stay accent, white={empty_white}"
+    );
+    assert!(
+        text_white > 20,
+        "first-col body text should be light, white={text_white}"
+    );
+    assert_eq!(
+        text_black, 0,
+        "first-col body text should not stay black, black={text_black}"
+    );
 }
 
 #[test]
@@ -4884,9 +5032,18 @@ fn table_last_row_text_is_light() {
     let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert_eq!(empty_white, 0, "empty last-row body should stay accent, white={empty_white}");
-    assert!(text_white > 20, "last-row text should be light, white={text_white}");
-    assert_eq!(text_black, 0, "last-row text should not stay black, black={text_black}");
+    assert_eq!(
+        empty_white, 0,
+        "empty last-row body should stay accent, white={empty_white}"
+    );
+    assert!(
+        text_white > 20,
+        "last-row text should be light, white={text_white}"
+    );
+    assert_eq!(
+        text_black, 0,
+        "last-row text should not stay black, black={text_black}"
+    );
 }
 
 #[test]
@@ -4903,9 +5060,18 @@ fn table_last_col_body_text_is_light() {
     let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert_eq!(empty_white, 0, "empty last-col body should stay accent, white={empty_white}");
-    assert!(text_white > 20, "last-col body text should be light, white={text_white}");
-    assert_eq!(text_black, 0, "last-col body text should not stay black, black={text_black}");
+    assert_eq!(
+        empty_white, 0,
+        "empty last-col body should stay accent, white={empty_white}"
+    );
+    assert!(
+        text_white > 20,
+        "last-col body text should be light, white={text_white}"
+    );
+    assert_eq!(
+        text_black, 0,
+        "last-col body text should not stay black, black={text_black}"
+    );
 }
 
 fn inject_table_style_id(xml: String, guid: &str) -> String {
@@ -4917,7 +5083,10 @@ fn inject_table_style_id(xml: String, guid: &str) -> String {
         .unwrap_or_else(|| panic!("unterminated tableStyleId {xml}"));
     let end = start + rel + "</a:tableStyleId>".len();
     let mut out = xml;
-    out.replace_range(start..end, &format!("<a:tableStyleId>{guid}</a:tableStyleId>"));
+    out.replace_range(
+        start..end,
+        &format!("<a:tableStyleId>{guid}</a:tableStyleId>"),
+    );
     out
 }
 
@@ -4950,10 +5119,8 @@ fn table_medium_style2_accent6_follows_theme_accent6() {
 
 #[test]
 fn table_medium_style2_base_follows_theme_dk1() {
-    let (w, rgb) = export_medium_style2_id(
-        "style-ms2-base",
-        "{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}",
-    );
+    let (w, rgb) =
+        export_medium_style2_id("style-ms2-base", "{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}");
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [203, 203, 203]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [231, 231, 231]);
@@ -5013,10 +5180,8 @@ fn table_medium_style1_accent2_follows_theme_accent2() {
 
 #[test]
 fn table_medium_style1_base_follows_theme_dk1() {
-    let (w, rgb) = export_table_style_id(
-        "style-ms1-base",
-        "{793D81CF-94F2-401A-BA57-92F5A7B2D0C5}",
-    );
+    let (w, rgb) =
+        export_table_style_id("style-ms1-base", "{793D81CF-94F2-401A-BA57-92F5A7B2D0C5}");
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [0, 0, 0]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [231, 231, 231]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [255, 255, 255]);
@@ -5048,7 +5213,10 @@ fn table_medium_style1_band_col_uses_80_white_columns() {
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [79, 129, 189]);
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [233, 237, 244]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [255, 255, 255]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 64 + 20), [233, 237, 244]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 20, 96 + 64 + 20),
+        [233, 237, 244]
+    );
 }
 
 #[test]
@@ -5061,8 +5229,14 @@ fn table_medium_style1_band_row_and_band_col_uses_or_of_band1() {
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [233, 237, 244]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [233, 237, 244]);
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [233, 237, 244]);
-    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [255, 255, 255]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [233, 237, 244]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20),
+        [255, 255, 255]
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20),
+        [233, 237, 244]
+    );
 }
 
 #[test]
@@ -5082,9 +5256,18 @@ fn table_medium_style1_header_text_is_light() {
     let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert_eq!(empty_white, 0, "empty header should stay accent, white={empty_white}");
-    assert!(text_white > 20, "header text should be light, white={text_white}");
-    assert_eq!(text_black, 0, "header text should not stay black, black={text_black}");
+    assert_eq!(
+        empty_white, 0,
+        "empty header should stay accent, white={empty_white}"
+    );
+    assert!(
+        text_white > 20,
+        "header text should be light, white={text_white}"
+    );
+    assert_eq!(
+        text_black, 0,
+        "header text should not stay black, black={text_black}"
+    );
 }
 
 #[test]
@@ -5110,12 +5293,18 @@ fn table_medium_style1_last_row_text_stays_bold_black() {
     let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
     let plain_black = count_color(&plain, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert!(empty_white > 20, "empty last row should stay white, white={empty_white}");
+    assert!(
+        empty_white > 20,
+        "empty last row should stay white, white={empty_white}"
+    );
     assert!(
         text_white < empty_white,
         "last-row ink should cover some of the white fill, text_white={text_white} empty_white={empty_white}"
     );
-    assert!(text_black > 20, "last-row text should stay black, black={text_black}");
+    assert!(
+        text_black > 20,
+        "last-row text should stay black, black={text_black}"
+    );
     assert!(
         text_black > plain_black,
         "last-row text should be bolder than body, bold={text_black} plain={plain_black}"
@@ -5160,10 +5349,8 @@ fn table_medium_style4_accent1_uses_80_header_and_60_80_bands() {
 
 #[test]
 fn table_medium_style4_base_follows_theme_dk1_tints() {
-    let (w, rgb) = export_table_style_id(
-        "style-ms4-base",
-        "{D7AC3CCA-C797-4891-BE02-D94E43425B78}",
-    );
+    let (w, rgb) =
+        export_table_style_id("style-ms4-base", "{D7AC3CCA-C797-4891-BE02-D94E43425B78}");
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [231, 231, 231]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [203, 203, 203]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [231, 231, 231]);
@@ -5212,7 +5399,10 @@ fn table_medium_style4_band_col_without_band_row_alternates_columns() {
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 20), [233, 237, 244]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [233, 237, 244]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 64 + 20), [208, 216, 232]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 40, 96 + 64 + 20),
+        [208, 216, 232]
+    );
 }
 
 #[test]
@@ -5225,8 +5415,14 @@ fn table_medium_style4_band_row_and_band_col_uses_or_of_band1() {
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [208, 216, 232]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [208, 216, 232]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [208, 216, 232]);
-    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [233, 237, 244]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [208, 216, 232]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20),
+        [233, 237, 244]
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20),
+        [208, 216, 232]
+    );
 }
 
 #[test]
@@ -5342,8 +5538,14 @@ fn table_light_style1_band_row_and_band_col_uses_or_of_band1() {
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [220, 230, 242]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [220, 230, 242]);
-    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [255, 255, 255]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [220, 230, 242]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20),
+        [255, 255, 255]
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20),
+        [220, 230, 242]
+    );
 }
 
 #[test]
@@ -5367,8 +5569,14 @@ fn table_light_style1_header_text_stays_black() {
     let y1 = 96 + 64 - 8;
     let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert!(empty_white > 20, "empty header should stay unfilled, white={empty_white}");
-    assert!(text_black > 20, "header text should stay black, black={text_black}");
+    assert!(
+        empty_white > 20,
+        "empty header should stay unfilled, white={empty_white}"
+    );
+    assert!(
+        text_black > 20,
+        "header text should stay black, black={text_black}"
+    );
 }
 
 #[test]
@@ -5425,10 +5633,22 @@ fn table_light_style2_header_text_is_light() {
     let empty_accent = count_color(&empty, w, x0, y0, x1, y1, [79, 129, 189]);
     let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert_eq!(empty_white, 0, "empty header should stay accent, white={empty_white}");
-    assert!(empty_accent > 20, "empty header should stay accent, accent={empty_accent}");
-    assert!(text_white > 20, "header text should be light, white={text_white}");
-    assert_eq!(text_black, 0, "header text should not stay black, black={text_black}");
+    assert_eq!(
+        empty_white, 0,
+        "empty header should stay accent, white={empty_white}"
+    );
+    assert!(
+        empty_accent > 20,
+        "empty header should stay accent, accent={empty_accent}"
+    );
+    assert!(
+        text_white > 20,
+        "header text should be light, white={text_white}"
+    );
+    assert_eq!(
+        text_black, 0,
+        "header text should not stay black, black={text_black}"
+    );
 }
 
 #[test]
@@ -5473,8 +5693,14 @@ fn table_light_style3_band_row_and_band_col_uses_or_of_band1() {
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [220, 230, 242]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [220, 230, 242]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [220, 230, 242]);
-    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [255, 255, 255]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [220, 230, 242]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20),
+        [255, 255, 255]
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20),
+        [220, 230, 242]
+    );
 }
 
 #[test]
@@ -5500,8 +5726,14 @@ fn table_light_style3_header_text_stays_black() {
     let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
     let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
-    assert!(empty_white > 20, "empty header should stay unfilled, white={empty_white}");
-    assert!(text_black > 20, "header text should stay black, black={text_black}");
+    assert!(
+        empty_white > 20,
+        "empty header should stay unfilled, white={empty_white}"
+    );
+    assert!(
+        text_black > 20,
+        "header text should stay black, black={text_black}"
+    );
     // 表头底是白的，浅色计数只用来排除误开了浅色字。
     let _ = text_white;
 }
@@ -5608,8 +5840,14 @@ fn table_light_style2_last_row_text_is_bold_black() {
     let y1 = 96 + 192 - 8;
     let empty_black = count_color(&empty, w, x0, y0, x1, y1, [0, 0, 0]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert_eq!(empty_black, 0, "empty last row should stay unfilled, black={empty_black}");
-    assert!(text_black > 20, "last row text should stay black, black={text_black}");
+    assert_eq!(
+        empty_black, 0,
+        "empty last row should stay unfilled, black={empty_black}"
+    );
+    assert!(
+        text_black > 20,
+        "last row text should stay black, black={text_black}"
+    );
 }
 
 #[test]
@@ -5629,8 +5867,14 @@ fn table_light_style3_last_row_text_is_bold_black() {
     let y1 = 96 + 192 - 8;
     let empty_black = count_color(&empty, w, x0, y0, x1, y1, [0, 0, 0]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert_eq!(empty_black, 0, "empty last row should stay unfilled, black={empty_black}");
-    assert!(text_black > 20, "last row text should stay black, black={text_black}");
+    assert_eq!(
+        empty_black, 0,
+        "empty last row should stay unfilled, black={empty_black}"
+    );
+    assert!(
+        text_black > 20,
+        "last row text should stay black, black={text_black}"
+    );
 }
 
 #[test]
@@ -5677,8 +5921,14 @@ fn table_medium_style3_band_row_and_band_col_uses_or_of_band1() {
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [231, 231, 231]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [231, 231, 231]);
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [231, 231, 231]);
-    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [255, 255, 255]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [231, 231, 231]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20),
+        [255, 255, 255]
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20),
+        [231, 231, 231]
+    );
 }
 
 #[test]
@@ -5707,7 +5957,10 @@ fn table_medium_style3_first_col_uses_header_slot_fill() {
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [79, 129, 189]);
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [79, 129, 189]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [231, 231, 231]);
-    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20),
+        [255, 255, 255]
+    );
 }
 
 #[test]
@@ -5720,7 +5973,10 @@ fn table_medium_style3_last_col_mirrors_first_col_fill() {
     assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 64 + 20), [0, 0, 0]);
     assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [0, 0, 0]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [231, 231, 231]);
-    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20),
+        [255, 255, 255]
+    );
 }
 
 #[test]
@@ -5741,8 +5997,14 @@ fn table_medium_style3_last_row_text_is_bold_black() {
     let empty_black = count_color(&empty, w, x0, y0, x1, y1, [0, 0, 0]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
     let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
-    assert_eq!(empty_black, 0, "empty last row should stay white, black={empty_black}");
-    assert!(text_black > 20, "last row text should stay black, black={text_black}");
+    assert_eq!(
+        empty_black, 0,
+        "empty last row should stay white, black={empty_black}"
+    );
+    assert!(
+        text_black > 20,
+        "last row text should stay black, black={text_black}"
+    );
     // 末行底是白的，浅色计数只用来排除误开了浅色字作为主色。
     let _ = text_white;
 }
@@ -5765,9 +6027,18 @@ fn table_medium_style3_first_col_text_is_bold_light() {
     let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert_eq!(empty_white, 0, "empty first col should stay accent, white={empty_white}");
-    assert!(text_white > 20, "first col text should be light, white={text_white}");
-    assert_eq!(text_black, 0, "first col text should not stay black, black={text_black}");
+    assert_eq!(
+        empty_white, 0,
+        "empty first col should stay accent, white={empty_white}"
+    );
+    assert!(
+        text_white > 20,
+        "first col text should be light, white={text_white}"
+    );
+    assert_eq!(
+        text_black, 0,
+        "first col text should not stay black, black={text_black}"
+    );
 }
 
 #[test]
@@ -5782,7 +6053,10 @@ fn table_medium_style3_first_col_and_last_row_last_row_fill_wins_corner() {
     // Official lastRow fill (white) wins the firstCol corner; the dk1 double
     // top bar is unchanged.
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [255, 255, 255]);
-    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20),
+        [255, 255, 255]
+    );
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 2), [0, 0, 0]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 1), [0, 0, 0]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 1), [79, 129, 189]);
@@ -5802,24 +6076,32 @@ fn table_medium_style3_last_col_and_last_row_last_row_fill_wins_corner() {
     });
     assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 20), [0, 0, 0]);
     assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 64 + 20), [0, 0, 0]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [255, 255, 255]);
-    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [255, 255, 255]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20),
+        [255, 255, 255]
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20),
+        [255, 255, 255]
+    );
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 - 2), [0, 0, 0]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 1), [0, 0, 0]);
 }
 
 #[test]
 fn table_medium_style3_first_col_last_row_corner_text_is_bold_black() {
-    let (w, empty) = export_style_table_slide("style-ms3-firstcol-lastrow-text-empty", 3, 3, |xml| {
-        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
-        let xml = inject_tblpr_attr(xml, "firstCol", "1");
-        inject_tblpr_attr(xml, "lastRow", "1")
-    });
-    let (w2, painted) = export_style_table_slide_letters("style-ms3-firstcol-lastrow-text", |xml| {
-        let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
-        let xml = inject_tblpr_attr(xml, "firstCol", "1");
-        inject_tblpr_attr(xml, "lastRow", "1")
-    });
+    let (w, empty) =
+        export_style_table_slide("style-ms3-firstcol-lastrow-text-empty", 3, 3, |xml| {
+            let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
+            let xml = inject_tblpr_attr(xml, "firstCol", "1");
+            inject_tblpr_attr(xml, "lastRow", "1")
+        });
+    let (w2, painted) =
+        export_style_table_slide_letters("style-ms3-firstcol-lastrow-text", |xml| {
+            let xml = inject_table_style_id(xml, MEDIUM_STYLE_3_ACCENT1);
+            let xml = inject_tblpr_attr(xml, "firstCol", "1");
+            inject_tblpr_attr(xml, "lastRow", "1")
+        });
     assert_eq!(w, w2);
     let x0 = 192 + 8;
     let x1 = 192 + 96 - 8;
@@ -5827,8 +6109,14 @@ fn table_medium_style3_first_col_last_row_corner_text_is_bold_black() {
     let y1 = 96 + 192 - 8;
     let empty_black = count_color(&empty, w, x0, y0, x1, y1, [0, 0, 0]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert_eq!(empty_black, 0, "empty last-row corner should stay white, black={empty_black}");
-    assert!(text_black > 20, "last-row corner text should stay black, black={text_black}");
+    assert_eq!(
+        empty_black, 0,
+        "empty last-row corner should stay white, black={empty_black}"
+    );
+    assert!(
+        text_black > 20,
+        "last-row corner text should stay black, black={text_black}"
+    );
 }
 
 #[test]
@@ -5854,10 +6142,22 @@ fn table_medium_style3_header_text_is_light() {
     let empty_accent = count_color(&empty, w, x0, y0, x1, y1, [79, 129, 189]);
     let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert_eq!(empty_white, 0, "empty header should stay accent, white={empty_white}");
-    assert!(empty_accent > 20, "empty header should stay accent, accent={empty_accent}");
-    assert!(text_white > 20, "header text should be light, white={text_white}");
-    assert_eq!(text_black, 0, "header text should not stay black, black={text_black}");
+    assert_eq!(
+        empty_white, 0,
+        "empty header should stay accent, white={empty_white}"
+    );
+    assert!(
+        empty_accent > 20,
+        "empty header should stay accent, accent={empty_accent}"
+    );
+    assert!(
+        text_white > 20,
+        "header text should be light, white={text_white}"
+    );
+    assert_eq!(
+        text_black, 0,
+        "header text should not stay black, black={text_black}"
+    );
 }
 
 #[test]
@@ -5878,12 +6178,13 @@ fn table_medium_style2_base_paints_half_white_grid_and_keeps_header_bar() {
 #[test]
 fn table_no_style_table_grid_reuses_default_grid() {
     let (w, default) = export_style_table_slide("style-default-grid", 3, 3, strip_table_style_id);
-    let (w2, grid) = export_table_style_id(
-        "style-table-grid",
-        "{5940675A-B579-460E-94D1-54222C63F5DA}",
-    );
+    let (w2, grid) =
+        export_table_style_id("style-table-grid", "{5940675A-B579-460E-94D1-54222C63F5DA}");
     assert_eq!(w, w2);
-    assert_eq!(default, grid, "Table Grid should match the no-style default grid");
+    assert_eq!(
+        default, grid,
+        "Table Grid should match the no-style default grid"
+    );
 }
 
 const DARK_STYLE_1_BASE: &str = "{E8034E78-7F5D-4C2E-B375-FC64B27BC917}";
@@ -5943,18 +6244,52 @@ fn table_dark_style1_header_and_body_text_are_light() {
     let header = (192 + 8, 96 + 8, 192 + 96 - 8, 96 + 64 - 8);
     let body = (192 + 8, 96 + 64 + 8, 192 + 96 - 8, 96 + 128 - 8);
     let last = (192 + 8, 96 + 128 + 8, 192 + 96 - 8, 96 + 192 - 8);
-    let empty_header_white = count_color(&empty, w, header.0, header.1, header.2, header.3, [255, 255, 255]);
-    let header_white = count_color(&painted, w, header.0, header.1, header.2, header.3, [255, 255, 255]);
+    let empty_header_white = count_color(
+        &empty,
+        w,
+        header.0,
+        header.1,
+        header.2,
+        header.3,
+        [255, 255, 255],
+    );
+    let header_white = count_color(
+        &painted,
+        w,
+        header.0,
+        header.1,
+        header.2,
+        header.3,
+        [255, 255, 255],
+    );
     let body_white = count_color(&painted, w, body.0, body.1, body.2, body.3, [255, 255, 255]);
     let body_black = count_color(&painted, w, body.0, body.1, body.2, body.3, [0, 0, 0]);
     let last_white = count_color(&painted, w, last.0, last.1, last.2, last.3, [255, 255, 255]);
     let last_black = count_color(&painted, w, last.0, last.1, last.2, last.3, [0, 0, 0]);
-    assert_eq!(empty_header_white, 0, "empty header should stay dk1, white={empty_header_white}");
-    assert!(header_white > 20, "header text should be light, white={header_white}");
-    assert!(body_white > 20, "body text should be light, white={body_white}");
-    assert_eq!(body_black, 0, "body text should not stay black, black={body_black}");
-    assert!(last_white > 20, "last body text should be light, white={last_white}");
-    assert_eq!(last_black, 0, "last body text should not stay black, black={last_black}");
+    assert_eq!(
+        empty_header_white, 0,
+        "empty header should stay dk1, white={empty_header_white}"
+    );
+    assert!(
+        header_white > 20,
+        "header text should be light, white={header_white}"
+    );
+    assert!(
+        body_white > 20,
+        "body text should be light, white={body_white}"
+    );
+    assert_eq!(
+        body_black, 0,
+        "body text should not stay black, black={body_black}"
+    );
+    assert!(
+        last_white > 20,
+        "last body text should be light, white={last_white}"
+    );
+    assert_eq!(
+        last_black, 0,
+        "last body text should not stay black, black={last_black}"
+    );
 }
 
 #[test]
@@ -5968,7 +6303,10 @@ fn table_dark_style1_first_col_uses_40_tint_and_inner_white_bar() {
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 64 + 20), [170, 170, 170]);
     assert_eq!(pixel(&rgb, w, 192 + 40, 96 + 128 + 20), [170, 170, 170]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [203, 203, 203]);
-    assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20), [231, 231, 231]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96 + 40, 96 + 128 + 20),
+        [231, 231, 231]
+    );
     // 首列右侧 2px 实心白条：从表头底边画到表底，不穿过表头。
     assert_eq!(pixel(&rgb, w, 287, 96 + 20), [0, 0, 0]);
     assert_eq!(pixel(&rgb, w, 288, 96 + 20), [0, 0, 0]);
@@ -5986,8 +6324,14 @@ fn table_dark_style1_last_col_mirrors_first_col_bar() {
         inject_tblpr_attr(xml, "lastCol", "1")
     });
     assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 20), [0, 0, 0]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 64 + 20), [170, 170, 170]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20), [170, 170, 170]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 40, 96 + 64 + 20),
+        [170, 170, 170]
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 40, 96 + 128 + 20),
+        [170, 170, 170]
+    );
     assert_eq!(pixel(&rgb, w, 192 + 96 + 40, 96 + 64 + 20), [203, 203, 203]);
     assert_eq!(pixel(&rgb, w, 383, 96 + 20), [0, 0, 0]);
     assert_eq!(pixel(&rgb, w, 384, 96 + 20), [0, 0, 0]);
@@ -6021,8 +6365,14 @@ fn table_dark_style1_band_row_and_band_col_uses_or_of_band1() {
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [203, 203, 203]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [203, 203, 203]);
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [203, 203, 203]);
-    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [231, 231, 231]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [203, 203, 203]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20),
+        [231, 231, 231]
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20),
+        [203, 203, 203]
+    );
 }
 
 #[test]
@@ -6036,7 +6386,10 @@ fn table_dark_style1_accent1_band_row_and_band_col_uses_or_of_shade() {
     assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [61, 102, 150]);
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [61, 102, 150]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [79, 129, 189]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [61, 102, 150]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20),
+        [61, 102, 150]
+    );
 }
 
 #[test]
@@ -6088,9 +6441,18 @@ fn table_dark_style1_last_row_text_is_bold_light() {
     let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert_eq!(empty_white, 0, "empty last row should stay 40% tint, white={empty_white}");
-    assert!(text_white > 20, "last row text should be light, white={text_white}");
-    assert_eq!(text_black, 0, "last row text should not be black, black={text_black}");
+    assert_eq!(
+        empty_white, 0,
+        "empty last row should stay 40% tint, white={empty_white}"
+    );
+    assert!(
+        text_white > 20,
+        "last row text should be light, white={text_white}"
+    );
+    assert_eq!(
+        text_black, 0,
+        "last row text should not be black, black={text_black}"
+    );
 }
 
 #[test]
@@ -6131,7 +6493,10 @@ fn table_dark_style1_last_col_and_last_row_last_row_fill_wins_corner() {
     assert_eq!(pixel(&rgb, w, 384, 96 + 64 + 20), [255, 255, 255]);
     assert_eq!(pixel(&rgb, w, 384 - 1, 96 + 128 + 20), [49, 84, 125]);
     assert_eq!(pixel(&rgb, w, 384, 96 + 128 + 20), [49, 84, 125]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 - 1), [255, 255, 255]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 20, 96 + 128 - 1),
+        [255, 255, 255]
+    );
     assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128), [255, 255, 255]);
 }
 
@@ -6174,7 +6539,10 @@ fn table_dark_style2_band_col_uses_60_80_columns() {
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 20), [0, 0, 0]);
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [203, 203, 203]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [231, 231, 231]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 64 + 20), [203, 203, 203]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 20, 96 + 64 + 20),
+        [203, 203, 203]
+    );
 }
 
 #[test]
@@ -6187,8 +6555,14 @@ fn table_dark_style2_band_row_and_band_col_uses_or_of_band1() {
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 64 + 20), [203, 203, 203]);
     assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 64 + 20), [203, 203, 203]);
     assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 128 + 20), [203, 203, 203]);
-    assert_eq!(pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20), [231, 231, 231]);
-    assert_eq!(pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20), [203, 203, 203]);
+    assert_eq!(
+        pixel(&rgb, w, 192 + 96 + 20, 96 + 128 + 20),
+        [231, 231, 231]
+    );
+    assert_eq!(
+        pixel(&rgb, w, 192 + 192 + 20, 96 + 128 + 20),
+        [203, 203, 203]
+    );
 }
 
 #[test]
@@ -6205,8 +6579,14 @@ fn table_dark_style2_header_text_is_light() {
     let empty_white = count_color(&empty, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert_eq!(empty_white, 0, "empty header should stay dk1, white={empty_white}");
-    assert!(text_white > 20, "header text should be light, white={text_white}");
+    assert_eq!(
+        empty_white, 0,
+        "empty header should stay dk1, white={empty_white}"
+    );
+    assert!(
+        text_white > 20,
+        "header text should be light, white={text_white}"
+    );
     // 表头底是黑的，只断言浅色墨水出现。
     let _ = text_black;
 }
@@ -6234,15 +6614,23 @@ fn table_dark_style2_last_row_text_stays_bold_black() {
     let text_white = count_color(&painted, w, x0, y0, x1, y1, [255, 255, 255]);
     let text_black = count_color(&painted, w, x0, y0, x1, y1, [0, 0, 0]);
     let plain_black = count_color(&plain, w, x0, y0, x1, y1, [0, 0, 0]);
-    assert!(empty_tint > 20, "empty last row should stay 80% tint, tint={empty_tint}");
-    assert_eq!(text_white, 0, "last-row text should not be light, white={text_white}");
-    assert!(text_black > 20, "last-row text should stay black, black={text_black}");
+    assert!(
+        empty_tint > 20,
+        "empty last row should stay 80% tint, tint={empty_tint}"
+    );
+    assert_eq!(
+        text_white, 0,
+        "last-row text should not be light, white={text_white}"
+    );
+    assert!(
+        text_black > 20,
+        "last-row text should stay black, black={text_black}"
+    );
     assert!(
         text_black > plain_black,
         "last-row text should be bolder than body, bold={text_black} plain={plain_black}"
     );
 }
-
 
 #[test]
 fn table_dark_style2_accent12_uses_accent2_header_and_accent1_bands() {
@@ -6303,7 +6691,13 @@ fn style_rect_deck(tag: &str, text: Option<&str>) -> PathBuf {
     mid
 }
 
-fn with_style_refs(xml: String, fill_idx: &str, font: &str, strip_run_fill: bool, drop_text: bool) -> String {
+fn with_style_refs(
+    xml: String,
+    fill_idx: &str,
+    font: &str,
+    strip_run_fill: bool,
+    drop_text: bool,
+) -> String {
     let mut xml = xml.replacen("<a:noFill/><a:ln><a:noFill/></a:ln>", "", 1);
     let style = format!(
         "<p:style><a:lnRef idx=\"2\"><a:schemeClr val=\"accent1\"><a:shade val=\"50000\"/></a:schemeClr></a:lnRef><a:fillRef idx=\"{fill_idx}\"><a:schemeClr val=\"accent1\"/></a:fillRef><a:effectRef idx=\"0\"><a:schemeClr val=\"accent1\"/></a:effectRef><a:fontRef idx=\"minor\"><a:schemeClr val=\"{font}\"/></a:fontRef></p:style>"
@@ -6367,37 +6761,37 @@ fn style_fillref_gradient_idx_is_not_invented() {
 #[test]
 fn style_fontref_lt1_paints_light_text() {
     let (w, empty) = export_style_refs("style-fontref-lt1-empty", "1", "lt1", None, false, true);
-    let (w2, painted) = export_style_refs(
-        "style-fontref-lt1",
-        "1",
-        "lt1",
-        Some("HHHHHH"),
-        true,
-        false,
-    );
+    let (w2, painted) =
+        export_style_refs("style-fontref-lt1", "1", "lt1", Some("HHHHHH"), true, false);
     assert_eq!(w, w2);
     assert_eq!(pixel(&painted, w, 120, 120), [79, 129, 189]);
     let white = count_color(&painted, w, 104, 104, 472, 274, [255, 255, 255]);
     let empty_white = count_color(&empty, w, 104, 104, 472, 274, [255, 255, 255]);
-    assert_eq!(empty_white, 0, "empty style fill should stay accent1, white={empty_white}");
-    assert!(white > 20, "fontRef lt1 should paint light text, white={white}");
+    assert_eq!(
+        empty_white, 0,
+        "empty style fill should stay accent1, white={empty_white}"
+    );
+    assert!(
+        white > 20,
+        "fontRef lt1 should paint light text, white={white}"
+    );
 }
 
 #[test]
 fn style_fontref_dk1_paints_black_text() {
-    let (w, painted) = export_style_refs(
-        "style-fontref-dk1",
-        "1",
-        "dk1",
-        Some("HHHHHH"),
-        true,
-        false,
-    );
+    let (w, painted) =
+        export_style_refs("style-fontref-dk1", "1", "dk1", Some("HHHHHH"), true, false);
     assert_eq!(pixel(&painted, w, 120, 120), [79, 129, 189]);
     let black = count_color(&painted, w, 104, 104, 472, 274, [0, 0, 0]);
     let white = count_color(&painted, w, 104, 104, 472, 274, [255, 255, 255]);
-    assert_eq!(white, 0, "fontRef dk1 should not paint light text, white={white}");
-    assert!(black > 20, "fontRef dk1 should paint black text, black={black}");
+    assert_eq!(
+        white, 0,
+        "fontRef dk1 should not paint light text, white={white}"
+    );
+    assert!(
+        black > 20,
+        "fontRef dk1 should paint black text, black={black}"
+    );
 }
 
 fn export_style_prst(tag: &str, prst: &str) -> (u32, Vec<u8>) {
@@ -6450,9 +6844,11 @@ fn style_fontref_major_matches_minor_on_this_fixture() {
     });
     let (w2, major) = export_slide_png(&painted, "style-fontref-major-lock-out");
     assert_eq!(w, w2);
-    assert_eq!(minor, major, "official fontRef major was SHA-identical to minor; do not invent a typeface switch");
+    assert_eq!(
+        minor, major,
+        "official fontRef major was SHA-identical to minor; do not invent a typeface switch"
+    );
 }
-
 
 fn find_sp_blocks(xml: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
@@ -6539,7 +6935,10 @@ fn set_front_usebg(
         let (s, e) = blocks[0];
         let mut block = xml[s..e].to_string();
         block = strip_sppr_fill(&block);
-        block = block.replace("</p:spPr>", "<a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></p:spPr>");
+        block = block.replace(
+            "</p:spPr>",
+            "<a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></p:spPr>",
+        );
         if let Some(style_at) = block.find("<p:style>") {
             if let Some(rel) = block[style_at..].find("</p:style>") {
                 block.replace_range(style_at..style_at + rel + "</p:style>".len(), "");
@@ -6621,14 +7020,7 @@ fn solid_page_bg() -> serde_json::Value {
 
 #[test]
 fn usebgfill_rect_samples_solid_page_background() {
-    let (w, rgb) = export_usebgfill(
-        "usebgfill-rect",
-        "rect",
-        true,
-        "",
-        false,
-        solid_page_bg(),
-    );
+    let (w, rgb) = export_usebgfill("usebgfill-rect", "rect", true, "", false, solid_page_bg());
     assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
     assert_eq!(pixel(&rgb, w, 50, 50), [255, 0, 0]);
     assert_eq!(pixel(&rgb, w, 120, 120), [0, 170, 102]);
@@ -6638,14 +7030,7 @@ fn usebgfill_rect_samples_solid_page_background() {
 
 #[test]
 fn usebgfill_without_flag_does_not_punch_the_underlay() {
-    let (w, rgb) = export_usebgfill(
-        "ctrl-empty-rect",
-        "rect",
-        false,
-        "",
-        false,
-        solid_page_bg(),
-    );
+    let (w, rgb) = export_usebgfill("ctrl-empty-rect", "rect", false, "", false, solid_page_bg());
     assert_eq!(pixel(&rgb, w, 288, 192), [255, 0, 0]);
 }
 
@@ -6755,7 +7140,14 @@ fn usebgfill_rect_samples_page_gradient_at_the_same_pixels() {
     );
     assert_eq!(w, w_bg);
     assert_eq!(pixel(&rgb, w, 4, 4), [255, 0, 0]);
-    for (x, y) in [(120u32, 120u32), (288, 192), (450, 250), (96, 192), (288, 96), (288, 287)] {
+    for (x, y) in [
+        (120u32, 120u32),
+        (288, 192),
+        (450, 250),
+        (96, 192),
+        (288, 96),
+        (288, 287),
+    ] {
         assert_eq!(
             pixel(&rgb, w, x, y),
             pixel(&page, w_bg, x, y),
@@ -6763,8 +7155,6 @@ fn usebgfill_rect_samples_page_gradient_at_the_same_pixels() {
         );
     }
 }
-
-
 
 fn with_front_rot(xml: String, rot: &str) -> String {
     let blocks = find_sp_blocks(&xml);
@@ -6784,12 +7174,7 @@ fn with_front_rot(xml: String, rot: &str) -> String {
     format!("{}{}{}", &xml[..start], block, &xml[end..])
 }
 
-fn export_usebgfill_rot(
-    tag: &str,
-    prst: &str,
-    use_bg: bool,
-    rot: &str,
-) -> (u32, Vec<u8>) {
+fn export_usebgfill_rot(tag: &str, prst: &str, use_bg: bool, rot: &str) -> (u32, Vec<u8>) {
     let src = two_shape_src(tag);
     let mid = tmp(&format!("{tag}-bg"));
     run_ok(json!({
@@ -6848,7 +7233,6 @@ fn usebgfill_rotated_without_flag_does_not_punch_the_underlay() {
     let (w, rgb) = export_usebgfill_rot("ctrl-empty-rot30-rect", "rect", false, "1800000");
     assert_eq!(pixel(&rgb, w, 288, 192), [255, 0, 0]);
 }
-
 
 fn hide_shape_cnvpr(xml: String) -> String {
     let key = "<p:nvSpPr>";
@@ -6969,9 +7353,13 @@ fn ink_bbox(rgb: &[u8], w: u32, bg: [u8; 3]) -> (i32, i32, i32, i32) {
 fn shape_text_wrap_none_stays_on_one_line() {
     let src = text_shape_deck("tx-wrap-src", "HHHHHHHHHHHHHHHHHHHHHHHH");
     let square_p = tmp("tx-wrap-square");
-    rewrite_slide(&src, &square_p, |xml| shrink_text_box_and_wrap(xml, 1828800, "square"));
+    rewrite_slide(&src, &square_p, |xml| {
+        shrink_text_box_and_wrap(xml, 1828800, "square")
+    });
     let none_p = tmp("tx-wrap-none");
-    rewrite_slide(&src, &none_p, |xml| shrink_text_box_and_wrap(xml, 1828800, "none"));
+    rewrite_slide(&src, &none_p, |xml| {
+        shrink_text_box_and_wrap(xml, 1828800, "none")
+    });
     let (w, square) = export_slide_png(&square_p, "tx-wrap-square-out");
     let (w2, none) = export_slide_png(&none_p, "tx-wrap-none-out");
     assert_eq!(w, w2);
@@ -7007,9 +7395,6 @@ fn shape_text_alpha_differs_from_opaque_and_black() {
     assert_ne!(dim, black, "translucent red should not fall back to black");
     assert_ne!(dim, red, "alpha 50000 should differ from opaque red");
 }
-
-
-
 
 fn assert_page(path: &Path, color: [u8; 3]) {
     let out = tmp("theme-png").with_extension("png");
@@ -7067,7 +7452,6 @@ fn rewrite_named(src: &Path, dst: &Path, mut edit: impl FnMut(&str, String) -> S
     }
     std::fs::write(dst, out.into_inner()).unwrap();
 }
-
 
 fn add_slide_png(src: &Path, dst: &Path, media_name: &str, rel_id: &str, png: &[u8]) -> PathBuf {
     let media_part = format!("ppt/media/{media_name}");
@@ -8955,12 +9339,7 @@ fn overlapping_merges_still_export() {
     rewrite_slide(&deck, &painted, |xml| {
         mark_tc_attrs(
             xml,
-            &[
-                "",
-                "rowSpan=\"2\"",
-                "gridSpan=\"2\"",
-                "vMerge=\"1\"",
-            ],
+            &["", "rowSpan=\"2\"", "gridSpan=\"2\"", "vMerge=\"1\""],
         )
     });
     let out = tmp("merge-overlap.png").with_extension("png");
@@ -9100,7 +9479,6 @@ fn with_pic_xfrm_attrs(xml: String, extra: &str) -> String {
     out
 }
 
-
 fn with_pic_blip_fill_choice(xml: String, choice: &str) -> String {
     let Some(pic) = xml.find("<p:pic") else {
         panic!("缺少 p:pic");
@@ -9165,7 +9543,6 @@ fn export_picture_fill_xfrm(
     }));
     decode_png(&std::fs::read(&out).unwrap())
 }
-
 
 fn export_picture_xfrm(
     png: &[u8],
@@ -9451,11 +9828,7 @@ fn tiled_picture_quarter_turn_is_drawn() {
     let cy = y0 + h / 2;
     let nx = cx - h / 2;
     let ny = cy - w / 2;
-    assert_ne!(
-        pixel(&rgb, pw, cx, cy),
-        bg,
-        "旋转后中心应有平铺色"
-    );
+    assert_ne!(pixel(&rgb, pw, cx, cy), bg, "旋转后中心应有平铺色");
     // 20x20 四色块在 80x40 框里至少重复一次，旋转后的新框里应能看到多于一种源色。
     let mut seen = std::collections::BTreeSet::new();
     for y in ny + 4..ny + w - 4 {
@@ -9516,10 +9889,7 @@ fn tiled_picture_mirrors_horizontally() {
         "水平翻转后左上内侧应是源图右上绿"
     );
     assert_ne!(pixel(&rgb, pw, x0 + 25, y0 + 5), bg, "平铺应在框内重复");
-    assert_eq!(
-        pixel(&rgb, pw, x0.saturating_sub(2), y0 + 5),
-        bg
-    );
+    assert_eq!(pixel(&rgb, pw, x0.saturating_sub(2), y0 + 5), bg);
 }
 
 /// 带会移动 fillRect 的 p:pic 旋转后仍画出，内缩区有图，旋转后外框两端露出页底。
@@ -9547,11 +9917,7 @@ fn inset_fillrect_picture_quarter_turn_is_drawn() {
     let cx = x0 + w / 2;
     let cy = y0 + h / 2;
     let ny = cy - w / 2;
-    assert_ne!(
-        pixel(&rgb, pw, cx, cy),
-        bg,
-        "内缩填充旋转后中心应有图"
-    );
+    assert_ne!(pixel(&rgb, pw, cx, cy), bg, "内缩填充旋转后中心应有图");
     // 未旋转时左右各内缩 25%（20px），旋转 90 度后这些边落到新框上下两端。
     assert_eq!(
         pixel(&rgb, pw, cx, ny + 5),
@@ -9569,7 +9935,6 @@ fn inset_fillrect_picture_quarter_turn_is_drawn() {
         "未旋转外框左侧中点应露出页底"
     );
 }
-
 
 fn raster_fixture(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -10019,13 +10384,26 @@ fn line_inv_is_drawn_bottom_left_to_top_right() {
     let (w, _h, rgb) = decode_rgb(&std::fs::read(&out).unwrap());
     let bg = [0xAA, 0xBB, 0xCC];
     assert_eq!(pixel(&rgb, w, 200, 104), bg, "top-left stays background");
-    assert_eq!(pixel(&rgb, w, 280, 184), bg, "bottom-right stays background");
+    assert_eq!(
+        pixel(&rgb, w, 280, 184),
+        bg,
+        "bottom-right stays background"
+    );
     let tr = pixel(&rgb, w, 280, 104);
     let bl = pixel(&rgb, w, 200, 184);
     let mid = pixel(&rgb, w, 240, 144);
-    assert!(tr[0] < 40 && tr[1] < 40 && tr[2] < 40, "top-right is the line: {tr:?}");
-    assert!(bl[0] < 40 && bl[1] < 40 && bl[2] < 40, "bottom-left is the line: {bl:?}");
-    assert!(mid[0] < 40 && mid[1] < 40 && mid[2] < 40, "center is the line: {mid:?}");
+    assert!(
+        tr[0] < 40 && tr[1] < 40 && tr[2] < 40,
+        "top-right is the line: {tr:?}"
+    );
+    assert!(
+        bl[0] < 40 && bl[1] < 40 && bl[2] < 40,
+        "bottom-left is the line: {bl:?}"
+    );
+    assert!(
+        mid[0] < 40 && mid[1] < 40 && mid[2] < 40,
+        "center is the line: {mid:?}"
+    );
 }
 
 fn two_solid_rects_deck(tag: &str, right_fill: &str) -> PathBuf {
@@ -10094,7 +10472,10 @@ fn inject_effect_in_last_sp(xml: String, inner: &str) -> String {
     let end = start + rel + "</p:sp>".len();
     let mut block = xml[start..end].to_string();
     if let Some(p) = block.find("<a:effectLst/>") {
-        block.replace_range(p..p + "<a:effectLst/>".len(), &format!("<a:effectLst>{inner}</a:effectLst>"));
+        block.replace_range(
+            p..p + "<a:effectLst/>".len(),
+            &format!("<a:effectLst>{inner}</a:effectLst>"),
+        );
     } else if let Some(p) = block.find("<a:effectLst>") {
         let at = p + "<a:effectLst>".len();
         block.insert_str(at, inner);
@@ -10136,12 +10517,22 @@ fn inject_blip_child(xml: String, child: &str) -> String {
 fn unknown_effectlst_child_is_skipped_and_the_slide_still_exports() {
     let mid = two_solid_rects_deck("unk-fx", "2244CC");
     let deck = tmp("unk-fx-deck");
-    rewrite_slide(&mid, &deck, |xml| inject_effect_in_last_sp(xml, "<a:notARealFx/>"));
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_effect_in_last_sp(xml, "<a:notARealFx/>")
+    });
     let (w, rgb) = export_slide_png(&deck, "unk-fx-out");
     let page = rgb_at(0xAABBCC);
     assert_eq!(pixel(&rgb, w, 50, 50), page);
-    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00], "green rect still paints");
-    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC], "blue rect still paints");
+    assert_eq!(
+        pixel(&rgb, w, 240, 144),
+        [0x00, 0xAA, 0x00],
+        "green rect still paints"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 336, 144),
+        [0x22, 0x44, 0xCC],
+        "blue rect still paints"
+    );
 }
 
 #[test]
@@ -10159,8 +10550,16 @@ fn known_outer_shadow_is_kept_when_an_unknown_effectlst_child_is_skipped() {
         )
     });
     let (w, rgb) = export_slide_png(&deck, "shdw-unk-fx-out");
-    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00], "green rect still paints");
-    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC], "blue fill still paints");
+    assert_eq!(
+        pixel(&rgb, w, 240, 144),
+        [0x00, 0xAA, 0x00],
+        "green rect still paints"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 336, 144),
+        [0x22, 0x44, 0xCC],
+        "blue fill still paints"
+    );
     assert_eq!(
         pixel(&rgb, w, 384, 192),
         over_black(rgb_at(0xAABBCC), 102),
@@ -10172,7 +10571,9 @@ fn known_outer_shadow_is_kept_when_an_unknown_effectlst_child_is_skipped() {
 fn effectlst_grayscale_is_ignored_and_the_fill_stays_as_is() {
     let mid = two_solid_rects_deck("fx-grayscl", "CC2244");
     let deck = tmp("fx-grayscl-deck");
-    rewrite_slide(&mid, &deck, |xml| inject_effect_in_last_sp(xml, "<a:grayscl/>"));
+    rewrite_slide(&mid, &deck, |xml| {
+        inject_effect_in_last_sp(xml, "<a:grayscl/>")
+    });
     let (w, rgb) = export_slide_png(&deck, "fx-grayscl-out");
     assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
     assert_eq!(
@@ -10260,8 +10661,16 @@ fn unknown_blip_color_transform_is_skipped_and_the_slide_still_exports() {
     let deck = tmp("unk-blip-deck");
     rewrite_slide(&mid, &deck, |xml| inject_blip_child(xml, "<a:notABlipFx/>"));
     let (w, rgb) = export_slide_png(&deck, "unk-blip-out");
-    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00], "green rect still paints");
-    assert_eq!(pixel(&rgb, w, 336, 144), [0xCC, 0x22, 0x44], "picture still paints");
+    assert_eq!(
+        pixel(&rgb, w, 240, 144),
+        [0x00, 0xAA, 0x00],
+        "green rect still paints"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 336, 144),
+        [0xCC, 0x22, 0x44],
+        "picture still paints"
+    );
 }
 
 #[test]
@@ -10274,8 +10683,16 @@ fn unknown_sptree_child_is_skipped_and_the_slide_still_exports() {
     let (w, rgb) = export_slide_png(&deck, "unk-sptree-out");
     let page = rgb_at(0xAABBCC);
     assert_eq!(pixel(&rgb, w, 50, 50), page);
-    assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00], "green rect still paints");
-    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC], "blue rect still paints");
+    assert_eq!(
+        pixel(&rgb, w, 240, 144),
+        [0x00, 0xAA, 0x00],
+        "green rect still paints"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 336, 144),
+        [0x22, 0x44, 0xCC],
+        "blue rect still paints"
+    );
 }
 
 fn outer_shdw_color_xml(color_inner: &str) -> String {
@@ -10345,7 +10762,10 @@ fn outer_shadow_srgb_lummod_tints_the_shadow_and_keeps_the_fill() {
     let sh = pixel(&rgb, w, 384, 192);
     let unmod = over([0xAA, 0xBB, 0xCC], [0x22, 0x44, 0xCC], 102);
     assert_ne!(sh, rgb_at(0xAABBCC), "shadow is visible: {sh:?}");
-    assert_ne!(sh, unmod, "lumMod changes the shadow away from the unmodulated color: {sh:?}");
+    assert_ne!(
+        sh, unmod,
+        "lumMod changes the shadow away from the unmodulated color: {sh:?}"
+    );
 }
 
 #[test]
@@ -10359,7 +10779,11 @@ fn inner_shadow_lummod_is_drawn_and_does_not_fail_the_slide() {
         ),
     );
     assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
-    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC], "fill away from the inset stays");
+    assert_eq!(
+        pixel(&rgb, w, 336, 144),
+        [0x22, 0x44, 0xCC],
+        "fill away from the inset stays"
+    );
     let corners = [
         pixel(&rgb, w, 288, 96),
         pixel(&rgb, w, 383, 96),
@@ -10380,10 +10804,22 @@ fn soft_edge_with_extlst_child_is_still_drawn() {
         r#"<a:softEdge rad="50800"><a:extLst/></a:softEdge>"#,
     );
     assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
-    assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC], "center fill stays");
+    assert_eq!(
+        pixel(&rgb, w, 336, 144),
+        [0x22, 0x44, 0xCC],
+        "center fill stays"
+    );
     let edge = pixel(&rgb, w, 288, 144);
-    assert_ne!(edge, [0x22, 0x44, 0xCC], "soft edge feathers the box edge: {edge:?}");
-    assert_ne!(edge, rgb_at(0xAABBCC), "soft edge is not a hard crop: {edge:?}");
+    assert_ne!(
+        edge,
+        [0x22, 0x44, 0xCC],
+        "soft edge feathers the box edge: {edge:?}"
+    );
+    assert_ne!(
+        edge,
+        rgb_at(0xAABBCC),
+        "soft edge is not a hard crop: {edge:?}"
+    );
 }
 
 #[test]
@@ -10418,7 +10854,11 @@ fn glow_lummod_is_drawn_and_does_not_fail_the_slide() {
     assert_eq!(pixel(&rgb, w, 240, 144), [0x00, 0xAA, 0x00]);
     assert_eq!(pixel(&rgb, w, 336, 144), [0x22, 0x44, 0xCC]);
     let fringe = pixel(&rgb, w, 384, 144);
-    assert_ne!(fringe, rgb_at(0xAABBCC), "glow tints the fringe: {fringe:?}");
+    assert_ne!(
+        fringe,
+        rgb_at(0xAABBCC),
+        "glow tints the fringe: {fringe:?}"
+    );
 }
 
 fn patt_fill_xml(prst: &str, fg: &str, bg: &str) -> String {
@@ -10680,10 +11120,7 @@ fn pattern_foreground_prst_clr_is_drawn() {
     let mid = pattern_rect_deck("patt-prst-mid", "ltHorz", "FF0000", "FFFFFF", 32, 24);
     let deck = tmp("patt-prst");
     rewrite_slide(&mid, &deck, |xml| {
-        xml.replace(
-            r#"<a:srgbClr val="FF0000"/>"#,
-            r#"<a:prstClr val="red"/>"#,
-        )
+        xml.replace(r#"<a:srgbClr val="FF0000"/>"#, r#"<a:prstClr val="red"/>"#)
     });
     let (w, rgb) = export_slide_png(&deck, "patt-prst-out");
     assert_eq!(pixel(&rgb, w, 192, 96), [0xFF, 0x00, 0x00]);
@@ -10792,17 +11229,28 @@ fn pattern_page_background_and_table_cell_are_drawn() {
     assert_eq!(pixel(&rgb, w, 190, 94), page);
 }
 
-
 /// 形状描边上的 ltHorz 图案会画，不再因非实线 solidFill 整页失败。
 #[test]
 fn shape_pattern_stroke_is_drawn_on_a_rect() {
-    let mid = lined_shape_deck("ln-patt-rect-mid", "rect", 1_828_800, 914_400, 80, 40, 38100);
+    let mid = lined_shape_deck(
+        "ln-patt-rect-mid",
+        "rect",
+        1_828_800,
+        914_400,
+        80,
+        40,
+        38100,
+    );
     let deck = rewrite_ln_fill(&mid, "ln-patt-rect", LN_PATT_LT_HORZ);
     let (w, rgb) = export_slide_png(&deck, "ln-patt-rect-out");
     assert_eq!(w, 1280);
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
-    assert_eq!(pixel(&rgb, w, 232, 116), fill, "fill center stays the solid fill");
+    assert_eq!(
+        pixel(&rgb, w, 232, 116),
+        fill,
+        "fill center stays the solid fill"
+    );
     assert_eq!(pixel(&rgb, w, 50, 50), page, "far pixel stays the page");
     let (ink, red, white) = count_stroke_ink(&rgb, w, 186, 90, 276, 140, fill, page);
     assert!(ink >= 40, "pattern stroke should leave ink ink={ink}");
@@ -10816,7 +11264,15 @@ fn shape_pattern_stroke_is_drawn_on_a_rect() {
 /// 椭圆描边上的图案同样会画。
 #[test]
 fn shape_pattern_stroke_is_drawn_on_an_ellipse() {
-    let mid = lined_shape_deck("ln-patt-ell-mid", "ellipse", 1_828_800, 914_400, 80, 40, 38100);
+    let mid = lined_shape_deck(
+        "ln-patt-ell-mid",
+        "ellipse",
+        1_828_800,
+        914_400,
+        80,
+        40,
+        38100,
+    );
     let deck = rewrite_ln_fill(&mid, "ln-patt-ell", LN_PATT_LT_HORZ);
     let (w, rgb) = export_slide_png(&deck, "ln-patt-ell-out");
     let page = rgb_at(0xAABBCC);
@@ -10824,7 +11280,10 @@ fn shape_pattern_stroke_is_drawn_on_an_ellipse() {
     assert_eq!(pixel(&rgb, w, 232, 116), fill, "ellipse fill center");
     assert_eq!(pixel(&rgb, w, 50, 50), page);
     let (ink, red, white) = count_stroke_ink(&rgb, w, 186, 90, 276, 140, fill, page);
-    assert!(ink >= 30, "ellipse pattern stroke should leave ink ink={ink}");
+    assert!(
+        ink >= 30,
+        "ellipse pattern stroke should leave ink ink={ink}"
+    );
     assert!(red >= 5, "ellipse pattern stroke should show red red={red}");
     assert!(
         white >= 3 || red >= 15,
@@ -10835,15 +11294,29 @@ fn shape_pattern_stroke_is_drawn_on_an_ellipse() {
 /// 三角形等已列出预设的描边图案会画。
 #[test]
 fn shape_pattern_stroke_is_drawn_on_a_triangle() {
-    let mid = lined_shape_deck("ln-patt-tri-mid", "triangle", 1_828_800, 914_400, 80, 40, 38100);
+    let mid = lined_shape_deck(
+        "ln-patt-tri-mid",
+        "triangle",
+        1_828_800,
+        914_400,
+        80,
+        40,
+        38100,
+    );
     let deck = rewrite_ln_fill(&mid, "ln-patt-tri", LN_PATT_LT_HORZ);
     let (w, rgb) = export_slide_png(&deck, "ln-patt-tri-out");
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
     assert_eq!(pixel(&rgb, w, 50, 50), page);
     let (ink, red, white) = count_stroke_ink(&rgb, w, 186, 90, 276, 140, fill, page);
-    assert!(ink >= 20, "triangle pattern stroke should leave ink ink={ink}");
-    assert!(red >= 3, "triangle pattern stroke should show red red={red}");
+    assert!(
+        ink >= 20,
+        "triangle pattern stroke should leave ink ink={ink}"
+    );
+    assert!(
+        red >= 3,
+        "triangle pattern stroke should show red red={red}"
+    );
     assert!(
         white >= 2 || red >= 10,
         "triangle pattern stroke should not stay a solid black line red={red} white={white}"
@@ -10853,18 +11326,37 @@ fn shape_pattern_stroke_is_drawn_on_a_triangle() {
 /// 形状描边上的半透明纯色会画，不再因 alpha 整页失败。
 #[test]
 fn shape_translucent_stroke_is_drawn_on_a_rect() {
-    let mid = lined_shape_deck("ln-alpha-rect-mid", "rect", 1_828_800, 914_400, 80, 40, 38100);
+    let mid = lined_shape_deck(
+        "ln-alpha-rect-mid",
+        "rect",
+        1_828_800,
+        914_400,
+        80,
+        40,
+        38100,
+    );
     let deck = rewrite_ln_fill(&mid, "ln-alpha-rect", LN_SOLID_BLACK_HALF);
     let (w, rgb) = export_slide_png(&deck, "ln-alpha-rect-out");
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
-    assert_eq!(pixel(&rgb, w, 232, 116), fill, "fill center stays the solid fill");
+    assert_eq!(
+        pixel(&rgb, w, 232, 116),
+        fill,
+        "fill center stays the solid fill"
+    );
     assert_eq!(pixel(&rgb, w, 50, 50), page);
     // 中心对齐 4px 描边，框外沿叠在页底上，不应是纯黑或页底本身。
     let edge = pixel(&rgb, w, 192, 94);
-    assert_ne!(edge, page, "translucent stroke should tint the page {edge:?}");
+    assert_ne!(
+        edge, page,
+        "translucent stroke should tint the page {edge:?}"
+    );
     assert_ne!(edge, fill, "outer stroke should not be the fill {edge:?}");
-    assert_ne!(edge, [0, 0, 0], "stroke should not be opaque black {edge:?}");
+    assert_ne!(
+        edge,
+        [0, 0, 0],
+        "stroke should not be opaque black {edge:?}"
+    );
     assert!(
         edge[0] < page[0] && edge[1] < page[1] && edge[2] < page[2],
         "half-black over the page should darken it {edge:?}"
@@ -10874,12 +11366,24 @@ fn shape_translucent_stroke_is_drawn_on_a_rect() {
 /// 形状描边上的两停点线性渐变会画。
 #[test]
 fn shape_gradient_stroke_is_drawn_on_a_rect() {
-    let mid = lined_shape_deck("ln-grad-rect-mid", "rect", 1_828_800, 914_400, 80, 40, 38100);
+    let mid = lined_shape_deck(
+        "ln-grad-rect-mid",
+        "rect",
+        1_828_800,
+        914_400,
+        80,
+        40,
+        38100,
+    );
     let deck = rewrite_ln_fill(&mid, "ln-grad-rect", LN_LINE_GRAD);
     let (w, rgb) = export_slide_png(&deck, "ln-grad-rect-out");
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
-    assert_eq!(pixel(&rgb, w, 232, 116), fill, "fill center stays the solid fill");
+    assert_eq!(
+        pixel(&rgb, w, 232, 116),
+        fill,
+        "fill center stays the solid fill"
+    );
     assert_eq!(pixel(&rgb, w, 50, 50), page);
     let mut ink = 0u32;
     let mut warm = 0u32;
@@ -10903,7 +11407,8 @@ fn shape_gradient_stroke_is_drawn_on_a_rect() {
 }
 
 const LN_PATT_LT_HORZ: &str = r#"<a:pattFill prst="ltHorz"><a:fgClr><a:srgbClr val="FF0000"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill>"#;
-const LN_SOLID_BLACK_HALF: &str = r#"<a:solidFill><a:srgbClr val="000000"><a:alpha val="50000"/></a:srgbClr></a:solidFill>"#;
+const LN_SOLID_BLACK_HALF: &str =
+    r#"<a:solidFill><a:srgbClr val="000000"><a:alpha val="50000"/></a:srgbClr></a:solidFill>"#;
 const LN_LINE_GRAD: &str = concat!(
     r#"<a:gradFill><a:gsLst>"#,
     r#"<a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs>"#,
@@ -11019,11 +11524,18 @@ fn count_stroke_ink(
     (ink, red, white)
 }
 
-
 /// 非直角旋转矩形带不透明描边不再整页失败；中心仍是填充，描边可见。
 #[test]
 fn rotated_rect_with_a_solid_stroke_still_exports() {
-    let mid = lined_shape_deck("rot-ln-solid-mid", "rect", 1_828_800, 914_400, 80, 40, 38100);
+    let mid = lined_shape_deck(
+        "rot-ln-solid-mid",
+        "rect",
+        1_828_800,
+        914_400,
+        80,
+        40,
+        38100,
+    );
     let deck = tmp("rot-ln-solid");
     rewrite_slide(&mid, &deck, |xml| set_first_xfrm_rot(&xml, 2_700_000));
     let (w, rgb) = export_slide_png(&deck, "rot-ln-solid-out");
@@ -11047,7 +11559,10 @@ fn rotated_rect_with_a_solid_stroke_still_exports() {
         }
     }
     assert!(ink >= 20, "rotated solid stroke should leave ink ink={ink}");
-    assert!(dark >= 10, "rotated solid stroke should show black dark={dark} ink={ink}");
+    assert!(
+        dark >= 10,
+        "rotated solid stroke should show black dark={dark} ink={ink}"
+    );
 }
 
 /// 非直角旋转矩形上的图案描边会画，不再整页失败。
@@ -11063,7 +11578,10 @@ fn rotated_rect_pattern_stroke_is_drawn() {
     assert_eq!(pixel(&rgb, w, 232, 116), fill, "rotated fill center");
     assert_eq!(pixel(&rgb, w, 50, 50), page);
     let (ink, red, white) = count_stroke_ink(&rgb, w, 170, 70, 300, 170, fill, page);
-    assert!(ink >= 20, "rotated pattern stroke should leave ink ink={ink}");
+    assert!(
+        ink >= 20,
+        "rotated pattern stroke should leave ink ink={ink}"
+    );
     assert!(red >= 3, "rotated pattern stroke should show red red={red}");
     assert!(
         white >= 2 || red >= 10,
@@ -11074,7 +11592,15 @@ fn rotated_rect_pattern_stroke_is_drawn() {
 /// 形状描边上的图片填充会画，不再跳过。
 #[test]
 fn shape_blip_stroke_is_drawn_on_a_rect() {
-    let mid = lined_shape_deck("ln-blip-rect-mid", "rect", 1_828_800, 914_400, 80, 40, 38100);
+    let mid = lined_shape_deck(
+        "ln-blip-rect-mid",
+        "rect",
+        1_828_800,
+        914_400,
+        80,
+        40,
+        38100,
+    );
     let with_png = add_slide_png(
         &mid,
         &tmp("ln-blip-rect-media"),
@@ -11090,7 +11616,11 @@ fn shape_blip_stroke_is_drawn_on_a_rect() {
     let (w, rgb) = export_slide_png(&deck, "ln-blip-rect-out");
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
-    assert_eq!(pixel(&rgb, w, 232, 116), fill, "fill center stays the solid fill");
+    assert_eq!(
+        pixel(&rgb, w, 232, 116),
+        fill,
+        "fill center stays the solid fill"
+    );
     assert_eq!(pixel(&rgb, w, 50, 50), page);
     let mut blue = 0u32;
     for y in 90..140 {
@@ -11101,7 +11631,10 @@ fn shape_blip_stroke_is_drawn_on_a_rect() {
             }
         }
     }
-    assert!(blue >= 10, "shape blip stroke should show the blue poster blue={blue}");
+    assert!(
+        blue >= 10,
+        "shape blip stroke should show the blue poster blue={blue}"
+    );
 }
 
 fn set_first_xfrm_rot(xml: &str, rot: i64) -> String {
@@ -11317,7 +11850,11 @@ fn effect_lst_blur_and_fill_overlay_are_drawn_on_a_rect() {
     let (w, rgb) = export_slide_png(&deck, "lst-overlay-out");
     let page = rgb_at(0xAABBCC);
     let over = rgb_at(0xFF0000);
-    assert_eq!(pixel(&rgb, w, 192, 96), over, "opaque fillOverlay should replace the fill");
+    assert_eq!(
+        pixel(&rgb, w, 192, 96),
+        over,
+        "opaque fillOverlay should replace the fill"
+    );
     assert_eq!(pixel(&rgb, w, 271, 135), over);
     assert_eq!(pixel(&rgb, w, 191, 96), page);
 
@@ -11331,9 +11868,16 @@ fn effect_lst_blur_and_fill_overlay_are_drawn_on_a_rect() {
     });
     let (w, rgb) = export_slide_png(&deck, "lst-blur-out");
     let fill = rgb_at(0x112233);
-    assert_eq!(pixel(&rgb, w, 220, 110), fill, "blur should keep the fill center");
+    assert_eq!(
+        pixel(&rgb, w, 220, 110),
+        fill,
+        "blur should keep the fill center"
+    );
     let leaked = pixel(&rgb, w, 188, 96);
-    assert_ne!(leaked, page, "grow blur should leak past the hard left edge");
+    assert_ne!(
+        leaked, page,
+        "grow blur should leak past the hard left edge"
+    );
     assert_ne!(leaked, fill);
 }
 
@@ -11860,7 +12404,10 @@ fn rect_isometric_extrusion_is_drawn() {
     let fill = rgb_at(0x112233);
     assert_eq!(w, 1280);
     let front = pixel(&rgb, w, 232, 136);
-    assert_ne!(front, page, "projected front face should be visible {front:?}");
+    assert_ne!(
+        front, page,
+        "projected front face should be visible {front:?}"
+    );
     // isometricOffAxis1Right 把左侧面和顶面转到可见：左侧约 x=180，上方约 y=85。
     let side = pixel(&rgb, w, 180, 136);
     assert_ne!(side, page, "left extrusion side should be visible {side:?}");
@@ -11952,7 +12499,11 @@ fn rect_bottom_bevel_front_tints_face_without_an_edge() {
     );
     // Front camera hides bevelB, so the box should not grow.
     assert_eq!(pixel(&rgb, w, 191, 136), page, "left of the box stays page");
-    assert_eq!(pixel(&rgb, w, 272, 136), page, "right of the box stays page");
+    assert_eq!(
+        pixel(&rgb, w, 272, 136),
+        page,
+        "right of the box stays page"
+    );
 }
 
 #[test]
@@ -12051,7 +12602,6 @@ fn connector_isometric_extrusion_is_drawn() {
     );
 }
 
-
 fn shape3d_camera_rot_xml() -> &'static str {
     concat!(
         r#"<a:scene3d><a:camera prst="orthographicFront">"#,
@@ -12103,7 +12653,11 @@ fn replace_cxn_ln_fill(block: &str, fill_xml: &str) -> String {
     format!("{}{}{}", &block[..start], fill_xml, &block[end..])
 }
 
-fn map_cxn_rewrite(mid: &std::path::Path, tag: &str, f: impl FnOnce(&str) -> String) -> std::path::PathBuf {
+fn map_cxn_rewrite(
+    mid: &std::path::Path,
+    tag: &str,
+    f: impl FnOnce(&str) -> String,
+) -> std::path::PathBuf {
     let deck = tmp(tag);
     rewrite_slide(mid, &deck, |xml| map_cxn_sp(xml, f));
     deck
@@ -12135,9 +12689,20 @@ fn connector_shape_fill_is_ignored_and_matches_a_plain_stroke() {
     let (w, rgb) = export_slide_png(&filled, "cxn-spfill-red-out");
     assert_eq!(w, 1280);
     assert_eq!(w_plain, 1280);
-    assert_eq!(rgb, rgb_plain, "shape fill on a connector must not change pixels");
-    assert_eq!(pixel(&rgb, w, 200, 96), [0, 0, 0], "connector body stays black");
-    assert_eq!(pixel(&rgb, w, 200, 90), rgb_at(0xAABBCC), "page is not filled red");
+    assert_eq!(
+        rgb, rgb_plain,
+        "shape fill on a connector must not change pixels"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 200, 96),
+        [0, 0, 0],
+        "connector body stays black"
+    );
+    assert_eq!(
+        pixel(&rgb, w, 200, 90),
+        rgb_at(0xAABBCC),
+        "page is not filled red"
+    );
 }
 
 #[test]
@@ -12156,7 +12721,11 @@ fn bent_and_curved_connector_shape_fills_still_export() {
         let (w, rgb) = export_slide_png(&filled, &format!("{tag}-out"));
         assert_eq!(w, 1280);
         let page = rgb_at(0xAABBCC);
-        assert_eq!(pixel(&rgb, w, 50, 50), page, "{tag} far pixel stays the page");
+        assert_eq!(
+            pixel(&rgb, w, 50, 50),
+            page,
+            "{tag} far pixel stays the page"
+        );
         let mut ink = 0u32;
         let mut red = 0u32;
         for y in 90..180 {
@@ -12239,7 +12808,6 @@ fn bent_connector_linear_gradient_stroke_shows_red_and_yellow() {
     );
 }
 
-
 fn glow_xml(rad: &str, color_xml: &str) -> String {
     format!(r#"<a:glow rad="{rad}">{color_xml}</a:glow>"#)
 }
@@ -12316,7 +12884,10 @@ fn connector_pattern_and_blip_strokes_are_painted() {
             blue += 1;
         }
     }
-    assert!(blue >= 20, "blip stroke should show the blue poster blue={blue}");
+    assert!(
+        blue >= 20,
+        "blip stroke should show the blue poster blue={blue}"
+    );
 }
 
 #[test]
@@ -13353,7 +13924,11 @@ fn export_rect_cmpd(tag: &str, cmpd: &str, kids: &str) -> (u32, Vec<u8>) {
 #[test]
 fn rect_double_compound_paints_two_tracks() {
     let (w, rgb) = export_rect_cmpd("rect-cmpd-dbl", "dbl", "");
-    assert_eq!(pixel(&rgb, w, 288, 192), [0xEE, 0xF6, 0xFF], "fill should stay");
+    assert_eq!(
+        pixel(&rgb, w, 288, 192),
+        [0xEE, 0xF6, 0xFF],
+        "fill should stay"
+    );
     let runs = red_runs_on_col(&rgb, w, 110, 80, 160);
     assert!(
         runs.len() >= 2,
@@ -13362,7 +13937,10 @@ fn rect_double_compound_paints_two_tracks() {
     let (a0, a1) = runs[0];
     let (b0, b1) = runs[1];
     assert!(b0 > a1 + 1, "tracks should have a gap, runs={runs:?}");
-    assert!(a1 + 1 - a0 >= 1 && b1 + 1 - b0 >= 1, "tracks too thin, runs={runs:?}");
+    assert!(
+        a1 + 1 - a0 >= 1 && b1 + 1 - b0 >= 1,
+        "tracks too thin, runs={runs:?}"
+    );
 }
 
 #[test]
@@ -13461,7 +14039,11 @@ fn export_ellipse_cmpd(tag: &str, cmpd: &str) -> (u32, Vec<u8>) {
 #[test]
 fn ellipse_double_compound_paints_two_concentric_rings() {
     let (w, rgb) = export_ellipse_cmpd("ellipse-cmpd-dbl-rings", "dbl");
-    assert_eq!(pixel(&rgb, w, 288, 192), [0xEE, 0xF6, 0xFF], "fill should stay");
+    assert_eq!(
+        pixel(&rgb, w, 288, 192),
+        [0xEE, 0xF6, 0xFF],
+        "fill should stay"
+    );
     // Mid-width vertical scan should hit outer/inner at the top and again at the bottom.
     let runs = red_runs_on_col(&rgb, w, 288, 80, 310);
     assert!(
@@ -13524,9 +14106,8 @@ fn table_double_compound_corner_has_gutter_window() {
     let mut found = false;
     for y in 93..100 {
         for x in 93..100 {
-            let hole = (0..2).all(|dy| {
-                (0..2).all(|dx| !is_red_stroke(pixel(&rgb, w, x + dx, y + dy)))
-            });
+            let hole =
+                (0..2).all(|dy| (0..2).all(|dx| !is_red_stroke(pixel(&rgb, w, x + dx, y + dy))));
             if !hole {
                 continue;
             }
@@ -13615,8 +14196,16 @@ fn line_shape_triangle_ends_are_wider_than_the_shaft() {
     let mid_x = (min_x + max_x) / 2;
     let end_h = red.iter().filter(|p| p.0 + 20 >= max_x).map(|p| p.1);
     let mid_h = red.iter().filter(|p| p.0.abs_diff(mid_x) <= 8).map(|p| p.1);
-    let end_span = end_h.clone().max().unwrap_or(0).saturating_sub(end_h.min().unwrap_or(0));
-    let mid_span = mid_h.clone().max().unwrap_or(0).saturating_sub(mid_h.min().unwrap_or(0));
+    let end_span = end_h
+        .clone()
+        .max()
+        .unwrap_or(0)
+        .saturating_sub(end_h.min().unwrap_or(0));
+    let mid_span = mid_h
+        .clone()
+        .max()
+        .unwrap_or(0)
+        .saturating_sub(mid_h.min().unwrap_or(0));
     assert!(
         end_span + 4 >= mid_span && end_span >= 8,
         "tail triangle should be at least as tall as the shaft, end={end_span} mid={mid_span} n={}",
@@ -14445,7 +15034,9 @@ fn keep_lin_and_add_path(xml: String) -> String {
     };
     let mut out = String::new();
     out.push_str(&xml[..end]);
-    out.push_str(r#"<a:path path="circle"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path>"#);
+    out.push_str(
+        r#"<a:path path="circle"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path>"#,
+    );
     out.push_str(&xml[end..]);
     out
 }
@@ -14734,7 +15325,6 @@ fn path_shape_gradient_is_painted_on_rotated_triangle() {
     assert_eq!(pixel(&rgb, w, 50, 50), page);
 }
 
-
 #[test]
 fn path_gradients_keep_mid_stops_and_many_stops() {
     let page = rgb_at(0xAABBCC);
@@ -14750,12 +15340,18 @@ fn path_gradients_keep_mid_stops_and_many_stops() {
     let mid_ring = pixel(&rgb, w, 240, 120);
     let near_edge = pixel(&rgb, w, 240, 100);
     assert_ne!(center, page, "circle path mid-stop center {center:?}");
-    assert!(center[0] > 200 && center[1] < 80, "center should stay red {center:?}");
+    assert!(
+        center[0] > 200 && center[1] < 80,
+        "center should stay red {center:?}"
+    );
     assert!(
         mid_ring[1] > 80 && mid_ring[1] > mid_ring[0] && mid_ring[1] > mid_ring[2],
         "mid ring should show the green stop, not a red-blue mix {mid_ring:?}"
     );
-    assert!(near_edge[2] > near_edge[0], "toward the edge should go blue {near_edge:?}");
+    assert!(
+        near_edge[2] > near_edge[0],
+        "toward the edge should go blue {near_edge:?}"
+    );
     assert_eq!(pixel(&rgb, w, 50, 50), page);
 
     let shape = tmp("path-mid-stops-shape");
@@ -14763,7 +15359,10 @@ fn path_gradients_keep_mid_stops_and_many_stops() {
     let (w, rgb) = export_slide_png(&shape, "path-mid-stops-shape-out");
     let center = pixel(&rgb, w, 240, 144);
     let mid_pt = pixel(&rgb, w, 240, 120);
-    assert!(center[0] > 200 && center[1] < 80, "shape-path center should stay red {center:?}");
+    assert!(
+        center[0] > 200 && center[1] < 80,
+        "shape-path center should stay red {center:?}"
+    );
     assert!(
         mid_pt[1] > 60,
         "shape-path mid should pick up the green stop {mid_pt:?}"
@@ -14786,8 +15385,14 @@ fn path_gradients_keep_mid_stops_and_many_stops() {
     let (w, rgb) = export_slide_png(&many_deck, "path-many-stops-out");
     let center = pixel(&rgb, w, 240, 144);
     let edge = pixel(&rgb, w, 240, 100);
-    assert!(center[0] > 200 && center[2] < 80, "20-stop path center stays red {center:?}");
-    assert!(edge[2] > edge[0], "20-stop path toward the side goes blue {edge:?}");
+    assert!(
+        center[0] > 200 && center[2] < 80,
+        "20-stop path center stays red {center:?}"
+    );
+    assert!(
+        edge[2] > edge[0],
+        "20-stop path toward the side goes blue {edge:?}"
+    );
     assert_eq!(pixel(&rgb, w, 50, 50), page);
 }
 
@@ -15900,7 +16505,10 @@ fn smooth_line_combo_xml(xml: String) -> String {
     } else {
         xml
     };
-    assert!(xml.contains(r#"smooth val="1""#), "missing smooth=1 on combo line");
+    assert!(
+        xml.contains(r#"smooth val="1""#),
+        "missing smooth=1 on combo line"
+    );
     xml
 }
 
@@ -16362,9 +16970,6 @@ fn ole_preview_deck(tag: &str) -> PathBuf {
     deck
 }
 
-
-
-
 fn show_leader_xml(xml: String) -> String {
     if xml.contains("showLeaderLines") {
         let xml = xml.replace(r#"showLeaderLines val="0""#, r#"showLeaderLines val="1""#);
@@ -16514,10 +17119,7 @@ fn f21_secondary_showval_xml(xml: String) -> String {
 
 fn show_val_xml(xml: String) -> String {
     let xml = xml.replace(r#"showVal val="0""#, r#"showVal val="1""#);
-    assert!(
-        xml.contains(r#"showVal val="1""#),
-        "missing showVal=1"
-    );
+    assert!(xml.contains(r#"showVal val="1""#), "missing showVal=1");
     xml
 }
 
@@ -16536,10 +17138,7 @@ fn show_val_combo_xml(xml: String) -> String {
 
 fn col_pie_combo_xml(xml: String) -> String {
     let start = xml.find("<c:lineChart>").expect("lineChart");
-    let end = xml
-        .find("</c:lineChart>")
-        .expect("lineChart end")
-        + "</c:lineChart>".len();
+    let end = xml.find("</c:lineChart>").expect("lineChart end") + "</c:lineChart>".len();
     let block = &xml[start..end];
     let s0 = block.find("<c:ser>").expect("pie ser");
     let s1 = block.rfind("</c:ser>").expect("pie ser end") + "</c:ser>".len();
@@ -16621,8 +17220,18 @@ fn labels_scatter_pie_combo_3d_and_chartex_funnel_export() {
     // Visible showVal on kinds that used to skip the whole chart. Residuals
     // stay under review and are not auto-marked pass. Excel leftover
     // thresholds are unchanged.
-    export_chart_ok("cht-labels-area-showval", "area", series_one(), Some(show_val_xml));
-    export_chart_ok("cht-labels-pie-showval", "pie", series_one(), Some(show_val_xml));
+    export_chart_ok(
+        "cht-labels-area-showval",
+        "area",
+        series_one(),
+        Some(show_val_xml),
+    );
+    export_chart_ok(
+        "cht-labels-pie-showval",
+        "pie",
+        series_one(),
+        Some(show_val_xml),
+    );
     export_chart_ok(
         "cht-labels-scatter-showval",
         "scatter",
@@ -16680,15 +17289,30 @@ fn labels_cat_percent_secondary_3d_and_chartex_layouts_export() {
         series_one(),
         Some(show_percent_xml),
     );
-    export_chart_ok("cht-labels-pie-showcat", "pie", series_one(), Some(show_cat_xml));
+    export_chart_ok(
+        "cht-labels-pie-showcat",
+        "pie",
+        series_one(),
+        Some(show_cat_xml),
+    );
     export_chart_ok(
         "cht-labels-pie-cat-percent",
         "pie",
         series_one(),
         Some(show_cat_percent_xml),
     );
-    export_chart_ok("cht-labels-col-showcat", "col", series_one(), Some(show_cat_xml));
-    export_chart_ok("cht-labels-line-showcat", "line", series_one(), Some(show_cat_xml));
+    export_chart_ok(
+        "cht-labels-col-showcat",
+        "col",
+        series_one(),
+        Some(show_cat_xml),
+    );
+    export_chart_ok(
+        "cht-labels-line-showcat",
+        "line",
+        series_one(),
+        Some(show_cat_xml),
+    );
     export_chart_ok(
         "cht-labels-col-line-secondary-showval",
         "combo",
@@ -16761,17 +17385,36 @@ fn labels_cat_percent_secondary_3d_and_chartex_layouts_export() {
     );
 }
 
-
 #[test]
 fn labels_ser_name_and_legend_key_export() {
     // Official PowerPoint 16 can export showSerName / showLegendKey.
     // Residuals stay under review and are not auto-marked pass. Excel
     // leftover thresholds are unchanged. A legend key alone has no
     // official visible swatch; the chart still paints.
-    export_chart_ok("cht-labels-col-showser", "col", series_ser_two(), Some(show_ser_xml));
-    export_chart_ok("cht-labels-line-showser", "line", series_ser_two(), Some(show_ser_xml));
-    export_chart_ok("cht-labels-area-showser", "area", series_ser_two(), Some(show_ser_xml));
-    export_chart_ok("cht-labels-pie-showser", "pie", series_one(), Some(show_ser_xml));
+    export_chart_ok(
+        "cht-labels-col-showser",
+        "col",
+        series_ser_two(),
+        Some(show_ser_xml),
+    );
+    export_chart_ok(
+        "cht-labels-line-showser",
+        "line",
+        series_ser_two(),
+        Some(show_ser_xml),
+    );
+    export_chart_ok(
+        "cht-labels-area-showser",
+        "area",
+        series_ser_two(),
+        Some(show_ser_xml),
+    );
+    export_chart_ok(
+        "cht-labels-pie-showser",
+        "pie",
+        series_one(),
+        Some(show_ser_xml),
+    );
     export_chart_ok(
         "cht-labels-scatter-showser",
         "scatter",
@@ -16796,7 +17439,12 @@ fn labels_ser_name_and_legend_key_export() {
         series_one(),
         Some(show_legendkey_xml),
     );
-    export_chart_ok("cht-labels-col-ser-val", "col", series_ser_two(), Some(show_ser_val_xml));
+    export_chart_ok(
+        "cht-labels-col-ser-val",
+        "col",
+        series_ser_two(),
+        Some(show_ser_val_xml),
+    );
     export_chart_ok(
         "cht-labels-col-legendkey-val",
         "col",
@@ -16809,7 +17457,12 @@ fn labels_ser_name_and_legend_key_export() {
         series_one(),
         Some(show_ser_percent_xml),
     );
-    export_chart_ok("cht-labels-col-ser-cat", "col", series_ser_two(), Some(show_ser_cat_xml));
+    export_chart_ok(
+        "cht-labels-col-ser-cat",
+        "col",
+        series_ser_two(),
+        Some(show_ser_cat_xml),
+    );
     export_chart_ok(
         "cht-labels-col-legendkey-ser",
         "col",
@@ -16817,7 +17470,6 @@ fn labels_ser_name_and_legend_key_export() {
         Some(show_legendkey_ser_xml),
     );
 }
-
 
 #[test]
 fn labels_other_types_3d_ser_and_leader_export() {
@@ -16827,14 +17479,24 @@ fn labels_other_types_3d_ser_and_leader_export() {
     // labels. Residuals stay under review and are not auto-marked pass.
     // Leader geometry is not invented. 3D legend-key swatches are not
     // invented in view3d. Excel leftover thresholds are unchanged.
-    export_chart_ok("cht-labels-doughnut-showval", "doughnut", series_one(), Some(show_val_xml));
+    export_chart_ok(
+        "cht-labels-doughnut-showval",
+        "doughnut",
+        series_one(),
+        Some(show_val_xml),
+    );
     export_chart_ok(
         "cht-labels-doughnut-showpercent",
         "doughnut",
         series_one(),
         Some(show_percent_xml),
     );
-    export_chart_ok("cht-labels-doughnut-showcat", "doughnut", series_one(), Some(show_cat_xml));
+    export_chart_ok(
+        "cht-labels-doughnut-showcat",
+        "doughnut",
+        series_one(),
+        Some(show_cat_xml),
+    );
     export_chart_ok(
         "cht-labels-ofpie-showval",
         "ofPie",
@@ -16847,7 +17509,12 @@ fn labels_other_types_3d_ser_and_leader_export() {
         json!([{"name": "S1", "categories": [1, 2, 3], "values": [2, 4, 3], "sizes": [10, 20, 15]}]),
         Some(show_val_xml),
     );
-    export_chart_ok("cht-labels-radar-showval", "radar", series_ser_two(), Some(show_val_xml));
+    export_chart_ok(
+        "cht-labels-radar-showval",
+        "radar",
+        series_ser_two(),
+        Some(show_val_xml),
+    );
     export_chart_ok(
         "cht-labels-stock-showval",
         "stock",
@@ -16869,8 +17536,18 @@ fn labels_other_types_3d_ser_and_leader_export() {
         Some(json!({ "surfaceKind": "contour" })),
         Some(show_val_xml),
     );
-    export_chart_ok("cht-3d-col-showser", "col", series_ser_two(), Some(col_3d_showser_xml));
-    export_chart_ok("cht-3d-pie-showser", "pie", series_one(), Some(pie_3d_showser_xml));
+    export_chart_ok(
+        "cht-3d-col-showser",
+        "col",
+        series_ser_two(),
+        Some(col_3d_showser_xml),
+    );
+    export_chart_ok(
+        "cht-3d-pie-showser",
+        "pie",
+        series_one(),
+        Some(pie_3d_showser_xml),
+    );
     export_chart_ok(
         "cht-3d-col-legendkey",
         "col",
@@ -16889,7 +17566,12 @@ fn labels_other_types_3d_ser_and_leader_export() {
         series_one(),
         Some(pie_3d_legendkey_val_xml),
     );
-    export_chart_ok("cht-labels-pie-leader-val", "pie", series_one(), Some(show_val_leader_xml));
+    export_chart_ok(
+        "cht-labels-pie-leader-val",
+        "pie",
+        series_one(),
+        Some(show_val_leader_xml),
+    );
     export_chart_ok(
         "cht-labels-pie-leader-outend",
         "pie",
@@ -16965,7 +17647,12 @@ fn axis_titles_trendline_and_errbars_export() {
         Some(json!({ "title": "Sales" })),
         None,
     );
-    export_chart_ok("cht-axis-titles-col", "col", series_ser_two(), Some(axis_titles_xml));
+    export_chart_ok(
+        "cht-axis-titles-col",
+        "col",
+        series_ser_two(),
+        Some(axis_titles_xml),
+    );
     export_chart_ok(
         "cht-trendline-line",
         "line",
@@ -17139,7 +17826,6 @@ fn first_ser_cust_errbars_xml(xml: String) -> String {
     )
 }
 
-
 fn series_thousands_two() -> serde_json::Value {
     json!([
         {"name": "S1", "categories": ["A", "B", "C"], "values": [2000, 4000, 3000]},
@@ -17229,7 +17915,10 @@ fn first_val_ax_dispunit_thousands_xml(xml: String) -> String {
             r#"<c:dispUnitsLbl><c:overlay val="0"/></c:dispUnitsLbl></c:dispUnits></c:valAx>"#,
         ),
     );
-    assert!(ax.contains(r#"builtInUnit val="thousands""#), "missing dispUnits");
+    assert!(
+        ax.contains(r#"builtInUnit val="thousands""#),
+        "missing dispUnits"
+    );
     format!("{}{}{}", &xml[..start], ax, &xml[end..])
 }
 
@@ -17244,7 +17933,6 @@ fn stacked_col_serlines_xml(xml: String) -> String {
     xml
 }
 
-
 #[test]
 fn axis_titles_more_trendline_and_errbars_export() {
     // Official PowerPoint 16 can export bar and scatter axis titles, other
@@ -17252,14 +17940,24 @@ fn axis_titles_more_trendline_and_errbars_export() {
     // and stdErr/stdDev/percentage/cust error bars. Residuals stay under
     // review and are not auto-marked pass. A locale trendline legend entry
     // is not invented. Excel leftover thresholds are unchanged.
-    export_chart_ok("cht-axis-titles-bar", "bar", series_ser_two(), Some(axis_titles_xml));
+    export_chart_ok(
+        "cht-axis-titles-bar",
+        "bar",
+        series_ser_two(),
+        Some(axis_titles_xml),
+    );
     export_chart_ok(
         "cht-axis-titles-scatter",
         "scatter",
         series_scatter_two(),
         Some(scatter_axis_titles_xml),
     );
-    export_chart_ok("cht-axis-titles-line", "line", series_ser_two(), Some(axis_titles_xml));
+    export_chart_ok(
+        "cht-axis-titles-line",
+        "line",
+        series_ser_two(),
+        Some(axis_titles_xml),
+    );
     export_chart_ok(
         "cht-trendline-line-log",
         "line",
@@ -17322,7 +18020,6 @@ fn axis_titles_more_trendline_and_errbars_export() {
     );
 }
 
-
 fn first_ser_intercept0_trendline_xml(xml: String) -> String {
     first_ser_inject(
         xml,
@@ -17352,7 +18049,6 @@ fn first_ser_xy_errbars_xml(xml: String) -> String {
         "missing y error bars next to x",
     )
 }
-
 
 #[test]
 fn forecast_xerr_log_dispunit_and_serlines_export() {
@@ -17424,7 +18120,6 @@ fn forecast_xerr_log_dispunit_and_serlines_export() {
     );
 }
 
-
 fn first_ser_two_trendlines_xml(xml: String) -> String {
     first_ser_inject(
         xml,
@@ -17454,7 +18149,7 @@ fn ofpie_split_pos_xml(xml: String, pos: &str) -> String {
         &format!(r#"{needle}<c:splitType val="pos"/><c:splitPos val="{pos}"/>"#),
         1,
     );
-    assert!(xml.contains(r#"splitPos val=""#) , "missing splitPos");
+    assert!(xml.contains(r#"splitPos val=""#), "missing splitPos");
     xml
 }
 
@@ -17465,7 +18160,6 @@ fn ofpie_split_pos2_xml(xml: String) -> String {
 fn ofpie_split_pos1_xml(xml: String) -> String {
     ofpie_split_pos_xml(xml, "1")
 }
-
 
 #[test]
 fn intercept_and_xy_errbars_export() {
@@ -17529,7 +18223,6 @@ fn two_trendlines_named_trendline_and_ofpie_split_export() {
     );
 }
 
-
 fn date_cats_two() -> serde_json::Value {
     serde_json::json!([
         {"name": "S1", "categories": [44927, 44958, 44986], "values": [2, 4, 3]},
@@ -17570,7 +18263,9 @@ fn bubble_size_represents_w_xml(xml: String) -> String {
 }
 
 fn cat_to_date_ax_xml(xml: String) -> String {
-    let xml = xml.replace("<c:catAx>", "<c:dateAx>").replace("</c:catAx>", "</c:dateAx>");
+    let xml = xml
+        .replace("<c:catAx>", "<c:dateAx>")
+        .replace("</c:catAx>", "</c:dateAx>");
     let xml = xml.replace("<c:catAx ", "<c:dateAx ");
     assert!(xml.contains("<c:dateAx"), "missing dateAx");
     let start = xml.find("<c:dateAx").expect("dateAx start");
@@ -17640,7 +18335,11 @@ fn series_bubble3d_xml(xml: String) -> String {
     } else if xml.contains(r#"<c:bubble3D "#) {
         xml
     } else {
-        xml.replacen("</c:bubbleSize>", r#"</c:bubbleSize><c:bubble3D val="1"/>"#, 1)
+        xml.replacen(
+            "</c:bubbleSize>",
+            r#"</c:bubbleSize><c:bubble3D val="1"/>"#,
+            1,
+        )
     };
     assert!(xml.contains(r#"bubble3D val="1""#), "missing bubble3D");
     xml
@@ -17655,21 +18354,55 @@ fn dateax_ofpie_sppr_bubble3d_export() {
     // Locale trendline legend text and a continuous time scale are not
     // invented. Excel leftover thresholds are unchanged. Of-pie geometry,
     // sphere lighting, ticks, and typography are not overfit.
-    export_chart_ok("cht-axis-dateax-col", "col", date_cats_two(), Some(cat_to_date_ax_xml));
-    export_chart_ok("cht-axis-dateax-line", "line", date_cats_two(), Some(cat_to_date_ax_xml));
-    export_chart_ok("cht-axis-dateax-bar", "bar", date_cats_two(), Some(cat_to_date_ax_xml));
-    export_chart_ok("cht-ofpie-split-val", "ofPie", ofpie_five(), Some(ofpie_split_val_xml));
-    export_chart_ok("cht-ofpie-split-percent", "ofPie", ofpie_five(), Some(ofpie_split_percent_xml));
-    export_chart_ok("cht-ofpie-split-cust", "ofPie", ofpie_five(), Some(ofpie_split_cust_xml));
+    export_chart_ok(
+        "cht-axis-dateax-col",
+        "col",
+        date_cats_two(),
+        Some(cat_to_date_ax_xml),
+    );
+    export_chart_ok(
+        "cht-axis-dateax-line",
+        "line",
+        date_cats_two(),
+        Some(cat_to_date_ax_xml),
+    );
+    export_chart_ok(
+        "cht-axis-dateax-bar",
+        "bar",
+        date_cats_two(),
+        Some(cat_to_date_ax_xml),
+    );
+    export_chart_ok(
+        "cht-ofpie-split-val",
+        "ofPie",
+        ofpie_five(),
+        Some(ofpie_split_val_xml),
+    );
+    export_chart_ok(
+        "cht-ofpie-split-percent",
+        "ofPie",
+        ofpie_five(),
+        Some(ofpie_split_percent_xml),
+    );
+    export_chart_ok(
+        "cht-ofpie-split-cust",
+        "ofPie",
+        ofpie_five(),
+        Some(ofpie_split_cust_xml),
+    );
     export_chart_ok(
         "cht-trendline-line-sppr",
         "line",
         series_ser_two(),
         Some(first_ser_sppr_trendline_xml),
     );
-    export_chart_ok("cht-bubble-3d", "bubble", bubble_three(), Some(series_bubble3d_xml));
+    export_chart_ok(
+        "cht-bubble-3d",
+        "bubble",
+        bubble_three(),
+        Some(series_bubble3d_xml),
+    );
 }
-
 
 fn bubble_neg_three() -> serde_json::Value {
     serde_json::json!([{"name": "S1", "categories": [1, 2, 3], "values": [2, -4, 3], "sizes": [10, 20, 15]}])
@@ -17721,13 +18454,23 @@ fn line_hilow_sppr_xml(xml: String) -> String {
 
 fn bubble_show_neg_xml(xml: String) -> String {
     let xml = if xml.contains(r#"<c:showNegBubbles val="0"/>"#) {
-        xml.replace(r#"<c:showNegBubbles val="0"/>"#, r#"<c:showNegBubbles val="1"/>"#)
+        xml.replace(
+            r#"<c:showNegBubbles val="0"/>"#,
+            r#"<c:showNegBubbles val="1"/>"#,
+        )
     } else if xml.contains("showNegBubbles") {
         xml
     } else {
-        xml.replacen("</c:bubbleChart>", r#"<c:showNegBubbles val="1"/></c:bubbleChart>"#, 1)
+        xml.replacen(
+            "</c:bubbleChart>",
+            r#"<c:showNegBubbles val="1"/></c:bubbleChart>"#,
+            1,
+        )
     };
-    assert!(xml.contains(r#"showNegBubbles val="1""#), "missing showNegBubbles");
+    assert!(
+        xml.contains(r#"showNegBubbles val="1""#),
+        "missing showNegBubbles"
+    );
     xml
 }
 
@@ -17781,7 +18524,6 @@ fn errbars_droplines_hilow_sppr_negbubble_widthonly_trend_export() {
         Some(first_ser_widthonly_trendline_xml),
     );
 }
-
 
 fn first_ser_area_grad_xml(xml: String) -> String {
     first_ser_inject(
@@ -17988,7 +18730,10 @@ fn stacked_area_between_vertices_match_category_labels() {
         "between area span should be ~2/3 of the plot, span={plot_like} runs={runs:?}"
     );
     let leaked = (80..left.saturating_sub(20)).any(|x| is_fill(pixel(&rgb, w, x, y)));
-    assert!(!leaked, "area must not extend left of category A into the y-axis padding, left={left}");
+    assert!(
+        !leaked,
+        "area must not extend left of category A into the y-axis padding, left={left}"
+    );
 }
 
 fn first_ser_gradfill_xml(xml: String) -> String {
@@ -18029,7 +18774,10 @@ fn first_ser_pattfill_xml(xml: String) -> String {
 }
 
 fn line_drop_percent_xml(xml: String) -> String {
-    let xml = xml.replace(r#"grouping val="standard""#, r#"grouping val="percentStacked""#);
+    let xml = xml.replace(
+        r#"grouping val="standard""#,
+        r#"grouping val="percentStacked""#,
+    );
     let xml = line_wrapper_inject(
         xml,
         r#"<c:dropLines/>"#,
@@ -18095,12 +18843,42 @@ fn colbar_fill_percent_drop_scatter_accept_serlines_sppr_export() {
     // thresholds are unchanged. Measured column/bar path shade with fillToRect 50000 is painted; other fillToRect stays rejected. Missing
     // up/down children are not invented. 3D bar projection stays skipped
     // so leftover_3d is unchanged.
-    export_chart_ok("cht-col-gradfill", "col", series_ser_two(), Some(first_ser_gradfill_xml));
-    export_chart_ok("cht-bar-gradfill", "bar", series_ser_two(), Some(first_ser_gradfill_xml));
-    export_chart_ok("cht-col-nofill", "col", series_ser_two(), Some(first_ser_nofill_xml));
-    export_chart_ok("cht-col-pattfill", "col", series_ser_two(), Some(first_ser_pattfill_xml));
-    export_chart_ok("cht-bar-nofill", "bar", series_ser_two(), Some(first_ser_nofill_xml));
-    export_chart_ok("cht-bar-pattfill", "bar", series_ser_two(), Some(first_ser_pattfill_xml));
+    export_chart_ok(
+        "cht-col-gradfill",
+        "col",
+        series_ser_two(),
+        Some(first_ser_gradfill_xml),
+    );
+    export_chart_ok(
+        "cht-bar-gradfill",
+        "bar",
+        series_ser_two(),
+        Some(first_ser_gradfill_xml),
+    );
+    export_chart_ok(
+        "cht-col-nofill",
+        "col",
+        series_ser_two(),
+        Some(first_ser_nofill_xml),
+    );
+    export_chart_ok(
+        "cht-col-pattfill",
+        "col",
+        series_ser_two(),
+        Some(first_ser_pattfill_xml),
+    );
+    export_chart_ok(
+        "cht-bar-nofill",
+        "bar",
+        series_ser_two(),
+        Some(first_ser_nofill_xml),
+    );
+    export_chart_ok(
+        "cht-bar-pattfill",
+        "bar",
+        series_ser_two(),
+        Some(first_ser_pattfill_xml),
+    );
     export_chart_ok(
         "cht-line-drop-percent",
         "line",
@@ -18188,7 +18966,10 @@ fn first_ser_dpt_patt_xml(xml: String) -> String {
 }
 
 fn stacked_then(xml: String, rewrite: fn(String) -> String, grouping: &str) -> String {
-    let xml = xml.replace(r#"grouping val="clustered""#, &format!(r#"grouping val="{grouping}""#));
+    let xml = xml.replace(
+        r#"grouping val="clustered""#,
+        &format!(r#"grouping val="{grouping}""#),
+    );
     let xml = rewrite(xml);
     assert!(
         xml.contains(&format!(r#"grouping val="{grouping}""#)),
@@ -18219,7 +19000,10 @@ fn plotarea_solid_xml(xml: String) -> String {
         r#"<c:plotArea><c:spPr><a:solidFill><a:srgbClr val="FFFF00"/></a:solidFill></c:spPr>"#,
         1,
     );
-    assert!(xml.contains(r#"srgbClr val="FFFF00""#), "missing plotArea solidFill");
+    assert!(
+        xml.contains(r#"srgbClr val="FFFF00""#),
+        "missing plotArea solidFill"
+    );
     xml
 }
 
@@ -18229,7 +19013,10 @@ fn chartspace_solid_xml(xml: String) -> String {
         r#"<c:spPr><a:solidFill><a:srgbClr val="FFFF00"/></a:solidFill></c:spPr><c:chart>"#,
         1,
     );
-    assert!(xml.contains(r#"srgbClr val="FFFF00""#), "missing chartSpace solidFill");
+    assert!(
+        xml.contains(r#"srgbClr val="FFFF00""#),
+        "missing chartSpace solidFill"
+    );
     xml
 }
 
@@ -18254,26 +19041,96 @@ fn colbar_dpt_stacked_fill_frame_piegrad_bubble_nofill_export() {
     // are not auto-marked pass. Excel leftover and leftover_3d are unchanged.
     // Measured pie path shade with fillToRect 50000 is painted. Bubble size labels are not invented when
     // the flags are off. 3D bar stays skipped.
-    export_chart_ok("cht-col-dpt-solid", "col", series_ser_two(), Some(first_ser_dpt_solid_xml));
-    export_chart_ok("cht-bar-dpt-solid", "bar", series_ser_two(), Some(first_ser_dpt_solid_xml));
-    export_chart_ok("cht-col-dpt-grad", "col", series_ser_two(), Some(first_ser_dpt_grad_xml));
-    export_chart_ok("cht-col-dpt-nofill", "col", series_ser_two(), Some(first_ser_dpt_nofill_xml));
-    export_chart_ok("cht-col-dpt-patt", "col", series_ser_two(), Some(first_ser_dpt_patt_xml));
-    export_chart_ok("cht-stacked-col-gradfill", "col", series_ser_two(), Some(stacked_col_gradfill_xml));
-    export_chart_ok("cht-stacked-col-nofill", "col", series_ser_two(), Some(stacked_col_nofill_xml));
-    export_chart_ok("cht-stacked-col-pattfill", "col", series_ser_two(), Some(stacked_col_pattfill_xml));
-    export_chart_ok("cht-percent-col-gradfill", "col", series_ser_two(), Some(percent_col_gradfill_xml));
-    export_chart_ok("cht-plotarea-solid", "col", series_ser_two(), Some(plotarea_solid_xml));
-    export_chart_ok("cht-chartspace-solid", "col", series_ser_two(), Some(chartspace_solid_xml));
+    export_chart_ok(
+        "cht-col-dpt-solid",
+        "col",
+        series_ser_two(),
+        Some(first_ser_dpt_solid_xml),
+    );
+    export_chart_ok(
+        "cht-bar-dpt-solid",
+        "bar",
+        series_ser_two(),
+        Some(first_ser_dpt_solid_xml),
+    );
+    export_chart_ok(
+        "cht-col-dpt-grad",
+        "col",
+        series_ser_two(),
+        Some(first_ser_dpt_grad_xml),
+    );
+    export_chart_ok(
+        "cht-col-dpt-nofill",
+        "col",
+        series_ser_two(),
+        Some(first_ser_dpt_nofill_xml),
+    );
+    export_chart_ok(
+        "cht-col-dpt-patt",
+        "col",
+        series_ser_two(),
+        Some(first_ser_dpt_patt_xml),
+    );
+    export_chart_ok(
+        "cht-stacked-col-gradfill",
+        "col",
+        series_ser_two(),
+        Some(stacked_col_gradfill_xml),
+    );
+    export_chart_ok(
+        "cht-stacked-col-nofill",
+        "col",
+        series_ser_two(),
+        Some(stacked_col_nofill_xml),
+    );
+    export_chart_ok(
+        "cht-stacked-col-pattfill",
+        "col",
+        series_ser_two(),
+        Some(stacked_col_pattfill_xml),
+    );
+    export_chart_ok(
+        "cht-percent-col-gradfill",
+        "col",
+        series_ser_two(),
+        Some(percent_col_gradfill_xml),
+    );
+    export_chart_ok(
+        "cht-plotarea-solid",
+        "col",
+        series_ser_two(),
+        Some(plotarea_solid_xml),
+    );
+    export_chart_ok(
+        "cht-chartspace-solid",
+        "col",
+        series_ser_two(),
+        Some(chartspace_solid_xml),
+    );
     export_chart_ok(
         "cht-line-wrapper-smooth",
         "line",
         series_ser_two(),
         Some(line_wrapper_smooth_xml),
     );
-    export_chart_ok("cht-bubble-nofill", "bubble", bubble_three(), Some(first_ser_nofill_xml));
-    export_chart_ok("cht-pie-gradfill", "pie", series_one(), Some(first_ser_gradfill_xml));
-    export_chart_ok("cht-doughnut-gradfill", "doughnut", series_one(), Some(first_ser_gradfill_xml));
+    export_chart_ok(
+        "cht-bubble-nofill",
+        "bubble",
+        bubble_three(),
+        Some(first_ser_nofill_xml),
+    );
+    export_chart_ok(
+        "cht-pie-gradfill",
+        "pie",
+        series_one(),
+        Some(first_ser_gradfill_xml),
+    );
+    export_chart_ok(
+        "cht-doughnut-gradfill",
+        "doughnut",
+        series_one(),
+        Some(first_ser_gradfill_xml),
+    );
 }
 
 #[test]
@@ -18284,15 +19141,30 @@ fn pie_doughnut_pattfill_export() {
     // pixel space. Slice outlines are not invented. Residuals stay under
     // review and are not auto-marked pass. Excel leftover F38 pie pattFill
     // and leftover_3d stay not implemented.
-    export_chart_ok("cht-pie-pattfill", "pie", series_one(), Some(first_ser_pattfill_xml));
+    export_chart_ok(
+        "cht-pie-pattfill",
+        "pie",
+        series_one(),
+        Some(first_ser_pattfill_xml),
+    );
     export_chart_ok(
         "cht-doughnut-pattfill",
         "doughnut",
         series_one(),
         Some(first_ser_pattfill_xml),
     );
-    export_chart_ok("cht-pie-dpt-patt", "pie", series_one(), Some(pie_dpt_patt_xml));
-    export_chart_ok("cht-doughnut-dpt-patt", "doughnut", series_one(), Some(pie_dpt_patt_xml));
+    export_chart_ok(
+        "cht-pie-dpt-patt",
+        "pie",
+        series_one(),
+        Some(pie_dpt_patt_xml),
+    );
+    export_chart_ok(
+        "cht-doughnut-dpt-patt",
+        "doughnut",
+        series_one(),
+        Some(pie_dpt_patt_xml),
+    );
 }
 
 fn pie_dpt_patt_xml(xml: String) -> String {
@@ -18330,25 +19202,44 @@ fn official_like_linear_sppr() -> &'static str {
 }
 
 fn plotarea_pattfill_xml(xml: String) -> String {
-    let xml = xml.replacen("<c:plotArea>", &format!("<c:plotArea>{}", official_like_pct10_sppr()), 1);
+    let xml = xml.replacen(
+        "<c:plotArea>",
+        &format!("<c:plotArea>{}", official_like_pct10_sppr()),
+        1,
+    );
     assert!(xml.contains(r#"prst="pct10""#), "missing plotArea pattFill");
     xml
 }
 
 fn plotarea_gradfill_xml(xml: String) -> String {
-    let xml = xml.replacen("<c:plotArea>", &format!("<c:plotArea>{}", official_like_linear_sppr()), 1);
+    let xml = xml.replacen(
+        "<c:plotArea>",
+        &format!("<c:plotArea>{}", official_like_linear_sppr()),
+        1,
+    );
     assert!(xml.contains(r#"gradFill"#), "missing plotArea gradFill");
     xml
 }
 
 fn chartspace_pattfill_xml(xml: String) -> String {
-    let xml = xml.replacen("<c:chart>", &format!("{}<c:chart>", official_like_pct10_sppr()), 1);
-    assert!(xml.contains(r#"prst="pct10""#), "missing chartSpace pattFill");
+    let xml = xml.replacen(
+        "<c:chart>",
+        &format!("{}<c:chart>", official_like_pct10_sppr()),
+        1,
+    );
+    assert!(
+        xml.contains(r#"prst="pct10""#),
+        "missing chartSpace pattFill"
+    );
     xml
 }
 
 fn chartspace_gradfill_xml(xml: String) -> String {
-    let xml = xml.replacen("<c:chart>", &format!("{}<c:chart>", official_like_linear_sppr()), 1);
+    let xml = xml.replacen(
+        "<c:chart>",
+        &format!("{}<c:chart>", official_like_linear_sppr()),
+        1,
+    );
     assert!(xml.contains(r#"gradFill"#), "missing chartSpace gradFill");
     xml
 }
@@ -18435,7 +19326,10 @@ fn plotarea_ln_xml(xml: String) -> String {
         ),
         1,
     );
-    assert!(xml.contains(r#"srgbClr val="FF0000""#), "missing plotArea ln");
+    assert!(
+        xml.contains(r#"srgbClr val="FF0000""#),
+        "missing plotArea ln"
+    );
     xml
 }
 
@@ -18448,7 +19342,10 @@ fn chartspace_ln_xml(xml: String) -> String {
         ),
         1,
     );
-    assert!(xml.contains(r#"srgbClr val="FF0000""#), "missing chartSpace ln");
+    assert!(
+        xml.contains(r#"srgbClr val="FF0000""#),
+        "missing chartSpace ln"
+    );
     xml
 }
 
@@ -18799,7 +19696,10 @@ fn cat_orient_maxmin_xml(xml: String) -> String {
         1,
     );
     let xml = format!("{}{}{}", &xml[..start], block, &xml[end..]);
-    assert!(xml.contains(r#"orientation val="maxMin""#), "missing cat maxMin");
+    assert!(
+        xml.contains(r#"orientation val="maxMin""#),
+        "missing cat maxMin"
+    );
     xml
 }
 
@@ -18819,7 +19719,10 @@ fn col_midcat_xml(xml: String) -> String {
         r#"crossBetween val="midCat""#,
         1,
     );
-    assert!(xml.contains(r#"crossBetween val="midCat""#), "missing midCat");
+    assert!(
+        xml.contains(r#"crossBetween val="midCat""#),
+        "missing midCat"
+    );
     xml
 }
 
@@ -18886,7 +19789,10 @@ fn cat_grid_ln_xml(xml: String) -> String {
         r#"<a:srgbClr val="FF0000"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>"#,
     );
     let xml = axis_block_push(xml, "catAx", piece);
-    assert!(xml.contains(r#"srgbClr val="FF0000""#), "missing cat grid ln");
+    assert!(
+        xml.contains(r#"srgbClr val="FF0000""#),
+        "missing cat grid ln"
+    );
     xml
 }
 
@@ -19126,8 +20032,14 @@ fn scatter_series() -> serde_json::Value {
 fn edit_scatter_val_ax_pos(xml: String, pos: &str, edit: impl FnOnce(String) -> String) -> String {
     let mut start = 0;
     loop {
-        let i = xml[start..].find("<c:valAx>").map(|o| start + o).expect("valAx");
-        let j = xml[i..].find("</c:valAx>").map(|o| i + o).expect("valAx end");
+        let i = xml[start..]
+            .find("<c:valAx>")
+            .map(|o| start + o)
+            .expect("valAx");
+        let j = xml[i..]
+            .find("</c:valAx>")
+            .map(|o| i + o)
+            .expect("valAx end");
         let block = xml[i..j].to_string();
         if block.contains(&format!(r#"axPos val="{pos}""#)) {
             let edited = edit(block);
@@ -19145,7 +20057,10 @@ fn scatter_y_maxmin_xml(xml: String) -> String {
             1,
         )
     });
-    assert!(xml.contains(r#"orientation val="maxMin""#), "missing y maxMin");
+    assert!(
+        xml.contains(r#"orientation val="maxMin""#),
+        "missing y maxMin"
+    );
     xml
 }
 
@@ -19157,7 +20072,10 @@ fn scatter_x_maxmin_xml(xml: String) -> String {
             1,
         )
     });
-    assert!(xml.contains(r#"orientation val="maxMin""#), "missing x maxMin");
+    assert!(
+        xml.contains(r#"orientation val="maxMin""#),
+        "missing x maxMin"
+    );
     xml
 }
 
@@ -19254,7 +20172,11 @@ fn show_val_pos_xml(xml: String, pos: &str) -> String {
         }
         out
     } else if xml.contains("<c:dLbls>") {
-        xml.replacen("<c:dLbls>", &format!(r#"<c:dLbls><c:dLblPos val="{pos}"/>"#), 1)
+        xml.replacen(
+            "<c:dLbls>",
+            &format!(r#"<c:dLbls><c:dLblPos val="{pos}"/>"#),
+            1,
+        )
     } else {
         panic!("missing dLbls")
     };
@@ -20073,12 +20995,7 @@ fn area_log_export() {
     // Official PowerPoint 16 Export of clustered-area valAx logBase=10
     // reuses the existing log scale. Residuals stay under review. Excel
     // leftover still rejects the encoding.
-    export_chart_ok(
-        "cht-area-log",
-        "area",
-        series_ser_two(),
-        Some(area_log_xml),
-    );
+    export_chart_ok("cht-area-log", "area", series_ser_two(), Some(area_log_xml));
 }
 
 #[test]
@@ -20205,7 +21122,10 @@ fn first_ser_prst_dash_xml(xml: String) -> String {
         r#"<c:spPr><a:ln w="25400"><a:solidFill><a:srgbClr val="156082"/></a:solidFill>"#,
         r#"<a:prstDash val="dash"/></a:ln></c:spPr>"#,
     );
-    assert!(!xml.contains(r#"prstDash val="dash""#), "dash already present");
+    assert!(
+        !xml.contains(r#"prstDash val="dash""#),
+        "dash already present"
+    );
     let xml = xml.replacen("</c:ser>", &format!("{piece}</c:ser>"), 1);
     assert!(xml.contains(r#"prstDash val="dash""#), "missing prstDash");
     xml
@@ -20381,12 +21301,6 @@ fn col_valax_numfmt_0_000_export() {
         Some(col_valax_numfmt_0_000_xml),
     );
 }
-
-
-
-
-
-
 
 #[test]
 fn ole_preview_picture_is_painted() {
@@ -20697,7 +21611,11 @@ fn smartart_org_root_sits_above_its_children() {
         i16::from(root[2]) > i16::from(root[0]) + 20 && root[1] > root[0],
         "expected root fill, got {root:?}"
     );
-    assert_eq!(pixel(&rgb, w, 210, 150), page, "left of the root stays the page");
+    assert_eq!(
+        pixel(&rgb, w, 210, 150),
+        page,
+        "left of the root stays the page"
+    );
     let left = pixel(&rgb, w, 220, 280);
     let right = pixel(&rgb, w, 450, 280);
     assert!(
@@ -20725,7 +21643,10 @@ fn smartart_cycle_nodes_leave_the_center_open() {
             hit += 1;
         }
     }
-    assert!(hit >= 1, "expected cycle nodes around the center, hit {hit}");
+    assert!(
+        hit >= 1,
+        "expected cycle nodes around the center, hit {hit}"
+    );
     let mut any_text = false;
     for y in 96..396 {
         for x in 192..592 {
@@ -20814,7 +21735,11 @@ fn smartart_org_assistant_sits_beside_the_spine() {
         i16::from(root[2]) > i16::from(root[0]) + 20 && root[1] > root[0],
         "expected root fill, got {root:?}"
     );
-    assert_eq!(pixel(&rgb, w, 210, 150), page, "left of the root stays the page");
+    assert_eq!(
+        pixel(&rgb, w, 210, 150),
+        page,
+        "left of the root stays the page"
+    );
     let asst = pixel(&rgb, w, 250, 240);
     assert!(
         i16::from(asst[2]) > i16::from(asst[0]) + 20 && asst[1] > asst[0],
@@ -20847,7 +21772,11 @@ fn smartart_drawing_cache_is_painted() {
     // Cache places a 80x80 red rect at 20,20 inside the 400x300 frame (192,96).
     let px = pixel(&rgb, w, 192 + 40, 96 + 40);
     assert_eq!(px, [0xCC, 0x00, 0x00], "cached shape fill {px:?}");
-    assert_eq!(pixel(&rgb, w, 192 + 20, 96 + 40), [255, 255, 255], "cached left outline");
+    assert_eq!(
+        pixel(&rgb, w, 192 + 20, 96 + 40),
+        [255, 255, 255],
+        "cached left outline"
+    );
 }
 
 fn inject_smartart_drawing_cache(mid: &std::path::Path, tag: &str) -> PathBuf {
@@ -20890,7 +21819,9 @@ fn inject_smartart_drawing_cache(mid: &std::path::Path, tag: &str) -> PathBuf {
                     r#"<Override PartName="/ppt/diagrams/drawing1.xml" "#,
                     r#"ContentType="application/vnd.ms-office.drawingml.diagramDrawing+xml"/>"#,
                 );
-                data = xml.replace(needle, &format!("{insert}{needle}")).into_bytes();
+                data = xml
+                    .replace(needle, &format!("{insert}{needle}"))
+                    .into_bytes();
             }
             zout.start_file(&name, opts).unwrap();
             zout.write_all(&data).unwrap();
@@ -20902,7 +21833,8 @@ fn inject_smartart_drawing_cache(mid: &std::path::Path, tag: &str) -> PathBuf {
             r#"Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" "#,
             r#"Target="drawing1.xml"/></Relationships>"#,
         );
-        zout.start_file("ppt/diagrams/_rels/data1.xml.rels", opts).unwrap();
+        zout.start_file("ppt/diagrams/_rels/data1.xml.rels", opts)
+            .unwrap();
         zout.write_all(rels.as_bytes()).unwrap();
         zout.start_file("ppt/diagrams/drawing1.xml", opts).unwrap();
         zout.write_all(drawing.as_bytes()).unwrap();
@@ -20938,10 +21870,7 @@ fn official_bu_char_is_typo_prepend() {
     }
     let base = text_shape_deck("buchar-base", "Hello");
     let (_, base_rgb) = export_slide_png(&base, "buchar-base-out");
-    for (tag, children) in [
-        ("ppr-empty", ""),
-        ("bunone", "<a:buNone/>"),
-    ] {
+    for (tag, children) in [("ppr-empty", ""), ("bunone", "<a:buNone/>")] {
         let painted = tmp(&format!("{tag}-painted"));
         rewrite_slide(&base, &painted, |xml| with_first_ppr(xml, "", children));
         let (_, got) = export_slide_png(&painted, &format!("{tag}-out"));
@@ -21037,24 +21966,36 @@ fn official_bu_autonum_is_typo_prepend() {
         assert_eq!(got, base_rgb, "unmeasured buAutoNum omits the number {tag}");
         let lit = text_shape_deck(&format!("{tag}-lit-src"), guessed);
         let (_, want) = export_slide_png(&lit, &format!("{tag}-lit-out"));
-        assert_ne!(got, want, "unmeasured buAutoNum is not the guessed literal {tag}");
+        assert_ne!(
+            got, want,
+            "unmeasured buAutoNum is not the guessed literal {tag}"
+        );
     }
 
     let two_src = text_shape_deck("auto-two-src", "Hello");
     let two_painted = tmp("auto-two-painted");
     rewrite_slide(&two_src, &two_painted, |xml| {
-        with_two_paras(xml, "Hello", "World", r#"<a:buAutoNum type="arabicPeriod"/>"#)
+        with_two_paras(
+            xml,
+            "Hello",
+            "World",
+            r#"<a:buAutoNum type="arabicPeriod"/>"#,
+        )
     });
     let (_, two_got) = export_slide_png(&two_painted, "auto-two-out");
     let two_plain = tmp("auto-two-plain");
-    rewrite_slide(&two_src, &two_plain, |xml| with_two_paras(xml, "Hello", "World", ""));
+    rewrite_slide(&two_src, &two_plain, |xml| {
+        with_two_paras(xml, "Hello", "World", "")
+    });
     let (_, two_plain_rgb) = export_slide_png(&two_plain, "auto-two-plain-out");
     assert_eq!(
         two_got, two_plain_rgb,
         "two-para buAutoNum packing is not invented"
     );
     let two_lit = tmp("auto-two-lit");
-    rewrite_slide(&two_src, &two_lit, |xml| with_two_paras(xml, "1.Hello", "2.World", ""));
+    rewrite_slide(&two_src, &two_lit, |xml| {
+        with_two_paras(xml, "1.Hello", "2.World", "")
+    });
     let (_, two_lit_rgb) = export_slide_png(&two_lit, "auto-two-lit-out");
     assert_ne!(
         two_got, two_lit_rgb,
@@ -21116,8 +22057,11 @@ fn official_rpr_spc_is_typo_advance() {
     }
     let (bx0, by0, bx1, by1) = ink_box(&base_rgb, w);
     // Integer-pixel official gaps: 300->4px, 600->8px, 1200->16px; Hello has 4 gaps.
-    for (tag, spc, gap_px) in [("spc-300", "300", 4.0), ("spc-600", "600", 8.0), ("spc-1200", "1200", 16.0)]
-    {
+    for (tag, spc, gap_px) in [
+        ("spc-300", "300", 4.0),
+        ("spc-600", "600", 8.0),
+        ("spc-1200", "1200", 16.0),
+    ] {
         let painted = tmp(&format!("rpr-{tag}-painted"));
         rewrite_slide(&base_src, &painted, |xml| {
             xml.replacen(r#"sz="1800""#, &format!(r#"sz="1800" spc="{spc}""#), 1)
@@ -21144,8 +22088,11 @@ fn official_rpr_spc_is_typo_advance() {
     // same ink box. Official -600 already diverges from -8px*4, so it stays NI
     // (library omits the spacing rather than invent a clamp).
     let (nx0, _, nx1, _) = ink_box(&base_rgb, w);
-    for (tag, spc, gap_px) in [("spc-n75", "-75", -1.0), ("spc-n150", "-150", -2.0), ("spc-n300", "-300", -4.0)]
-    {
+    for (tag, spc, gap_px) in [
+        ("spc-n75", "-75", -1.0),
+        ("spc-n150", "-150", -2.0),
+        ("spc-n300", "-300", -4.0),
+    ] {
         let painted = tmp(&format!("rpr-{tag}-painted"));
         rewrite_slide(&base_src, &painted, |xml| {
             xml.replacen(r#"sz="1800""#, &format!(r#"sz="1800" spc="{spc}""#), 1)
@@ -21161,14 +22108,21 @@ fn official_rpr_spc_is_typo_advance() {
         xml.replacen(r#"sz="1800""#, r#"sz="1800" spc="-1""#, 1)
     });
     let (_, n1_rgb) = export_slide_png(&n1, "rpr-spc-n1-out");
-    assert_eq!(ink_box(&n1_rgb, w), ink_box(&base_rgb, w), "spc=-1 should keep the omitted ink box");
+    assert_eq!(
+        ink_box(&n1_rgb, w),
+        ink_box(&base_rgb, w),
+        "spc=-1 should keep the omitted ink box"
+    );
 
     let n1200 = tmp("rpr-spc-n1200-painted");
     rewrite_slide(&base_src, &n1200, |xml| {
         xml.replacen(r#"sz="1800""#, r#"sz="1800" spc="-1200""#, 1)
     });
     let (_, n1200_rgb) = export_slide_png(&n1200, "rpr-spc-n1200-out");
-    assert_eq!(n1200_rgb, base_rgb, "collapsed negative spc is not invented");
+    assert_eq!(
+        n1200_rgb, base_rgb,
+        "collapsed negative spc is not invented"
+    );
 }
 
 #[test]
@@ -21261,8 +22215,14 @@ fn official_rpr_cap_small_is_18pt_and_1440_on_18pt_baseline() {
             );
         }
     }
-    assert!(hx1 > bx1, "cap=small Hello should be wider than Hello, got {hx1} vs {bx1}");
-    assert!(hx1 < ux1, "cap=small Hello should be narrower than 18 pt HELLO, got {hx1} vs {ux1}");
+    assert!(
+        hx1 > bx1,
+        "cap=small Hello should be wider than Hello, got {hx1} vs {bx1}"
+    );
+    assert!(
+        hx1 < ux1,
+        "cap=small Hello should be narrower than 18 pt HELLO, got {hx1} vs {ux1}"
+    );
 
     let lit_1440 = tmp("rpr-cap-small-lit-1440-src");
     rewrite_slide(&hello_upper, &lit_1440, |xml| {
@@ -21278,10 +22238,20 @@ fn official_rpr_cap_small_is_18pt_and_1440_on_18pt_baseline() {
     });
     let (_, lower_rgb) = export_slide_png(&cap_small_lower, "rpr-cap-small-hello-out");
     let (sx0, sy0, sx1, sy1) = ink_box(&lower_rgb, w);
-    assert_eq!(sx1 - sx0, lx1 - lx0, "all-small width should match 14.4 pt HELLO");
+    assert_eq!(
+        sx1 - sx0,
+        lx1 - lx0,
+        "all-small width should match 14.4 pt HELLO"
+    );
     assert_eq!(sx0, lx0, "all-small should start at the same typo origin");
-    assert!(sy0 > ly0, "all-small should sit on the 18 pt baseline, got top {sy0} vs {ly0}");
-    assert!(sy1 > ly1, "all-small bottom should be lower than 14.4 pt HELLO, got {sy1} vs {ly1}");
+    assert!(
+        sy0 > ly0,
+        "all-small should sit on the 18 pt baseline, got top {sy0} vs {ly0}"
+    );
+    assert!(
+        sy1 > ly1,
+        "all-small bottom should be lower than 14.4 pt HELLO, got {sy1} vs {ly1}"
+    );
 }
 
 #[test]
@@ -21335,13 +22305,19 @@ fn official_rpr_cap_small_at_measured_sizes() {
             xml.replacen(r#"sz="1800""#, &format!(r#"sz="{sz}""#), 1)
                 .replacen("<a:t>Hello</a:t>", "<a:t>HELLO</a:t>", 1)
         });
-        let (w, upper_rgb) = export_slide_png(&hello_upper, &format!("rpr-cap-small-sz{sz}-HELLO-out"));
+        let (w, upper_rgb) =
+            export_slide_png(&hello_upper, &format!("rpr-cap-small-sz{sz}-HELLO-out"));
 
         let cap_upper = tmp(&format!("rpr-cap-small-sz{sz}-on-HELLO-src"));
         rewrite_slide(&hello_upper, &cap_upper, |xml| {
-            xml.replacen(&format!(r#"sz="{sz}""#), &format!(r#"sz="{sz}" cap="small""#), 1)
+            xml.replacen(
+                &format!(r#"sz="{sz}""#),
+                &format!(r#"sz="{sz}" cap="small""#),
+                1,
+            )
         });
-        let (_, cap_upper_rgb) = export_slide_png(&cap_upper, &format!("rpr-cap-small-sz{sz}-on-HELLO-out"));
+        let (_, cap_upper_rgb) =
+            export_slide_png(&cap_upper, &format!("rpr-cap-small-sz{sz}-on-HELLO-out"));
         assert_eq!(
             cap_upper_rgb, upper_rgb,
             "cap=small on already-uppercase HELLO should match {sz} hundredths HELLO"
@@ -21359,12 +22335,26 @@ fn official_rpr_cap_small_at_measured_sizes() {
             xml.replacen(r#"sz="1800""#, &format!(r#"sz="{sz}" cap="small""#), 1)
                 .replacen("<a:t>Hello</a:t>", "<a:t>hello</a:t>", 1)
         });
-        let (_, lower_rgb) = export_slide_png(&cap_lower, &format!("rpr-cap-small-sz{sz}-hello-out"));
+        let (_, lower_rgb) =
+            export_slide_png(&cap_lower, &format!("rpr-cap-small-sz{sz}-hello-out"));
         let (sx0, sy0, sx1, sy1) = ink_box(&lower_rgb, w);
-        assert_eq!(sx1 - sx0, lx1 - lx0, "all-small width should match 80% HELLO at {sz}");
-        assert_eq!(sx0, lx0, "all-small should start at the same typo origin at {sz}");
-        assert!(sy0 > ly0, "all-small should sit on the run typo baseline at {sz}, got top {sy0} vs {ly0}");
-        assert!(sy1 > ly1, "all-small bottom should be lower than 80% HELLO at {sz}, got {sy1} vs {ly1}");
+        assert_eq!(
+            sx1 - sx0,
+            lx1 - lx0,
+            "all-small width should match 80% HELLO at {sz}"
+        );
+        assert_eq!(
+            sx0, lx0,
+            "all-small should start at the same typo origin at {sz}"
+        );
+        assert!(
+            sy0 > ly0,
+            "all-small should sit on the run typo baseline at {sz}, got top {sy0} vs {ly0}"
+        );
+        assert!(
+            sy1 > ly1,
+            "all-small bottom should be lower than 80% HELLO at {sz}, got {sy1} vs {ly1}"
+        );
     }
 }
 
@@ -21397,8 +22387,11 @@ fn official_rpr_baseline_is_12pt_with_typo_y_shift() {
         }
     }));
     let (w, base_rgb) = export_slide_png(&base_src, "rpr-baseline-base-out");
-    for (tag, attr) in [("bl-0", r#"sz="1800" baseline="0""#), ("bl-1", r#"sz="1800" baseline="1""#), ("bl-n1", r#"sz="1800" baseline="-1""#)]
-    {
+    for (tag, attr) in [
+        ("bl-0", r#"sz="1800" baseline="0""#),
+        ("bl-1", r#"sz="1800" baseline="1""#),
+        ("bl-n1", r#"sz="1800" baseline="-1""#),
+    ] {
         let painted = tmp(&format!("rpr-{tag}-src"));
         rewrite_slide(&base_src, &painted, |xml| {
             xml.replacen(r#"sz="1800""#, attr, 1)
@@ -21442,7 +22435,10 @@ fn official_rpr_baseline_is_12pt_with_typo_y_shift() {
         });
         let (_, got) = export_slide_png(&painted, &format!("rpr-{tag}-out"));
         let expected = shift_down(&lit_rgb, w, h, dy);
-        assert_eq!(got, expected, "{tag} should match 12 pt Hello shifted by {dy}");
+        assert_eq!(
+            got, expected,
+            "{tag} should match 12 pt Hello shifted by {dy}"
+        );
     }
 }
 
@@ -21525,11 +22521,18 @@ fn official_rpr_baseline_at_measured_sizes() {
             }
             let painted = tmp(&format!("rpr-bl-sz{sz}-{tag}-src"));
             rewrite_slide(&sized, &painted, |xml| {
-                xml.replacen(&format!(r#"sz="{sz}""#), &format!(r#"sz="{sz}" baseline="{val}""#), 1)
+                xml.replacen(
+                    &format!(r#"sz="{sz}""#),
+                    &format!(r#"sz="{sz}" baseline="{val}""#),
+                    1,
+                )
             });
             let (_, got) = export_slide_png(&painted, &format!("rpr-bl-sz{sz}-{tag}-out"));
             let expected = shift_down(&lit_rgb, w, h, dy);
-            assert_eq!(got, expected, "{tag} at {sz} should match {two3} hundredths Hello shifted by {dy}");
+            assert_eq!(
+                got, expected,
+                "{tag} at {sz} should match {two3} hundredths Hello shifted by {dy}"
+            );
         }
     }
     let va_super = tmp("rpr-va-super-1800-src");
@@ -21543,8 +22546,14 @@ fn official_rpr_baseline_at_measured_sizes() {
     let (_, base_18) = export_slide_png(&base_src, "rpr-va-base-1800-out");
     let (_, super_rgb) = export_slide_png(&va_super, "rpr-va-super-1800-out");
     let (_, sub_rgb) = export_slide_png(&va_sub, "rpr-va-sub-1800-out");
-    assert_eq!(super_rgb, base_18, "vertAlign superscript at 18 pt is an official no-op");
-    assert_eq!(sub_rgb, base_18, "vertAlign subscript at 18 pt is an official no-op");
+    assert_eq!(
+        super_rgb, base_18,
+        "vertAlign superscript at 18 pt is an official no-op"
+    );
+    assert_eq!(
+        sub_rgb, base_18,
+        "vertAlign subscript at 18 pt is an official no-op"
+    );
 }
 
 #[test]
@@ -21600,7 +22609,10 @@ fn official_ppr_defrpr_is_used_when_run_has_no_rpr() {
         )
     });
     let (_, def_rgb) = export_slide_png(&def_src, "defrpr-norunrpr-out");
-    assert_eq!(def_rgb, lit_rgb, "pPr defRPr without run rPr should match 24 pt rPr");
+    assert_eq!(
+        def_rgb, lit_rgb,
+        "pPr defRPr without run rPr should match 24 pt rPr"
+    );
 
     let win_src = tmp("defrpr-withrpr-src");
     rewrite_slide(&base_src, &win_src, |xml| {
@@ -21666,26 +22678,47 @@ fn official_lststyle_lvl1ppr_defrpr_is_used_when_run_has_no_rpr() {
 
     let lvl_src = tmp("lst-lvl1-norunrpr-src");
     rewrite_slide(&base_src, &lvl_src, |xml| {
-        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:lvl1pPr>{defrpr}</a:lvl1pPr></a:lstStyle>"), 1)
-            .replacen(run, "<a:r><a:t>Hello</a:t></a:r>", 1)
+        xml.replacen(
+            "<a:lstStyle/>",
+            &format!("<a:lstStyle><a:lvl1pPr>{defrpr}</a:lvl1pPr></a:lstStyle>"),
+            1,
+        )
+        .replacen(run, "<a:r><a:t>Hello</a:t></a:r>", 1)
     });
     let (_, lvl_rgb) = export_slide_png(&lvl_src, "lst-lvl1-norunrpr-out");
-    assert_eq!(lvl_rgb, lit_rgb, "lstStyle lvl1pPr defRPr without run rPr should match 24 pt rPr");
+    assert_eq!(
+        lvl_rgb, lit_rgb,
+        "lstStyle lvl1pPr defRPr without run rPr should match 24 pt rPr"
+    );
 
     let defp_src = tmp("lst-defppr-norunrpr-src");
     rewrite_slide(&base_src, &defp_src, |xml| {
-        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:defPPr>{defrpr}</a:defPPr></a:lstStyle>"), 1)
-            .replacen(run, "<a:r><a:t>Hello</a:t></a:r>", 1)
+        xml.replacen(
+            "<a:lstStyle/>",
+            &format!("<a:lstStyle><a:defPPr>{defrpr}</a:defPPr></a:lstStyle>"),
+            1,
+        )
+        .replacen(run, "<a:r><a:t>Hello</a:t></a:r>", 1)
     });
     let (_, defp_rgb) = export_slide_png(&defp_src, "lst-defppr-norunrpr-out");
-    assert_ne!(defp_rgb, lit_rgb, "lstStyle defPPr defRPr must not be invented as typo");
+    assert_ne!(
+        defp_rgb, lit_rgb,
+        "lstStyle defPPr defRPr must not be invented as typo"
+    );
 
     let win_src = tmp("lst-lvl1-withrpr-src");
     rewrite_slide(&base_src, &win_src, |xml| {
-        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:lvl1pPr>{defrpr}</a:lvl1pPr></a:lstStyle>"), 1)
+        xml.replacen(
+            "<a:lstStyle/>",
+            &format!("<a:lstStyle><a:lvl1pPr>{defrpr}</a:lvl1pPr></a:lstStyle>"),
+            1,
+        )
     });
     let (_, win_rgb) = export_slide_png(&win_src, "lst-lvl1-withrpr-out");
-    assert_eq!(win_rgb, base_rgb, "explicit run rPr should win over lstStyle lvl1pPr defRPr");
+    assert_eq!(
+        win_rgb, base_rgb,
+        "explicit run rPr should win over lstStyle lvl1pPr defRPr"
+    );
 }
 
 #[test]
@@ -21719,21 +22752,30 @@ fn official_partial_run_rpr_merges_missing_sz_fill_latin_from_defrpr() {
         xml.replacen(r#"sz="1800""#, r#"sz="2400""#, 1)
     });
     let (_, lit2400_rgb) = export_slide_png(&lit2400_src, "partial-defrpr-lit2400-out");
-    assert_ne!(lit2400_rgb, base_rgb, "24 pt control should differ from 18 pt");
+    assert_ne!(
+        lit2400_rgb, base_rgb,
+        "24 pt control should differ from 18 pt"
+    );
 
     let lit_red_src = tmp("partial-defrpr-litred-src");
     rewrite_slide(&base_src, &lit_red_src, |xml| {
         xml.replacen(r#"val="000000""#, r#"val="FF0000""#, 1)
     });
     let (_, lit_red_rgb) = export_slide_png(&lit_red_src, "partial-defrpr-litred-out");
-    assert_ne!(lit_red_rgb, base_rgb, "red control should differ from black");
+    assert_ne!(
+        lit_red_rgb, base_rgb,
+        "red control should differ from black"
+    );
 
     let lit_arial_src = tmp("partial-defrpr-litarial-src");
     rewrite_slide(&base_src, &lit_arial_src, |xml| {
         xml.replacen(r#"typeface="Calibri""#, r#"typeface="Arial""#, 1)
     });
     let (_, lit_arial_rgb) = export_slide_png(&lit_arial_src, "partial-defrpr-litarial-out");
-    assert_ne!(lit_arial_rgb, base_rgb, "Arial control should differ from Calibri");
+    assert_ne!(
+        lit_arial_rgb, base_rgb,
+        "Arial control should differ from Calibri"
+    );
 
     let run_full = concat!(
         r#"<a:r><a:rPr lang="zh-CN" dirty="0" sz="1800">"#,
@@ -21779,15 +22821,25 @@ fn official_partial_run_rpr_merges_missing_sz_fill_latin_from_defrpr() {
             .replacen(run_full, run_nosz, 1)
     });
     let (_, nosz_rgb) = export_slide_png(&nosz_src, "partial-defrpr-ppr-nosz-out");
-    assert_eq!(nosz_rgb, lit2400_rgb, "missing run sz should take pPr defRPr sz");
+    assert_eq!(
+        nosz_rgb, lit2400_rgb,
+        "missing run sz should take pPr defRPr sz"
+    );
 
     let lst_nosz_src = tmp("partial-defrpr-lst-nosz-src");
     rewrite_slide(&base_src, &lst_nosz_src, |xml| {
-        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:lvl1pPr>{defrpr_2400}</a:lvl1pPr></a:lstStyle>"), 1)
-            .replacen(run_full, run_nosz, 1)
+        xml.replacen(
+            "<a:lstStyle/>",
+            &format!("<a:lstStyle><a:lvl1pPr>{defrpr_2400}</a:lvl1pPr></a:lstStyle>"),
+            1,
+        )
+        .replacen(run_full, run_nosz, 1)
     });
     let (_, lst_nosz_rgb) = export_slide_png(&lst_nosz_src, "partial-defrpr-lst-nosz-out");
-    assert_eq!(lst_nosz_rgb, lit2400_rgb, "missing run sz should take lstStyle lvl1pPr defRPr sz");
+    assert_eq!(
+        lst_nosz_rgb, lit2400_rgb,
+        "missing run sz should take lstStyle lvl1pPr defRPr sz"
+    );
 
     let empty_src = tmp("partial-defrpr-emptyrpr-src");
     rewrite_slide(&base_src, &empty_src, |xml| {
@@ -21795,7 +22847,10 @@ fn official_partial_run_rpr_merges_missing_sz_fill_latin_from_defrpr() {
             .replacen(run_full, run_empty, 1)
     });
     let (_, empty_rgb) = export_slide_png(&empty_src, "partial-defrpr-emptyrpr-out");
-    assert_eq!(empty_rgb, lit2400_rgb, "empty run rPr should take pPr defRPr sz");
+    assert_eq!(
+        empty_rgb, lit2400_rgb,
+        "empty run rPr should take pPr defRPr sz"
+    );
 
     let attrs_src = tmp("partial-defrpr-attrsonly-src");
     rewrite_slide(&base_src, &attrs_src, |xml| {
@@ -21803,7 +22858,10 @@ fn official_partial_run_rpr_merges_missing_sz_fill_latin_from_defrpr() {
             .replacen(run_full, run_attrs, 1)
     });
     let (_, attrs_rgb) = export_slide_png(&attrs_src, "partial-defrpr-attrsonly-out");
-    assert_eq!(attrs_rgb, lit2400_rgb, "run rPr without sz should take pPr defRPr sz");
+    assert_eq!(
+        attrs_rgb, lit2400_rgb,
+        "run rPr without sz should take pPr defRPr sz"
+    );
 
     let szonly_src = tmp("partial-defrpr-szonly-src");
     rewrite_slide(&base_src, &szonly_src, |xml| {
@@ -21812,7 +22870,10 @@ fn official_partial_run_rpr_merges_missing_sz_fill_latin_from_defrpr() {
     });
     let (_, szonly_rgb) = export_slide_png(&szonly_src, "partial-defrpr-szonly-out");
     assert_eq!(szonly_rgb, base_rgb, "run sz should win over defRPr sz");
-    assert_ne!(szonly_rgb, lit2400_rgb, "run sz=1800 must not take defRPr 2400");
+    assert_ne!(
+        szonly_rgb, lit2400_rgb,
+        "run sz=1800 must not take defRPr 2400"
+    );
 
     let nofill_src = tmp("partial-defrpr-nofill-src");
     rewrite_slide(&base_src, &nofill_src, |xml| {
@@ -21820,7 +22881,10 @@ fn official_partial_run_rpr_merges_missing_sz_fill_latin_from_defrpr() {
             .replacen(run_full, run_nofill, 1)
     });
     let (_, nofill_rgb) = export_slide_png(&nofill_src, "partial-defrpr-nofill-out");
-    assert_eq!(nofill_rgb, lit_red_rgb, "missing run solidFill should take pPr defRPr fill");
+    assert_eq!(
+        nofill_rgb, lit_red_rgb,
+        "missing run solidFill should take pPr defRPr fill"
+    );
 
     let nolatin_src = tmp("partial-defrpr-nolatin-src");
     rewrite_slide(&base_src, &nolatin_src, |xml| {
@@ -21828,15 +22892,25 @@ fn official_partial_run_rpr_merges_missing_sz_fill_latin_from_defrpr() {
             .replacen(run_full, run_nolatin, 1)
     });
     let (_, nolatin_rgb) = export_slide_png(&nolatin_src, "partial-defrpr-nolatin-out");
-    assert_eq!(nolatin_rgb, lit_arial_rgb, "missing run latin should take pPr defRPr latin");
+    assert_eq!(
+        nolatin_rgb, lit_arial_rgb,
+        "missing run latin should take pPr defRPr latin"
+    );
 
     let defp_src = tmp("partial-defrpr-defppr-src");
     rewrite_slide(&base_src, &defp_src, |xml| {
-        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:defPPr>{defrpr_2400}</a:defPPr></a:lstStyle>"), 1)
-            .replacen(run_full, run_nosz, 1)
+        xml.replacen(
+            "<a:lstStyle/>",
+            &format!("<a:lstStyle><a:defPPr>{defrpr_2400}</a:defPPr></a:lstStyle>"),
+            1,
+        )
+        .replacen(run_full, run_nosz, 1)
     });
     let (_, defp_rgb) = export_slide_png(&defp_src, "partial-defrpr-defppr-out");
-    assert_ne!(defp_rgb, lit2400_rgb, "lstStyle defPPr defRPr must not be invented as typo");
+    assert_ne!(
+        defp_rgb, lit2400_rgb,
+        "lstStyle defPPr defRPr must not be invented as typo"
+    );
 }
 
 #[test]
@@ -21883,15 +22957,29 @@ fn official_partial_run_rpr_merges_missing_cap_baseline_spc_bold_italic_from_def
 
     let lit_of = |tag: &str, open: &str| {
         let src = tmp(&format!("partial2-defrpr-lit-{tag}-src"));
-        rewrite_slide(&base_src, &src, |xml| xml.replacen(r#"<a:rPr lang="zh-CN" dirty="0" sz="1800">"#, open, 1));
+        rewrite_slide(&base_src, &src, |xml| {
+            xml.replacen(r#"<a:rPr lang="zh-CN" dirty="0" sz="1800">"#, open, 1)
+        });
         let (_, rgb) = export_slide_png(&src, &format!("partial2-defrpr-lit-{tag}-out"));
         rgb
     };
-    let lit_cap = lit_of("cap", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" cap="small">"#);
-    let lit_base = lit_of("base", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" baseline="30000">"#);
-    let lit_spc = lit_of("spc", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" spc="300">"#);
+    let lit_cap = lit_of(
+        "cap",
+        r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" cap="small">"#,
+    );
+    let lit_base = lit_of(
+        "base",
+        r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" baseline="30000">"#,
+    );
+    let lit_spc = lit_of(
+        "spc",
+        r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" spc="300">"#,
+    );
     let lit_bold = lit_of("bold", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" b="1">"#);
-    let lit_italic = lit_of("italic", r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" i="1">"#);
+    let lit_italic = lit_of(
+        "italic",
+        r#"<a:rPr lang="zh-CN" dirty="0" sz="1800" i="1">"#,
+    );
     assert_ne!(lit_cap, base_rgb);
     assert_ne!(lit_base, base_rgb);
     assert_ne!(lit_spc, base_rgb);
@@ -21907,26 +22995,65 @@ fn official_partial_run_rpr_merges_missing_cap_baseline_spc_bold_italic_from_def
         let (_, rgb) = export_slide_png(&src, &format!("partial2-defrpr-ppr-{tag}-out"));
         assert_eq!(rgb, expect, "{msg}");
     };
-    merge_ppr("cap", r#"cap="small""#, &lit_cap, "missing run cap should take pPr defRPr cap=small");
-    merge_ppr("base", r#"baseline="30000""#, &lit_base, "missing run baseline should take pPr defRPr baseline");
-    merge_ppr("spc", r#"spc="300""#, &lit_spc, "missing run spc should take pPr defRPr spc");
-    merge_ppr("bold", r#"b="1""#, &lit_bold, "missing run b should take pPr defRPr b=1");
-    merge_ppr("italic", r#"i="1""#, &lit_italic, "missing run i should take pPr defRPr i=1");
+    merge_ppr(
+        "cap",
+        r#"cap="small""#,
+        &lit_cap,
+        "missing run cap should take pPr defRPr cap=small",
+    );
+    merge_ppr(
+        "base",
+        r#"baseline="30000""#,
+        &lit_base,
+        "missing run baseline should take pPr defRPr baseline",
+    );
+    merge_ppr(
+        "spc",
+        r#"spc="300""#,
+        &lit_spc,
+        "missing run spc should take pPr defRPr spc",
+    );
+    merge_ppr(
+        "bold",
+        r#"b="1""#,
+        &lit_bold,
+        "missing run b should take pPr defRPr b=1",
+    );
+    merge_ppr(
+        "italic",
+        r#"i="1""#,
+        &lit_italic,
+        "missing run i should take pPr defRPr i=1",
+    );
 
     let lst_src = tmp("partial2-defrpr-lst-bold-src");
     let bold_def = defrpr(r#"b="1""#);
     rewrite_slide(&base_src, &lst_src, |xml| {
-        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:lvl1pPr>{bold_def}</a:lvl1pPr></a:lstStyle>"), 1)
+        xml.replacen(
+            "<a:lstStyle/>",
+            &format!("<a:lstStyle><a:lvl1pPr>{bold_def}</a:lvl1pPr></a:lstStyle>"),
+            1,
+        )
     });
     let (_, lst_rgb) = export_slide_png(&lst_src, "partial2-defrpr-lst-bold-out");
-    assert_eq!(lst_rgb, lit_bold, "missing run b should take lstStyle lvl1pPr defRPr b=1");
+    assert_eq!(
+        lst_rgb, lit_bold,
+        "missing run b should take lstStyle lvl1pPr defRPr b=1"
+    );
 
     let defp_src = tmp("partial2-defrpr-defppr-bold-src");
     rewrite_slide(&base_src, &defp_src, |xml| {
-        xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle><a:defPPr>{bold_def}</a:defPPr></a:lstStyle>"), 1)
+        xml.replacen(
+            "<a:lstStyle/>",
+            &format!("<a:lstStyle><a:defPPr>{bold_def}</a:defPPr></a:lstStyle>"),
+            1,
+        )
     });
     let (_, defp_rgb) = export_slide_png(&defp_src, "partial2-defrpr-defppr-bold-out");
-    assert_eq!(defp_rgb, base_rgb, "lstStyle defPPr defRPr must remain a no-op");
+    assert_eq!(
+        defp_rgb, base_rgb,
+        "lstStyle defPPr defRPr must remain a no-op"
+    );
     assert_ne!(defp_rgb, lit_bold);
 
     let empty_src = tmp("partial2-defrpr-empty-bold-src");
@@ -21935,7 +23062,10 @@ fn official_partial_run_rpr_merges_missing_cap_baseline_spc_bold_italic_from_def
             .replacen(run_full, r#"<a:r><a:rPr/><a:t>Hello</a:t></a:r>"#, 1)
     });
     let (_, empty_rgb) = export_slide_png(&empty_src, "partial2-defrpr-empty-bold-out");
-    assert_eq!(empty_rgb, lit_bold, "empty run rPr should take pPr defRPr b=1");
+    assert_eq!(
+        empty_rgb, lit_bold,
+        "empty run rPr should take pPr defRPr b=1"
+    );
 
     let off_of = |tag: &str, run_extra: &str, def_extra: &str, not_lit: &[u8], msg: &str| {
         let src = tmp(&format!("partial2-defrpr-off-{tag}-src"));
@@ -21956,10 +23086,34 @@ fn official_partial_run_rpr_merges_missing_cap_baseline_spc_bold_italic_from_def
         assert_eq!(rgb, base_rgb, "{msg}");
         assert_ne!(rgb, not_lit);
     };
-    off_of("b0", r#"b="0""#, r#"b="1""#, &lit_bold, "explicit run b=0 should win over defRPr b=1");
-    off_of("i0", r#"i="0""#, r#"i="1""#, &lit_italic, "explicit run i=0 should win over defRPr i=1");
-    off_of("capnone", r#"cap="none""#, r#"cap="small""#, &lit_cap, "explicit run cap=none should win over defRPr cap=small");
-    off_of("spc0", r#"spc="0""#, r#"spc="300""#, &lit_spc, "explicit run spc=0 should win over defRPr spc=300");
+    off_of(
+        "b0",
+        r#"b="0""#,
+        r#"b="1""#,
+        &lit_bold,
+        "explicit run b=0 should win over defRPr b=1",
+    );
+    off_of(
+        "i0",
+        r#"i="0""#,
+        r#"i="1""#,
+        &lit_italic,
+        "explicit run i=0 should win over defRPr i=1",
+    );
+    off_of(
+        "capnone",
+        r#"cap="none""#,
+        r#"cap="small""#,
+        &lit_cap,
+        "explicit run cap=none should win over defRPr cap=small",
+    );
+    off_of(
+        "spc0",
+        r#"spc="0""#,
+        r#"spc="300""#,
+        &lit_spc,
+        "explicit run spc=0 should win over defRPr spc=300",
+    );
 }
 
 fn drop_first_run_rpr(xml: String) -> String {
@@ -21974,13 +23128,23 @@ fn drop_first_run_rpr(xml: String) -> String {
     format!("{}<a:r>{}", &xml[..start], &xml[t_at..])
 }
 
-fn export_hello_ppr(tag: &str, attrs: &str, children: &str, lst: &str, drop_rpr: bool) -> (u32, Vec<u8>) {
+fn export_hello_ppr(
+    tag: &str,
+    attrs: &str,
+    children: &str,
+    lst: &str,
+    drop_rpr: bool,
+) -> (u32, Vec<u8>) {
     let src = text_shape_deck(tag, "Hello");
     let painted = tmp(&format!("{tag}-painted"));
     rewrite_slide(&src, &painted, |xml| {
         let mut xml = with_first_ppr(xml, attrs, children);
         if !lst.is_empty() {
-            xml = xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle>{lst}</a:lstStyle>"), 1);
+            xml = xml.replacen(
+                "<a:lstStyle/>",
+                &format!("<a:lstStyle>{lst}</a:lstStyle>"),
+                1,
+            );
         }
         if drop_rpr {
             xml = drop_first_run_rpr(xml);
@@ -22007,7 +23171,11 @@ fn export_wrap_hello8(tag: &str, attrs: &str, children: &str, lst: &str) -> (u32
         let mut xml = shrink_text_box_and_wrap(xml, 3_200_400, "square");
         xml = with_first_ppr(xml, attrs, children);
         if !lst.is_empty() {
-            xml = xml.replacen("<a:lstStyle/>", &format!("<a:lstStyle>{lst}</a:lstStyle>"), 1);
+            xml = xml.replacen(
+                "<a:lstStyle/>",
+                &format!("<a:lstStyle>{lst}</a:lstStyle>"),
+                1,
+            );
         }
         xml
     });
@@ -22073,24 +23241,45 @@ fn official_list_level_and_hanging_indent_typo() {
         "",
         false,
     );
-    let (_, plus24) = export_hello_ppr("lvlhang-plus24", r#"algn="l" marL="228600""#, "", "", false);
+    let (_, plus24) =
+        export_hello_ppr("lvlhang-plus24", r#"algn="l" marL="228600""#, "", "", false);
     assert_eq!(half, plus24, "half hanging should match marL 0.25in");
     assert_ne!(half, flush, "half hanging should shift from flush");
 
     let (_, neg) = export_hello_ppr("lvlhang-neg", r#"algn="l" indent="-457200""#, "", "", false);
     assert_eq!(neg, flush, "negative indent alone should clamp to flush");
 
-    let (_, marl48) = export_hello_ppr("lvlhang-marl48", r#"algn="l" marL="457200""#, "", "", false);
-    let (_, marl96) = export_hello_ppr("lvlhang-marl96", r#"algn="l" marL="914400""#, "", "", false);
-    let (_, marl144) = export_hello_ppr("lvlhang-marl144", r#"algn="l" marL="1371600""#, "", "", false);
+    let (_, marl48) =
+        export_hello_ppr("lvlhang-marl48", r#"algn="l" marL="457200""#, "", "", false);
+    let (_, marl96) =
+        export_hello_ppr("lvlhang-marl96", r#"algn="l" marL="914400""#, "", "", false);
+    let (_, marl144) = export_hello_ppr(
+        "lvlhang-marl144",
+        r#"algn="l" marL="1371600""#,
+        "",
+        "",
+        false,
+    );
     let (_, lvl1) = export_hello_ppr("lvlhang-lvl1", r#"lvl="1""#, "", "", false);
     let (_, lvl2) = export_hello_ppr("lvlhang-lvl2", r#"lvl="2""#, "", "", false);
     let (_, lvl3) = export_hello_ppr("lvlhang-lvl3", r#"lvl="3""#, "", "", false);
-    assert_eq!(lvl1, marl48, "lvl=1 without lstStyle should match default 0.5in");
-    assert_eq!(lvl2, marl96, "lvl=2 without lstStyle should match default 1.0in");
-    assert_eq!(lvl3, marl144, "lvl=3 without lstStyle should match default 1.5in");
+    assert_eq!(
+        lvl1, marl48,
+        "lvl=1 without lstStyle should match default 0.5in"
+    );
+    assert_eq!(
+        lvl2, marl96,
+        "lvl=2 without lstStyle should match default 1.0in"
+    );
+    assert_eq!(
+        lvl3, marl144,
+        "lvl=3 without lstStyle should match default 1.5in"
+    );
     let (_, lvl1_0) = export_hello_ppr("lvlhang-lvl1-marl0", r#"lvl="1" marL="0""#, "", "", false);
-    assert_eq!(lvl1_0, flush, r#"pPr marL="0" should win over default lvl indent"#);
+    assert_eq!(
+        lvl1_0, flush,
+        r#"pPr marL="0" should win over default lvl indent"#
+    );
 
     let (_, lst_marl) = export_hello_ppr(
         "lvlhang-lst-marl",
@@ -22114,9 +23303,12 @@ fn official_list_level_and_hanging_indent_typo() {
         r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
         r#"<a:latin typeface="Calibri"/><a:ea typeface="宋体"/></a:defRPr>"#,
     );
-    let (_, lit24_48) = export_hello_sz_ppr("lvlhang-lit24-48", "2400", r#"algn="l" marL="457200""#);
-    let (_, lit24_24) = export_hello_sz_ppr("lvlhang-lit24-24", "2400", r#"algn="l" marL="228600""#);
-    let (_, lit24_144) = export_hello_sz_ppr("lvlhang-lit24-144", "2400", r#"algn="l" marL="1371600""#);
+    let (_, lit24_48) =
+        export_hello_sz_ppr("lvlhang-lit24-48", "2400", r#"algn="l" marL="457200""#);
+    let (_, lit24_24) =
+        export_hello_sz_ppr("lvlhang-lit24-24", "2400", r#"algn="l" marL="228600""#);
+    let (_, lit24_144) =
+        export_hello_sz_ppr("lvlhang-lit24-144", "2400", r#"algn="l" marL="1371600""#);
     let (_, lvl1_lvl2def) = export_hello_ppr(
         "lvlhang-lvl1-lvl2def",
         r#"lvl="1""#,
@@ -22196,13 +23388,10 @@ fn official_list_level_and_hanging_indent_typo() {
         "",
         "",
     );
-    let (_, wrap_marl) = export_wrap_hello8("lvlhang-wrap-marl", r#"algn="l" marL="457200""#, "", "");
-    let (_, wrap_neg) = export_wrap_hello8(
-        "lvlhang-wrap-neg",
-        r#"algn="l" indent="-457200""#,
-        "",
-        "",
-    );
+    let (_, wrap_marl) =
+        export_wrap_hello8("lvlhang-wrap-marl", r#"algn="l" marL="457200""#, "", "");
+    let (_, wrap_neg) =
+        export_wrap_hello8("lvlhang-wrap-neg", r#"algn="l" indent="-457200""#, "", "");
     let (_, wrap_lvl1) = export_wrap_hello8("lvlhang-wrap-lvl1", r#"lvl="1""#, "", "");
     assert!(
         rgb_band_eq(&wrap_hang, &wrap_flush, ww, 0, 100, 500, 128),
@@ -22212,9 +23401,18 @@ fn official_list_level_and_hanging_indent_typo() {
         rgb_band_eq_shifted(&wrap_hang, &wrap_flush, ww, 0, 129, 500, 160, 48),
         "hanging wrap second line should match flush continuation shifted by marL"
     );
-    assert_ne!(wrap_hang, wrap_flush, "hanging wrap should differ on the second line");
-    assert_eq!(wrap_neg, wrap_flush, "wrapped negative indent alone should clamp to flush");
-    assert_eq!(wrap_lvl1, wrap_marl, "wrapped lvl=1 should match wrapped marL 0.5in");
+    assert_ne!(
+        wrap_hang, wrap_flush,
+        "hanging wrap should differ on the second line"
+    );
+    assert_eq!(
+        wrap_neg, wrap_flush,
+        "wrapped negative indent alone should clamp to flush"
+    );
+    assert_eq!(
+        wrap_lvl1, wrap_marl,
+        "wrapped lvl=1 should match wrapped marL 0.5in"
+    );
 
     let bu = r#"<a:buChar char="•"/>"#;
     let (_, bu_hang) = export_hello_ppr(
@@ -22264,7 +23462,6 @@ fn official_list_level_and_hanging_indent_typo() {
         "buChar hanging wrap continuation should match wrap marL"
     );
 }
-
 
 fn export_cjk_edit(tag: &str, edit: impl FnOnce(String) -> String) -> Vec<u8> {
     let src = text_shape_deck(tag, "你好");
@@ -22322,28 +23519,46 @@ fn official_defrpr_ea_typo() {
     let ppr_hei = export_cjk_edit("ea-ppr-hei-norpr", |xml| {
         drop_first_run_rpr(with_first_ppr(xml, "", &defrpr("黑体")))
     });
-    assert_eq!(ppr_yahei, yahei, "pPr defRPr ea without run rPr should match rPr 微软雅黑");
-    assert_eq!(ppr_hei, hei, "pPr defRPr ea without run rPr should match rPr 黑体");
+    assert_eq!(
+        ppr_yahei, yahei,
+        "pPr defRPr ea without run rPr should match rPr 微软雅黑"
+    );
+    assert_eq!(
+        ppr_hei, hei,
+        "pPr defRPr ea without run rPr should match rPr 黑体"
+    );
 
     let lst_yahei = export_cjk_edit("ea-lst-yahei-norpr", |xml| {
         drop_first_run_rpr(xml.replacen(
             "<a:lstStyle/>",
-            &format!("<a:lstStyle><a:lvl1pPr>{}</a:lvl1pPr></a:lstStyle>", defrpr("微软雅黑")),
+            &format!(
+                "<a:lstStyle><a:lvl1pPr>{}</a:lvl1pPr></a:lstStyle>",
+                defrpr("微软雅黑")
+            ),
             1,
         ))
     });
-    assert_eq!(lst_yahei, yahei, "lstStyle lvl1pPr defRPr ea without run rPr should match rPr 微软雅黑");
+    assert_eq!(
+        lst_yahei, yahei,
+        "lstStyle lvl1pPr defRPr ea without run rPr should match rPr 微软雅黑"
+    );
 
     let runwins = export_cjk_edit("ea-runwins-song", |xml| {
         with_first_ppr(xml, "", &defrpr("微软雅黑"))
     });
-    assert_eq!(runwins, base, "explicit run ea 宋体 should win over defRPr 微软雅黑");
+    assert_eq!(
+        runwins, base,
+        "explicit run ea 宋体 should win over defRPr 微软雅黑"
+    );
 
     let norea = export_cjk_edit("ea-ppr-yahei-norea", |xml| {
         drop_first_run_ea(with_first_ppr(xml, "", &defrpr("微软雅黑")))
     });
     assert_eq!(norea, yahei, "run rPr that omits ea should take defRPr ea");
-    assert_ne!(norea, base, "omitted run ea plus defRPr 微软雅黑 must not stay 宋体");
+    assert_ne!(
+        norea, base,
+        "omitted run ea plus defRPr 微软雅黑 must not stay 宋体"
+    );
 
     let hello_base = {
         let src = text_shape_deck("ea-hello-base", "Hello");
@@ -22357,7 +23572,10 @@ fn official_defrpr_ea_typo() {
         });
         export_slide_png(&painted, "ea-hello-ppr-out").1
     };
-    assert_eq!(hello_ppr, hello_base, "Hello typo should be a no-op when only defRPr ea changes");
+    assert_eq!(
+        hello_ppr, hello_base,
+        "Hello typo should be a no-op when only defRPr ea changes"
+    );
 }
 
 fn first_ser_path_gradfill(xml: String, path: &str) -> String {
@@ -22409,16 +23627,31 @@ fn official_series_path_shade_typo() {
     let shape_col = chart_edit_rgb("path-col-shape", "col", col, |xml| {
         first_ser_path_gradfill(xml, "shape")
     });
-    assert_ne!(circle_col, linear_col, "col path=circle typo should differ from linear");
-    assert_ne!(rect_col, linear_col, "col path=rect typo should differ from linear");
-    assert_ne!(circle_col, rect_col, "col path=circle typo should differ from rect");
-    assert_eq!(rect_col, shape_col, "col path=rect typo should match path=shape");
+    assert_ne!(
+        circle_col, linear_col,
+        "col path=circle typo should differ from linear"
+    );
+    assert_ne!(
+        rect_col, linear_col,
+        "col path=rect typo should differ from linear"
+    );
+    assert_ne!(
+        circle_col, rect_col,
+        "col path=circle typo should differ from rect"
+    );
+    assert_eq!(
+        rect_col, shape_col,
+        "col path=rect typo should match path=shape"
+    );
 
     let linear_pie = chart_edit_rgb("path-pie-lin", "pie", pie.clone(), first_ser_gradfill_xml);
     let circle_pie = chart_edit_rgb("path-pie-circle", "pie", pie, |xml| {
         first_ser_path_gradfill(xml, "circle")
     });
-    assert_ne!(circle_pie, linear_pie, "pie path=circle typo should differ from linear");
+    assert_ne!(
+        circle_pie, linear_pie,
+        "pie path=circle typo should differ from linear"
+    );
 }
 
 fn show_bubble_size_xml(xml: String) -> String {
@@ -22429,7 +23662,10 @@ fn show_bubble_size_xml(xml: String) -> String {
     } else {
         panic!("missing dLbls for showBubbleSize {xml}")
     };
-    assert!(xml.contains(r#"showBubbleSize val="1""#), "missing showBubbleSize");
+    assert!(
+        xml.contains(r#"showBubbleSize val="1""#),
+        "missing showBubbleSize"
+    );
     xml
 }
 
@@ -22451,11 +23687,25 @@ fn official_bubble_size_label_typo() {
     let none = chart_edit_rgb("bub-nolbl", "bubble", ser.clone(), |xml| xml);
     let size = chart_edit_rgb("bub-showsize", "bubble", ser.clone(), show_bubble_size_xml);
     let val = chart_edit_rgb("bub-showval", "bubble", ser.clone(), show_val_xml);
-    let both = chart_edit_rgb("bub-showsize-val", "bubble", ser, show_val_and_bubble_size_xml);
-    assert_eq!(size, none, "showBubbleSize alone should be typo-identical to no labels");
+    let both = chart_edit_rgb(
+        "bub-showsize-val",
+        "bubble",
+        ser,
+        show_val_and_bubble_size_xml,
+    );
+    assert_eq!(
+        size, none,
+        "showBubbleSize alone should be typo-identical to no labels"
+    );
     assert_ne!(val, none, "showVal typo should differ from no labels");
-    assert_ne!(both, val, "showVal+showBubbleSize typo should differ from showVal alone");
-    assert_ne!(both, none, "showVal+showBubbleSize typo should differ from no labels");
+    assert_ne!(
+        both, val,
+        "showVal+showBubbleSize typo should differ from showVal alone"
+    );
+    assert_ne!(
+        both, none,
+        "showVal+showBubbleSize typo should differ from no labels"
+    );
 }
 
 fn val_axis_prst_dash_xml(xml: String, prst: &str) -> String {
@@ -22488,7 +23738,9 @@ fn official_valax_fancy_dash_typo() {
     let ser = series_ser_two();
     let rgb = |tag: &str, prst: &str| {
         let prst = prst.to_string();
-        chart_edit_rgb(tag, "col", ser.clone(), move |xml| val_axis_prst_dash_xml(xml, &prst))
+        chart_edit_rgb(tag, "col", ser.clone(), move |xml| {
+            val_axis_prst_dash_xml(xml, &prst)
+        })
     };
     let solid = rgb("valax-solid", "");
     let dash = rgb("valax-dash", "dash");
@@ -22497,7 +23749,10 @@ fn official_valax_fancy_dash_typo() {
     let sys = rgb("valax-sysDash", "sysDash");
     let dot = rgb("valax-dot", "dot");
     assert_ne!(dash, solid, "valAx dash typo should differ from solid");
-    assert_ne!(dash_dot, solid, "valAx dashDot typo should differ from solid");
+    assert_ne!(
+        dash_dot, solid,
+        "valAx dashDot typo should differ from solid"
+    );
     assert_ne!(lg, solid, "valAx lgDash typo should differ from solid");
     assert_ne!(sys, solid, "valAx sysDash typo should differ from solid");
     assert_ne!(dot, solid, "valAx dot typo should differ from solid");

@@ -24,8 +24,10 @@ impl StopTable {
         if stops.len() < 2 || stops.iter().any(|(pos, _)| *pos > 100_000) {
             return None;
         }
-        let mut stops: Vec<(u32, [u8; 3], u8)> =
-            stops.into_iter().map(|(pos, rgb)| (pos, rgb, 255)).collect();
+        let mut stops: Vec<(u32, [u8; 3], u8)> = stops
+            .into_iter()
+            .map(|(pos, rgb)| (pos, rgb, 255))
+            .collect();
         stops.sort_by_key(|(pos, _, _)| *pos);
         if stops.first()?.0 != 0
             || stops.last()?.0 != 100_000
@@ -215,8 +217,9 @@ mod tests {
 
     #[test]
     fn close_enough_holds_missing_ends_and_collapses_duplicates() {
-        let table = StopTable::close_enough(vec![(10_000, A, 255), (10_000, B, 128), (80_000, C, 255)])
-            .unwrap();
+        let table =
+            StopTable::close_enough(vec![(10_000, A, 255), (10_000, B, 128), (80_000, C, 255)])
+                .unwrap();
         assert_eq!(table.len(), 4);
         assert!(!table.is_opaque());
         let start = table.segment(0.0).unwrap();

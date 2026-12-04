@@ -603,7 +603,11 @@ pub fn paint_level(root: &Element, num_id: u32, ilvl: u32) -> Option<PaintLevel>
     let num = collect_num_els(root)
         .into_iter()
         .find(|n| parse_id_attr(n, "numId") == Some(num_id))?;
-    let has_lvl_override = num.children_by_local("lvlOverride").into_iter().next().is_some();
+    let has_lvl_override = num
+        .children_by_local("lvlOverride")
+        .into_iter()
+        .next()
+        .is_some();
     let abstract_id = num
         .child_by_local("abstractNumId")
         .and_then(|e| parse_id_attr(e, "val"))?;

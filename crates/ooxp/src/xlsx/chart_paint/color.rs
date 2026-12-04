@@ -3,7 +3,6 @@ use crate::xml::Element;
 
 use super::*;
 
-
 pub(crate) fn theme_accents(theme_xml: Option<&[u8]>) -> [[u8; 3]; 6] {
     let mut accents = FALLBACK_ACCENTS;
     let Some(bytes) = theme_xml else {
@@ -155,7 +154,6 @@ pub(super) fn linear_to_srgb(value: f64) -> u8 {
     (s * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-
 /// Official Chart.Export t187 48-case srgbClr matrix, probe (5,5):
 /// a:comp is the encoded mix-to-gray complement (max+min)-channel.
 /// Grays stay put; FF0000 becomes 00FFFF; C04020 becomes 20A0C0.
@@ -204,7 +202,6 @@ fn standalone_empty_transform(node: &Element, name: &str) -> bool {
         && node.element_children().next().is_none()
         && node.text_content().trim().is_empty()
 }
-
 
 /// Official t189 pair matrix: apply already-locked empty srgbClr
 /// transforms in XML document order. Reverse order was rejected by 17
@@ -357,11 +354,25 @@ pub(super) fn frame_absolute_hue(rgb: [u8; 3], angle: i32) -> Option<[u8; 3]> {
 /// precise product helper for the second stage without intermediate rounding.
 /// Saturation makes the factor order significant. This is not a general
 /// chain evaluator or a claim of combined native fidelity.
-pub(super) fn frame_alpha_mod_pair(rgb: [u8; 3], first: &Element, second: &Element) -> Option<FrameFill> {
+pub(super) fn frame_alpha_mod_pair(
+    rgb: [u8; 3],
+    first: &Element,
+    second: &Element,
+) -> Option<FrameFill> {
     let parse = |node: &Element| {
-        let attrs: Vec<_> = node.attrs.iter().filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:")).collect();
-        if node.local_name() != "alphaMod" || attrs.len() != 1 || attrs[0].0 != "val"
-            || node.element_children().next().is_some() || !node.text_content().trim().is_empty() { return None; }
+        let attrs: Vec<_> = node
+            .attrs
+            .iter()
+            .filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:"))
+            .collect();
+        if node.local_name() != "alphaMod"
+            || attrs.len() != 1
+            || attrs[0].0 != "val"
+            || node.element_children().next().is_some()
+            || !node.text_content().trim().is_empty()
+        {
+            return None;
+        }
         u32::try_from(parse_frame_integer(&attrs[0].1)?).ok()
     };
     let initial = parse(first)?.min(100_000);
@@ -375,16 +386,35 @@ pub(super) fn frame_alpha_mod_pair(rgb: [u8; 3], first: &Element, second: &Eleme
 /// Preserve numerator/1e10 through the existing exact-alpha final conversion.
 /// This is an isolated sRGB library profile, not a generic chain evaluator or
 /// a claim of combined native fidelity. Both strict operands are always read.
-pub(super) fn frame_alpha_mod_off(rgb: [u8; 3], modulation: &Element, offset: &Element, modulation_first: bool) -> Option<FrameFill> {
+pub(super) fn frame_alpha_mod_off(
+    rgb: [u8; 3],
+    modulation: &Element,
+    offset: &Element,
+    modulation_first: bool,
+) -> Option<FrameFill> {
     let parse = |node: &Element| {
-        let attrs: Vec<_> = node.attrs.iter().filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:")).collect();
-        if attrs.len() != 1 || attrs[0].0 != "val" || node.element_children().next().is_some() || !node.text_content().trim().is_empty() { return None; }
+        let attrs: Vec<_> = node
+            .attrs
+            .iter()
+            .filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:"))
+            .collect();
+        if attrs.len() != 1
+            || attrs[0].0 != "val"
+            || node.element_children().next().is_some()
+            || !node.text_content().trim().is_empty()
+        {
+            return None;
+        }
         parse_frame_integer(&attrs[0].1)
     };
-    if modulation.local_name() != "alphaMod" || offset.local_name() != "alphaOff" { return None; }
+    if modulation.local_name() != "alphaMod" || offset.local_name() != "alphaOff" {
+        return None;
+    }
     let factor = u64::from(u32::try_from(parse(modulation)?).ok()?);
     let off = parse(offset)?;
-    if !(-100_000..=100_000).contains(&off) { return None; }
+    if !(-100_000..=100_000).contains(&off) {
+        return None;
+    }
     let product = if modulation_first {
         // Starting opacity is100%; cap modulation BEFORE applying the offset.
         ((100_000 * factor).min(ALPHA_PRODUCT_DENOM) as i64 + i64::from(off) * 100_000)
@@ -394,9 +424,13 @@ pub(super) fn frame_alpha_mod_off(rgb: [u8; 3], modulation: &Element, offset: &E
         let initial = (100_000 + i64::from(off)).clamp(0, 100_000) as u64;
         (initial * factor).min(ALPHA_PRODUCT_DENOM)
     };
-    Some(if product == ALPHA_PRODUCT_DENOM { FrameFill::Solid(rgb) }
-        else if product % 100_000 == 0 { FrameFill::Translucent(rgb, (product / 100_000) as u32) }
-        else { FrameFill::AlphaProduct(rgb, product) })
+    Some(if product == ALPHA_PRODUCT_DENOM {
+        FrameFill::Solid(rgb)
+    } else if product % 100_000 == 0 {
+        FrameFill::Translucent(rgb, (product / 100_000) as u32)
+    } else {
+        FrameFill::AlphaProduct(rgb, product)
+    })
 }
 
 /// Isolated component replacement plus absolute opacity for the Excel frame profile.
@@ -406,16 +440,34 @@ pub(super) fn frame_alpha_mod_off(rgb: [u8; 3], modulation: &Element, offset: &E
 /// Reuse the independently established setter transfer and exact opacity;
 /// combined Excel export/color fidelity remains a separate evidence boundary.
 /// Validate both operands even when opacity is zero.
-pub(super) fn frame_rgb_component_alpha(rgb: [u8; 3], component: &Element, alpha: &Element) -> Option<FrameFill> {
-    let attrs: Vec<_> = alpha.attrs.iter().filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:")).collect();
-    if alpha.local_name() != "alpha" || attrs.len() != 1 || attrs[0].0 != "val"
+pub(super) fn frame_rgb_component_alpha(
+    rgb: [u8; 3],
+    component: &Element,
+    alpha: &Element,
+) -> Option<FrameFill> {
+    let attrs: Vec<_> = alpha
+        .attrs
+        .iter()
+        .filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:"))
+        .collect();
+    if alpha.local_name() != "alpha"
+        || attrs.len() != 1
+        || attrs[0].0 != "val"
         || alpha.element_children().next().is_some()
         || !alpha.text_content().trim().is_empty()
-    { return None; }
+    {
+        return None;
+    }
     let opacity = u32::try_from(parse_frame_integer(&attrs[0].1)?).ok()?;
-    if opacity > 100_000 { return None; }
+    if opacity > 100_000 {
+        return None;
+    }
     let rgb = frame_rgb_component(rgb, component)?;
-    Some(if opacity == 100_000 { FrameFill::Solid(rgb) } else { FrameFill::Translucent(rgb, opacity) })
+    Some(if opacity == 100_000 {
+        FrameFill::Solid(rgb)
+    } else {
+        FrameFill::Translucent(rgb, opacity)
+    })
 }
 
 /// Isolated absolute-alpha plus one RGB adjustment, in either evidenced order.
@@ -424,16 +476,34 @@ pub(super) fn frame_rgb_component_alpha(rgb: [u8; 3], component: &Element, alpha
 /// in this Excel sRGB-only profile; this does not reorder arbitrary transforms.
 /// Validate both operands even at zero opacity; preserve existing exact-alpha
 /// helpers/products and all other bases/mixed sequences unchanged.
-pub(super) fn frame_rgb_adjustment_alpha(rgb: [u8; 3], adjustment: &Element, alpha: &Element) -> Option<FrameFill> {
-    let attrs: Vec<_> = alpha.attrs.iter().filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:")).collect();
-    if alpha.local_name() != "alpha" || attrs.len() != 1 || attrs[0].0 != "val"
+pub(super) fn frame_rgb_adjustment_alpha(
+    rgb: [u8; 3],
+    adjustment: &Element,
+    alpha: &Element,
+) -> Option<FrameFill> {
+    let attrs: Vec<_> = alpha
+        .attrs
+        .iter()
+        .filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:"))
+        .collect();
+    if alpha.local_name() != "alpha"
+        || attrs.len() != 1
+        || attrs[0].0 != "val"
         || alpha.element_children().next().is_some()
         || !alpha.text_content().trim().is_empty()
-    { return None; }
+    {
+        return None;
+    }
     let opacity = u32::try_from(parse_frame_integer(&attrs[0].1)?).ok()?;
-    if opacity > 100_000 { return None; }
+    if opacity > 100_000 {
+        return None;
+    }
     let rgb = frame_rgb_adjustment(rgb, adjustment)?;
-    Some(if opacity == 100_000 { FrameFill::Solid(rgb) } else { FrameFill::Translucent(rgb, opacity) })
+    Some(if opacity == 100_000 {
+        FrameFill::Solid(rgb)
+    } else {
+        FrameFill::Translucent(rgb, opacity)
+    })
 }
 
 /// Excel-only standalone RGB-channel modulation/offset, normal-domain subset.
@@ -444,23 +514,44 @@ pub(super) fn frame_rgb_adjustment_alpha(rgb: [u8; 3], adjustment: &Element, alp
 /// arithmetic on sRGB bases. Scheme-source controls remain unresolved and NI.
 pub(super) fn frame_rgb_adjustment(mut rgb: [u8; 3], node: &Element) -> Option<[u8; 3]> {
     let (channel, offset) = match node.local_name() {
-        "redMod" => (0, false), "greenMod" => (1, false), "blueMod" => (2, false),
-        "redOff" => (0, true), "greenOff" => (1, true), "blueOff" => (2, true),
+        "redMod" => (0, false),
+        "greenMod" => (1, false),
+        "blueMod" => (2, false),
+        "redOff" => (0, true),
+        "greenOff" => (1, true),
+        "blueOff" => (2, true),
         _ => return None,
     };
-    let attrs: Vec<_> = node.attrs.iter().filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:")).collect();
-    if attrs.len() != 1 || attrs[0].0 != "val"
+    let attrs: Vec<_> = node
+        .attrs
+        .iter()
+        .filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:"))
+        .collect();
+    if attrs.len() != 1
+        || attrs[0].0 != "val"
         || node.element_children().next().is_some()
         || !node.text_content().trim().is_empty()
-    { return None; }
+    {
+        return None;
+    }
     let value = parse_frame_integer(&attrs[0].1)?;
-    if !(if offset { -100_000..=100_000 } else { 0..=100_000 }).contains(&value) {
+    if !(if offset {
+        -100_000..=100_000
+    } else {
+        0..=100_000
+    })
+    .contains(&value)
+    {
         return None;
     }
     let linear = srgb_to_linear(rgb[channel]);
     let amount = f64::from(value) / 100_000.0;
     // Existing exact IEC encoder applies the normatively specified result bounds.
-    rgb[channel] = linear_to_srgb(if offset { linear + amount } else { linear * amount });
+    rgb[channel] = linear_to_srgb(if offset {
+        linear + amount
+    } else {
+        linear * amount
+    });
     Some(rgb)
 }
 
@@ -477,7 +568,11 @@ pub(super) fn frame_rgb_component(mut rgb: [u8; 3], node: &Element) -> Option<[u
         "blue" => 2,
         _ => return None,
     };
-    let attrs: Vec<_> = node.attrs.iter().filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:")).collect();
+    let attrs: Vec<_> = node
+        .attrs
+        .iter()
+        .filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:"))
+        .collect();
     if attrs.len() != 1
         || attrs[0].0 != "val"
         || node.element_children().next().is_some()
@@ -510,10 +605,16 @@ pub(super) fn linear_srgb_channel(value: i32) -> Option<u8> {
 /// ST_Percentage permits broader spellings/ranges, but no such extrapolation
 /// or transforms are enabled here. Preserve all old color/transform paths.
 pub(super) fn parse_frame_scrgb_color(node: &Element) -> Option<[u8; 3]> {
-    let attrs: Vec<_> = node.attrs.iter().filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:")).collect();
+    let attrs: Vec<_> = node
+        .attrs
+        .iter()
+        .filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:"))
+        .collect();
     if node.local_name() != "scrgbClr"
         || attrs.len() != 3
-        || attrs.iter().any(|(name, _)| !matches!(name.as_str(), "r" | "g" | "b"))
+        || attrs
+            .iter()
+            .any(|(name, _)| !matches!(name.as_str(), "r" | "g" | "b"))
         || node.element_children().next().is_some()
         || !node.text_content().trim().is_empty()
     {
@@ -731,7 +832,11 @@ pub(super) fn drawingml_preset_rgb(value: &str) -> Option<[u8; 3]> {
 /// children remain NI until verified for this base; namespace declarations
 /// are not semantic attributes. Keep this isolated from old transform paths.
 pub(super) fn parse_frame_preset_color(node: &Element) -> Option<[u8; 3]> {
-    let attrs: Vec<_> = node.attrs.iter().filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:")).collect();
+    let attrs: Vec<_> = node
+        .attrs
+        .iter()
+        .filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:"))
+        .collect();
     if node.local_name() != "prstClr"
         || attrs.len() != 1
         || attrs[0].0 != "val"
@@ -758,10 +863,16 @@ pub(super) fn parse_frame_integer(raw: &str) -> Option<i32> {
 /// conversion in its normal domain, not a guessed extrapolation or extra
 /// gamma stage. Transforms on this new base remain explicitly unsupported.
 pub(super) fn parse_frame_hsl_color(node: &Element) -> Option<[u8; 3]> {
-    let attrs: Vec<_> = node.attrs.iter().filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:")).collect();
+    let attrs: Vec<_> = node
+        .attrs
+        .iter()
+        .filter(|(name, _)| name.as_str() != "xmlns" && !name.starts_with("xmlns:"))
+        .collect();
     if node.local_name() != "hslClr"
         || attrs.len() != 3
-        || attrs.iter().any(|(name, _)| !matches!(name.as_str(), "hue" | "sat" | "lum"))
+        || attrs
+            .iter()
+            .any(|(name, _)| !matches!(name.as_str(), "hue" | "sat" | "lum"))
         || node.element_children().next().is_some()
         || !node.text_content().trim().is_empty()
     {
@@ -776,7 +887,11 @@ pub(super) fn parse_frame_hsl_color(node: &Element) -> Option<[u8; 3]> {
     {
         return None;
     }
-    Some(hsl_rgb(f64::from(hue) / 21_600_000.0, f64::from(sat) / 100_000.0, f64::from(lum) / 100_000.0))
+    Some(hsl_rgb(
+        f64::from(hue) / 21_600_000.0,
+        f64::from(sat) / 100_000.0,
+        f64::from(lum) / 100_000.0,
+    ))
 }
 
 /// DrawingML CT_PositivePercentage uses ST_Percentage (i32) with minimum 0.
@@ -791,7 +906,11 @@ pub(super) fn parse_positive_percentage(node: &Element) -> Option<u32> {
 /// would turn every overshoot into red and contradict native hueMod behavior.
 pub(super) fn frame_hue(rgb: [u8; 3], factor: u32) -> [u8; 3] {
     let (hue, sat, light) = rgb_hsl(rgb);
-    hsl_rgb((hue * f64::from(factor) / 100_000.0).rem_euclid(1.0), sat, light)
+    hsl_rgb(
+        (hue * f64::from(factor) / 100_000.0).rem_euclid(1.0),
+        sat,
+        light,
+    )
 }
 
 /// Excel frame rendering uses a signed ST_Angle offset (60000 per degree).
@@ -800,7 +919,11 @@ pub(super) fn frame_hue(rgb: [u8; 3], factor: u32) -> [u8; 3] {
 /// that the two contracts agree or that other hosts have been validated.
 pub(super) fn frame_hue_offset(rgb: [u8; 3], offset: i32) -> [u8; 3] {
     let (hue, sat, light) = rgb_hsl(rgb);
-    hsl_rgb((hue + f64::from(offset) / (360.0 * 60_000.0)).rem_euclid(1.0), sat, light)
+    hsl_rgb(
+        (hue + f64::from(offset) / (360.0 * 60_000.0)).rem_euclid(1.0),
+        sat,
+        light,
+    )
 }
 
 /// An alpha offset adds signed percentage points, not a multiplicative ratio.
@@ -808,7 +931,11 @@ pub(super) fn frame_hue_offset(rgb: [u8; 3], offset: i32) -> [u8; 3] {
 /// and unverified transform mixtures continue through their existing paths.
 pub(super) fn frame_alpha_off_fill(rgb: [u8; 3], initial: u32, offset: i32) -> FrameFill {
     let alpha = (i64::from(initial) + i64::from(offset)).clamp(0, 100_000) as u32;
-    if alpha == 100_000 { FrameFill::Solid(rgb) } else { FrameFill::Translucent(rgb, alpha) }
+    if alpha == 100_000 {
+        FrameFill::Solid(rgb)
+    } else {
+        FrameFill::Translucent(rgb, alpha)
+    }
 }
 
 pub(super) fn frame_alpha_mod_fill(rgb: [u8; 3], initial: u32, factor: u32) -> FrameFill {
@@ -840,14 +967,29 @@ pub(super) fn frame_alpha_fill(rgb: [u8; 3], alpha: &Element) -> Result<FrameFil
     }
 }
 
-pub(super) fn resolve_frame_solid(color: &Element, scheme: &ThemeScheme) -> Result<FrameFill, Error> {
+pub(super) fn resolve_frame_solid(
+    color: &Element,
+    scheme: &ThemeScheme,
+) -> Result<FrameFill, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let rgb = match color.local_name() {
-        "scrgbClr" => return parse_frame_scrgb_color(color).map(FrameFill::Solid).ok_or_else(unsupported),
-        "prstClr" => return parse_frame_preset_color(color).map(FrameFill::Solid).ok_or_else(unsupported),
+        "scrgbClr" => {
+            return parse_frame_scrgb_color(color)
+                .map(FrameFill::Solid)
+                .ok_or_else(unsupported)
+        }
+        "prstClr" => {
+            return parse_frame_preset_color(color)
+                .map(FrameFill::Solid)
+                .ok_or_else(unsupported)
+        }
         // Return before generic transform dispatch: this base is supported
         // only without transforms. Excel frame/plot entry guards are unchanged.
-        "hslClr" => return parse_frame_hsl_color(color).map(FrameFill::Solid).ok_or_else(unsupported),
+        "hslClr" => {
+            return parse_frame_hsl_color(color)
+                .map(FrameFill::Solid)
+                .ok_or_else(unsupported)
+        }
         "srgbClr" => color
             .attr_local("val")
             .and_then(parse_hex)
@@ -875,61 +1017,120 @@ pub(super) fn resolve_frame_solid(color: &Element, scheme: &ThemeScheme) -> Resu
     match names.as_slice() {
         [] => Ok(FrameFill::Solid(rgb)),
         ["alphaMod", "alphaMod"] => {
-            if color.local_name() != "srgbClr" { return Err(unsupported()); }
+            if color.local_name() != "srgbClr" {
+                return Err(unsupported());
+            }
             frame_alpha_mod_pair(rgb, kids[0], kids[1]).ok_or_else(unsupported)
         }
         ["alphaMod", "alphaOff"] => {
-            if color.local_name() != "srgbClr" { return Err(unsupported()); }
+            if color.local_name() != "srgbClr" {
+                return Err(unsupported());
+            }
             frame_alpha_mod_off(rgb, kids[0], kids[1], true).ok_or_else(unsupported)
         }
         ["alphaOff", "alphaMod"] => {
-            if color.local_name() != "srgbClr" { return Err(unsupported()); }
+            if color.local_name() != "srgbClr" {
+                return Err(unsupported());
+            }
             frame_alpha_mod_off(rgb, kids[1], kids[0], false).ok_or_else(unsupported)
         }
         ["red", "alpha"] | ["green", "alpha"] | ["blue", "alpha"] => {
-            if color.local_name() != "srgbClr" { return Err(unsupported()); }
+            if color.local_name() != "srgbClr" {
+                return Err(unsupported());
+            }
             frame_rgb_component_alpha(rgb, kids[0], kids[1]).ok_or_else(unsupported)
         }
         ["alpha", "red"] | ["alpha", "green"] | ["alpha", "blue"] => {
-            if color.local_name() != "srgbClr" { return Err(unsupported()); }
+            if color.local_name() != "srgbClr" {
+                return Err(unsupported());
+            }
             frame_rgb_component_alpha(rgb, kids[1], kids[0]).ok_or_else(unsupported)
         }
-        ["redMod", "alpha"] | ["greenMod", "alpha"] | ["blueMod", "alpha"]
-        | ["redOff", "alpha"] | ["greenOff", "alpha"] | ["blueOff", "alpha"] => {
-            if color.local_name() != "srgbClr" { return Err(unsupported()); }
+        ["redMod", "alpha"]
+        | ["greenMod", "alpha"]
+        | ["blueMod", "alpha"]
+        | ["redOff", "alpha"]
+        | ["greenOff", "alpha"]
+        | ["blueOff", "alpha"] => {
+            if color.local_name() != "srgbClr" {
+                return Err(unsupported());
+            }
             frame_rgb_adjustment_alpha(rgb, kids[0], kids[1]).ok_or_else(unsupported)
         }
-        ["alpha", "redMod"] | ["alpha", "greenMod"] | ["alpha", "blueMod"]
-        | ["alpha", "redOff"] | ["alpha", "greenOff"] | ["alpha", "blueOff"] => {
-            if color.local_name() != "srgbClr" { return Err(unsupported()); }
+        ["alpha", "redMod"]
+        | ["alpha", "greenMod"]
+        | ["alpha", "blueMod"]
+        | ["alpha", "redOff"]
+        | ["alpha", "greenOff"]
+        | ["alpha", "blueOff"] => {
+            if color.local_name() != "srgbClr" {
+                return Err(unsupported());
+            }
             frame_rgb_adjustment_alpha(rgb, kids[1], kids[0]).ok_or_else(unsupported)
         }
         ["redMod"] | ["greenMod"] | ["blueMod"] | ["redOff"] | ["greenOff"] | ["blueOff"] => {
             // Three new scheme controls diverged from the declared theme/reference.
             // Do not guess their style source or widen scheme/new-base semantics.
-            if color.local_name() != "srgbClr" { return Err(unsupported()); }
-            Ok(FrameFill::Solid(frame_rgb_adjustment(rgb, kids[0]).ok_or_else(unsupported)?))
+            if color.local_name() != "srgbClr" {
+                return Err(unsupported());
+            }
+            Ok(FrameFill::Solid(
+                frame_rgb_adjustment(rgb, kids[0]).ok_or_else(unsupported)?,
+            ))
         }
         ["red"] | ["green"] | ["blue"] => Ok(FrameFill::Solid(
             frame_rgb_component(rgb, kids[0]).ok_or_else(unsupported)?,
         )),
         ["alpha"] => frame_alpha_fill(rgb, kids[0]),
-        ["alphaOff"] => Ok(frame_alpha_off_fill(rgb, 100_000, parse_luminance_offset(kids[0]).ok_or_else(unsupported)?)),
-        ["alpha", "alphaOff"] => Ok(frame_alpha_off_fill(rgb, frame_initial_alpha(kids[0]).ok_or_else(unsupported)?, parse_luminance_offset(kids[1]).ok_or_else(unsupported)?)),
+        ["alphaOff"] => Ok(frame_alpha_off_fill(
+            rgb,
+            100_000,
+            parse_luminance_offset(kids[0]).ok_or_else(unsupported)?,
+        )),
+        ["alpha", "alphaOff"] => Ok(frame_alpha_off_fill(
+            rgb,
+            frame_initial_alpha(kids[0]).ok_or_else(unsupported)?,
+            parse_luminance_offset(kids[1]).ok_or_else(unsupported)?,
+        )),
         ["alphaOff", "alpha"] => {
             // A later absolute alpha overrides, but does not excuse an invalid offset.
             parse_luminance_offset(kids[0]).ok_or_else(unsupported)?;
-            Ok(frame_alpha_off_fill(rgb, frame_initial_alpha(kids[1]).ok_or_else(unsupported)?, 0))
+            Ok(frame_alpha_off_fill(
+                rgb,
+                frame_initial_alpha(kids[1]).ok_or_else(unsupported)?,
+                0,
+            ))
         }
-        ["hueOff"] => Ok(FrameFill::Solid(frame_hue_offset(rgb, parse_signed_percentage(kids[0]).ok_or_else(unsupported)?))),
-        ["hueOff", "alpha"] => frame_alpha_fill(frame_hue_offset(rgb, parse_signed_percentage(kids[0]).ok_or_else(unsupported)?), kids[1]),
-        ["alphaMod"] => Ok(frame_alpha_mod_fill(rgb, 100_000, parse_positive_percentage(kids[0]).ok_or_else(unsupported)?)),
-        ["alpha", "alphaMod"] => Ok(frame_alpha_mod_fill(rgb, frame_initial_alpha(kids[0]).ok_or_else(unsupported)?, parse_positive_percentage(kids[1]).ok_or_else(unsupported)?)),
+        ["hueOff"] => Ok(FrameFill::Solid(frame_hue_offset(
+            rgb,
+            parse_signed_percentage(kids[0]).ok_or_else(unsupported)?,
+        ))),
+        ["hueOff", "alpha"] => frame_alpha_fill(
+            frame_hue_offset(
+                rgb,
+                parse_signed_percentage(kids[0]).ok_or_else(unsupported)?,
+            ),
+            kids[1],
+        ),
+        ["alphaMod"] => Ok(frame_alpha_mod_fill(
+            rgb,
+            100_000,
+            parse_positive_percentage(kids[0]).ok_or_else(unsupported)?,
+        )),
+        ["alpha", "alphaMod"] => Ok(frame_alpha_mod_fill(
+            rgb,
+            frame_initial_alpha(kids[0]).ok_or_else(unsupported)?,
+            parse_positive_percentage(kids[1]).ok_or_else(unsupported)?,
+        )),
         ["alphaMod", "alpha"] => {
             // Absolute alpha sets the new opacity; it does not multiply it.
             // Still validate the overwritten operand rather than ignoring it.
             parse_positive_percentage(kids[0]).ok_or_else(unsupported)?;
-            Ok(frame_alpha_mod_fill(rgb, frame_initial_alpha(kids[1]).ok_or_else(unsupported)?, 100_000))
+            Ok(frame_alpha_mod_fill(
+                rgb,
+                frame_initial_alpha(kids[1]).ok_or_else(unsupported)?,
+                100_000,
+            ))
         }
 
         ["tint"] => Ok(FrameFill::Solid(frame_tint(rgb, pct(kids[0])?))),
@@ -938,14 +1139,56 @@ pub(super) fn resolve_frame_solid(color: &Element, scheme: &ThemeScheme) -> Resu
         ["shade", "alpha"] => frame_alpha_fill(frame_shade(rgb, pct(kids[0])?), kids[1]),
         // Reuse the strict leaf/i32 lexical parser, but interpret this value as
         // fixed-angle units. The helper enforces the angle's schema domain.
-        ["hue"] => Ok(FrameFill::Solid(frame_absolute_hue(rgb, parse_signed_percentage(kids[0]).ok_or_else(unsupported)?).ok_or_else(unsupported)?)),
-        ["hueMod"] => Ok(FrameFill::Solid(frame_hue(rgb, parse_positive_percentage(kids[0]).ok_or_else(unsupported)?))),
-        ["hueMod", "alpha"] => frame_alpha_fill(frame_hue(rgb, parse_positive_percentage(kids[0]).ok_or_else(unsupported)?), kids[1]),
-        ["sat"] => Ok(FrameFill::Solid(frame_saturation(rgb, parse_signed_percentage(kids[0]).ok_or_else(unsupported)?).ok_or_else(unsupported)?)),
-        ["satOff"] => Ok(FrameFill::Solid(frame_sat_offset(rgb, parse_signed_percentage(kids[0]).ok_or_else(unsupported)?).ok_or_else(unsupported)?)),
-        ["satMod"] => Ok(FrameFill::Solid(frame_sat(rgb, parse_signed_percentage(kids[0]).ok_or_else(unsupported)?))),
-        ["satMod", "alpha"] => frame_alpha_fill(frame_sat(rgb, parse_signed_percentage(kids[0]).ok_or_else(unsupported)?), kids[1]),
-        ["lum"] => Ok(FrameFill::Solid(frame_luminance(rgb, parse_signed_percentage(kids[0]).ok_or_else(unsupported)?).ok_or_else(unsupported)?)),
+        ["hue"] => Ok(FrameFill::Solid(
+            frame_absolute_hue(
+                rgb,
+                parse_signed_percentage(kids[0]).ok_or_else(unsupported)?,
+            )
+            .ok_or_else(unsupported)?,
+        )),
+        ["hueMod"] => Ok(FrameFill::Solid(frame_hue(
+            rgb,
+            parse_positive_percentage(kids[0]).ok_or_else(unsupported)?,
+        ))),
+        ["hueMod", "alpha"] => frame_alpha_fill(
+            frame_hue(
+                rgb,
+                parse_positive_percentage(kids[0]).ok_or_else(unsupported)?,
+            ),
+            kids[1],
+        ),
+        ["sat"] => Ok(FrameFill::Solid(
+            frame_saturation(
+                rgb,
+                parse_signed_percentage(kids[0]).ok_or_else(unsupported)?,
+            )
+            .ok_or_else(unsupported)?,
+        )),
+        ["satOff"] => Ok(FrameFill::Solid(
+            frame_sat_offset(
+                rgb,
+                parse_signed_percentage(kids[0]).ok_or_else(unsupported)?,
+            )
+            .ok_or_else(unsupported)?,
+        )),
+        ["satMod"] => Ok(FrameFill::Solid(frame_sat(
+            rgb,
+            parse_signed_percentage(kids[0]).ok_or_else(unsupported)?,
+        ))),
+        ["satMod", "alpha"] => frame_alpha_fill(
+            frame_sat(
+                rgb,
+                parse_signed_percentage(kids[0]).ok_or_else(unsupported)?,
+            ),
+            kids[1],
+        ),
+        ["lum"] => Ok(FrameFill::Solid(
+            frame_luminance(
+                rgb,
+                parse_signed_percentage(kids[0]).ok_or_else(unsupported)?,
+            )
+            .ok_or_else(unsupported)?,
+        )),
         ["lumMod"] => Ok(FrameFill::Solid(frame_lum(rgb, Some(pct(kids[0])?), None))),
         ["lumMod", "alpha"] => frame_alpha_fill(frame_lum(rgb, Some(pct(kids[0])?), None), kids[1]),
         ["lumOff"] => Ok(FrameFill::Solid(frame_lum(
@@ -954,7 +1197,11 @@ pub(super) fn resolve_frame_solid(color: &Element, scheme: &ThemeScheme) -> Resu
             Some(parse_luminance_offset(kids[0]).ok_or_else(unsupported)?),
         ))),
         ["lumOff", "alpha"] => frame_alpha_fill(
-            frame_lum(rgb, None, Some(parse_luminance_offset(kids[0]).ok_or_else(unsupported)?)),
+            frame_lum(
+                rgb,
+                None,
+                Some(parse_luminance_offset(kids[0]).ok_or_else(unsupported)?),
+            ),
             kids[1],
         ),
         ["lumMod", "lumOff"] => Ok(FrameFill::Solid(frame_lum(
@@ -963,7 +1210,11 @@ pub(super) fn resolve_frame_solid(color: &Element, scheme: &ThemeScheme) -> Resu
             Some(parse_luminance_offset(kids[1]).ok_or_else(unsupported)?),
         ))),
         ["lumMod", "lumOff", "alpha"] => frame_alpha_fill(
-            frame_lum(rgb, Some(pct(kids[0])?), Some(parse_luminance_offset(kids[1]).ok_or_else(unsupported)?)),
+            frame_lum(
+                rgb,
+                Some(pct(kids[0])?),
+                Some(parse_luminance_offset(kids[1]).ok_or_else(unsupported)?),
+            ),
             kids[2],
         ),
         ["comp"] | ["inv"] | ["gamma"] | ["invGamma"] | ["gray"] => {
@@ -983,18 +1234,19 @@ pub(super) fn resolve_frame_solid(color: &Element, scheme: &ThemeScheme) -> Resu
                 _ => return Err(unsupported()),
             }))
         }
-        other if locked_srgb_transform_pair(color, kids.as_slice(), other) => {
-            Ok(FrameFill::Solid(
-                apply_locked_srgb_transforms(rgb, other).ok_or_else(unsupported)?,
-            ))
-        }
+        other if locked_srgb_transform_pair(color, kids.as_slice(), other) => Ok(FrameFill::Solid(
+            apply_locked_srgb_transforms(rgb, other).ok_or_else(unsupported)?,
+        )),
         _ => Err(unsupported()),
     }
 }
 
 impl LinearFrameGrad {
     pub(super) fn sample(&self, t: f64) -> [u8; 3] {
-        let segment = self.stops.segment(t).expect("finite axis-aligned fill coordinate");
+        let segment = self
+            .stops
+            .segment(t)
+            .expect("finite axis-aligned fill coordinate");
         if self.stops.len() == 2 {
             // Preserve the locked two-stop policy exactly. Fresh three/four-stop
             // Excel controls instead use encoded-sRGB piecewise interpolation.
@@ -1042,7 +1294,9 @@ pub(super) fn gradient_t(
         let hx = (w / 2.0).max(1e-9);
         let hy = (h / 2.0).max(1e-9);
         return match path {
-            PathShade::Circle => ((dx / hx).powi(2) + (dy / hy).powi(2)).sqrt().clamp(0.0, 1.0),
+            PathShade::Circle => ((dx / hx).powi(2) + (dy / hy).powi(2))
+                .sqrt()
+                .clamp(0.0, 1.0),
             PathShade::Rect | PathShade::Shape => (dx / hx).max(dy / hy).clamp(0.0, 1.0),
         };
     }
@@ -1099,7 +1353,11 @@ fn fallback_stop_color(color: &Element, scheme: &ThemeScheme) -> ([u8; 3], u8) {
             .or_else(|| color.attr_local("val").and_then(parse_hex))
     };
     let mut rgb = match color.local_name() {
-        "srgbClr" => color.attr_local("val").and_then(parse_hex).or_else(from_hex).unwrap_or([0, 0, 0]),
+        "srgbClr" => color
+            .attr_local("val")
+            .and_then(parse_hex)
+            .or_else(from_hex)
+            .unwrap_or([0, 0, 0]),
         "schemeClr" => color
             .attr_local("val")
             .and_then(|name| scheme_slot(name, scheme))
@@ -1110,9 +1368,15 @@ fn fallback_stop_color(color: &Element, scheme: &ThemeScheme) -> ([u8; 3], u8) {
             .and_then(|name| scheme.sys.get(name))
             .or_else(from_hex)
             .unwrap_or([0, 0, 0]),
-        "scrgbClr" => parse_frame_scrgb_color(color).or_else(from_hex).unwrap_or([0, 0, 0]),
-        "prstClr" => parse_frame_preset_color(color).or_else(from_hex).unwrap_or([0, 0, 0]),
-        "hslClr" => parse_frame_hsl_color(color).or_else(from_hex).unwrap_or([0, 0, 0]),
+        "scrgbClr" => parse_frame_scrgb_color(color)
+            .or_else(from_hex)
+            .unwrap_or([0, 0, 0]),
+        "prstClr" => parse_frame_preset_color(color)
+            .or_else(from_hex)
+            .unwrap_or([0, 0, 0]),
+        "hslClr" => parse_frame_hsl_color(color)
+            .or_else(from_hex)
+            .unwrap_or([0, 0, 0]),
         _ => from_hex().unwrap_or([0, 0, 0]),
     };
     let mut alpha_units: Option<u32> = None;

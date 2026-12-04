@@ -421,6 +421,14 @@ fn field_schema(action: &str, field: &str, lang: Lang) -> Value {
                 "Optional. Split the sheet export into PNG tiles no larger than this edge length."
             )
         }),
+        "includeSupported" => json!({
+            "type": "boolean",
+            "description": say(
+                lang,
+                "可选。为 true 时，exportPageImage 还不能出图的错误里会列出这一页已支持和暂不画的能力。省略或 false 时只返回短错误。",
+                "Optional. When true, a page export that cannot be drawn yet includes a list of what this page already supports and what it still does not draw. Omitted or false keeps the short error."
+            )
+        }),
         other => panic!("mcp 没有 {other} 的形状"),
     }
 }

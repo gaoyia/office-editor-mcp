@@ -29,11 +29,19 @@ pub(crate) fn is_wmf(bytes: &[u8]) -> bool {
 }
 
 fn u16_le(bytes: &[u8], at: usize) -> Option<u16> {
-    bytes.get(at..at + 2)?.try_into().ok().map(u16::from_le_bytes)
+    bytes
+        .get(at..at + 2)?
+        .try_into()
+        .ok()
+        .map(u16::from_le_bytes)
 }
 
 fn u32_le(bytes: &[u8], at: usize) -> Option<u32> {
-    bytes.get(at..at + 4)?.try_into().ok().map(u32::from_le_bytes)
+    bytes
+        .get(at..at + 4)?
+        .try_into()
+        .ok()
+        .map(u32::from_le_bytes)
 }
 
 #[cfg(windows)]
@@ -121,8 +129,7 @@ mod win {
         u32,
         *mut *mut c_void,
     ) -> i32;
-    type GetFrameFn =
-        unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32;
+    type GetFrameFn = unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32;
     type CreateFormatConverterFn = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32;
     type ConverterInitFn = unsafe extern "system" fn(
         *mut c_void,
@@ -214,8 +221,7 @@ mod win {
                 return None;
             }
             let mut converter = std::ptr::null_mut();
-            let create_conv: CreateFormatConverterFn =
-                std::mem::transmute(*vtbl(factory).add(10));
+            let create_conv: CreateFormatConverterFn = std::mem::transmute(*vtbl(factory).add(10));
             let ok_conv = create_conv(factory, &mut converter);
             release(factory);
             if ok_conv != S_OK || converter.is_null() {

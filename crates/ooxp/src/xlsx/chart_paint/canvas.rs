@@ -5,7 +5,6 @@ use crate::error::{Error, ErrorKind};
 
 use super::*;
 
-
 pub(super) struct Rect {
     pub(super) x: f64,
     pub(super) y: f64,
@@ -209,7 +208,15 @@ impl Canvas {
         self.fill_rect_cov(x0, y0, x1, y1, color, 255);
     }
 
-    pub(super) fn fill_rect_cov(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: [u8; 3], cov: u8) {
+    pub(super) fn fill_rect_cov(
+        &mut self,
+        x0: i32,
+        y0: i32,
+        x1: i32,
+        y1: i32,
+        color: [u8; 3],
+        cov: u8,
+    ) {
         let x0 = x0.max(0);
         let y0 = y0.max(0);
         let x1 = x1.min(self.w as i32);
@@ -242,7 +249,11 @@ impl Canvas {
         }
     }
 
-    pub(super) fn paint_fractional_plot(&mut self, rect: &Rect, fill: PlotPaint) -> Result<(), Error> {
+    pub(super) fn paint_fractional_plot(
+        &mut self,
+        rect: &Rect,
+        fill: PlotPaint,
+    ) -> Result<(), Error> {
         match fill {
             PlotPaint::Solid(color, 255) => self.fill_fractional_rect(rect, color),
             PlotPaint::Solid(color, cov) => self.fill_fractional_rect_cov(rect, color, cov),
@@ -331,7 +342,14 @@ impl Canvas {
         Ok(())
     }
 
-    pub(super) fn paint_plot(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, fill: PlotPaint) -> Result<(), Error> {
+    pub(super) fn paint_plot(
+        &mut self,
+        x0: i32,
+        y0: i32,
+        x1: i32,
+        y1: i32,
+        fill: PlotPaint,
+    ) -> Result<(), Error> {
         match fill {
             PlotPaint::Solid(color, cov) => self.fill_rect_cov(x0, y0, x1, y1, color, cov),
             PlotPaint::Linear(grad) => self.fill_linear_rect(x0, y0, x1, y1, &grad),
@@ -430,8 +448,16 @@ impl Canvas {
         tile: &pattern::BlipTile,
         dpi: u32,
     ) {
-        let sx = if tile.sx == 0 { 100_000.0 } else { tile.sx as f64 / 100_000.0 };
-        let sy = if tile.sy == 0 { 100_000.0 } else { tile.sy as f64 / 100_000.0 };
+        let sx = if tile.sx == 0 {
+            100_000.0
+        } else {
+            tile.sx as f64 / 100_000.0
+        };
+        let sy = if tile.sy == 0 {
+            100_000.0
+        } else {
+            tile.sy as f64 / 100_000.0
+        };
         let dpi_scale = if dpi == 0 {
             1.0
         } else {
@@ -486,7 +512,14 @@ impl Canvas {
     /// Existing axis-aligned pixel-center geometry. Cache at most one clipped
     /// axis (<= canvas edge) so many-stop interval searches are not per pixel.
     /// Neither the two-stop interpolation nor border/plot geometry is changed.
-    pub(super) fn fill_linear_rect(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, grad: &LinearFrameGrad) {
+    pub(super) fn fill_linear_rect(
+        &mut self,
+        x0: i32,
+        y0: i32,
+        x1: i32,
+        y1: i32,
+        grad: &LinearFrameGrad,
+    ) {
         let x0c = x0.max(0);
         let y0c = y0.max(0);
         let x1c = x1.min(self.w as i32);
@@ -502,9 +535,13 @@ impl Canvas {
             // Neither the two-stop interpolation nor border/plot geometry is changed.
             let vertical = grad.ang == LINEAR_ANG_VERTICAL;
             let colors: Vec<[u8; 3]> = if vertical {
-                (y0c..y1c).map(|y| grad.sample((f64::from(y - y0) + 0.5) / h)).collect()
+                (y0c..y1c)
+                    .map(|y| grad.sample((f64::from(y - y0) + 0.5) / h))
+                    .collect()
             } else {
-                (x0c..x1c).map(|x| grad.sample((f64::from(x - x0) + 0.5) / w)).collect()
+                (x0c..x1c)
+                    .map(|x| grad.sample((f64::from(x - x0) + 0.5) / w))
+                    .collect()
             };
             for y in y0c..y1c {
                 for x in x0c..x1c {
@@ -847,7 +884,11 @@ impl Canvas {
                 let dy = py - cy;
                 let dist = dx.hypot(dy);
                 let outer_cov = coverage(dist, outer);
-                let inner_cov = if inner > 0.0 { coverage(dist, inner) } else { 0 };
+                let inner_cov = if inner > 0.0 {
+                    coverage(dist, inner)
+                } else {
+                    0
+                };
                 let ring = outer_cov.saturating_sub(inner_cov);
                 let cov = ((u16::from(ring) * u16::from(alpha) + 127) / 255) as u8;
                 if cov == 0 {
@@ -908,7 +949,11 @@ impl Canvas {
                 let dy = py - cy;
                 let dist = dx.hypot(dy);
                 let outer_cov = coverage(dist, outer);
-                let inner_cov = if inner > 0.0 { coverage(dist, inner) } else { 0 };
+                let inner_cov = if inner > 0.0 {
+                    coverage(dist, inner)
+                } else {
+                    0
+                };
                 let ring = outer_cov.saturating_sub(inner_cov);
                 if ring == 0 {
                     continue;
@@ -967,7 +1012,11 @@ impl Canvas {
                 let dy = py - cy;
                 let dist = dx.hypot(dy);
                 let outer_cov = coverage(dist, outer);
-                let inner_cov = if inner > 0.0 { coverage(dist, inner) } else { 0 };
+                let inner_cov = if inner > 0.0 {
+                    coverage(dist, inner)
+                } else {
+                    0
+                };
                 let cov = outer_cov.saturating_sub(inner_cov);
                 if cov == 0 {
                     continue;
@@ -997,95 +1046,201 @@ impl Canvas {
     /// intentionally unchanged. Explicit nondefault solid joins reuse the same
     /// geometry as custom pieces. Miter uses its limited intersection; exact
     /// reversal stays separate. The historical private name is not dash logic.
-    pub(super) fn stroke_custom_dash_union(&mut self, points: &[stroke::Point], width: f64,
-        first: stroke::Cap, last: stroke::Cap, color: [u8;3]) {
-        self.stroke_custom_dash_union_join(points,width,first,last,stroke::Join::Round,color);
+    pub(super) fn stroke_custom_dash_union(
+        &mut self,
+        points: &[stroke::Point],
+        width: f64,
+        first: stroke::Cap,
+        last: stroke::Cap,
+        color: [u8; 3],
+    ) {
+        self.stroke_custom_dash_union_join(points, width, first, last, stroke::Join::Round, color);
     }
-    pub(super) fn stroke_custom_dash_union_join(&mut self, points: &[stroke::Point], width: f64,
-        first: stroke::Cap, last: stroke::Cap, join: stroke::Join, color: [u8;3]) {
-        let Some(run)=stroke::Run::new(points) else {return;};
-        if !width.is_finite() || width<=0.0 {return;}
-        let edges:Vec<_>=run.segments().filter(|e| e.length>0.0).collect();
-        let (Some(start),Some(end))=(edges.first(),edges.last()) else {return;};
-        let pad=width/2.0+1.0;
-        let mut x0=((points.iter().map(|p|p.0).fold(f64::INFINITY,f64::min)-pad).floor() as i32).max(0);
-        let mut x1=((points.iter().map(|p|p.0).fold(f64::NEG_INFINITY,f64::max)+pad).ceil() as i32).min(self.w as i32-1);
-        let mut y0=((points.iter().map(|p|p.1).fold(f64::INFINITY,f64::min)-pad).floor() as i32).max(0);
-        let mut y1=((points.iter().map(|p|p.1).fold(f64::NEG_INFINITY,f64::max)+pad).ceil() as i32).min(self.h as i32-1);
-        let miters:Vec<_>=if let stroke::Join::Miter {limit}=join {
-            edges.windows(2).filter_map(|pair|stroke::MiterJoin::new(pair[0].from,pair[0].to,pair[1].to,width,limit)).collect()
-        } else {Vec::new()};
-        for g in &miters {
-            let (low,high)=g.bounds();
-            x0=x0.min(((low.0-1.0).floor() as i32).max(0));
-            x1=x1.max(((high.0+1.0).ceil() as i32).min(self.w as i32-1));
-            y0=y0.min(((low.1-1.0).floor() as i32).max(0));
-            y1=y1.max(((high.1+1.0).ceil() as i32).min(self.h as i32-1));
+    pub(super) fn stroke_custom_dash_union_join(
+        &mut self,
+        points: &[stroke::Point],
+        width: f64,
+        first: stroke::Cap,
+        last: stroke::Cap,
+        join: stroke::Join,
+        color: [u8; 3],
+    ) {
+        let Some(run) = stroke::Run::new(points) else {
+            return;
+        };
+        if !width.is_finite() || width <= 0.0 {
+            return;
         }
-        if x1<x0 || y1<y0 {return;}
+        let edges: Vec<_> = run.segments().filter(|e| e.length > 0.0).collect();
+        let (Some(start), Some(end)) = (edges.first(), edges.last()) else {
+            return;
+        };
+        let pad = width / 2.0 + 1.0;
+        let mut x0 = ((points.iter().map(|p| p.0).fold(f64::INFINITY, f64::min) - pad).floor()
+            as i32)
+            .max(0);
+        let mut x1 = ((points.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max) + pad).ceil()
+            as i32)
+            .min(self.w as i32 - 1);
+        let mut y0 = ((points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min) - pad).floor()
+            as i32)
+            .max(0);
+        let mut y1 = ((points.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max) + pad).ceil()
+            as i32)
+            .min(self.h as i32 - 1);
+        let miters: Vec<_> = if let stroke::Join::Miter { limit } = join {
+            edges
+                .windows(2)
+                .filter_map(|pair| {
+                    stroke::MiterJoin::new(pair[0].from, pair[0].to, pair[1].to, width, limit)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for g in &miters {
+            let (low, high) = g.bounds();
+            x0 = x0.min(((low.0 - 1.0).floor() as i32).max(0));
+            x1 = x1.max(((high.0 + 1.0).ceil() as i32).min(self.w as i32 - 1));
+            y0 = y0.min(((low.1 - 1.0).floor() as i32).max(0));
+            y1 = y1.max(((high.1 + 1.0).ceil() as i32).min(self.h as i32 - 1));
+        }
+        if x1 < x0 || y1 < y0 {
+            return;
+        }
         // Allocation is clipped to this piece's canvas rectangle, never to
         // off-canvas coordinates or a new unbounded world-space surface.
-        let mw=(x1-x0+1) as usize;
-        let mut mask=vec![0u8;mw*(y1-y0+1) as usize];
+        let mw = (x1 - x0 + 1) as usize;
+        let mut mask = vec![0u8; mw * (y1 - y0 + 1) as usize];
         for edge in &edges {
-            let Some(g)=stroke::CapSegment::new(edge.from,edge.to,width,
-                if edge.index==start.index {first}else if join==stroke::Join::Round {stroke::Cap::Round}else{stroke::Cap::Flat},
-                if edge.index==end.index {last}else if join==stroke::Join::Round {stroke::Cap::Round}else{stroke::Cap::Flat}) else {continue;};
-            let ax=((edge.from.0.min(edge.to.0)-pad).floor() as i32).max(x0);
-            let bx=((edge.from.0.max(edge.to.0)+pad).ceil() as i32).min(x1);
-            let ay=((edge.from.1.min(edge.to.1)-pad).floor() as i32).max(y0);
-            let by=((edge.from.1.max(edge.to.1)+pad).ceil() as i32).min(y1);
-            for y in ay..=by {for x in ax..=bx {
-                let alpha=coverage(g.signed_distance((f64::from(x)+0.5,f64::from(y)+0.5)),0.0);
-                let slot=&mut mask[(y-y0) as usize*mw+(x-x0) as usize];
-                *slot=(*slot).max(alpha);
-            }}
+            let Some(g) = stroke::CapSegment::new(
+                edge.from,
+                edge.to,
+                width,
+                if edge.index == start.index {
+                    first
+                } else if join == stroke::Join::Round {
+                    stroke::Cap::Round
+                } else {
+                    stroke::Cap::Flat
+                },
+                if edge.index == end.index {
+                    last
+                } else if join == stroke::Join::Round {
+                    stroke::Cap::Round
+                } else {
+                    stroke::Cap::Flat
+                },
+            ) else {
+                continue;
+            };
+            let ax = ((edge.from.0.min(edge.to.0) - pad).floor() as i32).max(x0);
+            let bx = ((edge.from.0.max(edge.to.0) + pad).ceil() as i32).min(x1);
+            let ay = ((edge.from.1.min(edge.to.1) - pad).floor() as i32).max(y0);
+            let by = ((edge.from.1.max(edge.to.1) + pad).ceil() as i32).min(y1);
+            for y in ay..=by {
+                for x in ax..=bx {
+                    let alpha = coverage(
+                        g.signed_distance((f64::from(x) + 0.5, f64::from(y) + 0.5)),
+                        0.0,
+                    );
+                    let slot = &mut mask[(y - y0) as usize * mw + (x - x0) as usize];
+                    *slot = (*slot).max(alpha);
+                }
+            }
         }
-        if join==stroke::Join::Bevel {
+        if join == stroke::Join::Bevel {
             for pair in edges.windows(2) {
-                let Some(g)=stroke::BevelJoin::new(pair[0].from,pair[0].to,pair[1].to,width) else {continue;};
-                let (low,high)=g.bounds();let ax=((low.0-1.0).floor() as i32).max(x0);let bx=((high.0+1.0).ceil() as i32).min(x1);
-                let ay=((low.1-1.0).floor() as i32).max(y0);let by=((high.1+1.0).ceil() as i32).min(y1);
-                for y in ay..=by {for x in ax..=bx {
-                    let alpha=coverage(g.signed_distance((f64::from(x)+0.5,f64::from(y)+0.5)),0.0);
-                    let slot=&mut mask[(y-y0) as usize*mw+(x-x0) as usize];*slot=(*slot).max(alpha);
-                }}
+                let Some(g) = stroke::BevelJoin::new(pair[0].from, pair[0].to, pair[1].to, width)
+                else {
+                    continue;
+                };
+                let (low, high) = g.bounds();
+                let ax = ((low.0 - 1.0).floor() as i32).max(x0);
+                let bx = ((high.0 + 1.0).ceil() as i32).min(x1);
+                let ay = ((low.1 - 1.0).floor() as i32).max(y0);
+                let by = ((high.1 + 1.0).ceil() as i32).min(y1);
+                for y in ay..=by {
+                    for x in ax..=bx {
+                        let alpha = coverage(
+                            g.signed_distance((f64::from(x) + 0.5, f64::from(y) + 0.5)),
+                            0.0,
+                        );
+                        let slot = &mut mask[(y - y0) as usize * mw + (x - x0) as usize];
+                        *slot = (*slot).max(alpha);
+                    }
+                }
             }
         }
         for g in &miters {
-            let (low,high)=g.bounds();let ax=((low.0-1.0).floor() as i32).max(x0);let bx=((high.0+1.0).ceil() as i32).min(x1);
-            let ay=((low.1-1.0).floor() as i32).max(y0);let by=((high.1+1.0).ceil() as i32).min(y1);
-            for y in ay..=by {for x in ax..=bx {
-                let alpha=coverage(g.signed_distance((f64::from(x)+0.5,f64::from(y)+0.5)),0.0);
-                let slot=&mut mask[(y-y0) as usize*mw+(x-x0) as usize];*slot=(*slot).max(alpha);
-            }}
+            let (low, high) = g.bounds();
+            let ax = ((low.0 - 1.0).floor() as i32).max(x0);
+            let bx = ((high.0 + 1.0).ceil() as i32).min(x1);
+            let ay = ((low.1 - 1.0).floor() as i32).max(y0);
+            let by = ((high.1 + 1.0).ceil() as i32).min(y1);
+            for y in ay..=by {
+                for x in ax..=bx {
+                    let alpha = coverage(
+                        g.signed_distance((f64::from(x) + 0.5, f64::from(y) + 0.5)),
+                        0.0,
+                    );
+                    let slot = &mut mask[(y - y0) as usize * mw + (x - x0) as usize];
+                    *slot = (*slot).max(alpha);
+                }
+            }
         }
-        for y in y0..=y1 {for x in x0..=x1 {
-            let alpha=mask[(y-y0) as usize*mw+(x-x0) as usize];
-            if alpha>0 {self.blend(x,y,color,alpha);}
-        }}
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let alpha = mask[(y - y0) as usize * mw + (x - x0) as usize];
+                if alpha > 0 {
+                    self.blend(x, y, color, alpha);
+                }
+            }
+        }
     }
 
-    pub(super) fn stroke_segment_capped(&mut self, from: stroke::Point, to: stroke::Point, width: f64, first: stroke::Cap, last: stroke::Cap, color: [u8; 3]) {
+    pub(super) fn stroke_segment_capped(
+        &mut self,
+        from: stroke::Point,
+        to: stroke::Point,
+        width: f64,
+        first: stroke::Cap,
+        last: stroke::Cap,
+        color: [u8; 3],
+    ) {
         if first == stroke::Cap::Round && last == stroke::Cap::Round {
             // Accepted round pixels go through the untouched legacy rasterizer.
             self.stroke_segment(from.0, from.1, to.0, to.1, width, color);
             return;
         }
-        let Some(geometry) = stroke::CapSegment::new(from, to, width, first, last) else { return; };
+        let Some(geometry) = stroke::CapSegment::new(from, to, width, first, last) else {
+            return;
+        };
         let pad = width / 2.0 + 1.0;
-        let x0 = ((from.0.min(to.0)-pad).floor() as i32).max(0);
-        let x1 = ((from.0.max(to.0)+pad).ceil() as i32).min(self.w as i32-1);
-        let y0 = ((from.1.min(to.1)-pad).floor() as i32).max(0);
-        let y1 = ((from.1.max(to.1)+pad).ceil() as i32).min(self.h as i32-1);
-        for y in y0..=y1 { for x in x0..=x1 {
-            let distance = geometry.signed_distance((f64::from(x)+0.5,f64::from(y)+0.5));
-            let alpha = coverage(distance,0.0);
-            if alpha > 0 { self.blend(x,y,color,alpha); }
-        }}
+        let x0 = ((from.0.min(to.0) - pad).floor() as i32).max(0);
+        let x1 = ((from.0.max(to.0) + pad).ceil() as i32).min(self.w as i32 - 1);
+        let y0 = ((from.1.min(to.1) - pad).floor() as i32).max(0);
+        let y1 = ((from.1.max(to.1) + pad).ceil() as i32).min(self.h as i32 - 1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let distance = geometry.signed_distance((f64::from(x) + 0.5, f64::from(y) + 0.5));
+                let alpha = coverage(distance, 0.0);
+                if alpha > 0 {
+                    self.blend(x, y, color, alpha);
+                }
+            }
+        }
     }
 
-    pub(super) fn stroke_segment(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, width: f64, color: [u8; 3]) {
+    pub(super) fn stroke_segment(
+        &mut self,
+        x0: f64,
+        y0: f64,
+        x1: f64,
+        y1: f64,
+        width: f64,
+        color: [u8; 3],
+    ) {
         if width <= 0.0 || !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite()
         {
             return;
@@ -1143,7 +1298,6 @@ impl Canvas {
             }
         }
     }
-
 
     /// Slide-only official-like chartSpace / plotArea solid `a:ln`. Sharp
     /// rectangle, no invented rounded corners, and no Excel default border.
@@ -1272,10 +1426,7 @@ impl Canvas {
         let src_w = self.w;
         let src_h = self.h;
         let src_n = (src_w as usize) * (src_h as usize);
-        let src_a = self
-            .alpha
-            .clone()
-            .unwrap_or_else(|| vec![255; src_n]);
+        let src_a = self.alpha.clone().unwrap_or_else(|| vec![255; src_n]);
         let nw = (src_w as i32 + pad_l + pad_r) as u32;
         let nh = (src_h as i32 + pad_t + pad_b) as u32;
         let dest_n = (nw as usize) * (nh as usize);
@@ -1336,11 +1487,14 @@ impl Canvas {
                 }
                 let dst_w = dst_af * (1.0 - src_af);
                 let inv = 1.0 / out_a;
-                npx[di * 3] = ((f32::from(sr) * src_af + f32::from(npx[di * 3]) * dst_w) * inv + 0.5) as u8;
-                npx[di * 3 + 1] =
-                    ((f32::from(sg) * src_af + f32::from(npx[di * 3 + 1]) * dst_w) * inv + 0.5) as u8;
-                npx[di * 3 + 2] =
-                    ((f32::from(sb) * src_af + f32::from(npx[di * 3 + 2]) * dst_w) * inv + 0.5) as u8;
+                npx[di * 3] =
+                    ((f32::from(sr) * src_af + f32::from(npx[di * 3]) * dst_w) * inv + 0.5) as u8;
+                npx[di * 3 + 1] = ((f32::from(sg) * src_af + f32::from(npx[di * 3 + 1]) * dst_w)
+                    * inv
+                    + 0.5) as u8;
+                npx[di * 3 + 2] = ((f32::from(sb) * src_af + f32::from(npx[di * 3 + 2]) * dst_w)
+                    * inv
+                    + 0.5) as u8;
                 na[di] = (out_a * 255.0 + 0.5) as u8;
             }
         }
@@ -1565,13 +1719,11 @@ pub(super) fn encode_png(
     Ok(out)
 }
 
-
 struct BlipRgba {
     w: u32,
     h: u32,
     px: Vec<u8>,
 }
-
 
 fn crop_blip(image: &BlipRgba, src_rect: Option<[i64; 4]>) -> (Vec<u8>, u32, u32) {
     let Some(rect) = src_rect else {
@@ -1582,8 +1734,12 @@ fn crop_blip(image: &BlipRgba, src_rect: Option<[i64; 4]>) -> (Vec<u8>, u32, u32
     }
     let w = f64::from(image.w);
     let h = f64::from(image.h);
-    let x0 = ((rect[0] as f64 / 100_000.0) * w).round().clamp(0.0, w - 1.0) as u32;
-    let y0 = ((rect[1] as f64 / 100_000.0) * h).round().clamp(0.0, h - 1.0) as u32;
+    let x0 = ((rect[0] as f64 / 100_000.0) * w)
+        .round()
+        .clamp(0.0, w - 1.0) as u32;
+    let y0 = ((rect[1] as f64 / 100_000.0) * h)
+        .round()
+        .clamp(0.0, h - 1.0) as u32;
     let x1 = (((100_000 - rect[2]) as f64 / 100_000.0) * w)
         .round()
         .clamp(f64::from(x0) + 1.0, w) as u32;
@@ -1621,7 +1777,13 @@ fn fill_rect_window(dest_w: u32, dest_h: u32, fill_rect: Option<[i64; 4]>) -> (u
     (x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
 }
 
-fn scale_blip_rgba(src: &[u8], src_w: u32, src_h: u32, dest_w: u32, dest_h: u32) -> Result<Vec<u8>, Error> {
+fn scale_blip_rgba(
+    src: &[u8],
+    src_w: u32,
+    src_h: u32,
+    dest_w: u32,
+    dest_h: u32,
+) -> Result<Vec<u8>, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     if dest_w == 0 || dest_h == 0 || dest_w > MAX_PX || dest_h > MAX_PX {
         return Err(unsupported());
@@ -1629,7 +1791,8 @@ fn scale_blip_rgba(src: &[u8], src_w: u32, src_h: u32, dest_w: u32, dest_h: u32)
     if dest_w == src_w && dest_h == src_h {
         return Ok(src.to_vec());
     }
-    if let Some(px) = super::super::chart_gdi::scale_device_rgba(src, src_w, src_h, dest_w, dest_h) {
+    if let Some(px) = super::super::chart_gdi::scale_device_rgba(src, src_w, src_h, dest_w, dest_h)
+    {
         return Ok(px);
     }
     Ok(nearest_upscale(src, src_w, src_h, dest_w, dest_h))

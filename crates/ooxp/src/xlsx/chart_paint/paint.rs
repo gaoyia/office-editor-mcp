@@ -5,7 +5,6 @@ use crate::xml::Element;
 
 use super::*;
 
-
 /// Excel Chart.Export keeps a 96px gutter's leading edge by ceiling the
 /// scaled length, and the trailing edge by flooring it. Independently
 /// rounding both sides at 106dpi yields 15 and 38, but official untitled
@@ -143,7 +142,11 @@ pub(super) fn paint_scatter(
         return Err(unsupported());
     }
     let y_ticks = tick_values(y_scale.min, y_scale.max, y_scale.major);
-    let y_labels: Vec<String> = y_ticks.iter().copied().map(|v| fmt_tick_with(v, y_scale.tick_format)).collect();
+    let y_labels: Vec<String> = y_ticks
+        .iter()
+        .copied()
+        .map(|v| fmt_tick_with(v, y_scale.tick_format))
+        .collect();
     let y_intervals = y_ticks.len().saturating_sub(1).max(1) as i32;
     let widest_tick = if matches!(host, ChartHost::Slide) && !y_scale.value_labels_visible() {
         0
@@ -228,7 +231,11 @@ pub(super) fn paint_scatter(
         }
     }
     let x_ticks = tick_values(x_scale.min, x_scale.max, x_scale.major);
-    let x_labels: Vec<String> = x_ticks.iter().copied().map(|v| fmt_tick_with(v, x_scale.tick_format)).collect();
+    let x_labels: Vec<String> = x_ticks
+        .iter()
+        .copied()
+        .map(|v| fmt_tick_with(v, x_scale.tick_format))
+        .collect();
     // Slide-only close-enough axis-title bands, same column-style layout:
     // rotated val title left of the Y ticks, cat title below the X labels.
     // Do not shrink a chart that has no titles. Excel leftover stays unpainted.
@@ -337,7 +344,8 @@ pub(super) fn paint_scatter(
         axis_x
     };
     if !y_scale.deleted {
-        if y_regular && (y_parts - y_parts.round()).abs() < 1e-8 && (1.0..=100.0).contains(&y_parts) {
+        if y_regular && (y_parts - y_parts.round()).abs() < 1e-8 && (1.0..=100.0).contains(&y_parts)
+        {
             draw_value_minor_ticks(
                 canvas,
                 y_tick_x,
@@ -363,7 +371,16 @@ pub(super) fn paint_scatter(
         }
     }
     draw_scatter(canvas, chart, &plot, &x_scale, &y_scale);
-    draw_scatter_value_labels(canvas, chart, &plot, &x_scale, &y_scale, font, gdi.as_ref(), label_px)?;
+    draw_scatter_value_labels(
+        canvas,
+        chart,
+        &plot,
+        &x_scale,
+        &y_scale,
+        font,
+        gdi.as_ref(),
+        label_px,
+    )?;
     let axis_line_x = x_at(x_scale.crossing()).round() as i32;
     let axis_line_y = y_at(y_scale.crossing()).round() as i32;
     if !y_scale.deleted {
@@ -373,7 +390,9 @@ pub(super) fn paint_scatter(
     if !x_scale.deleted {
         canvas.hline_i(axis_hline_left, plot_r, axis_line_y, INK);
     }
-    if !y_scale.deleted && (x_cross_interior || (matches!(host, ChartHost::Slide) && x_scale.reversed)) {
+    if !y_scale.deleted
+        && (x_cross_interior || (matches!(host, ChartHost::Slide) && x_scale.reversed))
+    {
         for value in &y_ticks {
             let y = y_at(*value).round() as i32;
             canvas.hline_i(
@@ -439,8 +458,7 @@ pub(super) fn paint_scatter(
     } else if matches!(host, ChartHost::Slide) && y_scale.category_labels_above() {
         f64::from(axis_line_y) - canvas.dpi.scale_f(10.0) - text_height(font, label_px)
     } else {
-        f64::from(canvas.h as i32 - canvas.plot_trailing(INSET_BOTTOM))
-            + canvas.dpi.scale_f(10.0)
+        f64::from(canvas.h as i32 - canvas.plot_trailing(INSET_BOTTOM)) + canvas.dpi.scale_f(10.0)
     };
     if matches!(host, ChartHost::Slide)
         && chart.cat_axis_title.as_ref().is_some_and(|s| !s.is_empty())
@@ -504,7 +522,13 @@ pub(super) fn x_of(value: f64, axis_min: f64, axis_max: f64, plot: &Rect) -> f64
     x_of_dir(value, axis_min, axis_max, plot, false)
 }
 
-pub(super) fn x_of_dir(value: f64, axis_min: f64, axis_max: f64, plot: &Rect, reversed: bool) -> f64 {
+pub(super) fn x_of_dir(
+    value: f64,
+    axis_min: f64,
+    axis_max: f64,
+    plot: &Rect,
+    reversed: bool,
+) -> f64 {
     x_map(value, axis_min, axis_max, plot, None, reversed)
 }
 
@@ -530,7 +554,6 @@ pub(super) fn x_map(
     }
     plot.x + t * plot.w
 }
-
 
 fn stroke_points_for_smooth_run(run: &[(f64, f64)], smooth: bool) -> Vec<(f64, f64)> {
     if smooth {
@@ -558,15 +581,13 @@ fn close_enough_smooth_run(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
         let p0 = if i == 0 { points[0] } else { points[i - 1] };
         let p1 = points[i];
         let p2 = points[i + 1];
-        let p3 = if i + 2 < n { points[i + 2] } else { points[n - 1] };
-        let c1 = (
-            p1.0 + (p2.0 - p0.0) / 6.0,
-            p1.1 + (p2.1 - p0.1) / 6.0,
-        );
-        let c2 = (
-            p2.0 - (p3.0 - p1.0) / 6.0,
-            p2.1 - (p3.1 - p1.1) / 6.0,
-        );
+        let p3 = if i + 2 < n {
+            points[i + 2]
+        } else {
+            points[n - 1]
+        };
+        let c1 = (p1.0 + (p2.0 - p0.0) / 6.0, p1.1 + (p2.1 - p0.1) / 6.0);
+        let c2 = (p2.0 - (p3.0 - p1.0) / 6.0, p2.1 - (p3.1 - p1.1) / 6.0);
         for step in 1..=STEPS {
             let t = step as f64 / STEPS as f64;
             let u = 1.0 - t;
@@ -623,7 +644,15 @@ pub(super) fn draw_scatter(
                 _ => {
                     if ser.line_visible && ser.line_width > 0.0 {
                         let pts = stroke_points_for_smooth_run(&run, ser.smooth);
-                        stroke_run_style(canvas, &pts, stroke::Style { width: ser.line_width, cap: ser.line_cap }, color);
+                        stroke_run_style(
+                            canvas,
+                            &pts,
+                            stroke::Style {
+                                width: ser.line_width,
+                                cap: ser.line_cap,
+                            },
+                            color,
+                        );
                     }
                     run.clear();
                 }
@@ -631,7 +660,15 @@ pub(super) fn draw_scatter(
         }
         if ser.line_visible && ser.line_width > 0.0 {
             let pts = stroke_points_for_smooth_run(&run, ser.smooth);
-            stroke_run_style(canvas, &pts, stroke::Style { width: ser.line_width, cap: ser.line_cap }, color);
+            stroke_run_style(
+                canvas,
+                &pts,
+                stroke::Style {
+                    width: ser.line_width,
+                    cap: ser.line_cap,
+                },
+                color,
+            );
         }
         if series_has_any_marker(ser) {
             let n_pts = ser.values.len().max(ser.x_values.len());
@@ -915,7 +952,11 @@ pub(super) fn paint_bar(
     } else {
         tick_values(axis_min, axis_max, step)
     };
-    let tick_labels: Vec<String> = ticks.iter().copied().map(|v| fmt_tick_with(v, scale.tick_format)).collect();
+    let tick_labels: Vec<String> = ticks
+        .iter()
+        .copied()
+        .map(|v| fmt_tick_with(v, scale.tick_format))
+        .collect();
     let axis_y = if val_axis_at_top { plot_y } else { plot_b };
     let (secondary_ticks, secondary_tick_labels) = if let Some(sec) = secondary_scale.as_ref() {
         let ticks = tick_values(sec.min, sec.max, sec.major);
@@ -931,7 +972,15 @@ pub(super) fn paint_bar(
     // 主刻度、网格与条右缘共用 x_of 四舍五入，避免整数 ceil 网格与条端错开 1px。
     if chart.grid {
         for value in &ticks {
-            let x = x_map(*value, axis_min, axis_max, &plot, scale.log_base, scale.reversed).round() as i32;
+            let x = x_map(
+                *value,
+                axis_min,
+                axis_max,
+                &plot,
+                scale.log_base,
+                scale.reversed,
+            )
+            .round() as i32;
             canvas.vline_i(x, plot_y, plot_b, axis_ink(chart.val_grid_line.as_ref()));
         }
     }
@@ -948,7 +997,15 @@ pub(super) fn paint_bar(
             if (at_major - at_major.round()).abs() < 1e-8 {
                 continue;
             }
-            let x = x_map(value, axis_min, axis_max, &plot, scale.log_base, scale.reversed).round() as i32;
+            let x = x_map(
+                value,
+                axis_min,
+                axis_max,
+                &plot,
+                scale.log_base,
+                scale.reversed,
+            )
+            .round() as i32;
             canvas.vline_i(
                 x,
                 axis_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
@@ -1062,7 +1119,16 @@ pub(super) fn paint_bar(
                 None,
             )?;
         }
-        draw_clustered_bars(canvas, chart, &plot, axis_min, axis_max, scale.crossing(), scale.reversed, None);
+        draw_clustered_bars(
+            canvas,
+            chart,
+            &plot,
+            axis_min,
+            axis_max,
+            scale.crossing(),
+            scale.reversed,
+            None,
+        );
         // bar+col: official keeps bar-axis display (cats on the left, values
         // at the bottom) and still paints barDir=col as vertical columns on
         // that plot. Reuse the existing column geometry; residuals stay
@@ -1114,18 +1180,26 @@ pub(super) fn paint_bar(
         label_px,
         scale.reversed,
     )?;
-    let zero_x = x_map(scale.crossing(), axis_min, axis_max, &plot, scale.log_base, scale.reversed).round() as i32;
+    let zero_x = x_map(
+        scale.crossing(),
+        axis_min,
+        axis_max,
+        &plot,
+        scale.log_base,
+        scale.reversed,
+    )
+    .round() as i32;
     if !chart.cat_ax_deleted {
-        canvas.vline_i(zero_x, plot_y, plot_b, axis_ink(chart.cat_axis_line.as_ref()));
+        canvas.vline_i(
+            zero_x,
+            plot_y,
+            plot_b,
+            axis_ink(chart.cat_axis_line.as_ref()),
+        );
         if chart.bar_midcat {
             let n = chart.categories.len().max(1);
             for i in 0..n {
-                let y = round_half_even(category_y_midcat(
-                    &plot,
-                    i,
-                    n,
-                    chart.cats_from_bottom,
-                ));
+                let y = round_half_even(category_y_midcat(&plot, i, n, chart.cats_from_bottom));
                 canvas.hline_i(
                     zero_x - canvas.dpi.scale_px(CAT_MAJOR),
                     zero_x + canvas.dpi.scale_px(CAT_MAJOR_IN),
@@ -1145,7 +1219,14 @@ pub(super) fn paint_bar(
         }
     }
     if !scale.deleted {
-        stroke_axis_ink(canvas, plot_x, axis_y, plot_r, axis_y, chart.val_axis_line.as_ref());
+        stroke_axis_ink(
+            canvas,
+            plot_x,
+            axis_y,
+            plot_r,
+            axis_y,
+            chart.val_axis_line.as_ref(),
+        );
     }
     // With an interior autoZero crossing, official category labels sit next
     // to that axis rather than remaining in the unused left label gutter.
@@ -1183,7 +1264,14 @@ pub(super) fn paint_bar(
         };
         for (tick, label) in ticks.iter().zip(&tick_labels) {
             let w = text_width(font, gdi.as_ref(), label, label_px);
-            let x = x_map(*tick, axis_min, axis_max, &plot, scale.log_base, scale.reversed) - w / 2.0;
+            let x = x_map(
+                *tick,
+                axis_min,
+                axis_max,
+                &plot,
+                scale.log_base,
+                scale.reversed,
+            ) - w / 2.0;
             draw_text(
                 canvas,
                 font,
@@ -1216,39 +1304,41 @@ pub(super) fn paint_bar(
                 );
             }
         } else {
-        let top_y = plot_y;
-        canvas.hline_i(plot_x, plot_r, top_y, INK);
-        for value in tick_values(sec.min + sec.minor, sec.max, sec.minor) {
-            let at_major = (value - sec.min) / sec.major;
-            if (at_major - at_major.round()).abs() < 1e-8 {
-                continue;
-            }
-            let x = x_map(value, sec.min, sec.max, &plot, sec.log_base, sec.reversed).round() as i32;
-            canvas.vline_i(
-                x,
-                top_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
-                top_y + canvas.dpi.scale_px(VAL_MINOR_ARM),
-                INK,
-            );
-        }
-        if sec.value_labels_visible() {
-            let tick_h = text_height(font, label_px);
-            let label_top = f64::from(top_y) - canvas.dpi.scale_f(10.0) - tick_h;
-            for (tick, label) in secondary_ticks.iter().zip(&secondary_tick_labels) {
-                let w = text_width(font, gdi.as_ref(), label, label_px);
-                let x = x_map(*tick, sec.min, sec.max, &plot, sec.log_base, sec.reversed) - w / 2.0;
-                draw_text(
-                    canvas,
-                    font,
-                    gdi.as_ref(),
-                    label,
+            let top_y = plot_y;
+            canvas.hline_i(plot_x, plot_r, top_y, INK);
+            for value in tick_values(sec.min + sec.minor, sec.max, sec.minor) {
+                let at_major = (value - sec.min) / sec.major;
+                if (at_major - at_major.round()).abs() < 1e-8 {
+                    continue;
+                }
+                let x = x_map(value, sec.min, sec.max, &plot, sec.log_base, sec.reversed).round()
+                    as i32;
+                canvas.vline_i(
                     x,
-                    label_top,
-                    label_px,
+                    top_y - canvas.dpi.scale_px(VAL_MINOR_ARM),
+                    top_y + canvas.dpi.scale_px(VAL_MINOR_ARM),
                     INK,
                 );
             }
-        }
+            if sec.value_labels_visible() {
+                let tick_h = text_height(font, label_px);
+                let label_top = f64::from(top_y) - canvas.dpi.scale_f(10.0) - tick_h;
+                for (tick, label) in secondary_ticks.iter().zip(&secondary_tick_labels) {
+                    let w = text_width(font, gdi.as_ref(), label, label_px);
+                    let x =
+                        x_map(*tick, sec.min, sec.max, &plot, sec.log_base, sec.reversed) - w / 2.0;
+                    draw_text(
+                        canvas,
+                        font,
+                        gdi.as_ref(),
+                        label,
+                        x,
+                        label_top,
+                        label_px,
+                        INK,
+                    );
+                }
+            }
         }
     }
     if matches!(host, ChartHost::Slide) {
@@ -1294,9 +1384,8 @@ pub(super) fn paint_pie(
     if chart.series.len() != 1 {
         return Err(unsupported());
     }
-    let standard_pie = chart.hole_size.is_none()
-        && chart.other.is_none()
-        && chart.chart3d.is_none();
+    let standard_pie =
+        chart.hole_size.is_none() && chart.other.is_none() && chart.chart3d.is_none();
     if chart.legend.is_some()
         && !(chart.legend_spec.default_right_ink()
             || (standard_pie && chart.legend_spec.official_like_pie_auto_legend()))
@@ -1548,7 +1637,6 @@ pub(super) fn pie_legend_right_inset(
     need.max(dpi.scale_px(INSET_RIGHT))
 }
 
-
 /// Typographic top for a legend label that shares a bottom edge with the
 /// filled key. `draw_text` takes typographic top; the GDI baseline is
 /// `top + line_height()` (TEXTMETRIC ascent). Official 106 dpi Chart.Export
@@ -1779,11 +1867,7 @@ pub(super) fn draw_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, plot: &R
         }
         let end = start + 360.0 * (value.abs() / sum);
         let mid = (start + end) / 2.0;
-        let point_exp = chart
-            .point_explosions
-            .get(index)
-            .copied()
-            .unwrap_or(0.0);
+        let point_exp = chart.point_explosions.get(index).copied().unwrap_or(0.0);
         let offset = if series_exp > 0.0 {
             (series_exp / 100.0) * r_draw
         } else {
@@ -1822,9 +1906,7 @@ pub(super) fn draw_pie_slices(canvas: &mut Canvas, chart: &ColumnChart, plot: &R
         } else if fill.alpha > 0 {
             if let Some(hole) = chart.hole_size {
                 let inner = r_draw * (hole / 100.0).clamp(0.05, 0.95);
-                canvas.fill_ring_wedge(
-                    ox, oy, inner, r_draw, start, end, fill.color, fill.alpha,
-                );
+                canvas.fill_ring_wedge(ox, oy, inner, r_draw, start, end, fill.color, fill.alpha);
             } else {
                 canvas.fill_wedge(ox, oy, r_draw, start, end, fill.color, fill.alpha);
             }
@@ -1892,10 +1974,7 @@ pub(super) fn paint(
             budget,
         )?
     } else if chart.stacking == Stacking::Stacked {
-        let extents = if matches!(
-            chart.kind,
-            PlotKind::StandardLine | PlotKind::StandardArea
-        ) {
+        let extents = if matches!(chart.kind, PlotKind::StandardLine | PlotKind::StandardArea) {
             cumulative_extent_values(&chart.series)
         } else {
             stacked_extent_values(&chart.series)
@@ -1937,7 +2016,11 @@ pub(super) fn paint(
     } else {
         tick_values(axis_min, axis_max, step)
     };
-    let tick_labels: Vec<String> = ticks.iter().copied().map(|v| fmt_tick_with(v, scale.tick_format)).collect();
+    let tick_labels: Vec<String> = ticks
+        .iter()
+        .copied()
+        .map(|v| fmt_tick_with(v, scale.tick_format))
+        .collect();
     let intervals = ticks.len().saturating_sub(1).max(1) as i32;
     let labels_on_right = val_axis_on_far_side(chart);
     let widest_tick = if !scale.value_labels_visible() || labels_on_right {
@@ -2013,8 +2096,7 @@ pub(super) fn paint(
     // (F16-6) does not get this top gutter. Official valAx maxMin with the
     // crossing at min likewise keeps the category labels in the top gutter.
     if scale.category_labels_above() {
-        plot_y += canvas.plot_trailing(INSET_BOTTOM)
-            - canvas.plot_leading(INSET_TOP);
+        plot_y += canvas.plot_trailing(INSET_BOTTOM) - canvas.plot_leading(INSET_TOP);
     }
     let (secondary_ticks, secondary_tick_labels, right_axis_x) =
         if let Some(sec) = secondary_scale.as_ref() {
@@ -2118,7 +2200,8 @@ pub(super) fn paint(
     }
     if chart.grid && !regular {
         for value in &ticks {
-            let y = y_map(*value, axis_min, axis_max, &plot, log_base, scale.reversed).ceil() as i32;
+            let y =
+                y_map(*value, axis_min, axis_max, &plot, log_base, scale.reversed).ceil() as i32;
             canvas.hline_i(grid_x0, grid_x1, y, axis_ink(chart.val_grid_line.as_ref()));
         }
     }
@@ -2391,7 +2474,16 @@ pub(super) fn paint(
                     scale.reversed,
                     None,
                 );
-                draw_lines(canvas, chart, &plot, axis_min, axis_max, log_base, scale.reversed, None)?;
+                draw_lines(
+                    canvas,
+                    chart,
+                    &plot,
+                    axis_min,
+                    axis_max,
+                    log_base,
+                    scale.reversed,
+                    None,
+                )?;
             }
         }
         PlotKind::StandardArea => {
@@ -2498,13 +2590,32 @@ pub(super) fn paint(
         axis_x
     };
     if !scale.deleted {
-        stroke_axis_ink(canvas, val_axis_x, plot_y, val_axis_x, plot_b, chart.val_axis_line.as_ref());
+        stroke_axis_ink(
+            canvas,
+            val_axis_x,
+            plot_y,
+            val_axis_x,
+            plot_b,
+            chart.val_axis_line.as_ref(),
+        );
     }
     // 次刻度在类目正中，会穿过柱底。先画柱再画刻度，向上的那一截才留得住。
-    let category_y =
-        crossing_axis_y_mode(&plot, axis_min, axis_max, step, scale.crossing(), log_base, scale.reversed);
+    let category_y = crossing_axis_y_mode(
+        &plot,
+        axis_min,
+        axis_max,
+        step,
+        scale.crossing(),
+        log_base,
+        scale.reversed,
+    );
     if !chart.cat_ax_deleted {
-        canvas.hline_i(axis_x, plot_r, category_y, axis_ink(chart.cat_axis_line.as_ref()));
+        canvas.hline_i(
+            axis_x,
+            plot_r,
+            category_y,
+            axis_ink(chart.cat_axis_line.as_ref()),
+        );
         if chart.col_midcat {
             let n = chart.categories.len().max(1);
             for i in 0..n {
@@ -2996,7 +3107,11 @@ fn fmt_trend_num_eq(v: f64) -> String {
 }
 
 fn fmt_log_eq(a: f64, b: f64) -> String {
-    format!("y = {}ln(x){}", fmt_trend_term_eq(b, true), fmt_trend_add_eq(a))
+    format!(
+        "y = {}ln(x){}",
+        fmt_trend_term_eq(b, true),
+        fmt_trend_add_eq(a)
+    )
 }
 
 fn fmt_exp_eq(a: f64, b: f64) -> String {
@@ -3119,8 +3234,15 @@ fn draw_official_like_trendline(
                 let (x0, x1) = trend_span(data0, data1, trend, false);
                 let y0 = intercept + slope * x0;
                 let y1 = intercept + slope * x1;
-                let eq = format!("y = {}x{}", fmt_trend_term(slope, true), fmt_trend_add(intercept));
-                let r2 = format!("R\u{00b2} = {}", fmt_trend_num(r_squared(&pts, |x| intercept + slope * x)));
+                let eq = format!(
+                    "y = {}x{}",
+                    fmt_trend_term(slope, true),
+                    fmt_trend_add(intercept)
+                );
+                let r2 = format!(
+                    "R\u{00b2} = {}",
+                    fmt_trend_num(r_squared(&pts, |x| intercept + slope * x))
+                );
                 (vec![(x0, y0), (x1, y1)], Some((eq, r2)))
             })
         }
@@ -3131,8 +3253,16 @@ fn draw_official_like_trendline(
                 .map(|(x, y, _)| (x.ln(), *y))
                 .collect();
             linear_xy_pair(&fit).map(|(b, a)| {
-                let data0 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::INFINITY, f64::min);
-                let data1 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let data0 = pts
+                    .iter()
+                    .filter(|p| p.0 > 0.0)
+                    .map(|p| p.0)
+                    .fold(f64::INFINITY, f64::min);
+                let data1 = pts
+                    .iter()
+                    .filter(|p| p.0 > 0.0)
+                    .map(|p| p.0)
+                    .fold(f64::NEG_INFINITY, f64::max);
                 let (x0, x1) = trend_span(data0, data1, trend, true);
                 let mut curve = Vec::new();
                 if x0.is_finite() && x1.is_finite() && x1 > x0 {
@@ -3177,8 +3307,16 @@ fn draw_official_like_trendline(
                 .collect();
             linear_xy_pair(&fit).map(|(b, ln_a)| {
                 let a = ln_a.exp();
-                let data0 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::INFINITY, f64::min);
-                let data1 = pts.iter().filter(|p| p.0 > 0.0).map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+                let data0 = pts
+                    .iter()
+                    .filter(|p| p.0 > 0.0)
+                    .map(|p| p.0)
+                    .fold(f64::INFINITY, f64::min);
+                let data1 = pts
+                    .iter()
+                    .filter(|p| p.0 > 0.0)
+                    .map(|p| p.0)
+                    .fold(f64::NEG_INFINITY, f64::max);
                 let (x0, x1) = trend_span(data0, data1, trend, true);
                 let mut curve = Vec::new();
                 if x0.is_finite() && x1.is_finite() && x1 > x0 {
@@ -3208,7 +3346,11 @@ fn draw_official_like_trendline(
                         curve.push((x, poly_eval(&coeff, x)));
                     }
                 }
-                let labels = Some(fmt_eq_r2(&pts, |x| poly_eval(&coeff, x), fmt_poly_eq(&coeff)));
+                let labels = Some(fmt_eq_r2(
+                    &pts,
+                    |x| poly_eval(&coeff, x),
+                    fmt_poly_eq(&coeff),
+                ));
                 (curve, labels)
             })
         }
@@ -3299,7 +3441,10 @@ fn draw_trendline_eq_r2(
     }
 }
 
-fn linear_xy_maybe_intercept(pts: &[(f64, f64, f64)], intercept: Option<f64>) -> Option<(f64, f64)> {
+fn linear_xy_maybe_intercept(
+    pts: &[(f64, f64, f64)],
+    intercept: Option<f64>,
+) -> Option<(f64, f64)> {
     match intercept {
         None => linear_xy(pts),
         Some(b) => {
@@ -3467,7 +3612,12 @@ fn series_point_marker(
     if let Some(Some(point)) = ser.point_markers.get(index) {
         (point.marker, point.color, point.hollow, point.line)
     } else {
-        (ser.marker, ser.marker_color, ser.marker_hollow, ser.marker_line)
+        (
+            ser.marker,
+            ser.marker_color,
+            ser.marker_hollow,
+            ser.marker_line,
+        )
     }
 }
 
@@ -3513,13 +3663,7 @@ fn draw_official_like_drop_hi_low_up_down(
     let cats = chart
         .categories
         .len()
-        .max(
-            group
-                .iter()
-                .map(|ser| ser.values.len())
-                .max()
-                .unwrap_or(0),
-        )
+        .max(group.iter().map(|ser| ser.values.len()).max().unwrap_or(0))
         .max(1);
     let cats_f = cats as f64;
     let slot = (plot.w + 1.0) / cats_f;
@@ -3650,10 +3794,7 @@ fn draw_official_like_drop_hi_low_up_down(
         }
     }
     if chart.drop_lines {
-        if matches!(
-            chart.stacking,
-            Stacking::Stacked | Stacking::PercentStacked
-        ) {
+        if matches!(chart.stacking, Stacking::Stacked | Stacking::PercentStacked) {
             // Official stacked / percentStacked dropLines are a stem from
             // the cumulative stack top down to the axis, one per category.
             // Do not use raw series values (those sit below the stack top).
@@ -3865,16 +4006,7 @@ fn draw_scatter_value_labels(
                 Some(ValueLabel::Center) => (x - w / 2.0, y - h / 2.0),
                 _ => (x + pad + marker_r, y - h / 2.0),
             };
-            draw_label_block(
-                canvas,
-                font,
-                gdi,
-                &text,
-                lx,
-                top,
-                px,
-                key,
-            );
+            draw_label_block(canvas, font, gdi, &text, lx, top, px, key);
         }
     }
     Ok(())
@@ -4000,7 +4132,7 @@ pub(super) fn draw_lines(
     log_base: Option<f64>,
     reversed: bool,
     group_secondary: Option<bool>,
-) -> Result<(),Error> {
+) -> Result<(), Error> {
     let cats = chart.categories.len().max(1) as f64;
     let slot = (plot.w + 1.0) / cats;
     if slot <= 0.0 {
@@ -4033,22 +4165,43 @@ pub(super) fn draw_lines(
                         None
                     }
                 } else if ser.unavailable_points.get(ci).copied().unwrap_or(false)
-                    || (ser.span_blanks
-                        && !ser.error_points.get(ci).copied().unwrap_or(false))
+                    || (ser.span_blanks && !ser.error_points.get(ci).copied().unwrap_or(false))
                 {
                     None
                 } else {
                     let pts = stroke_points_for_smooth_run(&run, ser.smooth);
-                    stroke_run_pattern_join(canvas, &pts, stroke::Style { width: ser.line_width, cap: ser.line_cap }, ser.line_dash.as_deref(), ser.line_join, color)?;
+                    stroke_run_pattern_join(
+                        canvas,
+                        &pts,
+                        stroke::Style {
+                            width: ser.line_width,
+                            cap: ser.line_cap,
+                        },
+                        ser.line_dash.as_deref(),
+                        ser.line_join,
+                        color,
+                    )?;
                     run.clear();
                     None
                 };
                 if let Some(v) = plotted {
-                    run.push(line_point(v, ci, chart, plot, axis_min, axis_max, log_base, reversed));
+                    run.push(line_point(
+                        v, ci, chart, plot, axis_min, axis_max, log_base, reversed,
+                    ));
                 }
             }
             let pts = stroke_points_for_smooth_run(&run, ser.smooth);
-            stroke_run_pattern_join(canvas, &pts, stroke::Style { width: ser.line_width, cap: ser.line_cap }, ser.line_dash.as_deref(), ser.line_join, color)?;
+            stroke_run_pattern_join(
+                canvas,
+                &pts,
+                stroke::Style {
+                    width: ser.line_width,
+                    cap: ser.line_cap,
+                },
+                ser.line_dash.as_deref(),
+                ser.line_join,
+                color,
+            )?;
         }
         if series_has_any_marker(ser) {
             for (ci, value) in ser.values.iter().enumerate() {
@@ -4160,16 +4313,28 @@ pub(super) fn stroke_run(canvas: &mut Canvas, run: &[(f64, f64)], width: f64, co
         stroke_run_style(canvas, run, style, color);
     }
 }
-pub(super) fn stroke_run_pattern(canvas: &mut Canvas, points: &[(f64,f64)], style: stroke::Style,
-    pattern: Option<&stroke::DashPattern>, color: [u8;3]) -> Result<(),Error> {
-    stroke_run_pattern_join(canvas,points,style,pattern,stroke::Join::Round,color)
+pub(super) fn stroke_run_pattern(
+    canvas: &mut Canvas,
+    points: &[(f64, f64)],
+    style: stroke::Style,
+    pattern: Option<&stroke::DashPattern>,
+    color: [u8; 3],
+) -> Result<(), Error> {
+    stroke_run_pattern_join(canvas, points, style, pattern, stroke::Join::Round, color)
 }
-pub(super) fn stroke_run_pattern_join(canvas: &mut Canvas, points: &[(f64,f64)], style: stroke::Style,
-    pattern: Option<&stroke::DashPattern>, join: stroke::Join, color: [u8;3]) -> Result<(),Error> {
+pub(super) fn stroke_run_pattern_join(
+    canvas: &mut Canvas,
+    points: &[(f64, f64)],
+    style: stroke::Style,
+    pattern: Option<&stroke::DashPattern>,
+    join: stroke::Join,
+    color: [u8; 3],
+) -> Result<(), Error> {
     if let Some(pattern) = pattern {
         if let Some(run) = stroke::Run::new(points) {
-            let paths=run.dashed_capped(pattern,style,canvas.custom_dash_budget)
-                .ok_or_else(|| Error::with_path(ErrorKind::ChartImageUnsupported,"id"))?;
+            let paths = run
+                .dashed_capped(pattern, style, canvas.custom_dash_budget)
+                .ok_or_else(|| Error::with_path(ErrorKind::ChartImageUnsupported, "id"))?;
             canvas.custom_dash_budget -= paths.len();
             for mut piece in paths {
                 // Do not brighten an otherwise identical straight dash merely
@@ -4177,62 +4342,137 @@ pub(super) fn stroke_run_pattern_join(canvas: &mut Canvas, points: &[(f64,f64)],
                 stroke::simplify_collinear(&mut piece.points);
                 // No internal join exists on one edge or a zero-body dot. Keep
                 // the locked endpoint caps and single-circle primitive.
-                if join==stroke::Join::Round || piece.points.len()<=2 {stroke_run_dash_caps(canvas,&piece.points,style.width,piece.first,piece.last,color);}
-                else {canvas.stroke_custom_dash_union_join(&piece.points,style.width,piece.first,piece.last,join,color);}
+                if join == stroke::Join::Round || piece.points.len() <= 2 {
+                    stroke_run_dash_caps(
+                        canvas,
+                        &piece.points,
+                        style.width,
+                        piece.first,
+                        piece.last,
+                        color,
+                    );
+                } else {
+                    canvas.stroke_custom_dash_union_join(
+                        &piece.points,
+                        style.width,
+                        piece.first,
+                        piece.last,
+                        join,
+                        color,
+                    );
+                }
             }
         }
-    } else if join!=stroke::Join::Round {
+    } else if join != stroke::Join::Round {
         // One solid run, not a fabricated enormous dash. Gaps are split by the
         // caller, so both true ends get their cap and no dash budget is spent.
-        let mut run=points.to_vec();
+        let mut run = points.to_vec();
         stroke::simplify_collinear(&mut run);
-        if run.len()<=2 {stroke_run_style(canvas,&run,style,color);}
-        else {canvas.stroke_custom_dash_union_join(&run,style.width,style.cap,style.cap,join,color);}
-    } else { stroke_run_style(canvas,points,style,color); }
+        if run.len() <= 2 {
+            stroke_run_style(canvas, &run, style, color);
+        } else {
+            canvas.stroke_custom_dash_union_join(
+                &run,
+                style.width,
+                style.cap,
+                style.cap,
+                join,
+                color,
+            );
+        }
+    } else {
+        stroke_run_style(canvas, points, style, color);
+    }
     Ok(())
 }
 
 // Only the new custom-dash path uses independently resolved dash/run caps.
 // The accepted solid rasterizer and default cap behavior stay byte-for-byte.
-pub(super) fn stroke_run_dash_caps(canvas: &mut Canvas, points: &[(f64,f64)], width: f64,
-    first: stroke::Cap, last: stroke::Cap, color: [u8;3]) {
+pub(super) fn stroke_run_dash_caps(
+    canvas: &mut Canvas,
+    points: &[(f64, f64)],
+    width: f64,
+    first: stroke::Cap,
+    last: stroke::Cap,
+    color: [u8; 3],
+) {
     // Only an explicit zero-body ROUND dash is a point. Do not change legacy
     // solid degenerate runs or turn a closed polyline into a dot.
-    if points.len()==2 && points[0]==points[1]
-        && first==stroke::Cap::Round && last==stroke::Cap::Round {
-        canvas.stroke_segment(points[0].0,points[0].1,points[0].0,points[0].1,width,color);
+    if points.len() == 2
+        && points[0] == points[1]
+        && first == stroke::Cap::Round
+        && last == stroke::Cap::Round
+    {
+        canvas.stroke_segment(
+            points[0].0,
+            points[0].1,
+            points[0].0,
+            points[0].1,
+            width,
+            color,
+        );
         return;
     }
-    if points.len()==2 {
-        canvas.stroke_segment_capped(points[0],points[1],width,first,last,color);
+    if points.len() == 2 {
+        canvas.stroke_segment_capped(points[0], points[1], width, first, last, color);
     } else {
-        canvas.stroke_custom_dash_union(points,width,first,last,color);
+        canvas.stroke_custom_dash_union(points, width, first, last, color);
     }
 }
 
-pub(super) fn stroke_run_style(canvas: &mut Canvas, points: &[(f64, f64)], style: stroke::Style, color: [u8; 3]) {
+pub(super) fn stroke_run_style(
+    canvas: &mut Canvas,
+    points: &[(f64, f64)],
+    style: stroke::Style,
+    color: [u8; 3],
+) {
     if let Some(run) = stroke::Run::new(points) {
-        let endpoints = if style.cap == stroke::Cap::Round { Some((0,run.last_segment())) } else {
-            let mut nonzero=run.segments().filter(|segment| segment.length > 0.0);
-            nonzero.next().map(|first| (first.index,nonzero.last().map_or(first.index,|last| last.index)))
+        let endpoints = if style.cap == stroke::Cap::Round {
+            Some((0, run.last_segment()))
+        } else {
+            let mut nonzero = run.segments().filter(|segment| segment.length > 0.0);
+            nonzero.next().map(|first| {
+                (
+                    first.index,
+                    nonzero.last().map_or(first.index, |last| last.index),
+                )
+            })
         };
-        let Some((first_index,last_index))=endpoints else { return; };
+        let Some((first_index, last_index)) = endpoints else {
+            return;
+        };
         for segment in run.segments() {
-            if style.cap != stroke::Cap::Round && segment.length == 0.0 { continue; }
+            if style.cap != stroke::Cap::Round && segment.length == 0.0 {
+                continue;
+            }
             // Only true run endpoints receive caps; internal joins retain the
             // existing round-join baseline. Arc coordinates never reset here.
-            let first = if segment.index == first_index { style.cap } else { stroke::Cap::Round };
-            let last = if segment.index == last_index { style.cap } else { stroke::Cap::Round };
+            let first = if segment.index == first_index {
+                style.cap
+            } else {
+                stroke::Cap::Round
+            };
+            let last = if segment.index == last_index {
+                style.cap
+            } else {
+                stroke::Cap::Round
+            };
             canvas.stroke_segment_capped(segment.from, segment.to, style.width, first, last, color);
         }
     } else if style.cap == stroke::Cap::Round {
         // Preserve the old valid-segment behavior for a nonfinite legacy run.
         for pair in points.windows(2) {
-            canvas.stroke_segment(pair[0].0, pair[0].1, pair[1].0, pair[1].1, style.width, color);
+            canvas.stroke_segment(
+                pair[0].0,
+                pair[0].1,
+                pair[1].0,
+                pair[1].1,
+                style.width,
+                color,
+            );
         }
     }
 }
-
 
 fn stroke_area_outline(
     canvas: &mut Canvas,
@@ -4279,7 +4519,14 @@ pub(super) fn draw_areas(
     if slot <= 0.0 {
         return Ok(());
     }
-    let zero_y = y_map(origin.clamp(axis_min, axis_max), axis_min, axis_max, plot, None, reversed);
+    let zero_y = y_map(
+        origin.clamp(axis_min, axis_max),
+        axis_min,
+        axis_max,
+        plot,
+        None,
+        reversed,
+    );
     if chart.stacking != Stacking::Clustered {
         draw_stacked_areas(canvas, chart, plot, axis_min, axis_max, reversed)?;
         return Ok(());
@@ -4302,12 +4549,30 @@ pub(super) fn draw_areas(
             match value {
                 Some(v) if v.is_finite() => {
                     run.push(area_vertex(
-                        *v, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats, chart,
+                        *v,
+                        ci,
+                        slot,
+                        plot,
+                        axis_min,
+                        axis_max,
+                        reversed,
+                        chart.area_midcat,
+                        cats,
+                        chart,
                     ));
                 }
                 None if chart.area_missing_as_zero => {
                     run.push(area_vertex(
-                        0.0, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats, chart,
+                        0.0,
+                        ci,
+                        slot,
+                        plot,
+                        axis_min,
+                        axis_max,
+                        reversed,
+                        chart.area_midcat,
+                        cats,
+                        chart,
                     ));
                 }
                 _ => {
@@ -4325,7 +4590,16 @@ pub(super) fn draw_areas(
                 continue;
             };
             let (x, _) = area_vertex(
-                v, ci, slot, plot, axis_min, axis_max, reversed, chart.area_midcat, cats, chart,
+                v,
+                ci,
+                slot,
+                plot,
+                axis_min,
+                axis_max,
+                reversed,
+                chart.area_midcat,
+                cats,
+                chart,
             );
             samples.push((ci as f64 + 1.0, v, x));
         }
@@ -4431,7 +4705,14 @@ fn fill_area_span_paint(
     zero_y: f64,
     paint: AreaBandPaint<'_>,
 ) {
-    fill_area_band_paint(canvas, start, (start.0, zero_y), end, (end.0, zero_y), paint);
+    fill_area_band_paint(
+        canvas,
+        start,
+        (start.0, zero_y),
+        end,
+        (end.0, zero_y),
+        paint,
+    );
 }
 
 pub(super) fn fill_area_bands(
@@ -4544,7 +4825,13 @@ fn fill_area_polygon(canvas: &mut Canvas, pts: &[(f64, f64)], paint: AreaBandPai
     }
 }
 
-pub(super) fn paint_marker(canvas: &mut Canvas, marker: MarkerKind, x: f64, y: f64, color: [u8; 3]) {
+pub(super) fn paint_marker(
+    canvas: &mut Canvas,
+    marker: MarkerKind,
+    x: f64,
+    y: f64,
+    color: [u8; 3],
+) {
     paint_marker_styled(canvas, marker, x, y, color, false, None);
 }
 
@@ -4767,10 +5054,21 @@ pub(super) fn draw_plot_key(
     color: [u8; 3],
     marker: MarkerKind,
 ) {
-    draw_plot_key_styled(canvas,kind,x0,y0,x1,y1,color,marker,None,None).unwrap();
+    draw_plot_key_styled(canvas, kind, x0, y0, x1, y1, color, marker, None, None).unwrap();
 }
 
-pub(super) fn draw_plot_key_styled(canvas: &mut Canvas, kind: PlotKind, x0:i32,y0:i32,x1:i32,y1:i32,color:[u8;3],marker:MarkerKind,style:Option<stroke::Style>,pattern:Option<&stroke::DashPattern>) -> Result<(),Error> {
+pub(super) fn draw_plot_key_styled(
+    canvas: &mut Canvas,
+    kind: PlotKind,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    color: [u8; 3],
+    marker: MarkerKind,
+    style: Option<stroke::Style>,
+    pattern: Option<&stroke::DashPattern>,
+) -> Result<(), Error> {
     match kind {
         PlotKind::ClusteredColumn
         | PlotKind::ClusteredBar
@@ -4780,17 +5078,23 @@ pub(super) fn draw_plot_key_styled(canvas: &mut Canvas, kind: PlotKind, x0:i32,y
             let mid_y = (f64::from(y0) + f64::from(y1)) / 2.0;
             let line_end = f64::from(x0) + canvas.dpi.pt_to_px_font(20.0);
             let mid_x = (f64::from(x0) + line_end) / 2.0;
-            if let Some(style)=style {
-                stroke_run_pattern(canvas,&[(f64::from(x0),mid_y),(line_end,mid_y)],style,pattern,color)?;
+            if let Some(style) = style {
+                stroke_run_pattern(
+                    canvas,
+                    &[(f64::from(x0), mid_y), (line_end, mid_y)],
+                    style,
+                    pattern,
+                    color,
+                )?;
             } else {
-            canvas.stroke_segment(
-                f64::from(x0),
-                mid_y,
-                line_end,
-                mid_y,
-                excel_chart_line_width_px(canvas.dpi.pt_to_px_font(2.25)),
-                color,
-            );
+                canvas.stroke_segment(
+                    f64::from(x0),
+                    mid_y,
+                    line_end,
+                    mid_y,
+                    excel_chart_line_width_px(canvas.dpi.pt_to_px_font(2.25)),
+                    color,
+                );
             }
             let size = f64::from((x1 - x0).abs().min((y1 - y0).abs()));
             paint_marker(canvas, with_marker_size(marker, size), mid_x, mid_y, color);
@@ -4805,7 +5109,12 @@ pub(super) fn draw_plot_key_styled(canvas: &mut Canvas, kind: PlotKind, x0:i32,y
     Ok(())
 }
 
-pub(super) fn category_slot_origin(plot: &Rect, index: usize, cats: usize, from_bottom: bool) -> f64 {
+pub(super) fn category_slot_origin(
+    plot: &Rect,
+    index: usize,
+    cats: usize,
+    from_bottom: bool,
+) -> f64 {
     let cats = cats.max(1) as f64;
     let slot = (plot.h + 1.0) / cats;
     if from_bottom {
@@ -4848,7 +5157,8 @@ fn bar_cluster_origin(
     cluster: f64,
 ) -> f64 {
     if chart.bar_midcat {
-        category_y_midcat(plot, index, chart.categories.len(), chart.cats_from_bottom) - cluster / 2.0
+        category_y_midcat(plot, index, chart.categories.len(), chart.cats_from_bottom)
+            - cluster / 2.0
     } else {
         category_slot_origin(plot, index, chart.categories.len(), chart.cats_from_bottom) + side
     }
@@ -4961,7 +5271,6 @@ pub(super) fn draw_bar_value(
     }
 }
 
-
 /// Official Excel 16 stacked / percentStacked: positives accumulate upward
 /// (or right) from zero in series order; negatives accumulate the other way
 /// from zero, independently. Omitted or non-finite points are skipped and
@@ -5027,7 +5336,12 @@ pub(super) fn cumulative_extent_values(series: &[Series]) -> Vec<Option<f64>> {
     out
 }
 
-pub(super) fn stack_segment(group: &[&Series], ci: usize, si: usize, percent: bool) -> Option<(f64, f64)> {
+pub(super) fn stack_segment(
+    group: &[&Series],
+    ci: usize,
+    si: usize,
+    percent: bool,
+) -> Option<(f64, f64)> {
     if si >= group.len() {
         return None;
     }
@@ -5168,7 +5482,13 @@ fn draw_lines_horizontal(
         let color = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
         let point_at = |ci: usize, v: f64| -> (f64, f64) {
             let y = category_center_y(plot, chart, ci);
-            let x = x_of_dir(v.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
+            let x = x_of_dir(
+                v.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                reversed,
+            );
             (x, y)
         };
         if ser.line_visible && ser.line_width > 0.0 {
@@ -5268,7 +5588,13 @@ fn draw_areas_horizontal(
             match value {
                 Some(v) if v.is_finite() => {
                     let y = category_center_y(plot, chart, ci);
-                    let x = x_of_dir(v.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
+                    let x = x_of_dir(
+                        v.clamp(axis_min, axis_max),
+                        axis_min,
+                        axis_max,
+                        plot,
+                        reversed,
+                    );
                     run.push((x, y));
                 }
                 None if chart.area_missing_as_zero => {
@@ -5338,7 +5664,9 @@ pub(super) fn draw_clustered_bars(
         .iter()
         .filter(|ser| {
             ser.plot_kind == PlotKind::ClusteredBar
-                && group_secondary.map(|flag| ser.on_secondary == flag).unwrap_or(true)
+                && group_secondary
+                    .map(|flag| ser.on_secondary == flag)
+                    .unwrap_or(true)
         })
         .collect();
     if group.is_empty() {
@@ -5346,7 +5674,11 @@ pub(super) fn draw_clustered_bars(
     }
     let cats = chart.categories.len().max(1) as f64;
     let stacked = !matches!(chart.stacking, Stacking::Clustered);
-    let n = if stacked { 1.0 } else { group.len().max(1) as f64 };
+    let n = if stacked {
+        1.0
+    } else {
+        group.len().max(1) as f64
+    };
     let overlap = if stacked { 0.0 } else { chart.overlap / 100.0 };
     let gap = chart.gap_width / 100.0;
     let slot = (plot.h + 1.0) / cats;
@@ -5374,7 +5706,9 @@ pub(super) fn draw_clustered_bars(
         reversed,
     );
     if !matches!(chart.stacking, Stacking::Clustered) {
-        draw_stacked_horizontal_bars(canvas, chart, plot, axis_min, axis_max, reversed, side, slot);
+        draw_stacked_horizontal_bars(
+            canvas, chart, plot, axis_min, axis_max, reversed, side, slot,
+        );
         return;
     }
     let n_ser = group.len();
@@ -5521,7 +5855,13 @@ pub(super) fn draw_horizontal_value_labels(
             let key = ser
                 .label_show_legend_key
                 .then_some(series_label_color(chart, ser, ci));
-            let end = x_of_dir(value.clamp(axis_min, axis_max), axis_min, axis_max, plot, reversed);
+            let end = x_of_dir(
+                value.clamp(axis_min, axis_max),
+                axis_min,
+                axis_max,
+                plot,
+                reversed,
+            );
             let width = label_block_width(canvas, font, gdi, &text, px, key.is_some());
             let height = value_label_height(font, gdi, px);
             let zero = x_of_dir(
@@ -5770,8 +6110,7 @@ pub(super) fn draw_value_labels(
                     (x - w / 2.0, y + pad + marker_r)
                 }
                 ValueLabel::Left => {
-                    let x = plot.x
-                        + slot * (ci as f64 + 0.5)
+                    let x = plot.x + slot * (ci as f64 + 0.5)
                         - pad
                         - w
                         - match ser.marker {
@@ -5793,8 +6132,7 @@ pub(super) fn draw_value_labels(
                     let top = if position == ValueLabel::InsideEnd && !fallback_outside {
                         // Public inEnd box is 3pt from the mark end; its text
                         // has the same 3pt inset as the locked outEnd labels.
-                        let zero =
-                            y_of(0.0_f64.clamp(amin, amax), amin, amax, plot);
+                        let zero = y_of(0.0_f64.clamp(amin, amax), amin, amax, plot);
                         // Short/narrow marks that cannot hold the box stay NI
                         // rather than auto-fit, clip, or stretch.
                         if (zero - y).abs() < h + 2.0 * pad || width < w + pad {
@@ -5906,7 +6244,9 @@ pub(super) fn draw_bars(
         .iter()
         .filter(|ser| {
             ser.plot_kind == PlotKind::ClusteredColumn
-                && group_secondary.map(|flag| ser.on_secondary == flag).unwrap_or(true)
+                && group_secondary
+                    .map(|flag| ser.on_secondary == flag)
+                    .unwrap_or(true)
         })
         .collect();
     if group.is_empty() {
@@ -5914,7 +6254,11 @@ pub(super) fn draw_bars(
     }
     let cats = chart.categories.len().max(1) as f64;
     let stacked = !matches!(chart.stacking, Stacking::Clustered);
-    let n = if stacked { 1.0 } else { group.len().max(1) as f64 };
+    let n = if stacked {
+        1.0
+    } else {
+        group.len().max(1) as f64
+    };
     let overlap = if stacked { 0.0 } else { chart.overlap / 100.0 };
     let gap = chart.gap_width / 100.0;
     // 右端那一列算进槽宽。左缘仍是轴线右侧的第一列。
@@ -5993,10 +6337,7 @@ pub(super) fn draw_bars(
                 .flatten()
                 .unwrap_or(ser.invert_if_negative);
             let (x0, x1) = if chart.col_midcat {
-                (
-                    x.max(plot.x),
-                    (x + bar_w).min(plot.x + plot.w + 1.0),
-                )
+                (x.max(plot.x), (x + bar_w).min(plot.x + plot.w + 1.0))
             } else {
                 (x, x + bar_w)
             };
@@ -6067,10 +6408,24 @@ pub(super) fn draw_stacked_columns(
                 continue;
             }
             let y_base = stacked_edge_y(
-                plot, axis_min, axis_max, step, base, log_base, reversed, axis_origin,
+                plot,
+                axis_min,
+                axis_max,
+                step,
+                base,
+                log_base,
+                reversed,
+                axis_origin,
             );
             let y_end = stacked_edge_y(
-                plot, axis_min, axis_max, step, end, log_base, reversed, axis_origin,
+                plot,
+                axis_min,
+                axis_max,
+                step,
+                end,
+                log_base,
+                reversed,
+                axis_origin,
             );
             if y_base == y_end {
                 continue;
@@ -6093,12 +6448,7 @@ pub(super) fn draw_stacked_columns(
         }
     }
     if chart.stacked_ser_lines {
-        let (ser_w, ser_c) = decor_stroke(
-            canvas,
-            chart.ser_line_color,
-            chart.ser_line_width,
-            1.0,
-        );
+        let (ser_w, ser_c) = decor_stroke(canvas, chart.ser_line_color, chart.ser_line_width, 1.0);
         draw_stacked_ser_lines_v(
             canvas,
             group,
@@ -6182,12 +6532,7 @@ pub(super) fn draw_stacked_horizontal_bars(
         }
     }
     if chart.stacked_ser_lines {
-        let (ser_w, ser_c) = decor_stroke(
-            canvas,
-            chart.ser_line_color,
-            chart.ser_line_width,
-            1.0,
-        );
+        let (ser_w, ser_c) = decor_stroke(canvas, chart.ser_line_color, chart.ser_line_width, 1.0);
         draw_stacked_ser_lines_h(
             canvas,
             &group,
@@ -6225,11 +6570,7 @@ fn draw_stacked_ser_lines_v(
     width: f64,
     color: [u8; 3],
 ) {
-    let n_cats = group
-        .iter()
-        .map(|ser| ser.values.len())
-        .max()
-        .unwrap_or(0);
+    let n_cats = group.iter().map(|ser| ser.values.len()).max().unwrap_or(0);
     for si in 0..group.len() {
         let mut prev: Option<(f64, f64)> = None;
         for ci in 0..n_cats {
@@ -6239,7 +6580,14 @@ fn draw_stacked_ser_lines_v(
             };
             let x = plot.x + slot * ci as f64 + side + bar_w * 0.5;
             let y = stacked_edge_y(
-                plot, axis_min, axis_max, step, end, log_base, reversed, axis_origin,
+                plot,
+                axis_min,
+                axis_max,
+                step,
+                end,
+                log_base,
+                reversed,
+                axis_origin,
             ) as f64;
             if let Some((px, py)) = prev {
                 canvas.stroke_segment(px, py, x, y, width, color);
@@ -6305,7 +6653,11 @@ fn val_axis_on_far_side(chart: &ColumnChart) -> bool {
 
 fn category_slot_index(chart: &ColumnChart, index: usize) -> usize {
     if chart.cat_reversed {
-        chart.categories.len().saturating_sub(1).saturating_sub(index)
+        chart
+            .categories
+            .len()
+            .saturating_sub(1)
+            .saturating_sub(index)
     } else {
         index
     }
@@ -6348,7 +6700,6 @@ fn cat_label_visible(chart: &ColumnChart, index: usize) -> bool {
     }
 }
 
-
 fn stroke_axis_ink(
     canvas: &mut Canvas,
     x0: i32,
@@ -6365,7 +6716,10 @@ fn stroke_axis_ink(
                 stroke::DashPattern::from_preset_width(name, width),
             ) {
                 if let Some(style) = stroke::Style::new(width, stroke::Cap::Round) {
-                    let pts = [(f64::from(x0), f64::from(y0)), (f64::from(x1), f64::from(y1))];
+                    let pts = [
+                        (f64::from(x0), f64::from(y0)),
+                        (f64::from(x1), f64::from(y1)),
+                    ];
                     if stroke_run_pattern(canvas, &pts, style, Some(&pattern), line.color).is_ok() {
                         return;
                     }
@@ -6404,21 +6758,21 @@ pub(super) fn draw_tick_labels(
     draw_value: bool,
 ) {
     if draw_value {
-    for (tick, label) in ticks.iter().zip(labels) {
-        let y = y_map(*tick, axis_min, axis_max, plot, log_base, reversed);
-        let w = text_width(font, gdi, label, px);
-        let h = text_height(font, px);
-        draw_text(
-            canvas,
-            font,
-            gdi,
-            label,
-            f64::from(axis_x) - w - f64::from(canvas.dpi.scale_px(TICK_GAP)),
-            y - h / 2.0,
-            px,
-            INK,
-        );
-    }
+        for (tick, label) in ticks.iter().zip(labels) {
+            let y = y_map(*tick, axis_min, axis_max, plot, log_base, reversed);
+            let w = text_width(font, gdi, label, px);
+            let h = text_height(font, px);
+            draw_text(
+                canvas,
+                font,
+                gdi,
+                label,
+                f64::from(axis_x) - w - f64::from(canvas.dpi.scale_px(TICK_GAP)),
+                y - h / 2.0,
+                px,
+                INK,
+            );
+        }
     }
     let categories = &chart.categories;
     let gap = canvas.dpi.scale_f(10.0);
@@ -6478,12 +6832,15 @@ pub(super) fn draw_legend(
     gdi: Option<&super::super::chart_gdi::Face>,
     px: f32,
     plot_r: i32,
-) -> Result<(),Error> {
+) -> Result<(), Error> {
     if chart.legend != Some(LegendPos::Right) {
         return Ok(());
     }
     let key_width = legend_key_width(chart.kind, canvas.dpi.scale_px(LEGEND_SWATCH), canvas.dpi);
-    let key_gap = if matches!(chart.kind, PlotKind::StandardLine | PlotKind::Scatter { .. }) {
+    let key_gap = if matches!(
+        chart.kind,
+        PlotKind::StandardLine | PlotKind::Scatter { .. }
+    ) {
         legend_key_gap(chart.kind, canvas.dpi)
     } else {
         canvas.filled_key_gap()
@@ -6520,14 +6877,22 @@ pub(super) fn draw_legend(
         let color = ser.color.unwrap_or(chart.accents[ser.slot % 6]);
         draw_plot_key_styled(
             canvas,
-            if mixed_combo { ser.plot_kind } else { chart.kind },
+            if mixed_combo {
+                ser.plot_kind
+            } else {
+                chart.kind
+            },
             x,
             y,
             x + key_width,
             y + canvas.dpi.scale_px(LEGEND_SWATCH),
             color,
             ser.marker,
-            if ser.line_visible { stroke::Style::new(ser.line_width, ser.line_cap) } else { None },
+            if ser.line_visible {
+                stroke::Style::new(ser.line_width, ser.line_cap)
+            } else {
+                None
+            },
             ser.line_dash.as_deref(),
         )?;
         draw_text(
@@ -6620,7 +6985,10 @@ pub(super) fn legend_right_inset(
     // Reservation keeps the 96-dpi-scaled filled-key gap so the plot edge
     // (and therefore the swatch) does not shift at 106 dpi. Drawn text uses
     // the tighter t200u `legend_key_gap` and sits closer to the swatch.
-    let reserved_gap = if matches!(chart.kind, PlotKind::StandardLine | PlotKind::Scatter { .. }) {
+    let reserved_gap = if matches!(
+        chart.kind,
+        PlotKind::StandardLine | PlotKind::Scatter { .. }
+    ) {
         legend_key_gap(chart.kind, dpi)
     } else {
         legend_filled_key_reserve_gap(dpi)

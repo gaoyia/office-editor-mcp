@@ -3,7 +3,6 @@ use crate::xml::Element;
 
 use super::*;
 
-
 /// 图表 PNG 的像素。`twoCell` 按格子累加，`oneCell`/`absolute` 用锚点上的 `xdr:ext`。
 /// Excel 16.0 保存后 `graphicFrame/xfrm/ext` 常被写成 0×0，不能拿来当尺寸。缩放来自工作表。
 pub(crate) fn bitmap_px(

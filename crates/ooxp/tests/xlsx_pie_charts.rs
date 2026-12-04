@@ -238,9 +238,10 @@ fn read_existing_pie_chart_part_exports_and_unsupported_details_stay_ni() {
     );
     assert!(count_color(&rgb, ACCENT2, 18) >= 80);
 
-    let doughnut = xml
-        .replace("<c:pieChart>", "<c:doughnutChart>")
-        .replace("</c:pieChart>", r#"<c:holeSize val="5"/></c:doughnutChart>"#);
+    let doughnut = xml.replace("<c:pieChart>", "<c:doughnutChart>").replace(
+        "</c:pieChart>",
+        r#"<c:holeSize val="5"/></c:doughnutChart>"#,
+    );
     let doughnut_path = tmp("read-doughnut");
     rewrite_part(&book, &doughnut_path, &part, &doughnut);
     let err = export_chart_png(&doughnut_path, "sheet:Sheet1/chart:1", "doughnut-png").unwrap_err();
@@ -254,7 +255,8 @@ fn read_existing_pie_chart_part_exports_and_unsupported_details_stay_ni() {
     let exploded_path = tmp("read-exploded");
     rewrite_part(&book, &exploded_path, &part, &exploded);
     let exploded_before = std::fs::read(&exploded_path).unwrap();
-    let exploded_png = export_chart_png(&exploded_path, "sheet:Sheet1/chart:1", "exploded-png").unwrap();
+    let exploded_png =
+        export_chart_png(&exploded_path, "sheet:Sheet1/chart:1", "exploded-png").unwrap();
     assert_eq!(std::fs::read(&exploded_path).unwrap(), exploded_before);
     let exploded_bytes = std::fs::read(&exploded_png).unwrap();
     assert_ne!(
@@ -332,9 +334,10 @@ fn chartsheet_standard_pie_png_matches_chart_image_and_unsupported_stays_ni() {
         "chartsheet pie export should paint slice colors"
     );
 
-    let doughnut = xml
-        .replace("<c:pieChart>", "<c:doughnutChart>")
-        .replace("</c:pieChart>", r#"<c:holeSize val="5"/></c:doughnutChart>"#);
+    let doughnut = xml.replace("<c:pieChart>", "<c:doughnutChart>").replace(
+        "</c:pieChart>",
+        r#"<c:holeSize val="5"/></c:doughnutChart>"#,
+    );
     let doughnut_path = tmp("cs-doughnut");
     rewrite_part(&pie, &doughnut_path, &chart_part(&pie), &doughnut);
     for (action, id, tag) in [

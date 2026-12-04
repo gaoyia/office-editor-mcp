@@ -8,7 +8,6 @@ pub(super) const MAX_PX: u32 = 4096;
 /// 图里没写字号时，标题、轴、类目、图例都是 10 磅。标题另用粗体。
 pub(super) const LABEL_PT: f64 = 10.0;
 
-
 pub(super) const INK: [u8; 3] = [0, 0, 0];
 
 pub(super) const BORDER: [u8; 3] = [0x89, 0x89, 0x89];
@@ -72,7 +71,6 @@ pub(super) const VAL_MINOR_PARTS: i32 = 5;
 
 pub(super) const VAL_MINOR_ARM: i32 = 2;
 
-
 /// 包里没有 theme 时，Excel 16.0 用当前 Office 主题给自动系列上色。这套是 2023 的 accent。
 pub(super) const FALLBACK_ACCENTS: [[u8; 3]; 6] = [
     [0x15, 0x60, 0x82],
@@ -82,7 +80,6 @@ pub(super) const FALLBACK_ACCENTS: [[u8; 3]; 6] = [
     [0xA0, 0x2B, 0x93],
     [0x4E, 0xA7, 0x2E],
 ];
-
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LegendPos {
@@ -135,7 +132,6 @@ pub(super) const OMITTED_MARKER_SIZE_PT: f64 = 9.0;
 
 /// OOXML default for `c:size` when a marker element is present but the size is omitted.
 pub(super) const EXPLICIT_MARKER_DEFAULT_SIZE_PT: f64 = 5.0;
-
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum MarkerSymbol {
@@ -747,7 +743,6 @@ pub(super) enum Chart3DKind {
 /// loses the distinction between 50000*33333 and 50001*33333 at the 42/43 edge.
 pub(super) const ALPHA_PRODUCT_DENOM: u64 = 100_000 * 100_000;
 
-
 /// Supported frame styles are semantic fills and a round/rectangle switch.
 /// Default (missing spPr) is white; explicit noFill is transparent; a solid
 /// srgbClr with alpha other than 100000 is straight translucency, not a
@@ -814,7 +809,6 @@ pub(super) const LINEAR_ANG_HORIZONTAL: i64 = 0;
 
 pub(super) const LINEAR_ANG_VERTICAL: i64 = 5_400_000;
 
-
 /// Visible chart or plot `a:ln`. Width stays in EMU and is converted at paint
 /// time. This is a close-enough export path, not a unique official lock.
 #[derive(Clone, Debug, PartialEq)]
@@ -854,9 +848,7 @@ pub(super) const OFFICE_GRAD_WEIGHT: [f64; 17] = [
     0.8586, 0.9144, 0.9556, 0.9820, 1.0,
 ];
 
-
 pub(super) const MAX_CUSTOM_DASH_PIECES: usize = 65_536; // Resource bound, not a visual period.
-
 
 /// Locked only from explicit DrawingML `sz` (hundredths of a point). Omitted
 /// typography is not filled in with a guessed default; Excel Font.Size on
@@ -872,7 +864,6 @@ pub(super) struct TitleTypo {
 /// Official Excel 16 hidden-fill memory on a pie noFill. The remembered
 /// solid is not painted; the visible fill is noFill.
 pub(super) const PIE_HIDDEN_FILL_URI: &str = "{909E8E84-426E-40DD-AFC4-6F175D3DCCD1}";
-
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SliceFill {

@@ -137,7 +137,6 @@ fn effect_lst_structure_ok(list: Option<&Element>) -> bool {
     parse_effect_children(list).is_ok()
 }
 
-
 /// 取出 `effectLst` 或已展开 `effectDag` 里第一个已覆盖的命名子节点（`blur` / `fillOverlay`）。
 pub(crate) fn shape_effect_child<'a>(props: &'a Element, local: &str) -> Option<&'a Element> {
     if let Some(list) = props.child_by_local("effectLst") {

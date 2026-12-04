@@ -876,7 +876,6 @@ pub(super) fn read_locked_bar_mixed_secondary_slide(
     })
 }
 
-
 /// Slide-only: two valAx and one catAx, with no hidden secondary catAx.
 /// Official PowerPoint 16 opens this encoding and still paints a right
 /// valAx (crosses=max) against the shared primary catAx. Excel keeps the
@@ -1017,7 +1016,11 @@ pub(super) fn bar_axes_slide(plot: &Element) -> Result<(Spec, bool), Error> {
     bar_axes_kind(plot, false, true)
 }
 
-fn bar_axes_kind(plot: &Element, percent_stacked: bool, slide: bool) -> Result<(Spec, bool), Error> {
+fn bar_axes_kind(
+    plot: &Element,
+    percent_stacked: bool,
+    slide: bool,
+) -> Result<(Spec, bool), Error> {
     // Excel leftover still rejects dateAx on a clustered bar. A slide may
     // treat a single dateAx as the category axis (evenly spaced slots, not
     // a continuous time scale).
@@ -1060,8 +1063,8 @@ fn bar_axes_kind(plot: &Element, percent_stacked: bool, slide: bool) -> Result<(
     // insertChart combo writes column-style axPos (cat b, val l) with
     // barDir=bar; official Export remaps that to the bar layout. A slide
     // may paint that encoding close enough.
-    let official_bar = val_pos == "b"
-        && (cat_pos == "l" || (cat_pos == "r" && val_orient == "maxMin"));
+    let official_bar =
+        val_pos == "b" && (cat_pos == "l" || (cat_pos == "r" && val_orient == "maxMin"));
     let insert_combo_column_axes = slide && cat_pos == "b" && val_pos == "l";
     if !official_bar && !insert_combo_column_axes {
         return Err(unsupported());
@@ -1102,9 +1105,7 @@ fn bar_axes_kind(plot: &Element, percent_stacked: bool, slide: bool) -> Result<(
     let crosses = cat
         .child_by_local("crosses")
         .and_then(|e| e.attr_local("val"));
-    if cat.child_by_local("crossesAt").is_some()
-        || crosses.is_some_and(|v| v != "autoZero")
-    {
+    if cat.child_by_local("crossesAt").is_some() || crosses.is_some_and(|v| v != "autoZero") {
         if !(slide
             && cat.child_by_local("crossesAt").is_some()
             && (crosses.is_none() || crosses == Some("autoZero")))
@@ -1401,6 +1402,13 @@ mod tests {
     fn native_scalar_oracle_fixed96() {
         let f =
             super::super::super::chart_gdi::Face::open((10.0 * 96.0 / 72.0) as f32, false).unwrap();
+        // Official axis gold is locked to 等线. Face::open falls back to YaHei
+        // or Calibri when that face is missing; those em boxes must not be
+        // checked against the 等线 oracle.
+        let name = f.family_name();
+        if !(name == "等线" || name.eq_ignore_ascii_case("DengXian")) {
+            return;
+        }
         let path =
             std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap()).join("Fonts/calibri.ttf");
         let font = fontdue::Font::from_bytes(
@@ -1624,7 +1632,10 @@ mod tests {
         );
         let clipped = scale_values([Some(1.0), Some(10.0), Some(0.5)].into_iter(), spec, 10)
             .expect("positive values below the explicit log min must scale, not reject");
-        assert_eq!((clipped.min, clipped.max, clipped.major), (1.0, 1000.0, 10.0));
+        assert_eq!(
+            (clipped.min, clipped.max, clipped.major),
+            (1.0, 1000.0, 10.0)
+        );
         assert!(
             scale_values([Some(0.0), Some(10.0), Some(100.0)].into_iter(), spec, 10).is_err(),
             "non-positive log values stay NI"
@@ -1652,9 +1663,12 @@ mod tests {
             (auto10.min, auto10.max, auto10.major, auto10.log_base),
             (1.0, 1000.0, 10.0, Some(10.0))
         );
-        let auto_off = scale_values([Some(3.0), Some(30.0), Some(300.0)].into_iter(), auto, 10)
-            .unwrap();
-        assert_eq!((auto_off.min, auto_off.max, auto_off.major), (1.0, 1000.0, 10.0));
+        let auto_off =
+            scale_values([Some(3.0), Some(30.0), Some(300.0)].into_iter(), auto, 10).unwrap();
+        assert_eq!(
+            (auto_off.min, auto_off.max, auto_off.major),
+            (1.0, 1000.0, 10.0)
+        );
         let mut auto2 = auto;
         auto2.log_base = Some(2.0);
         let log2 = scale_values(

@@ -1006,12 +1006,8 @@ mod win {
                     pad as f32,
                     MATRIX_ORDER_PREPEND,
                 ) != 0
-                    || GdipScaleWorldTransform(
-                        graphics,
-                        scale_x as f32,
-                        1.0,
-                        MATRIX_ORDER_PREPEND,
-                    ) != 0
+                    || GdipScaleWorldTransform(graphics, scale_x as f32, 1.0, MATRIX_ORDER_PREPEND)
+                        != 0
                 {
                     GdipDeleteGraphics(graphics);
                     GdipDisposeImage(bitmap);
@@ -3075,7 +3071,9 @@ mod win {
     }
 
     fn fixed_from_f64(v: f64) -> Fixed {
-        let n = (v * 65536.0).round().clamp(i32::MIN as f64, i32::MAX as f64) as i32;
+        let n = (v * 65536.0)
+            .round()
+            .clamp(i32::MIN as f64, i32::MAX as f64) as i32;
         Fixed {
             fract: n as u16,
             value: (n >> 16) as i16,

@@ -5,7 +5,6 @@ use crate::xml::Element;
 
 use super::*;
 
-
 pub(super) fn title_text(chart: &Element) -> Option<String> {
     if flag(chart, "autoTitleDeleted").unwrap_or(false) {
         return None;
@@ -66,7 +65,10 @@ pub(super) fn title_typography(chart: &Element) -> Result<Option<TitleTypo>, Err
     Ok(typo)
 }
 
-pub(super) fn collect_title_props<'a>(root: &'a Element, out: &mut Vec<&'a Element>) -> Result<(), Error> {
+pub(super) fn collect_title_props<'a>(
+    root: &'a Element,
+    out: &mut Vec<&'a Element>,
+) -> Result<(), Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     if root
         .child_by_local("lstStyle")
@@ -99,9 +101,24 @@ pub(super) fn collect_title_props<'a>(root: &'a Element, out: &mut Vec<&'a Eleme
 pub(super) fn parse_title_rpr(p: &Element) -> Result<Option<TitleTypo>, Error> {
     let unsupported = || Error::with_path(ErrorKind::ChartImageUnsupported, "id");
     let allowed = [
-        "sz", "b", "i", "u", "strike", "baseline", "spc", "cap", "normalizeH",
-        "kumimoji", "lang", "altLang", "dirty", "err", "smtClean", "smtId",
-        "noProof", "bmk",
+        "sz",
+        "b",
+        "i",
+        "u",
+        "strike",
+        "baseline",
+        "spc",
+        "cap",
+        "normalizeH",
+        "kumimoji",
+        "lang",
+        "altLang",
+        "dirty",
+        "err",
+        "smtClean",
+        "smtId",
+        "noProof",
+        "bmk",
     ];
     for (name, _) in p.attrs.iter() {
         if name.starts_with("xmlns") {
@@ -174,7 +191,9 @@ pub(super) fn parse_title_rpr(p: &Element) -> Result<Option<TitleTypo>, Error> {
         match child.local_name() {
             "latin" | "ea" | "extLst" => {}
             "cs" => {
-                let cs = child.attr_local("typeface").filter(|n| !n.trim().is_empty());
+                let cs = child
+                    .attr_local("typeface")
+                    .filter(|n| !n.trim().is_empty());
                 if cs.is_some() && cs != latin.or(ea) {
                     return Err(unsupported());
                 }
@@ -192,7 +211,8 @@ pub(super) fn parse_title_rpr(p: &Element) -> Result<Option<TitleTypo>, Error> {
 }
 
 pub(super) fn title_face_px(typo: Option<&TitleTypo>, dpi: RenderDpi, label_px: f32) -> f32 {
-    typo.map(|t| dpi.pt_to_px_font(t.pt) as f32).unwrap_or(label_px)
+    typo.map(|t| dpi.pt_to_px_font(t.pt) as f32)
+        .unwrap_or(label_px)
 }
 
 pub(super) fn open_title_face(
@@ -204,7 +224,13 @@ pub(super) fn open_title_face(
         return super::super::chart_gdi::Face::open(px, true);
     };
     if let Some(name) = typo.name.as_deref() {
-        return super::super::chart_gdi::Face::open_cell_dpi(px, typo.bold, typo.italic, name, dpi.get());
+        return super::super::chart_gdi::Face::open_cell_dpi(
+            px,
+            typo.bold,
+            typo.italic,
+            name,
+            dpi.get(),
+        );
     }
     let face = super::super::chart_gdi::Face::open_dpi(px, typo.bold, dpi.get());
     if typo.italic {
@@ -288,7 +314,6 @@ pub(super) fn draw_text(
         cursor += f64::from(glyph.advance_width);
     }
 }
-
 
 pub(super) fn join_title_rich(rich: &Element) -> String {
     let paras: Vec<&Element> = rich.children_by_local("p");
@@ -404,13 +429,7 @@ pub(super) fn title_lines_for(
     let Some(text) = title else {
         return Vec::new();
     };
-    wrap_title_lines(
-        text,
-        font,
-        face.or(gdi),
-        title_px,
-        title_max_width(canvas),
-    )
+    wrap_title_lines(text, font, face.or(gdi), title_px, title_max_width(canvas))
 }
 
 fn title_em_and_advance(
@@ -564,9 +583,16 @@ pub(super) fn draw_bar_axis_titles(
                 - f64::from(canvas.dpi.scale_px(TICK_GAP));
             let aabb_x = (tick_left - gap - aabb_w).max(0.0);
             let aabb_y = plot.y + (plot.h - aabb_h) / 2.0;
-            face.draw_cells_rotated(text, aabb_x, aabb_y + aabb_h, 90.0, INK, |px, py, rgb, cov| {
-                canvas.blend(px, py, rgb, cov);
-            });
+            face.draw_cells_rotated(
+                text,
+                aabb_x,
+                aabb_y + aabb_h,
+                90.0,
+                INK,
+                |px, py, rgb, cov| {
+                    canvas.blend(px, py, rgb, cov);
+                },
+            );
         } else {
             let w = text_width(font, gdi, text, label_px);
             let tick_left = f64::from(axis_x)

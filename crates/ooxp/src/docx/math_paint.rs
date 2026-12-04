@@ -92,9 +92,7 @@ fn math_italic_char(ch: char) -> char {
         '\u{0391}'..='\u{03A9}' if ch != '\u{03A2}' => {
             char::from_u32(0x1D6E2 + (ch as u32 - 0x0391)).unwrap_or(ch)
         }
-        '\u{03B1}'..='\u{03C9}' => {
-            char::from_u32(0x1D6FC + (ch as u32 - 0x03B1)).unwrap_or(ch)
-        }
+        '\u{03B1}'..='\u{03C9}' => char::from_u32(0x1D6FC + (ch as u32 - 0x03B1)).unwrap_or(ch),
         _ => ch,
     }
 }

@@ -292,7 +292,6 @@ pub fn parse_format(s: &str) -> Result<Format, Error> {
     }
 }
 
-
 pub fn optional_bool_field(obj: &Map<String, Value>, key: &str) -> Result<Option<bool>, Error> {
     match obj.get(key) {
         None => Ok(None),

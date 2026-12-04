@@ -272,10 +272,8 @@ impl Spec {
                                 return Err(unsupported());
                             }
                             saw_shadow = true;
-                            let shadow = read_outer_shadow_effect(
-                                effect,
-                                &theme_scheme(None, accents),
-                            );
+                            let shadow =
+                                read_outer_shadow_effect(effect, &theme_scheme(None, accents));
                             // Zero dist and blur have no visible offset or
                             // softness; keep the default-right ink path.
                             if shadow.blur_emu > 0.0 || shadow.dist_emu > 0.0 {
@@ -900,8 +898,7 @@ impl<'a> Layout<'a> {
         Ok(result)
     }
     fn flow(&mut self) -> Result<(), Error> {
-        if self.spec.legacy || self.items.is_empty() || self.frame.w <= 0.0 || self.frame.h <= 0.0
-        {
+        if self.spec.legacy || self.items.is_empty() || self.frame.w <= 0.0 || self.frame.h <= 0.0 {
             return Ok(());
         }
         let mut row = Vec::new();
@@ -973,7 +970,12 @@ impl<'a> Layout<'a> {
         }
         r
     }
-    pub(super) fn draw(&self, canvas: &mut Canvas, chart: &ColumnChart, font: Option<&Font>) -> Result<(),Error> {
+    pub(super) fn draw(
+        &self,
+        canvas: &mut Canvas,
+        chart: &ColumnChart,
+        font: Option<&Font>,
+    ) -> Result<(), Error> {
         if self.items.is_empty() {
             return Ok(());
         }
@@ -1041,16 +1043,19 @@ impl<'a> Layout<'a> {
                     (ky + self.key).round() as i32,
                     ser.color.unwrap_or(chart.accents[ser.slot % 6]),
                     ser.marker,
-                    if ser.line_visible { super::stroke::Style::new(ser.line_width,ser.line_cap) } else { None },
+                    if ser.line_visible {
+                        super::stroke::Style::new(ser.line_width, ser.line_cap)
+                    } else {
+                        None
+                    },
                     ser.line_dash.as_deref(),
                 )?;
-                let text_x = x
-                    + f64::from(super::legend_key_width(
+                let text_x =
+                    x + f64::from(super::legend_key_width(
                         chart.kind,
                         self.key.round() as i32,
                         canvas.dpi,
-                    ))
-                    + if self.horizontal {
+                    )) + if self.horizontal {
                         item.space
                     } else {
                         self.space
@@ -1190,16 +1195,27 @@ mod tests {
         assert!(s.style.bold && s.style.italic);
         assert_eq!(s.style.color, [255, 0, 0]);
         assert_eq!(s.deleted, [0]);
-        let underline = spec("<legend><txPr><p><pPr><defRPr u='sng'/></pPr></p></txPr></legend>").unwrap();
+        let underline =
+            spec("<legend><txPr><p><pPr><defRPr u='sng'/></pPr></p></txPr></legend>").unwrap();
         assert_eq!(underline.style.underline, Underline::Single);
-        let double = spec("<legend><txPr><p><pPr><defRPr u='dbl'/></pPr></p></txPr></legend>").unwrap();
+        let double =
+            spec("<legend><txPr><p><pPr><defRPr u='dbl'/></pPr></p></txPr></legend>").unwrap();
         assert_eq!(double.style.underline, Underline::Double);
-        let strike = spec("<legend><txPr><p><pPr><defRPr strike='sngStrike'/></pPr></p></txPr></legend>").unwrap();
+        let strike =
+            spec("<legend><txPr><p><pPr><defRPr strike='sngStrike'/></pPr></p></txPr></legend>")
+                .unwrap();
         assert!(strike.style.strike);
-        let sub = spec("<legend><txPr><p><pPr><defRPr baseline='-25000'/></pPr></p></txPr></legend>").unwrap();
+        let sub =
+            spec("<legend><txPr><p><pPr><defRPr baseline='-25000'/></pPr></p></txPr></legend>")
+                .unwrap();
         assert_eq!(sub.style.baseline, -25_000);
-        assert!(spec("<legend><txPr><p><pPr><defRPr u='wavy'/></pPr></p></txPr></legend>").is_err());
-        assert!(spec("<legend><txPr><p><pPr><defRPr strike='dblStrike'/></pPr></p></txPr></legend>").is_err());
+        assert!(
+            spec("<legend><txPr><p><pPr><defRPr u='wavy'/></pPr></p></txPr></legend>").is_err()
+        );
+        assert!(spec(
+            "<legend><txPr><p><pPr><defRPr strike='dblStrike'/></pPr></p></txPr></legend>"
+        )
+        .is_err());
     }
     #[test]
     fn manual_modes_are_not_the_same_coordinate_system() {
