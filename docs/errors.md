@@ -1189,7 +1189,7 @@ apply 出错时还可以有 `objectId` 与 `objectName`。两个字段都在构�
 - 没有描边的实心矩形，填充可以是不透明 `srgbClr`，或没有颜色变换的 `schemeClr`。线写成 `noFill` 时，旁边的虚线和空的效果列表不画。带了颜色变换，或主题里没有这一档，报 `NotImplemented`
 - xlsx 与 docx 上发 `exportSlideImage` 报 `InvalidField`
 - `exportPageImage` 的 id 不是 `page:N` 报 `InvalidId`。页不存在报 `IdNotFound`
-- 有字、表格、图，或行距不是 Calibri 11 磅空段，`exportPageImage` 报 `NotImplemented`
+- 画不了的页，`exportPageImage` 报 `NotImplemented`。有字页在 Windows 和非 Windows 上都会画。范围见 [json-contract.md](json-contract.md) 的 `exportPageImage`
 - xlsx 与 pptx 上发 `exportPageImage` 报 `InvalidField`
 - `id` 不是图表 id 报 `InvalidId`
 - 没有 embedding 报 `OpcPartMissing`

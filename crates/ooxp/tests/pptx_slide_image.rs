@@ -10006,19 +10006,21 @@ fn export_picture_bytes(
 }
 
 #[cfg(not(windows))]
-fn export_picture_bytes_err(tag: &str, bytes: &[u8], ext: &str) -> ErrorCode {
-    let deck = picture_from_bytes(tag, bytes, ext, 914400, 914400);
-    let out = tmp(tag).with_extension("png");
-    run(&json!({
-        "schemaVersion": 1,
-        "action": "exportSlideImage",
-        "path": deck.to_string_lossy(),
-        "id": "slide:1",
-        "output": out.to_string_lossy()
-    })
-    .to_string())
-    .unwrap_err()
-    .code()
+fn assert_undecoded_picture_skipped(
+    tag: &str,
+    bytes: &[u8],
+    ext: &str,
+    cx: i64,
+    cy: i64,
+    px: u32,
+    py: u32,
+) {
+    let (w, _, rgb) = export_picture_bytes(tag, bytes, ext, cx, cy);
+    assert_eq!(
+        pixel(&rgb, w, px, py),
+        rgb_at(0xAABBCC),
+        "{tag} 解不了就跳过该图，页仍导出"
+    );
 }
 
 fn unique_4x4_colors() -> [[u8; 3]; 16] {
@@ -10111,20 +10113,44 @@ fn jpeg_gif_bmp_and_tiff_pictures_are_drawn() {
     }
     #[cfg(not(windows))]
     {
-        assert_eq!(
-            export_picture_bytes_err(
-                "pic-jpg-ni",
-                &raster_fixture("left-red-right-blue-32x16.jpg"),
-                "jpg"
-            ),
-            ErrorCode::NotImplemented
-        );
-        assert_eq!(
-            export_picture_bytes_err("pic-bmp-ni", &raster_fixture("unique-4x4.bmp"), "bmp"),
-            ErrorCode::NotImplemented
-        );
-        // 页底色只在 Windows 上参与像素比较。非 Windows 这条路径不画图。
+        // 这些格式没有跨平台解码器。页要导出，图所在处保持页底，不能把整页判成未实现。
         let _ = bg;
+        assert_undecoded_picture_skipped(
+            "pic-jpg-skip",
+            &raster_fixture("left-red-right-blue-32x16.jpg"),
+            "jpg",
+            32 * 9525,
+            16 * 9525,
+            192 + 8,
+            96 + 8,
+        );
+        assert_undecoded_picture_skipped(
+            "pic-gif-skip",
+            &raster_fixture("unique-4x4.gif"),
+            "gif",
+            4 * 9525,
+            4 * 9525,
+            192 + 2,
+            96 + 2,
+        );
+        assert_undecoded_picture_skipped(
+            "pic-tif-skip",
+            &raster_fixture("unique-4x4.tif"),
+            "tif",
+            4 * 9525,
+            4 * 9525,
+            192 + 2,
+            96 + 2,
+        );
+        assert_undecoded_picture_skipped(
+            "pic-bmp-skip",
+            &raster_fixture("unique-4x4.bmp"),
+            "bmp",
+            4 * 9525,
+            4 * 9525,
+            192 + 2,
+            96 + 2,
+        );
     }
 }
 
@@ -10248,36 +10274,37 @@ fn webp_emf_and_wmf_pictures_are_drawn() {
     }
     #[cfg(not(windows))]
     {
-        let webp = webp_picture_deck("pic-webp-ni", 8 * 9525, 8 * 9525);
-        let out = tmp("pic-webp-ni-out").with_extension("png");
-        let err = run(&json!({
-            "schemaVersion": 1,
-            "action": "exportSlideImage",
-            "path": webp.to_string_lossy(),
-            "id": "slide:1",
-            "output": out.to_string_lossy()
-        })
-        .to_string())
-        .unwrap_err()
-        .code();
-        assert_eq!(err, ErrorCode::NotImplemented);
-        assert_eq!(
-            export_picture_bytes_err(
-                "pic-emf-ni",
-                &raster_fixture("solid-green-32x32.emf"),
-                "emf"
-            ),
-            ErrorCode::NotImplemented
+        let webp = webp_picture_deck("pic-webp-skip", 8 * 9525, 8 * 9525);
+        let (w, _, rgb) = {
+            let out = tmp("pic-webp-skip-out").with_extension("png");
+            run_ok(json!({
+                "schemaVersion": 1,
+                "action": "exportSlideImage",
+                "path": webp.to_string_lossy(),
+                "id": "slide:1",
+                "output": out.to_string_lossy()
+            }));
+            decode_rgb(&std::fs::read(&out).unwrap())
+        };
+        assert_eq!(pixel(&rgb, w, 192 + 4, 96 + 4), bg, "webp 解不了就跳过该图");
+        assert_undecoded_picture_skipped(
+            "pic-emf-skip",
+            &raster_fixture("solid-green-32x32.emf"),
+            "emf",
+            32 * 9525,
+            32 * 9525,
+            192 + 16,
+            96 + 16,
         );
-        assert_eq!(
-            export_picture_bytes_err(
-                "pic-wmf-ni",
-                &raster_fixture("solid-green-32x32.wmf"),
-                "wmf"
-            ),
-            ErrorCode::NotImplemented
+        assert_undecoded_picture_skipped(
+            "pic-wmf-skip",
+            &raster_fixture("solid-green-32x32.wmf"),
+            "wmf",
+            32 * 9525,
+            32 * 9525,
+            192 + 16,
+            96 + 16,
         );
-        let _ = bg;
     }
 }
 

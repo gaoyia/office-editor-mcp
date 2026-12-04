@@ -1,5 +1,5 @@
 //! Windows 上用已安装的 WIC 解码器读 WebP，不引入新的 crate。
-//! 非 Windows 或本机没有 WebP 解码器时返回 `None`，由调用方整页失败。
+//! 非 Windows 或本机没有 WebP 解码器时返回 `None`。调用方跳过该图，不因此整页失败。
 
 pub(crate) fn is_webp(bytes: &[u8]) -> bool {
     bytes.len() >= 12 && bytes.starts_with(b"RIFF") && bytes[8..12] == *b"WEBP"
