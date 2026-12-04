@@ -22,6 +22,16 @@ fn run_ok(value: serde_json::Value) -> RunOutput {
     run(&value.to_string()).unwrap()
 }
 
+fn assert_106_sheet(w: u32, h: u32) {
+    // Windows 上 Calibri 11 的 106 dpi MDW 是 8，缺省列 72，加 1 像素外框后宽 73。
+    // 非 Windows 打不开 Calibri 时按 96 像素再 scale_px，宽是 72。本机有 Calibri 时仍可以是 73。
+    assert_eq!(h, 89, "{w}x{h}");
+    #[cfg(windows)]
+    assert_eq!(w, 73, "{w}x{h}");
+    #[cfg(not(windows))]
+    assert!(w == 72 || w == 73, "{w}x{h}");
+}
+
 fn decode_png(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
     let decoder = png::Decoder::new(Cursor::new(bytes));
     let mut reader = decoder.read_info().unwrap();
@@ -412,7 +422,7 @@ fn cell_anchor_offset_is_clamped_to_the_starting_cell() {
     assert_ne!(pixel(&rgb, w, 1, 40), [0x00, 0xFF, 0xFF]);
 
     let (w, h, rgb) = decode_png(&export_dpi(&overflow, 106).unwrap());
-    assert_eq!((w, h), (73, 89));
+    assert_106_sheet(w, h);
     assert_eq!(pixel(&rgb, w, 1, 22), [0x00, 0xFF, 0xFF]);
     assert_eq!(pixel(&rgb, w, 2, 22), [0x11, 0x22, 0x33]);
     assert_eq!(pixel(&rgb, w, 1, 23), [0xAA, 0xBB, 0xCC]);
@@ -494,7 +504,7 @@ fn two_cell_overflow_remnant_scales_the_1to1_png() {
     assert_ne!(pixel(&rgb, w, 1, 21), [0xFF, 0xFF, 0x00]);
 
     let (w, h, rgb) = decode_png(&export_dpi(&book, 106).unwrap());
-    assert_eq!((w, h), (73, 89));
+    assert_106_sheet(w, h);
     assert_ne!(pixel(&rgb, w, 1, 22), [0xFF, 0xFF, 0xFF]);
     assert_ne!(pixel(&rgb, w, 2, 22), [0xFF, 0xFF, 0xFF]);
     assert_ne!(pixel(&rgb, w, 1, 23), [0xFF, 0x00, 0x00]);

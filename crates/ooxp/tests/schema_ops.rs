@@ -115,9 +115,25 @@ fn apply_schema_matches_parsers() {
     assert!(!pptx_schema.contains("insertTextBox"));
 }
 
+/// macOS 自带的是 `python3`，部分 Linux 环境只有 `python`。
+fn python_program() -> &'static str {
+    for name in ["python3", "python"] {
+        let spawned = std::process::Command::new(name)
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok();
+        if spawned {
+            return name;
+        }
+    }
+    panic!("找不到 python3 或 python，无法核对 schema");
+}
+
 #[test]
 fn schema_parts_match_built_file() {
-    let output = std::process::Command::new("python")
+    let output = std::process::Command::new(python_program())
         .arg(repo_root().join("docs/json-schema/build.py"))
         .arg("--check")
         .current_dir(repo_root())
