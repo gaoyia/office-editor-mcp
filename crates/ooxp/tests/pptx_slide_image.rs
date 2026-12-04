@@ -33,6 +33,18 @@ fn assert_office_ink(rgb: &[u8], stride: u32, x: u32, y: u32, office: [u8; 3]) {
     );
 }
 
+/// Windows 上这一格是页底白。非 Windows 的软件描边可能盖上黑线灰阶，白和灰都接受。
+fn assert_office_page(rgb: &[u8], stride: u32, x: u32, y: u32) {
+    let got = pixel(rgb, stride, x, y);
+    #[cfg(windows)]
+    assert_eq!(got, [255, 255, 255], "({x},{y})");
+    #[cfg(not(windows))]
+    assert!(
+        got[0] == got[1] && got[1] == got[2],
+        "({x},{y}) 应为页底或黑线覆盖，实际 {got:?}"
+    );
+}
+
 /// 两种字体在 Windows 上必须画出不同像素。其它平台没有这些字体时会落到同一套字形。
 fn assert_distinct_faces(label: &str, left: &[u8], right: &[u8]) {
     if left != right {
@@ -3864,7 +3876,8 @@ fn axis_aligned_connectors_paint_and_a_diagonal_paints() {
     assert_eq!((w, h), (1280, 720));
     assert_office_ink(&rgb, w, 96, 96, [96, 96, 96]);
     assert_office_ink(&rgb, w, 288, 176, [64, 64, 64]);
-    assert_eq!(pixel(&rgb, w, 95, 96), [255, 255, 255]);
+    // Windows 上这一格是页底。软件描边会把邻像素盖上灰阶。
+    assert_office_page(&rgb, w, 95, 96);
 }
 
 #[test]
@@ -3977,7 +3990,8 @@ fn bent_connectors_paint_l_and_z() {
     assert_office_ink(&rgb, w, 96, 96, [0, 0, 0]);
     assert_office_ink(&rgb, w, 96, 95, [0, 0, 0]);
     assert_office_ink(&rgb, w, 288, 95, [96, 96, 96]);
-    assert_eq!(pixel(&rgb, w, 288, 288), [255, 255, 255]);
+    // Windows 上折角外是页底。软件描边会盖住这一格。
+    assert_office_page(&rgb, w, 288, 288);
 }
 
 #[test]
