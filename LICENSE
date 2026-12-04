@@ -8,7 +8,7 @@ Use Limitation:       Production use and commercial use are not permitted
 
 Change Date:          2126-10-29
 
-Change License:       The MIT License
+Change License:       Apache License, Version 2.0
 
 Additional Obligation: When an assistant calls this Software's tools, the
                       assistant must show the user the notice below.
