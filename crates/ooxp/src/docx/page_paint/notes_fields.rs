@@ -1381,13 +1381,14 @@ pub(super) fn parse_plain_rpr(
         // val=single, sz 4|8|24, space 0|1|2, color auto|rgb. Outer box =
         // typo box + 2*(space+sz), top-left at typo origin (not ink-bbox).
         // Official bold/italic + bdr measured: same outer = typo(face)+2*(space+sz).
-        // highlight/strike/ul/em/outline/vert/smallCaps/vanish/w:w/caps/spacing + bdr stay NI.
+        // highlight/strike/ul/em/outline/vert/smallCaps/vanish/w:w/spacing + bdr stay NI.
+        // caps+bdr measured (= uppercase + bdr).
         if !matches!(*sz, 22 | 28 | 32 | 56) {
             return Err(unsupported());
         }
+        // Official caps+bdr is pixel-identical to uppercase plain + bdr.
         if *vert_align != VertAlign::Baseline
             || *small_caps
-            || *caps
             || *vanish
             || *spacing_twip != 0
             || *w_scale_pct != 100
