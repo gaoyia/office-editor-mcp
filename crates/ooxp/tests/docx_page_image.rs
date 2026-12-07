@@ -15016,34 +15016,114 @@ fn outline_strike_underline_triple_matches_union_of_pairwise() {
 
 #[cfg(windows)]
 #[test]
+fn outline_highlight_and_spacing_match_official_typo() {
+    // Official ExportAsFixedFormat on 11 pt Hello:
+    // outline+highlight yellow keeps the highlight box and hollow glyphs;
+    // outline+spacing=120 uses hollow glyphs at spaced advances (width ~62).
+    let hl = inject_run_rpr(
+        &create_text("outline-hl-src", "Hello"),
+        "outline-hl",
+        "<w:outline/><w:highlight w:val=\"yellow\"/>",
+        "Hello",
+    );
+    let (_, _, rgb) = decode_png(&export(&hl, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        (95..98).contains(&x) && (94..98).contains(&y) && (29..34).contains(&w) && (16..21).contains(&h),
+        "outline+highlight should keep official highlight box near (96,95,31,19); got ({x},{y},{w},{h})"
+    );
+    let mut yellow = 0usize;
+    for yy in y..y + h {
+        for xx in x..x + w {
+            let p = pixel(&rgb, 794, xx, yy);
+            if p[0] > 200 && p[1] > 200 && p[2] < 120 {
+                yellow += 1;
+            }
+        }
+    }
+    assert!(yellow > 200, "outline+highlight should paint yellow ink, yellow={yellow}");
+
+    let spc = inject_run_rpr(
+        &create_text("outline-spc-src", "Hello"),
+        "outline-spc",
+        r#"<w:outline/><w:spacing w:val="120"/>"#,
+        "Hello",
+    );
+    let (_, _, rgb) = decode_png(&export(&spc, "page:1").unwrap());
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert!(
+        (96..99).contains(&x) && (98..102).contains(&y) && (60..65).contains(&w) && (9..14).contains(&h),
+        "outline+spacing should be hollow spaced Hello near (97,99,62,12); got ({x},{y},{w},{h})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_strike_underline_at_measured_sizes_export() {
+    // Official outline+strike / outline+u measured at 14/16/18/20 pt as well as 11.
+    for &(tag, sz) in &[
+        ("14", 28u32),
+        ("16", 32u32),
+        ("18", 36u32),
+        ("20", 40u32),
+    ] {
+        let strike = inject_run_rpr(
+            &create_text(&format!("outline-strike-{tag}-src"), "Hello"),
+            &format!("outline-strike-{tag}"),
+            &format!(r#"<w:outline/><w:strike/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/>"#),
+            "Hello",
+        );
+        let (_, _, rgb) = decode_png(&export(&strike, "page:1").unwrap());
+        let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+        assert!(
+            w >= 35 && h >= 12,
+            "{tag}pt outline+strike should paint, ink=({x},{y},{w},{h})"
+        );
+        let und = inject_run_rpr(
+            &create_text(&format!("outline-u-{tag}-src"), "Hello"),
+            &format!("outline-u-{tag}"),
+            &format!(
+                r#"<w:outline/><w:u w:val="single"/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/>"#
+            ),
+            "Hello",
+        );
+        assert!(
+            export(&und, "page:1").is_ok(),
+            "{tag}pt outline+u should export"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
 fn outline_unmeasured_strike_underline_stacks_stay_ni() {
-    // Official typo locked plain 11 pt outline stacks (including the measured
-    // outline+strike+u union). Do not invent highlight, spacing, or non-default size.
+    // Official typo locked measured highlight/spacing/sized stacks above.
+    // em, w:w, justify, and unmeasured sizes stay NI.
     let src = create_text("outline-stack-ni-src", "Hello");
-    let highlight = inject_run_rpr(
+    let em = inject_run_rpr(
         &src,
-        "outline-strike-hl",
-        "<w:outline/><w:strike/><w:highlight w:val=\"yellow\"/>",
+        "outline-em",
+        "<w:outline/><w:em w:val=\"dot\"/>",
         "Hello",
     );
     assert_eq!(
-        export(&highlight, "page:1").unwrap_err().code(),
+        export(&em, "page:1").unwrap_err().code(),
         ooxp::ErrorCode::NotImplemented
     );
-    let spaced = inject_run_rpr(
+    let ww = inject_run_rpr(
         &src,
-        "outline-u-spc",
-        r#"<w:outline/><w:u w:val="single"/><w:spacing w:val="120"/>"#,
+        "outline-ww",
+        r#"<w:outline/><w:w w:val="200"/>"#,
         "Hello",
     );
     assert_eq!(
-        export(&spaced, "page:1").unwrap_err().code(),
+        export(&ww, "page:1").unwrap_err().code(),
         ooxp::ErrorCode::NotImplemented
     );
     let sized = inject_run_rpr(
         &src,
-        "outline-strike-sz",
-        r#"<w:outline/><w:strike/><w:sz w:val="32"/>"#,
+        "outline-strike-sz22",
+        r#"<w:outline/><w:strike/><w:sz w:val="44"/><w:szCs w:val="44"/>"#,
         "Hello",
     );
     assert_eq!(

@@ -3585,15 +3585,15 @@ fn place_text_row(
     let y = y.saturating_add(text_align_dy_twip(line)?);
     if line.outline
         && (line.em != EmKind::None
-            || line.highlight.is_some()
             || line.frame.is_some()
             || line.list_marker.is_some()
-            || line.char_spacing_twip != 0
             || line.w_scale_pct != 100
             || line.vert_align != VertAlign::Baseline
             || line.has_no_break_hyphen
             || line.has_soft_hyphen)
     {
+        // Official outline+highlight and outline+spacing were measured on a
+        // plain left Hello. em / frame / list / w:w / vertAlign / hyphen stay NI.
         return Err(unsupported());
     }
     if first_typo {
@@ -12233,19 +12233,16 @@ fn paint_text(
     let mut x = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
     let y = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
     if line.outline
-        && (line.char_spacing_twip != 0
-            || line.w_scale_pct != 100
-            || line.justify != JustifyPaint::None)
+        && (line.w_scale_pct != 100 || line.justify != JustifyPaint::None)
     {
-        // Official outline was measured on a plain run; spacing, w:w, and
-        // justify stacks stay unmeasured.
+        // Official outline+spacing was measured; w:w and justify stacks stay NI.
         return Err(unsupported());
     }
     if line.outline
         && (line.underline != UnderlineKind::None || line.strike != StrikeKind::None)
-        && line.sz != DEFAULT_SZ
+        && !matches!(line.sz, DEFAULT_SZ | 28 | 32 | 36 | 40)
     {
-        // Official outline plus strike/underline was typo-locked at 11 pt only.
+        // Official outline plus strike/underline measured at 11/14/16/18/20 pt.
         return Err(unsupported());
     }
     if line.char_spacing_twip == 0 && line.justify == JustifyPaint::None {
@@ -12324,7 +12321,12 @@ fn paint_text(
             }
         }
         let s = ch.to_string();
-        if line.w_scale_pct != 100 {
+        if line.outline {
+            // Official outline+spacing: hollow glyphs at spaced advances.
+            face.draw_outline(&s, xch, y, line.color, |px, py, color, cov| {
+                blend(rgb, width, height, px, py, color, cov);
+            });
+        } else if line.w_scale_pct != 100 {
             face.draw_hscaled(&s, xch, y, scale_x, line.color, |px, py, color, cov| {
                 blend(rgb, width, height, px, py, color, cov);
             });
