@@ -475,10 +475,11 @@ pub(super) fn field_instr_name(instr: &str) -> Result<String, Error> {
             }
             'P' if name == "FILENAME" => {}
             'H' if name == "REF" || name == "PAGEREF" || name == "NOTEREF" => {}
-            // Official typo of TOC \o "1-3" \h \z \u with a cached
-            // result is typo-identical to a bare TOC field that paints
-            // the same cache. Other ranges and switches stay NI.
-            'O' if name == "TOC" => {
+            // Official typo of TOC \o "N-M" / \c "Caption" / \h \z \u with
+            // a short single-line cached result (no tab) is typo-identical to a
+            // bare TOC that paints the same cache. Do not invent tab leaders
+            // or live TOC rebuild.
+            'O' | 'C' if name == "TOC" => {
                 let range = if !arg.is_empty() {
                     arg.trim_matches('"').to_string()
                 } else {
@@ -493,7 +494,21 @@ pub(super) fn field_instr_name(instr: &str) -> Result<String, Error> {
                         return Err(unsupported());
                     }
                 };
-                if range != "1-3" {
+                if flag == 'O' {
+                    // Measured: "1-2" / "1-3" / "1-9" are 0-px vs bare cache.
+                    let ok = range.contains('-')
+                        && range.split_once('-').is_some_and(|(a, b)| {
+                            !a.is_empty()
+                                && !b.is_empty()
+                                && a.chars().all(|c| c.is_ascii_digit())
+                                && b.chars().all(|c| c.is_ascii_digit())
+                        });
+                    if !ok {
+                        return Err(unsupported());
+                    }
+                } else if range.is_empty()
+                    || range.chars().any(|c| c == '"' || c.is_control())
+                {
                     return Err(unsupported());
                 }
             }

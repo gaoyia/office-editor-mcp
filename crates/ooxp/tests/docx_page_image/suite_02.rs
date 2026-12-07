@@ -2201,6 +2201,8 @@ pub(super) fn table_cell_toc_cached_x_matches_plain_cell_x() {
 #[cfg(windows)]
 #[test]
 pub(super) fn toc_unmeasured_stacks_are_not_implemented() {
+    // Tab leaders in the cached result stay NI. Measured \o / \c with a
+    // short single-line cache are landed separately.
     let src = create_text("toc-ni-src", "");
     let pid = first_para_id(&src);
     let tab = insert_body_field(&src, &pid, " TOC ", Some("Hello\t1"));
@@ -2208,16 +2210,35 @@ pub(super) fn toc_unmeasured_stacks_are_not_implemented() {
         export(&tab, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
-    let range = insert_body_field(&src, &pid, r#" TOC \o "1-9" "#, Some("x"));
-    assert_eq!(
-        export(&range, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented
-    );
-    let caption = insert_body_field(&src, &pid, r#" TOC \c "Figure" "#, Some("x"));
-    assert_eq!(
-        export(&caption, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented
-    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn toc_o_and_c_switches_match_bare_cached_x() {
+    // Official ExportAsFixedFormat: with cached "x" (no tab), \o "1-2"/
+    // "1-3"/"1-9", \c "Figure"/"Table", and \h \z \u combinations are
+    // 0-px vs a bare TOC / plain "x". Do not invent tab leaders.
+    let src = create_text("toc-switch-src", "");
+    let pid = first_para_id(&src);
+    let bare = insert_body_field(&src, &pid, " TOC ", Some("x"));
+    let (_, _, base) = decode_png(&export(&bare, "page:1").unwrap());
+    let plain = create_text("toc-switch-plain-x", "x");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    assert_eq!(base, plain_rgb, "bare TOC cached x should match plain x");
+    for (tag, instr) in [
+        ("o12", r#" TOC \o "1-2" "#),
+        ("o13", r#" TOC \o "1-3" "#),
+        ("o19", r#" TOC \o "1-9" "#),
+        ("c-fig", r#" TOC \c "Figure" "#),
+        ("c-table", r#" TOC \c "Table" "#),
+        ("hzu", r#" TOC \h \z \u "#),
+        ("o19-hzu", r#" TOC \o "1-9" \h \z \u "#),
+        ("c-fig-hzu", r#" TOC \c "Figure" \h \z \u "#),
+    ] {
+        let doc = insert_body_field(&src, &pid, instr, Some("x"));
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, base, "{tag} should typo-match bare TOC cached x");
+    }
 }
 
 #[cfg(windows)]
