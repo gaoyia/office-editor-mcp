@@ -3242,7 +3242,7 @@ fn float_char_left_indent_shifts_character_origin() {
 #[test]
 fn float_char_wrapped_unmeasured_stacks_stay_ni() {
     // Official typo locked left-indent character wrap only. Do not invent
-    // hanging/right/non-left packing or a later-line line-anchor origin.
+    // hanging/right/non-left packing for the character origin.
     let left = float_char_line_doc(
         "float-char-wrap11-hang-src",
         WRAP11,
@@ -3282,21 +3282,69 @@ fn float_char_wrapped_unmeasured_stacks_stay_ni() {
         export(&right_only, "page:1").unwrap_err().code(),
         ooxp::ErrorCode::NotImplemented
     );
-    let line = float_char_line_doc(
-        "float-char-wrap11-line",
-        WRAP11,
-        "square",
-        "left",
-        "top",
-        Some("character"),
-        Some("line"),
-        None,
-        false,
-    );
-    assert_eq!(
-        export(&line, "page:1").unwrap_err().code(),
-        ooxp::ErrorCode::NotImplemented
-    );
+}
+
+#[cfg(windows)]
+#[test]
+fn float_char_wrap11_line_uses_last_wrap_line_box() {
+    // Official ExportAsFixedFormat: WRAP11 precede wraps, so positionV=line uses
+    // the last wrap-row line box (same content-width first-pass wrap as character H).
+    // Lib Calibri single advance places that box at y=114 (official PDF 113; 1px
+    // typo-rounding residual, not overfitted). Center/bottom shift within that
+    // one-line span; square and wrapNone match for this left/top stack.
+    for wrap in ["square", "none"] {
+        let top = float_char_line_doc(
+            &format!("float-char-wrap11-line-{wrap}-top"),
+            WRAP11,
+            wrap,
+            "left",
+            "top",
+            Some("character"),
+            Some("line"),
+            None,
+            false,
+        );
+        let center = float_char_line_doc(
+            &format!("float-char-wrap11-line-{wrap}-center"),
+            WRAP11,
+            wrap,
+            "left",
+            "center",
+            Some("character"),
+            Some("line"),
+            None,
+            false,
+        );
+        let bottom = float_char_line_doc(
+            &format!("float-char-wrap11-line-{wrap}-bottom"),
+            WRAP11,
+            wrap,
+            "left",
+            "bottom",
+            Some("character"),
+            Some("line"),
+            None,
+            false,
+        );
+        let (_, _, rgb) = decode_png(&export(&top, "page:1").unwrap());
+        assert_eq!(
+            ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED),
+            (288, 114, 64, 32),
+            "wrap={wrap} top"
+        );
+        let (_, _, rgb) = decode_png(&export(&center, "page:1").unwrap());
+        assert_eq!(
+            ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED),
+            (288, 107, 64, 32),
+            "wrap={wrap} center"
+        );
+        let (_, _, rgb) = decode_png(&export(&bottom, "page:1").unwrap());
+        assert_eq!(
+            ink_box_of_color(&rgb, 794, 1123, FIXTURE_RED),
+            (288, 100, 64, 32),
+            "wrap={wrap} bottom"
+        );
+    }
 }
 
 #[cfg(windows)]

@@ -14720,11 +14720,47 @@ fn resolve_pos_h(
     }
 }
 
-fn first_line_precede(precede: FloatPrecede, body_w: i64) -> Result<(), Error> {
+/// Official ExportAsFixedFormat: `positionV=line` uses the typo line box that
+/// contains the character origin. When precede wraps in the same content width
+/// as the character H origin, that is the last wrap row (the character sits after
+/// the precede text). First-line (no wrap) stays at `para_top`. Mixed-style
+/// precede without `precede_wrap` stays NI — do not invent a later-line origin.
+fn line_from_box(
+    precede: FloatPrecede,
+    precede_wrap: Option<&FloatPrecedeWrap>,
+    content_w: i64,
+    para_top: i64,
+    dpi: RenderDpi,
+) -> Result<(i64, i64), Error> {
     match precede {
         FloatPrecede::Complex => Err(unsupported()),
-        FloatPrecede::Simple { full_twip, .. } if full_twip > body_w => Err(unsupported()),
-        FloatPrecede::Simple { .. } => Ok(()),
+        FloatPrecede::Simple {
+            full_twip,
+            line_sz,
+            ..
+        } => {
+            let span = line_advance_twip(line_sz)?;
+            if full_twip <= content_w {
+                return Ok((para_top, span));
+            }
+            let wrap = precede_wrap.ok_or_else(unsupported)?;
+            let rows = wrap_text_lines(
+                &wrap.text,
+                wrap.sz,
+                content_w,
+                dpi,
+                &wrap.fonts,
+                wrap.bold,
+                wrap.italic,
+                false,
+            )?;
+            if rows.is_empty() {
+                return Err(unsupported());
+            }
+            let line_index = u64::try_from(rows.len().saturating_sub(1)).map_err(|_| unsupported())?;
+            let origin = para_top.saturating_add(line_offset_twip(line_index, line_sz)?);
+            Ok((origin, span))
+        }
     }
 }
 
@@ -14774,7 +14810,9 @@ fn resolve_pos_v(
     body_h: i64,
     para_top: i64,
     precede: FloatPrecede,
-    body_w: i64,
+    precede_wrap: Option<&FloatPrecedeWrap>,
+    content_w: i64,
+    dpi: RenderDpi,
 ) -> Result<i64, Error> {
     match pos {
         FloatPosV::Offset { from, emu } => {
@@ -14783,8 +14821,7 @@ fn resolve_pos_v(
                 VFrom::Margin => margin_top,
                 VFrom::Paragraph => para_top,
                 VFrom::Line => {
-                    first_line_precede(precede, body_w)?;
-                    para_top
+                    line_from_box(precede, precede_wrap, content_w, para_top, dpi)?.0
                 }
             };
             Ok(origin.saturating_add(emu_twip(*emu)?))
@@ -14796,17 +14833,9 @@ fn resolve_pos_v(
                 // Official ExportAsFixedFormat paints paragraph center/bottom
                 // at the same origin as top. Do not invent a paragraph-height shift.
                 VFrom::Paragraph => (para_top, 0),
-                // Official typo line box of the first line when preceding typo
-                // fits on one line. Later-line anchors stay unsupported; a
-                // wrap-iteration origin is not invented.
-                VFrom::Line => {
-                    first_line_precede(precede, body_w)?;
-                    let sz = match precede {
-                        FloatPrecede::Simple { line_sz, .. } => line_sz,
-                        FloatPrecede::Complex => return Err(unsupported()),
-                    };
-                    (para_top, line_advance_twip(sz)?)
-                }
+                // Official typo line box of the wrap row that holds the character
+                // origin (same content-width first-pass wrap as character H).
+                VFrom::Line => line_from_box(precede, precede_wrap, content_w, para_top, dpi)?,
             };
             Ok(match from {
                 VFrom::Paragraph => origin,
@@ -14866,7 +14895,9 @@ fn place_floats(
             body_h,
             para_top,
             img.precede,
-            body_w,
+            img.precede_wrap.as_ref(),
+            content_w,
+            dpi,
         )?;
         // Official square (and other wrapping) first-line line-center/bottom stay
         // at the paragraph origin; wrapNone may go above it. Do not invent a
