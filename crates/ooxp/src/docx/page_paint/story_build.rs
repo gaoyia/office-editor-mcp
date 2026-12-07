@@ -801,9 +801,11 @@ pub(super) fn push_resolved_text(
     if underline == UnderlineKind::Wave && sz != DEFAULT_SZ && sz != 28 {
         return Err(unsupported());
     }
-    // Official double underline was measured at 11 / 14 / 28 pt only.
-    // Do not invent interpolation: 28 pt slots do not follow an 11-14 linear extension.
-    if underline == UnderlineKind::Double && sz != DEFAULT_SZ && sz != 28 && sz != 56 {
+    // Official double underline slots were measured at
+    // 11/12/14/16/18/20/22/24/28/36 pt (half-point sz table). Unlisted sizes stay NI.
+    if underline == UnderlineKind::Double
+        && !matches!(sz, 22 | 24 | 28 | 32 | 36 | 40 | 44 | 48 | 56 | 72)
+    {
         return Err(unsupported());
     }
     if underline == UnderlineKind::Wave

@@ -1334,9 +1334,11 @@ pub(super) fn parse_plain_rpr(
             return Err(unsupported());
         }
     }
-    if *underline == UnderlineKind::Double && *sz != DEFAULT_SZ && *sz != 28 && *sz != 56 {
-        return Err(unsupported());
-    }
+    if *underline == UnderlineKind::Double
+            && !matches!(*sz, 22 | 24 | 28 | 32 | 36 | 40 | 44 | 48 | 56 | 72)
+        {
+            return Err(unsupported());
+        }
     // Official ExportAsFixedFormat: strike/dstrike stacked with single, double,
     // or wave underline keeps the typo origin and uses the same slots as each
     // mark alone (measured unwrapped left Hello at 11/14/16/28 pt for single,
@@ -2350,23 +2352,34 @@ pub(super) fn underline_single_slot_pt(sz: u32) -> (f64, f64) {
 }
 
 pub(super) fn underline_double_slots_pt(sz: u32) -> Result<((f64, f64), (f64, f64)), Error> {
-    // Official ExportAsFixedFormat PDF drawing fill rects, typo baseline.
-    // 11 pt: mids +0.78 / +2.12, thickness 0.36 each.
-    // 14 pt: mids +1.08 / +2.52, thickness 0.48 each.
-    // 28 pt: mids +2.04 / +4.44, thickness 0.96 each.
-    // Each bar is half the official single thickness at 11/14 pt, but the
-    // two mids are not typo-identical to single or to dstrike packing, and
-    // 28 pt does not follow an 11-14 linear extension. Do not invent other sizes.
+    // Official ExportAsFixedFormat PDF drawing fill rects vs text origin.
+    // Table measured on unwrapped left Calibri "Hello" (half-point sz).
+    // Do not invent unlisted sizes or a linear fit across the table.
     let pt = f64::from(sz) / 2.0;
-    if (pt - 11.0).abs() < 0.01 {
-        Ok(((0.78, 0.36), (2.12, 0.36)))
+    let slots = if (pt - 11.0).abs() < 0.01 {
+        ((0.78, 0.36), (2.12, 0.36))
+    } else if (pt - 12.0).abs() < 0.01 {
+        ((0.98, 0.48), (2.42, 0.48))
     } else if (pt - 14.0).abs() < 0.01 {
-        Ok(((1.08, 0.48), (2.52, 0.48)))
+        ((1.08, 0.48), (2.52, 0.48))
+    } else if (pt - 16.0).abs() < 0.01 {
+        ((1.26, 0.6), (2.82, 0.6))
+    } else if (pt - 18.0).abs() < 0.01 {
+        ((1.38, 0.6), (2.94, 0.6))
+    } else if (pt - 20.0).abs() < 0.01 {
+        ((1.56, 0.72), (3.24, 0.72))
+    } else if (pt - 22.0).abs() < 0.01 {
+        ((1.68, 0.72), (3.60, 0.72))
+    } else if (pt - 24.0).abs() < 0.01 {
+        ((1.86, 0.84), (3.90, 0.84))
     } else if (pt - 28.0).abs() < 0.01 {
-        Ok(((2.04, 0.96), (4.44, 0.96)))
+        ((2.04, 0.96), (4.44, 0.96))
+    } else if (pt - 36.0).abs() < 0.01 {
+        ((2.64, 1.2), (5.88, 1.2))
     } else {
-        Err(unsupported())
-    }
+        return Err(unsupported());
+    };
+    Ok(slots)
 }
 
 pub(super) fn fill_rect_aa(

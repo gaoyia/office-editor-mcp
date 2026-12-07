@@ -2069,15 +2069,55 @@ pub(super) fn unknown_underline_style_stays_ni() {
 #[cfg(windows)]
 #[test]
 pub(super) fn unmeasured_double_underline_size_stays_ni() {
-    // Official double slots were measured at 11/14/28 pt only; do not invent 16 pt packing.
+    // Official double slots were measured at 11/12/14/16/18/20/22/24/28/36 pt;
+    // unlisted half-point sizes stay NI (do not invent a fit).
     let src = demo_word_typo_doc(
-        "demo-word-ul-double-16",
+        "demo-word-ul-double-15",
         json!([
-            { "text": "Hello", "underline": "double", "sz": 32 }
+            { "text": "Hello", "underline": "double", "sz": 30 }
         ]),
     );
     let err = export(&src, "page:1").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_double_underline_measured_sizes_export() {
+    // Official ExportAsFixedFormat: measured double slots paint two bars under
+    // unwrapped left Hello. Spot-check newly landed 12/16/20/24/36 pt sizes.
+    for (tag, sz) in [
+        ("ul-double-12", 24u32),
+        ("ul-double-16", 32u32),
+        ("ul-double-20", 40u32),
+        ("ul-double-24", 48u32),
+        ("ul-double-36", 72u32),
+    ] {
+        let plain = demo_word_typo_doc(
+            &format!("{tag}-plain"),
+            json!([{ "text": "Hello", "sz": sz }]),
+        );
+        let doc = demo_word_typo_doc(
+            tag,
+            json!([{ "text": "Hello", "underline": "double", "sz": sz }]),
+        );
+        let (w, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_ne!(a, b, "{tag}: double underline should differ from plain");
+        let ba = ink_box(&a, w, 1123);
+        let mut diff = 0u32;
+        for y in ba.1.saturating_sub(2)..(ba.1 + ba.3 + 16).min(1123) {
+            for x in ba.0.saturating_sub(4)..(ba.0 + ba.2 + 8).min(w) {
+                if pixel(&a, w, x, y) != pixel(&b, w, x, y) {
+                    diff += 1;
+                }
+            }
+        }
+        assert!(
+            diff >= 20,
+            "{tag}: expected double-ul bar diffs near typo, diff={diff} plain={ba:?}"
+        );
+    }
 }
 
 #[cfg(windows)]
@@ -2396,14 +2436,14 @@ pub(super) fn unmeasured_strike_underline_stacks_stay_ni() {
         export(&spaced, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
-    let double16 = demo_word_typo_doc(
-        "demo-word-strike-double-16",
+    let double15 = demo_word_typo_doc(
+        "demo-word-strike-double-15",
         json!([
-            { "text": "Hello", "strike": true, "underline": "double", "sz": 32 }
+            { "text": "Hello", "strike": true, "underline": "double", "sz": 30 }
         ]),
     );
     assert_eq!(
-        export(&double16, "page:1").unwrap_err().code(),
+        export(&double15, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
     let src = create_text("ul-thick-strike-src", "Hello");
