@@ -1137,8 +1137,6 @@ pub(super) fn place_text_row(
             || line.w_scale_pct != 100
             || line.vert_align != VertAlign::Baseline
             || line.highlight.is_some()
-            || line.underline != UnderlineKind::None
-            || line.strike != StrikeKind::None
             || line.shd_fill.is_some()
             || line.pbdr.is_some()
             || line.list_marker.is_some()
@@ -1150,7 +1148,8 @@ pub(super) fn place_text_row(
             || line.text.contains('\u{0c}')
             || line.text.contains('\u{0e}'))
     {
-        // Official em marks stacked with other typography or para chrome were not measured.
+        // Official em+strike/underline keep the same bar slots (measured).
+        // highlight / spacing / para chrome stacks stay NI.
         return Err(unsupported());
     }
     if matches!(line.em, EmKind::Comma | EmKind::Circle)

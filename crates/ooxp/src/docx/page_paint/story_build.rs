@@ -856,10 +856,10 @@ pub(super) fn push_resolved_text(
         || underline == UnderlineKind::DashDotHeavy
         || underline == UnderlineKind::DashDotDotHeavy)
         && strike != StrikeKind::None
-        && (em != EmKind::None || has_no_break_hyphen || has_soft_hyphen)
+        && (has_no_break_hyphen || has_soft_hyphen)
     {
-        // Official strike+underline keeps the same bar slots with highlight or
-        // spacing (measured). em / hyphen stacks stay NI.
+        // Official strike+underline keeps the same bar slots with highlight,
+        // spacing, or em (measured). hyphen stacks stay NI.
         return Err(unsupported());
     }
     if strike != StrikeKind::None
@@ -904,8 +904,6 @@ pub(super) fn push_resolved_text(
             || vert_align != VertAlign::Baseline
             || vanish
             || highlight.is_some()
-            || underline != UnderlineKind::None
-            || strike != StrikeKind::None
             || char_spacing_twip != 0
             || has_no_break_hyphen
             || has_soft_hyphen
@@ -914,8 +912,8 @@ pub(super) fn push_resolved_text(
             || text.contains('\u{0c}')
             || text.contains('\u{0e}'))
     {
-        // Official em marks were measured on a plain unwrapped or wrapping
-        // left-aligned run only. Do not invent a stack with other typography.
+        // Official em+strike/underline keep the same bar slots (measured).
+        // highlight / spacing / hyphen / scale stacks stay NI.
         return Err(unsupported());
     }
     if matches!(em, EmKind::Comma | EmKind::Circle)

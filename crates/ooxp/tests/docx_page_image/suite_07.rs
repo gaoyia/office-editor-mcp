@@ -2695,15 +2695,47 @@ pub(super) fn unmeasured_strike_underline_stacks_stay_ni() {
         export(&double15, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
-    let src = create_text("ul-strike-em-src", "Hello");
-    let em = replace_document_xml(
+    let src = create_text("ul-strike-em-spc-src", "Hello");
+    let em_spc = replace_document_xml(
         &src,
-        "ul-strike-em",
+        "ul-strike-em-spc",
         "<w:r><w:t>Hello</w:t></w:r>",
-        r#"<w:r><w:rPr><w:strike/><w:u w:val="single"/><w:em w:val="dot"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:spacing w:val="120"/><w:strike/><w:u w:val="single"/><w:em w:val="dot"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
     assert_eq!(
-        export(&em, "page:1").unwrap_err().code(),
+        export(&em_spc, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_em_strike_underline_exports() {
+    // Official: em=comma + strike / strike+single keep the same bar slots.
+    let src = create_text("em-strike-src", "Hello");
+    let comma_strike = replace_document_xml(
+        &src,
+        "em-comma-strike",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:strike/><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let comma = replace_document_xml(
+        &src,
+        "em-comma-only",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (w, _, a) = decode_png(&export(&comma, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&comma_strike, "page:1").unwrap());
+    assert_ne!(a, b, "comma+strike should add strike ink");
+    let both = replace_document_xml(
+        &src,
+        "em-comma-strike-ul",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:strike/><w:u w:val="single"/><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (_, _, c) = decode_png(&export(&both, "page:1").unwrap());
+    let ba = ink_box(&a, w, 1123);
+    let bc = ink_box(&c, w, 1123);
+    assert!(bc.3 >= ba.3, "strike+ul should not shrink em ink height");
 }
