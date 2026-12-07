@@ -801,9 +801,9 @@ pub(super) fn push_resolved_text(
     if matches!(
         underline,
         UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
-    ) && sz != DEFAULT_SZ
-        && sz != 28
+    ) && !matches!(sz, 22 | 28 | 56)
     {
+        // Official wave / wavyHeavy / wavyDouble slots at 11/14/28 pt.
         return Err(unsupported());
     }
     // Official double underline slots were measured at

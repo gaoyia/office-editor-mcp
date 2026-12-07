@@ -1339,7 +1339,8 @@ pub(super) fn parse_plain_rpr(
         *underline,
         UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
     ) {
-        if *sz != DEFAULT_SZ && *sz != 28 {
+        if !matches!(*sz, 22 | 28 | 56) {
+            // Official wave / wavyHeavy / wavyDouble slots at 11/14/28 pt.
             return Err(unsupported());
         }
         if *w_scale_pct != 100
@@ -2208,7 +2209,7 @@ pub(super) fn paint_wave_underline(
         let (a, b) = wave_double_slots_pt(line.sz)?;
         vec![a, b]
     } else {
-        vec![wave_slot_pt(line.sz)]
+        vec![wave_slot_pt(line.sz)?]
     };
     for (mid_pt, amp_pt) in slots {
         let mid = mid_pt * dpi_f / 72.0;
@@ -2621,26 +2622,31 @@ pub(super) fn overlap_1d(a0: f64, a1: f64, b0: f64, b1: f64) -> f64 {
     (hi - lo).max(0.0)
 }
 
-pub(super) fn wave_slot_pt(sz: u32) -> (f64, f64) {
+pub(super) fn wave_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
+    // Official ExportAsFixedFormat wave mid/amp vs typo baseline (Calibri Hello).
+    // Do not invent a linear fit for unlisted sizes.
     let pt = f64::from(sz) / 2.0;
     if (pt - 11.0).abs() < 0.01 {
-        (0.97, 0.74)
+        Ok((0.97, 0.74))
     } else if (pt - 14.0).abs() < 0.01 {
-        (1.80, 0.96)
+        Ok((1.80, 0.96))
+    } else if (pt - 28.0).abs() < 0.01 {
+        Ok((2.49, 1.85))
     } else {
-        let t = (pt - 11.0) / 3.0;
-        (0.97 + t * 0.83, 0.74 + t * 0.22)
+        Err(unsupported())
     }
 }
 
 /// Official ExportAsFixedFormat wavyDouble dual wave mids/amps vs typo baseline.
-/// Measured on Calibri Hello at 11/14 pt (same size gate as wave).
+/// Measured on Calibri Hello at 11/14/28 pt (same size gate as wave).
 pub(super) fn wave_double_slots_pt(sz: u32) -> Result<((f64, f64), (f64, f64)), Error> {
     let pt = f64::from(sz) / 2.0;
     if (pt - 11.0).abs() < 0.01 {
         Ok(((0.75, 0.29), (1.24, 0.27)))
     } else if (pt - 14.0).abs() < 0.01 {
         Ok(((0.94, 0.28), (1.54, 0.28)))
+    } else if (pt - 28.0).abs() < 0.01 {
+        Ok(((1.92, 0.72), (2.88, 0.72)))
     } else {
         Err(unsupported())
     }

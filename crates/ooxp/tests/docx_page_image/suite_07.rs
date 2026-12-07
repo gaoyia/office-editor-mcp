@@ -2295,17 +2295,58 @@ pub(super) fn unmeasured_heavy_underline_size_stays_ni() {
         export(&doc, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
-    let wavy28 = replace_document_xml(
+    let wavy16 = replace_document_xml(
         &src,
-        "ul-wavyDouble-28-ni",
+        "ul-wavyDouble-16-ni",
         "<w:r><w:t>Hello</w:t></w:r>",
-        r#"<w:r><w:rPr><w:sz w:val="56"/><w:szCs w:val="56"/><w:u w:val="wavyDouble"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:u w:val="wavyDouble"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
     assert_eq!(
-        export(&wavy28, "page:1").unwrap_err().code(),
+        export(&wavy16, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_underline_wave_family_28pt_exports() {
+    // Official wave / wavyHeavy / wavyDouble measured at 28 pt.
+    let src = create_text("ul-wave28-src", "Hello");
+    for (tag, val) in [
+        ("wave", "wave"),
+        ("wavyHeavy", "wavyHeavy"),
+        ("wavyDouble", "wavyDouble"),
+    ] {
+        let doc = replace_document_xml(
+            &src,
+            &format!("ul-wave28-{tag}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="56"/><w:szCs w:val="56"/><w:u w:val="{val}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let plain = replace_document_xml(
+            &src,
+            &format!("ul-wave28-{tag}-plain"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:r><w:rPr><w:sz w:val="56"/><w:szCs w:val="56"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        );
+        let (w, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_ne!(a, b, "{tag} 28pt should differ from plain");
+        let ba = ink_box(&a, w, 1123);
+        let mut diff = 0u32;
+        for y in ba.1.saturating_sub(2)..(ba.1 + ba.3 + 24).min(1123) {
+            for x in ba.0.saturating_sub(4)..(ba.0 + ba.2 + 8).min(w) {
+                if pixel(&a, w, x, y) != pixel(&b, w, x, y) {
+                    diff += 1;
+                }
+            }
+        }
+        assert!(diff >= 10, "{tag} 28pt: expected underline diffs, diff={diff}");
+    }
+}
+
 
 
 #[cfg(windows)]
