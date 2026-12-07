@@ -808,6 +808,10 @@ pub(super) fn push_resolved_text(
     {
         return Err(unsupported());
     }
+    if underline == UnderlineKind::Thick && !matches!(sz, 22 | 28 | 56) {
+        // Official thick slots measured at 11/14/28 pt only.
+        return Err(unsupported());
+    }
     if underline == UnderlineKind::Wave
         && (w_scale_pct != 100 || caps || small_caps || vert_align != VertAlign::Baseline || vanish)
     {
@@ -821,7 +825,13 @@ pub(super) fn push_resolved_text(
     if (underline == UnderlineKind::Wave
         || underline == UnderlineKind::Single
         || underline == UnderlineKind::Double
-        || underline == UnderlineKind::Words)
+        || underline == UnderlineKind::Words
+        || underline == UnderlineKind::Thick
+        || underline == UnderlineKind::Dotted
+        || underline == UnderlineKind::Dash
+        || underline == UnderlineKind::DashLong
+        || underline == UnderlineKind::DotDash
+        || underline == UnderlineKind::DotDotDash)
         && strike != StrikeKind::None
         && (highlight.is_some()
             || em != EmKind::None

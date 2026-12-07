@@ -1095,6 +1095,12 @@ pub(super) fn parse_plain_rpr(
                         "single" => UnderlineKind::Single,
                         "double" => UnderlineKind::Double,
                         "words" => UnderlineKind::Words,
+                        "thick" => UnderlineKind::Thick,
+                        "dotted" => UnderlineKind::Dotted,
+                        "dash" => UnderlineKind::Dash,
+                        "dashLong" => UnderlineKind::DashLong,
+                        "dotDash" => UnderlineKind::DotDash,
+                        "dotDotDash" => UnderlineKind::DotDotDash,
                         "none" => UnderlineKind::None,
                         _ => return Err(unsupported()),
                     };
@@ -1340,6 +1346,10 @@ pub(super) fn parse_plain_rpr(
         {
             return Err(unsupported());
         }
+    if *underline == UnderlineKind::Thick && !matches!(*sz, 22 | 28 | 56) {
+        // Official thick slots measured at 11/14/28 pt only.
+        return Err(unsupported());
+    }
     // Official ExportAsFixedFormat: strike/dstrike stacked with single, double,
     // or wave underline keeps the typo origin and uses the same slots as each
     // mark alone (measured unwrapped left Hello at 11/14/16/28 pt for single,
@@ -2221,9 +2231,10 @@ pub(super) fn paint_run_bars(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     if line.strike == StrikeKind::None
-        && line.underline != UnderlineKind::Single
-        && line.underline != UnderlineKind::Double
-        && line.underline != UnderlineKind::Words
+        && matches!(
+            line.underline,
+            UnderlineKind::None | UnderlineKind::Wave
+        )
     {
         return Ok(());
     }
@@ -2364,7 +2375,97 @@ pub(super) fn paint_run_bars(
             );
         }
     }
+    if line.underline == UnderlineKind::Thick {
+        let (mid_pt, th_pt) = underline_thick_slot_pt(line.sz)?;
+        let mid = baseline + mid_pt * dpi_f / 72.0;
+        let th = th_pt * dpi_f / 72.0;
+        fill_rect_aa(
+            rgb,
+            width,
+            height,
+            x0,
+            mid - th / 2.0,
+            x1,
+            mid + th / 2.0,
+            line.color,
+        );
+    }
+    if let Some(cycle) = underline_dash_cycle_pt(line.underline) {
+        // Official dash/dot patterns are fixed point lengths across sz; vertical
+        // mid/thickness match the single slot at that sz.
+        let (mid_pt, th_pt) = underline_single_slot_pt(line.sz);
+        let mid = baseline + mid_pt * dpi_f / 72.0;
+        let th = th_pt * dpi_f / 72.0;
+        fill_ul_dash_cycle(
+            rgb,
+            width,
+            height,
+            x0,
+            x1,
+            mid,
+            th,
+            line.color,
+            cycle,
+        );
+    }
     Ok(())
+}
+
+/// Official ExportAsFixedFormat thick underline mids/thickness vs text origin.
+/// Measured on Calibri Hello at 11/14/28 pt only.
+pub(super) fn underline_thick_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        Ok((1.268, 1.344))
+    } else if (pt - 14.0).abs() < 0.01 {
+        Ok((1.56, 1.44))
+    } else if (pt - 28.0).abs() < 0.01 {
+        Ok((2.76, 2.4))
+    } else {
+        Err(unsupported())
+    }
+}
+
+/// Official dash/dot underline on/off lengths in points (fixed across sz).
+pub(super) fn underline_dash_cycle_pt(kind: UnderlineKind) -> Option<&'static [(f64, f64)]> {
+    match kind {
+        UnderlineKind::Dotted => Some(&[(1.44, 1.44)]),
+        UnderlineKind::Dash => Some(&[(3.96, 1.92)]),
+        UnderlineKind::DashLong => Some(&[(7.92, 3.96)]),
+        UnderlineKind::DotDash => Some(&[(3.0, 0.96), (0.96, 0.96)]),
+        UnderlineKind::DotDotDash => Some(&[(2.16, 0.72), (0.72, 0.72), (0.72, 0.72)]),
+        _ => None,
+    }
+}
+
+pub(super) fn fill_ul_dash_cycle(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f64,
+    x1: f64,
+    mid: f64,
+    th: f64,
+    color: [u8; 3],
+    cycle: &[(f64, f64)],
+) {
+    if x1 <= x0 || cycle.is_empty() || th <= 0.0 {
+        return;
+    }
+    let mut x = x0;
+    let mut i = 0usize;
+    while x < x1 {
+        let (on, off) = cycle[i % cycle.len()];
+        let end = (x + on).min(x1);
+        if end > x {
+            fill_rect_aa(rgb, width, height, x, mid - th / 2.0, end, mid + th / 2.0, color);
+        }
+        x += on + off;
+        i += 1;
+        if on + off <= 0.0 {
+            break;
+        }
+    }
 }
 
 pub(super) fn strike_slot_pt(sz: u32) -> (f64, f64) {

@@ -2060,7 +2060,7 @@ pub(super) fn unknown_underline_style_stays_ni() {
         &src,
         "ul-unknown",
         "<w:r><w:t>Hello</w:t></w:r>",
-        r#"<w:r><w:rPr><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:u w:val="notAUnderline"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
     let err = export(&doc, "page:1").unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotImplemented);
@@ -2167,6 +2167,78 @@ pub(super) fn demo_word_underline_words_skips_spaces() {
         }
     }
     assert!(diff >= 4, "expected space-gap diffs near x~127, diff={diff}");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_underline_thick_and_dash_styles_export() {
+    // Official ExportAsFixedFormat: thick uses measured mid/thickness at
+    // 11/14/28 pt; dotted/dash/dashLong/dotDash/dotDotDash reuse the single
+    // vertical slot with fixed point on/off cycles (measured across 11/14/28).
+    let src = create_text("ul-style-src", "Hello");
+    for (tag, val) in [
+        ("thick", "thick"),
+        ("dotted", "dotted"),
+        ("dash", "dash"),
+        ("dashLong", "dashLong"),
+        ("dotDash", "dotDash"),
+        ("dotDotDash", "dotDotDash"),
+    ] {
+        let doc = replace_document_xml(
+            &src,
+            &format!("ul-style-{tag}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(r#"<w:r><w:rPr><w:u w:val="{val}"/></w:rPr><w:t>Hello</w:t></w:r>"#),
+        );
+        let plain = create_text(&format!("ul-style-{tag}-plain"), "Hello");
+        let (w, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_ne!(a, b, "{tag} should differ from plain");
+        let ba = ink_box(&a, w, 1123);
+        let mut diff = 0u32;
+        for y in ba.1.saturating_sub(2)..(ba.1 + ba.3 + 16).min(1123) {
+            for x in ba.0.saturating_sub(4)..(ba.0 + ba.2 + 8).min(w) {
+                if pixel(&a, w, x, y) != pixel(&b, w, x, y) {
+                    diff += 1;
+                }
+            }
+        }
+        assert!(diff >= 10, "{tag}: expected underline diffs, diff={diff}");
+    }
+    // thick at 14 pt (sz=28)
+    let src14 = create_text("ul-thick-14-src", "Hello");
+    let plain14 = replace_document_xml(
+        &src14,
+        "ul-thick-14-plain",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let doc14 = replace_document_xml(
+        &src14,
+        "ul-thick-14",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:sz w:val="28"/><w:szCs w:val="28"/><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (_, _, a) = decode_png(&export(&plain14, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&doc14, "page:1").unwrap());
+    assert_ne!(a, b, "thick 14pt should differ from plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn unmeasured_thick_underline_size_stays_ni() {
+    // Official thick slots: 11/14/28 pt only.
+    let src = create_text("ul-thick-16-ni-src", "Hello");
+    let doc = replace_document_xml(
+        &src,
+        "ul-thick-16-ni",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
 }
 
 #[cfg(windows)]
@@ -2495,15 +2567,15 @@ pub(super) fn unmeasured_strike_underline_stacks_stay_ni() {
         export(&double15, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
-    let src = create_text("ul-thick-strike-src", "Hello");
-    let thick = replace_document_xml(
+    let src = create_text("ul-dotted-strike-hl-src", "Hello");
+    let dotted_hl = replace_document_xml(
         &src,
-        "ul-thick-strike",
+        "ul-dotted-strike-hl",
         "<w:r><w:t>Hello</w:t></w:r>",
-        r#"<w:r><w:rPr><w:strike/><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:highlight w:val="yellow"/><w:strike/><w:u w:val="dotted"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
     assert_eq!(
-        export(&thick, "page:1").unwrap_err().code(),
+        export(&dotted_hl, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
 }

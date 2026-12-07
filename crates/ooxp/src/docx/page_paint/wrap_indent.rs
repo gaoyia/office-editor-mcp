@@ -1922,6 +1922,12 @@ pub(super) enum UnderlineKind {
     Double,
     /// Official `w:u w:val="words"`: same single slot, gaps under ASCII spaces.
     Words,
+    Thick,
+    Dotted,
+    Dash,
+    DashLong,
+    DotDash,
+    DotDotDash,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
