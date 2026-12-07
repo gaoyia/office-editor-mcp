@@ -1135,8 +1135,7 @@ pub(super) fn place_text_row(
         return Err(unsupported());
     }
     if line.em != EmKind::None
-        && (line.w_scale_pct != 100
-            || line.vert_align != VertAlign::Baseline
+        && (line.vert_align != VertAlign::Baseline
             || line.shd_fill.is_some()
             || line.pbdr.is_some()
             || line.list_marker.is_some()
@@ -1148,8 +1147,8 @@ pub(super) fn place_text_row(
             || line.text.contains('\u{0c}')
             || line.text.contains('\u{0e}'))
     {
-        // Official em stacks with strike/ul/highlight/spacing (measured).
-        // scale / para chrome / hyphen stacks stay NI.
+        // Official em stacks with strike/ul/highlight/spacing/w:w (measured).
+        // para chrome / hyphen stacks stay NI.
         return Err(unsupported());
     }
     if matches!(line.em, EmKind::Comma | EmKind::Circle)
@@ -1276,7 +1275,15 @@ pub(super) fn place_em_marks(
             return Err(unsupported());
         }
         let g = ch.to_string();
-        let adv = typo_width_twip(&g, line.sz, &line.fonts, dpi, line.bold, line.italic)?;
+        let adv = typo_width_twip_scaled(
+            &g,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+            line.w_scale_pct,
+        )?;
         if !ch.is_whitespace() {
             let mark_left = x + adv / 2 - ink_cx_twip;
             page.texts.push(TextLine {
@@ -1293,7 +1300,7 @@ pub(super) fn place_em_marks(
                 vert_align: VertAlign::Baseline,
                 body_sz: line.sz,
                 char_spacing_twip: 0,
-                w_scale_pct: 100,
+                w_scale_pct: line.w_scale_pct,
                 underline: UnderlineKind::None,
                 strike: StrikeKind::None,
 

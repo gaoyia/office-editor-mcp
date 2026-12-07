@@ -2782,3 +2782,113 @@ pub(super) fn demo_word_em_strike_underline_exports() {
     let bc = ink_box(&c, w, 1123);
     assert!(bc.3 >= ba.3, "strike+ul should not shrink em ink height");
 }
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_em_caps_and_scale_exports() {
+    // Official ExportAsFixedFormat: caps uppercases letters first; em marks
+    // keep run size/color and follow capped advances (comma/dot/circle).
+    // w:w scales letter advances and mark glyphs horizontally; mark dy stays
+    // body-sz based (50/150 measured). em+smallCaps / hyphen stacks stay NI.
+    let src = create_text("em-caps-scale-src", "Hello");
+    let caps = replace_document_xml(
+        &src,
+        "em-caps-only",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:caps/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let comma = replace_document_xml(
+        &src,
+        "em-comma-plain2",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let comma_caps = replace_document_xml(
+        &src,
+        "em-comma-caps",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:em w:val="comma"/><w:caps/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let dot_caps = replace_document_xml(
+        &src,
+        "em-dot-caps",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:em w:val="dot"/><w:caps/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let circle_caps = replace_document_xml(
+        &src,
+        "em-circle-caps",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:em w:val="circle"/><w:caps/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (w, _, caps_rgb) = decode_png(&export(&caps, "page:1").unwrap());
+    let (_, _, comma_rgb) = decode_png(&export(&comma, "page:1").unwrap());
+    let (_, _, comma_caps_rgb) = decode_png(&export(&comma_caps, "page:1").unwrap());
+    let (_, _, dot_caps_rgb) = decode_png(&export(&dot_caps, "page:1").unwrap());
+    let (_, _, circle_caps_rgb) = decode_png(&export(&circle_caps, "page:1").unwrap());
+    let (_, cy, _, ch) = ink_box(&caps_rgb, w, 1123);
+    let (_, ccy, _, cch) = ink_box(&comma_caps_rgb, w, 1123);
+    assert!(ccy < cy, "comma+caps marks extend above caps letters: {ccy} vs {cy}");
+    assert!(cch > ch, "comma+caps taller than caps: {cch} vs {ch}");
+    assert_ne!(comma_caps_rgb, caps_rgb, "comma+caps adds mark ink");
+    assert_ne!(comma_caps_rgb, comma_rgb, "comma+caps differs from plain comma");
+    let (_, dcy, _, dch) = ink_box(&dot_caps_rgb, w, 1123);
+    assert!(dch > ch, "dot+caps taller than caps: {dch} vs {ch}");
+    assert!(dcy >= cy, "dot+caps marks sit at/below caps baseline band");
+    let (_, rcy, _, rch) = ink_box(&circle_caps_rgb, w, 1123);
+    assert!(rch > ch, "circle+caps taller than caps: {rch} vs {ch}");
+    assert!(rcy <= cy, "circle+caps marks reach at/above caps top");
+
+    let scale150 = replace_document_xml(
+        &src,
+        "em-scale150-only",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:w w:val="150"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let comma_scale150 = replace_document_xml(
+        &src,
+        "em-comma-scale150",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:em w:val="comma"/><w:w w:val="150"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let comma_scale50 = replace_document_xml(
+        &src,
+        "em-comma-scale50",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:em w:val="comma"/><w:w w:val="50"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let dot_scale150 = replace_document_xml(
+        &src,
+        "em-dot-scale150",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:em w:val="dot"/><w:w w:val="150"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (_, _, s150) = decode_png(&export(&scale150, "page:1").unwrap());
+    let (_, _, cs150) = decode_png(&export(&comma_scale150, "page:1").unwrap());
+    let (_, _, cs50) = decode_png(&export(&comma_scale50, "page:1").unwrap());
+    let (_, _, ds150) = decode_png(&export(&dot_scale150, "page:1").unwrap());
+    let (_sx, sy, sw, sh) = ink_box(&s150, w, 1123);
+    let (_cx, cy2, cw, ch2) = ink_box(&cs150, w, 1123);
+    assert!(cy2 < sy, "comma+scale150 marks above scaled letters: {cy2} vs {sy}");
+    assert!(ch2 > sh, "comma+scale150 taller than scale150: {ch2} vs {sh}");
+    assert!(cw >= sw, "comma+scale150 not narrower than scale150: {cw} vs {sw}");
+    assert_ne!(cs150, s150, "comma+scale150 adds mark ink");
+    let (_, _, cw50, ch50) = ink_box(&cs50, w, 1123);
+    assert!(cw50 < sw, "comma+scale50 narrower than scale150 letters: {cw50} vs {sw}");
+    assert!(ch50 > sh.saturating_sub(2), "comma+scale50 keeps mark height");
+    let (_, dy, _, dh) = ink_box(&ds150, w, 1123);
+    assert!(dh > sh, "dot+scale150 taller than scale150: {dh} vs {sh}");
+    assert!(dy >= sy, "dot+scale150 marks at/below scaled baseline band");
+
+    let small = replace_document_xml(
+        &src,
+        "em-comma-smallcaps-ni",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:em w:val="comma"/><w:smallCaps/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    assert_eq!(
+        export(&small, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
+}

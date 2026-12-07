@@ -907,9 +907,7 @@ pub(super) fn push_resolved_text(
     }
     reject_unmeasured_cs_text(fonts, &text)?;
     if em != EmKind::None
-        && (w_scale_pct != 100
-            || caps
-            || small_caps
+        && (small_caps
             || vert_align != VertAlign::Baseline
             || vanish
             || has_no_break_hyphen
@@ -919,8 +917,8 @@ pub(super) fn push_resolved_text(
             || text.contains('\u{0c}')
             || text.contains('\u{0e}'))
     {
-        // Official em stacks with strike/ul/highlight/spacing (measured).
-        // hyphen / scale / caps stacks stay NI.
+        // Official em stacks with strike/ul/highlight/spacing/caps/w:w (measured).
+        // hyphen / smallCaps stacks stay NI.
         return Err(unsupported());
     }
     if matches!(em, EmKind::Comma | EmKind::Circle)
