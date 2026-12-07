@@ -1380,8 +1380,8 @@ pub(super) fn parse_plain_rpr(
         // Official run bdr measured on short left Hello at body 11/14/16/28,
         // val=single, sz 4|8|24, space 0|1|2, color auto|rgb. Outer box =
         // typo box + 2*(space+sz), top-left at typo origin (not ink-bbox).
-        // bold/italic/highlight/strike/ul/em/outline/vert/smallCaps/vanish/
-        // w:w/caps/spacing + bdr stay NI (unmeasured).
+        // Official bold/italic + bdr measured: same outer = typo(face)+2*(space+sz).
+        // highlight/strike/ul/em/outline/vert/smallCaps/vanish/w:w/caps/spacing + bdr stay NI.
         if !matches!(*sz, 22 | 28 | 32 | 56) {
             return Err(unsupported());
         }
@@ -1392,8 +1392,6 @@ pub(super) fn parse_plain_rpr(
             || *spacing_twip != 0
             || *w_scale_pct != 100
             || *outline
-            || *bold
-            || *italic
             || highlight.is_some()
             || *underline != UnderlineKind::None
             || *strike != StrikeKind::None
