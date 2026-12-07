@@ -659,6 +659,7 @@ pub(super) fn render_text_watermark(
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+                let mut run_bdr = None;
     let mut saw_rpr = false;
     for child in content.element_children() {
         match child.local_name() {
@@ -696,6 +697,7 @@ pub(super) fn render_text_watermark(
                                             &mut strike,
                                             &mut em,
                                             &mut outline,
+                                            &mut run_bdr,
                                             None,
                                         )?;
                                         if em != EmKind::None || fonts.cs_on {
@@ -735,6 +737,7 @@ pub(super) fn render_text_watermark(
                                             &mut strike,
                                             &mut em,
                                             &mut outline,
+                                            &mut run_bdr,
                                             None,
                                         )?;
                                         if em != EmKind::None || fonts.cs_on {

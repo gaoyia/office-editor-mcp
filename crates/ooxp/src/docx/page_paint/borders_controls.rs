@@ -1753,6 +1753,7 @@ pub(super) fn apply_char_style(
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
+    run_bdr: &mut Option<RunBorder>,
 ) -> Result<(), Error> {
     if paint_owned_rstyle(style_id) {
         return Ok(());
@@ -1813,6 +1814,7 @@ pub(super) fn apply_char_style(
                     strike,
                     em,
                     outline,
+                    run_bdr,
                 )?;
             }
             cur = None;
@@ -1845,6 +1847,7 @@ pub(super) fn apply_char_style(
             strike,
             em,
             outline,
+            run_bdr,
         )?;
     }
     Ok(())
@@ -1875,6 +1878,7 @@ pub(super) fn apply_char_style_definition(
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
+    run_bdr: &mut Option<RunBorder>,
 ) -> Result<(), Error> {
     for child in el.element_children() {
         match child.local_name() {
@@ -1908,6 +1912,7 @@ pub(super) fn apply_char_style_definition(
                     strike,
                     em,
                     outline,
+                    run_bdr,
                     Some((pkg, doc_part)),
                 )?;
                 // Official typo: character style highlight is a no-op
@@ -2060,6 +2065,7 @@ pub(super) fn apply_style_rpr(
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut run_bdr = None;
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -2083,6 +2089,7 @@ pub(super) fn apply_style_rpr(
         &mut strike,
         &mut em,
         &mut outline,
+        &mut run_bdr,
         theme,
     )?;
     // Official typo: paragraph style rPr highlight typo-identical to a body
@@ -2241,6 +2248,7 @@ pub(super) fn first_sdt_run_style(
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+                let mut run_bdr = None;
     for child in content.element_children() {
         if child.local_name() != "r" {
             continue;
@@ -2270,6 +2278,7 @@ pub(super) fn first_sdt_run_style(
                     &mut strike,
                     &mut em,
                     &mut outline,
+                    &mut run_bdr,
                     None,
                 )?;
                 if vert_align != VertAlign::Baseline
@@ -2347,6 +2356,7 @@ pub(super) fn push_inline_picture_sdt(
                             let mut strike = StrikeKind::None;
                             let mut em = EmKind::None;
                             let mut outline = false;
+                let mut run_bdr = None;
                             parse_plain_rpr(
                                 g,
                                 &mut sz,
@@ -2370,6 +2380,7 @@ pub(super) fn push_inline_picture_sdt(
                                 &mut strike,
                                 &mut em,
                                 &mut outline,
+                                &mut run_bdr,
                                 None,
                             )?;
                             if vert_align != VertAlign::Baseline

@@ -627,6 +627,16 @@ pub(super) enum TextAlign {
     Bottom,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RunBorder {
+    /// Official w:bdr color; auto is black.
+    pub(super) color: [u8; 3],
+    /// Official w:bdr space in twip (points * 20).
+    pub(super) space_twip: i64,
+    /// Official w:bdr sz in twip (eighths-of-a-point * 20 / 8).
+    pub(super) sz_twip: i64,
+}
+
 #[derive(Clone)]
 pub(super) struct PendingText {
     pub(super) text: String,
@@ -668,6 +678,9 @@ pub(super) struct PendingText {
     pub(super) strike: StrikeKind,
     pub(super) em: EmKind,
     pub(super) outline: bool,
+    /// Official w:bdr (non-nil). Outer box = typo box inflated by 2*(space+sz),
+    /// top-left anchored at the typo origin (measured).
+    pub(super) run_bdr: Option<RunBorder>,
     pub(super) frame: Option<ParaFrame>,
     pub(super) word_wrap_off: bool,
     pub(super) auto_space: AutoSpace,
@@ -940,6 +953,7 @@ pub(super) enum InlinePart {
         strike: StrikeKind,
         em: EmKind,
         outline: bool,
+        run_bdr: Option<RunBorder>,
     },
     NoteRef {
         kind: super::super::para::NoteKind,
@@ -1516,6 +1530,7 @@ pub(super) fn paragraph_kind(
                 strike,
                 em,
                 outline,
+                run_bdr,
                 ..
             } => {
                 if (em != EmKind::None || outline || fonts.cs_on) && !floats.is_empty() {
@@ -1601,6 +1616,7 @@ pub(super) fn paragraph_kind(
                     strike,
                     em,
                     outline,
+                    run_bdr,
                     word_wrap_off: flow.word_wrap_off,
                     auto_space: flow.auto_space,
                     contextual_spacing: flow.contextual_spacing,
@@ -1652,6 +1668,12 @@ pub(super) fn paragraph_kind(
             },
             p,
         );
+    }
+    if parts.iter().any(|part| {
+        matches!(part, InlinePart::Text { run_bdr: Some(_), .. })
+    }) {
+        // Official run bdr was measured on a single plain run (not mixed packing).
+        return Err(unsupported());
     }
     if flow.num_id.filter(|&id| id > 0).is_some() {
         // Mixed-run numbering was not official-exported.

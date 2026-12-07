@@ -70,6 +70,8 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                     strike: StrikeKind::None,
                     em: EmKind::None,
                     outline: false,
+
+                    run_bdr: None,
                 });
             }
             other => out.push(other.clone()),
@@ -287,6 +289,8 @@ pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<
                         strike: StrikeKind::None,
                         em: EmKind::None,
                         outline: false,
+
+                        run_bdr: None,
                     });
                 }
             }
@@ -655,6 +659,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 strike,
                 em,
                 outline,
+                run_bdr,
                 ..
             },
             InlinePart::Text {
@@ -680,6 +685,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 strike: strike2,
                 em: em2,
                 outline: outline2,
+                run_bdr: run_bdr2,
                 ..
             },
         ) => {
@@ -706,6 +712,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && strike == strike2
                 && em == em2
                 && outline == outline2
+                && run_bdr == run_bdr2
         }
         _ => false,
     }
@@ -757,6 +764,7 @@ pub(super) fn push_resolved_text(
     strike: StrikeKind,
     em: EmKind,
     outline: bool,
+    run_bdr: Option<RunBorder>,
 ) -> Result<(), Error> {
     if text
         .chars()
@@ -998,6 +1006,7 @@ pub(super) fn push_resolved_text(
             underline,
             strike,
             outline,
+            run_bdr,
         );
     }
     let text = if caps { apply_caps_ascii(&text)? } else { text };
@@ -1030,6 +1039,8 @@ pub(super) fn push_resolved_text(
         strike,
         em,
         outline,
+
+        run_bdr,
     });
     Ok(())
 }
@@ -1051,7 +1062,11 @@ pub(super) fn push_small_caps_parts(
     underline: UnderlineKind,
     strike: StrikeKind,
     outline: bool,
+    run_bdr: Option<RunBorder>,
 ) -> Result<(), Error> {
+    if run_bdr.is_some() {
+        return Err(unsupported());
+    }
     // Official ExportAsFixedFormat typo at 11/16 pt (letter sizes also measured
     // at 14/15/18/20 pt): already-uppercase letters stay at run_sz (ASCII, ÄÖÜ,
     // CAFÉ, ΑΒΓ); lowercase letters become 1:1 uppercase at
@@ -1097,6 +1112,8 @@ pub(super) fn push_small_caps_parts(
             strike,
             em: EmKind::None,
             outline,
+
+            run_bdr,
         });
     };
     for ch in text.chars() {
@@ -1197,6 +1214,7 @@ pub(super) fn emit_field_part(
             StrikeKind::None,
             EmKind::None,
             false,
+            None,
         )
     } else {
         let text = resolve_field_instr(
@@ -1425,6 +1443,7 @@ pub(super) fn push_para_parts_with_fields(
                 let mut strike = StrikeKind::None;
                 let mut em = EmKind::None;
                 let mut outline = false;
+                let mut run_bdr = None;
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
                 let mut pending_text = String::new();
@@ -1459,6 +1478,7 @@ pub(super) fn push_para_parts_with_fields(
                                     &mut strike,
                                     &mut em,
                                     &mut outline,
+                                    &mut run_bdr,
                                 )?;
                             }
                             parse_plain_rpr(
@@ -1484,6 +1504,7 @@ pub(super) fn push_para_parts_with_fields(
                                 &mut strike,
                                 &mut em,
                                 &mut outline,
+                                &mut run_bdr,
                                 Some((pkg, doc_part)),
                             )?;
                         }
@@ -1574,6 +1595,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    run_bdr,
                                 )?;
                                 saw_text = false;
                             }
@@ -1627,6 +1649,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    run_bdr,
                                 )?;
                                 saw_text = false;
                             }
@@ -1700,6 +1723,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    run_bdr,
                                 )?;
                                 saw_text = false;
                             }
@@ -1753,6 +1777,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    run_bdr,
                                 )?;
                                 saw_text = false;
                             }
@@ -1789,6 +1814,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    run_bdr,
                                 )?;
                                 saw_text = false;
                             }
@@ -1825,6 +1851,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    run_bdr,
                                 )?;
                                 saw_text = false;
                             }
@@ -1999,6 +2026,7 @@ pub(super) fn push_para_parts_with_fields(
                         strike,
                         em,
                         outline,
+                        run_bdr,
                     )?;
                 }
             }
@@ -2044,6 +2072,7 @@ pub(super) fn push_run_parts(
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+                let mut run_bdr = None;
     let _has_no_break_hyphen = false;
     let _has_soft_hyphen = false;
     let mut pending_text = String::new();
@@ -2073,6 +2102,7 @@ pub(super) fn push_run_parts(
                 &mut strike,
                 &mut em,
                 &mut outline,
+                &mut run_bdr,
                 None,
             )?,
             "t" => {
@@ -2109,6 +2139,8 @@ pub(super) fn push_run_parts(
                             strike: StrikeKind::None,
                             em: EmKind::None,
                             outline: false,
+
+                            run_bdr: None,
                         });
                     }
                     saw_text = false;
@@ -2164,6 +2196,8 @@ pub(super) fn push_run_parts(
                 strike: StrikeKind::None,
                 em: EmKind::None,
                 outline: false,
+
+                run_bdr: None,
             });
         }
     }

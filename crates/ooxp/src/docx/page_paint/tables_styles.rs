@@ -1981,6 +1981,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+                let mut run_bdr = None;
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -2004,6 +2005,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         &mut strike,
         &mut em,
         &mut outline,
+        &mut run_bdr,
         None,
     )?;
     if caps

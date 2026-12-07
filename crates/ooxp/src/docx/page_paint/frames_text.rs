@@ -872,6 +872,54 @@ pub(super) fn em_dot_extra_twip(sz: u32, em: EmKind) -> i64 {
     }
 }
 
+
+pub(super) fn paint_run_bdr(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    inner_w: i64,
+    inner_h: i64,
+    bdr: RunBorder,
+) {
+    let pad = bdr.space_twip.saturating_add(bdr.sz_twip);
+    let outer_w = inner_w.saturating_add(pad.saturating_mul(2));
+    let outer_h = inner_h.saturating_add(pad.saturating_mul(2));
+    let th = bdr.sz_twip.max(1);
+    let color = bdr.color;
+    // Top
+    page.fills.push(RuleBlit {
+        left_twip: left,
+        top_twip: top,
+        width_twip: outer_w,
+        thickness_twip: th,
+        color,
+    });
+    // Bottom
+    page.fills.push(RuleBlit {
+        left_twip: left,
+        top_twip: top.saturating_add(outer_h.saturating_sub(th)),
+        width_twip: outer_w,
+        thickness_twip: th,
+        color,
+    });
+    // Left
+    page.fills.push(RuleBlit {
+        left_twip: left,
+        top_twip: top,
+        width_twip: th,
+        thickness_twip: outer_h,
+        color,
+    });
+    // Right
+    page.fills.push(RuleBlit {
+        left_twip: left.saturating_add(outer_w.saturating_sub(th)),
+        top_twip: top,
+        width_twip: th,
+        thickness_twip: outer_h,
+        color,
+    });
+}
+
 pub(super) fn text_line_advance_twip(line: &PendingText) -> Result<i64, Error> {
     Ok(
         line_advance_spaced(line.sz, line.line)?
@@ -1060,6 +1108,21 @@ pub(super) fn place_text_row(
             line.char_spacing_twip,
         )?;
         push_shd_fill(page, typo_left, y, tw.max(0), height, color);
+    }
+    if let Some(bdr) = line.run_bdr {
+        // Official: outer box = typo box inflated by 2*(space+sz), top-left at typo origin.
+        let height = text_line_advance_twip(line)?;
+        let tw = typo_width_run(
+            row,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+            line.w_scale_pct,
+            line.char_spacing_twip,
+        )?;
+        paint_run_bdr(page, typo_left, y, tw.max(0), height, bdr);
     }
     if row.contains('\t') {
         if line.outline {

@@ -865,6 +865,7 @@ pub(super) fn parse_plain_rpr(
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
+    run_bdr: &mut Option<RunBorder>,
     theme: Option<(&Package, &str)>,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
@@ -962,25 +963,8 @@ pub(super) fn parse_plain_rpr(
             }
             "bdr" => {
                 // Official run bdr val=nil is pixel-identical to omitted.
-                if child.element_children().next().is_some() {
-                    return Err(unsupported());
-                }
-                let mut seen_val = false;
-                for (name, value) in child.attrs.iter() {
-                    if local_of(name) != "val" {
-                        return Err(unsupported());
-                    }
-                    if seen_val {
-                        return Err(unsupported());
-                    }
-                    seen_val = true;
-                    if value != "nil" {
-                        return Err(unsupported());
-                    }
-                }
-                if !seen_val {
-                    return Err(unsupported());
-                }
+                // Non-nil single: outer box = typo box + 2*(space+sz), top-left at typo origin.
+                *run_bdr = parse_run_bdr(child)?;
             }
             // Official Export still paints specVanish text, like webHidden.
             "specVanish" => {
@@ -1392,7 +1376,91 @@ pub(super) fn parse_plain_rpr(
             return Err(unsupported());
         }
     }
+    if run_bdr.is_some() {
+        // Official run bdr measured on short left Hello at body 11/14/16/28,
+        // val=single, sz 4|8|24, space 0|1|2, color auto|rgb. Outer box =
+        // typo box + 2*(space+sz), top-left at typo origin (not ink-bbox).
+        // bold/italic/highlight/strike/ul/em/outline/vert/smallCaps/vanish/
+        // w:w/caps/spacing + bdr stay NI (unmeasured).
+        if !matches!(*sz, 22 | 28 | 32 | 56) {
+            return Err(unsupported());
+        }
+        if *vert_align != VertAlign::Baseline
+            || *small_caps
+            || *caps
+            || *vanish
+            || *spacing_twip != 0
+            || *w_scale_pct != 100
+            || *outline
+            || *bold
+            || *italic
+            || highlight.is_some()
+            || *underline != UnderlineKind::None
+            || *strike != StrikeKind::None
+            || *em != EmKind::None
+        {
+            return Err(unsupported());
+        }
+    }
     Ok(())
+}
+
+
+pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut val = None;
+    let mut sz = None;
+    let mut space = None;
+    let mut color = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "sz" => sz = Some(value.as_str()),
+            "space" => space = Some(value.as_str()),
+            "color" => color = Some(value.as_str()),
+            // themeColor / themeTint / themeShade on run bdr stay NI.
+            _ => return Err(unsupported()),
+        }
+    }
+    let val = val.ok_or_else(unsupported)?;
+    if val == "nil" || val == "none" {
+        if sz.is_some() || space.is_some() || color.is_some() {
+            return Err(unsupported());
+        }
+        return Ok(None);
+    }
+    if val != "single" {
+        // Official ExportAsFixedFormat was measured for val=single only.
+        return Err(unsupported());
+    }
+    let sz_raw = sz.ok_or_else(unsupported)?;
+    let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
+    // Official slots: 4 (0.5pt), 8 (1pt), 24 (3pt). Unlisted stay NI.
+    if !matches!(sz_eighths, 4 | 8 | 24) {
+        return Err(unsupported());
+    }
+    let sz_twip = sz_eighths.saturating_mul(20) / 8;
+    let space_pt: i64 = match space {
+        Some(raw) => raw.parse().map_err(|_| unsupported())?,
+        None => 0,
+    };
+    // Official space 0/1/2 pt measured. Unlisted stay NI.
+    if !matches!(space_pt, 0 | 1 | 2) {
+        return Err(unsupported());
+    }
+    let color_raw = color.unwrap_or("auto");
+    let color = if color_raw.eq_ignore_ascii_case("auto") {
+        [0, 0, 0]
+    } else {
+        parse_rgb_hex(color_raw)?
+    };
+    Ok(Some(RunBorder {
+        color,
+        space_twip: space_pt.saturating_mul(20),
+        sz_twip,
+    }))
 }
 
 pub(super) fn parse_highlight_color(val: &str) -> Result<Option<[u8; 3]>, Error> {

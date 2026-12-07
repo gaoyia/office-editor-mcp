@@ -3726,3 +3726,117 @@ pub(super) fn demo_word_smallcaps_bold_italic_outline_exports() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_run_bdr_exports() {
+    // Official: w:bdr val=single paints a box = typo box inflated by
+    // 2*(space_twip+sz_twip), top-left anchored at the typo origin. Measured
+    // body 11/14/16/28; sz 4|8|24; space 0|1|2; color auto|rgb; indent/before.
+    let src = create_text("run-bdr-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("run-bdr-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        for (tag, extra) in [
+            ("space1-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("space0-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="0" w:color="auto"/>"#),
+            ("space1-sz8", r#"<w:bdr w:val="single" w:sz="8" w:space="1" w:color="auto"/>"#),
+            ("space2-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="2" w:color="auto"/>"#),
+            ("red", r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="FF0000"/>"#),
+        ] {
+            let doc = replace_document_xml(
+                &src,
+                &format!("run-bdr-{tag}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/>{extra}</w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+            assert_ne!(a, b, "run bdr {tag} body {pt}pt differs from plain");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
+    // Mixed packing, bold/italic/highlight/strike/ul/em/outline/vert/smallCaps
+    // with bdr, unlisted body sz, non-single val, and unlisted sz/space stay NI.
+    let src = create_text("run-bdr-ni-src", "Hello");
+    let cases = [
+        (
+            "bold",
+            r#"<w:r><w:rPr><w:b/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "italic",
+            r#"<w:r><w:rPr><w:i/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "hl",
+            r#"<w:r><w:rPr><w:highlight w:val="yellow"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "strike",
+            r#"<w:r><w:rPr><w:strike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "ul",
+            r#"<w:r><w:rPr><w:u w:val="single"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "outline",
+            r#"<w:r><w:rPr><w:outline/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "smallcaps",
+            r#"<w:r><w:rPr><w:smallCaps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "sz18",
+            r#"<w:r><w:rPr><w:sz w:val="36"/><w:szCs w:val="36"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "dash",
+            r#"<w:r><w:rPr><w:bdr w:val="dashed" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "sz12",
+            r#"<w:r><w:rPr><w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "space3",
+            r#"<w:r><w:rPr><w:bdr w:val="single" w:sz="4" w:space="3" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "mixed",
+            r#"<w:r><w:t>Hi</w:t></w:r><w:r><w:rPr><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+    ];
+    for (tag, xml) in cases {
+        let doc = replace_document_xml(
+            &src,
+            &format!("run-bdr-ni-{tag}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            xml,
+        );
+        let res = export(&doc, "page:1");
+        assert!(
+            res.is_err(),
+            "run bdr NI case {tag} should be NI, got Ok"
+        );
+        assert_eq!(
+            res.unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "run bdr NI case {tag}"
+        );
+    }
+}
