@@ -776,8 +776,8 @@ pub(super) fn push_resolved_text(
         return Ok(());
     }
     if vanish {
-        // Official Export omits vanished text on a short non-wrapping line
-        // (pixel-identical to the visible neighbours only). Do not drop a tab
+        // Official Export omits vanished text (and any run bdr) on a short
+        // non-wrapping line (blank = vanish alone). Do not drop a tab
         // or break inside a vanished run; wrapping at vanish was not official-exported.
         if text.contains('\t')
             || text.contains('\n')

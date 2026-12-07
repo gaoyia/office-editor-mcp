@@ -1382,7 +1382,8 @@ pub(super) fn parse_plain_rpr(
         // typo box + 2*(space+sz), top-left at typo origin (not ink-bbox).
         // bold/italic/caps (+thick sz24) + bdr measured via typo(face).
         // spacing slots -20|40|60|120|200 measured with bdr (typo includes spacing).
-        // vanish/vert/smallCaps + bdr stay NI (script / Mixed spanning box).
+        // vert/smallCaps + bdr stay NI (script body-anchor / Mixed spanning).
+        // vanish+bdr: official omits the whole run (blank), same as vanish alone.
         // strike/dstrike/single-ul/highlight/outline/em/w:150 + bdr measured:
         // outer = typo(face)+2*(space+sz), top-left at typo origin.
         if !matches!(*sz, 22 | 28 | 32 | 56) {
@@ -1398,7 +1399,6 @@ pub(super) fn parse_plain_rpr(
         // would need a spanning bdr (not invent per-seg boxes).
         if *vert_align != VertAlign::Baseline
             || *small_caps
-            || *vanish
             || !matches!(
                 *underline,
                 UnderlineKind::None | UnderlineKind::Single
