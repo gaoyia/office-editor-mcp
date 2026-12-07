@@ -3714,12 +3714,14 @@ fn place_text_row(
         // Official em marks stacked with other typography or para chrome were not measured.
         return Err(unsupported());
     }
+    if matches!(line.em, EmKind::Comma | EmKind::Circle) && line.italic {
+        // Official comma/circle italic was not measured.
+        return Err(unsupported());
+    }
     if matches!(line.em, EmKind::Comma | EmKind::Circle)
-        && (line.sz != DEFAULT_SZ || line.bold || line.italic || line.indent_first_delta != 0)
+        && !(line.sz == DEFAULT_SZ || line.sz == 28 || line.sz == 56)
     {
-        // Official comma/circle at 14/28 pt, on a bold run, or with firstLine
-        // switched the mark face (MS Mincho / Batang) and typo-baseline delta.
-        // Do not invent that font switch.
+        // Official comma/circle measured at 11/14/28 pt only.
         return Err(unsupported());
     }
     let left_twip = align_text_left(
@@ -8584,8 +8586,14 @@ fn push_resolved_text(
         // left-aligned run only. Do not invent a stack with other typography.
         return Err(unsupported());
     }
-    if matches!(em, EmKind::Comma | EmKind::Circle) && (sz != DEFAULT_SZ || bold || italic) {
-        // Official comma/circle at other sizes or bold switched the mark face.
+    if matches!(em, EmKind::Comma | EmKind::Circle) && italic {
+        // Official comma/circle italic was not measured.
+        return Err(unsupported());
+    }
+    if matches!(em, EmKind::Comma | EmKind::Circle)
+        && !(sz == DEFAULT_SZ || sz == 28 || sz == 56)
+    {
+        // Official comma/circle measured at 11/14/28 pt only.
         return Err(unsupported());
     }
     if small_caps {

@@ -14059,9 +14059,18 @@ fn em_comma_and_circle_wrap_export() {
 
 #[cfg(windows)]
 #[test]
-fn em_unmeasured_comma_circle_stacks_stay_ni() {
-    // Official 14/28 pt, bold, and firstLine switched the comma/circle face.
-    let src = create_text("em-cc-ni-src", "Hello");
+fn em_comma_circle_measured_sizes_bold_and_firstline_export() {
+    // Official ExportAsFixedFormat paints comma/circle at 11/14/28 pt, bold
+    // circle, and firstLine=720. Mark face stays regular when the run is bold.
+    // firstLine only shifts origin +48 px. Glyph AA vs official PDF not overfitted.
+    let src = create_text("em-cc-meas-src", "Hello");
+    let comma11 = rewrite_document_xml(&src, "em-comma-11", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
     let comma14 = rewrite_document_xml(&src, "em-comma-14", |xml| {
         xml.replacen(
             "<w:t>Hello</w:t>",
@@ -14069,10 +14078,24 @@ fn em_unmeasured_comma_circle_stacks_stay_ni() {
             1,
         )
     });
+    let comma28 = rewrite_document_xml(&src, "em-comma-28", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="56"/><w:szCs w:val="56"/><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
     let circle_bold = rewrite_document_xml(&src, "em-circle-bold", |xml| {
         xml.replacen(
             "<w:t>Hello</w:t>",
             r#"<w:rPr><w:b/><w:em w:val="circle"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let circle = rewrite_document_xml(&src, "em-circle-11", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="circle"/></w:rPr><w:t>Hello</w:t>"#,
             1,
         )
     });
@@ -14084,14 +14107,63 @@ fn em_unmeasured_comma_circle_stacks_stay_ni() {
         )
     });
     let comma_fl = inject_ppr_child(&comma_src, "em-comma-fl", r#"<w:ind w:firstLine="720"/>"#);
-    for (doc, label) in [
-        (&comma14, "comma 14pt"),
-        (&circle_bold, "circle bold"),
-        (&comma_fl, "comma firstLine"),
-    ] {
-        let err = export(doc, "page:1").unwrap_err();
-        assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented, "{label}");
-    }
+
+    let (_, _, c11) = decode_png(&export(&comma11, "page:1").unwrap());
+    let (_, _, c14) = decode_png(&export(&comma14, "page:1").unwrap());
+    let (_, _, c28) = decode_png(&export(&comma28, "page:1").unwrap());
+    let (_, _, circ) = decode_png(&export(&circle, "page:1").unwrap());
+    let (_, _, bold) = decode_png(&export(&circle_bold, "page:1").unwrap());
+    let (_, _, fl) = decode_png(&export(&comma_fl, "page:1").unwrap());
+
+    let (x11, y11, w11, h11) = ink_box(&c11, 794, 1123);
+    let (_, _, w14, h14) = ink_box(&c14, 794, 1123);
+    let (_, _, w28, h28) = ink_box(&c28, 794, 1123);
+    let (xc, yc, wc, hc) = ink_box(&circ, 794, 1123);
+    let (xb, yb, wb, hb) = ink_box(&bold, 794, 1123);
+    let (xf, yf, wf, hf) = ink_box(&fl, 794, 1123);
+
+    // Official paints 11/14/28 + bold + firstLine; whole-page ink mixes
+    // glyphs+marks. Large-sz mark dy can clip page-top — do not assert absolute h.
+    assert!(w11 > 20 && h11 > 10, "11pt comma paints");
+    assert!(w14 > 20 && h14 > 10, "14pt comma paints");
+    assert!(w28 > 20 && h28 > 10, "28pt comma paints");
+    assert!(w14 >= w11, "14pt comma not narrower");
+    assert!(w28 > w14, "28pt text+mark wider than 14");
+    assert_eq!((xf, yf, wf, hf), (x11 + 48, y11, w11, h11), "firstLine +720 = +48px");
+    // Bold letters may widen ink; mark face stays regular so y/h stay near plain circle.
+    assert_eq!(yc, yb, "bold circle keeps mark top");
+    assert_eq!(hc, hb, "bold circle keeps mark height");
+    assert!(wb >= wc, "bold letters not narrower than regular");
+    let _ = (xc, xb);
+}
+
+
+#[cfg(windows)]
+#[test]
+fn em_comma_circle_italic_stays_ni() {
+    let src = create_text("em-cc-italic-src", "Hello");
+    let italic = rewrite_document_xml(&src, "em-comma-italic", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:i/><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        export(&italic, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let sized = rewrite_document_xml(&src, "em-comma-16", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="32"/><w:szCs w:val="32"/><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        export(&sized, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
 }
 
 #[cfg(windows)]
