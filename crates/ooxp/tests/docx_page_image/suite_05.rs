@@ -1620,7 +1620,7 @@ pub(super) fn em_comma_circle_italic_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn em_comma_unmeasured_size_stays_ni() {
-    // Official comma/circle: 11/14/16/18/20/24/28 pt. Unlisted sizes stay NI.
+    // Official comma/circle: 11/14/16/18/20/22/24/28 pt. Unlisted sizes stay NI.
     let src = create_text("em-comma-26-src", "Hello");
     let sized = rewrite_document_xml(&src, "em-comma-26", |xml| {
         xml.replacen(

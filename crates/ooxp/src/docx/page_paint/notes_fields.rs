@@ -1339,8 +1339,8 @@ pub(super) fn parse_plain_rpr(
         *underline,
         UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
     ) {
-        if !matches!(*sz, 22 | 28 | 32 | 36 | 48 | 56) {
-            // Official wave / wavyHeavy / wavyDouble slots at 11/14/16/18/24/28 pt.
+        if !matches!(*sz, 22 | 28 | 32 | 36 | 40 | 44 | 48 | 56) {
+            // Official wave / wavyHeavy / wavyDouble slots at 11/14/16/18/20/22/24/28 pt.
             return Err(unsupported());
         }
         if *w_scale_pct != 100
@@ -1365,9 +1365,9 @@ pub(super) fn parse_plain_rpr(
             | UnderlineKind::DashLongHeavy
             | UnderlineKind::DashDotHeavy
             | UnderlineKind::DashDotDotHeavy
-    ) && !matches!(*sz, 22 | 28 | 32 | 36 | 48 | 56)
+    ) && !matches!(*sz, 22 | 28 | 32 | 36 | 40 | 44 | 48 | 56)
     {
-        // Official thick / heavy-dash slots measured at 11/14/16/18/24/28 pt.
+        // Official thick / heavy-dash slots measured at 11/14/16/18/20/22/24/28 pt.
         return Err(unsupported());
     }
     // Official ExportAsFixedFormat: strike/dstrike stacked with single, double,
@@ -2487,6 +2487,10 @@ pub(super) fn underline_thick_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
         Ok((1.74, 1.56))
     } else if (pt - 18.0).abs() < 0.01 {
         Ok((1.86, 1.56))
+    } else if (pt - 20.0).abs() < 0.01 {
+        Ok((2.04, 1.68))
+    } else if (pt - 22.0).abs() < 0.01 {
+        Ok((2.28, 1.92))
     } else if (pt - 24.0).abs() < 0.01 {
         Ok((2.46, 2.04))
     } else if (pt - 28.0).abs() < 0.01 {
@@ -2686,6 +2690,10 @@ pub(super) fn wave_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
         Ok((1.335, 1.17))
     } else if (pt - 18.0).abs() < 0.01 {
         Ok((1.60, 1.04))
+    } else if (pt - 20.0).abs() < 0.01 {
+        Ok((1.86, 1.32))
+    } else if (pt - 22.0).abs() < 0.01 {
+        Ok((1.86, 1.32))
     } else if (pt - 24.0).abs() < 0.01 {
         Ok((1.945, 1.63))
     } else if (pt - 28.0).abs() < 0.01 {
@@ -2707,6 +2715,10 @@ pub(super) fn wave_double_slots_pt(sz: u32) -> Result<((f64, f64), (f64, f64)), 
         Ok(((1.095, 0.45), (1.695, 0.45)))
     } else if (pt - 18.0).abs() < 0.01 {
         Ok(((1.275, 0.39), (1.875, 0.39)))
+    } else if (pt - 20.0).abs() < 0.01 {
+        Ok(((1.42, 0.44), (2.14, 0.44)))
+    } else if (pt - 22.0).abs() < 0.01 {
+        Ok(((1.525, 0.55), (2.245, 0.55)))
     } else if (pt - 24.0).abs() < 0.01 {
         Ok(((1.62, 0.6), (2.46, 0.6)))
     } else if (pt - 28.0).abs() < 0.01 {

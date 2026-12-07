@@ -2227,7 +2227,7 @@ pub(super) fn demo_word_underline_thick_and_dash_styles_export() {
 #[cfg(windows)]
 #[test]
 pub(super) fn unmeasured_thick_underline_size_stays_ni() {
-    // Official thick slots: 11/14/16/18/24/28 pt. Unlisted sizes stay NI.
+    // Official thick slots: 11/14/16/18/20/22/24/28 pt. Unlisted sizes stay NI.
     let src = create_text("ul-thick-26-ni-src", "Hello");
     let doc = replace_document_xml(
         &src,
@@ -2284,7 +2284,7 @@ pub(super) fn demo_word_underline_heavy_and_wavy_styles_export() {
 #[cfg(windows)]
 #[test]
 pub(super) fn unmeasured_heavy_underline_size_stays_ni() {
-    // Official heavy/wave slots: 11/14/16/18/24/28 pt. Unlisted sizes stay NI.
+    // Official heavy/wave slots: 11/14/16/18/20/22/24/28 pt. Unlisted sizes stay NI.
     let src = create_text("ul-heavy-26-ni-src", "Hello");
     let doc = replace_document_xml(
         &src,
@@ -3160,4 +3160,60 @@ pub(super) fn demo_word_ul_em_24_and_strike_sub_more_sizes_exports() {
     let (_, _, a) = decode_png(&export(&sup24, "page:1").unwrap());
     let (_, _, b) = decode_png(&export(&strike_sup24, "page:1").unwrap());
     assert_ne!(a, b, "strike+sup@24 adds strike ink");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ul_em_20_22_exports() {
+    // Official: thick/heavy/wave @20/22 pt; em comma/circle @22 pt (20 already).
+    let src = create_text("ul-em-20-22-src", "Hello");
+    for (pt, sz) in [(20u32, 40u32), (22u32, 44u32)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("plain-{pt}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (w, _, p) = decode_png(&export(&plain, "page:1").unwrap());
+        for (tag, val) in [
+            ("thick", "thick"),
+            ("wave", "wave"),
+            ("wavyHeavy", "wavyHeavy"),
+            ("wavyDouble", "wavyDouble"),
+            ("dottedHeavy", "dottedHeavy"),
+        ] {
+            let doc = replace_document_xml(
+                &src,
+                &format!("ul-{tag}-{pt}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:u w:val="{val}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+            assert_ne!(rgb, p, "{tag}@{pt} should differ from plain");
+        }
+        if pt == 22 {
+            for (tag, em) in [("comma22", "comma"), ("circle22", "circle")] {
+                let marked = replace_document_xml(
+                    &src,
+                    &format!("em-{tag}"),
+                    "<w:r><w:t>Hello</w:t></w:r>",
+                    &format!(
+                        r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:em w:val="{em}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                    ),
+                );
+                let (_, _, b) = decode_png(&export(&marked, "page:1").unwrap());
+                assert_ne!(b, p, "em {tag} adds mark ink");
+                let (_, py, _, ph) = ink_box(&p, w, 1123);
+                let (_, my, _, mh) = ink_box(&b, w, 1123);
+                assert!(mh >= ph, "em {tag} ink height {mh} vs {ph}");
+                if em == "comma" {
+                    assert!(my < py, "comma marks above letters for {tag}");
+                }
+            }
+        }
+    }
 }
