@@ -3584,16 +3584,14 @@ fn place_text_row(
 ) -> Result<(), Error> {
     let y = y.saturating_add(text_align_dy_twip(line)?);
     if line.outline
-        && (line.em != EmKind::None
-            || line.frame.is_some()
+        && (line.frame.is_some()
             || line.list_marker.is_some()
-            || line.w_scale_pct != 100
             || line.vert_align != VertAlign::Baseline
             || line.has_no_break_hyphen
             || line.has_soft_hyphen)
     {
-        // Official outline+highlight and outline+spacing were measured on a
-        // plain left Hello. em / frame / list / w:w / vertAlign / hyphen stay NI.
+        // Official outline+highlight/spacing/strike/u/w:w/em measured on plain
+        // left Hello. frame / list / vertAlign / hyphen stay NI.
         return Err(unsupported());
     }
     if first_typo {
@@ -12232,10 +12230,8 @@ fn paint_text(
     }
     let mut x = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
     let y = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
-    if line.outline
-        && (line.w_scale_pct != 100 || line.justify != JustifyPaint::None)
-    {
-        // Official outline+spacing was measured; w:w and justify stacks stay NI.
+    if line.outline && line.justify != JustifyPaint::None {
+        // Official outline+w:w measured; justify stacks stay NI.
         return Err(unsupported());
     }
     if line.outline
@@ -12259,7 +12255,12 @@ fn paint_text(
                 let adv = face.typo_width(&buf) * scale_x;
                 if line.outline {
                     face.draw_outline(&buf, x, y, line.color, |px, py, color, cov| {
-                        blend(rgb, width, height, px, py, color, cov);
+                        let sx = if (scale_x - 1.0).abs() < 1e-12 {
+                            px
+                        } else {
+                            (x + (f64::from(px) - x) * scale_x).round() as i32
+                        };
+                        blend(rgb, width, height, sx, py, color, cov);
                     });
                 } else {
                     face.draw_hscaled(&buf, x, y, scale_x, line.color, |px, py, color, cov| {
@@ -12285,7 +12286,12 @@ fn paint_text(
             };
             if line.outline {
                 face.draw_outline(&buf, x, y, line.color, |px, py, color, cov| {
-                    blend(rgb, width, height, px, py, color, cov);
+                    let sx = if (scale_x - 1.0).abs() < 1e-12 {
+                        px
+                    } else {
+                        (x + (f64::from(px) - x) * scale_x).round() as i32
+                    };
+                    blend(rgb, width, height, sx, py, color, cov);
                 });
             } else {
                 face.draw_hscaled(&buf, x, y, scale_x, line.color, |px, py, color, cov| {
@@ -12322,9 +12328,15 @@ fn paint_text(
         }
         let s = ch.to_string();
         if line.outline {
-            // Official outline+spacing: hollow glyphs at spaced advances.
+            // Official outline+spacing (+ optional w:w): hollow glyphs at spaced
+            // advances, with the same horizontal scale as filled w:w.
             face.draw_outline(&s, xch, y, line.color, |px, py, color, cov| {
-                blend(rgb, width, height, px, py, color, cov);
+                let sx = if (scale_x - 1.0).abs() < 1e-12 {
+                    px
+                } else {
+                    (xch + (f64::from(px) - xch) * scale_x).round() as i32
+                };
+                blend(rgb, width, height, sx, py, color, cov);
             });
         } else if line.w_scale_pct != 100 {
             face.draw_hscaled(&s, xch, y, scale_x, line.color, |px, py, color, cov| {

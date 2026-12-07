@@ -15144,30 +15144,49 @@ fn outline_strike_underline_at_measured_sizes_export() {
 
 #[cfg(windows)]
 #[test]
-fn outline_unmeasured_strike_underline_stacks_stay_ni() {
-    // Official typo locked measured highlight/spacing/sized stacks above.
-    // em, w:w, justify, and unmeasured sizes stay NI.
-    let src = create_text("outline-stack-ni-src", "Hello");
-    let em = inject_run_rpr(
-        &src,
-        "outline-em",
-        "<w:outline/><w:em w:val=\"dot\"/>",
-        "Hello",
-    );
-    assert_eq!(
-        export(&em, "page:1").unwrap_err().code(),
-        ooxp::ErrorCode::NotImplemented
-    );
+fn outline_ww_and_em_export_on_plain_hello() {
+    // Official ExportAsFixedFormat: outline+w:w=200 and outline+em=dot paint on
+    // plain left Hello. w:w doubles ink width like filled w:w; em=dot adds marks
+    // below (taller ink). Glyph AA / 1px residuals vs official PDF not overfitted.
+    let src = create_text("outline-ww-em-src", "Hello");
+    let outline = inject_run_rpr(&src, "outline-only", "<w:outline/>", "Hello");
     let ww = inject_run_rpr(
         &src,
         "outline-ww",
         r#"<w:outline/><w:w w:val="200"/>"#,
         "Hello",
     );
-    assert_eq!(
-        export(&ww, "page:1").unwrap_err().code(),
-        ooxp::ErrorCode::NotImplemented
+    let em = inject_run_rpr(
+        &src,
+        "outline-em",
+        r#"<w:outline/><w:em w:val="dot"/>"#,
+        "Hello",
     );
+    let (_, _, o_rgb) = decode_png(&export(&outline, "page:1").unwrap());
+    let (_, _, w_rgb) = decode_png(&export(&ww, "page:1").unwrap());
+    let (_, _, e_rgb) = decode_png(&export(&em, "page:1").unwrap());
+    let (ox, oy, ow, oh) = ink_box(&o_rgb, 794, 1123);
+    let (wx, wy, ww_w, wh) = ink_box(&w_rgb, 794, 1123);
+    let (ex, ey, ew, eh) = ink_box(&e_rgb, 794, 1123);
+    assert_eq!((ox, oy), (97, 100), "outline origin");
+    assert!(ow >= 28 && ow <= 32, "outline w={ow}");
+    assert!(oh >= 10 && oh <= 13, "outline h={oh}");
+    assert_eq!((wx, wy), (98, 100), "outline+w:w origin");
+    assert!(ww_w >= 56 && ww_w <= 62, "outline+w:w w={ww_w}");
+    assert!(wh >= 10 && wh <= 13, "outline+w:w h={wh}");
+    assert_eq!((ex, ey), (97, 100), "outline+em origin");
+    assert!(ew >= 28 && ew <= 32, "outline+em w={ew}");
+    assert!(eh >= 13 && eh <= 18, "outline+em taller h={eh}");
+    assert!(ww_w > ow + 20, "w:w widens outline ink");
+    assert!(eh > oh, "em marks extend below outline");
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_unmeasured_strike_underline_stacks_stay_ni() {
+    // Official typo locked measured highlight/spacing/sized/w:w/em stacks.
+    // Unmeasured sizes stay NI.
+    let src = create_text("outline-stack-ni-src", "Hello");
     let sized = inject_run_rpr(
         &src,
         "outline-strike-sz22",
