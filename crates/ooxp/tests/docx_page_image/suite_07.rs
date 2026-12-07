@@ -3799,7 +3799,7 @@ pub(super) fn demo_word_run_bdr_exports() {
     // Official: w:bdr val=single paints a box = typo box inflated by
     // 2*(space_twip+sz_twip), top-left anchored at the typo origin. Measured
     // body 11-16/18/20/22/24/28; sz 2|4|6|8|12|16|18|20|24|32|40|48; space 0-5|8|10; color auto|rgb; bold/italic/caps;
-    // spacing -20|40|60|120|200; strike/ul/hl/outline/em/w:150/vanish/Super/Sub; indent/before.
+    // spacing -20|20|30|40|50|60|70|80|90|99|100|110|120|140|160|180|200|240; w 25|50|60|75|80|90|100|110|120|125|150|175|200|250; strike/ul/hl/outline/em/vanish/Super/Sub; indent/before.
     let src = create_text("run-bdr-src", "Hello");
     for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
         let plain = replace_document_xml(
@@ -3834,6 +3834,15 @@ pub(super) fn demo_word_run_bdr_exports() {
             ("spc80", r#"<w:spacing w:val="80"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("ww120", r#"<w:w w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("ww50", r#"<w:w w:val="50"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("spc20", r#"<w:spacing w:val="20"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("spc50", r#"<w:spacing w:val="50"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("spc140", r#"<w:spacing w:val="140"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("spc240", r#"<w:spacing w:val="240"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("ww25", r#"<w:w w:val="25"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("ww60", r#"<w:w w:val="60"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("ww110", r#"<w:w w:val="110"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("ww175", r#"<w:w w:val="175"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("ww250", r#"<w:w w:val="250"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("strike", r#"<w:strike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("dstrike", r#"<w:dstrike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("ul", r#"<w:u w:val="single"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),

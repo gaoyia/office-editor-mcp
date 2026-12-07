@@ -1401,11 +1401,15 @@ pub(super) fn parse_plain_rpr(
         // Extra spacing/w slots measured with bdr (typo includes spacing/scale).
         if !matches!(
             *spacing_twip,
-            0 | -20 | 40 | 60 | 80 | 99 | 100 | 120 | 160 | 200
+            0 | -20 | 20 | 30 | 40 | 50 | 60 | 70 | 80 | 90 | 99 | 100 | 110
+                | 120 | 140 | 160 | 180 | 200 | 240
         ) {
             return Err(unsupported());
         }
-        if !matches!(*w_scale_pct, 50 | 75 | 90 | 100 | 120 | 125 | 150 | 200) {
+        if !matches!(
+            *w_scale_pct,
+            25 | 50 | 60 | 75 | 80 | 90 | 100 | 110 | 120 | 125 | 150 | 175 | 200 | 250
+        ) {
             return Err(unsupported());
         }
         // smallCaps+bdr stays NI: official one outer box; MixedSeg packing
