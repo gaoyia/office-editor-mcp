@@ -2213,8 +2213,9 @@ fn layout_story(
                     continue;
                 }
                 reject_unmeasured_bidi(line)?;
+                let page_index = pages.len().saturating_sub(1);
                 let (first_left, rest_left, first_w, rest_w) =
-                    indent_boxes_of(line, col_left, paint_w)?;
+                    indent_boxes_of_on_page(line, col_left, paint_w, page_index)?;
                 let content_right = first_left.saturating_add(first_w);
                 if line.text.contains('\u{0c}') || line.text.contains('\u{0e}') {
                     if line.pbdr.is_some() {
@@ -5482,20 +5483,36 @@ fn indent_boxes_of(
     origin_left: i64,
     origin_width: i64,
 ) -> Result<(i64, i64, i64, i64), Error> {
+    indent_boxes_of_on_page(line, origin_left, origin_width, 0)
+}
+
+fn indent_boxes_of_on_page(
+    line: &PendingText,
+    origin_left: i64,
+    origin_width: i64,
+    page_index: usize,
+) -> Result<(i64, i64, i64, i64), Error> {
+    // Official ExportAsFixedFormat: mirrorIndents on even pages swaps left and
+    // right only; firstLine/hanging stay. Odd pages keep the written indents.
+    let (indent_left, indent_right) = if line.mirror_indents && page_index % 2 == 1 {
+        (line.indent_right, line.indent_twip)
+    } else {
+        (line.indent_twip, line.indent_right)
+    };
     if line.bidi {
         // Official typo: w:ind left/start on a bidi paragraph is start indent
         // (physical right). firstLine/hanging/right indent were not measured.
-        if line.indent_first_delta != 0 || line.indent_right != 0 {
+        if line.indent_first_delta != 0 || indent_right != 0 {
             return Err(unsupported());
         }
-        indent_boxes(origin_left, origin_width, 0, 0, line.indent_twip.max(0))
+        indent_boxes(origin_left, origin_width, 0, 0, indent_left.max(0))
     } else {
         indent_boxes(
             origin_left,
             origin_width,
-            line.indent_twip,
+            indent_left,
             line.indent_first_delta,
-            line.indent_right,
+            indent_right,
         )
     }
 }
@@ -5839,8 +5856,9 @@ struct ParaFlow {
     jc: Option<AlignPara>,
     /// Official typo: w:bidi on a short unwrapped Latin body para packs to the RTL start edge.
     bidi: bool,
-    /// Official typo: on the first page, short unwrapped left Hello,
-    /// mirrorIndents is typo-identical to the same left/right/firstLine without it.
+    /// Official typo: short unwrapped left Hello — odd pages are typo-identical
+    /// to the same left/right/firstLine without mirrorIndents; even pages swap
+    /// left <-> right and keep firstLine.
     mirror_indents: bool,
     /// firstLine (positive) or -hanging. First typo line starts at left + this delta.
     indent_first_delta: i64,
@@ -10700,18 +10718,18 @@ fn reject_unmeasured_mirror_indents(
     if !line.mirror_indents {
         return Ok(());
     }
-    // Official typo: first-page short unwrapped left-aligned Hello with
-    // left/right/firstLine is typo-identical to the same indent without
-    // mirrorIndents. Do not invent even-page swapping, wrapping, hanging,
-    // or non-left alignment.
-    if page_index != 0
-        || n_rows != 1
+    // Official typo: short unwrapped left-aligned Hello with left/right/firstLine.
+    // Odd export pages (page_index even) are typo-identical to the same indent
+    // without mirrorIndents. Even pages swap left <-> right; firstLine is kept.
+    // pageBreakBefore is allowed so the measured even-page Hello can start a
+    // new page. Do not invent wrapping, hanging, or non-left alignment.
+    let _ = page_index;
+    if n_rows != 1
         || line.indent_first_delta < 0
         || !matches!(line.jc, None | Some(AlignPara::Left))
         || line.bidi
         || line.frame.is_some()
         || line.list_marker.is_some()
-        || line.page_break_before
     {
         return Err(unsupported());
     }

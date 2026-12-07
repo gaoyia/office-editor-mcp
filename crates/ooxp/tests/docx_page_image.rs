@@ -13965,7 +13965,7 @@ fn pstyle_heading1_on_created_hello_applies_style() {
 #[cfg(windows)]
 #[test]
 fn mirror_indents_with_left_right_firstline_match_omitted_on_first_page() {
-    // Official typo on first-page short unwrapped left 11 pt Hello:
+    // Official typo on odd-page short unwrapped left 11 pt Hello:
     // mirrorIndents is typo-identical to the same left/right/firstLine without it.
     let cases: &[(&str, &str)] = &[
         ("mirror-left-720", r#"<w:ind w:left="720"/>"#),
@@ -14007,8 +14007,9 @@ fn mirror_indents_with_left_right_firstline_match_omitted_on_first_page() {
 #[cfg(windows)]
 #[test]
 fn mirror_indents_unmeasured_stacks_stay_ni() {
-    // Official typo locked first-page short unwrapped left/right/firstLine
-    // only. Do not invent even-page swapping, wrapping, or hanging.
+    // Official typo locked short unwrapped left-aligned left/right/firstLine
+    // (odd pages identical; even pages swap left/right). Do not invent wrapping
+    // or hanging.
     let src = create_text("mirror-ni-src", "Hello");
     let hanging = inject_ppr_child(
         &src,
@@ -14032,17 +14033,46 @@ fn mirror_indents_unmeasured_stacks_stay_ni() {
         export(&wrap, "page:1").unwrap_err().code(),
         ooxp::ErrorCode::NotImplemented
     );
-    let even_src = create_two_text("mirror-even-src", "Hello", "Hello");
-    let even = inject_ppr_child_at(
-        &even_src,
-        1,
-        "mirror-even",
-        r#"<w:pageBreakBefore/><w:ind w:left="720"/><w:mirrorIndents/>"#,
-    );
-    assert_eq!(
-        export(&even, "page:2").unwrap_err().code(),
-        ooxp::ErrorCode::NotImplemented
-    );
+}
+
+#[cfg(windows)]
+#[test]
+fn mirror_indents_on_even_page_swaps_left_and_right() {
+    // Official ExportAsFixedFormat page 2: mirrorIndents swaps left <-> right;
+    // firstLine stays. Measured short unwrapped 11 pt Hello.
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "mirror-even-left",
+            r#"<w:pageBreakBefore/><w:ind w:left="720"/><w:mirrorIndents/>"#,
+            r#"<w:pageBreakBefore/>"#,
+        ),
+        (
+            "mirror-even-right",
+            r#"<w:pageBreakBefore/><w:ind w:right="720"/><w:mirrorIndents/>"#,
+            r#"<w:pageBreakBefore/><w:ind w:left="720"/>"#,
+        ),
+        (
+            "mirror-even-leftright",
+            r#"<w:pageBreakBefore/><w:ind w:left="720" w:right="1440"/><w:mirrorIndents/>"#,
+            r#"<w:pageBreakBefore/><w:ind w:left="1440" w:right="720"/>"#,
+        ),
+        (
+            "mirror-even-firstline",
+            r#"<w:pageBreakBefore/><w:ind w:firstLine="720"/><w:mirrorIndents/>"#,
+            r#"<w:pageBreakBefore/><w:ind w:firstLine="720"/>"#,
+        ),
+    ];
+    for &(tag, mirrored_ppr, plain_ppr) in cases {
+        let src = create_two_text(&format!("{tag}-src"), "Hello", "Hello");
+        let mirrored = inject_ppr_child_at(&src, 1, tag, mirrored_ppr);
+        let plain = inject_ppr_child_at(&src, 1, &format!("{tag}-plain"), plain_ppr);
+        let (_, _, a) = decode_png(&export(&mirrored, "page:2").unwrap());
+        let (_, _, b) = decode_png(&export(&plain, "page:2").unwrap());
+        assert_eq!(
+            a, b,
+            "{tag}: even-page mirrorIndents should match the swapped indent alone"
+        );
+    }
 }
 
 #[cfg(windows)]
