@@ -2695,17 +2695,60 @@ pub(super) fn unmeasured_strike_underline_stacks_stay_ni() {
         export(&double15, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
-    let src = create_text("ul-strike-em-spc-src", "Hello");
-    let em_spc = replace_document_xml(
+    let src = create_text("ul-strike-em-scale-src", "Hello");
+    let em_scale = replace_document_xml(
         &src,
-        "ul-strike-em-spc",
+        "ul-strike-em-scale",
         "<w:r><w:t>Hello</w:t></w:r>",
-        r#"<w:r><w:rPr><w:spacing w:val="120"/><w:strike/><w:u w:val="single"/><w:em w:val="dot"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:w w:val="150"/><w:strike/><w:u w:val="single"/><w:em w:val="dot"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
     assert_eq!(
-        export(&em_spc, "page:1").unwrap_err().code(),
+        export(&em_scale, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_em_highlight_spacing_exports() {
+    // Official: em=comma with yellow highlight or spacing=120 keeps mark above
+    // letters; highlight band matches plain highlight top.
+    let src = create_text("em-hl-src", "Hello");
+    let comma_hl = replace_document_xml(
+        &src,
+        "em-comma-hl",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:highlight w:val="yellow"/><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let hl = replace_document_xml(
+        &src,
+        "em-hl-only",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (w, _, a) = decode_png(&export(&hl, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&comma_hl, "page:1").unwrap());
+    let (_, sy, _, sh) = ink_box(&b, w, 1123);
+    let (_, py, _, ph) = ink_box(&a, w, 1123);
+    assert!(sy < py, "comma+highlight marks extend above hl band: {sy} vs {py}");
+    assert!(sh > ph, "comma+highlight taller ink: {sh} vs {ph}");
+    let comma_spc = replace_document_xml(
+        &src,
+        "em-comma-spc",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:spacing w:val="120"/><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let comma = replace_document_xml(
+        &src,
+        "em-comma-plain",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (_, _, c) = decode_png(&export(&comma, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&comma_spc, "page:1").unwrap());
+    let bc = ink_box(&c, w, 1123);
+    let bd = ink_box(&d, w, 1123);
+    assert!(bd.2 > bc.2, "spacing widens em ink: spaced={bd:?} plain={bc:?}");
 }
 
 #[cfg(windows)]

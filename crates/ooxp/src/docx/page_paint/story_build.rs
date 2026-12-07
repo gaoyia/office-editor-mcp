@@ -903,8 +903,6 @@ pub(super) fn push_resolved_text(
             || small_caps
             || vert_align != VertAlign::Baseline
             || vanish
-            || highlight.is_some()
-            || char_spacing_twip != 0
             || has_no_break_hyphen
             || has_soft_hyphen
             || text.contains('\t')
@@ -912,8 +910,8 @@ pub(super) fn push_resolved_text(
             || text.contains('\u{0c}')
             || text.contains('\u{0e}'))
     {
-        // Official em+strike/underline keep the same bar slots (measured).
-        // highlight / spacing / hyphen / scale stacks stay NI.
+        // Official em stacks with strike/ul/highlight/spacing (measured).
+        // hyphen / scale / caps stacks stay NI.
         return Err(unsupported());
     }
     if matches!(em, EmKind::Comma | EmKind::Circle)
