@@ -13348,16 +13348,57 @@ fn text_alignment_exact_shifts_match_official_typo() {
 
 #[cfg(windows)]
 #[test]
-fn text_alignment_unmeasured_stacks_stay_ni() {
-    let src = create_text("talign-unmeasured-src", "Hello");
-    for (tag, child) in [
+fn text_alignment_on_auto360_and_atleast720_is_noop() {
+    // Official 96 dpi ink: center/top/bottom on auto/360, atLeast/720, and
+    // atLeast/960 are byte-identical to the same spacing without
+    // textAlignment. PDF text origin may drift 0.12 pt; do not invent a shift.
+    let cases = [
         (
-            "auto-360-center",
-            r#"<w:spacing w:line="360" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+            "auto360",
+            r#"<w:spacing w:line="360" w:lineRule="auto"/>"#,
         ),
         (
-            "atleast-720-center",
-            r#"<w:spacing w:line="720" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
+            "atleast720",
+            r#"<w:spacing w:line="720" w:lineRule="atLeast"/>"#,
+        ),
+        (
+            "atleast960",
+            r#"<w:spacing w:line="960" w:lineRule="atLeast"/>"#,
+        ),
+    ];
+    for (tag, spacing) in cases {
+        let src = create_text(&format!("talign-{tag}-src"), "Hello");
+        let base = inject_ppr_child(&src, &format!("talign-{tag}-base"), spacing);
+        let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+        for align in ["center", "top", "bottom"] {
+            let child = format!(r#"{spacing}<w:textAlignment w:val="{align}"/>"#);
+            let doc = inject_ppr_child(
+                &src,
+                &format!("talign-{tag}-{align}"),
+                &child,
+            );
+            let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(align));
+            assert_eq!(
+                rgb, base_rgb,
+                "{tag}-{align} should match spacing-only baseline"
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn text_alignment_unmeasured_stacks_stay_ni() {
+    let src = create_text("talign-unmeasured-src", "Hello");
+    // Unmeasured auto/atLeast values and non-default sz stay NI.
+    for (tag, child) in [
+        (
+            "auto-600-center",
+            r#"<w:spacing w:line="600" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+        ),
+        (
+            "atleast-240-center",
+            r#"<w:spacing w:line="240" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
         ),
     ] {
         let doc = inject_ppr_child(&src, &format!("talign-unmeasured-{tag}"), child);
