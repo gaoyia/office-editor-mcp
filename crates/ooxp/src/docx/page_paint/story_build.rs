@@ -2428,16 +2428,22 @@ pub(super) fn para_jc_is_left_or_default(p: &Element) -> bool {
 
 pub(super) fn bdo_rtl_text_allowed(text: &str) -> bool {
     // Official ExportAsFixedFormat: short unwrapped left runs reverse in the
-    // same typo box (glyphs not mirrored). Measured: Latin letters, spaces,
-    // '!', ',', ASCII digits, and CJK (你好→好你). Do not invent other punct.
+    // same typo box (glyphs not mirrored). Measured 0-px vs plain reversed:
+    // Latin letters, ASCII digits, spaces, CJK, and the ASCII punct below.
+    // Keep NI: mirroring brackets ()<>[]{}, and U+2026 ellipsis (nonzero vs
+    // plain reverse).
     !text.is_empty()
         && text.chars().all(|ch| {
             ch.is_ascii_alphabetic()
                 || ch.is_ascii_digit()
                 || ch == ' '
-                || ch == '!'
-                || ch == ','
                 || is_east_asia_char(ch)
+                || matches!(
+                    ch,
+                    '!' | ',' | '.' | '?' | ':' | ';' | '-' | '/' | '"' | '\''
+                        | '#' | '@' | '%' | '&' | '*' | '+' | '=' | '_' | '~'
+                        | '|' | '\\' | '^' | '$'
+                )
         })
 }
 

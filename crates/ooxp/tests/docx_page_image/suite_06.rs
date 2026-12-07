@@ -1595,6 +1595,43 @@ pub(super) fn framepr_outside_text_and_bottom_page_match_measured() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn framepr_xalign_outside_page_matches_right_page() {
+    // Official ExportAsFixedFormat: xAlign=outside + hAnchor=page is 0-px vs
+    // xAlign=right + hAnchor=page on default A4 (first page).
+    let src = create_two_text("framepr-out-page-src", "Hello", FRAMEPR_FOLLOW);
+    let right_page = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="right" w:y="0""#,
+        r#" w:hAnchor="page" w:vAnchor="margin"/>"#,
+    );
+    let outside_page = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="outside" w:y="0""#,
+        r#" w:hAnchor="page" w:vAnchor="margin"/>"#,
+    );
+    let (_, _, right) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-right-page", right_page),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    let (w, _, outside) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-outside-page", outside_page),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    assert_eq!(outside, right, "xAlign=outside + hAnchor=page should typo-match right+page");
+    assert!(
+        has_ink_in(&outside, w, 690, 96, 720, 120),
+        "page-outside Hello typo should sit near page right (~698 px)"
+    );
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn framepr_hrule_and_both_align_noops_match_around() {
     // Official typo: hRule=atLeast / auto when h is set, x+xAlign=left,
     // y+yAlign=top, yAlign=inline, xAlign=inside, and yAlign=inside are
@@ -2161,19 +2198,71 @@ pub(super) fn bdo_rtl_ea_and_comma_reverse_like_plain_reversed() {
 #[cfg(windows)]
 #[test]
 pub(super) fn bdo_rtl_unmeasured_stacks_stay_ni() {
-    // Official typo locked Latin/CJK/comma/'!'/digits only. Other punct stays NI.
-    let src = create_text("bdo-rtl-period-src", "Hi.");
-    let doc = rewrite_document_xml(&src, "bdo-rtl-period", |xml| {
-        xml.replacen(
-            "<w:r><w:t>Hi.</w:t></w:r>",
-            r#"<w:bdo w:val="rtl"><w:r><w:t>Hi.</w:t></w:r></w:bdo>"#,
-            1,
-        )
-    });
-    assert_eq!(
-        export(&doc, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented
-    );
+    // Official typo: mirroring brackets and U+2026 ellipsis stay NI (nonzero
+    // vs plain reverse). Measured ASCII punct is landed separately.
+    for (tag, text, xml_text) in [
+        ("paren", "Hi)", "Hi)"),
+        ("lt", "Hi<", "Hi&lt;"),
+        ("gt", "Hi>", "Hi&gt;"),
+        ("brack", "Hi]", "Hi]"),
+        ("brace", "Hi}", "Hi}"),
+        ("ellipsis", "Hi…", "Hi…"),
+    ] {
+        let src = create_text(&format!("bdo-rtl-{tag}-src"), text);
+        let run = format!("<w:r><w:t>{xml_text}</w:t></w:r>");
+        let wrapped =
+            format!(r#"<w:bdo w:val="rtl"><w:r><w:t>{xml_text}</w:t></w:r></w:bdo>"#);
+        let doc = rewrite_document_xml(&src, &format!("bdo-rtl-{tag}"), |xml| {
+            xml.replacen(&run, &wrapped, 1)
+        });
+        assert_eq!(
+            export(&doc, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "unmeasured bdo punct should stay NI: {tag}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn bdo_rtl_measured_ascii_punct_match_reversed_plain() {
+    // Official ExportAsFixedFormat: these ASCII punct chars reverse 0-px vs
+    // plain reversed text (same typo box; glyphs not mirrored).
+    for (tag, text, expect, xml_text) in [
+        ("period", "Hi.", ".iH", "Hi."),
+        ("question", "Hi?", "?iH", "Hi?"),
+        ("colon", "Hi:", ":iH", "Hi:"),
+        ("semi", "Hi;", ";iH", "Hi;"),
+        ("dash", "Hi-", "-iH", "Hi-"),
+        ("slash", "Hi/", "/iH", "Hi/"),
+        ("quote", "Hi\"", "\"iH", "Hi\""),
+        ("apos", "Hi'", "'iH", "Hi'"),
+        ("hash", "Hi#", "#iH", "Hi#"),
+        ("at", "Hi@", "@iH", "Hi@"),
+        ("pct", "Hi%", "%iH", "Hi%"),
+        ("amp", "Hi&", "&iH", "Hi&amp;"),
+        ("star", "Hi*", "*iH", "Hi*"),
+        ("plus", "Hi+", "+iH", "Hi+"),
+        ("eq", "Hi=", "=iH", "Hi="),
+        ("uscore", "Hi_", "_iH", "Hi_"),
+        ("tilde", "Hi~", "~iH", "Hi~"),
+        ("pipe", "Hi|", "|iH", "Hi|"),
+        ("bslash", "Hi\\", "\\iH", "Hi\\"),
+        ("caret", "Hi^", "^iH", "Hi^"),
+        ("dollar", "Hi$", "$iH", "Hi$"),
+    ] {
+        let src = create_text(&format!("bdo-punct-{tag}-src"), text);
+        let run = format!("<w:r><w:t>{xml_text}</w:t></w:r>");
+        let wrapped =
+            format!(r#"<w:bdo w:val="rtl"><w:r><w:t>{xml_text}</w:t></w:r></w:bdo>"#);
+        let doc = rewrite_document_xml(&src, &format!("bdo-punct-{tag}"), |xml| {
+            xml.replacen(&run, &wrapped, 1)
+        });
+        let plain = create_text(&format!("bdo-punct-{tag}-rev"), expect);
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(b, a, "bdo=rtl {tag} should typo-match reversed plain");
+    }
 }
 
 #[cfg(windows)]

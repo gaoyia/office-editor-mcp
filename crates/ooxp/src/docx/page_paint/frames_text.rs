@@ -289,7 +289,10 @@ pub(super) fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error>
         | (FrameXAlign::Inside | FrameXAlign::Outside, FrameHAnchor::Margin)
         // Official typo of xAlign=outside + hAnchor=text on first-page LTR
         // default A4 is typo-identical to hAnchor=margin outside / right.
-        | (FrameXAlign::Outside, FrameHAnchor::Text) => {}
+        | (FrameXAlign::Outside, FrameHAnchor::Text)
+        // Official typo of xAlign=outside + hAnchor=page is typo-identical to
+        // xAlign=right + hAnchor=page (0 PDF px on default A4).
+        | (FrameXAlign::Outside, FrameHAnchor::Page) => {}
         _ => return Err(unsupported()),
     }
     let (y_twip, y_align) = match (y_twip, y_align) {
@@ -443,7 +446,8 @@ pub(super) fn stash_frame_para(
             }
             margin_left.saturating_add(body_w.saturating_sub(frame_w))
         }
-        (FrameHAnchor::Page, FrameXAlign::Right) => {
+        (FrameHAnchor::Page, FrameXAlign::Right | FrameXAlign::Outside) => {
+            // Official typo: outside + page matches right + page.
             if frame_w > page_w {
                 return Err(unsupported());
             }
