@@ -1969,6 +1969,7 @@ pub(super) fn vert_align_script_shift_twip(body_sz: u32, align: VertAlign) -> Re
         36 => (120, 40),
         40 => (130, 40),
         44 => (140, 40),
+        48 => (161, 50),
         56 => (190, 50),
         _ => return Err(unsupported()),
     };

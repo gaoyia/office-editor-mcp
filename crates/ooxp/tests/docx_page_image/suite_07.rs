@@ -2227,13 +2227,13 @@ pub(super) fn demo_word_underline_thick_and_dash_styles_export() {
 #[cfg(windows)]
 #[test]
 pub(super) fn unmeasured_thick_underline_size_stays_ni() {
-    // Official thick slots: 11/14/16/18/28 pt. Unlisted sizes stay NI.
-    let src = create_text("ul-thick-24-ni-src", "Hello");
+    // Official thick slots: 11/14/16/18/24/28 pt. Unlisted sizes stay NI.
+    let src = create_text("ul-thick-26-ni-src", "Hello");
     let doc = replace_document_xml(
         &src,
-        "ul-thick-24-ni",
+        "ul-thick-26-ni",
         "<w:r><w:t>Hello</w:t></w:r>",
-        r#"<w:r><w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:sz w:val="52"/><w:szCs w:val="52"/><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
     assert_eq!(
         export(&doc, "page:1").unwrap_err().code(),
@@ -2284,26 +2284,26 @@ pub(super) fn demo_word_underline_heavy_and_wavy_styles_export() {
 #[cfg(windows)]
 #[test]
 pub(super) fn unmeasured_heavy_underline_size_stays_ni() {
-    // Official heavy/wave slots: 11/14/16/18/28 pt. Unlisted sizes stay NI.
-    let src = create_text("ul-heavy-24-ni-src", "Hello");
+    // Official heavy/wave slots: 11/14/16/18/24/28 pt. Unlisted sizes stay NI.
+    let src = create_text("ul-heavy-26-ni-src", "Hello");
     let doc = replace_document_xml(
         &src,
-        "ul-dottedHeavy-24-ni",
+        "ul-dottedHeavy-26-ni",
         "<w:r><w:t>Hello</w:t></w:r>",
-        r#"<w:r><w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/><w:u w:val="dottedHeavy"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:sz w:val="52"/><w:szCs w:val="52"/><w:u w:val="dottedHeavy"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
     assert_eq!(
         export(&doc, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
-    let wavy24 = replace_document_xml(
+    let wavy26 = replace_document_xml(
         &src,
-        "ul-wavyDouble-24-ni",
+        "ul-wavyDouble-26-ni",
         "<w:r><w:t>Hello</w:t></w:r>",
-        r#"<w:r><w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/><w:u w:val="wavyDouble"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:sz w:val="52"/><w:szCs w:val="52"/><w:u w:val="wavyDouble"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
     assert_eq!(
-        export(&wavy24, "page:1").unwrap_err().code(),
+        export(&wavy26, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
 }
@@ -3073,4 +3073,91 @@ pub(super) fn demo_word_ul_em_18_20_and_strike_sup_more_sizes_exports() {
     );
     let (_, _, sub_rgb) = decode_png(&export(&sub, "page:1").unwrap());
     assert!(!sub_rgb.is_empty(), "strike+sub@15 exports");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ul_em_24_and_strike_sub_more_sizes_exports() {
+    // Official: thick/heavy/wave @24 pt; em comma/circle @24 pt; strike+Sub at
+    // body 14/16/18/20/22/24/28 pt and strike+Super @24 (script-baseline slots).
+    let src = create_text("ul-em-24-src", "Hello");
+    let plain24 = replace_document_xml(
+        &src,
+        "plain-24",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (w, _, p24) = decode_png(&export(&plain24, "page:1").unwrap());
+    for (tag, val) in [
+        ("thick", "thick"),
+        ("wave", "wave"),
+        ("wavyHeavy", "wavyHeavy"),
+        ("wavyDouble", "wavyDouble"),
+        ("dottedHeavy", "dottedHeavy"),
+    ] {
+        let doc = replace_document_xml(
+            &src,
+            &format!("ul-{tag}-24"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/><w:u w:val="{val}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_ne!(rgb, p24, "{tag}@24 should differ from plain");
+    }
+    for (tag, em) in [("comma24", "comma"), ("circle24", "circle")] {
+        let marked = replace_document_xml(
+            &src,
+            &format!("em-{tag}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/><w:em w:val="{em}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, b) = decode_png(&export(&marked, "page:1").unwrap());
+        assert_ne!(b, p24, "em {tag} adds mark ink");
+        let (_, py, _, ph) = ink_box(&p24, w, 1123);
+        let (_, my, _, mh) = ink_box(&b, w, 1123);
+        assert!(mh >= ph, "em {tag} ink height {mh} vs {ph}");
+        if em == "comma" {
+            assert!(my < py, "comma marks above letters for {tag}");
+        }
+    }
+    for sz in [28u32, 32, 36, 40, 44, 48, 56] {
+        let sub = replace_document_xml(
+            &src,
+            &format!("sub-only-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:vertAlign w:val="subscript"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let both = replace_document_xml(
+            &src,
+            &format!("strike-sub-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:strike/><w:vertAlign w:val="subscript"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&sub, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&both, "page:1").unwrap());
+        assert_ne!(a, b, "strike+sub sz={sz} adds strike ink");
+    }
+    let sup24 = replace_document_xml(
+        &src,
+        "sup-only-48",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let strike_sup24 = replace_document_xml(
+        &src,
+        "strike-sup-48",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:sz w:val="48"/><w:szCs w:val="48"/><w:strike/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (_, _, a) = decode_png(&export(&sup24, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&strike_sup24, "page:1").unwrap());
+    assert_ne!(a, b, "strike+sup@24 adds strike ink");
 }

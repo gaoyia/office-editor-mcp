@@ -801,9 +801,9 @@ pub(super) fn push_resolved_text(
     if matches!(
         underline,
         UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
-    ) && !matches!(sz, 22 | 28 | 32 | 36 | 56)
+    ) && !matches!(sz, 22 | 28 | 32 | 36 | 48 | 56)
     {
-        // Official wave / wavyHeavy / wavyDouble slots at 11/14/16/18/28 pt.
+        // Official wave / wavyHeavy / wavyDouble slots at 11/14/16/18/24/28 pt.
         return Err(unsupported());
     }
     // Official double underline slots were measured at
@@ -821,9 +821,9 @@ pub(super) fn push_resolved_text(
             | UnderlineKind::DashLongHeavy
             | UnderlineKind::DashDotHeavy
             | UnderlineKind::DashDotDotHeavy
-    ) && !matches!(sz, 22 | 28 | 32 | 36 | 56)
+    ) && !matches!(sz, 22 | 28 | 32 | 36 | 48 | 56)
     {
-        // Official thick / heavy-dash slots measured at 11/14/16/18/28 pt.
+        // Official thick / heavy-dash slots measured at 11/14/16/18/24/28 pt.
         return Err(unsupported());
     }
     if matches!(
@@ -867,13 +867,13 @@ pub(super) fn push_resolved_text(
         return Err(unsupported());
     }
     if strike != StrikeKind::None && vert_align != VertAlign::Baseline {
-        // Official strike/dstrike + Super/Sub: body 11/14/15/16/18/20/22/28 Super, 11/15 Sub.
+        // Official strike/dstrike + Super/Sub: body 11/14/15/16/18/20/22/24/28 Super+Sub (listed).
         let ok = matches!(
             (sz, vert_align),
             (
-                22 | 28 | 30 | 32 | 36 | 40 | 44 | 56,
-                VertAlign::Super
-            ) | (22 | 30, VertAlign::Sub)
+                22 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 56,
+                VertAlign::Super | VertAlign::Sub
+            )
         );
         if !ok {
             return Err(unsupported());
@@ -925,9 +925,9 @@ pub(super) fn push_resolved_text(
         return Err(unsupported());
     }
     if matches!(em, EmKind::Comma | EmKind::Circle)
-        && !(sz == DEFAULT_SZ || sz == 28 || sz == 32 || sz == 36 || sz == 40 || sz == 56)
+        && !(sz == DEFAULT_SZ || sz == 28 || sz == 32 || sz == 36 || sz == 40 || sz == 48 || sz == 56)
     {
-        // Official comma/circle measured at 11/14/16/18/20/28 pt.
+        // Official comma/circle measured at 11/14/16/18/20/24/28 pt.
         return Err(unsupported());
     }
     if small_caps {
