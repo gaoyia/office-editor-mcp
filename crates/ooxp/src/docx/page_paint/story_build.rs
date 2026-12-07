@@ -801,15 +801,15 @@ pub(super) fn push_resolved_text(
     if matches!(
         underline,
         UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
-    ) && !matches!(sz, 22 | 28 | 56)
+    ) && !matches!(sz, 22 | 28 | 32 | 56)
     {
-        // Official wave / wavyHeavy / wavyDouble slots at 11/14/28 pt.
+        // Official wave / wavyHeavy / wavyDouble slots at 11/14/16/28 pt.
         return Err(unsupported());
     }
     // Official double underline slots were measured at
     // 11/12/14/16/18/20/22/24/28/36 pt (half-point sz table). Unlisted sizes stay NI.
     if underline == UnderlineKind::Double
-        && !matches!(sz, 22 | 24 | 28 | 32 | 36 | 40 | 44 | 48 | 56 | 72)
+        && !matches!(sz, 22 | 24 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 56 | 72)
     {
         return Err(unsupported());
     }
@@ -821,9 +821,9 @@ pub(super) fn push_resolved_text(
             | UnderlineKind::DashLongHeavy
             | UnderlineKind::DashDotHeavy
             | UnderlineKind::DashDotDotHeavy
-    ) && !matches!(sz, 22 | 28 | 56)
+    ) && !matches!(sz, 22 | 28 | 32 | 56)
     {
-        // Official thick / heavy-dash slots measured at 11/14/28 pt only.
+        // Official thick / heavy-dash slots measured at 11/14/16/28 pt.
         return Err(unsupported());
     }
     if matches!(
@@ -922,9 +922,9 @@ pub(super) fn push_resolved_text(
         return Err(unsupported());
     }
     if matches!(em, EmKind::Comma | EmKind::Circle)
-        && !(sz == DEFAULT_SZ || sz == 28 || sz == 56)
+        && !(sz == DEFAULT_SZ || sz == 28 || sz == 32 || sz == 56)
     {
-        // Official comma/circle measured at 11/14/28 pt only.
+        // Official comma/circle measured at 11/14/16/28 pt.
         return Err(unsupported());
     }
     if small_caps {
