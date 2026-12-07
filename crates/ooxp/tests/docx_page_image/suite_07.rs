@@ -3632,18 +3632,24 @@ pub(super) fn demo_word_vanish_vert_align_exports() {
         let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
         assert_eq!(b, vanish_rgb, "vanish+{vert} must match vanish alone");
     }
-    // Official vanish+bdr omits the whole run (blank = vanish alone); body 11/14/16/28.
-    for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
+    // Official vanish+bdr/strike/w:150 omit the whole run (blank = vanish alone).
+    for (tag, extra) in [
+        ("bdr", r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+        ("strike", r#"<w:strike/>"#),
+        ("dstrike", r#"<w:dstrike/>"#),
+        ("ww150", r#"<w:w w:val="150"/>"#),
+        ("strike-bdr", r#"<w:strike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+    ] {
         let doc = replace_document_xml(
             &src,
-            &format!("vanish-bdr-{sz}"),
+            &format!("vanish-{tag}"),
             "<w:r><w:t>Hello</w:t></w:r>",
             &format!(
-                r#"<w:r><w:rPr><w:vanish/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                r#"<w:r><w:rPr><w:vanish/>{extra}</w:rPr><w:t>Hello</w:t></w:r>"#
             ),
         );
         let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
-        assert_eq!(b, vanish_rgb, "vanish+bdr body {pt}pt must match vanish alone");
+        assert_eq!(b, vanish_rgb, "vanish+{tag} must match vanish alone");
     }
 }
 

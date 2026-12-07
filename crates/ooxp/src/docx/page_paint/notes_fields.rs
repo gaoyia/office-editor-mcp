@@ -1303,8 +1303,8 @@ pub(super) fn parse_plain_rpr(
             || *small_caps
             || *spacing_twip != 0
             || *vert_align != VertAlign::Baseline
-            || *vanish
         {
+            // vanish+w:w: official omits the whole run (blank = vanish alone).
             return Err(unsupported());
         }
         if *italic_set && *italic {
@@ -1326,8 +1326,8 @@ pub(super) fn parse_plain_rpr(
             || *caps
             || *small_caps
             || *vert_align != VertAlign::Baseline
-            || *vanish
         {
+            // vanish+wave: official omits (blank); keep wave stacks without vanish gated.
             return Err(unsupported());
         }
     }
@@ -1355,11 +1355,9 @@ pub(super) fn parse_plain_rpr(
     // 11/14/28 pt for double, 11/14 pt for wave; run color; firstLine only
     // shifts x). Do not invent a shifted stack. Extra typography stacked with
     // both marks is rejected in push_resolved_text.
-    if *strike != StrikeKind::None
-        && (*w_scale_pct != 100 || *vanish)
-    {
+    if *strike != StrikeKind::None && *w_scale_pct != 100 {
         // Official caps / smallCaps + strike/dstrike measured.
-        // w:w / vanish stacks stay NI.
+        // w:w + strike stays NI. vanish+strike: official omits (blank).
         return Err(unsupported());
     }
     if *strike != StrikeKind::None && *vert_align != VertAlign::Baseline {

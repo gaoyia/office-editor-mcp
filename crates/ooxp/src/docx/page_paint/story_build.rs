@@ -875,10 +875,10 @@ pub(super) fn push_resolved_text(
         // spacing, or em (measured). hyphen stacks stay NI.
         return Err(unsupported());
     }
-    if strike != StrikeKind::None && (w_scale_pct != 100 || vanish)
-    {
+    if strike != StrikeKind::None && w_scale_pct != 100 {
         // Official caps / smallCaps + strike/dstrike measured (uppercase /
-        // reduced advances + bar on body baseline). w:w / vanish stacks stay NI.
+        // reduced advances + bar on body baseline). w:w + strike stays NI.
+        // vanish returns earlier (blank = vanish alone, including strike).
         return Err(unsupported());
     }
     if strike != StrikeKind::None && vert_align != VertAlign::Baseline {
