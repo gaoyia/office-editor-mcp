@@ -1503,19 +1503,19 @@ pub(super) fn framepr_unmeasured_align_stacks_stay_ni() {
             ),
         ),
         (
-            "xalign-outside-text",
+            "yalign-outside-page",
             concat!(
                 r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
-                r#" w:hSpace="180" w:vSpace="180" w:xAlign="outside" w:y="0""#,
-                r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="outside""#,
+                r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
             ),
         ),
         (
-            "yalign-bottom-page",
+            "xalign-inside-text",
             concat!(
                 r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
-                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="bottom""#,
-                r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
+                r#" w:hSpace="180" w:vSpace="180" w:xAlign="inside" w:y="0""#,
+                r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
             ),
         ),
     ] {
@@ -1527,6 +1527,70 @@ pub(super) fn framepr_unmeasured_align_stacks_stay_ni() {
             "unmeasured framePr stack should stay NI: {tag}"
         );
     }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn framepr_outside_text_and_bottom_page_match_measured() {
+    // Official ExportAsFixedFormat (96 dpi A4):
+    // - xAlign=outside + hAnchor=text is 0-px vs outside/right + margin/text
+    // - yAlign=bottom + vAnchor=page is typo_top=page_h-h (15398 on default A4),
+    //   not margin-bottom (differs by bottom margin ~96 px).
+    let src = create_two_text("framepr-out-bottom-src", "Hello", FRAMEPR_FOLLOW);
+    let outside_margin = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="outside" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let outside_text = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="outside" w:y="0""#,
+        r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+    );
+    let bottom_page_y = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="15398""#,
+        r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
+    );
+    let bottom_page = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="bottom""#,
+        r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
+    );
+    let (_, _, om) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-out-margin", outside_margin),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    let (w, _, ot) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-out-text", outside_text),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    assert_eq!(ot, om, "xAlign=outside + hAnchor=text should typo-match margin outside");
+    let (_, _, by) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-bottom-page-y", bottom_page_y),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    let (_, _, bp) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-bottom-page", bottom_page),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    assert_eq!(bp, by, "yAlign=bottom + vAnchor=page should typo-match y=page_h-h");
+    assert!(
+        has_ink_in(&bp, w, 90, 1020, 140, 1050),
+        "page-bottom Hello typo should sit near page bottom (~1027-1041 px)"
+    );
 }
 
 #[cfg(windows)]

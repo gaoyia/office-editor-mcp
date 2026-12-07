@@ -286,8 +286,10 @@ pub(super) fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error>
         (FrameXAlign::Offset, _)
         | (FrameXAlign::Center, FrameHAnchor::Margin | FrameHAnchor::Text | FrameHAnchor::Page)
         | (FrameXAlign::Right, FrameHAnchor::Margin | FrameHAnchor::Page | FrameHAnchor::Text)
-        | (FrameXAlign::Inside | FrameXAlign::Outside, FrameHAnchor::Margin) => {}
-        // Official typo of xAlign=outside + hAnchor=text was not measured.
+        | (FrameXAlign::Inside | FrameXAlign::Outside, FrameHAnchor::Margin)
+        // Official typo of xAlign=outside + hAnchor=text on first-page LTR
+        // default A4 is typo-identical to hAnchor=margin outside / right.
+        | (FrameXAlign::Outside, FrameHAnchor::Text) => {}
         _ => return Err(unsupported()),
     }
     let (y_twip, y_align) = match (y_twip, y_align) {
@@ -311,13 +313,18 @@ pub(super) fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error>
     {
         // Official typo of yAlign=center + vAnchor=page on default equal-margin
         // A4 is typo-identical to vAnchor=margin center. Do not invent
-        // bottom/outside + page, or center + text.
+        // outside + page, or center + text.
         return Err(unsupported());
     }
-    if matches!(y_align, FrameYAlign::Bottom | FrameYAlign::Outside)
-        && !matches!(v_anchor, FrameVAnchor::Margin)
+    if matches!(y_align, FrameYAlign::Bottom)
+        && !matches!(v_anchor, FrameVAnchor::Margin | FrameVAnchor::Page)
     {
-        // Official typo of vertical bottom/outside was measured only with vAnchor=margin.
+        // Official typo of yAlign=bottom + vAnchor=page was measured as
+        // typo_top=page_h-h. Keep outside + page NI until measured.
+        return Err(unsupported());
+    }
+    if matches!(y_align, FrameYAlign::Outside) && !matches!(v_anchor, FrameVAnchor::Margin) {
+        // Official typo of vertical outside was measured only with vAnchor=margin.
         return Err(unsupported());
     }
     let _ = anchor_lock;
@@ -427,10 +434,10 @@ pub(super) fn stash_frame_para(
             (page_w.saturating_sub(frame_w)) / 2
         }
         (FrameHAnchor::Margin, FrameXAlign::Right | FrameXAlign::Outside)
-        | (FrameHAnchor::Text, FrameXAlign::Right) => {
-            // Official typo of xAlign=right + hAnchor=text at the body origin
-            // is typo-identical to hAnchor=margin right. Do not invent
-            // outside + text, or text anchors off the body origin.
+        | (FrameHAnchor::Text, FrameXAlign::Right | FrameXAlign::Outside) => {
+            // Official typo of xAlign=right/outside + hAnchor=text at the body
+            // origin is typo-identical to hAnchor=margin right/outside. Do not
+            // invent inside + text, or text anchors off the body origin.
             if frame_w > body_w {
                 return Err(unsupported());
             }
@@ -470,6 +477,14 @@ pub(super) fn stash_frame_para(
                 return Err(unsupported());
             }
             margin_top.saturating_add(body_h.saturating_sub(frame_h))
+        }
+        (FrameVAnchor::Page, FrameYAlign::Bottom) => {
+            // Official typo: bottom edge on the page edge (page_h-h). Differs
+            // from margin-bottom by the bottom margin (~96 px on default A4).
+            if frame_h > page_h {
+                return Err(unsupported());
+            }
+            page_h.saturating_sub(frame_h)
         }
         _ => return Err(unsupported()),
     };
