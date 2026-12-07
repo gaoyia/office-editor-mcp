@@ -1289,9 +1289,19 @@ pub(super) fn parse_plain_rpr(
     // official Export blank matrix at body 11/14/16/28.
     if *small_caps {
         // Official smallCaps + bold/italic: reduced/uppercase glyphs use the
-        // run face weight/style (SameBaseline ascent match). caps/spacing/vert
-        // stacks stay NI. outline gated in push_resolved_text / forwarded on parts.
-        if *caps || *spacing_twip != 0 || *vert_align != VertAlign::Baseline {
+        // run face weight/style (SameBaseline ascent match). caps/spacing stay NI.
+        // Super/Sub + smallCaps measured: smallCaps packing at super_sz(body) /
+        // reduced(super_sz), script origin via body_sz shift table (11/14/16/28).
+        // outline gated in push_resolved_text / forwarded on parts.
+        if *caps || *spacing_twip != 0 {
+            return Err(unsupported());
+        }
+        if matches!(*vert_align, VertAlign::Super | VertAlign::Sub) {
+            let _ = vert_align_script_shift_twip(*sz, *vert_align)?;
+            if !matches!(*sz, 22 | 28 | 32 | 56) {
+                return Err(unsupported());
+            }
+        } else if *vert_align != VertAlign::Baseline {
             return Err(unsupported());
         }
     }

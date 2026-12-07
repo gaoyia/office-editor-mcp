@@ -789,8 +789,9 @@ pub(super) fn push_resolved_text(
         return Ok(());
     }
     if vert_align != VertAlign::Baseline
-        && (has_no_break_hyphen || has_soft_hyphen || small_caps)
+        && (has_no_break_hyphen || has_soft_hyphen)
     {
+        // smallCaps + Super/Sub measured (script packing); hyphen stacks stay NI.
         return Err(unsupported());
     }
     if vert_align != VertAlign::Baseline && (caps || char_spacing_twip != 0) {
@@ -1007,6 +1008,7 @@ pub(super) fn push_resolved_text(
             strike,
             outline,
             run_bdr,
+            vert_align,
         );
     }
     let text = if caps { apply_caps_ascii(&text)? } else { text };
@@ -1063,6 +1065,7 @@ pub(super) fn push_small_caps_parts(
     strike: StrikeKind,
     outline: bool,
     run_bdr: Option<RunBorder>,
+    vert_align: VertAlign,
 ) -> Result<(), Error> {
     if run_bdr.is_some() {
         return Err(unsupported());
@@ -1076,7 +1079,17 @@ pub(super) fn push_small_caps_parts(
     // spaces-only, CJK-adjacent U+0020); digits, punctuation, symbols such as
     // $, and uncased letters including CJK stay at run_sz unchanged. ASCII
     // uppercase/lowercase sizes stay run_sz / round(run_sz*4/5).
-    let reduced = small_caps_reduced_sz(sz)?;
+    // Super/Sub + smallCaps: same packing keyed by super_sz(body) (uppercase
+    // stay) / reduced(super_sz) (lowercase->upper), script origin via body_sz
+    // shift table; all parts carry Super/Sub (not SameBaseline).
+    let (paint_run, paint_reduced, part_vert) =
+        if matches!(vert_align, VertAlign::Super | VertAlign::Sub) {
+            let _ = vert_align_script_shift_twip(sz, vert_align)?;
+            let paint_run = super_sz(sz);
+            (paint_run, small_caps_reduced_sz(paint_run)?, vert_align)
+        } else {
+            (sz, small_caps_reduced_sz(sz)?, VertAlign::Baseline)
+        };
     let mut buf = String::new();
     let mut buf_small = false;
     let flush = |parts: &mut Vec<InlinePart>, buf: &mut String, small: bool| {
@@ -1084,9 +1097,16 @@ pub(super) fn push_small_caps_parts(
             return;
         }
         let chunk = std::mem::take(buf);
+        let part_align = if matches!(part_vert, VertAlign::Super | VertAlign::Sub) {
+            part_vert
+        } else if small {
+            VertAlign::SameBaseline
+        } else {
+            VertAlign::Baseline
+        };
         parts.push(InlinePart::Text {
             text: chunk,
-            sz: if small { reduced } else { sz },
+            sz: if small { paint_reduced } else { paint_run },
             fonts: fonts.clone(),
             color,
             color_set,
@@ -1101,11 +1121,7 @@ pub(super) fn push_small_caps_parts(
             char_spacing_twip: 0,
             has_no_break_hyphen: false,
             has_soft_hyphen: false,
-            vert_align: if small {
-                VertAlign::SameBaseline
-            } else {
-                VertAlign::Baseline
-            },
+            vert_align: part_align,
             w_scale_pct: 100,
             highlight,
             underline,

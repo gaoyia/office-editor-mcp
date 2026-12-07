@@ -3709,6 +3709,7 @@ pub(super) fn demo_word_smallcaps_bold_italic_outline_exports() {
     // Official: smallCaps + bold/italic/outline paint reduced/uppercase glyphs
     // with run face weight/style or hollow stroke on SameBaseline. Body sizes
     // probed 11/14/16/28 pt. em+smallCaps / caps/spacing+smallCaps stay NI.
+    // smallCaps+Super/Sub measured separately.
     let src = create_text("sc-face-src", "Hello");
     for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
         let plain = replace_document_xml(
@@ -3750,6 +3751,47 @@ pub(super) fn demo_word_smallcaps_bold_italic_outline_exports() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_smallcaps_vert_align_exports() {
+    // Official: smallCaps + Super/Sub pack at super_sz(body)/reduced(super_sz)
+    // with script origin from the body_sz shift table. Body 11/14/16/28.
+    let src = create_text("sc-vert-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("sc-vert-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let sc = replace_document_xml(
+            &src,
+            &format!("sc-vert-sc-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:smallCaps/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, s) = decode_png(&export(&sc, "page:1").unwrap());
+        for vert in ["superscript", "subscript"] {
+            let doc = replace_document_xml(
+                &src,
+                &format!("sc-vert-{vert}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:smallCaps/><w:vertAlign w:val="{vert}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+            assert_ne!(a, b, "smallCaps+{vert} body {pt}pt differs from plain");
+            assert_ne!(s, b, "smallCaps+{vert} body {pt}pt differs from smallCaps");
+        }
+    }
+}
 
 #[cfg(windows)]
 #[test]
