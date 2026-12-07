@@ -1672,8 +1672,12 @@ pub(super) fn paragraph_kind(
     if parts.iter().any(|part| {
         matches!(part, InlinePart::Text { run_bdr: Some(_), .. })
     }) {
-        // Official run bdr was measured on a single plain run (not mixed packing).
-        return Err(unsupported());
+        // Official: per-run bdr on short mixed text (Hi + bdr Hello) paints one
+        // box around the bordered seg. Reject non-text mixed hosts and unlisted
+        // body sizes / stacks already gated in parse_plain_rpr.
+        if parts.iter().any(|part| !matches!(part, InlinePart::Text { .. })) {
+            return Err(unsupported());
+        }
     }
     if flow.num_id.filter(|&id| id > 0).is_some() {
         // Mixed-run numbering was not official-exported.

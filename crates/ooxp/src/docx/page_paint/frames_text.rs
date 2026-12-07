@@ -736,6 +736,7 @@ pub(super) enum MixedSeg {
         underline: UnderlineKind,
         strike: StrikeKind,
         outline: bool,
+        run_bdr: Option<RunBorder>,
     },
     Image {
         left_twip: i64,
@@ -2364,6 +2365,7 @@ pub(super) fn wrap_mixed_lines(
                 underline,
                 strike,
                 outline,
+                run_bdr,
                 ..
             } => {
                 let adv = line_advance_spaced(*line_sz, mixed.line)?;
@@ -2435,6 +2437,7 @@ pub(super) fn wrap_mixed_lines(
                                 underline: *underline,
                                 strike: *strike,
                                 outline: *outline,
+                                run_bdr: *run_bdr,
                             });
                             x = x.saturating_add(tw);
                             height = height.max(adv);
@@ -2508,8 +2511,25 @@ pub(super) fn place_mixed_line(
                 underline,
                 strike,
                 outline,
+                run_bdr,
                 ..
             } => {
+                if let Some(bdr) = run_bdr {
+                    // Official per-run bdr on mixed packing (e.g. Hi + bdr(Hello)):
+                    // one box around that seg only; height = mixed line box
+                    // (body advance on a short non-wrap line).
+                    let tw = typo_width_run(
+                        text,
+                        *sz,
+                        fonts,
+                        dpi,
+                        *bold,
+                        *italic,
+                        *w_scale_pct,
+                        *char_spacing_twip,
+                    )?;
+                    paint_run_bdr(page, *left_twip, top_twip, tw.max(0), line.height_twip, *bdr);
+                }
                 if let Some(fill) = highlight {
                     let tw = typo_width_run(
                         text,

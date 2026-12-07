@@ -1382,7 +1382,8 @@ pub(super) fn parse_plain_rpr(
         // typo box + 2*(space+sz), top-left at typo origin (not ink-bbox).
         // bold/italic/caps (+thick sz24) + bdr measured via typo(face).
         // spacing slots -20|40|60|120|200 measured with bdr (typo includes spacing).
-        // smallCaps + bdr stay NI (Mixed spanning).
+        // smallCaps + bdr stay NI (one outer spanning Mixed box; do not invent).
+        // Mixed text per-run bdr (Hi + bdr Hello) measured via MixedSeg.
         // vanish+bdr: official omits the whole run (blank), same as vanish alone.
         // Super/Sub + bdr: outer height = body line advance; top-left at body
         // typo origin; width = typo(super_sz(body)) (script shrink), measured.

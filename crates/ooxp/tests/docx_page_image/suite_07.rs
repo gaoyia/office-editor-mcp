@@ -3799,12 +3799,53 @@ pub(super) fn demo_word_run_bdr_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_run_bdr_mixed_exports() {
+    // Official: Hi + bdr(Hello) paints one box around Hello only; Hi + Hello both
+    // bdr merge to one spanning box (same run_bdr). Body 11/14/16/28.
+    let src = create_text("run-bdr-mixed-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("run-bdr-mixed-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hi</w:t></w:r><w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let second = replace_document_xml(
+            &src,
+            &format!("run-bdr-mixed-2nd-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hi</w:t></w:r><w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, b) = decode_png(&export(&second, "page:1").unwrap());
+        assert_ne!(a, b, "mixed 2nd bdr body {pt}pt differs from plain mixed");
+        let both = replace_document_xml(
+            &src,
+            &format!("run-bdr-mixed-both-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hi</w:t></w:r><w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, c) = decode_png(&export(&both, "page:1").unwrap());
+        assert_ne!(a, c, "mixed both bdr body {pt}pt differs from plain mixed");
+        assert_ne!(b, c, "mixed both bdr body {pt}pt differs from 2nd-only");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
-    // Mixed packing, smallCaps with bdr,
+    // smallCaps spanning Mixed with bdr,
     // unlisted body sz, non-single val, and unlisted sz/space/spacing/w stay NI.
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
+    // Mixed text per-run bdr (Hi + bdr Hello) measured; smallCaps spanning stays NI.
     let src = create_text("run-bdr-ni-src", "Hello");
     let cases = [
         (
@@ -3834,10 +3875,6 @@ pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
         (
             "ww120",
             r#"<w:r><w:rPr><w:w w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
-        ),
-        (
-            "mixed",
-            r#"<w:r><w:t>Hi</w:t></w:r><w:r><w:rPr><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
         ),
     ];
     for (tag, xml) in cases {
