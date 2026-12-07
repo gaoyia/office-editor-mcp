@@ -1153,10 +1153,6 @@ pub(super) fn place_text_row(
         // Official em marks stacked with other typography or para chrome were not measured.
         return Err(unsupported());
     }
-    if matches!(line.em, EmKind::Comma | EmKind::Circle) && line.italic {
-        // Official comma/circle italic was not measured.
-        return Err(unsupported());
-    }
     if matches!(line.em, EmKind::Comma | EmKind::Circle)
         && !(line.sz == DEFAULT_SZ || line.sz == 28 || line.sz == 56)
     {

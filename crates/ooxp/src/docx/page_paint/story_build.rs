@@ -922,10 +922,6 @@ pub(super) fn push_resolved_text(
         // left-aligned run only. Do not invent a stack with other typography.
         return Err(unsupported());
     }
-    if matches!(em, EmKind::Comma | EmKind::Circle) && italic {
-        // Official comma/circle italic was not measured.
-        return Err(unsupported());
-    }
     if matches!(em, EmKind::Comma | EmKind::Circle)
         && !(sz == DEFAULT_SZ || sz == 28 || sz == 56)
     {

@@ -1589,19 +1589,38 @@ pub(super) fn em_comma_circle_measured_sizes_bold_and_firstline_export() {
 
 #[cfg(windows)]
 #[test]
-pub(super) fn em_comma_circle_italic_stays_ni() {
+pub(super) fn em_comma_circle_italic_exports() {
+    // Official ExportAsFixedFormat: comma/circle marks keep the same above-letter
+    // extension on italic Calibri Hello as on regular (measured 11/14/28).
     let src = create_text("em-cc-italic-src", "Hello");
-    let italic = rewrite_document_xml(&src, "em-comma-italic", |xml| {
-        xml.replacen(
-            "<w:t>Hello</w:t>",
-            r#"<w:rPr><w:i/><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t>"#,
-            1,
-        )
-    });
-    assert_eq!(
-        export(&italic, "page:1").unwrap_err().code(),
-        ooxp::ErrorCode::NotImplemented
-    );
+    for (tag, val) in [("comma", "comma"), ("circle", "circle")] {
+        let italic = rewrite_document_xml(&src, &format!("em-{tag}-italic"), |xml| {
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                &format!(r#"<w:rPr><w:i/><w:em w:val="{val}"/></w:rPr><w:t>Hello</w:t>"#),
+                1,
+            )
+        });
+        let plain_i = rewrite_document_xml(&src, &format!("em-{tag}-italic-plain"), |xml| {
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                r#"<w:rPr><w:i/></w:rPr><w:t>Hello</w:t>"#,
+                1,
+            )
+        });
+        let (w, _, a) = decode_png(&export(&plain_i, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&italic, "page:1").expect(tag));
+        let (_, sy, _, sh) = ink_box(&b, w, 1123);
+        let (_, py, _, ph) = ink_box(&a, w, 1123);
+        assert!(sy < py, "{tag}+italic marks extend above: top {sy} vs {py}");
+        assert!(sh > ph, "{tag}+italic ink taller: {sh} vs {ph}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn em_comma_unmeasured_size_stays_ni() {
+    let src = create_text("em-comma-16-src", "Hello");
     let sized = rewrite_document_xml(&src, "em-comma-16", |xml| {
         xml.replacen(
             "<w:t>Hello</w:t>",
