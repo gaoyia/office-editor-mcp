@@ -3188,11 +3188,63 @@ fn float_char_after_wrapped_text_uses_last_line_origin() {
 
 #[cfg(windows)]
 #[test]
+fn float_char_left_indent_shifts_character_origin() {
+    // Official ExportAsFixedFormat: left=720 uses content_left/content_w for the
+    // character origin (precede first-pass wrap in the indented content width).
+    // Short HELLO shifts +48 px (720 twip). WRAP11 rewraps in the narrower box,
+    // so the measured pic origin moves +91 px (288→379), not a flat +48.
+    // firstLine/hanging/right/non-left stay NI.
+    let indented = inject_ppr_child(
+        &float_char_line_doc(
+            "float-char-wrap11-ind-src",
+            WRAP11,
+            "square",
+            "left",
+            "top",
+            Some("character"),
+            None,
+            None,
+            false,
+        ),
+        "ind",
+        r#"<w:ind w:left="720"/>"#,
+    );
+    let hello_ind = inject_ppr_child(
+        &float_char_line_doc(
+            "float-char-hello-ind-src",
+            "HELLO",
+            "square",
+            "left",
+            "top",
+            Some("character"),
+            None,
+            None,
+            false,
+        ),
+        "hello-ind",
+        r#"<w:ind w:left="720"/>"#,
+    );
+    let (_, _, ind_rgb) = decode_png(&export(&indented, "page:1").unwrap());
+    let (_, _, hello_ind_rgb) = decode_png(&export(&hello_ind, "page:1").unwrap());
+    assert_eq!(
+        ink_box_of_color(&ind_rgb, 794, 1123, FIXTURE_RED),
+        (379, 96, 64, 32),
+        "WRAP11 + left=720 character pic at official 379,96"
+    );
+    assert_eq!(
+        ink_box_of_color(&hello_ind_rgb, 794, 1123, FIXTURE_RED),
+        (173, 96, 64, 32),
+        "HELLO + left=720 character pic at official 125+48"
+    );
+}
+
+#[cfg(windows)]
+#[test]
 fn float_char_wrapped_unmeasured_stacks_stay_ni() {
-    // Official typo locked default unindented Latin only. Do not invent
-    // indent packing or a later-line line-anchor origin.
+    // Official typo locked left-indent character wrap only. Do not invent
+    // hanging/right/non-left packing or a later-line line-anchor origin.
     let left = float_char_line_doc(
-        "float-char-wrap11-ind-src",
+        "float-char-wrap11-hang-src",
         WRAP11,
         "square",
         "left",
@@ -3202,9 +3254,32 @@ fn float_char_wrapped_unmeasured_stacks_stay_ni() {
         None,
         false,
     );
-    let indented = inject_ppr_child(&left, "ind", r#"<w:ind w:left="720"/>"#);
+    let hanging = inject_ppr_child(
+        &left,
+        "hang",
+        r#"<w:ind w:left="720" w:hanging="360"/>"#,
+    );
     assert_eq!(
-        export(&indented, "page:1").unwrap_err().code(),
+        export(&hanging, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let right_only = inject_ppr_child(
+        &float_char_line_doc(
+            "float-char-wrap11-right-src",
+            WRAP11,
+            "square",
+            "left",
+            "top",
+            Some("character"),
+            None,
+            None,
+            false,
+        ),
+        "right",
+        r#"<w:ind w:right="720"/>"#,
+    );
+    assert_eq!(
+        export(&right_only, "page:1").unwrap_err().code(),
         ooxp::ErrorCode::NotImplemented
     );
     let line = float_char_line_doc(
