@@ -991,11 +991,13 @@ pub(super) fn text_align_dy_twip(line: &PendingText) -> Result<i64, Error> {
         // Official 96 dpi ink of center/top/bottom on measured auto and
         // atLeast short Hello is byte-identical to the same spacing without
         // textAlignment (PDF text origin may drift 0.12 pt; do not invent a
-        // shift). Measured: auto 240/360/480/600/720/800; atLeast 240/360/480/720/960.
+        // shift). Measured auto: 240/360/480/600/720/800/900/960/1080/1200;
+        // atLeast: 240/360/480/720/960/1200/1440.
         LineSpacing::Auto {
-            two_hundred_fortieths: 240 | 360 | 480 | 600 | 720 | 800,
+            two_hundred_fortieths: 240 | 360 | 480 | 600 | 720 | 800 | 900 | 960
+                | 1080 | 1200,
         }
-        | LineSpacing::AtLeast(240 | 360 | 480 | 720 | 960) => Ok(0),
+        | LineSpacing::AtLeast(240 | 360 | 480 | 720 | 960 | 1200 | 1440) => Ok(0),
         LineSpacing::Exact(_) => Ok(match line.text_align {
             TextAlign::None => 0,
             TextAlign::Top => TEXT_ALIGN_TOP_DY_TWIP,

@@ -1012,6 +1012,26 @@ pub(super) fn text_alignment_auto600_and_atleast240_are_noop() {
             r#"<w:spacing w:line="800" w:lineRule="auto"/>"#,
         ),
         (
+            "auto-900",
+            r#"<w:spacing w:line="900" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+            r#"<w:spacing w:line="900" w:lineRule="auto"/>"#,
+        ),
+        (
+            "auto-960",
+            r#"<w:spacing w:line="960" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+            r#"<w:spacing w:line="960" w:lineRule="auto"/>"#,
+        ),
+        (
+            "auto-1080",
+            r#"<w:spacing w:line="1080" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+            r#"<w:spacing w:line="1080" w:lineRule="auto"/>"#,
+        ),
+        (
+            "auto-1200",
+            r#"<w:spacing w:line="1200" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+            r#"<w:spacing w:line="1200" w:lineRule="auto"/>"#,
+        ),
+        (
             "atleast-240",
             r#"<w:spacing w:line="240" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
             r#"<w:spacing w:line="240" w:lineRule="atLeast"/>"#,
@@ -1020,6 +1040,16 @@ pub(super) fn text_alignment_auto600_and_atleast240_are_noop() {
             "atleast-360",
             r#"<w:spacing w:line="360" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
             r#"<w:spacing w:line="360" w:lineRule="atLeast"/>"#,
+        ),
+        (
+            "atleast-1200",
+            r#"<w:spacing w:line="1200" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
+            r#"<w:spacing w:line="1200" w:lineRule="atLeast"/>"#,
+        ),
+        (
+            "atleast-1440",
+            r#"<w:spacing w:line="1440" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
+            r#"<w:spacing w:line="1440" w:lineRule="atLeast"/>"#,
         ),
     ] {
         let a = inject_ppr_child(&src, &format!("talign-{tag}-center"), with_align);
@@ -1054,13 +1084,13 @@ pub(super) fn text_alignment_unmeasured_stacks_stay_ni() {
         "non-default sz exact + textAlignment stays NI"
     );
     // Unmeasured auto values beyond the measured allowlist stay NI.
-    let auto900 = inject_ppr_child(
+    let auto1320 = inject_ppr_child(
         &src,
-        "talign-auto900-center",
-        r#"<w:spacing w:line="900" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+        "talign-auto1320-center",
+        r#"<w:spacing w:line="1320" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
     );
     assert_eq!(
-        export(&auto900, "page:1").unwrap_err().code(),
+        export(&auto1320, "page:1").unwrap_err().code(),
         ooxp::ErrorCode::NotImplemented
     );
 }
