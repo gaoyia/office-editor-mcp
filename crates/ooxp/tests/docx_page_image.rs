@@ -14968,20 +14968,58 @@ fn outline_stacked_with_strike_or_underline_matches_official_typo() {
 
 #[cfg(windows)]
 #[test]
-fn outline_unmeasured_strike_underline_stacks_stay_ni() {
-    // Official typo locked the plain 11 pt stacks only. Do not invent a
-    // triple stack, highlight, spacing, or a non-default size.
-    let src = create_text("outline-stack-ni-src", "Hello");
+fn outline_strike_underline_triple_matches_union_of_pairwise() {
+    // Official ExportAsFixedFormat: outline+strike+single-u on 11 pt Hello is
+    // the pixel union of outline+strike and outline+u (no extra chrome).
+    let outline_strike = inject_run_rpr(
+        &create_text("outline-su-os-src", "Hello"),
+        "outline-su-os",
+        "<w:outline/><w:strike/>",
+        "Hello",
+    );
+    let outline_u = inject_run_rpr(
+        &create_text("outline-su-ou-src", "Hello"),
+        "outline-su-ou",
+        r#"<w:outline/><w:u w:val="single"/>"#,
+        "Hello",
+    );
     let triple = inject_run_rpr(
-        &src,
-        "outline-strike-u",
+        &create_text("outline-su-tri-src", "Hello"),
+        "outline-su-tri",
         r#"<w:outline/><w:strike/><w:u w:val="single"/>"#,
         "Hello",
     );
+    let (_, _, os) = decode_png(&export(&outline_strike, "page:1").unwrap());
+    let (_, _, ou) = decode_png(&export(&outline_u, "page:1").unwrap());
+    let (_, _, tr) = decode_png(&export(&triple, "page:1").unwrap());
+    let mut missing = 0usize;
+    let mut extra = 0usize;
+    for y in 0..1123u32 {
+        for x in 0..794u32 {
+            let a = pixel(&os, 794, x, y) != [255, 255, 255];
+            let b = pixel(&ou, 794, x, y) != [255, 255, 255];
+            let c = pixel(&tr, 794, x, y) != [255, 255, 255];
+            if (a || b) && !c {
+                missing += 1;
+            }
+            if c && !(a || b) {
+                extra += 1;
+            }
+        }
+    }
     assert_eq!(
-        export(&triple, "page:1").unwrap_err().code(),
-        ooxp::ErrorCode::NotImplemented
+        (missing, extra),
+        (0, 0),
+        "outline+strike+u must be the union of the pairwise stacks, missing={missing} extra={extra}"
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn outline_unmeasured_strike_underline_stacks_stay_ni() {
+    // Official typo locked plain 11 pt outline stacks (including the measured
+    // outline+strike+u union). Do not invent highlight, spacing, or non-default size.
+    let src = create_text("outline-stack-ni-src", "Hello");
     let highlight = inject_run_rpr(
         &src,
         "outline-strike-hl",

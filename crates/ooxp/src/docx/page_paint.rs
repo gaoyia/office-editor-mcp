@@ -8526,12 +8526,12 @@ fn push_resolved_text(
         && strike != StrikeKind::None
         && (highlight.is_some()
             || em != EmKind::None
-            || outline
             || char_spacing_twip != 0
             || has_no_break_hyphen
             || has_soft_hyphen)
     {
-        // Official stacked marks were measured on a plain run only.
+        // Official strike+underline (+ optional outline) was measured on a
+        // plain 11 pt run. highlight / em / spacing / hyphen stacks stay NI.
         return Err(unsupported());
     }
     if strike != StrikeKind::None
