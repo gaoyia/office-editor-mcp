@@ -3307,3 +3307,73 @@ pub(super) fn demo_word_ul_em_double_more_sizes_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ul_thick_double_vert_align_exports() {
+    // Official: thick/*Heavy and double underline on Super/Sub use measured
+    // script-baseline slots keyed by body_sz (not paint_sz). Wave+vert stays NI.
+    let src = create_text("ul-vert-src", "Hello");
+    for (pt, sz) in [
+        (11u32, 22u32),
+        (14, 28),
+        (15, 30),
+        (16, 32),
+        (18, 36),
+        (20, 40),
+        (22, 44),
+        (24, 48),
+        (28, 56),
+    ] {
+        for vert in ["superscript", "subscript"] {
+            let plain = replace_document_xml(
+                &src,
+                &format!("vert-only-{vert}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:vertAlign w:val="{vert}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+            for (tag, val) in [
+                ("thick", "thick"),
+                ("double", "double"),
+                ("dottedHeavy", "dottedHeavy"),
+            ] {
+                let doc = replace_document_xml(
+                    &src,
+                    &format!("ul-{tag}-{vert}-{sz}"),
+                    "<w:r><w:t>Hello</w:t></w:r>",
+                    &format!(
+                        r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:u w:val="{val}"/><w:vertAlign w:val="{vert}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                    ),
+                );
+                let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+                assert_ne!(a, b, "{tag}+{vert} body {pt}pt adds underline ink");
+            }
+        }
+    }
+    // Unlisted body size stays NI (script thick slot table).
+    let ni = replace_document_xml(
+        &src,
+        "ul-thick-sup-34-ni",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:sz w:val="68"/><w:szCs w:val="68"/><w:u w:val="thick"/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    assert_eq!(
+        export(&ni, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
+    // Wave + Super stays NI (no script wave slots).
+    let wave = replace_document_xml(
+        &src,
+        "ul-wave-sup-11-ni",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:u w:val="wave"/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    assert_eq!(
+        export(&wave, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
+}
+
+

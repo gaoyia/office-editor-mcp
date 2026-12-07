@@ -2419,7 +2419,7 @@ pub(super) fn paint_run_bars(
         }
     }
     if line.underline == UnderlineKind::Double {
-        let ((m1, t1), (m2, t2)) = underline_double_slots_pt(line.sz)?;
+        let ((m1, t1), (m2, t2)) = underline_double_slots_for_line(line)?;
         for (mid_pt, th_pt) in [(m1, t1), (m2, t2)] {
             let mid = baseline + mid_pt * dpi_f / 72.0;
             let th = th_pt * dpi_f / 72.0;
@@ -2436,7 +2436,7 @@ pub(super) fn paint_run_bars(
         }
     }
     if line.underline == UnderlineKind::Thick {
-        let (mid_pt, th_pt) = underline_thick_slot_pt(line.sz)?;
+        let (mid_pt, th_pt) = underline_thick_slot_for_line(line)?;
         let mid = baseline + mid_pt * dpi_f / 72.0;
         let th = th_pt * dpi_f / 72.0;
         fill_rect_aa(
@@ -2454,7 +2454,7 @@ pub(super) fn paint_run_bars(
         // Official dash/dot patterns are fixed point lengths across sz.
         // Normal styles reuse the single vertical slot; *Heavy reuse thick slots.
         let (mid_pt, th_pt) = if underline_dash_uses_thick_slot(line.underline) {
-            underline_thick_slot_pt(line.sz)?
+            underline_thick_slot_for_line(line)?
         } else {
             underline_single_slot_pt(line.sz)
         };
@@ -2477,6 +2477,69 @@ pub(super) fn paint_run_bars(
 
 /// Official ExportAsFixedFormat thick underline mids/thickness vs text origin.
 /// Measured on Calibri Hello at 11/14/28 pt only.
+/// Official thick / *Heavy underline on Super/Sub, mid+th relative to the
+/// *script* typo baseline (TextLine top already shifted). Measured body sizes
+/// only — do not invent unlisted sizes or reuse baseline body slots on paint_sz.
+fn underline_thick_script_slot_pt(body_sz: u32, align: VertAlign) -> Result<(f64, f64), Error> {
+    match (body_sz, align) {
+        (22, VertAlign::Super) => Ok((1.08, 1.2)),
+        (22, VertAlign::Sub) => Ok((1.1, 1.2)),
+        (28, VertAlign::Super | VertAlign::Sub) => Ok((1.14, 1.32)),
+        (30, VertAlign::Super | VertAlign::Sub) => Ok((1.26, 1.32)),
+        (32, VertAlign::Super) => Ok((1.268, 1.344)),
+        (32, VertAlign::Sub) => Ok((1.26, 1.32)),
+        (36, VertAlign::Super) => Ok((1.4, 1.32)),
+        (36, VertAlign::Sub) => Ok((1.38, 1.32)),
+        (40, VertAlign::Super | VertAlign::Sub) => Ok((1.44, 1.44)),
+        (44, VertAlign::Super | VertAlign::Sub) => Ok((1.56, 1.44)),
+        (48, VertAlign::Super | VertAlign::Sub) => Ok((1.68, 1.44)),
+        (56, VertAlign::Super | VertAlign::Sub) => Ok((1.86, 1.56)),
+        _ => Err(unsupported()),
+    }
+}
+
+/// Official double underline on Super/Sub, dual mid+th vs script typo baseline.
+fn underline_double_script_slots_pt(
+    body_sz: u32,
+    align: VertAlign,
+) -> Result<((f64, f64), (f64, f64)), Error> {
+    match (body_sz, align) {
+        (22, VertAlign::Super) => Ok(((0.6, 0.24), (1.8, 0.24))),
+        (22, VertAlign::Sub) => Ok(((0.62, 0.24), (1.82, 0.24))),
+        (28, VertAlign::Super | VertAlign::Sub) => Ok(((0.66, 0.36), (1.98, 0.36))),
+        (30, VertAlign::Super | VertAlign::Sub) => Ok(((0.78, 0.36), (2.1, 0.36))),
+        (32, VertAlign::Super) => Ok(((0.78, 0.36), (2.12, 0.36))),
+        (32, VertAlign::Sub) => Ok(((0.78, 0.36), (2.1, 0.36))),
+        (36, VertAlign::Super) => Ok(((0.92, 0.36), (2.24, 0.36))),
+        (36, VertAlign::Sub) => Ok(((0.9, 0.36), (2.22, 0.36))),
+        (40, VertAlign::Super | VertAlign::Sub) => Ok(((0.96, 0.48), (2.4, 0.48))),
+        (44, VertAlign::Super | VertAlign::Sub) => Ok(((1.08, 0.48), (2.52, 0.48))),
+        (48, VertAlign::Super | VertAlign::Sub) => Ok(((1.2, 0.48), (2.64, 0.48))),
+        (56, VertAlign::Super | VertAlign::Sub) => Ok(((1.38, 0.6), (2.94, 0.6))),
+        _ => Err(unsupported()),
+    }
+}
+
+fn underline_thick_slot_for_line(line: &TextLine) -> Result<(f64, f64), Error> {
+    match line.vert_align {
+        VertAlign::Baseline | VertAlign::SameBaseline => underline_thick_slot_pt(line.sz),
+        VertAlign::Super | VertAlign::Sub => {
+            underline_thick_script_slot_pt(line.body_sz, line.vert_align)
+        }
+    }
+}
+
+fn underline_double_slots_for_line(
+    line: &TextLine,
+) -> Result<((f64, f64), (f64, f64)), Error> {
+    match line.vert_align {
+        VertAlign::Baseline | VertAlign::SameBaseline => underline_double_slots_pt(line.sz),
+        VertAlign::Super | VertAlign::Sub => {
+            underline_double_script_slots_pt(line.body_sz, line.vert_align)
+        }
+    }
+}
+
 pub(super) fn underline_thick_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
     let pt = f64::from(sz) / 2.0;
     if (pt - 11.0).abs() < 0.01 {
