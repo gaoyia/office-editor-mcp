@@ -3604,4 +3604,34 @@ pub(super) fn demo_word_caps_strike_exports() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_vanish_vert_align_exports() {
+    // Official: vanish omits the run even with Super/Sub (pixel-identical to
+    // vanish alone / empty of that run). caps/spacing/smallCaps + vanish stay NI.
+    let src = create_text("vanish-vert-src", "Hello");
+    let plain = create_text("vanish-vert-plain", "Hello");
+    let vanish = replace_document_xml(
+        &src,
+        "vanish-only",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, vanish_rgb) = decode_png(&export(&vanish, "page:1").unwrap());
+    assert_ne!(plain_rgb, vanish_rgb, "vanish must omit Hello ink");
+    for vert in ["superscript", "subscript"] {
+        let doc = replace_document_xml(
+            &src,
+            &format!("vanish-{vert}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:vanish/><w:vertAlign w:val="{vert}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(b, vanish_rgb, "vanish+{vert} must match vanish alone");
+    }
+}
+
 

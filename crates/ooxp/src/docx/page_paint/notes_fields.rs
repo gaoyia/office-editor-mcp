@@ -1300,8 +1300,10 @@ pub(super) fn parse_plain_rpr(
             return Err(unsupported());
         }
     }
-    if *vanish && (*caps || *spacing_twip != 0 || *vert_align != VertAlign::Baseline || *small_caps)
+    if *vanish && (*caps || *spacing_twip != 0 || *small_caps)
     {
+        // Official vanish omits the run (including Super/Sub); caps/spacing/smallCaps
+        // stacks with vanish stay NI.
         return Err(unsupported());
     }
     if *small_caps {
