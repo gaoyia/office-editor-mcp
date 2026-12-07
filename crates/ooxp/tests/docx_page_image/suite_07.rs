@@ -2642,29 +2642,49 @@ pub(super) fn demo_word_strike_underline_firstline_shifts_x() {
 
 #[cfg(windows)]
 #[test]
-pub(super) fn unmeasured_strike_underline_stacks_stay_ni() {
-    // Official stacked marks were measured on a plain run; do not invent extras
-    // or unmeasured underline styles/sizes.
+pub(super) fn demo_word_strike_underline_highlight_spacing_export() {
+    // Official: strike+single keeps the same bar slots with yellow highlight or
+    // spacing=120; dotted+strike+highlight likewise.
     let highlight = demo_word_typo_doc(
         "demo-word-strike-u-hl",
         json!([
             { "text": "Hello", "strike": true, "underline": "single", "highlight": "yellow" }
         ]),
     );
-    assert_eq!(
-        export(&highlight, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented
+    let strike_u = demo_word_typo_doc(
+        "demo-word-strike-u",
+        json!([{ "text": "Hello", "strike": true, "underline": "single" }]),
     );
+    let (_, _, a) = decode_png(&export(&strike_u, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&highlight, "page:1").unwrap());
+    assert_ne!(a, b, "highlight should add yellow band");
     let spaced = demo_word_typo_doc(
         "demo-word-strike-u-spc",
         json!([
             { "text": "Hello", "strike": true, "underline": "single", "spacing": 120 }
         ]),
     );
-    assert_eq!(
-        export(&spaced, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented
+    let (w, _, c) = decode_png(&export(&spaced, "page:1").unwrap());
+    let ba = ink_box(&a, w, 1123);
+    let bc = ink_box(&c, w, 1123);
+    assert!(bc.2 > ba.2, "spacing widens ink: spaced={bc:?} plain={ba:?}");
+    let src = create_text("ul-dotted-strike-hl-src", "Hello");
+    let dotted_hl = replace_document_xml(
+        &src,
+        "ul-dotted-strike-hl",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:highlight w:val="yellow"/><w:strike/><w:u w:val="dotted"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
+    let plain = create_text("ul-dotted-strike-hl-plain", "Hello");
+    let (_, _, p) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&dotted_hl, "page:1").unwrap());
+    assert_ne!(p, d, "dotted+strike+highlight should differ from plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn unmeasured_strike_underline_stacks_stay_ni() {
+    // Unlisted double size and em stacks stay NI.
     let double15 = demo_word_typo_doc(
         "demo-word-strike-double-15",
         json!([
@@ -2675,15 +2695,15 @@ pub(super) fn unmeasured_strike_underline_stacks_stay_ni() {
         export(&double15, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
-    let src = create_text("ul-dotted-strike-hl-src", "Hello");
-    let dotted_hl = replace_document_xml(
+    let src = create_text("ul-strike-em-src", "Hello");
+    let em = replace_document_xml(
         &src,
-        "ul-dotted-strike-hl",
+        "ul-strike-em",
         "<w:r><w:t>Hello</w:t></w:r>",
-        r#"<w:r><w:rPr><w:highlight w:val="yellow"/><w:strike/><w:u w:val="dotted"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:strike/><w:u w:val="single"/><w:em w:val="dot"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
     assert_eq!(
-        export(&dotted_hl, "page:1").unwrap_err().code(),
+        export(&em, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
 }

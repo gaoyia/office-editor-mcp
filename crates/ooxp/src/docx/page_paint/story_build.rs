@@ -856,14 +856,10 @@ pub(super) fn push_resolved_text(
         || underline == UnderlineKind::DashDotHeavy
         || underline == UnderlineKind::DashDotDotHeavy)
         && strike != StrikeKind::None
-        && (highlight.is_some()
-            || em != EmKind::None
-            || char_spacing_twip != 0
-            || has_no_break_hyphen
-            || has_soft_hyphen)
+        && (em != EmKind::None || has_no_break_hyphen || has_soft_hyphen)
     {
-        // Official strike+underline (+ optional outline) was measured on a
-        // plain 11 pt run. highlight / em / spacing / hyphen stacks stay NI.
+        // Official strike+underline keeps the same bar slots with highlight or
+        // spacing (measured). em / hyphen stacks stay NI.
         return Err(unsupported());
     }
     if strike != StrikeKind::None
