@@ -1510,14 +1510,6 @@ pub(super) fn framepr_unmeasured_align_stacks_stay_ni() {
                 r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
             ),
         ),
-        (
-            "xalign-inside-text",
-            concat!(
-                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
-                r#" w:hSpace="180" w:vSpace="180" w:xAlign="inside" w:y="0""#,
-                r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
-            ),
-        ),
     ] {
         let doc = inject_ppr_child_at(&src, 0, &format!("framepr-unmeasured-{tag}"), child);
         let err = export(&doc, "page:1").unwrap_err();
@@ -1628,6 +1620,39 @@ pub(super) fn framepr_xalign_outside_page_matches_right_page() {
         has_ink_in(&outside, w, 690, 96, 720, 120),
         "page-outside Hello typo should sit near page right (~698 px)"
     );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn framepr_xalign_inside_text_matches_inside_margin() {
+    // Official ExportAsFixedFormat: xAlign=inside + hAnchor=text is 0-px vs
+    // inside/left + margin (body origin) on first-page LTR default A4.
+    let src = create_two_text("framepr-in-text-src", "Hello", FRAMEPR_FOLLOW);
+    let inside_margin = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="inside" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let inside_text = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="inside" w:y="0""#,
+        r#" w:hAnchor="text" w:vAnchor="margin"/>"#,
+    );
+    let (_, _, im) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-inside-margin", inside_margin),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    let (_, _, it) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-inside-text", inside_text),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    assert_eq!(it, im, "xAlign=inside + hAnchor=text should typo-match inside+margin");
 }
 
 #[cfg(windows)]

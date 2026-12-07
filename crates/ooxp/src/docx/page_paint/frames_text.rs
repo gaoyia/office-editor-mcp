@@ -290,6 +290,9 @@ pub(super) fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error>
         // Official typo of xAlign=outside + hAnchor=text on first-page LTR
         // default A4 is typo-identical to hAnchor=margin outside / right.
         | (FrameXAlign::Outside, FrameHAnchor::Text)
+        // Official typo of xAlign=inside + hAnchor=text on first-page LTR
+        // default A4 is typo-identical to inside/left + margin (x=0 body).
+        | (FrameXAlign::Inside, FrameHAnchor::Text)
         // Official typo of xAlign=outside + hAnchor=page is typo-identical to
         // xAlign=right + hAnchor=page (0 PDF px on default A4).
         | (FrameXAlign::Outside, FrameHAnchor::Page) => {}
@@ -988,9 +991,9 @@ pub(super) fn text_align_dy_twip(line: &PendingText) -> Result<i64, Error> {
         // Official 96 dpi ink of center/top/bottom on measured auto and
         // atLeast short Hello is byte-identical to the same spacing without
         // textAlignment (PDF text origin may drift 0.12 pt; do not invent a
-        // shift). Measured: auto 240/360/480/600/720; atLeast 240/360/480/720/960.
+        // shift). Measured: auto 240/360/480/600/720/800; atLeast 240/360/480/720/960.
         LineSpacing::Auto {
-            two_hundred_fortieths: 240 | 360 | 480 | 600 | 720,
+            two_hundred_fortieths: 240 | 360 | 480 | 600 | 720 | 800,
         }
         | LineSpacing::AtLeast(240 | 360 | 480 | 720 | 960) => Ok(0),
         LineSpacing::Exact(_) => Ok(match line.text_align {

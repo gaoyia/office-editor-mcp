@@ -1007,6 +1007,11 @@ pub(super) fn text_alignment_auto600_and_atleast240_are_noop() {
             r#"<w:spacing w:line="720" w:lineRule="auto"/>"#,
         ),
         (
+            "auto-800",
+            r#"<w:spacing w:line="800" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+            r#"<w:spacing w:line="800" w:lineRule="auto"/>"#,
+        ),
+        (
             "atleast-240",
             r#"<w:spacing w:line="240" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
             r#"<w:spacing w:line="240" w:lineRule="atLeast"/>"#,
@@ -1048,14 +1053,14 @@ pub(super) fn text_alignment_unmeasured_stacks_stay_ni() {
         ooxp::ErrorCode::NotImplemented,
         "non-default sz exact + textAlignment stays NI"
     );
-    // Unmeasured auto values stay NI.
-    let auto800 = inject_ppr_child(
+    // Unmeasured auto values beyond the measured allowlist stay NI.
+    let auto900 = inject_ppr_child(
         &src,
-        "talign-auto800-center",
-        r#"<w:spacing w:line="800" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+        "talign-auto900-center",
+        r#"<w:spacing w:line="900" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
     );
     assert_eq!(
-        export(&auto800, "page:1").unwrap_err().code(),
+        export(&auto900, "page:1").unwrap_err().code(),
         ooxp::ErrorCode::NotImplemented
     );
 }

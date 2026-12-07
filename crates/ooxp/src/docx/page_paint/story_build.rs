@@ -2362,13 +2362,13 @@ pub(super) fn reject_unmeasured_ppr_noops(
     }
     if !matches!(flow.text_align, TextAlign::None) && !parts.is_empty() {
         // Official typo: center/top/bottom is a no-op on measured auto and
-        // atLeast short Hello (240/360/480/600/720 auto; 240/360/480/720/960 atLeast).
-        // On exact line spacing, typo baseline shifts by a measured dy
+        // atLeast short Hello (240/360/480/600/720/800 auto; 240/360/480/720/960
+        // atLeast). On exact line spacing, typo baseline shifts by a measured dy
         // (default 11 pt short Latin). Other line rules stay NI.
         let ok_line = matches!(
             flow.line,
             LineSpacing::Auto {
-                two_hundred_fortieths: 240 | 360 | 480 | 600 | 720
+                two_hundred_fortieths: 240 | 360 | 480 | 600 | 720 | 800
             } | LineSpacing::AtLeast(240 | 360 | 480 | 720 | 960)
                 | LineSpacing::Exact(_)
         );
