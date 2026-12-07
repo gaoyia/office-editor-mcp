@@ -781,9 +781,14 @@ pub(super) fn push_resolved_text(
         return Ok(());
     }
     if vert_align != VertAlign::Baseline
-        && (caps || char_spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen || small_caps)
+        && (has_no_break_hyphen || has_soft_hyphen || small_caps)
     {
         return Err(unsupported());
+    }
+    if vert_align != VertAlign::Baseline && (caps || char_spacing_twip != 0) {
+        // Official caps / spacing + Super/Sub measured at body sizes with
+        // vertAlign script shift table. Unlisted body sizes stay NI.
+        let _ = vert_align_script_shift_twip(sz, vert_align)?;
     }
     if small_caps && (caps || char_spacing_twip != 0 || has_no_break_hyphen || has_soft_hyphen) {
         return Err(unsupported());

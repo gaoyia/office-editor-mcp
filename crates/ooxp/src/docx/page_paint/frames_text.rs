@@ -1025,13 +1025,17 @@ pub(super) fn place_text_row(
     if line.outline
         && (line.frame.is_some()
             || line.list_marker.is_some()
-            || line.vert_align != VertAlign::Baseline
             || line.has_no_break_hyphen
             || line.has_soft_hyphen)
     {
         // Official outline+highlight/spacing/strike/u/w:w/em measured on plain
-        // left Hello. frame / list / vertAlign / hyphen stay NI.
+        // left Hello. frame / list / hyphen stay NI.
         return Err(unsupported());
+    }
+    if line.outline && line.vert_align != VertAlign::Baseline {
+        // Official outline + Super/Sub: same hollow paint at script origin.
+        // Body sizes limited to the vertAlign script-shift table.
+        let _ = vert_align_script_shift_twip(line.sz, line.vert_align)?;
     }
     if first_typo {
         place_list_marker(page, line, typo_left, y, content_w)?;

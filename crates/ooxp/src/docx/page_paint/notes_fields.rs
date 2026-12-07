@@ -1290,11 +1290,12 @@ pub(super) fn parse_plain_rpr(
     if *vert_align != VertAlign::Baseline {
         if matches!(*vert_align, VertAlign::Super | VertAlign::Sub) {
             // Official Super/Sub y-offset is a measured lookup, not every size.
+            // Official caps / spacing + Super/Sub: same script origin (measured).
             let _ = vert_align_script_shift_twip(*sz, *vert_align)?;
         } else if *sz != DEFAULT_SZ {
             return Err(unsupported());
-        }
-        if *caps || *spacing_twip != 0 {
+        } else if *caps || *spacing_twip != 0 {
+            // SameBaseline / other non-script vertAlign + caps/spacing stay NI.
             return Err(unsupported());
         }
         if *italic_set && *italic {
