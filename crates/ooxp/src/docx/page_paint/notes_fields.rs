@@ -1468,8 +1468,11 @@ pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
     }
     let sz_raw = sz.ok_or_else(unsupported)?;
     let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
-    // Official slots measured: 2|4|6|8|12|16|18|20|24|32|40|48 eighths.
-    if !matches!(sz_eighths, 2 | 4 | 6 | 8 | 12 | 16 | 18 | 20 | 24 | 32 | 40 | 48) {
+    // Official slots measured: 2|4|6|8|10|12|14|16|18|20|24|28|32|36|40|48 eighths.
+    if !matches!(
+        sz_eighths,
+        2 | 4 | 6 | 8 | 10 | 12 | 14 | 16 | 18 | 20 | 24 | 28 | 32 | 36 | 40 | 48
+    ) {
         return Err(unsupported());
     }
     let sz_twip = sz_eighths.saturating_mul(20) / 8;
@@ -1477,8 +1480,8 @@ pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
         Some(raw) => raw.parse().map_err(|_| unsupported())?,
         None => 0,
     };
-    // Official space 0|1|2|3|4|5|8|10 pt measured.
-    if !matches!(space_pt, 0 | 1 | 2 | 3 | 4 | 5 | 8 | 10) {
+    // Official space 0|1|2|3|4|5|6|7|8|9|10|12|15 pt measured.
+    if !matches!(space_pt, 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 12 | 15) {
         return Err(unsupported());
     }
     let color_raw = color.unwrap_or("auto");

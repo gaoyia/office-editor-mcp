@@ -3798,7 +3798,7 @@ pub(super) fn demo_word_smallcaps_vert_align_exports() {
 pub(super) fn demo_word_run_bdr_exports() {
     // Official: w:bdr val=single paints a box = typo box inflated by
     // 2*(space_twip+sz_twip), top-left anchored at the typo origin. Measured
-    // body 11-16/18/20/22/24/28; sz 2|4|6|8|12|16|18|20|24|32|40|48; space 0-5|8|10; color auto|rgb; bold/italic/caps;
+    // body 11-16/18/20/22/24/28; sz 2|4|6|8|10|12|14|16|18|20|24|28|32|36|40|48; space 0-10|12|15; color auto|rgb; bold/italic/caps;
     // spacing -20|20|30|40|50|60|70|80|90|99|100|110|120|140|160|180|200|240; w 25|50|60|75|80|90|100|110|120|125|150|175|200|250; strike/ul/hl/outline/em/vanish/Super/Sub; indent/before.
     let src = create_text("run-bdr-src", "Hello");
     for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
@@ -3819,6 +3819,15 @@ pub(super) fn demo_word_run_bdr_exports() {
             ("space1-sz12", r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#),
             ("space3-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="3" w:color="auto"/>"#),
             ("space1-sz2", r#"<w:bdr w:val="single" w:sz="2" w:space="1" w:color="auto"/>"#),
+            ("space6-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="6" w:color="auto"/>"#),
+            ("space7-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="7" w:color="auto"/>"#),
+            ("space9-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="9" w:color="auto"/>"#),
+            ("space12-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="12" w:color="auto"/>"#),
+            ("space15-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="15" w:color="auto"/>"#),
+            ("space1-sz10", r#"<w:bdr w:val="single" w:sz="10" w:space="1" w:color="auto"/>"#),
+            ("space1-sz14", r#"<w:bdr w:val="single" w:sz="14" w:space="1" w:color="auto"/>"#),
+            ("space1-sz28", r#"<w:bdr w:val="single" w:sz="28" w:space="1" w:color="auto"/>"#),
+            ("space1-sz36", r#"<w:bdr w:val="single" w:sz="36" w:space="1" w:color="auto"/>"#),
             ("red", r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="FF0000"/>"#),
             ("bold", r#"<w:b/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("italic", r#"<w:i/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
