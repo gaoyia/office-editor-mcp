@@ -1339,8 +1339,8 @@ pub(super) fn parse_plain_rpr(
         *underline,
         UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
     ) {
-        if !matches!(*sz, 22 | 28 | 32 | 56) {
-            // Official wave / wavyHeavy / wavyDouble slots at 11/14/16/28 pt.
+        if !matches!(*sz, 22 | 28 | 32 | 36 | 56) {
+            // Official wave / wavyHeavy / wavyDouble slots at 11/14/16/18/28 pt.
             return Err(unsupported());
         }
         if *w_scale_pct != 100
@@ -1365,9 +1365,9 @@ pub(super) fn parse_plain_rpr(
             | UnderlineKind::DashLongHeavy
             | UnderlineKind::DashDotHeavy
             | UnderlineKind::DashDotDotHeavy
-    ) && !matches!(*sz, 22 | 28 | 32 | 56)
+    ) && !matches!(*sz, 22 | 28 | 32 | 36 | 56)
     {
-        // Official thick / heavy-dash slots measured at 11/14/16/28 pt.
+        // Official thick / heavy-dash slots measured at 11/14/16/18/28 pt.
         return Err(unsupported());
     }
     // Official ExportAsFixedFormat: strike/dstrike stacked with single, double,
@@ -1382,11 +1382,14 @@ pub(super) fn parse_plain_rpr(
         return Err(unsupported());
     }
     if *strike != StrikeKind::None && *vert_align != VertAlign::Baseline {
-        // Official strike/dstrike + Super/Sub slots measured at body 11/14/28
-        // (Super) and 11 (Sub). SameBaseline and unlisted sizes stay NI.
+        // Official strike/dstrike + Super/Sub slots measured at body
+        // 11/14/15/16/18/20/22/28 (Super) and 11/15 (Sub). SameBaseline / unlisted stay NI.
         let ok = matches!(
             (*sz, *vert_align),
-            (22 | 28 | 56, VertAlign::Super) | (22, VertAlign::Sub)
+            (
+                22 | 28 | 30 | 32 | 36 | 40 | 44 | 56,
+                VertAlign::Super
+            ) | (22 | 30, VertAlign::Sub)
         );
         if !ok {
             return Err(unsupported());
@@ -2482,6 +2485,8 @@ pub(super) fn underline_thick_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
         Ok((1.56, 1.44))
     } else if (pt - 16.0).abs() < 0.01 {
         Ok((1.74, 1.56))
+    } else if (pt - 18.0).abs() < 0.01 {
+        Ok((1.86, 1.56))
     } else if (pt - 28.0).abs() < 0.01 {
         Ok((2.76, 2.4))
     } else {
@@ -2562,10 +2567,16 @@ pub(super) fn strike_slot_pt(sz: u32) -> (f64, f64) {
 /// with measured raise/lower: 11→4pt/1pt, 14→5pt, 28→9.5pt.
 /// Measured body sizes only — do not invent unlisted sizes.
 fn strike_script_slot_pt(body_sz: u32, align: VertAlign) -> Result<(f64, f64), Error> {
+    // Mid/th relative to script typo baseline (measured). Unlisted sizes stay NI.
     match (body_sz, align) {
         (22, VertAlign::Super) => Ok((-1.52, 0.48)),
         (22, VertAlign::Sub) => Ok((-1.60, 0.48)),
         (28, VertAlign::Super) => Ok((-2.04, 0.60)),
+        (30, VertAlign::Super | VertAlign::Sub) => Ok((-2.10, 0.60)),
+        (32, VertAlign::Super) => Ok((-2.28, 0.72)),
+        (36, VertAlign::Super) => Ok((-2.52, 0.72)),
+        (40, VertAlign::Super) => Ok((-2.84, 0.84)),
+        (44, VertAlign::Super) => Ok((-3.14, 0.96)),
         (56, VertAlign::Super) => Ok((-3.94, 1.20)),
         _ => Err(unsupported()),
     }
@@ -2665,6 +2676,8 @@ pub(super) fn wave_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
         Ok((1.80, 0.96))
     } else if (pt - 16.0).abs() < 0.01 {
         Ok((1.335, 1.17))
+    } else if (pt - 18.0).abs() < 0.01 {
+        Ok((1.60, 1.04))
     } else if (pt - 28.0).abs() < 0.01 {
         Ok((2.49, 1.85))
     } else {
@@ -2682,6 +2695,8 @@ pub(super) fn wave_double_slots_pt(sz: u32) -> Result<((f64, f64), (f64, f64)), 
         Ok(((0.94, 0.28), (1.54, 0.28)))
     } else if (pt - 16.0).abs() < 0.01 {
         Ok(((1.095, 0.45), (1.695, 0.45)))
+    } else if (pt - 18.0).abs() < 0.01 {
+        Ok(((1.275, 0.39), (1.875, 0.39)))
     } else if (pt - 28.0).abs() < 0.01 {
         Ok(((1.92, 0.72), (2.88, 0.72)))
     } else {

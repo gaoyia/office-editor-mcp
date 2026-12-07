@@ -1152,9 +1152,9 @@ pub(super) fn place_text_row(
         return Err(unsupported());
     }
     if matches!(line.em, EmKind::Comma | EmKind::Circle)
-        && !(line.sz == DEFAULT_SZ || line.sz == 28 || line.sz == 32 || line.sz == 56)
+        && !(line.sz == DEFAULT_SZ || line.sz == 28 || line.sz == 32 || line.sz == 36 || line.sz == 40 || line.sz == 56)
     {
-        // Official comma/circle measured at 11/14/16/28 pt.
+        // Official comma/circle measured at 11/14/16/18/20/28 pt.
         return Err(unsupported());
     }
     let left_twip = align_text_left(
