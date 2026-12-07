@@ -972,9 +972,8 @@ pub(super) fn push_resolved_text(
         return Err(unsupported());
     }
     if small_caps {
-        if outline {
-            return Err(unsupported());
-        }
+        // Official smallCaps + outline: hollow reduced/uppercase glyphs on the
+        // same baseline (measured). Tab/break stacks stay NI.
         if text.contains('\t')
             || text.contains('\n')
             || text.contains('\u{0c}')
@@ -998,6 +997,7 @@ pub(super) fn push_resolved_text(
             highlight,
             underline,
             strike,
+            outline,
         );
     }
     let text = if caps { apply_caps_ascii(&text)? } else { text };
@@ -1050,6 +1050,7 @@ pub(super) fn push_small_caps_parts(
     highlight: Option<[u8; 3]>,
     underline: UnderlineKind,
     strike: StrikeKind,
+    outline: bool,
 ) -> Result<(), Error> {
     // Official ExportAsFixedFormat typo at 11/16 pt (letter sizes also measured
     // at 14/15/18/20 pt): already-uppercase letters stay at run_sz (ASCII, ÄÖÜ,
@@ -1095,7 +1096,7 @@ pub(super) fn push_small_caps_parts(
             underline,
             strike,
             em: EmKind::None,
-            outline: false,
+            outline,
         });
     };
     for ch in text.chars() {

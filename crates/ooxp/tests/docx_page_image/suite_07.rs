@@ -3679,4 +3679,50 @@ pub(super) fn demo_word_smallcaps_strike_ul_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_smallcaps_bold_italic_outline_exports() {
+    // Official: smallCaps + bold/italic/outline paint reduced/uppercase glyphs
+    // with run face weight/style or hollow stroke on SameBaseline. Body sizes
+    // probed 11/14/16/28 pt. em+smallCaps / caps/spacing+smallCaps stay NI.
+    let src = create_text("sc-face-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("sc-face-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let sc = replace_document_xml(
+            &src,
+            &format!("sc-face-only-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:smallCaps/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, s) = decode_png(&export(&sc, "page:1").unwrap());
+        for (tag, extra) in [
+            ("bold", "<w:b/>"),
+            ("italic", "<w:i/>"),
+            ("outline", "<w:outline/>"),
+            ("bold-outline", "<w:b/><w:outline/>"),
+        ] {
+            let doc = replace_document_xml(
+                &src,
+                &format!("sc-face-{tag}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:smallCaps/>{extra}</w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+            assert_ne!(a, b, "smallCaps+{tag} body {pt}pt differs from plain");
+            assert_ne!(s, b, "smallCaps+{tag} body {pt}pt differs from smallCaps");
+        }
+    }
+}
 

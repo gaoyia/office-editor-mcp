@@ -1307,13 +1307,10 @@ pub(super) fn parse_plain_rpr(
         return Err(unsupported());
     }
     if *small_caps {
+        // Official smallCaps + bold/italic: reduced/uppercase glyphs use the
+        // run face weight/style (SameBaseline ascent match). caps/spacing/vert
+        // stacks stay NI. outline gated in push_resolved_text / forwarded on parts.
         if *caps || *spacing_twip != 0 || *vert_align != VertAlign::Baseline {
-            return Err(unsupported());
-        }
-        if *italic_set && *italic {
-            return Err(unsupported());
-        }
-        if *bold_set && *bold {
             return Err(unsupported());
         }
     }

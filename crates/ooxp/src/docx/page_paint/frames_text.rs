@@ -735,6 +735,7 @@ pub(super) enum MixedSeg {
         highlight: Option<[u8; 3]>,
         underline: UnderlineKind,
         strike: StrikeKind,
+        outline: bool,
     },
     Image {
         left_twip: i64,
@@ -1032,9 +1033,10 @@ pub(super) fn place_text_row(
         // left Hello. frame / list / hyphen stay NI.
         return Err(unsupported());
     }
-    if line.outline && line.vert_align != VertAlign::Baseline {
+    if line.outline && matches!(line.vert_align, VertAlign::Super | VertAlign::Sub) {
         // Official outline + Super/Sub: same hollow paint at script origin.
         // Body sizes limited to the vertAlign script-shift table.
+        // SameBaseline (smallCaps reduced glyphs + outline) needs no script shift.
         let _ = vert_align_script_shift_twip(line.sz, line.vert_align)?;
     }
     if first_typo {
@@ -2056,13 +2058,28 @@ pub(super) fn wrap_mixed_lines(
     dpi: RenderDpi,
 ) -> Result<Vec<MixedLine>, Error> {
     if mixed.parts.iter().any(|part| {
-        matches!(
-            part,
-            InlinePart::Text { em, outline, .. } if *em != EmKind::None || *outline
-        )
+        matches!(part, InlinePart::Text { em, .. } if *em != EmKind::None)
     }) {
-        // Official em=dot or outline on mixed-run packing was not measured.
+        // Official em=dot on mixed-run packing was not measured.
         return Err(unsupported());
+    }
+    if mixed.parts.iter().any(|part| {
+        matches!(part, InlinePart::Text { outline, .. } if *outline)
+    }) {
+        // Official smallCaps + outline packs as Mixed (Baseline + SameBaseline).
+        // Allow outline only on text-only Baseline/SameBaseline short lines.
+        if mixed.parts.iter().any(|part| !matches!(part, InlinePart::Text { .. })) {
+            return Err(unsupported());
+        }
+        if mixed.parts.iter().any(|part| {
+            matches!(
+                part,
+                InlinePart::Text { vert_align, .. }
+                    if !matches!(*vert_align, VertAlign::Baseline | VertAlign::SameBaseline)
+            )
+        }) {
+            return Err(unsupported());
+        }
     }
     let has_vert = mixed.parts.iter().any(|part| {
         matches!(
@@ -2273,6 +2290,7 @@ pub(super) fn wrap_mixed_lines(
                 highlight,
                 underline,
                 strike,
+                outline,
                 ..
             } => {
                 let adv = line_advance_spaced(*line_sz, mixed.line)?;
@@ -2343,6 +2361,7 @@ pub(super) fn wrap_mixed_lines(
                                 highlight: *highlight,
                                 underline: *underline,
                                 strike: *strike,
+                                outline: *outline,
                             });
                             x = x.saturating_add(tw);
                             height = height.max(adv);
@@ -2415,6 +2434,7 @@ pub(super) fn place_mixed_line(
                 highlight,
                 underline,
                 strike,
+                outline,
                 ..
             } => {
                 if let Some(fill) = highlight {
@@ -2486,7 +2506,7 @@ pub(super) fn place_mixed_line(
                     w_scale_pct: *w_scale_pct,
                     underline: *underline,
                     strike: *strike,
-                    outline: false,
+                    outline: *outline,
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,
