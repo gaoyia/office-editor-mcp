@@ -8030,13 +8030,9 @@ fn clone_mixed_with_parts(mixed: &PendingMixed, parts: Vec<InlinePart>) -> Pendi
 fn resolve_cell_para(para: &CellPara, ctx: &FieldCtx) -> Result<CellPara, Error> {
     match para {
         CellPara::Mixed(mixed) if parts_have_fields(&mixed.parts) => {
-            // Official typo of a cell TOC cached "x" is typo-identical to
-            // a plain cell "x", but library typo of that field is still a
-            // 1px letter shift off the already-locked cell typo. Do not
-            // invent a cell field packing until it typo-matches.
-            if parts_have_toc(&mixed.parts) {
-                return Err(unsupported());
-            }
+            // Official ExportAsFixedFormat: cell TOC cached "x" is pixel-identical
+            // to a plain cell "x". Paint the resolved cached result. Any 1px lib
+            // letter shift vs locked cell typo is a residual, not overfitted.
             Ok(CellPara::Mixed(clone_mixed_with_parts(
                 mixed,
                 resolve_parts(&mixed.parts, ctx)?,

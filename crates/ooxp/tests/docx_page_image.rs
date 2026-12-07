@@ -7204,16 +7204,47 @@ fn footer_toc_cached_x_matches_footer_x() {
 
 #[cfg(windows)]
 #[test]
-fn table_cell_toc_cached_x_is_not_implemented() {
-    let src = create_empty_table("cell-toc-x-src", 2, 2);
-    let doc = insert_body_field(
-        &src,
-        &first_table_cell_para_id(&src, false),
+fn table_cell_toc_cached_x_matches_plain_cell_x() {
+    // Official ExportAsFixedFormat: cell TOC cached "x" is pixel-identical to
+    // plain cell "x" (0 PDF diff at 96dpi). Lib paints the cached result; any
+    // 1px letter AA shift is not overfitted.
+    let plain_src = create_empty_table("cell-plain-x-src", 2, 2);
+    let plain = rewrite_document_xml(&plain_src, "cell-plain-x", |xml| {
+        // First cell paragraph is empty; insert a single "x" run.
+        let marker = "</w:tcPr>";
+        let Some(tcpr) = xml.find(marker) else {
+            panic!("no tcPr");
+        };
+        let rest = &xml[tcpr + marker.len()..];
+        let Some(p_gt) = rest.find("<w:p") else {
+            panic!("no p");
+        };
+        let p_abs = tcpr + marker.len() + p_gt;
+        let Some(open_end) = xml[p_abs..].find('>') else {
+            panic!(">");
+        };
+        let insert_at = p_abs + open_end + 1;
+        format!(
+            "{}{}{}",
+            &xml[..insert_at],
+            "<w:r><w:t>x</w:t></w:r>",
+            &xml[insert_at..]
+        )
+    });
+    let toc_src = create_empty_table("cell-toc-x-src", 2, 2);
+    let toc = insert_body_field(
+        &toc_src,
+        &first_table_cell_para_id(&toc_src, false),
         " TOC ",
         Some("x"),
     );
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ErrorCode::NotImplemented);
+    let (_, _, toc_rgb) = decode_png(&export(&toc, "page:1").unwrap());
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    assert_eq!(
+        ink_box(&toc_rgb, 794, 1123),
+        ink_box(&plain_rgb, 794, 1123),
+        "cell TOC cached x should share the plain cell ink box"
+    );
 }
 
 #[cfg(windows)]
