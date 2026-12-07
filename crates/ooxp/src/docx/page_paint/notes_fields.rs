@@ -1284,12 +1284,9 @@ pub(super) fn parse_plain_rpr(
             return Err(unsupported());
         }
     }
-    if *vanish && (*caps || *spacing_twip != 0 || *small_caps)
-    {
-        // Official vanish omits the run (including Super/Sub); caps/spacing/smallCaps
-        // stacks with vanish stay NI.
-        return Err(unsupported());
-    }
+    // vanish+caps/spacing/smallCaps: official omits the whole run (blank =
+    // vanish alone), same as vanish+Super/Sub/strike/bdr. Gate removed after
+    // official Export blank matrix at body 11/14/16/28.
     if *small_caps {
         // Official smallCaps + bold/italic: reduced/uppercase glyphs use the
         // run face weight/style (SameBaseline ascent match). caps/spacing/vert

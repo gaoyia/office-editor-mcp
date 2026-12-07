@@ -3607,8 +3607,8 @@ pub(super) fn demo_word_caps_strike_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_vanish_vert_align_exports() {
-    // Official: vanish omits the run even with Super/Sub (pixel-identical to
-    // vanish alone / empty of that run). caps/spacing/smallCaps + vanish stay NI.
+    // Official: vanish omits the run even with Super/Sub/caps/spacing/smallCaps
+    // (pixel-identical to vanish alone / empty of that run).
     let src = create_text("vanish-vert-src", "Hello");
     let plain = create_text("vanish-vert-plain", "Hello");
     let vanish = replace_document_xml(
@@ -3639,6 +3639,11 @@ pub(super) fn demo_word_vanish_vert_align_exports() {
         ("dstrike", r#"<w:dstrike/>"#),
         ("ww150", r#"<w:w w:val="150"/>"#),
         ("strike-bdr", r#"<w:strike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+        ("caps", r#"<w:caps/>"#),
+        ("spc120", r#"<w:spacing w:val="120"/>"#),
+        ("spc-20", r#"<w:spacing w:val="-20"/>"#),
+        ("smallcaps", r#"<w:smallCaps/>"#),
+        ("caps-spc120", r#"<w:caps/><w:spacing w:val="120"/>"#),
     ] {
         let doc = replace_document_xml(
             &src,
