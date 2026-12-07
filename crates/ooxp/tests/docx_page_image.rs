@@ -11820,13 +11820,76 @@ fn subscript_at_28pt_paints_eighteen_point_and_lowered() {
 
 #[cfg(windows)]
 #[test]
-fn superscript_at_15pt_is_not_implemented() {
-    // Official Super/Sub y-offset was measured at 11/14/16/18/20/22/28 pt only.
-    // Unmeasured sizes stay NI; do not interpolate the table.
+fn superscript_at_15pt_paints_smaller_and_raised() {
+    // Official 15 pt: script size floor(30*66/100)=19 hp (9.5 pt), typo-identical
+    // to plain 9.5 pt; baseline raised 5.5 pt (110 twip). Measured ExportAsFixedFormat
+    // PDF origins; do not interpolate from neighboring table rows.
     let src = create_text("super-15pt-src", "Hello");
     let doc = with_sz_vert_align(&src, "super-15pt", 30, "superscript");
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 126, 96);
+    let base = with_sz_plain(
+        &create_text("super-15pt-base-src", "Hello"),
+        "super-15pt-base",
+        30,
+    );
+    let script = with_sz_plain(
+        &create_text("super-15pt-script-src", "Hello"),
+        "super-15pt-script",
+        19,
+    );
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, _, script_rgb) = decode_png(&export(&script, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, sw, sh) = ink_box(&rgb, 794, 1123);
+    let (_, _, rw, rh) = ink_box(&script_rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        b_bot > s_bot + 3,
+        "15 pt superscript should be raised ~5.5 pt, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert!(
+        b_bot <= s_bot + 11,
+        "do not use footnote line-top placement, base_bot={b_bot} super_bot={s_bot}"
+    );
+    assert_eq!(
+        (sw, sh),
+        (rw, rh),
+        "15 pt script glyphs should typo-match plain 9.5 pt, script=({sw},{sh}) plain9p5=({rw},{rh})"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn subscript_at_15pt_paints_smaller_and_lowered() {
+    // Official 15 pt: same 9.5 pt glyphs; typo baseline lowered 1.5 pt (30 twip).
+    let src = create_text("sub-15pt-src", "Hello");
+    let doc = with_sz_vert_align(&src, "sub-15pt", 30, "subscript");
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 132, 96);
+    let base = with_sz_plain(
+        &create_text("sub-15pt-base-src", "Hello"),
+        "sub-15pt-base",
+        30,
+    );
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let (_, by, _, bh) = ink_box(&base_rgb, 794, 1123);
+    let (_, sy, _, sh) = ink_box(&rgb, 794, 1123);
+    let b_bot = by + bh;
+    let s_bot = sy + sh;
+    assert!(
+        s_bot >= b_bot,
+        "15 pt subscript ink should not be raised, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        s_bot <= b_bot + 6,
+        "15 pt subscript lower is ~1.5 pt, base_bot={b_bot} sub_bot={s_bot}"
+    );
+    assert!(
+        sh + 1 < bh,
+        "script glyphs should be smaller than the 15 pt body, body_h={bh} script_h={sh}"
+    );
 }
 
 #[cfg(windows)]

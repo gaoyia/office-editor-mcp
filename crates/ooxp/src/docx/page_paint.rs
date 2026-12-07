@@ -7069,7 +7069,7 @@ enum EmKind {
 }
 
 /// Official ExportAsFixedFormat typo baseline shift for superscript/subscript,
-/// in twips (raise, lower). Measured at 11/14/16/18/20/22/28 pt. The y-offset
+/// in twips (raise, lower). Measured at 11/14/15/16/18/20/22/28 pt. The y-offset
 /// is not a single linear rule, so unmeasured body sizes stay NI. Values are
 /// 10-twip steps matching the already-landed 11 pt 80/20 packing; official PDF
 /// origins sit within 1 twip of these (sub-pixel at 96 dpi).
@@ -7077,6 +7077,7 @@ fn vert_align_script_shift_twip(body_sz: u32, align: VertAlign) -> Result<i64, E
     let (raise, lower) = match body_sz {
         22 => (VERT_ALIGN_SUPER_RAISE_TWIP, VERT_ALIGN_SUB_LOWER_TWIP),
         28 => (100, 20),
+        30 => (110, 30),
         32 => (100, 30),
         36 => (120, 40),
         40 => (130, 40),
