@@ -294,9 +294,10 @@ pub(super) fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error>
         (Some(y), None) => (y, FrameYAlign::Offset),
         // Official typo of y=0 + yAlign=top is typo-identical to y.
         (Some(y), Some("top")) => (y, FrameYAlign::Offset),
-        // Official typo: when both y and yAlign=center are set, typo follows y
-        // (same precedence as x over xAlign). Do not invent y + bottom/outside.
+        // Official typo: when both y and yAlign=center/bottom are set, typo
+        // follows y (same precedence as x over xAlign). outside stays NI.
         (Some(y), Some("center")) => (y, FrameYAlign::Offset),
+        (Some(y), Some("bottom")) => (y, FrameYAlign::Offset),
         (None, Some("top")) => (0, FrameYAlign::Offset),
         (None, Some("inline")) => (0, FrameYAlign::Inline),
         (None, Some("inside")) => (0, FrameYAlign::Inside),
@@ -968,11 +969,11 @@ pub(super) fn text_align_dy_twip(line: &PendingText) -> Result<i64, Error> {
         // Official 96 dpi ink of center/top/bottom on measured auto and
         // atLeast short Hello is byte-identical to the same spacing without
         // textAlignment (PDF text origin may drift 0.12 pt; do not invent a
-        // shift). Measured: auto 240/360/480/600; atLeast 240/480/720/960.
+        // shift). Measured: auto 240/360/480/600/720; atLeast 240/360/480/720/960.
         LineSpacing::Auto {
-            two_hundred_fortieths: 240 | 360 | 480 | 600,
+            two_hundred_fortieths: 240 | 360 | 480 | 600 | 720,
         }
-        | LineSpacing::AtLeast(240 | 480 | 720 | 960) => Ok(0),
+        | LineSpacing::AtLeast(240 | 360 | 480 | 720 | 960) => Ok(0),
         LineSpacing::Exact(_) => Ok(match line.text_align {
             TextAlign::None => 0,
             TextAlign::Top => TEXT_ALIGN_TOP_DY_TWIP,

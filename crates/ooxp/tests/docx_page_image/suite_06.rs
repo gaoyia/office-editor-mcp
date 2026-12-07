@@ -1503,14 +1503,6 @@ pub(super) fn framepr_unmeasured_align_stacks_stay_ni() {
             ),
         ),
         (
-            "y-and-yalign-bottom",
-            concat!(
-                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
-                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0" w:yAlign="bottom""#,
-                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
-            ),
-        ),
-        (
             "xalign-outside-text",
             concat!(
                 r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
@@ -1585,6 +1577,14 @@ pub(super) fn framepr_hrule_and_both_align_noops_match_around() {
             concat!(
                 r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
                 r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0" w:yAlign="top""#,
+                r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+            ),
+        ),
+        (
+            "y-and-yalign-bottom",
+            concat!(
+                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0" w:yAlign="bottom""#,
                 r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
             ),
         ),

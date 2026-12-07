@@ -987,7 +987,7 @@ pub(super) fn text_alignment_on_auto360_and_atleast720_is_noop() {
 #[cfg(windows)]
 #[test]
 pub(super) fn text_alignment_auto600_and_atleast240_are_noop() {
-    // Official Export: center on auto 600 / atLeast 240 is byte-identical to
+    // Official Export: center/top on measured auto/atLeast is byte-identical to
     // the same spacing without textAlignment (0 PDF diff).
     let src = create_text("talign-more-noop-src", "Hello");
     for (tag, with_align, without) in [
@@ -997,9 +997,24 @@ pub(super) fn text_alignment_auto600_and_atleast240_are_noop() {
             r#"<w:spacing w:line="600" w:lineRule="auto"/>"#,
         ),
         (
+            "auto-720",
+            r#"<w:spacing w:line="720" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+            r#"<w:spacing w:line="720" w:lineRule="auto"/>"#,
+        ),
+        (
+            "auto-720-top",
+            r#"<w:spacing w:line="720" w:lineRule="auto"/><w:textAlignment w:val="top"/>"#,
+            r#"<w:spacing w:line="720" w:lineRule="auto"/>"#,
+        ),
+        (
             "atleast-240",
             r#"<w:spacing w:line="240" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
             r#"<w:spacing w:line="240" w:lineRule="atLeast"/>"#,
+        ),
+        (
+            "atleast-360",
+            r#"<w:spacing w:line="360" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
+            r#"<w:spacing w:line="360" w:lineRule="atLeast"/>"#,
         ),
     ] {
         let a = inject_ppr_child(&src, &format!("talign-{tag}-center"), with_align);
@@ -1034,13 +1049,13 @@ pub(super) fn text_alignment_unmeasured_stacks_stay_ni() {
         "non-default sz exact + textAlignment stays NI"
     );
     // Unmeasured auto values stay NI.
-    let auto720 = inject_ppr_child(
+    let auto800 = inject_ppr_child(
         &src,
-        "talign-auto720-center",
-        r#"<w:spacing w:line="720" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+        "talign-auto800-center",
+        r#"<w:spacing w:line="800" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
     );
     assert_eq!(
-        export(&auto720, "page:1").unwrap_err().code(),
+        export(&auto800, "page:1").unwrap_err().code(),
         ooxp::ErrorCode::NotImplemented
     );
 }
