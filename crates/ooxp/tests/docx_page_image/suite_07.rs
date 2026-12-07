@@ -2069,12 +2069,12 @@ pub(super) fn unknown_underline_style_stays_ni() {
 #[cfg(windows)]
 #[test]
 pub(super) fn unmeasured_double_underline_size_stays_ni() {
-    // Official double slots include 11/12/14/15/16/18/20/22/24/28/36 pt;
+    // Official double slots include 11-16/18/20/22/24/26/28/30/32/36 pt;
     // unlisted half-point sizes stay NI (do not invent a fit).
     let src = demo_word_typo_doc(
-        "demo-word-ul-double-13",
+        "demo-word-ul-double-34",
         json!([
-            { "text": "Hello", "underline": "double", "sz": 26 }
+            { "text": "Hello", "underline": "double", "sz": 68 }
         ]),
     );
     let err = export(&src, "page:1").unwrap_err();
@@ -2227,13 +2227,13 @@ pub(super) fn demo_word_underline_thick_and_dash_styles_export() {
 #[cfg(windows)]
 #[test]
 pub(super) fn unmeasured_thick_underline_size_stays_ni() {
-    // Official thick slots: 11/14/16/18/20/22/24/28 pt. Unlisted sizes stay NI.
-    let src = create_text("ul-thick-26-ni-src", "Hello");
+    // Official thick slots: 11-16/18/20/22/24/26/28/30/32 pt. Unlisted sizes stay NI.
+    let src = create_text("ul-thick-34-ni-src", "Hello");
     let doc = replace_document_xml(
         &src,
-        "ul-thick-26-ni",
+        "ul-thick-34-ni",
         "<w:r><w:t>Hello</w:t></w:r>",
-        r#"<w:r><w:rPr><w:sz w:val="52"/><w:szCs w:val="52"/><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:sz w:val="68"/><w:szCs w:val="68"/><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
     assert_eq!(
         export(&doc, "page:1").unwrap_err().code(),
@@ -2284,13 +2284,13 @@ pub(super) fn demo_word_underline_heavy_and_wavy_styles_export() {
 #[cfg(windows)]
 #[test]
 pub(super) fn unmeasured_heavy_underline_size_stays_ni() {
-    // Official heavy/wave slots: 11/14/16/18/20/22/24/28 pt. Unlisted sizes stay NI.
-    let src = create_text("ul-heavy-26-ni-src", "Hello");
+    // Official heavy/wave slots: 11-16/18/20/22/24/26/28/30/32 pt. Unlisted sizes stay NI.
+    let src = create_text("ul-heavy-34-ni-src", "Hello");
     let doc = replace_document_xml(
         &src,
-        "ul-dottedHeavy-26-ni",
+        "ul-dottedHeavy-34-ni",
         "<w:r><w:t>Hello</w:t></w:r>",
-        r#"<w:r><w:rPr><w:sz w:val="52"/><w:szCs w:val="52"/><w:u w:val="dottedHeavy"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:sz w:val="68"/><w:szCs w:val="68"/><w:u w:val="dottedHeavy"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
     assert_eq!(
         export(&doc, "page:1").unwrap_err().code(),
@@ -2298,9 +2298,9 @@ pub(super) fn unmeasured_heavy_underline_size_stays_ni() {
     );
     let wavy26 = replace_document_xml(
         &src,
-        "ul-wavyDouble-26-ni",
+        "ul-wavyDouble-34-ni",
         "<w:r><w:t>Hello</w:t></w:r>",
-        r#"<w:r><w:rPr><w:sz w:val="52"/><w:szCs w:val="52"/><w:u w:val="wavyDouble"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:sz w:val="68"/><w:szCs w:val="68"/><w:u w:val="wavyDouble"/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
     assert_eq!(
         export(&wavy26, "page:1").unwrap_err().code(),
@@ -2685,15 +2685,15 @@ pub(super) fn demo_word_strike_underline_highlight_spacing_export() {
 #[cfg(windows)]
 #[test]
 pub(super) fn unmeasured_strike_underline_stacks_stay_ni() {
-    // Unlisted double size (13 pt) and em+strike+ul+scale stacks stay NI.
-    let double13 = demo_word_typo_doc(
-        "demo-word-strike-double-13",
+    // Unlisted double size (34 pt) and em+strike+ul+scale stacks stay NI.
+    let double34 = demo_word_typo_doc(
+        "demo-word-strike-double-34",
         json!([
-            { "text": "Hello", "strike": true, "underline": "double", "sz": 26 }
+            { "text": "Hello", "strike": true, "underline": "double", "sz": 68 }
         ]),
     );
     assert_eq!(
-        export(&double13, "page:1").unwrap_err().code(),
+        export(&double34, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented
     );
     let src = create_text("ul-strike-em-scale-src", "Hello");
@@ -3217,3 +3217,93 @@ pub(super) fn demo_word_ul_em_20_22_exports() {
         }
     }
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ul_em_double_more_sizes_exports() {
+    // Official: thick/heavy/wave + em comma/circle at 12/13/15/26/30/32 pt;
+    // double underline at 13/26/30/32 pt. Unlisted sizes stay NI.
+    let src = create_text("ul-em-more-src", "Hello");
+    for (pt, sz) in [
+        (12u32, 24u32),
+        (13, 26),
+        (15, 30),
+        (26, 52),
+        (30, 60),
+        (32, 64),
+    ] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("plain-more-{pt}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (w, _, p) = decode_png(&export(&plain, "page:1").unwrap());
+        for (tag, val) in [
+            ("thick", "thick"),
+            ("wave", "wave"),
+            ("wavyHeavy", "wavyHeavy"),
+            ("wavyDouble", "wavyDouble"),
+            ("dottedHeavy", "dottedHeavy"),
+        ] {
+            let doc = replace_document_xml(
+                &src,
+                &format!("ul-{tag}-more-{pt}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:u w:val="{val}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+            assert_ne!(rgb, p, "{tag}@{pt} should differ from plain");
+        }
+        // Comma@30/32 stays NI (Yu Gothic U+3001 paints no ink in our face path).
+        let em_cases: &[&str] = if matches!(pt, 30 | 32) {
+            &["circle"]
+        } else {
+            &["comma", "circle"]
+        };
+        for em in em_cases {
+            let marked = replace_document_xml(
+                &src,
+                &format!("em-{em}-more-{pt}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:em w:val="{em}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, b) = decode_png(&export(&marked, "page:1").unwrap());
+            assert_ne!(b, p, "em {em}@{pt} adds mark ink");
+            let (_, py, _, ph) = ink_box(&p, w, 1123);
+            let (_, my, _, mh) = ink_box(&b, w, 1123);
+            assert!(mh >= ph, "em {em}@{pt} ink height {mh} vs {ph}");
+            if *em == "comma" {
+                assert!(my < py, "comma marks above letters @{pt}");
+            }
+        }
+    }
+    for (pt, sz) in [(13u32, 26u32), (26, 52), (30, 60), (32, 64)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("plain-dbl-{pt}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let doc = replace_document_xml(
+            &src,
+            &format!("ul-double-more-{pt}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:u w:val="double"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_ne!(a, b, "double@{pt} should differ from plain");
+    }
+}
+

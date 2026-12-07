@@ -1339,8 +1339,8 @@ pub(super) fn parse_plain_rpr(
         *underline,
         UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
     ) {
-        if !matches!(*sz, 22 | 28 | 32 | 36 | 40 | 44 | 48 | 56) {
-            // Official wave / wavyHeavy / wavyDouble slots at 11/14/16/18/20/22/24/28 pt.
+        if !matches!(*sz, 22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64) {
+            // Official wave family slots at 11-16/18/20/22/24/26/28/30/32 pt.
             return Err(unsupported());
         }
         if *w_scale_pct != 100
@@ -1353,7 +1353,7 @@ pub(super) fn parse_plain_rpr(
         }
     }
     if *underline == UnderlineKind::Double
-            && !matches!(*sz, 22 | 24 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 56 | 72)
+            && !matches!(*sz, 22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64 | 72)
         {
             return Err(unsupported());
         }
@@ -1365,9 +1365,9 @@ pub(super) fn parse_plain_rpr(
             | UnderlineKind::DashLongHeavy
             | UnderlineKind::DashDotHeavy
             | UnderlineKind::DashDotDotHeavy
-    ) && !matches!(*sz, 22 | 28 | 32 | 36 | 40 | 44 | 48 | 56)
+    ) && !matches!(*sz, 22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64)
     {
-        // Official thick / heavy-dash slots measured at 11/14/16/18/20/22/24/28 pt.
+        // Official thick / heavy-dash slots at 11-16/18/20/22/24/26/28/30/32 pt.
         return Err(unsupported());
     }
     // Official ExportAsFixedFormat: strike/dstrike stacked with single, double,
@@ -2481,7 +2481,13 @@ pub(super) fn underline_thick_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
     let pt = f64::from(sz) / 2.0;
     if (pt - 11.0).abs() < 0.01 {
         Ok((1.268, 1.344))
+    } else if (pt - 12.0).abs() < 0.01 {
+        Ok((1.46, 1.44))
+    } else if (pt - 13.0).abs() < 0.01 {
+        Ok((1.44, 1.44))
     } else if (pt - 14.0).abs() < 0.01 {
+        Ok((1.56, 1.44))
+    } else if (pt - 15.0).abs() < 0.01 {
         Ok((1.56, 1.44))
     } else if (pt - 16.0).abs() < 0.01 {
         Ok((1.74, 1.56))
@@ -2493,8 +2499,14 @@ pub(super) fn underline_thick_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
         Ok((2.28, 1.92))
     } else if (pt - 24.0).abs() < 0.01 {
         Ok((2.46, 2.04))
+    } else if (pt - 26.0).abs() < 0.01 {
+        Ok((2.7, 2.28))
     } else if (pt - 28.0).abs() < 0.01 {
         Ok((2.76, 2.4))
+    } else if (pt - 30.0).abs() < 0.01 {
+        Ok((3.0, 2.64))
+    } else if (pt - 32.0).abs() < 0.01 {
+        Ok((3.18, 2.76))
     } else {
         Err(unsupported())
     }
@@ -2629,10 +2641,18 @@ pub(super) fn underline_double_slots_pt(sz: u32) -> Result<((f64, f64), (f64, f6
         ((1.56, 0.72), (3.24, 0.72))
     } else if (pt - 22.0).abs() < 0.01 {
         ((1.68, 0.72), (3.60, 0.72))
+    } else if (pt - 13.0).abs() < 0.01 {
+        ((0.96, 0.48), (2.4, 0.48))
     } else if (pt - 24.0).abs() < 0.01 {
         ((1.86, 0.84), (3.90, 0.84))
+    } else if (pt - 26.0).abs() < 0.01 {
+        ((1.98, 0.84), (4.26, 0.84))
     } else if (pt - 28.0).abs() < 0.01 {
         ((2.04, 0.96), (4.44, 0.96))
+    } else if (pt - 30.0).abs() < 0.01 {
+        ((2.16, 0.96), (4.8, 0.96))
+    } else if (pt - 32.0).abs() < 0.01 {
+        ((2.34, 1.08), (5.1, 1.08))
     } else if (pt - 36.0).abs() < 0.01 {
         ((2.64, 1.2), (5.88, 1.2))
     } else {
@@ -2684,8 +2704,14 @@ pub(super) fn wave_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
     let pt = f64::from(sz) / 2.0;
     if (pt - 11.0).abs() < 0.01 {
         Ok((0.97, 0.74))
+    } else if (pt - 12.0).abs() < 0.01 {
+        Ok((1.245, 1.01))
+    } else if (pt - 13.0).abs() < 0.01 {
+        Ok((1.12, 0.88))
     } else if (pt - 14.0).abs() < 0.01 {
         Ok((1.80, 0.96))
+    } else if (pt - 15.0).abs() < 0.01 {
+        Ok((1.18, 1.0))
     } else if (pt - 16.0).abs() < 0.01 {
         Ok((1.335, 1.17))
     } else if (pt - 18.0).abs() < 0.01 {
@@ -2696,8 +2722,14 @@ pub(super) fn wave_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
         Ok((1.86, 1.32))
     } else if (pt - 24.0).abs() < 0.01 {
         Ok((1.945, 1.63))
+    } else if (pt - 26.0).abs() < 0.01 {
+        Ok((2.34, 1.56))
     } else if (pt - 28.0).abs() < 0.01 {
         Ok((2.49, 1.85))
+    } else if (pt - 30.0).abs() < 0.01 {
+        Ok((2.46, 1.8))
+    } else if (pt - 32.0).abs() < 0.01 {
+        Ok((2.52, 2.16))
     } else {
         Err(unsupported())
     }
@@ -2709,7 +2741,13 @@ pub(super) fn wave_double_slots_pt(sz: u32) -> Result<((f64, f64), (f64, f64)), 
     let pt = f64::from(sz) / 2.0;
     if (pt - 11.0).abs() < 0.01 {
         Ok(((0.75, 0.29), (1.24, 0.27)))
+    } else if (pt - 12.0).abs() < 0.01 {
+        Ok(((0.885, 0.29), (1.485, 0.29)))
+    } else if (pt - 13.0).abs() < 0.01 {
+        Ok(((0.84, 0.24), (1.44, 0.24)))
     } else if (pt - 14.0).abs() < 0.01 {
+        Ok(((0.94, 0.28), (1.54, 0.28)))
+    } else if (pt - 15.0).abs() < 0.01 {
         Ok(((0.94, 0.28), (1.54, 0.28)))
     } else if (pt - 16.0).abs() < 0.01 {
         Ok(((1.095, 0.45), (1.695, 0.45)))
@@ -2721,8 +2759,14 @@ pub(super) fn wave_double_slots_pt(sz: u32) -> Result<((f64, f64), (f64, f64)), 
         Ok(((1.525, 0.55), (2.245, 0.55)))
     } else if (pt - 24.0).abs() < 0.01 {
         Ok(((1.62, 0.6), (2.46, 0.6)))
+    } else if (pt - 26.0).abs() < 0.01 {
+        Ok(((1.875, 0.63), (2.715, 0.63)))
     } else if (pt - 28.0).abs() < 0.01 {
         Ok(((1.92, 0.72), (2.88, 0.72)))
+    } else if (pt - 30.0).abs() < 0.01 {
+        Ok(((2.005, 0.79), (2.965, 0.79)))
+    } else if (pt - 32.0).abs() < 0.01 {
+        Ok(((2.08, 0.88), (3.16, 0.88)))
     } else {
         Err(unsupported())
     }

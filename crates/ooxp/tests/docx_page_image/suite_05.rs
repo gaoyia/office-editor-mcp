@@ -1620,12 +1620,12 @@ pub(super) fn em_comma_circle_italic_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn em_comma_unmeasured_size_stays_ni() {
-    // Official comma/circle: 11/14/16/18/20/22/24/28 pt. Unlisted sizes stay NI.
-    let src = create_text("em-comma-26-src", "Hello");
-    let sized = rewrite_document_xml(&src, "em-comma-26", |xml| {
+    // Official comma through 26 pt (30/32 NI: no ink); circle through 32. Unlisted stay NI.
+    let src = create_text("em-comma-34-src", "Hello");
+    let sized = rewrite_document_xml(&src, "em-comma-34", |xml| {
         xml.replacen(
             "<w:t>Hello</w:t>",
-            r#"<w:rPr><w:sz w:val="52"/><w:szCs w:val="52"/><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t>"#,
+            r#"<w:rPr><w:sz w:val="68"/><w:szCs w:val="68"/><w:em w:val="comma"/></w:rPr><w:t>Hello</w:t>"#,
             1,
         )
     });

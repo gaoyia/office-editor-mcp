@@ -1151,10 +1151,43 @@ pub(super) fn place_text_row(
         // para chrome / hyphen stacks stay NI.
         return Err(unsupported());
     }
-    if matches!(line.em, EmKind::Comma | EmKind::Circle)
-        && !(line.sz == DEFAULT_SZ || line.sz == 28 || line.sz == 32 || line.sz == 36 || line.sz == 40 || line.sz == 44 || line.sz == 48 || line.sz == 56)
-    {
-        // Official comma/circle measured at 11/14/16/18/20/22/24/28 pt.
+    let em_ok = match line.em {
+        EmKind::Comma => matches!(
+            line.sz,
+            DEFAULT_SZ
+                | 24
+                | 26
+                | 28
+                | 30
+                | 32
+                | 36
+                | 40
+                | 44
+                | 48
+                | 52
+                | 56
+        ),
+        EmKind::Circle => matches!(
+            line.sz,
+            DEFAULT_SZ
+                | 24
+                | 26
+                | 28
+                | 30
+                | 32
+                | 36
+                | 40
+                | 44
+                | 48
+                | 52
+                | 56
+                | 60
+                | 64
+        ),
+        _ => true,
+    };
+    if matches!(line.em, EmKind::Comma | EmKind::Circle) && !em_ok {
+        // Comma Yu Gothic U+3001 paints no ink at 30/32 pt here; keep NI.
         return Err(unsupported());
     }
     let left_twip = align_text_left(

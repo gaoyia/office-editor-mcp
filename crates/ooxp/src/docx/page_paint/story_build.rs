@@ -801,15 +801,15 @@ pub(super) fn push_resolved_text(
     if matches!(
         underline,
         UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
-    ) && !matches!(sz, 22 | 28 | 32 | 36 | 40 | 44 | 48 | 56)
+    ) && !matches!(sz, 22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64)
     {
-        // Official wave / wavyHeavy / wavyDouble slots at 11/14/16/18/20/22/24/28 pt.
+        // Official wave family slots at 11-16/18/20/22/24/26/28/30/32 pt.
         return Err(unsupported());
     }
     // Official double underline slots were measured at
-    // 11/12/14/16/18/20/22/24/28/36 pt (half-point sz table). Unlisted sizes stay NI.
+    // 11/12/13/14/15/16/18/20/22/24/26/28/30/32/36 pt (half-point sz table). Unlisted stay NI.
     if underline == UnderlineKind::Double
-        && !matches!(sz, 22 | 24 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 56 | 72)
+        && !matches!(sz, 22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64 | 72)
     {
         return Err(unsupported());
     }
@@ -821,9 +821,9 @@ pub(super) fn push_resolved_text(
             | UnderlineKind::DashLongHeavy
             | UnderlineKind::DashDotHeavy
             | UnderlineKind::DashDotDotHeavy
-    ) && !matches!(sz, 22 | 28 | 32 | 36 | 40 | 44 | 48 | 56)
+    ) && !matches!(sz, 22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64)
     {
-        // Official thick / heavy-dash slots measured at 11/14/16/18/20/22/24/28 pt.
+        // Official thick / heavy-dash slots at 11-16/18/20/22/24/26/28/30/32 pt.
         return Err(unsupported());
     }
     if matches!(
@@ -924,10 +924,44 @@ pub(super) fn push_resolved_text(
         // hyphen / smallCaps stacks stay NI.
         return Err(unsupported());
     }
-    if matches!(em, EmKind::Comma | EmKind::Circle)
-        && !(sz == DEFAULT_SZ || sz == 28 || sz == 32 || sz == 36 || sz == 40 || sz == 44 || sz == 48 || sz == 56)
-    {
-        // Official comma/circle measured at 11/14/16/18/20/22/24/28 pt.
+    // Comma Yu Gothic U+3001 currently paints no ink at 30/32 pt in our face
+    // path (lib==plain); keep those NI. Circle measured through 32 pt.
+    let em_ok = match em {
+        EmKind::Comma => matches!(
+            sz,
+            DEFAULT_SZ
+                | 24
+                | 26
+                | 28
+                | 30
+                | 32
+                | 36
+                | 40
+                | 44
+                | 48
+                | 52
+                | 56
+        ),
+        EmKind::Circle => matches!(
+            sz,
+            DEFAULT_SZ
+                | 24
+                | 26
+                | 28
+                | 30
+                | 32
+                | 36
+                | 40
+                | 44
+                | 48
+                | 52
+                | 56
+                | 60
+                | 64
+        ),
+        _ => true,
+    };
+    if matches!(em, EmKind::Comma | EmKind::Circle) && !em_ok {
         return Err(unsupported());
     }
     if small_caps {
