@@ -2528,6 +2528,8 @@ pub(super) fn push_pending_float_text(
         bold: line.bold,
         italic: line.italic,
         super_script: false,
+        vert_align: line.vert_align,
+        body_sz: line.sz,
         char_spacing_twip: line.char_spacing_twip,
         w_scale_pct: line.w_scale_pct,
         underline: UnderlineKind::None,

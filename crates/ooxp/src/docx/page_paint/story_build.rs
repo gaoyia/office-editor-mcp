@@ -862,10 +862,19 @@ pub(super) fn push_resolved_text(
         // spacing, or em (measured). hyphen stacks stay NI.
         return Err(unsupported());
     }
-    if strike != StrikeKind::None
-        && (w_scale_pct != 100 || caps || small_caps || vert_align != VertAlign::Baseline || vanish)
+    if strike != StrikeKind::None && (w_scale_pct != 100 || caps || small_caps || vanish)
     {
         return Err(unsupported());
+    }
+    if strike != StrikeKind::None && vert_align != VertAlign::Baseline {
+        // Official strike/dstrike + Super/Sub: body 11/14/28 Super, 11 Sub.
+        let ok = matches!(
+            (sz, vert_align),
+            (22 | 28 | 56, VertAlign::Super) | (22, VertAlign::Sub)
+        );
+        if !ok {
+            return Err(unsupported());
+        }
     }
     if (w_scale_pct != 100
         || highlight.is_some()

@@ -342,6 +342,10 @@ pub(super) struct TextLine {
     pub(super) bold: bool,
     pub(super) italic: bool,
     pub(super) super_script: bool,
+    /// Body `w:vertAlign`; strike/underline script slots key off this + body size.
+    pub(super) vert_align: VertAlign,
+    /// Half-point size before script shrink (`line_sz` / body sz).
+    pub(super) body_sz: u32,
     pub(super) char_spacing_twip: i64,
     /// Official `w:w/@w:val` percent; 100 is unscaled typo advance.
     pub(super) w_scale_pct: u32,

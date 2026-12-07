@@ -1377,13 +1377,20 @@ pub(super) fn parse_plain_rpr(
     // shifts x). Do not invent a shifted stack. Extra typography stacked with
     // both marks is rejected in push_resolved_text.
     if *strike != StrikeKind::None
-        && (*w_scale_pct != 100
-            || *caps
-            || *small_caps
-            || *vert_align != VertAlign::Baseline
-            || *vanish)
+        && (*w_scale_pct != 100 || *caps || *small_caps || *vanish)
     {
         return Err(unsupported());
+    }
+    if *strike != StrikeKind::None && *vert_align != VertAlign::Baseline {
+        // Official strike/dstrike + Super/Sub slots measured at body 11/14/28
+        // (Super) and 11 (Sub). SameBaseline and unlisted sizes stay NI.
+        let ok = matches!(
+            (*sz, *vert_align),
+            (22 | 28 | 56, VertAlign::Super) | (22, VertAlign::Sub)
+        );
+        if !ok {
+            return Err(unsupported());
+        }
     }
     Ok(())
 }
@@ -1776,6 +1783,8 @@ pub(super) fn place_comment_balloons(
                     bold: true,
                     italic: false,
                     super_script: false,
+                    vert_align: VertAlign::Baseline,
+                    body_sz: COMMENT_AUTHOR_SZ,
                     char_spacing_twip: 0,
                     w_scale_pct: 100,
                     underline: UnderlineKind::None,
@@ -1804,6 +1813,8 @@ pub(super) fn place_comment_balloons(
                     bold: false,
                     italic: false,
                     super_script: false,
+                    vert_align: VertAlign::Baseline,
+                    body_sz: COMMENT_TEXT_SZ,
                     char_spacing_twip: 0,
                     w_scale_pct: 100,
                     underline: UnderlineKind::None,
@@ -2307,7 +2318,10 @@ pub(super) fn paint_run_bars(
     let dpi_f = dpi.get();
     let x1 = x0 + tw;
     if line.strike != StrikeKind::None {
-        let (mid_pt, th_pt) = strike_slot_pt(line.sz);
+        let (mid_pt, th_pt) = match line.vert_align {
+            VertAlign::Baseline | VertAlign::SameBaseline => strike_slot_pt(line.sz),
+            VertAlign::Super | VertAlign::Sub => strike_script_slot_pt(line.body_sz, line.vert_align)?,
+        };
         let mid = baseline + mid_pt * dpi_f / 72.0;
         let th = th_pt * dpi_f / 72.0;
         match line.strike {
@@ -2538,6 +2552,20 @@ pub(super) fn strike_slot_pt(sz: u32) -> (f64, f64) {
     } else {
         let t = (pt - 11.0) / 3.0;
         (-2.40 + t * (-0.62), 0.72 + t * 0.24)
+    }
+}
+
+/// Official strike/dstrike on Super/Sub, mid+th relative to the *script* typo
+/// baseline (TextLine top already shifted). Body-baseline PDF mids converted
+/// with measured raise/lower: 11→4pt/1pt, 14→5pt, 28→9.5pt.
+/// Measured body sizes only — do not invent unlisted sizes.
+fn strike_script_slot_pt(body_sz: u32, align: VertAlign) -> Result<(f64, f64), Error> {
+    match (body_sz, align) {
+        (22, VertAlign::Super) => Ok((-1.52, 0.48)),
+        (22, VertAlign::Sub) => Ok((-1.60, 0.48)),
+        (28, VertAlign::Super) => Ok((-2.04, 0.60)),
+        (56, VertAlign::Super) => Ok((-3.94, 1.20)),
+        _ => Err(unsupported()),
     }
 }
 
