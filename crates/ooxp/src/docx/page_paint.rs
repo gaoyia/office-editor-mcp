@@ -10138,13 +10138,18 @@ fn para_jc_is_left_or_default(p: &Element) -> bool {
 }
 
 fn bdo_rtl_text_allowed(text: &str) -> bool {
-    // Official typo: short unwrapped left Latin, spaces, '!', and ASCII
-    // digits reverse in the same typo box, typo-identical to the reversed
-    // plain run. Do not invent East-Asian or other-punctuation packing.
+    // Official ExportAsFixedFormat: short unwrapped left runs reverse in the
+    // same typo box (glyphs not mirrored). Measured: Latin letters, spaces,
+    // '!', ',', ASCII digits, and CJK (你好→好你). Do not invent other punct.
     !text.is_empty()
-        && text
-            .chars()
-            .all(|ch| ch.is_ascii_alphabetic() || ch.is_ascii_digit() || ch == ' ' || ch == '!')
+        && text.chars().all(|ch| {
+            ch.is_ascii_alphabetic()
+                || ch.is_ascii_digit()
+                || ch == ' '
+                || ch == '!'
+                || ch == ','
+                || is_east_asia_char(ch)
+        })
 }
 
 fn accept_named_wrapper(el: &Element, required: &[&str]) -> Result<(), Error> {

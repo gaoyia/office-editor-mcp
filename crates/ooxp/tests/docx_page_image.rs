@@ -16971,25 +16971,53 @@ fn bdo_rtl_digits_match_reversed_plain() {
 
 #[cfg(windows)]
 #[test]
-fn bdo_rtl_unmeasured_stacks_stay_ni() {
-    // Official typo locked Latin letters, spaces, '!', and ASCII digits only.
-    let src = create_text("bdo-rtl-ea-src", "你好");
-    let doc = rewrite_document_xml(&src, "bdo-rtl-ea", |xml| {
+fn bdo_rtl_ea_and_comma_reverse_like_plain_reversed() {
+    // Official ExportAsFixedFormat: bdo=rtl reverses CJK and Latin+comma in the
+    // same typo box (你好→好你, Hi,→,iH). Glyph AA / 1px residuals not overfitted.
+    let plain_ea = create_text("bdo-ea-plain", "好你");
+    let src_ea = create_text("bdo-ea-src", "你好");
+    let doc_ea = rewrite_document_xml(&src_ea, "bdo-ea", |xml| {
         xml.replacen(
             "<w:r><w:t>你好</w:t></w:r>",
             r#"<w:bdo w:val="rtl"><w:r><w:t>你好</w:t></w:r></w:bdo>"#,
             1,
         )
     });
+    let (_, _, a) = decode_png(&export(&doc_ea, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&plain_ea, "page:1").unwrap());
     assert_eq!(
-        export(&doc, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented
+        ink_box(&a, 794, 1123),
+        ink_box(&b, 794, 1123),
+        "bdo=rtl CJK should match reversed plain ink box"
     );
-    let src = create_text("bdo-rtl-comma-src", "Hi,");
-    let doc = rewrite_document_xml(&src, "bdo-rtl-comma", |xml| {
+
+    let plain_comma = create_text("bdo-comma-plain", ",iH");
+    let src_comma = create_text("bdo-comma-src", "Hi,");
+    let doc_comma = rewrite_document_xml(&src_comma, "bdo-comma", |xml| {
         xml.replacen(
             "<w:r><w:t>Hi,</w:t></w:r>",
             r#"<w:bdo w:val="rtl"><w:r><w:t>Hi,</w:t></w:r></w:bdo>"#,
+            1,
+        )
+    });
+    let (_, _, a) = decode_png(&export(&doc_comma, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&plain_comma, "page:1").unwrap());
+    assert_eq!(
+        ink_box(&a, 794, 1123),
+        ink_box(&b, 794, 1123),
+        "bdo=rtl Hi, should match reversed plain ink box"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn bdo_rtl_unmeasured_stacks_stay_ni() {
+    // Official typo locked Latin/CJK/comma/'!'/digits only. Other punct stays NI.
+    let src = create_text("bdo-rtl-period-src", "Hi.");
+    let doc = rewrite_document_xml(&src, "bdo-rtl-period", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hi.</w:t></w:r>",
+            r#"<w:bdo w:val="rtl"><w:r><w:t>Hi.</w:t></w:r></w:bdo>"#,
             1,
         )
     });
