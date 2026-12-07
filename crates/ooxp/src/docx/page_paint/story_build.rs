@@ -798,7 +798,12 @@ pub(super) fn push_resolved_text(
     {
         return Err(unsupported());
     }
-    if underline == UnderlineKind::Wave && sz != DEFAULT_SZ && sz != 28 {
+    if matches!(
+        underline,
+        UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
+    ) && sz != DEFAULT_SZ
+        && sz != 28
+    {
         return Err(unsupported());
     }
     // Official double underline slots were measured at
@@ -808,12 +813,23 @@ pub(super) fn push_resolved_text(
     {
         return Err(unsupported());
     }
-    if underline == UnderlineKind::Thick && !matches!(sz, 22 | 28 | 56) {
-        // Official thick slots measured at 11/14/28 pt only.
+    if matches!(
+        underline,
+        UnderlineKind::Thick
+            | UnderlineKind::DottedHeavy
+            | UnderlineKind::DashedHeavy
+            | UnderlineKind::DashLongHeavy
+            | UnderlineKind::DashDotHeavy
+            | UnderlineKind::DashDotDotHeavy
+    ) && !matches!(sz, 22 | 28 | 56)
+    {
+        // Official thick / heavy-dash slots measured at 11/14/28 pt only.
         return Err(unsupported());
     }
-    if underline == UnderlineKind::Wave
-        && (w_scale_pct != 100 || caps || small_caps || vert_align != VertAlign::Baseline || vanish)
+    if matches!(
+        underline,
+        UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
+    ) && (w_scale_pct != 100 || caps || small_caps || vert_align != VertAlign::Baseline || vanish)
     {
         return Err(unsupported());
     }
@@ -823,6 +839,8 @@ pub(super) fn push_resolved_text(
     // 11/14/28 pt for double, 11/14 pt for wave; run color; firstLine only
     // shifts x). Do not invent a shifted stack.
     if (underline == UnderlineKind::Wave
+        || underline == UnderlineKind::WavyHeavy
+        || underline == UnderlineKind::WavyDouble
         || underline == UnderlineKind::Single
         || underline == UnderlineKind::Double
         || underline == UnderlineKind::Words
@@ -831,7 +849,12 @@ pub(super) fn push_resolved_text(
         || underline == UnderlineKind::Dash
         || underline == UnderlineKind::DashLong
         || underline == UnderlineKind::DotDash
-        || underline == UnderlineKind::DotDotDash)
+        || underline == UnderlineKind::DotDotDash
+        || underline == UnderlineKind::DottedHeavy
+        || underline == UnderlineKind::DashedHeavy
+        || underline == UnderlineKind::DashLongHeavy
+        || underline == UnderlineKind::DashDotHeavy
+        || underline == UnderlineKind::DashDotDotHeavy)
         && strike != StrikeKind::None
         && (highlight.is_some()
             || em != EmKind::None

@@ -1101,6 +1101,13 @@ pub(super) fn parse_plain_rpr(
                         "dashLong" => UnderlineKind::DashLong,
                         "dotDash" => UnderlineKind::DotDash,
                         "dotDotDash" => UnderlineKind::DotDotDash,
+                        "dottedHeavy" => UnderlineKind::DottedHeavy,
+                        "dashedHeavy" => UnderlineKind::DashedHeavy,
+                        "dashLongHeavy" => UnderlineKind::DashLongHeavy,
+                        "dashDotHeavy" => UnderlineKind::DashDotHeavy,
+                        "dashDotDotHeavy" => UnderlineKind::DashDotDotHeavy,
+                        "wavyHeavy" => UnderlineKind::WavyHeavy,
+                        "wavyDouble" => UnderlineKind::WavyDouble,
                         "none" => UnderlineKind::None,
                         _ => return Err(unsupported()),
                     };
@@ -1328,7 +1335,10 @@ pub(super) fn parse_plain_rpr(
             return Err(unsupported());
         }
     }
-    if *underline == UnderlineKind::Wave {
+    if matches!(
+        *underline,
+        UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
+    ) {
         if *sz != DEFAULT_SZ && *sz != 28 {
             return Err(unsupported());
         }
@@ -1346,8 +1356,17 @@ pub(super) fn parse_plain_rpr(
         {
             return Err(unsupported());
         }
-    if *underline == UnderlineKind::Thick && !matches!(*sz, 22 | 28 | 56) {
-        // Official thick slots measured at 11/14/28 pt only.
+    if matches!(
+        *underline,
+        UnderlineKind::Thick
+            | UnderlineKind::DottedHeavy
+            | UnderlineKind::DashedHeavy
+            | UnderlineKind::DashLongHeavy
+            | UnderlineKind::DashDotHeavy
+            | UnderlineKind::DashDotDotHeavy
+    ) && !matches!(*sz, 22 | 28 | 56)
+    {
+        // Official thick / heavy-dash slots measured at 11/14/28 pt only.
         return Err(unsupported());
     }
     // Official ExportAsFixedFormat: strike/dstrike stacked with single, double,
@@ -2145,7 +2164,10 @@ pub(super) fn paint_wave_underline(
     ascii: &Face,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if line.underline != UnderlineKind::Wave {
+    if !matches!(
+        line.underline,
+        UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
+    ) {
         return Ok(());
     }
     let spacing_px = f64::from(line.char_spacing_twip as i32) * dpi.get() / 1440.0;
@@ -2172,50 +2194,67 @@ pub(super) fn paint_wave_underline(
     let top = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
     let baseline = top + ascii.typo_ascent_px();
     let dpi_f = dpi.get();
-    let (mid_pt, amp_pt) = wave_slot_pt(line.sz);
-    let mid = mid_pt * dpi_f / 72.0;
-    let amp = amp_pt * dpi_f / 72.0;
-    let y_low = baseline + mid - amp / 2.0;
-    let y_high = baseline + mid + amp / 2.0;
     let period = 2.4 * dpi_f / 72.0;
     let half = period / 2.0;
-    let stroke = 0.24 * dpi_f / 72.0;
     let x1 = x0 + tw;
-    let mut x = x0;
-    let mut low_to_high = true;
-    let mut points: Vec<(f64, f64)> = Vec::new();
-    points.push((x, y_low));
-    while x + 0.25 < x1 {
-        let dest = (x + half).min(x1);
-        let tspan = half.max(1e-6);
-        let (y_a, y_b) = if low_to_high {
-            (y_low, y_high)
-        } else {
-            (y_high, y_low)
-        };
-        let samples = 8;
-        for i in 1..=samples {
-            let t = f64::from(i) / f64::from(samples) * ((dest - x) / tspan);
-            // Cubic: p0=x,y_a; c1=x+half/2,y_a; c2=x+half/2,y_b; p3=x+half,y_b
-            let p0x = x;
-            let p0y = y_a;
-            let p1x = x + half / 2.0;
-            let p1y = y_a;
-            let p2x = x + half / 2.0;
-            let p2y = y_b;
-            let p3x = x + half;
-            let p3y = y_b;
-            let u = 1.0 - t;
-            let px =
-                u * u * u * p0x + 3.0 * u * u * t * p1x + 3.0 * u * t * t * p2x + t * t * t * p3x;
-            let py =
-                u * u * u * p0y + 3.0 * u * u * t * p1y + 3.0 * u * t * t * p2y + t * t * t * p3y;
-            points.push((px.min(x1), py));
+    let stroke_pt = if line.underline == UnderlineKind::WavyHeavy {
+        // Official ExportAsFixedFormat: wavyHeavy matches wave path, stroke 0.96 pt.
+        0.96
+    } else {
+        0.24
+    };
+    let stroke = stroke_pt * dpi_f / 72.0;
+    let slots: Vec<(f64, f64)> = if line.underline == UnderlineKind::WavyDouble {
+        let (a, b) = wave_double_slots_pt(line.sz)?;
+        vec![a, b]
+    } else {
+        vec![wave_slot_pt(line.sz)]
+    };
+    for (mid_pt, amp_pt) in slots {
+        let mid = mid_pt * dpi_f / 72.0;
+        let amp = amp_pt * dpi_f / 72.0;
+        let y_low = baseline + mid - amp / 2.0;
+        let y_high = baseline + mid + amp / 2.0;
+        let mut x = x0;
+        let mut low_to_high = true;
+        let mut points: Vec<(f64, f64)> = Vec::new();
+        points.push((x, y_low));
+        while x + 0.25 < x1 {
+            let dest = (x + half).min(x1);
+            let tspan = half.max(1e-6);
+            let (y_a, y_b) = if low_to_high {
+                (y_low, y_high)
+            } else {
+                (y_high, y_low)
+            };
+            let samples = 8;
+            for i in 1..=samples {
+                let t = f64::from(i) / f64::from(samples) * ((dest - x) / tspan);
+                // Cubic: p0=x,y_a; c1=x+half/2,y_a; c2=x+half/2,y_b; p3=x+half,y_b
+                let p0x = x;
+                let p0y = y_a;
+                let p1x = x + half / 2.0;
+                let p1y = y_a;
+                let p2x = x + half / 2.0;
+                let p2y = y_b;
+                let p3x = x + half;
+                let p3y = y_b;
+                let u = 1.0 - t;
+                let px = u * u * u * p0x
+                    + 3.0 * u * u * t * p1x
+                    + 3.0 * u * t * t * p2x
+                    + t * t * t * p3x;
+                let py = u * u * u * p0y
+                    + 3.0 * u * u * t * p1y
+                    + 3.0 * u * t * t * p2y
+                    + t * t * t * p3y;
+                points.push((px.min(x1), py));
+            }
+            x = dest;
+            low_to_high = !low_to_high;
         }
-        x = dest;
-        low_to_high = !low_to_high;
+        stroke_poly_aa(rgb, width, height, &points, line.color, stroke);
     }
-    stroke_poly_aa(rgb, width, height, &points, line.color, stroke);
     Ok(())
 }
 
@@ -2233,7 +2272,10 @@ pub(super) fn paint_run_bars(
     if line.strike == StrikeKind::None
         && matches!(
             line.underline,
-            UnderlineKind::None | UnderlineKind::Wave
+            UnderlineKind::None
+                | UnderlineKind::Wave
+                | UnderlineKind::WavyHeavy
+                | UnderlineKind::WavyDouble
         )
     {
         return Ok(());
@@ -2391,9 +2433,13 @@ pub(super) fn paint_run_bars(
         );
     }
     if let Some(cycle) = underline_dash_cycle_pt(line.underline) {
-        // Official dash/dot patterns are fixed point lengths across sz; vertical
-        // mid/thickness match the single slot at that sz.
-        let (mid_pt, th_pt) = underline_single_slot_pt(line.sz);
+        // Official dash/dot patterns are fixed point lengths across sz.
+        // Normal styles reuse the single vertical slot; *Heavy reuse thick slots.
+        let (mid_pt, th_pt) = if underline_dash_uses_thick_slot(line.underline) {
+            underline_thick_slot_pt(line.sz)?
+        } else {
+            underline_single_slot_pt(line.sz)
+        };
         let mid = baseline + mid_pt * dpi_f / 72.0;
         let th = th_pt * dpi_f / 72.0;
         fill_ul_dash_cycle(
@@ -2429,13 +2475,26 @@ pub(super) fn underline_thick_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
 /// Official dash/dot underline on/off lengths in points (fixed across sz).
 pub(super) fn underline_dash_cycle_pt(kind: UnderlineKind) -> Option<&'static [(f64, f64)]> {
     match kind {
-        UnderlineKind::Dotted => Some(&[(1.44, 1.44)]),
-        UnderlineKind::Dash => Some(&[(3.96, 1.92)]),
-        UnderlineKind::DashLong => Some(&[(7.92, 3.96)]),
-        UnderlineKind::DotDash => Some(&[(3.0, 0.96), (0.96, 0.96)]),
-        UnderlineKind::DotDotDash => Some(&[(2.16, 0.72), (0.72, 0.72), (0.72, 0.72)]),
+        UnderlineKind::Dotted | UnderlineKind::DottedHeavy => Some(&[(1.44, 1.44)]),
+        UnderlineKind::Dash | UnderlineKind::DashedHeavy => Some(&[(3.96, 1.92)]),
+        UnderlineKind::DashLong | UnderlineKind::DashLongHeavy => Some(&[(7.92, 3.96)]),
+        UnderlineKind::DotDash | UnderlineKind::DashDotHeavy => Some(&[(3.0, 0.96), (0.96, 0.96)]),
+        UnderlineKind::DotDotDash | UnderlineKind::DashDotDotHeavy => {
+            Some(&[(2.16, 0.72), (0.72, 0.72), (0.72, 0.72)])
+        }
         _ => None,
     }
+}
+
+pub(super) fn underline_dash_uses_thick_slot(kind: UnderlineKind) -> bool {
+    matches!(
+        kind,
+        UnderlineKind::DottedHeavy
+            | UnderlineKind::DashedHeavy
+            | UnderlineKind::DashLongHeavy
+            | UnderlineKind::DashDotHeavy
+            | UnderlineKind::DashDotDotHeavy
+    )
 }
 
 pub(super) fn fill_ul_dash_cycle(
@@ -2571,6 +2630,19 @@ pub(super) fn wave_slot_pt(sz: u32) -> (f64, f64) {
     } else {
         let t = (pt - 11.0) / 3.0;
         (0.97 + t * 0.83, 0.74 + t * 0.22)
+    }
+}
+
+/// Official ExportAsFixedFormat wavyDouble dual wave mids/amps vs typo baseline.
+/// Measured on Calibri Hello at 11/14 pt (same size gate as wave).
+pub(super) fn wave_double_slots_pt(sz: u32) -> Result<((f64, f64), (f64, f64)), Error> {
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        Ok(((0.75, 0.29), (1.24, 0.27)))
+    } else if (pt - 14.0).abs() < 0.01 {
+        Ok(((0.94, 0.28), (1.54, 0.28)))
+    } else {
+        Err(unsupported())
     }
 }
 

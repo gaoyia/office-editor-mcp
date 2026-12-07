@@ -1928,6 +1928,13 @@ pub(super) enum UnderlineKind {
     DashLong,
     DotDash,
     DotDotDash,
+    DottedHeavy,
+    DashedHeavy,
+    DashLongHeavy,
+    DashDotHeavy,
+    DashDotDotHeavy,
+    WavyHeavy,
+    WavyDouble,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
