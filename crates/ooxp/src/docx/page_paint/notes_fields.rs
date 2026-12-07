@@ -1382,22 +1382,23 @@ pub(super) fn parse_plain_rpr(
         // typo box + 2*(space+sz), top-left at typo origin (not ink-bbox).
         // bold/italic/caps (+thick sz24) + bdr measured via typo(face).
         // spacing slots -20|40|60|120|200 measured with bdr (typo includes spacing).
-        // em/outline/vert/smallCaps/vanish/w:w + bdr stay NI.
-        // strike/dstrike/single-ul/highlight + bdr measured (same outer;
-        // highlight top AA ~1px matches plain highlight residual).
+        // vanish/vert/smallCaps + bdr stay NI (script / Mixed spanning box).
+        // strike/dstrike/single-ul/highlight/outline/em/w:150 + bdr measured:
+        // outer = typo(face)+2*(space+sz), top-left at typo origin.
         if !matches!(*sz, 22 | 28 | 32 | 56) {
             return Err(unsupported());
         }
         if !matches!(*spacing_twip, 0 | -20 | 40 | 60 | 120 | 200) {
             return Err(unsupported());
         }
-        // Official strike/dstrike/single-ul/highlight + bdr: same outer as plain
-        // bdr (highlight top AA ~1px matches plain highlight alone).
+        if !matches!(*w_scale_pct, 100 | 150) {
+            return Err(unsupported());
+        }
+        // smallCaps+bdr stays NI: official one outer box; MixedSeg packing
+        // would need a spanning bdr (not invent per-seg boxes).
         if *vert_align != VertAlign::Baseline
             || *small_caps
             || *vanish
-            || *w_scale_pct != 100
-            || *outline
             || !matches!(
                 *underline,
                 UnderlineKind::None | UnderlineKind::Single
@@ -1406,7 +1407,7 @@ pub(super) fn parse_plain_rpr(
                 *strike,
                 StrikeKind::None | StrikeKind::Single | StrikeKind::Double
             )
-            || *em != EmKind::None
+            || !matches!(*em, EmKind::None | EmKind::Dot)
         {
             return Err(unsupported());
         }

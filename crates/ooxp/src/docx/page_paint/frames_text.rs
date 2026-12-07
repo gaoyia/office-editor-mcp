@@ -1111,7 +1111,9 @@ pub(super) fn place_text_row(
     }
     if let Some(bdr) = line.run_bdr {
         // Official: outer box = typo box inflated by 2*(space+sz), top-left at typo origin.
-        let height = text_line_advance_twip(line)?;
+        // Height is the plain line advance (not em_dot_extra); em/ul marks may
+        // ink slightly past the bottom like official Export.
+        let height = line_advance_spaced(line.sz, line.line)?;
         let tw = typo_width_run(
             row,
             line.sz,

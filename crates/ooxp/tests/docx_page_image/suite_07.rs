@@ -3733,7 +3733,7 @@ pub(super) fn demo_word_run_bdr_exports() {
     // Official: w:bdr val=single paints a box = typo box inflated by
     // 2*(space_twip+sz_twip), top-left anchored at the typo origin. Measured
     // body 11/14/16/28; sz 4|8|24; space 0|1|2; color auto|rgb; bold/italic/caps;
-    // spacing -20|40|60|120|200; strike/dstrike/single-ul/highlight; indent/before.
+    // spacing -20|40|60|120|200; strike/ul/hl/outline/em/w:150; indent/before.
     let src = create_text("run-bdr-src", "Hello");
     for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
         let plain = replace_document_xml(
@@ -3763,6 +3763,9 @@ pub(super) fn demo_word_run_bdr_exports() {
             ("dstrike", r#"<w:dstrike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("ul", r#"<w:u w:val="single"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("hl", r#"<w:highlight w:val="yellow"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("outline", r#"<w:outline/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("em", r#"<w:em w:val="dot"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("ww150", r#"<w:w w:val="150"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
         ] {
             let doc = replace_document_xml(
                 &src,
@@ -3781,15 +3784,11 @@ pub(super) fn demo_word_run_bdr_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
-    // Mixed packing, em/outline/vert/smallCaps with bdr,
-    // unlisted body sz, non-single val, and unlisted sz/space/spacing stay NI.
-    // bold/italic/caps/spacing/thick/strike/dstrike/single-ul/hl + bdr measured.
+    // Mixed packing, vert/smallCaps/vanish with bdr,
+    // unlisted body sz, non-single val, and unlisted sz/space/spacing/w stay NI.
+    // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150 + bdr measured.
     let src = create_text("run-bdr-ni-src", "Hello");
     let cases = [
-        (
-            "outline",
-            r#"<w:r><w:rPr><w:outline/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
-        ),
         (
             "smallcaps",
             r#"<w:r><w:rPr><w:smallCaps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
@@ -3813,6 +3812,14 @@ pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
         (
             "spc99",
             r#"<w:r><w:rPr><w:spacing w:val="99"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "ww120",
+            r#"<w:r><w:rPr><w:w w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "super",
+            r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
         ),
         (
             "mixed",
