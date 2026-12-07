@@ -2529,6 +2529,8 @@ fn layout_story(
                     } else {
                         0
                     };
+                    // rest_left already includes matching left indent from
+                    // indent_boxes_of; box/between right stays on content_right.
                     push_para_border_rules(
                         pages.last_mut().ok_or_else(unsupported)?,
                         rest_left,
@@ -19260,14 +19262,17 @@ fn official_pbdr_can_merge(
     // Official typo: consecutive matching short left Latin paras merge
     // into one outer box (first top, last bottom, continuous left/right)
     // and, when between matches, keep the already-landed between gap/rule
-    // inside that box. Do not invent wrap, indent, or mismatched sides.
+    // inside that box. Matching left indent shifts the box/between left
+    // edge by that twip; right stays on the content edge. Do not invent
+    // wrap, firstLine/hanging/right, mismatched indent, or mismatched sides.
     if typo_lines != 1
         || a.after_twip != 0
         || b.before_twip != 0
-        || a.indent_twip != 0
+        || a.indent_twip < 0
+        || b.indent_twip < 0
+        || a.indent_twip != b.indent_twip
         || a.indent_first_delta != 0
         || a.indent_right != 0
-        || b.indent_twip != 0
         || b.indent_first_delta != 0
         || b.indent_right != 0
         || !matches!(a.jc, None | Some(AlignPara::Left))
@@ -19339,21 +19344,8 @@ fn official_between_rule(
     if side != next_side {
         return Err(unsupported());
     }
+    // Indent / jc / short-line gates live in official_pbdr_can_merge.
     official_pbdr_can_merge(line, next, typo_lines)?;
-    if typo_lines != 1
-        || line.after_twip != 0
-        || next.before_twip != 0
-        || line.indent_twip != 0
-        || line.indent_first_delta != 0
-        || line.indent_right != 0
-        || next.indent_twip != 0
-        || next.indent_first_delta != 0
-        || next.indent_right != 0
-        || !matches!(line.jc, None | Some(AlignPara::Left))
-        || !matches!(next.jc, None | Some(AlignPara::Left))
-    {
-        return Err(unsupported());
-    }
     Ok(Some(side))
 }
 

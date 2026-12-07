@@ -15809,11 +15809,27 @@ fn paragraph_border_between_box_three_and_partial_sides_match_official_typo() {
 
 #[cfg(windows)]
 #[test]
-fn paragraph_border_between_box_unmeasured_stacks_stay_ni() {
-    let src = create_two_text("pbdr-between-box-ni-src", "Hello", "World");
+fn paragraph_border_between_box_matching_left_indent_matches_official_typo() {
+    // Official Export: matching left indent shifts the merged box/between left
+    // edge by that twip; right stays on the content edge. Measured 360/720/1440.
+    let src = create_two_text("pbdr-between-box-ind-src", "Hello", "World");
+    let flush = inject_pbdr_between_on(
+        &src,
+        "pbdr-between-box-flush",
+        &[0, 1],
+        concat!(
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
     let indented = inject_pbdr_between_on(
         &src,
-        "pbdr-between-box-ind",
+        "pbdr-between-box-ind720",
         &[0, 1],
         concat!(
             r#"<w:ind w:left="720"/><w:pBdr>"#,
@@ -15825,8 +15841,90 @@ fn paragraph_border_between_box_unmeasured_stacks_stay_ni() {
             "</w:pBdr>",
         ),
     );
+    let (_, _, flush_rgb) = decode_png(&export(&flush, "page:1").unwrap());
+    let (_, _, rgb) = decode_png(&export(&indented, "page:1").unwrap());
+    let (fx, fy, fw, fh) = ink_box(&flush_rgb, 794, 1123);
+    let (x, y, w, h) = ink_box(&rgb, 794, 1123);
+    assert_eq!(x, fx + 48, "left=720 shifts box left +48px: {x} vs flush {fx}");
+    assert_eq!(y, fy, "indent keeps box top");
+    assert_eq!(h, fh, "indent keeps box height");
     assert_eq!(
-        export(&indented, "page:1").unwrap_err().code(),
+        x + w,
+        fx + fw,
+        "indent keeps content-right edge: ind {x}+{w} flush {fx}+{fw}"
+    );
+    let box_ind = inject_pbdr_between_on(
+        &src,
+        "pbdr-box-ind720",
+        &[0, 1],
+        concat!(
+            r#"<w:ind w:left="720"/><w:pBdr>"#,
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let (_, _, box_rgb) = decode_png(&export(&box_ind, "page:1").unwrap());
+    let (bx, by, bw, bh) = ink_box(&box_rgb, 794, 1123);
+    assert_eq!((bx, by, bw), (140, 96, 562), "box+left720 near official (140,96,562,*)");
+    assert!((39..42).contains(&bh), "box+ind height near 40, got {bh}");
+}
+
+#[cfg(windows)]
+#[test]
+fn paragraph_border_between_box_unmeasured_indent_stacks_stay_ni() {
+    let src = create_two_text("pbdr-between-box-ni-src", "Hello", "World");
+    // Mismatched left indent between consecutive pBdr paras stays NI.
+    let first = inject_ppr_child_at(
+        &src,
+        0,
+        "pbdr-ind-mismatch-0",
+        concat!(
+            r#"<w:ind w:left="720"/><w:pBdr>"#,
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    let mismatched = inject_ppr_child_at(
+        &first,
+        1,
+        "pbdr-ind-mismatch-1",
+        concat!(
+            "<w:pBdr>",
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    assert_eq!(
+        export(&mismatched, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
+    );
+    let first_line = inject_pbdr_between_on(
+        &src,
+        "pbdr-between-box-firstline",
+        &[0, 1],
+        concat!(
+            r#"<w:ind w:firstLine="720"/><w:pBdr>"#,
+            r#"<w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            r#"<w:between w:val="single" w:sz="4" w:space="1" w:color="000000"/>"#,
+            "</w:pBdr>",
+        ),
+    );
+    assert_eq!(
+        export(&first_line, "page:1").unwrap_err().code(),
         ooxp::ErrorCode::NotImplemented
     );
 }
