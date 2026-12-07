@@ -3440,4 +3440,47 @@ pub(super) fn demo_word_outline_caps_spacing_vert_align_exports() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_bold_italic_vert_align_exports() {
+    // Official: bold / italic + Super/Sub paint at the script origin with the
+    // vertAlign body_sz shift table (face weight/style follow the run).
+    let src = create_text("bi-vert-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (28, 56)] {
+        for vert in ["superscript", "subscript"] {
+            let plain = replace_document_xml(
+                &src,
+                &format!("bi-vert-only-{vert}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:vertAlign w:val="{vert}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+            for (tag, extra) in [("bold", "<w:b/>"), ("italic", "<w:i/>")] {
+                let doc = replace_document_xml(
+                    &src,
+                    &format!("bi-{tag}-{vert}-{sz}"),
+                    "<w:r><w:t>Hello</w:t></w:r>",
+                    &format!(
+                        r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/>{extra}<w:vertAlign w:val="{vert}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                    ),
+                );
+                let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+                assert_ne!(a, b, "{tag}+{vert} body {pt}pt differs from plain script");
+            }
+        }
+    }
+    let ni = replace_document_xml(
+        &src,
+        "bi-bold-sup-34-ni",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:sz w:val="68"/><w:szCs w:val="68"/><w:b/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    assert_eq!(
+        export(&ni, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
+}
+
 
