@@ -2049,10 +2049,18 @@ pub(super) fn paint_text(
     }
     if line.outline
         && (line.underline != UnderlineKind::None || line.strike != StrikeKind::None)
-        && !matches!(line.sz, DEFAULT_SZ | 28 | 32 | 36 | 40 | 44 | 48 | 56)
+        && !matches!(line.body_sz, DEFAULT_SZ | 28 | 32 | 36 | 40 | 44 | 48 | 56)
     {
-        // Official outline plus strike/underline measured at 11/14/16/18/20/22/24/28 pt.
+        // Official outline plus strike/underline measured at body 11/14/16/18/20/22/24/28 pt.
+        // Key body_sz (not paint_sz) so Super/Sub script shrink does not invent-fail.
         return Err(unsupported());
+    }
+    if line.outline
+        && (line.underline != UnderlineKind::None || line.strike != StrikeKind::None)
+        && line.vert_align != VertAlign::Baseline
+    {
+        // Official outline + strike/ul + Super/Sub: hollow + bars at script origin.
+        let _ = vert_align_script_shift_twip(line.body_sz, line.vert_align)?;
     }
     if line.char_spacing_twip == 0 && line.justify == JustifyPaint::None {
         let mut buf = String::new();

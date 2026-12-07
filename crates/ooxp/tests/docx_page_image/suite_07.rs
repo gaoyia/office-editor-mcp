@@ -3483,4 +3483,52 @@ pub(super) fn demo_word_bold_italic_vert_align_exports() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_outline_strike_ul_vert_align_exports() {
+    // Official: outline + strike/dstrike/single-ul on Super/Sub use body_sz for
+    // the measured outline+bar size gate (not paint_sz) and paint at the script
+    // origin. Unlisted body sizes stay NI.
+    let src = create_text("osu-vert-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (28, 56)] {
+        for vert in ["superscript", "subscript"] {
+            let plain = replace_document_xml(
+                &src,
+                &format!("osu-vert-only-{vert}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:vertAlign w:val="{vert}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+            for (tag, extra) in [
+                ("outline-strike", "<w:outline/><w:strike/>"),
+                ("outline-ul", r#"<w:outline/><w:u w:val="single"/>"#),
+                ("outline-dstrike", "<w:outline/><w:dstrike/>"),
+            ] {
+                let doc = replace_document_xml(
+                    &src,
+                    &format!("osu-{tag}-{vert}-{sz}"),
+                    "<w:r><w:t>Hello</w:t></w:r>",
+                    &format!(
+                        r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/>{extra}<w:vertAlign w:val="{vert}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                    ),
+                );
+                let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+                assert_ne!(a, b, "{tag}+{vert} body {pt}pt differs from plain script");
+            }
+        }
+    }
+    let ni = replace_document_xml(
+        &src,
+        "osu-outline-strike-sup-34-ni",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:sz w:val="68"/><w:szCs w:val="68"/><w:outline/><w:strike/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    assert_eq!(
+        export(&ni, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
+}
+
 
