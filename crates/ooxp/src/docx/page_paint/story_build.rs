@@ -867,10 +867,10 @@ pub(super) fn push_resolved_text(
         // spacing, or em (measured). hyphen stacks stay NI.
         return Err(unsupported());
     }
-    if strike != StrikeKind::None && (w_scale_pct != 100 || small_caps || vanish)
+    if strike != StrikeKind::None && (w_scale_pct != 100 || vanish)
     {
-        // Official caps + strike/dstrike measured (uppercase advances + bar).
-        // w:w / smallCaps / vanish stacks stay NI.
+        // Official caps / smallCaps + strike/dstrike measured (uppercase /
+        // reduced advances + bar on body baseline). w:w / vanish stacks stay NI.
         return Err(unsupported());
     }
     if strike != StrikeKind::None && vert_align != VertAlign::Baseline {
@@ -983,8 +983,21 @@ pub(super) fn push_resolved_text(
             return Err(unsupported());
         }
         return push_small_caps_parts(
-            parts, &text, sz, fonts, color, color_set, bold, bold_set, italic, italic_set, sz_set,
+            parts,
+            &text,
+            sz,
+            fonts,
+            color,
+            color_set,
+            bold,
+            bold_set,
+            italic,
+            italic_set,
+            sz_set,
             fonts_set,
+            highlight,
+            underline,
+            strike,
         );
     }
     let text = if caps { apply_caps_ascii(&text)? } else { text };
@@ -1034,6 +1047,9 @@ pub(super) fn push_small_caps_parts(
     italic_set: bool,
     sz_set: bool,
     fonts_set: bool,
+    highlight: Option<[u8; 3]>,
+    underline: UnderlineKind,
+    strike: StrikeKind,
 ) -> Result<(), Error> {
     // Official ExportAsFixedFormat typo at 11/16 pt (letter sizes also measured
     // at 14/15/18/20 pt): already-uppercase letters stay at run_sz (ASCII, ÄÖÜ,
@@ -1075,9 +1091,9 @@ pub(super) fn push_small_caps_parts(
                 VertAlign::Baseline
             },
             w_scale_pct: 100,
-            highlight: None,
-            underline: UnderlineKind::None,
-            strike: StrikeKind::None,
+            highlight,
+            underline,
+            strike,
             em: EmKind::None,
             outline: false,
         });

@@ -3634,4 +3634,49 @@ pub(super) fn demo_word_vanish_vert_align_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_smallcaps_strike_ul_exports() {
+    // Official: smallCaps + strike/dstrike/single-ul paint reduced/uppercase
+    // glyphs with bars keyed by body_sz (SameBaseline), not paint_sz.
+    let src = create_text("sc-strike-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("sc-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let sc = replace_document_xml(
+            &src,
+            &format!("sc-only-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:smallCaps/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, s) = decode_png(&export(&sc, "page:1").unwrap());
+        for (tag, extra) in [
+            ("strike", "<w:strike/>"),
+            ("dstrike", "<w:dstrike/>"),
+            ("ul", r#"<w:u w:val="single"/>"#),
+        ] {
+            let doc = replace_document_xml(
+                &src,
+                &format!("sc-{tag}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:smallCaps/>{extra}</w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+            assert_ne!(a, b, "smallCaps+{tag} body {pt}pt differs from plain");
+            assert_ne!(s, b, "smallCaps+{tag} body {pt}pt differs from smallCaps");
+        }
+    }
+}
+
 

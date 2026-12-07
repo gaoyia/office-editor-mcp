@@ -1375,10 +1375,10 @@ pub(super) fn parse_plain_rpr(
     // shifts x). Do not invent a shifted stack. Extra typography stacked with
     // both marks is rejected in push_resolved_text.
     if *strike != StrikeKind::None
-        && (*w_scale_pct != 100 || *small_caps || *vanish)
+        && (*w_scale_pct != 100 || *vanish)
     {
-        // Official caps + strike/dstrike measured (uppercase advances + bar).
-        // w:w / smallCaps / vanish stacks stay NI.
+        // Official caps / smallCaps + strike/dstrike measured.
+        // w:w / vanish stacks stay NI.
         return Err(unsupported());
     }
     if *strike != StrikeKind::None && *vert_align != VertAlign::Baseline {
@@ -2330,7 +2330,9 @@ pub(super) fn paint_run_bars(
     let x1 = x0 + tw;
     if line.strike != StrikeKind::None {
         let (mid_pt, th_pt) = match line.vert_align {
-            VertAlign::Baseline | VertAlign::SameBaseline => strike_slot_pt(line.sz),
+            // SameBaseline (smallCaps reduced glyphs): bar mid/th keyed by body_sz.
+            VertAlign::Baseline => strike_slot_pt(line.sz),
+            VertAlign::SameBaseline => strike_slot_pt(line.body_sz),
             VertAlign::Super | VertAlign::Sub => strike_script_slot_pt(line.body_sz, line.vert_align)?,
         };
         let mid = baseline + mid_pt * dpi_f / 72.0;
@@ -2372,7 +2374,12 @@ pub(super) fn paint_run_bars(
         }
     }
     if line.underline == UnderlineKind::Single || line.underline == UnderlineKind::Words {
-        let (mid_pt, th_pt) = underline_single_slot_pt(line.sz);
+        // SameBaseline: use body_sz slots so smallCaps bars match body underline.
+        let ul_sz = match line.vert_align {
+            VertAlign::SameBaseline => line.body_sz,
+            _ => line.sz,
+        };
+        let (mid_pt, th_pt) = underline_single_slot_pt(ul_sz);
         let mid = baseline + mid_pt * dpi_f / 72.0;
         let th = th_pt * dpi_f / 72.0;
         if line.underline == UnderlineKind::Single || !line.text.chars().any(|c| c == ' ') {
@@ -2464,7 +2471,11 @@ pub(super) fn paint_run_bars(
         let (mid_pt, th_pt) = if underline_dash_uses_thick_slot(line.underline) {
             underline_thick_slot_for_line(line)?
         } else {
-            underline_single_slot_pt(line.sz)
+            let ul_sz = match line.vert_align {
+                VertAlign::SameBaseline => line.body_sz,
+                _ => line.sz,
+            };
+            underline_single_slot_pt(ul_sz)
         };
         let mid = baseline + mid_pt * dpi_f / 72.0;
         let th = th_pt * dpi_f / 72.0;
@@ -2530,7 +2541,8 @@ fn underline_double_script_slots_pt(
 
 fn underline_thick_slot_for_line(line: &TextLine) -> Result<(f64, f64), Error> {
     match line.vert_align {
-        VertAlign::Baseline | VertAlign::SameBaseline => underline_thick_slot_pt(line.sz),
+        VertAlign::Baseline => underline_thick_slot_pt(line.sz),
+        VertAlign::SameBaseline => underline_thick_slot_pt(line.body_sz),
         VertAlign::Super | VertAlign::Sub => {
             underline_thick_script_slot_pt(line.body_sz, line.vert_align)
         }
@@ -2541,7 +2553,8 @@ fn underline_double_slots_for_line(
     line: &TextLine,
 ) -> Result<((f64, f64), (f64, f64)), Error> {
     match line.vert_align {
-        VertAlign::Baseline | VertAlign::SameBaseline => underline_double_slots_pt(line.sz),
+        VertAlign::Baseline => underline_double_slots_pt(line.sz),
+        VertAlign::SameBaseline => underline_double_slots_pt(line.body_sz),
         VertAlign::Super | VertAlign::Sub => {
             underline_double_script_slots_pt(line.body_sz, line.vert_align)
         }
