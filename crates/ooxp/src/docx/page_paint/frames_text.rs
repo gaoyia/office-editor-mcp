@@ -1113,10 +1113,18 @@ pub(super) fn place_text_row(
         // Official: outer box = typo box inflated by 2*(space+sz), top-left at typo origin.
         // Height is the plain line advance (not em_dot_extra); em/ul marks may
         // ink slightly past the bottom like official Export.
+        // Super/Sub + bdr: same body-origin height/y; width uses super_sz typo
+        // (script shrink), not body typo width.
         let height = line_advance_spaced(line.sz, line.line)?;
+        let bdr_sz = if matches!(line.vert_align, VertAlign::Super | VertAlign::Sub) {
+            let _ = vert_align_script_shift_twip(line.sz, line.vert_align)?;
+            super_sz(line.sz)
+        } else {
+            line.sz
+        };
         let tw = typo_width_run(
             row,
-            line.sz,
+            bdr_sz,
             &line.fonts,
             dpi,
             line.bold,
