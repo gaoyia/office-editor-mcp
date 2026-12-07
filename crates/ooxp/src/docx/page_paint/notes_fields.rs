@@ -1394,7 +1394,8 @@ pub(super) fn parse_plain_rpr(
         // typo origin; width = typo(super_sz(body)) (script shrink), measured.
         // strike/dstrike/single-ul/highlight/outline/em/w:150 + bdr measured:
         // outer = typo(face)+2*(space+sz), top-left at typo origin.
-        if !matches!(*sz, 22 | 28 | 32 | 56) {
+        // Extra body slots 12/15/18/20/22/24 pt measured for plain single bdr.
+        if !matches!(*sz, 22 | 24 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 56) {
             return Err(unsupported());
         }
         if !matches!(*spacing_twip, 0 | -20 | 40 | 60 | 120 | 200) {
@@ -1457,8 +1458,8 @@ pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
     }
     let sz_raw = sz.ok_or_else(unsupported)?;
     let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
-    // Official slots: 4 (0.5pt), 8 (1pt), 24 (3pt). Unlisted stay NI.
-    if !matches!(sz_eighths, 4 | 8 | 24) {
+    // Official slots measured: 2|4|6|8|12|16|18|20|24|32|40|48 eighths.
+    if !matches!(sz_eighths, 2 | 4 | 6 | 8 | 12 | 16 | 18 | 20 | 24 | 32 | 40 | 48) {
         return Err(unsupported());
     }
     let sz_twip = sz_eighths.saturating_mul(20) / 8;
@@ -1466,8 +1467,8 @@ pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
         Some(raw) => raw.parse().map_err(|_| unsupported())?,
         None => 0,
     };
-    // Official space 0/1/2 pt measured. Unlisted stay NI.
-    if !matches!(space_pt, 0 | 1 | 2) {
+    // Official space 0|1|2|3|4|5|8|10 pt measured.
+    if !matches!(space_pt, 0 | 1 | 2 | 3 | 4 | 5 | 8 | 10) {
         return Err(unsupported());
     }
     let color_raw = color.unwrap_or("auto");

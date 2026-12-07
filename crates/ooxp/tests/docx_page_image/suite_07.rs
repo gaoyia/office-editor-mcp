@@ -3798,7 +3798,7 @@ pub(super) fn demo_word_smallcaps_vert_align_exports() {
 pub(super) fn demo_word_run_bdr_exports() {
     // Official: w:bdr val=single paints a box = typo box inflated by
     // 2*(space_twip+sz_twip), top-left anchored at the typo origin. Measured
-    // body 11/14/16/28; sz 4|8|24; space 0|1|2; color auto|rgb; bold/italic/caps;
+    // body 11-16/18/20/22/24/28; sz 2|4|6|8|12|16|18|20|24|32|40|48; space 0-5|8|10; color auto|rgb; bold/italic/caps;
     // spacing -20|40|60|120|200; strike/ul/hl/outline/em/w:150/vanish/Super/Sub; indent/before.
     let src = create_text("run-bdr-src", "Hello");
     for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
@@ -3816,6 +3816,9 @@ pub(super) fn demo_word_run_bdr_exports() {
             ("space0-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="0" w:color="auto"/>"#),
             ("space1-sz8", r#"<w:bdr w:val="single" w:sz="8" w:space="1" w:color="auto"/>"#),
             ("space2-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="2" w:color="auto"/>"#),
+            ("space1-sz12", r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#),
+            ("space3-sz4", r#"<w:bdr w:val="single" w:sz="4" w:space="3" w:color="auto"/>"#),
+            ("space1-sz2", r#"<w:bdr w:val="single" w:sz="2" w:space="1" w:color="auto"/>"#),
             ("red", r#"<w:bdr w:val="single" w:sz="4" w:space="1" w:color="FF0000"/>"#),
             ("bold", r#"<w:b/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("italic", r#"<w:i/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
@@ -3894,7 +3897,7 @@ pub(super) fn demo_word_run_bdr_mixed_exports() {
 #[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
     // smallCaps spanning Mixed with bdr,
-    // unlisted body sz, non-single val, and unlisted sz/space/spacing/w stay NI.
+    // non-single val, and unlisted spacing/w / remaining unlisted sz/space stay NI.
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
@@ -3906,20 +3909,8 @@ pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
             r#"<w:r><w:rPr><w:smallCaps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
         ),
         (
-            "sz18",
-            r#"<w:r><w:rPr><w:sz w:val="36"/><w:szCs w:val="36"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
-        ),
-        (
             "dash",
             r#"<w:r><w:rPr><w:bdr w:val="dashed" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
-        ),
-        (
-            "sz12",
-            r#"<w:r><w:rPr><w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
-        ),
-        (
-            "space3",
-            r#"<w:r><w:rPr><w:bdr w:val="single" w:sz="4" w:space="3" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
         ),
         (
             "spc99",
