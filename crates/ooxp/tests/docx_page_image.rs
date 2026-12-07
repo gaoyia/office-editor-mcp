@@ -13605,27 +13605,35 @@ fn text_alignment_on_auto360_and_atleast720_is_noop() {
 
 #[cfg(windows)]
 #[test]
-fn text_alignment_unmeasured_stacks_stay_ni() {
-    let src = create_text("talign-unmeasured-src", "Hello");
-    // Unmeasured auto/atLeast values and non-default sz stay NI.
-    for (tag, child) in [
+fn text_alignment_auto600_and_atleast240_are_noop() {
+    // Official Export: center on auto 600 / atLeast 240 is byte-identical to
+    // the same spacing without textAlignment (0 PDF diff).
+    let src = create_text("talign-more-noop-src", "Hello");
+    for (tag, with_align, without) in [
         (
-            "auto-600-center",
+            "auto-600",
             r#"<w:spacing w:line="600" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+            r#"<w:spacing w:line="600" w:lineRule="auto"/>"#,
         ),
         (
-            "atleast-240-center",
+            "atleast-240",
             r#"<w:spacing w:line="240" w:lineRule="atLeast"/><w:textAlignment w:val="center"/>"#,
+            r#"<w:spacing w:line="240" w:lineRule="atLeast"/>"#,
         ),
     ] {
-        let doc = inject_ppr_child(&src, &format!("talign-unmeasured-{tag}"), child);
-        let err = export(&doc, "page:1").unwrap_err();
-        assert_eq!(
-            err.code(),
-            ooxp::ErrorCode::NotImplemented,
-            "unmeasured textAlignment stack should stay NI: {tag}"
-        );
+        let a = inject_ppr_child(&src, &format!("talign-{tag}-center"), with_align);
+        let b = inject_ppr_child(&src, &format!("talign-{tag}-plain"), without);
+        let (_, _, ra) = decode_png(&export(&a, "page:1").unwrap());
+        let (_, _, rb) = decode_png(&export(&b, "page:1").unwrap());
+        assert_eq!(ra, rb, "{tag} center should match omitted textAlignment");
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn text_alignment_unmeasured_stacks_stay_ni() {
+    let src = create_text("talign-unmeasured-src", "Hello");
+    // Non-default sz exact + textAlignment stays NI until dy is measured.
     let sized = rewrite_document_xml(&src, "talign-sz66-rpr", |xml| {
         xml.replacen(
             "<w:t>Hello</w:t>",
@@ -13643,6 +13651,16 @@ fn text_alignment_unmeasured_stacks_stay_ni() {
         err.code(),
         ooxp::ErrorCode::NotImplemented,
         "non-default sz exact + textAlignment stays NI"
+    );
+    // Unmeasured auto values stay NI.
+    let auto720 = inject_ppr_child(
+        &src,
+        "talign-auto720-center",
+        r#"<w:spacing w:line="720" w:lineRule="auto"/><w:textAlignment w:val="center"/>"#,
+    );
+    assert_eq!(
+        export(&auto720, "page:1").unwrap_err().code(),
+        ooxp::ErrorCode::NotImplemented
     );
 }
 

@@ -3556,11 +3556,11 @@ fn text_align_dy_twip(line: &PendingText) -> Result<i64, Error> {
         // Official 96 dpi ink of center/top/bottom on measured auto and
         // atLeast short Hello is byte-identical to the same spacing without
         // textAlignment (PDF text origin may drift 0.12 pt; do not invent a
-        // shift). Measured: auto 240/360/480; atLeast 480/720/960.
+        // shift). Measured: auto 240/360/480/600; atLeast 240/480/720/960.
         LineSpacing::Auto {
-            two_hundred_fortieths: 240 | 360 | 480,
+            two_hundred_fortieths: 240 | 360 | 480 | 600,
         }
-        | LineSpacing::AtLeast(480 | 720 | 960) => Ok(0),
+        | LineSpacing::AtLeast(240 | 480 | 720 | 960) => Ok(0),
         LineSpacing::Exact(_) => Ok(match line.text_align {
             TextAlign::None => 0,
             TextAlign::Top => TEXT_ALIGN_TOP_DY_TWIP,
@@ -10064,14 +10064,14 @@ fn reject_unmeasured_ppr_noops(
     }
     if !matches!(flow.text_align, TextAlign::None) && !parts.is_empty() {
         // Official typo: center/top/bottom is a no-op on measured auto and
-        // atLeast short Hello (240/360/480 auto; 480/720/960 atLeast). On
-        // exact line spacing, typo baseline shifts by a measured dy
+        // atLeast short Hello (240/360/480/600 auto; 240/480/720/960 atLeast).
+        // On exact line spacing, typo baseline shifts by a measured dy
         // (default 11 pt short Latin). Other line rules stay NI.
         let ok_line = matches!(
             flow.line,
             LineSpacing::Auto {
-                two_hundred_fortieths: 240 | 360 | 480
-            } | LineSpacing::AtLeast(480 | 720 | 960)
+                two_hundred_fortieths: 240 | 360 | 480 | 600
+            } | LineSpacing::AtLeast(240 | 480 | 720 | 960)
                 | LineSpacing::Exact(_)
         );
         if !ok_line || !default_plain || special || text_parts != 1 {
