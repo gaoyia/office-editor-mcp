@@ -1094,6 +1094,7 @@ pub(super) fn parse_plain_rpr(
                         "wave" => UnderlineKind::Wave,
                         "single" => UnderlineKind::Single,
                         "double" => UnderlineKind::Double,
+                        "words" => UnderlineKind::Words,
                         "none" => UnderlineKind::None,
                         _ => return Err(unsupported()),
                     };
@@ -2222,6 +2223,7 @@ pub(super) fn paint_run_bars(
     if line.strike == StrikeKind::None
         && line.underline != UnderlineKind::Single
         && line.underline != UnderlineKind::Double
+        && line.underline != UnderlineKind::Words
     {
         return Ok(());
     }
@@ -2290,20 +2292,60 @@ pub(super) fn paint_run_bars(
             StrikeKind::None => {}
         }
     }
-    if line.underline == UnderlineKind::Single {
+    if line.underline == UnderlineKind::Single || line.underline == UnderlineKind::Words {
         let (mid_pt, th_pt) = underline_single_slot_pt(line.sz);
         let mid = baseline + mid_pt * dpi_f / 72.0;
         let th = th_pt * dpi_f / 72.0;
-        fill_rect_aa(
-            rgb,
-            width,
-            height,
-            x0,
-            mid - th / 2.0,
-            x1,
-            mid + th / 2.0,
-            line.color,
-        );
+        if line.underline == UnderlineKind::Single || !line.text.chars().any(|c| c == ' ') {
+            // Official words on unbroken Latin is typo-identical to single.
+            fill_rect_aa(
+                rgb,
+                width,
+                height,
+                x0,
+                mid - th / 2.0,
+                x1,
+                mid + th / 2.0,
+                line.color,
+            );
+        } else {
+            // Official words skips the underline under ASCII spaces.
+            let mut cx = x0;
+            let mut seg_start: Option<f64> = None;
+            for ch in line.text.chars() {
+                let face = if is_east_asia_char(ch) {
+                    east.as_ref().unwrap_or(ascii)
+                } else {
+                    ascii
+                };
+                let adv = face.typo_width(&ch.to_string()) * scale_x + spacing_px;
+                // autospace between CJK/latin is already in tw; for space gaps
+                // official measured skip is the advance of ' ' only.
+                if ch == ' ' {
+                    if let Some(sx) = seg_start.take() {
+                        if cx > sx {
+                            fill_rect_aa(
+                                rgb, width, height, sx, mid - th / 2.0, cx, mid + th / 2.0,
+                                line.color,
+                            );
+                        }
+                    }
+                    cx += adv;
+                } else {
+                    if seg_start.is_none() {
+                        seg_start = Some(cx);
+                    }
+                    cx += adv;
+                }
+            }
+            if let Some(sx) = seg_start {
+                if cx > sx {
+                    fill_rect_aa(
+                        rgb, width, height, sx, mid - th / 2.0, cx, mid + th / 2.0, line.color,
+                    );
+                }
+            }
+        }
     }
     if line.underline == UnderlineKind::Double {
         let ((m1, t1), (m2, t2)) = underline_double_slots_pt(line.sz)?;

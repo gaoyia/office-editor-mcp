@@ -1920,6 +1920,8 @@ pub(super) enum UnderlineKind {
     Wave,
     Single,
     Double,
+    /// Official `w:u w:val="words"`: same single slot, gaps under ASCII spaces.
+    Words,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -820,7 +820,8 @@ pub(super) fn push_resolved_text(
     // shifts x). Do not invent a shifted stack.
     if (underline == UnderlineKind::Wave
         || underline == UnderlineKind::Single
-        || underline == UnderlineKind::Double)
+        || underline == UnderlineKind::Double
+        || underline == UnderlineKind::Words)
         && strike != StrikeKind::None
         && (highlight.is_some()
             || em != EmKind::None

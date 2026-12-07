@@ -2122,6 +2122,55 @@ pub(super) fn demo_word_double_underline_measured_sizes_export() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_underline_words_skips_spaces() {
+    // Official ExportAsFixedFormat: u=words on unbroken Hello matches single;
+    // on "Hello World" it gaps the space (8 PDF px vs single).
+    let hello = create_text("ul-words-hello-src", "Hello");
+    let single = replace_document_xml(
+        &hello,
+        "ul-words-hello-single",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let words = replace_document_xml(
+        &hello,
+        "ul-words-hello-words",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:u w:val="words"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (_, _, s) = decode_png(&export(&single, "page:1").unwrap());
+    let (_, _, w) = decode_png(&export(&words, "page:1").unwrap());
+    assert_eq!(w, s, "words on unbroken Hello should match single");
+
+    let src = create_text("ul-words-hw-src", "Hello World");
+    let single = replace_document_xml(
+        &src,
+        "ul-words-hw-single",
+        "<w:r><w:t>Hello World</w:t></w:r>",
+        r#"<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>Hello World</w:t></w:r>"#,
+    );
+    let words = replace_document_xml(
+        &src,
+        "ul-words-hw-words",
+        "<w:r><w:t>Hello World</w:t></w:r>",
+        r#"<w:r><w:rPr><w:u w:val="words"/></w:rPr><w:t>Hello World</w:t></w:r>"#,
+    );
+    let (pw, _, s) = decode_png(&export(&single, "page:1").unwrap());
+    let (_, _, w) = decode_png(&export(&words, "page:1").unwrap());
+    assert_ne!(w, s, "words on Hello World should gap the space vs single");
+    let mut diff = 0u32;
+    for y in 100..120u32 {
+        for x in 120..140u32 {
+            if pixel(&s, pw, x, y) != pixel(&w, pw, x, y) {
+                diff += 1;
+            }
+        }
+    }
+    assert!(diff >= 4, "expected space-gap diffs near x~127, diff={diff}");
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_strike_hello_exports() {
     let plain = create_text("demo-word-strike-plain", "Hello");
     let src = demo_word_typo_doc(
