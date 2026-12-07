@@ -1382,21 +1382,30 @@ pub(super) fn parse_plain_rpr(
         // typo box + 2*(space+sz), top-left at typo origin (not ink-bbox).
         // bold/italic/caps (+thick sz24) + bdr measured via typo(face).
         // spacing slots -20|40|60|120|200 measured with bdr (typo includes spacing).
-        // highlight/strike/ul/em/outline/vert/smallCaps/vanish/w:w + bdr stay NI.
+        // highlight/em/outline/vert/smallCaps/vanish/w:w + bdr stay NI.
+        // strike/dstrike/single-ul + bdr measured (same outer box).
         if !matches!(*sz, 22 | 28 | 32 | 56) {
             return Err(unsupported());
         }
         if !matches!(*spacing_twip, 0 | -20 | 40 | 60 | 120 | 200) {
             return Err(unsupported());
         }
+        // Official strike/dstrike/single-ul + bdr: same outer box as plain bdr;
+        // marks paint inside (measured). highlight shifts top by ~1px — gated.
         if *vert_align != VertAlign::Baseline
             || *small_caps
             || *vanish
             || *w_scale_pct != 100
             || *outline
             || highlight.is_some()
-            || *underline != UnderlineKind::None
-            || *strike != StrikeKind::None
+            || !matches!(
+                *underline,
+                UnderlineKind::None | UnderlineKind::Single
+            )
+            || !matches!(
+                *strike,
+                StrikeKind::None | StrikeKind::Single | StrikeKind::Double
+            )
             || *em != EmKind::None
         {
             return Err(unsupported());
