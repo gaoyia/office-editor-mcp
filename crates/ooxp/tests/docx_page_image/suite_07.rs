@@ -1,0 +1,2420 @@
+use super::*;
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn official_latin_tightwrap_shd_tabs_omath_bidivisual_off_noops() {
+    // Official Export of these on a short unwrapped 11 pt Latin Hello (and of
+    // bidiVisual val=0 on a short one-cell Hello table) is pixel-identical to
+    // omitted. Applied shade fills, custom tabs, oMath on, and bidiVisual on
+    // (official moves that table to the right) are not invented.
+    let base = create_text("tightwrap-shd-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        ("tightwrap-none", r#"<w:textboxTightWrap w:val="none"/>"#),
+        (
+            "tightwrap-alllines",
+            r#"<w:textboxTightWrap w:val="allLines"/>"#,
+        ),
+        (
+            "tightwrap-firstlast",
+            r#"<w:textboxTightWrap w:val="firstAndLastLine"/>"#,
+        ),
+        (
+            "tightwrap-first",
+            r#"<w:textboxTightWrap w:val="firstLineOnly"/>"#,
+        ),
+        (
+            "tightwrap-last",
+            r#"<w:textboxTightWrap w:val="lastLineOnly"/>"#,
+        ),
+        ("ppr-shd-clear", r#"<w:shd w:val="clear"/>"#),
+        (
+            "ppr-shd-clear-auto",
+            r#"<w:shd w:val="clear" w:fill="auto"/>"#,
+        ),
+        ("ppr-shd-nil", r#"<w:shd w:val="nil"/>"#),
+        ("tabs-empty", "<w:tabs/>"),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = inject_ppr_child(&src, tag, child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(child));
+        assert_eq!(rgb, base_rgb, "pPr no-op should match Hello: {tag}");
+    }
+    let run = "<w:r><w:t>Hello</w:t></w:r>";
+    for (tag, wrapped) in [
+        (
+            "rpr-shd-clear-auto",
+            r#"<w:r><w:rPr><w:shd w:val="clear" w:fill="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "rpr-omath-off",
+            r#"<w:r><w:rPr><w:oMath w:val="0"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| xml.replacen(run, wrapped, 1));
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(rgb, base_rgb, "rPr no-op should match Hello: {tag}");
+    }
+    let table_base = create_table("bidivisual-base", vec![vec!["Hello"]]);
+    let (_, _, table_rgb) = decode_png(&export(&table_base, "page:1").unwrap());
+    let table_src = create_table("bidivisual-off-src", vec![vec!["Hello"]]);
+    let table_doc = rewrite_document_xml(&table_src, "bidivisual-off", |xml| {
+        xml.replacen("</w:tblPr>", r#"<w:bidiVisual w:val="0"/></w:tblPr>"#, 1)
+    });
+    let (_, _, table_got) = decode_png(&export(&table_doc, "page:1").expect("bidiVisual off"));
+    assert_eq!(
+        table_got, table_rgb,
+        "bidiVisual val=0 no-op should match the one-cell Hello table"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn official_latin_trpr_tcpr_shd_color_auto_noops() {
+    // Official Export of clear/nil shd with color=auto on a short Hello, and of
+    // these trPr/tcPr marks on a short first/only-page one-cell Hello table, is
+    // pixel-identical to omitted. Header-row repeating, row-split packing,
+    // in-cell wrap packing, tcFitText on, and other text directions are not
+    // invented.
+    let base = create_text("shd-color-auto-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    for (tag, child) in [
+        (
+            "ppr-shd-clear-color-auto",
+            r#"<w:shd w:val="clear" w:color="auto"/>"#,
+        ),
+        (
+            "ppr-shd-nil-color-auto",
+            r#"<w:shd w:val="nil" w:color="auto"/>"#,
+        ),
+        (
+            "ppr-shd-clear-fill-color-auto",
+            r#"<w:shd w:val="clear" w:fill="auto" w:color="auto"/>"#,
+        ),
+    ] {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = inject_ppr_child(&src, tag, child);
+        let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(child));
+        assert_eq!(
+            rgb, base_rgb,
+            "pPr shd color=auto no-op should match Hello: {tag}"
+        );
+    }
+    let run = "<w:r><w:t>Hello</w:t></w:r>";
+    let src = create_text("rpr-shd-color-auto-src", "Hello");
+    let doc = rewrite_document_xml(&src, "rpr-shd-clear-fill-color-auto", |xml| {
+        xml.replacen(
+            run,
+            r#"<w:r><w:rPr><w:shd w:val="clear" w:fill="auto" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect("rPr shd"));
+    assert_eq!(rgb, base_rgb, "rPr shd color=auto no-op should match Hello");
+
+    let table_base = create_table("trpr-tcpr-base", vec![vec!["Hello"]]);
+    let (_, _, table_rgb) = decode_png(&export(&table_base, "page:1").unwrap());
+    let tr_cases: &[(&str, &str)] = &[
+        ("tr-cantsplit-off", r#"<w:cantSplit w:val="0"/>"#),
+        ("tr-cantsplit-on", "<w:cantSplit/>"),
+        ("tr-tblheader-off", r#"<w:tblHeader w:val="0"/>"#),
+        ("tr-tblheader-on", "<w:tblHeader/>"),
+    ];
+    for (tag, child) in tr_cases {
+        let src = create_table(&format!("{tag}-src"), vec![vec!["Hello"]]);
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen("<w:tr>", &format!("<w:tr><w:trPr>{child}</w:trPr>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(
+            got, table_rgb,
+            "trPr no-op should match the one-cell Hello table: {tag}"
+        );
+    }
+    let tc_cases: &[(&str, &str)] = &[
+        ("tc-hidemark-off", r#"<w:hideMark w:val="0"/>"#),
+        ("tc-hidemark-on", "<w:hideMark/>"),
+        ("tc-nowrap-off", r#"<w:noWrap w:val="0"/>"#),
+        ("tc-nowrap-on", "<w:noWrap/>"),
+        (
+            "tc-shd-clear-color-auto",
+            r#"<w:shd w:val="clear" w:fill="auto" w:color="auto"/>"#,
+        ),
+        ("tc-fittext-off", r#"<w:tcFitText w:val="0"/>"#),
+        ("tc-textdir-lrtb", r#"<w:textDirection w:val="lrTb"/>"#),
+    ];
+    for (tag, child) in tc_cases {
+        let src = create_table(&format!("{tag}-src"), vec![vec!["Hello"]]);
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen("</w:tcPr>", &format!("{child}</w:tcPr>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(
+            got, table_rgb,
+            "tcPr no-op should match the one-cell Hello table: {tag}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn official_latin_tr_hidden_jc_left_start_noops() {
+    // Official Export of hidden on or off, and of row jc left/start, on a short
+    // first/only-page one-cell Hello table is pixel-identical to omitted (the
+    // hidden row is still painted). Row jc center/right, a default-looking
+    // tcMar or tblCellMar, and tblCellSpacing 0 were measured and are not
+    // invented.
+    let table_base = create_table("tr-hidden-jc-base", vec![vec!["Hello"]]);
+    let (_, _, table_rgb) = decode_png(&export(&table_base, "page:1").unwrap());
+    let cases: &[(&str, &str)] = &[
+        ("tr-hidden-off", r#"<w:hidden w:val="0"/>"#),
+        ("tr-hidden-on", "<w:hidden/>"),
+        ("tr-jc-left", r#"<w:jc w:val="left"/>"#),
+        ("tr-jc-start", r#"<w:jc w:val="start"/>"#),
+    ];
+    for (tag, child) in cases {
+        let src = create_table(&format!("{tag}-src"), vec![vec!["Hello"]]);
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen("<w:tr>", &format!("<w:tr><w:trPr>{child}</w:trPr>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(
+            got, table_rgb,
+            "trPr no-op should match the one-cell Hello table: {tag}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn official_latin_background_auto_and_tr_ins_noops() {
+    // Official Export of background color=auto on a short Hello (and on a
+    // one-cell Hello table page) is pixel-identical to omitted. Official row
+    // ins still paints that row and shows no revision chrome. FFFFFF has a
+    // 1-channel official-PDF right-edge residual, a colored background fills
+    // the page, and row del omits the row; those are not invented.
+    let base = create_text("bg-auto-hello-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let hello_src = create_text("bg-auto-hello-src", "Hello");
+    let hello_doc = rewrite_document_xml(&hello_src, "bg-auto", |xml| {
+        xml.replacen("<w:body>", r#"<w:background w:color="auto"/><w:body>"#, 1)
+    });
+    let (_, _, hello_got) = decode_png(&export(&hello_doc, "page:1").expect("background auto"));
+    assert_eq!(
+        hello_got, base_rgb,
+        "background color=auto no-op should match Hello"
+    );
+
+    let table_base = create_table("tr-ins-bg-base", vec![vec!["Hello"]]);
+    let (_, _, table_rgb) = decode_png(&export(&table_base, "page:1").unwrap());
+    let ins_src = create_table("tr-ins-src", vec![vec!["Hello"]]);
+    let ins_doc = rewrite_document_xml(&ins_src, "tr-ins", |xml| {
+        xml.replacen(
+            "<w:tr>",
+            r#"<w:tr><w:trPr><w:ins w:id="0" w:author="Author" w:date="2026-12-02T00:00:00Z"/></w:trPr>"#,
+            1,
+        )
+    });
+    let (_, _, ins_got) = decode_png(&export(&ins_doc, "page:1").expect("tr ins"));
+    assert_eq!(
+        ins_got, table_rgb,
+        "row ins no-op should match the one-cell Hello table"
+    );
+
+    let tbl_bg_src = create_table("tbl-bg-auto-src", vec![vec!["Hello"]]);
+    let tbl_bg_doc = rewrite_document_xml(&tbl_bg_src, "tbl-bg-auto", |xml| {
+        xml.replacen("<w:body>", r#"<w:background w:color="auto"/><w:body>"#, 1)
+    });
+    let (_, _, tbl_bg_got) =
+        decode_png(&export(&tbl_bg_doc, "page:1").expect("table background auto"));
+    assert_eq!(
+        tbl_bg_got, table_rgb,
+        "background color=auto no-op should match the one-cell Hello table"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn official_latin_background_empty_and_themecolor_none_noops() {
+    // Official Export of an empty background, themeColor=none, and color=auto
+    // plus themeColor=none on a short unwrapped default 11 pt Latin Hello is
+    // pixel-identical to omitted. Other themeColor values and background
+    // children are not invented.
+    let base = create_text("bg-empty-hello-base", "Hello");
+    let (_, _, base_rgb) = decode_png(&export(&base, "page:1").unwrap());
+    let cases: &[(&str, &str)] = &[
+        ("bg-empty", "<w:background/>"),
+        (
+            "bg-themeColor-none",
+            r#"<w:background w:themeColor="none"/>"#,
+        ),
+        (
+            "bg-auto-themeColor-none",
+            r#"<w:background w:color="auto" w:themeColor="none"/>"#,
+        ),
+    ];
+    for (tag, bg) in cases {
+        let src = create_text(&format!("{tag}-src"), "Hello");
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen("<w:body>", &format!("{bg}<w:body>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(got, base_rgb, "background no-op should match Hello: {tag}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn official_latin_headers_tblppr_noops() {
+    // Official Export of cell headers (omitted val, empty val, or val=h1),
+    // an empty tblpPr, and the measured zero tblpPr on a short first/only-page
+    // one-cell Hello table is pixel-identical to omitted. Accessibility header
+    // packing and other floating-table packing are not invented.
+    let table_base = create_table("headers-tblppr-base", vec![vec!["Hello"]]);
+    let (_, _, table_rgb) = decode_png(&export(&table_base, "page:1").unwrap());
+    let header_cases: &[(&str, &str)] = &[
+        ("tc-headers-val-h1", r#"<w:headers w:val="h1"/>"#),
+        ("tc-headers-val-empty", r#"<w:headers w:val=""/>"#),
+        ("tc-headers-empty", "<w:headers/>"),
+    ];
+    for (tag, child) in header_cases {
+        let src = create_table(&format!("{tag}-src"), vec![vec!["Hello"]]);
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen("</w:tcPr>", &format!("{child}</w:tcPr>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(
+            got, table_rgb,
+            "headers no-op should match the one-cell Hello table: {tag}"
+        );
+    }
+    let tblppr_cases: &[(&str, &str)] = &[
+        ("tblppr-empty", "<w:tblpPr/>"),
+        (
+            "tblppr-zero",
+            r#"<w:tblpPr w:leftFromText="0" w:rightFromText="0" w:topFromText="0" w:bottomFromText="0" w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="0" w:tblpY="0"/>"#,
+        ),
+    ];
+    for (tag, child) in tblppr_cases {
+        let src = create_table(&format!("{tag}-src"), vec![vec!["Hello"]]);
+        let doc = rewrite_document_xml(&src, tag, |xml| {
+            xml.replacen("</w:tblPr>", &format!("{child}</w:tblPr>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").expect(tag));
+        assert_eq!(
+            got, table_rgb,
+            "tblpPr no-op should match the one-cell Hello table: {tag}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_page_borders_single_rgb_frame_keeps_hello() {
+    // Official Export at 96 dpi: space=18pt is 24 px from the page edge;
+    // sz=12 (1.5 pt) is a 2 px 1F4E79 stroke. Hello typo is unshifted.
+    let src = tmp("demo-pgborders");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "Hello" }],
+            "pageBorders": {
+                "offsetFrom": "page",
+                "top": { "val": "single", "sz": 12, "space": 18, "color": "1F4E79" },
+                "left": { "val": "single", "sz": 12, "space": 18, "color": "1F4E79" },
+                "bottom": { "val": "single", "sz": 12, "space": 18, "color": "1F4E79" },
+                "right": { "val": "single", "sz": 12, "space": 18, "color": "1F4E79" }
+            }
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let border = [0x1Fu8, 0x4E, 0x79];
+    assert_eq!(pixel(&rgb, 794, 24, 24), border);
+    assert_eq!(pixel(&rgb, 794, 25, 24), border);
+    assert_eq!(pixel(&rgb, 794, 24, 25), border);
+    assert_eq!(pixel(&rgb, 794, 768, 24), border);
+    assert_eq!(pixel(&rgb, 794, 24, 1097), border);
+    assert_eq!(pixel(&rgb, 794, 768, 1097), border);
+    let (bx, by, bw, bh) = ink_box_of_color(&rgb, 794, 1123, border);
+    assert_eq!((bx, by), (24, 24));
+    assert!((744..=747).contains(&bw), "border width {bw}");
+    assert!((1073..=1076).contains(&bh), "border height {bh}");
+    let hello = create_text("demo-pgborders-hello", "Hello");
+    let (_, _, href) = decode_png(&export(&hello, "page:1").unwrap());
+    let (hx, hy, hw, hh) = ink_box(&href, 794, 1123);
+    let (ix, iy, iw, ih) = ink_box_excluding(&rgb, 794, 1123, border);
+    assert_eq!((ix, iy, iw, ih), (hx, hy, hw, hh));
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_para_shd_clear_rgb_fills_typo_line() {
+    // Official typo Hello stays at the default origin; fill is EAF1FB across
+    // the content width and the 240-twip typo line (96..112 at 96 dpi).
+    let src = tmp("demo-shd-hello");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "Hello", "shd": { "fill": "EAF1FB" } }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0xEAu8, 0xF1, 0xFB];
+    assert_eq!(pixel(&rgb, 794, 96, 96), fill);
+    assert_eq!(pixel(&rgb, 794, 400, 104), fill);
+    assert_eq!(pixel(&rgb, 794, 697, 111), fill);
+    assert_eq!(pixel(&rgb, 794, 400, 130), [255, 255, 255]);
+    let (fx, fy, fw, fh) = ink_box_of_color(&rgb, 794, 1123, fill);
+    assert_eq!((fx, fy), (96, 96));
+    assert!((600..=604).contains(&fw), "fill width {fw}");
+    // Official solid fill is 17 px (96..=112); library typo line 268 twip rounds to 18 px.
+    assert!(fh == 16 || fh == 17 || fh == 18, "fill height {fh}");
+    assert_text_starts_at(&rgb, 96, 114, 96);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_para_shd_mixed_runs_still_fill_wrapped_lines() {
+    let src = tmp("demo-shd-mixed");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{
+                "runs": [
+                    { "text": "阅读提示  ", "bold": true, "sz": 21, "color": "1F4E79" },
+                    { "text": "本文档由一份 JSON 请求整包生成。前五章是经营分析，第六章集中演示公式、图示、环形图、字距、拼音、控件、脚注、批注和交叉引用。未调用 Office。", "sz": 21, "color": "33475B" }
+                ],
+                "shd": { "fill": "EAF1FB" }
+            }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0xEAu8, 0xF1, 0xFB];
+    // Sample the right of the content band so East-Asian glyphs do not hide the fill.
+    assert_eq!(pixel(&rgb, 794, 600, 96), fill);
+    assert_eq!(pixel(&rgb, 794, 600, 120), fill);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_heading1_applies_style_size_bold_and_before_spacing() {
+    // Official Heading1 Hello is 16 pt bold with before=240 even on the first
+    // page (16 px below a same-size paragraph that has no style spacing).
+    let styled = tmp("demo-h1");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": styled.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello", "style": "Heading1" }] }
+    }));
+    let plain = tmp("demo-h1-plain");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "document": { "paragraphs": [{ "runs": [{ "text": "Hello", "bold": true, "sz": 32 }] }] }
+    }));
+    let (_, _, srgb) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (sx, sy, sw, sh) = ink_box(&srgb, 794, 1123);
+    let (px, py, pw, ph) = ink_box(&prgb, 794, 1123);
+    assert_eq!(sx, px);
+    assert_eq!(sw, pw);
+    assert_eq!(sh, ph);
+    assert_eq!(
+        sy,
+        py + 16,
+        "Heading1 before=240 should lower typo by 16 px, styled_y={sy} plain_y={py}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_heading2_applies_style_size_and_before_spacing() {
+    let styled = tmp("demo-h2");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": styled.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello", "style": "Heading2" }] }
+    }));
+    let plain = tmp("demo-h2-plain");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": plain.to_string_lossy(),
+        "document": { "paragraphs": [{ "runs": [{ "text": "Hello", "bold": true, "sz": 26 }] }] }
+    }));
+    let (_, _, srgb) = decode_png(&export(&styled, "page:1").unwrap());
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, sy, _, sh) = ink_box(&srgb, 794, 1123);
+    let (_, py, _, ph) = ink_box(&prgb, 794, 1123);
+    assert_eq!(sh, ph);
+    assert_eq!(
+        sy,
+        py + 16,
+        "Heading2 before=240 should lower typo by 16 px, styled_y={sy} plain_y={py}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_hyperlink_rid_tooltip_paints_as_plain_text() {
+    // Official Export unwraps r:id+tooltip hyperlinks; no underline or theme color.
+    let linked = tmp("demo-link");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": linked.to_string_lossy(),
+        "document": {
+            "paragraphs": [{
+                "text": "See ",
+                "hyperlinks": [{ "text": "Hello", "url": "https://example.com", "tooltip": "tip" }]
+            }]
+        }
+    }));
+    let plain = create_text("demo-link-plain", "See Hello");
+    let (_, _, lrgb) = decode_png(&export(&linked, "page:1").unwrap());
+    let (_, _, prgb) = decode_png(&export(&plain, "page:1").unwrap());
+    assert_eq!(lrgb, prgb, "hyperlink should match unwrapped plain text");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_bullet_numid_ilvl0_marker_at_hanging_body_at_left() {
+    // Official typo: Symbol bullet at 120 (margin+360), body at 144 (margin+720).
+    let src = tmp("demo-bullet-num");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "bullet" }, { "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "Hello", "num": 1, "ilvl": 0 },
+                { "text": "World", "num": 1, "ilvl": 0 }
+            ]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 120);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+    assert_text_starts_at(&rgb, 114, 132, 120);
+    assert_text_starts_at_from(&rgb, 114, 132, 130, 144);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_decimal_numid_ilvl0_increments_and_hangs() {
+    // Official typo: "1." "2." "3." "4." at 120, body at 144, incrementing per numId.
+    let src = tmp("demo-decimal-num");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "Alpha", "num": 1, "ilvl": 0 },
+                { "text": "Bravo", "num": 1, "ilvl": 0 },
+                { "text": "Charlie", "num": 1, "ilvl": 0 },
+                { "text": "Delta", "num": 1, "ilvl": 0 }
+            ]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 120);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+    assert_text_starts_at(&rgb, 114, 132, 120);
+    assert_text_starts_at_from(&rgb, 114, 132, 130, 144);
+    assert_text_starts_at(&rgb, 132, 150, 120);
+    assert_text_starts_at_from(&rgb, 132, 150, 130, 144);
+    assert_text_starts_at(&rgb, 150, 168, 120);
+    assert_text_starts_at_from(&rgb, 150, 168, 130, 144);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_decimal_numid_two_matches_num2_instance() {
+    // Demo package defines bullet as num:1 and decimal as num:2.
+    let a = tmp("demo-decimal-only");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": a.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "Hello", "num": 1, "ilvl": 0 },
+                { "text": "World", "num": 1, "ilvl": 0 }
+            ]
+        }
+    }));
+    let b = tmp("demo-decimal-num2");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": b.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "bullet" }, { "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "Hello", "num": 2, "ilvl": 0 },
+                { "text": "World", "num": 2, "ilvl": 0 }
+            ]
+        }
+    }));
+    let (_, _, ar) = decode_png(&export(&a, "page:1").unwrap());
+    let (_, _, br) = decode_png(&export(&b, "page:1").unwrap());
+    assert_eq!(
+        ar, br,
+        "decimal num:1-only and num:2 in a two-definition package should paint the same typo"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_bullet_numid_wrapped_continuation_starts_at_left_indent() {
+    // Official typo: first line bullet at 120 and body at 144; wrapped line at 144, no marker.
+    let src = tmp("demo-bullet-wrap");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "bullet" }],
+            "paragraphs": [{
+                "text": "Hello wrapping list item that should continue onto a second typo line under the hanging indent.",
+                "num": 1,
+                "ilvl": 0
+            }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 120);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+    assert_text_starts_at(&rgb, 114, 132, 144);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_bullet_numid_east_asia_items_use_hanging_and_left() {
+    // Official typo of the webpage demo list: bullet at 120, 宋体 body at 144.
+    let src = tmp("demo-bullet-ea");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "numberings": [{ "kind": "bullet" }, { "kind": "decimal" }],
+            "paragraphs": [
+                { "text": "完成企业版订阅的续费流程改造，目标把续费率提升至 92%。", "num": 1, "ilvl": 0 },
+                { "text": "在华东与华南新增 3 个区域交付中心，缩短实施周期。", "num": 1, "ilvl": 0 },
+                { "text": "把毛利率口径统一到财务新准则，并在 12 月完成回溯调整。", "num": 1, "ilvl": 0 },
+                { "text": "建立季度滚动预测机制，减少一次性预算偏差。", "num": 1, "ilvl": 0 }
+            ]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at(&rgb, 96, 114, 120);
+    assert_text_starts_at_from(&rgb, 96, 114, 130, 144);
+    assert_text_starts_at(&rgb, 114, 132, 120);
+    assert_text_starts_at_from(&rgb, 114, 132, 130, 144);
+}
+
+#[cfg(windows)]
+pub(super) fn demo_table_doc(tag: &str, table: serde_json::Value) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "text": "Hello" }], "tables": [table] }
+    }));
+    src
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_table_sz6_colored_borders_export() {
+    // Official 96 dpi sz=6 (3/4 pt) and sz=4 (1/2 pt) are both ~1 px lines.
+    // Packing matches the sz=4 table; thickness AA is not overfitted.
+    let cols = json!([1800, 1800]);
+    let cells = json!([["A", "B"], ["C", "D"]]);
+    let sz4 = demo_table_doc(
+        "demo-tbl-sz4",
+        json!({
+            "after": 1,
+            "cols": cols,
+            "cells": cells,
+            "borders": {
+                "top": { "val": "single", "sz": 4, "color": "000000" },
+                "left": { "val": "single", "sz": 4, "color": "000000" },
+                "bottom": { "val": "single", "sz": 4, "color": "000000" },
+                "right": { "val": "single", "sz": 4, "color": "000000" },
+                "insideH": { "val": "single", "sz": 4, "color": "000000" },
+                "insideV": { "val": "single", "sz": 4, "color": "000000" }
+            }
+        }),
+    );
+    let sz6 = demo_table_doc(
+        "demo-tbl-sz6",
+        json!({
+            "after": 1,
+            "cols": cols,
+            "cells": cells,
+            "borders": {
+                "top": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                "left": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                "bottom": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                "right": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                "insideH": { "val": "single", "sz": 4, "color": "C9D8EC" },
+                "insideV": { "val": "single", "sz": 4, "color": "C9D8EC" }
+            }
+        }),
+    );
+    let (_, _, a) = decode_png(&export(&sz4, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&sz6, "page:1").unwrap());
+    // Official typo of A is ~97 (flush + 1 px typo residual). Scan from
+    // inside the first cell so the left grid is not mistaken for the glyph.
+    // sz=6 packing matches sz=4; thickness AA is not overfitted.
+    assert_text_starts_at_from(&a, 118, 132, 97, 97);
+    assert_text_starts_at_from(&b, 118, 132, 97, 97);
+    assert_text_starts_at_from(&a, 118, 132, 217, 217);
+    assert_text_starts_at_from(&b, 118, 132, 217, 217);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_table_width_pct_5000_is_full_content_width() {
+    // Official typo: 5000 pct = 100% of the content width; columns scale
+    // from 2600/1800/1800/1800 to fill the body (first typo ~97, next ~292).
+    let src = demo_table_doc(
+        "demo-tbl-pct",
+        json!({
+            "after": 1,
+            "cols": [2600, 1800, 1800, 1800],
+            "cells": [
+                ["A", "B", "C", "D"],
+                ["E", "F", "G", "H"],
+                ["I", "J", "K", "L"],
+                ["M", "N", "O", "P"],
+                ["Q", "R", "S", "T"]
+            ],
+            "width": { "type": "pct", "w": 5000 }
+        }),
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official typo: A 96.99, B 292.39, C 427.61, D 562.97.
+    assert_text_starts_at_from(&rgb, 118, 132, 97, 97);
+    assert_text_starts_at_from(&rgb, 118, 132, 292, 292);
+    assert_text_starts_at_from(&rgb, 118, 132, 427, 427);
+    assert_text_starts_at_from(&rgb, 118, 132, 562, 562);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_table_jc_center_shifts_grid_into_the_content_box() {
+    // Official typo of an 8000 twip grid on A4 content (9026 twip): first
+    // cell at ~131 (margin + (body-table)/2).
+    let src = demo_table_doc(
+        "demo-tbl-center",
+        json!({
+            "after": 1,
+            "cols": [2600, 1800, 1800, 1800],
+            "cells": [
+                ["A", "B", "C", "D"],
+                ["E", "F", "G", "H"],
+                ["I", "J", "K", "L"],
+                ["M", "N", "O", "P"],
+                ["Q", "R", "S", "T"]
+            ],
+            "align": "center"
+        }),
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official typo: A 130.91, B 304.23.
+    assert_text_starts_at_from(&rgb, 118, 132, 130, 130);
+    assert_text_starts_at_from(&rgb, 118, 132, 304, 304);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_table_webpage_example_exports_with_style_pct_and_sz6() {
+    let src = tmp("demo-tbl-full");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [{ "text": "Hello" }],
+            "styles": [{ "styleId": "TableGrid", "type": "table", "name": "Table Grid" }],
+            "tables": [{
+                "after": 1,
+                "style": "style:TableGrid",
+                "align": "center",
+                "width": { "type": "pct", "w": 5000 },
+                "cols": [2600, 1800, 1800, 1800],
+                "cellMar": { "top": 100, "bottom": 100, "left": 120, "right": 120 },
+                "look": { "firstRow": true, "bandedRows": true, "firstColumn": false },
+                "borders": {
+                    "top": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                    "left": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                    "bottom": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                    "right": { "val": "single", "sz": 6, "color": "9DB7D6" },
+                    "insideH": { "val": "single", "sz": 4, "color": "C9D8EC" },
+                    "insideV": { "val": "single", "sz": 4, "color": "C9D8EC" }
+                },
+                "cellFormats": [
+                    { "r": 1, "c": 1, "fill": "D9E2F3", "vAlign": "center" },
+                    { "r": 1, "c": 2, "fill": "D9E2F3", "vAlign": "center" },
+                    { "r": 1, "c": 3, "fill": "D9E2F3", "vAlign": "center" },
+                    { "r": 1, "c": 4, "fill": "D9E2F3", "vAlign": "center" },
+                    { "r": 3, "c": 1, "fill": "F5F8FD" },
+                    { "r": 3, "c": 2, "fill": "F5F8FD" },
+                    { "r": 3, "c": 3, "fill": "F5F8FD" },
+                    { "r": 3, "c": 4, "fill": "F5F8FD" },
+                    { "r": 5, "c": 1, "fill": "F5F8FD" },
+                    { "r": 5, "c": 2, "fill": "F5F8FD" },
+                    { "r": 5, "c": 3, "fill": "F5F8FD" },
+                    { "r": 5, "c": 4, "fill": "F5F8FD" }
+                ],
+                "cells": [
+                    ["指标", "2025 年", "2026 年", "同比变化"],
+                    ["营业收入（万元）", "8,420", "10,760", "+27.8%"],
+                    ["毛利率", "41.2%", "44.6%", "+3.4 pt"],
+                    ["活跃客户（万）", "12.4", "16.9", "+36.3%"],
+                    ["净推荐值 NPS", "42", "51", "+9"]
+                ]
+            }]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official typo: 指标 104.67, 2025 299.91 (100% width + cellMar left 120).
+    // Header typo y ~136.51, ink ~124..140. Scan inside the cell, past the grid.
+    assert_text_starts_at_from(&rgb, 124, 140, 104, 104);
+    assert_text_starts_at_from(&rgb, 124, 140, 299, 299);
+    // Header fill D9E2F3 (~217,226,243) between first and second header cells.
+    let px = pixel(&rgb, 794, 200, 130);
+    assert!(
+        px[0] < 240 && px[1] < 245 && px[2] > 200 && px[2] > px[0],
+        "header fill should be bluish D9E2F3-like, got {px:?}"
+    );
+}
+
+#[cfg(windows)]
+pub(super) fn demo_word_chart_doc(
+    tag: &str,
+    chart: serde_json::Value,
+    theme: Option<serde_json::Value>,
+) -> PathBuf {
+    let src = tmp(tag);
+    let mut document = json!({
+        "paragraphs": [
+            { "text": "Hello" },
+            { "runs": [{ "text": "Chart" }], "charts": [chart] }
+        ]
+    });
+    if let Some(theme) = theme {
+        document["theme"] = theme;
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": document
+    }));
+    src
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_col_chart_exports() {
+    // Official typo: Hello at 96/110, then an inline col chart 545×230
+    // starting after "Chart" (~129), same line box; caption baseline at ~345.
+    let src = demo_word_chart_doc(
+        "demo-word-col",
+        json!({
+            "type": "col",
+            "title": "Revenue",
+            "series": [
+                { "name": "Y1", "categories": ["Q1", "Q2", "Q3", "Q4"], "values": [1820, 2010, 2160, 2430] },
+                { "name": "Y2", "categories": ["Q1", "Q2", "Q3", "Q4"], "values": [2380, 2640, 2910, 2830] }
+            ],
+            "kind": "inline",
+            "cx": 5200000,
+            "cy": 2200000
+        }),
+        None,
+    );
+    let (w, h, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    // Caption sits at the baseline of the chart line box (official typo y ~344.83).
+    assert_text_starts_at_from(&rgb, 330, 350, 90, 96);
+    // Official first-series orange / second-series teal in the default Office theme.
+    let mut saw_orange = false;
+    let mut saw_teal = false;
+    for y in 114..340 {
+        for x in 130..670 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] > 200 && p[1] < 160 && p[2] < 100 {
+                saw_orange = true;
+            }
+            if p[2] > 100 && p[2] > p[0] && p[1] < 140 && p[0] < 80 {
+                saw_teal = true;
+            }
+        }
+    }
+    assert!(
+        saw_orange && saw_teal,
+        "expected default col series colors, orange={saw_orange} teal={saw_teal}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_doughnut_chart_exports() {
+    let src = demo_word_chart_doc(
+        "demo-word-doughnut",
+        json!({
+            "type": "doughnut",
+            "title": "Share",
+            "kind": "inline",
+            "cx": 4572000,
+            "cy": 2743200,
+            "series": [{
+                "name": "Rev",
+                "categories": ["A", "B", "C", "D"],
+                "values": [4860, 3120, 1980, 800]
+            }]
+        }),
+        None,
+    );
+    let (w, h, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    // Official caption typo y ~401.99 under a 288 px chart.
+    assert_text_starts_at_from(&rgb, 388, 408, 90, 96);
+    let mut colorful = 0u32;
+    for y in 140..380 {
+        for x in 130..520 {
+            let p = pixel(&rgb, 794, x, y);
+            if p != [255, 255, 255] && (p[0] as i16 - p[1] as i16).abs() > 30 {
+                colorful += 1;
+            }
+        }
+    }
+    assert!(
+        colorful > 200,
+        "expected doughnut slices, colorful={colorful}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_themed_col_chart_uses_theme_accents() {
+    let src = demo_word_chart_doc(
+        "demo-word-col-theme",
+        json!({
+            "type": "col",
+            "title": "分季度营业收入（万元）",
+            "series": [
+                { "name": "2025 年", "categories": ["Q1", "Q2", "Q3", "Q4"], "values": [1820, 2010, 2160, 2430] },
+                { "name": "2026 年", "categories": ["Q1", "Q2", "Q3", "Q4"], "values": [2380, 2640, 2910, 2830] }
+            ],
+            "kind": "inline",
+            "cx": 5200000,
+            "cy": 2200000
+        }),
+        Some(json!({
+            "colors": {
+                "accent1": "1F4E79",
+                "accent2": "2E75B6",
+                "accent3": "C00000",
+                "accent4": "5B6B7B",
+                "accent5": "9DB7D6",
+                "accent6": "EAF1FB"
+            }
+        })),
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official demo series colors #1F4E79 and #2E75B6 (allow AA).
+    let mut saw_a1 = false;
+    let mut saw_a2 = false;
+    for y in 114..340 {
+        for x in 100..670 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] < 50 && p[1] > 60 && p[1] < 100 && p[2] > 100 {
+                saw_a1 = true;
+            }
+            if p[0] < 70 && p[1] > 90 && p[1] < 140 && p[2] > 160 {
+                saw_a2 = true;
+            }
+        }
+    }
+    assert!(
+        saw_a1 && saw_a2,
+        "expected theme accents 1F4E79/2E75B6, a1={saw_a1} a2={saw_a2}"
+    );
+}
+
+#[cfg(windows)]
+pub(super) fn demo_word_cycle_doc(
+    tag: &str,
+    points: &[&str],
+    cx: i64,
+    cy: i64,
+    caption: Option<&str>,
+    theme: Option<serde_json::Value>,
+    hello: bool,
+) -> PathBuf {
+    let src = tmp(tag);
+    let smart = json!({
+        "layout": "cycle",
+        "kind": "inline",
+        "cx": cx,
+        "cy": cy,
+        "points": points.iter().map(|t| json!({ "text": t })).collect::<Vec<_>>()
+    });
+    let mut para = json!({ "smartArts": [smart] });
+    if let Some(caption) = caption {
+        para["runs"] = json!([{ "text": caption, "sz": 20, "color": "44546A" }]);
+    }
+    let mut paragraphs = Vec::new();
+    if hello {
+        paragraphs.push(json!({ "text": "Hello" }));
+    }
+    paragraphs.push(para);
+    let mut document = json!({ "paragraphs": paragraphs });
+    if let Some(theme) = theme {
+        document["theme"] = theme;
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": document
+    }));
+    src
+}
+
+pub(super) fn accent_near(p: [u8; 3], target: [u8; 3], tol: i16) -> bool {
+    (p[0] as i16 - target[0] as i16).abs() <= tol
+        && (p[1] as i16 - target[1] as i16).abs() <= tol
+        && (p[2] as i16 - target[2] as i16).abs() <= tol
+}
+
+#[cfg(windows)]
+pub(super) fn region_has_fill(
+    rgb: &[u8],
+    page_w: u32,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    target: [u8; 3],
+) -> bool {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if accent_near(pixel(rgb, page_w, x, y), target, 18) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+pub(super) fn region_has_light_text(rgb: &[u8], page_w: u32, x0: u32, y0: u32, x1: u32, y1: u32) -> bool {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = pixel(rgb, page_w, x, y);
+            if p[0] > 200 && p[1] > 200 && p[2] > 200 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_cycle_smartart_exports() {
+    // Official typo: Hello at 96/110, then a 576x259 2x2 of 5:3 rectangles
+    // (side pad ~79, gap 20, nodes ~199x119) with default accent1 ~21,96,130
+    // and white Latin labels. The 576 px object wraps to the next line.
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle",
+        &["A", "B", "C", "D"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let (w, h, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let fill = [0x15, 0x60, 0x82];
+    // Official node corners at ~ (175,119)-(374,238) and (394,119)-(593,238).
+    assert!(
+        region_has_fill(&rgb, 794, 175, 119, 200, 140, fill),
+        "node A fill"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 394, 119, 420, 140, fill),
+        "node B fill"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 175, 258, 200, 280, fill),
+        "node C fill"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 394, 258, 420, 280, fill),
+        "node D fill"
+    );
+    // Gap between A and B stays page white (not a cycle arrow).
+    let mid = pixel(&rgb, 794, 384, 178);
+    assert!(
+        mid[0] > 240 && mid[1] > 240 && mid[2] > 240,
+        "no arrow in gap, got {mid:?}"
+    );
+    assert!(
+        region_has_light_text(&rgb, 794, 240, 150, 310, 220),
+        "white label in node A"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_cycle_smartart_demo_theme_exports() {
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle-theme",
+        &["订阅", "交付", "续费", "预测"],
+        5486400,
+        2468880,
+        Some("图 2  经营闭环"),
+        Some(json!({
+            "colors": {
+                "accent1": "1F4E79",
+                "accent2": "2E75B6",
+                "accent3": "C00000",
+                "accent4": "5B6B7B",
+                "accent5": "9DB7D6",
+                "accent6": "EAF1FB"
+            },
+            "fonts": { "minorEa": "微软雅黑", "majorEa": "微软雅黑" }
+        })),
+        false,
+    );
+    let (w, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(w, 794);
+    // Caption typo y ~127, then the 2x2 starts near y=118+one line.
+    assert_text_starts_at_from(&rgb, 96, 130, 96, 96);
+    let fill = [0x1F, 0x4E, 0x79];
+    assert!(
+        region_has_fill(&rgb, 794, 175, 136, 200, 160, fill),
+        "themed node A"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 394, 136, 420, 160, fill),
+        "themed node B"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 175, 276, 200, 300, fill),
+        "themed node C"
+    );
+    assert!(
+        region_has_light_text(&rgb, 794, 210, 180, 280, 250),
+        "white CJK label"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_cycle_smartart_square_packs_2x2() {
+    // Official 576x576: 2x2 fill-width, pad_y ~110, nodes ~274x165, gap ~27.
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle-square",
+        &["A", "B", "C", "D"],
+        5486400,
+        5486400,
+        None,
+        None,
+        true,
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0x15, 0x60, 0x82];
+    // After Hello (~114) + pad_y ~110, first row starts near y=224.
+    assert!(
+        region_has_fill(&rgb, 794, 96, 224, 120, 250, fill),
+        "square A flush left"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 400, 224, 430, 250, fill),
+        "square B"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 96, 416, 120, 440, fill),
+        "square C"
+    );
+    // Top vertical pad stays page white.
+    let pad = pixel(&rgb, 794, 200, 150);
+    assert!(
+        pad[0] > 240 && pad[1] > 240 && pad[2] > 240,
+        "vertical pad, got {pad:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_cycle_smartart_narrow_packs_1x4() {
+    // Official 259x576: 1x4 stack, side pad ~23, nodes ~213x128, gap ~21.
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle-narrow",
+        &["A", "B", "C", "D"],
+        2468880,
+        5486400,
+        None,
+        None,
+        true,
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0x15, 0x60, 0x82];
+    assert!(
+        region_has_fill(&rgb, 794, 119, 118, 140, 140, fill),
+        "narrow A"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 119, 267, 140, 290, fill),
+        "narrow B"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 119, 416, 140, 440, fill),
+        "narrow C"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 119, 566, 140, 590, fill),
+        "narrow D"
+    );
+    // Only one column: a point to the right of the column stays white.
+    let right = pixel(&rgb, 794, 350, 180);
+    assert!(
+        right[0] > 240 && right[1] > 240 && right[2] > 240,
+        "no second column, got {right:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_cycle_smartart_three_nodes_packs_2_plus_1() {
+    // Official typo 576x259 3-node cycle: same 5:3 2x2 fill-height packing
+    // as the 4-node case, with the third node centered on the second row.
+    let src = demo_word_cycle_doc(
+        "demo-word-cycle-3",
+        &["A", "B", "C"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0x15, 0x60, 0x82];
+    assert!(
+        region_has_fill(&rgb, 794, 176, 119, 200, 140, fill),
+        "node A"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 395, 119, 420, 140, fill),
+        "node B"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 286, 259, 310, 280, fill),
+        "node C centered"
+    );
+    let mid = pixel(&rgb, 794, 384, 178);
+    assert!(
+        mid[0] > 240 && mid[1] > 240 && mid[2] > 240,
+        "no arrow in gap, got {mid:?}"
+    );
+    assert!(
+        region_has_light_text(&rgb, 794, 240, 150, 310, 220),
+        "white label in node A"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_cycle_smartart_two_and_five_nodes_match_official_grid() {
+    let fill = [0x15, 0x60, 0x82];
+    // Official typo 576x259 2-node: 2x1 fill-width, nodes ~274x165 at x=97/399, y~163.
+    let src2 = demo_word_cycle_doc(
+        "demo-word-cycle-2",
+        &["A", "B"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let (_, _, rgb2) = decode_png(&export(&src2, "page:1").unwrap());
+    assert!(
+        region_has_fill(&rgb2, 794, 97, 163, 120, 185, fill),
+        "2-node A"
+    );
+    assert!(
+        region_has_fill(&rgb2, 794, 399, 163, 420, 185, fill),
+        "2-node B"
+    );
+    let mid = pixel(&rgb2, 794, 384, 200);
+    assert!(
+        mid[0] > 240 && mid[1] > 240 && mid[2] > 240,
+        "2-node gap, got {mid:?}"
+    );
+
+    // Official typo 576x259 5-node: 3+2 fill-width, first row at x=97/295/493, y~128.
+    let src5 = demo_word_cycle_doc(
+        "demo-word-cycle-5",
+        &["A", "B", "C", "D", "E"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let (_, _, rgb5) = decode_png(&export(&src5, "page:1").unwrap());
+    assert!(
+        region_has_fill(&rgb5, 794, 97, 128, 120, 150, fill),
+        "5-node A"
+    );
+    assert!(
+        region_has_fill(&rgb5, 794, 295, 128, 320, 150, fill),
+        "5-node B"
+    );
+    assert!(
+        region_has_fill(&rgb5, 794, 493, 128, 515, 150, fill),
+        "5-node C"
+    );
+    assert!(
+        region_has_fill(&rgb5, 794, 196, 254, 220, 275, fill),
+        "5-node D centered"
+    );
+    assert!(
+        region_has_fill(&rgb5, 794, 394, 254, 420, 275, fill),
+        "5-node E centered"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_list_smartart_matches_cycle_packing() {
+    // Official typo: list and cycle of the same size and count are
+    // pixel-identical 5:3 grids (measured on 1/2/3/4/5-node wide, and 3-node
+    // square/narrow).
+    let src = tmp("demo-word-list-3");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": {
+            "paragraphs": [
+                { "text": "Hello" },
+                { "smartArts": [{
+                    "layout": "list",
+                    "kind": "inline",
+                    "cx": 5486400,
+                    "cy": 2468880,
+                    "points": [{ "text": "A" }, { "text": "B" }, { "text": "C" }]
+                }] }
+            ]
+        }
+    }));
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let fill = [0x15, 0x60, 0x82];
+    assert!(
+        region_has_fill(&rgb, 794, 176, 119, 200, 140, fill),
+        "list A"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 395, 119, 420, 140, fill),
+        "list B"
+    );
+    assert!(
+        region_has_fill(&rgb, 794, 286, 259, 310, 280, fill),
+        "list C centered"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_cycle_nine_nodes_and_org_stay_ni() {
+    // Official typo locked 1..=8 cycle/list nodes; 9-node and org were not
+    // typo-identical (org official Export was blank), so they stay NI.
+    let src9 = demo_word_cycle_doc(
+        "demo-word-cycle-9",
+        &["A", "B", "C", "D", "E", "F", "G", "H", "I"],
+        5486400,
+        2468880,
+        None,
+        None,
+        true,
+    );
+    let err9 = export(&src9, "page:1").unwrap_err();
+    assert_eq!(err9.code(), ooxp::ErrorCode::NotImplemented);
+
+    let src_org = tmp("demo-word-org-3");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src_org.to_string_lossy(),
+        "document": {
+            "paragraphs": [
+                { "text": "Hello" },
+                { "smartArts": [{
+                    "layout": "org",
+                    "kind": "inline",
+                    "cx": 5486400,
+                    "cy": 2468880,
+                    "points": [
+                        { "text": "Root" },
+                        { "text": "L", "parent": 0 },
+                        { "text": "R", "parent": 0 }
+                    ]
+                }] }
+            ]
+        }
+    }));
+    let err_org = export(&src_org, "page:1").unwrap_err();
+    assert_eq!(err_org.code(), ooxp::ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+pub(super) fn demo_word_xref_doc(
+    tag: &str,
+    title: &str,
+    prefix: Option<&str>,
+    kind: &str,
+    ruby: bool,
+) -> PathBuf {
+    let src = tmp(tag);
+    let mut target = json!({ "text": title, "bookmarks": [{ "name": "cover" }] });
+    if tag.contains("heading") {
+        target["style"] = json!("Heading1");
+    }
+    let mut xref = json!({ "crossRefs": [{ "bookmark": "cover", "kind": kind }] });
+    if let Some(prefix) = prefix {
+        xref["runs"] = json!([{ "text": prefix }]);
+    }
+    if ruby {
+        xref["text"] = json!("经营两个字可以带拼音。");
+        xref["rubies"] = json!([{ "base": "经营", "rt": "jīng yíng" }]);
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [target, xref] }
+    }));
+    src
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pageref_exports() {
+    // Official typo: "Hello Title" at 96/109.9, then "See page 1" at 96/127.9,
+    // default 11 pt black, no hyperlink blue or underline from \h.
+    let src = demo_word_xref_doc(
+        "demo-word-pageref",
+        "Hello Title",
+        Some("See page "),
+        "page",
+        false,
+    );
+    let (w, h, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!((w, h), (794, 1123));
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    assert_text_starts_at_from(&rgb, 114, 135, 96, 96);
+    let mut saw_black = false;
+    let mut saw_blue = false;
+    for y in 114..135u32 {
+        for x in 96..400u32 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] < 40 && p[1] < 40 && p[2] < 40 {
+                saw_black = true;
+            }
+            if p[2] > p[0].saturating_add(40) && p[2] > p[1].saturating_add(40) && p[2] > 80 {
+                saw_blue = true;
+            }
+        }
+    }
+    assert!(saw_black, "expected black PAGEREF typography");
+    assert!(!saw_blue, "the h switch must not invent hyperlink blue");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ref_exports_bookmark_text() {
+    // Official typo: "See Hello Title" on the second line (bookmark range text).
+    let src = demo_word_xref_doc("demo-word-ref", "Hello Title", Some("See "), "ref", false);
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    assert_text_starts_at_from(&rgb, 114, 130, 96, 96);
+    let see_hello = ink_box(&rgb, 794, 1123);
+    let page_cmp = demo_word_xref_doc(
+        "demo-word-ref-cmp",
+        "Hello Title",
+        Some("See page "),
+        "page",
+        false,
+    );
+    let (_, _, rgb2) = decode_png(&export(&page_cmp, "page:1").unwrap());
+    let see_page = ink_box(&rgb2, 794, 1123);
+    // "See Hello Title" is wider than "See page 1".
+    assert!(
+        see_hello.2 > see_page.2,
+        "REF text should be wider than PAGEREF, ref={see_hello:?} page={see_page:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pageref_only_exports_digit() {
+    let src = demo_word_xref_doc("demo-word-pageref-only", "Hello", None, "page", false);
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let box_ = ink_box(&rgb, 794, 1123);
+    assert!(box_.1 <= 114, "Hello y {box_:?}");
+    assert_text_starts_at_from(&rgb, 114, 130, 96, 96);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pageref_demo_ruby_exports() {
+    let src = demo_word_xref_doc(
+        "demo-word-pageref-demo",
+        "2026 年度产品经营分析报告",
+        None,
+        "page",
+        true,
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    // Official typo: heading, then the sentence + ruby + "1" on the next line.
+    assert_text_starts_at_from(&rgb, 96, 140, 96, 96);
+    assert_text_starts_at_from(&rgb, 114, 165, 96, 96);
+    let box_ = ink_box(&rgb, 794, 1123);
+    assert!(
+        box_.3 >= 30,
+        "heading + ruby line + PAGEREF should span more than one line, {box_:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pageref_later_page_uses_printed_number() {
+    let src = tmp("demo-word-pageref-p2");
+    let mut paras = vec![json!({ "text": "See page " })];
+    for i in 0..50 {
+        paras.push(json!({ "text": format!("line {i}") }));
+    }
+    paras.push(json!({ "text": "Target", "bookmarks": [{ "name": "later" }] }));
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": paras }
+    }));
+    let first = first_para_id(&src);
+    let out = src.with_file_name("demo-word-pageref-p2-applied.docx");
+    if out.exists() {
+        std::fs::remove_file(&out).unwrap();
+    }
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": out.to_string_lossy(),
+        "ops": [{ "op": "insertCrossRef", "id": first, "bookmark": "later", "kind": "page" }]
+    }));
+    let p1 = decode_png(&export(&out, "page:1").unwrap()).2;
+    let p2 = decode_png(&export(&out, "page:2").unwrap()).2;
+    assert_text_starts_at_from(&p1, 96, 114, 96, 96);
+    assert_text_starts_at_from(&p2, 96, 114, 96, 96);
+    // Same-page "See page 1" vs this first page "See page 2" must differ.
+    let one = demo_word_xref_doc(
+        "demo-word-pageref-p2-cmp",
+        "Hello Title",
+        Some("See page "),
+        "page",
+        false,
+    );
+    let same = decode_png(&export(&one, "page:1").unwrap()).2;
+    // Compare the first typo line crop (y 96..120) so later "line N" ink is ignored.
+    let line1 = |rgb: &[u8]| -> Vec<u8> {
+        let mut out = Vec::new();
+        for y in 96..120u32 {
+            for x in 96..400u32 {
+                out.extend_from_slice(&pixel(rgb, 794, x, y));
+            }
+        }
+        out
+    };
+    assert_ne!(line1(&p1), line1(&same), "PAGEREF must show page 2, not 1");
+}
+
+#[cfg(windows)]
+pub(super) fn demo_word_typo_doc(tag: &str, runs: serde_json::Value) -> PathBuf {
+    let src = tmp(tag);
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{ "runs": runs }] }
+    }));
+    src
+}
+
+#[cfg(windows)]
+pub(super) fn yellow_box(rgb: &[u8]) -> Option<(u32, u32, u32, u32)> {
+    let mut minx = 794u32;
+    let mut miny = 1123u32;
+    let mut maxx = 0u32;
+    let mut maxy = 0u32;
+    let mut any = false;
+    for y in 0..1123u32 {
+        for x in 0..794u32 {
+            let p = pixel(rgb, 794, x, y);
+            if p[0] > 200 && p[1] > 200 && p[2] < 80 {
+                any = true;
+                minx = minx.min(x);
+                miny = miny.min(y);
+                maxx = maxx.max(x);
+                maxy = maxy.max(y);
+            }
+        }
+    }
+    if any {
+        Some((minx, miny, maxx, maxy))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_scale_sz44_exports() {
+    // Official typo (pt): 窄 72.0, 正 83.1, 宽 105.0, y=99.6; widths 0.5x/1x/2x; height unscaled.
+    let src = demo_word_typo_doc(
+        "demo-word-scale-sz44",
+        json!([
+            { "text": "窄", "scale": 50, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "1F4E79" },
+            { "text": "正", "scale": 100, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "2E75B6" },
+            { "text": "宽", "scale": 200, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "C00000" }
+        ]),
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let b = ink_box(&rgb, 794, 1123);
+    assert!(
+        b.0 <= 97,
+        "scale line should start at the left margin, {b:?}"
+    );
+    // Official ink right ~197. Three characters at 22 pt with 0.5+1+2 scale ~ 22*3.5 pt ~ 103 px.
+    assert!(
+        b.2 >= 90 && b.2 <= 120,
+        "scaled 窄正宽 width should be about 100 px, {b:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_spacing_neg20_is_tighter_than_plus120() {
+    let wide = demo_word_typo_doc(
+        "demo-word-spc120",
+        json!([
+            { "text": "密密密", "spacing": 120, "sz": 28, "color": "1F4E79" }
+        ]),
+    );
+    let tight = demo_word_typo_doc(
+        "demo-word-spc-neg20",
+        json!([
+            { "text": "密密密", "spacing": -20, "sz": 28, "color": "33475B" }
+        ]),
+    );
+    let (_, _, w) = decode_png(&export(&wide, "page:1").unwrap());
+    let (_, _, t) = decode_png(&export(&tight, "page:1").unwrap());
+    let bw = ink_box(&w, 794, 1123);
+    let bt = ink_box(&t, 794, 1123);
+    assert!(
+        bt.2 + 8 < bw.2,
+        "negative spacing should tighten typo width, tight={bt:?} wide={bw:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_highlight_yellow_hello_fills_the_line_box() {
+    // Official highlight (pt): (72.02, 72.0, 95.18, 85.46) => (96, 96, 127, 114) at 96 dpi.
+    let src = demo_word_typo_doc(
+        "demo-word-hl-yellow",
+        json!([
+            { "text": "Hello", "highlight": "yellow" }
+        ]),
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let yb = yellow_box(&rgb).expect("expected yellow highlight fill");
+    assert!(
+        yb.0 <= 97 && yb.1 <= 97,
+        "highlight should start at the first-line box, {yb:?}"
+    );
+    assert!(
+        yb.2 >= 120 && yb.3 >= 110,
+        "highlight should cover Hello typo, {yb:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_underline_wave_hello_exports() {
+    let plain = create_text("demo-word-wave-plain", "Hello");
+    let src = demo_word_typo_doc(
+        "demo-word-wave-hello",
+        json!([
+            { "text": "Hello", "underline": "wave" }
+        ]),
+    );
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let bb = ink_box(&b, 794, 1123);
+    assert!(
+        bb.3 >= ba.3,
+        "wave underline should not shrink the typo box, plain={ba:?} wave={bb:?}"
+    );
+    // Official 11 pt Calibri: typo baseline ~82.44 pt (110 px), wave mid +0.97 pt.
+    // Library default-face typo ascent can sit 1-3 px higher; do not overfit that residual.
+    // Assert extra ink versus the plain typo, near the typo baseline.
+    let base = ba.1 + ba.3;
+    let y0 = base.saturating_sub(4);
+    let y1 = base.saturating_add(8).min(1123);
+    let mut extra = 0u32;
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 20,
+        "expected wave ink near the typo baseline, extra={extra} band={y0}..{y1} plain={ba:?} wave={bb:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_p24_combo_exports() {
+    let src = demo_word_typo_doc(
+        "demo-word-p24-combo",
+        json!([
+            { "text": "窄", "scale": 50, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "1F4E79" },
+            { "text": "正", "scale": 100, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "2E75B6" },
+            { "text": "宽", "scale": 200, "sz": 44, "eastAsiaFont": "微软雅黑", "color": "C00000" },
+            { "text": "  疏", "spacing": 120, "sz": 28, "underline": "wave", "color": "1F4E79" },
+            { "text": "密", "spacing": -20, "sz": 28, "color": "33475B" },
+            { "text": " 黄", "highlight": "yellow", "sz": 28, "bold": true }
+        ]),
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let b = ink_box(&rgb, 794, 1123);
+    assert!(b.0 <= 97, "p24 typo should start at the left margin, {b:?}");
+    assert!(
+        b.2 >= 150,
+        "p24 combo typo should span the scaled and spaced runs, {b:?}"
+    );
+    let yb = yellow_box(&rgb).expect("p24 yellow highlight");
+    assert!(
+        yb.3 >= 130,
+        "p24 highlight uses the mixed 22+14 line box, {yb:?}"
+    );
+}
+
+#[cfg(windows)]
+pub(super) fn highlight_fill_box(rgb: &[u8], color: [u8; 3], tol: u8) -> Option<(u32, u32, u32, u32)> {
+    let mut minx = 794u32;
+    let mut miny = 1123u32;
+    let mut maxx = 0u32;
+    let mut maxy = 0u32;
+    let mut any = false;
+    for y in 0..1123u32 {
+        for x in 0..794u32 {
+            let p = pixel(rgb, 794, x, y);
+            if p[0].abs_diff(color[0]) <= tol
+                && p[1].abs_diff(color[1]) <= tol
+                && p[2].abs_diff(color[2]) <= tol
+            {
+                any = true;
+                minx = minx.min(x);
+                miny = miny.min(y);
+                maxx = maxx.max(x);
+                maxy = maxy.max(y);
+            }
+        }
+    }
+    if any {
+        Some((minx, miny, maxx, maxy))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_highlight_green_hello_fills_the_line_box() {
+    // Official green fill is #00FF00 in the same typo line box as yellow.
+    let src = demo_word_typo_doc(
+        "demo-word-hl-green",
+        json!([
+            { "text": "Hello", "highlight": "green" }
+        ]),
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let box_ = highlight_fill_box(&rgb, [0, 255, 0], 16).expect("expected green highlight fill");
+    assert!(
+        box_.0 <= 97 && box_.1 <= 97,
+        "highlight should start at the first-line box, {box_:?}"
+    );
+    assert!(
+        box_.2 >= 120 && box_.3 >= 110,
+        "highlight should cover Hello typo, {box_:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn official_highlight_colors_fill_the_same_typo_line_box() {
+    // Official typo origin stays 72.024, 82.44; text stays black even on
+    // black/dark fills. Fill RGB is the official typo-band mode.
+    let colors: &[(&str, [u8; 3])] = &[
+        ("cyan", [0, 255, 255]),
+        ("magenta", [255, 0, 255]),
+        ("blue", [0, 0, 255]),
+        ("red", [255, 0, 0]),
+        ("darkBlue", [0, 0, 138]),
+        ("darkCyan", [0, 138, 138]),
+        ("darkGreen", [0, 99, 0]),
+        ("darkMagenta", [128, 0, 128]),
+        ("darkRed", [138, 0, 0]),
+        ("darkYellow", [128, 128, 0]),
+        ("darkGray", [169, 169, 169]),
+        ("lightGray", [210, 210, 210]),
+        ("black", [0, 0, 0]),
+    ];
+    for (name, color) in colors {
+        let src = demo_word_typo_doc(
+            &format!("demo-word-hl-{name}"),
+            json!([
+                { "text": "Hello", "highlight": name }
+            ]),
+        );
+        let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+        let box_ = highlight_fill_box(&rgb, *color, 16)
+            .unwrap_or_else(|| panic!("expected {name} highlight fill {:?}", color));
+        assert!(
+            box_.0 <= 97 && box_.1 <= 97,
+            "{name} highlight should start at the first-line box, {box_:?}"
+        );
+        assert!(
+            box_.2 >= 120 && box_.3 >= 110,
+            "{name} highlight should cover Hello typo, {box_:?}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_highlight_none_matches_plain_hello() {
+    let plain = create_text("demo-word-hl-none-plain", "Hello");
+    let src = demo_word_typo_doc(
+        "demo-word-hl-none",
+        json!([
+            { "text": "Hello", "highlight": "none" }
+        ]),
+    );
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_eq!(a, b, "val=none is typo-identical to omitted highlight");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_highlight_white_exports_at_the_plain_origin() {
+    // Official white fill is #FFFFFF in the typo line box; on a white
+    // page it has no visible fill ink. Do not invent off-white AA.
+    let src = demo_word_typo_doc(
+        "demo-word-hl-white",
+        json!([
+            { "text": "Hello", "highlight": "white" }
+        ]),
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn unknown_highlight_color_stays_ni() {
+    let src = create_text("hl-unknown-src", "Hello");
+    let doc = replace_document_xml(
+        &src,
+        "hl-unknown",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:highlight w:val="turquoise"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_underline_single_hello_exports() {
+    let plain = create_text("demo-word-ul-single-plain", "Hello");
+    let src = demo_word_typo_doc(
+        "demo-word-ul-single",
+        json!([
+            { "text": "Hello", "underline": "single" }
+        ]),
+    );
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let bb = ink_box(&b, 794, 1123);
+    assert!(
+        bb.3 + 1 >= ba.3,
+        "single underline should not shrink the typo box, plain={ba:?} ul={bb:?}"
+    );
+    // Official 11 pt Calibri mid +1.58 pt below typo baseline. Library default-face
+    // typo ascent can sit a few px higher; do not overfit that residual.
+    let base = ba.1 + ba.3;
+    let y0 = base.saturating_sub(2);
+    let y1 = base.saturating_add(8).min(1123);
+    let mut extra = 0u32;
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 15,
+        "expected single-underline ink near typo bottom, extra={extra} band={y0}..{y1} plain={ba:?} ul={bb:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_underline_double_hello_exports() {
+    let plain = create_text("demo-word-ul-double-plain", "Hello");
+    let src = demo_word_typo_doc(
+        "demo-word-ul-double",
+        json!([
+            { "text": "Hello", "underline": "double" }
+        ]),
+    );
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let bb = ink_box(&b, 794, 1123);
+    assert!(
+        bb.3 + 1 >= ba.3,
+        "double underline should not shrink the typo box, plain={ba:?} ul={bb:?}"
+    );
+    // Official 11 pt Calibri: two bars, mids +0.78 / +2.12, thickness 0.36.
+    // Library default-face typo ascent can sit a few px higher; do not overfit that residual.
+    let base = ba.1 + ba.3;
+    let y0 = base.saturating_sub(2);
+    let y1 = base.saturating_add(10).min(1123);
+    let mut extra = 0u32;
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 20,
+        "expected double-underline ink near typo bottom, extra={extra} band={y0}..{y1} plain={ba:?} ul={bb:?}"
+    );
+    let missing = export(&src, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_underline_double_14_and_28_export() {
+    for (tag, sz) in [
+        ("demo-word-ul-double-14", 28u32),
+        ("demo-word-ul-double-28", 56u32),
+    ] {
+        let plain = demo_word_typo_doc(
+            &format!("{tag}-plain"),
+            json!([
+                { "text": "Hello", "sz": sz }
+            ]),
+        );
+        let src = demo_word_typo_doc(
+            tag,
+            json!([
+                { "text": "Hello", "underline": "double", "sz": sz }
+            ]),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+        let ba = ink_box(&a, 794, 1123);
+        let bb = ink_box(&b, 794, 1123);
+        assert!(
+            bb.2 >= ba.2 && bb.3 + 2 >= ba.3,
+            "{tag} should not shrink the typo box, plain={ba:?} ul={bb:?}"
+        );
+        let y0 = ba.1.saturating_sub(2);
+        let y1 = (bb.1 + bb.3 + 4).min(1123);
+        let mut extra = 0u32;
+        for y in y0..y1 {
+            for x in 90..200u32 {
+                if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                    extra += 1;
+                }
+            }
+        }
+        assert!(
+            extra >= 20,
+            "expected {tag} double-underline ink, extra={extra} plain={ba:?} ul={bb:?}"
+        );
+        let missing = export(&src, "page:2").unwrap_err();
+        assert_eq!(missing.code(), ErrorCode::IdNotFound);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_underline_double_red_uses_run_color() {
+    let src = demo_word_typo_doc(
+        "demo-word-ul-double-red",
+        json!([
+            { "text": "Hello", "underline": "double", "color": "C00000" }
+        ]),
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let mut red = 0u32;
+    for y in 96..130u32 {
+        for x in 90..140u32 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] > 140 && p[1] < 40 && p[2] < 40 {
+                red += 1;
+            }
+        }
+    }
+    assert!(red >= 10, "expected red double-underline bars, red={red}");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_underline_double_firstline_shifts_x() {
+    // Official firstLine 720 starts typo and both bars at 108.02 pt (144 px at 96 dpi).
+    let src = demo_word_typo_doc(
+        "demo-word-ul-double-fl-src",
+        json!([
+            { "text": "Hello", "underline": "double" }
+        ]),
+    );
+    let pid = first_para_id(&src);
+    let doc = apply_ops(
+        &src,
+        json!([{ "op": "setParaFormat", "id": pid, "firstLine": 720 }]),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 144);
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn unknown_underline_style_stays_ni() {
+    let src = create_text("ul-unknown-src", "Hello");
+    let doc = replace_document_xml(
+        &src,
+        "ul-unknown",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let err = export(&doc, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn unmeasured_double_underline_size_stays_ni() {
+    // Official double slots were measured at 11/14/28 pt only; do not invent 16 pt packing.
+    let src = demo_word_typo_doc(
+        "demo-word-ul-double-16",
+        json!([
+            { "text": "Hello", "underline": "double", "sz": 32 }
+        ]),
+    );
+    let err = export(&src, "page:1").unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotImplemented);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_strike_hello_exports() {
+    let plain = create_text("demo-word-strike-plain", "Hello");
+    let src = demo_word_typo_doc(
+        "demo-word-strike-hello",
+        json!([
+            { "text": "Hello", "strike": true }
+        ]),
+    );
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let mut extra = 0u32;
+    for y in ba.1..ba.1 + ba.3 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 15,
+        "expected strike ink through the typo, extra={extra} plain={ba:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_dstrike_has_more_bar_ink_than_strike() {
+    let plain = create_text("demo-word-dstrike-plain", "Hello");
+    let single = demo_word_typo_doc(
+        "demo-word-strike-cmp",
+        json!([
+            { "text": "Hello", "strike": true }
+        ]),
+    );
+    let double = demo_word_typo_doc(
+        "demo-word-dstrike-hello",
+        json!([
+            { "text": "Hello", "dstrike": true }
+        ]),
+    );
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, s) = decode_png(&export(&single, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&double, "page:1").unwrap());
+    let ba = ink_box(&a, 794, 1123);
+    let mut extra_s = 0u32;
+    let mut extra_d = 0u32;
+    for y in ba.1.saturating_sub(2)..(ba.1 + ba.3 + 2).min(1123) {
+        for x in 90..140u32 {
+            if pixel(&s, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_s += 1;
+            }
+            if pixel(&d, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_d += 1;
+            }
+        }
+    }
+    assert!(
+        extra_d > extra_s + 8,
+        "dstrike should add two bars, strike extra={extra_s} dstrike extra={extra_d}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_strike_underline_hello_exports() {
+    // Official stack keeps typo origin and uses the same 11 pt slots as each mark alone.
+    let plain = create_text("demo-word-strike-u-plain", "Hello");
+    let strike = demo_word_typo_doc(
+        "demo-word-strike-u-strike",
+        json!([
+            { "text": "Hello", "strike": true }
+        ]),
+    );
+    let ul = demo_word_typo_doc(
+        "demo-word-strike-u-ul",
+        json!([
+            { "text": "Hello", "underline": "single" }
+        ]),
+    );
+    let src = demo_word_typo_doc(
+        "demo-word-strike-u-hello",
+        json!([
+            { "text": "Hello", "strike": true, "underline": "single" }
+        ]),
+    );
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, s) = decode_png(&export(&strike, "page:1").unwrap());
+    let (_, _, u) = decode_png(&export(&ul, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let mut extra_plain = 0u32;
+    let mut extra_strike = 0u32;
+    let mut extra_ul = 0u32;
+    let y0 = ba.1.saturating_sub(4);
+    let y1 = (ba.1 + ba.3 + 12).min(1123);
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_plain += 1;
+            }
+            if pixel(&b, 794, x, y) != pixel(&s, 794, x, y) {
+                extra_strike += 1;
+            }
+            if pixel(&b, 794, x, y) != pixel(&u, 794, x, y) {
+                extra_ul += 1;
+            }
+        }
+    }
+    assert!(
+        extra_plain >= 30 && extra_strike >= 10 && extra_ul >= 10,
+        "stacked strike+underline should add both marks, extra_plain={extra_plain} extra_strike={extra_strike} extra_ul={extra_ul} plain={ba:?}"
+    );
+    let missing = export(&src, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_dstrike_underline_and_strike_double_export() {
+    let plain = create_text("demo-word-dstrike-u-plain", "Hello");
+    let dstrike_u = demo_word_typo_doc(
+        "demo-word-dstrike-u-hello",
+        json!([
+            { "text": "Hello", "dstrike": true, "underline": "single" }
+        ]),
+    );
+    let strike_double = demo_word_typo_doc(
+        "demo-word-strike-double-hello",
+        json!([
+            { "text": "Hello", "strike": true, "underline": "double" }
+        ]),
+    );
+    let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, d) = decode_png(&export(&dstrike_u, "page:1").unwrap());
+    let (_, _, sd) = decode_png(&export(&strike_double, "page:1").unwrap());
+    assert_text_starts_at_from(&d, 96, 114, 96, 96);
+    assert_text_starts_at_from(&sd, 96, 114, 96, 96);
+    let ba = ink_box(&a, 794, 1123);
+    let y0 = ba.1.saturating_sub(4);
+    let y1 = (ba.1 + ba.3 + 12).min(1123);
+    let mut extra_d = 0u32;
+    let mut extra_sd = 0u32;
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&d, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_d += 1;
+            }
+            if pixel(&sd, 794, x, y) != pixel(&a, 794, x, y) {
+                extra_sd += 1;
+            }
+        }
+    }
+    assert!(
+        extra_d >= 30 && extra_sd >= 30,
+        "expected dstrike+single and strike+double ink, extra_d={extra_d} extra_sd={extra_sd} plain={ba:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_strike_wave_hello_exports() {
+    let wave = demo_word_typo_doc(
+        "demo-word-strike-wave-wave",
+        json!([
+            { "text": "Hello", "underline": "wave" }
+        ]),
+    );
+    let src = demo_word_typo_doc(
+        "demo-word-strike-wave-hello",
+        json!([
+            { "text": "Hello", "strike": true, "underline": "wave" }
+        ]),
+    );
+    let (_, _, w) = decode_png(&export(&wave, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&b, 96, 114, 96, 96);
+    let bw = ink_box(&w, 794, 1123);
+    let mut extra = 0u32;
+    let y0 = bw.1.saturating_sub(4);
+    let y1 = (bw.1 + bw.3 + 8).min(1123);
+    for y in y0..y1 {
+        for x in 90..140u32 {
+            if pixel(&b, 794, x, y) != pixel(&w, 794, x, y) {
+                extra += 1;
+            }
+        }
+    }
+    assert!(
+        extra >= 10,
+        "strike+wave should add strike ink on top of the official wave, extra={extra} wave={bw:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_strike_underline_14_and_28_export() {
+    for (tag, sz) in [
+        ("demo-word-strike-u-14", 28u32),
+        ("demo-word-strike-u-28", 56u32),
+    ] {
+        let plain = demo_word_typo_doc(
+            &format!("{tag}-plain"),
+            json!([
+                { "text": "Hello", "sz": sz }
+            ]),
+        );
+        let src = demo_word_typo_doc(
+            tag,
+            json!([
+                { "text": "Hello", "strike": true, "underline": "single", "sz": sz }
+            ]),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&src, "page:1").unwrap());
+        let ba = ink_box(&a, 794, 1123);
+        let bb = ink_box(&b, 794, 1123);
+        assert!(
+            bb.2 >= ba.2 && bb.3 + 2 >= ba.3,
+            "{tag} should not shrink the typo box, plain={ba:?} stacked={bb:?}"
+        );
+        let y0 = ba.1.saturating_sub(2);
+        let y1 = (bb.1 + bb.3 + 4).min(1123);
+        let mut extra = 0u32;
+        for y in y0..y1 {
+            for x in 90..200u32 {
+                if pixel(&b, 794, x, y) != pixel(&a, 794, x, y) {
+                    extra += 1;
+                }
+            }
+        }
+        assert!(
+            extra >= 20,
+            "expected {tag} strike+underline ink, extra={extra} plain={ba:?} stacked={bb:?}"
+        );
+        let missing = export(&src, "page:2").unwrap_err();
+        assert_eq!(missing.code(), ErrorCode::IdNotFound);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_strike_underline_red_uses_run_color() {
+    let src = demo_word_typo_doc(
+        "demo-word-strike-u-red",
+        json!([
+            { "text": "Hello", "strike": true, "underline": "single", "color": "C00000" }
+        ]),
+    );
+    let (_, _, rgb) = decode_png(&export(&src, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 96);
+    let mut red = 0u32;
+    for y in 96..130u32 {
+        for x in 90..140u32 {
+            let p = pixel(&rgb, 794, x, y);
+            if p[0] > 140 && p[1] < 40 && p[2] < 40 {
+                red += 1;
+            }
+        }
+    }
+    assert!(
+        red >= 10,
+        "expected red strike and underline bars, red={red}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_strike_underline_firstline_shifts_x() {
+    // Official firstLine 720 starts typo and both bars at 108.02 pt (144 px at 96 dpi).
+    let src = demo_word_typo_doc(
+        "demo-word-strike-u-fl-src",
+        json!([
+            { "text": "Hello", "strike": true, "underline": "single" }
+        ]),
+    );
+    let pid = first_para_id(&src);
+    let doc = apply_ops(
+        &src,
+        json!([{ "op": "setParaFormat", "id": pid, "firstLine": 720 }]),
+    );
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_text_starts_at_from(&rgb, 96, 114, 96, 144);
+    let missing = export(&doc, "page:2").unwrap_err();
+    assert_eq!(missing.code(), ErrorCode::IdNotFound);
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn unmeasured_strike_underline_stacks_stay_ni() {
+    // Official stacked marks were measured on a plain run; do not invent extras
+    // or unmeasured underline styles/sizes.
+    let highlight = demo_word_typo_doc(
+        "demo-word-strike-u-hl",
+        json!([
+            { "text": "Hello", "strike": true, "underline": "single", "highlight": "yellow" }
+        ]),
+    );
+    assert_eq!(
+        export(&highlight, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
+    let spaced = demo_word_typo_doc(
+        "demo-word-strike-u-spc",
+        json!([
+            { "text": "Hello", "strike": true, "underline": "single", "spacing": 120 }
+        ]),
+    );
+    assert_eq!(
+        export(&spaced, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
+    let double16 = demo_word_typo_doc(
+        "demo-word-strike-double-16",
+        json!([
+            { "text": "Hello", "strike": true, "underline": "double", "sz": 32 }
+        ]),
+    );
+    assert_eq!(
+        export(&double16, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
+    let src = create_text("ul-thick-strike-src", "Hello");
+    let thick = replace_document_xml(
+        &src,
+        "ul-thick-strike",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:strike/><w:u w:val="thick"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    assert_eq!(
+        export(&thick, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
+}
