@@ -1456,8 +1456,10 @@ pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
         }
         return Ok(None);
     }
-    if val != "single" {
-        // Official ExportAsFixedFormat was measured for val=single only.
+    // Official: val=thick is typo-identical to val=single across measured
+    // sz 2|4|8|12|24 × space 0|1|2|5 × body 11/14/16/28 (zero-pixel).
+    // Other non-single vals (dashed/dotted/double/wave/…) stay NI.
+    if val != "single" && val != "thick" {
         return Err(unsupported());
     }
     let sz_raw = sz.ok_or_else(unsupported)?;

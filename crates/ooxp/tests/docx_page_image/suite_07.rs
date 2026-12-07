@@ -3826,6 +3826,8 @@ pub(super) fn demo_word_run_bdr_exports() {
             ("bold-caps", r#"<w:b/><w:caps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("italic-caps", r#"<w:i/><w:caps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("thick", r#"<w:bdr w:val="single" w:sz="24" w:space="1" w:color="auto"/>"#),
+            ("val-thick", r#"<w:bdr w:val="thick" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("val-thick-sz24", r#"<w:bdr w:val="thick" w:sz="24" w:space="1" w:color="auto"/>"#),
             ("spc120", r#"<w:spacing w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("spc-20", r#"<w:spacing w:val="-20"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("spc99", r#"<w:spacing w:val="99"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
@@ -3899,9 +3901,39 @@ pub(super) fn demo_word_run_bdr_mixed_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_run_bdr_val_thick_matches_single() {
+    // Official: val=thick ≡ val=single (zero-pixel) at measured slots.
+    let src = create_text("run-bdr-val-thick-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
+        for (bsz, sp) in [(4u32, 1u32), (24, 1), (4, 0), (8, 2)] {
+            let single = replace_document_xml(
+                &src,
+                &format!("run-bdr-vs-single-{bsz}-{sp}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="single" w:sz="{bsz}" w:space="{sp}" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let thick = replace_document_xml(
+                &src,
+                &format!("run-bdr-vs-thick-{bsz}-{sp}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="thick" w:sz="{bsz}" w:space="{sp}" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, a) = decode_png(&export(&single, "page:1").unwrap());
+            let (_, _, b) = decode_png(&export(&thick, "page:1").unwrap());
+            assert_eq!(a, b, "val=thick matches val=single body {pt}pt sz={bsz} space={sp}");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
     // smallCaps spanning Mixed with bdr,
-    // non-single val / remaining unlisted spacing/w stay NI.
+    // non-single val (except measured thick≡single) / remaining unlisted stay NI.
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
