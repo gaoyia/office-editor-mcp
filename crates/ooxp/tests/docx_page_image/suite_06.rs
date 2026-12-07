@@ -170,14 +170,55 @@ pub(super) fn outline_ww_and_em_export_on_plain_hello() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_outline_strike_more_sizes_export() {
+    // Official: outline+strike bar slots match strike alone at 22/24/28 pt.
+    let src = create_text("outline-strike-sizes-src", "Hello");
+    for (tag, sz) in [("22", "44"), ("24", "48"), ("28", "56")] {
+        let strike = inject_run_rpr(
+            &src,
+            &format!("outline-strike-{tag}-strike"),
+            &format!(r#"<w:strike/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/>"#),
+            "Hello",
+        );
+        let both = inject_run_rpr(
+            &src,
+            &format!("outline-strike-{tag}"),
+            &format!(r#"<w:outline/><w:strike/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/>"#),
+            "Hello",
+        );
+        let plain = inject_run_rpr(
+            &src,
+            &format!("outline-strike-{tag}-plain"),
+            &format!(r#"<w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/>"#),
+            "Hello",
+        );
+        let (w, _, p) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, s) = decode_png(&export(&strike, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&both, "page:1").unwrap());
+        assert_ne!(p, s, "strike {tag}pt should differ from plain");
+        assert_ne!(s, b, "outline+strike {tag}pt should differ from strike");
+        let ba = ink_box(&p, w, 1123);
+        let mut diff = 0u32;
+        for y in ba.1.saturating_sub(2)..(ba.1 + ba.3 + 16).min(1123) {
+            for x in ba.0.saturating_sub(4)..(ba.0 + ba.2 + 8).min(w) {
+                if pixel(&s, w, x, y) != pixel(&b, w, x, y) {
+                    diff += 1;
+                }
+            }
+        }
+        assert!(diff >= 10, "outline+strike {tag}pt expected outline diffs, diff={diff}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn outline_unmeasured_strike_underline_stacks_stay_ni() {
-    // Official typo locked measured highlight/spacing/sized/w:w/em stacks.
-    // Unmeasured sizes stay NI.
+    // Unlisted sizes stay NI (e.g. 15 pt / sz=30).
     let src = create_text("outline-stack-ni-src", "Hello");
     let sized = inject_run_rpr(
         &src,
-        "outline-strike-sz22",
-        r#"<w:outline/><w:strike/><w:sz w:val="44"/><w:szCs w:val="44"/>"#,
+        "outline-strike-sz15",
+        r#"<w:outline/><w:strike/><w:sz w:val="30"/><w:szCs w:val="30"/>"#,
         "Hello",
     );
     assert_eq!(

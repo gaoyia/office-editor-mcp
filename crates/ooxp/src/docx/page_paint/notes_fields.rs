@@ -2039,9 +2039,9 @@ pub(super) fn paint_text(
     }
     if line.outline
         && (line.underline != UnderlineKind::None || line.strike != StrikeKind::None)
-        && !matches!(line.sz, DEFAULT_SZ | 28 | 32 | 36 | 40)
+        && !matches!(line.sz, DEFAULT_SZ | 28 | 32 | 36 | 40 | 44 | 48 | 56)
     {
-        // Official outline plus strike/underline measured at 11/14/16/18/20 pt.
+        // Official outline plus strike/underline measured at 11/14/16/18/20/22/24/28 pt.
         return Err(unsupported());
     }
     if line.char_spacing_twip == 0 && line.justify == JustifyPaint::None {
