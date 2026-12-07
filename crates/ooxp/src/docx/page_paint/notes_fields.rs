@@ -1380,17 +1380,18 @@ pub(super) fn parse_plain_rpr(
         // Official run bdr measured on short left Hello at body 11/14/16/28,
         // val=single, sz 4|8|24, space 0|1|2, color auto|rgb. Outer box =
         // typo box + 2*(space+sz), top-left at typo origin (not ink-bbox).
-        // Official bold/italic + bdr measured: same outer = typo(face)+2*(space+sz).
-        // highlight/strike/ul/em/outline/vert/smallCaps/vanish/w:w/spacing + bdr stay NI.
-        // caps+bdr measured (= uppercase + bdr).
+        // bold/italic/caps (+thick sz24) + bdr measured via typo(face).
+        // spacing slots -20|40|60|120|200 measured with bdr (typo includes spacing).
+        // highlight/strike/ul/em/outline/vert/smallCaps/vanish/w:w + bdr stay NI.
         if !matches!(*sz, 22 | 28 | 32 | 56) {
             return Err(unsupported());
         }
-        // Official caps+bdr is pixel-identical to uppercase plain + bdr.
+        if !matches!(*spacing_twip, 0 | -20 | 40 | 60 | 120 | 200) {
+            return Err(unsupported());
+        }
         if *vert_align != VertAlign::Baseline
             || *small_caps
             || *vanish
-            || *spacing_twip != 0
             || *w_scale_pct != 100
             || *outline
             || highlight.is_some()
