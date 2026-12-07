@@ -1373,8 +1373,10 @@ pub(super) fn parse_plain_rpr(
     // shifts x). Do not invent a shifted stack. Extra typography stacked with
     // both marks is rejected in push_resolved_text.
     if *strike != StrikeKind::None
-        && (*w_scale_pct != 100 || *caps || *small_caps || *vanish)
+        && (*w_scale_pct != 100 || *small_caps || *vanish)
     {
+        // Official caps + strike/dstrike measured (uppercase advances + bar).
+        // w:w / smallCaps / vanish stacks stay NI.
         return Err(unsupported());
     }
     if *strike != StrikeKind::None && *vert_align != VertAlign::Baseline {

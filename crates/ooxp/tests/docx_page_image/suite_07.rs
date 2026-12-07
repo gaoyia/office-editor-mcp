@@ -3531,4 +3531,77 @@ pub(super) fn demo_word_outline_strike_ul_vert_align_exports() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_caps_strike_exports() {
+    // Official: caps + strike/dstrike use uppercase advances with the same bar
+    // slots as strike alone; with Super/Sub they paint at the script origin.
+    // w:w / smallCaps / vanish + strike stay NI. Unlisted script body sizes NI.
+    let src = create_text("caps-strike-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("caps-strike-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let caps = replace_document_xml(
+            &src,
+            &format!("caps-only-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:caps/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, c) = decode_png(&export(&caps, "page:1").unwrap());
+        for (tag, extra) in [("strike", "<w:strike/>"), ("dstrike", "<w:dstrike/>")] {
+            let doc = replace_document_xml(
+                &src,
+                &format!("caps-{tag}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:caps/>{extra}</w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+            assert_ne!(a, b, "caps+{tag} body {pt}pt differs from plain");
+            assert_ne!(c, b, "caps+{tag} body {pt}pt differs from caps");
+        }
+        for vert in ["superscript", "subscript"] {
+            let vplain = replace_document_xml(
+                &src,
+                &format!("caps-strike-vert-only-{vert}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:vertAlign w:val="{vert}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, va) = decode_png(&export(&vplain, "page:1").unwrap());
+            let doc = replace_document_xml(
+                &src,
+                &format!("caps-strike-{vert}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:caps/><w:strike/><w:vertAlign w:val="{vert}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, vb) = decode_png(&export(&doc, "page:1").unwrap());
+            assert_ne!(va, vb, "caps+strike+{vert} body {pt}pt differs from plain script");
+        }
+    }
+    let ni = replace_document_xml(
+        &src,
+        "caps-strike-sup-34-ni",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:sz w:val="68"/><w:szCs w:val="68"/><w:caps/><w:strike/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    assert_eq!(
+        export(&ni, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented
+    );
+}
+
 
