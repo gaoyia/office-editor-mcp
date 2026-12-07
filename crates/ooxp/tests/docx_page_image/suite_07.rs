@@ -3828,6 +3828,10 @@ pub(super) fn demo_word_run_bdr_exports() {
             ("thick", r#"<w:bdr w:val="single" w:sz="24" w:space="1" w:color="auto"/>"#),
             ("spc120", r#"<w:spacing w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("spc-20", r#"<w:spacing w:val="-20"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("spc99", r#"<w:spacing w:val="99"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("spc80", r#"<w:spacing w:val="80"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("ww120", r#"<w:w w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("ww50", r#"<w:w w:val="50"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("strike", r#"<w:strike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("dstrike", r#"<w:dstrike/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("ul", r#"<w:u w:val="single"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
@@ -3897,7 +3901,7 @@ pub(super) fn demo_word_run_bdr_mixed_exports() {
 #[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
     // smallCaps spanning Mixed with bdr,
-    // non-single val, and unlisted spacing/w / remaining unlisted sz/space stay NI.
+    // non-single val / remaining unlisted spacing/w stay NI.
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
@@ -3911,14 +3915,6 @@ pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
         (
             "dash",
             r#"<w:r><w:rPr><w:bdr w:val="dashed" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
-        ),
-        (
-            "spc99",
-            r#"<w:r><w:rPr><w:spacing w:val="99"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
-        ),
-        (
-            "ww120",
-            r#"<w:r><w:rPr><w:w w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
         ),
     ];
     for (tag, xml) in cases {

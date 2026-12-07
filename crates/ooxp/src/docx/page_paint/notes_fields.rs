@@ -1386,22 +1386,26 @@ pub(super) fn parse_plain_rpr(
         // val=single, sz 4|8|24, space 0|1|2, color auto|rgb. Outer box =
         // typo box + 2*(space+sz), top-left at typo origin (not ink-bbox).
         // bold/italic/caps (+thick sz24) + bdr measured via typo(face).
-        // spacing slots -20|40|60|120|200 measured with bdr (typo includes spacing).
+        // spacing slots -20|40|60|80|99|100|120|160|200 measured with bdr (typo includes spacing).
         // smallCaps + bdr stay NI (one outer spanning Mixed box; do not invent).
         // Mixed text per-run bdr (Hi + bdr Hello) measured via MixedSeg.
         // vanish+bdr: official omits the whole run (blank), same as vanish alone.
         // Super/Sub + bdr: outer height = body line advance; top-left at body
         // typo origin; width = typo(super_sz(body)) (script shrink), measured.
-        // strike/dstrike/single-ul/highlight/outline/em/w:150 + bdr measured:
+        // strike/dstrike/single-ul/highlight/outline/em/w:50|75|90|120|125|150|200 + bdr measured:
         // outer = typo(face)+2*(space+sz), top-left at typo origin.
         // Extra body slots 12/15/18/20/22/24 pt measured for plain single bdr.
         if !matches!(*sz, 22 | 24 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 56) {
             return Err(unsupported());
         }
-        if !matches!(*spacing_twip, 0 | -20 | 40 | 60 | 120 | 200) {
+        // Extra spacing/w slots measured with bdr (typo includes spacing/scale).
+        if !matches!(
+            *spacing_twip,
+            0 | -20 | 40 | 60 | 80 | 99 | 100 | 120 | 160 | 200
+        ) {
             return Err(unsupported());
         }
-        if !matches!(*w_scale_pct, 100 | 150) {
+        if !matches!(*w_scale_pct, 50 | 75 | 90 | 100 | 120 | 125 | 150 | 200) {
             return Err(unsupported());
         }
         // smallCaps+bdr stays NI: official one outer box; MixedSeg packing
