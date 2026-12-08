@@ -201,7 +201,8 @@ pub(super) fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error>
     if !has_geom {
         match drop_cap {
             Some("none") | Some("drop") | Some("margin") => return Ok(None),
-            None if lines.is_none() => return Err(unsupported()),
+            // Official (t504): empty framePr (no attrs) ≡ omitted on short Hello.
+            None if lines.is_none() => return Ok(None),
             _ => return Err(unsupported()),
         }
     }

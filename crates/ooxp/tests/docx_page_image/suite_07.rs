@@ -6005,6 +6005,56 @@ pub(super) fn demo_word_object_style_progid_contentpart_ink_fittext_printtwo_exp
     assert_eq!(got, plain_rgb, "printTwoOnOne0 ≡ plain");
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_framepr_tr_divid_ffdata_name_exports() {
+    // Official (t504): empty framePr; trPr divId=0; ffData name empty val ≡ omitted.
+    let src = create_text("t504-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let frame = rewrite_document_xml(&src, "t504-framePr", |xml| {
+        if let Some(i) = xml.find("<w:p") {
+            let mut out = xml.to_string();
+            if let Some(gt) = out[i..].find('>') {
+                let at = i + gt + 1;
+                out.insert_str(at, "<w:pPr><w:framePr/></w:pPr>");
+                return out;
+            }
+        }
+        xml.to_string()
+    });
+    let png = export(&frame, "page:1").unwrap_or_else(|e| panic!("framePr: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, plain_rgb, "framePr-empty ≡ plain");
+
+    let ff = rewrite_document_xml(&src, "t504-ffData-name", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:name w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let png = export(&ff, "page:1").unwrap_or_else(|e| panic!("ffData-name: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, plain_rgb, "ffData-name-empty ≡ plain");
+
+    let tbl = create_table("t504-tbl", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl, "page:1").unwrap());
+    let tr = rewrite_document_xml(&tbl, "t504-tr-divId", |xml| {
+        if let Some(i) = xml.find("<w:tr") {
+            let mut out = xml.to_string();
+            if let Some(gt) = out[i..].find('>') {
+                let at = i + gt + 1;
+                out.insert_str(at, "<w:trPr><w:divId w:val=\"0\"/></w:trPr>");
+                return out;
+            }
+        }
+        xml.to_string()
+    });
+    let png = export(&tr, "page:1").unwrap_or_else(|e| panic!("tr-divId: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, tbl_plain, "tr-divId0 ≡ plain");
+}
+
 
 
 

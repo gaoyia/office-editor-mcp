@@ -646,6 +646,26 @@ pub(super) fn parse_plain_row(
                             }
                         }
                         "cnfStyle" => {}
+                        // Official (t504): trPr divId=0 ≡ omitted on short Hello row.
+                        "divId" => {
+                            if p.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut seen = false;
+                            for (name, value) in p.attrs.iter() {
+                                if local_of(name) != "val" || seen {
+                                    return Err(unsupported());
+                                }
+                                seen = true;
+                                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                                if n < 0 {
+                                    return Err(unsupported());
+                                }
+                            }
+                            if !seen {
+                                return Err(unsupported());
+                            }
+                        }
                         "ins" => {
                             // Official row ins still paints this short one-cell
                             // Hello row and shows no revision chrome.
