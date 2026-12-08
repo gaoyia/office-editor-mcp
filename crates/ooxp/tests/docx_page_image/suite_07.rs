@@ -5337,7 +5337,8 @@ pub(super) fn demo_word_cols_sep_and_chapsep_exports() {
             let at = xml.rfind("</w:sectPr>").expect("body sectPr");
             format!("{}{}{}", &xml[..at], frag, &xml[at..])
         });
-        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
         assert_eq!(got, plain_rgb, "{tag} ≡ plain");
     }
 }
@@ -5877,6 +5878,69 @@ pub(super) fn demo_word_object_attrs_ffdata_hyperlink_history_exports() {
     });
     let (_, _, got) = decode_png(&export(&h0, "page:1").unwrap());
     assert_eq!(got, plain_rgb, "hyperlink history=0 ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_object_progid_hyperlink_sect_movie_altchunk_omath_exports() {
+    // Official (t502): object empty progId+dxa; hyperlink tgtFrame/docLocation;
+    // sect mirrorMargins/evenAndOddHeaders/noEndnote=0; empty movie/altChunk/oMath ≡ omitted.
+    let src = create_text("t502-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, from, to) in [
+        (
+            "object-progId",
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:dxaOrig="0" w:progId=""/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "movie-empty",
+            "<w:t>Hello</w:t>",
+            r#"<w:movie/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "oMath-empty",
+            "<w:t>Hello</w:t>",
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "altChunk-empty",
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:altChunk/><w:r><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "hyperlink-tgtFrame",
+            "<w:r>",
+            r#"<w:hyperlink w:tgtFrame="_blank"><w:r>"#,
+        ),
+        (
+            "hyperlink-docLocation",
+            "<w:r>",
+            r#"<w:hyperlink w:docLocation="x"><w:r>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t502-{tag}"), |xml| {
+            let mut out = xml.replacen(from, to, 1);
+            if tag.starts_with("hyperlink") {
+                out = out.replacen("</w:r>", "</w:r></w:hyperlink>", 1);
+            }
+            out
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    for (tag, inner) in [
+        ("mirrorMargins0", r#"<w:mirrorMargins w:val="0"/>"#),
+        ("evenAndOdd0", r#"<w:evenAndOddHeaders w:val="0"/>"#),
+        ("noEndnote0", r#"<w:noEndnote w:val="0"/>"#),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t502-{tag}"), |xml| {
+            xml.replacen("<w:sectPr>", &format!("<w:sectPr>{inner}"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
 }
 
 

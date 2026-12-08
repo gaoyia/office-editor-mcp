@@ -294,6 +294,8 @@ pub(super) fn accept_hyperlink_paint(el: &Element) -> Result<(), Error> {
                 "0" | "1" | "true" | "false" | "on" | "off" => {}
                 _ => return Err(unsupported()),
             },
+            // Official (t502): tgtFrame / docLocation ≡ omitted on Hello unwrap.
+            "tgtFrame" | "docLocation" => {}
             _ => return Err(unsupported()),
         }
     }
@@ -1835,6 +1837,14 @@ pub(super) fn sect_is_plain(
         .all(|child| match child.local_name() {
             "pgSz" | "pgMar" | "type" | "formProt" | "paperSrc" | "textDirection" | "bidi"
             | "rtlGutter" | "pgNumType" | "titlePg" => true,
+            // Official (t502): mirrorMargins / evenAndOddHeaders / noEndnote val=0
+            // ≡ omitted on short Hello (on packing is not invented).
+            "mirrorMargins" | "evenAndOddHeaders" | "noEndnote" => {
+                match parse_on_off(child, true) {
+                    Ok(v) => !v,
+                    Err(_) => false,
+                }
+            }
             // first / even / default 引用均允许；实际绘制按 titlePg / evenAndOddHeaders 选部件。
             "headerReference" | "footerReference" => matches!(
                 child.attr_local("type").unwrap_or("default"),

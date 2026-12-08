@@ -1365,6 +1365,8 @@ pub(super) fn push_para_parts_with_fields(
         i += 1;
         match child.local_name() {
             "pPr" => {}
+            // Official (t502): empty altChunk beside Hello ≡ omitted.
+            "altChunk" => accept_empty_mark(child)?,
             "oMath" => {
                 if open.is_some() {
                     return Err(unsupported());
@@ -2068,6 +2070,17 @@ pub(super) fn push_para_parts_with_fields(
                         "subDoc" => accept_empty_ole_like(grandchild)?,
                         // Official (t501): empty ffData ≡ omitted.
                         "ffData" => accept_empty_ff_data(grandchild)?,
+                        // Official (t502): empty movie beside Hello ≡ omitted.
+                        "movie" => accept_empty_mark(grandchild)?,
+                        // Official (t502): empty in-run oMath (xmlns ok) ≡ omitted.
+                        "oMath" => {
+                            if open.is_some() || handled_field {
+                                return Err(unsupported());
+                            }
+                            if grandchild.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                        }
                         "sym" => return Err(unsupported()),
                         _ => return Err(unsupported()),
                     }
@@ -2333,6 +2346,13 @@ pub(super) fn push_run_parts(
             | "customXmlMoveFromRangeEnd"
             | "customXmlMoveToRangeStart"
             | "customXmlMoveToRangeEnd" => accept_range_mark_noop(child)?,
+            // Official (t501/t502): empty ffData / movie / oMath ≡ omitted.
+            "ffData" | "movie" => accept_empty_mark(child)?,
+            "oMath" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+            }
             _ => return Err(unsupported()),
         }
     }
@@ -2838,6 +2858,8 @@ pub(super) fn accept_empty_ole_like(el: &Element) -> Result<(), Error> {
                 }
                 saw = true;
             }
+            // Official (t502): empty progId with size attrs ≡ omitted (no OLE chrome).
+            "progId" if value.is_empty() => {}
             _ => return Err(unsupported()),
         }
     }

@@ -1386,6 +1386,8 @@ pub(super) fn paragraph_kind(
             }
             "commentRangeStart" | "commentRangeEnd" => has_comment = true,
             "sdt" => has_sdt = true,
+            // Official (t502): empty altChunk beside Hello ≡ omitted.
+            "altChunk" => accept_empty_mark(child)?,
             "bookmarkStart" | "bookmarkEnd" => ignore_bookmark(child)?,
             "moveFromRangeStart" | "moveFromRangeEnd" | "moveToRangeStart" | "moveToRangeEnd" => {
                 ignore_move_range(child)?;
