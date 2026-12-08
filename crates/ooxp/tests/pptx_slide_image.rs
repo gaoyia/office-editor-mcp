@@ -12340,7 +12340,9 @@ fn outer_shadow_blur_softens_the_offset_edge() {
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
     assert_eq!(pixel(&rgb, w, 192, 96), fill);
-    let leaked = pixel(&rgb, w, 282, 146);
+    // Half-radius outer blur (official-measured) softens just past the hard
+    // offset (~10px at 45° from the bottom-right), not 10px beyond that.
+    let leaked = pixel(&rgb, w, 280, 144);
     assert_ne!(leaked, page, "blur should leak past the hard offset");
     assert_ne!(leaked, fill);
 }
