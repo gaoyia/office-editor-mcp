@@ -67,6 +67,7 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                     w_scale_pct: 100,
                     highlight: None,
                     underline: UnderlineKind::None,
+                    underline_color: None,
                     strike: StrikeKind::None,
                     em: EmKind::None,
                     outline: false,
@@ -286,6 +287,7 @@ pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<
                         w_scale_pct: 100,
                         highlight: None,
                         underline: UnderlineKind::None,
+                        underline_color: None,
                         strike: StrikeKind::None,
                         em: EmKind::None,
                         outline: false,
@@ -656,6 +658,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 w_scale_pct,
                 highlight,
                 underline,
+                underline_color,
                 strike,
                 em,
                 outline,
@@ -682,6 +685,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 w_scale_pct: w_scale_pct2,
                 highlight: highlight2,
                 underline: underline2,
+                underline_color: underline_color2,
                 strike: strike2,
                 em: em2,
                 outline: outline2,
@@ -709,6 +713,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && w_scale_pct == w_scale_pct2
                 && highlight == highlight2
                 && underline == underline2
+                && underline_color == underline_color2
                 && strike == strike2
                 && em == em2
                 && outline == outline2
@@ -761,6 +766,7 @@ pub(super) fn push_resolved_text(
     w_scale_pct: u32,
     highlight: Option<[u8; 3]>,
     underline: UnderlineKind,
+    underline_color: Option<[u8; 3]>,
     strike: StrikeKind,
     em: EmKind,
     outline: bool,
@@ -1005,6 +1011,7 @@ pub(super) fn push_resolved_text(
             fonts_set,
             highlight,
             underline,
+            underline_color,
             strike,
             outline,
             run_bdr,
@@ -1038,6 +1045,7 @@ pub(super) fn push_resolved_text(
         w_scale_pct,
         highlight,
         underline,
+        underline_color,
         strike,
         em,
         outline,
@@ -1062,6 +1070,7 @@ pub(super) fn push_small_caps_parts(
     fonts_set: bool,
     highlight: Option<[u8; 3]>,
     underline: UnderlineKind,
+    underline_color: Option<[u8; 3]>,
     strike: StrikeKind,
     outline: bool,
     run_bdr: Option<RunBorder>,
@@ -1125,6 +1134,7 @@ pub(super) fn push_small_caps_parts(
             w_scale_pct: 100,
             highlight,
             underline,
+            underline_color,
             strike,
             em: EmKind::None,
             outline,
@@ -1227,6 +1237,7 @@ pub(super) fn emit_field_part(
             100,
             None,
             UnderlineKind::None,
+            None,
             StrikeKind::None,
             EmKind::None,
             false,
@@ -1456,6 +1467,7 @@ pub(super) fn push_para_parts_with_fields(
                 let mut w_scale_pct = 100u32;
                 let mut highlight = style_run.shd_fill;
                 let mut underline = UnderlineKind::None;
+                let mut underline_color = None;
                 let mut strike = StrikeKind::None;
                 let mut em = EmKind::None;
                 let mut outline = false;
@@ -1491,6 +1503,7 @@ pub(super) fn push_para_parts_with_fields(
                                     &mut w_scale_pct,
                                     &mut highlight,
                                     &mut underline,
+                                    &mut underline_color,
                                     &mut strike,
                                     &mut em,
                                     &mut outline,
@@ -1517,6 +1530,7 @@ pub(super) fn push_para_parts_with_fields(
                                 &mut w_scale_pct,
                                 &mut highlight,
                                 &mut underline,
+                                &mut underline_color,
                                 &mut strike,
                                 &mut em,
                                 &mut outline,
@@ -1608,6 +1622,7 @@ pub(super) fn push_para_parts_with_fields(
                                     w_scale_pct,
                                     highlight,
                                     underline,
+                                    underline_color,
                                     strike,
                                     em,
                                     outline,
@@ -1662,6 +1677,7 @@ pub(super) fn push_para_parts_with_fields(
                                     w_scale_pct,
                                     highlight,
                                     underline,
+                                    underline_color,
                                     strike,
                                     em,
                                     outline,
@@ -1736,6 +1752,7 @@ pub(super) fn push_para_parts_with_fields(
                                     w_scale_pct,
                                     highlight,
                                     underline,
+                                    underline_color,
                                     strike,
                                     em,
                                     outline,
@@ -1790,6 +1807,7 @@ pub(super) fn push_para_parts_with_fields(
                                     w_scale_pct,
                                     highlight,
                                     underline,
+                                    underline_color,
                                     strike,
                                     em,
                                     outline,
@@ -1827,6 +1845,7 @@ pub(super) fn push_para_parts_with_fields(
                                     w_scale_pct,
                                     highlight,
                                     underline,
+                                    underline_color,
                                     strike,
                                     em,
                                     outline,
@@ -1864,6 +1883,7 @@ pub(super) fn push_para_parts_with_fields(
                                     w_scale_pct,
                                     highlight,
                                     underline,
+                                    underline_color,
                                     strike,
                                     em,
                                     outline,
@@ -2039,6 +2059,7 @@ pub(super) fn push_para_parts_with_fields(
                         w_scale_pct,
                         highlight,
                         underline,
+                        underline_color,
                         strike,
                         em,
                         outline,
@@ -2085,6 +2106,7 @@ pub(super) fn push_run_parts(
     let mut w_scale_pct = 100u32;
     let mut highlight = None;
     let mut underline = UnderlineKind::None;
+    let mut underline_color = None;
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
@@ -2115,6 +2137,7 @@ pub(super) fn push_run_parts(
                 &mut w_scale_pct,
                 &mut highlight,
                 &mut underline,
+                &mut underline_color,
                 &mut strike,
                 &mut em,
                 &mut outline,
@@ -2152,6 +2175,7 @@ pub(super) fn push_run_parts(
                             w_scale_pct: 100,
                             highlight: None,
                             underline: UnderlineKind::None,
+                            underline_color: None,
                             strike: StrikeKind::None,
                             em: EmKind::None,
                             outline: false,
@@ -2209,6 +2233,7 @@ pub(super) fn push_run_parts(
                 w_scale_pct: 100,
                 highlight: None,
                 underline: UnderlineKind::None,
+                underline_color: None,
                 strike: StrikeKind::None,
                 em: EmKind::None,
                 outline: false,

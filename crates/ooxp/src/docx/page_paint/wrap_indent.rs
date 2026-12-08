@@ -549,6 +549,7 @@ pub(super) fn place_list_marker(
         char_spacing_twip: 0,
         w_scale_pct: 100,
         underline: UnderlineKind::None,
+        underline_color: None,
         strike: StrikeKind::None,
 
         outline: false,
@@ -728,6 +729,7 @@ pub(super) struct PendingText {
     pub(super) w_scale_pct: u32,
     pub(super) highlight: Option<[u8; 3]>,
     pub(super) underline: UnderlineKind,
+    pub(super) underline_color: Option<[u8; 3]>,
     pub(super) strike: StrikeKind,
     pub(super) em: EmKind,
     pub(super) outline: bool,
@@ -1003,6 +1005,7 @@ pub(super) enum InlinePart {
         w_scale_pct: u32,
         highlight: Option<[u8; 3]>,
         underline: UnderlineKind,
+        underline_color: Option<[u8; 3]>,
         strike: StrikeKind,
         em: EmKind,
         outline: bool,
@@ -1580,6 +1583,7 @@ pub(super) fn paragraph_kind(
                 w_scale_pct,
                 highlight,
                 underline,
+                underline_color,
                 strike,
                 em,
                 outline,
@@ -1666,6 +1670,7 @@ pub(super) fn paragraph_kind(
                     w_scale_pct,
                     highlight,
                     underline,
+                    underline_color,
                     strike,
                     em,
                     outline,
@@ -1760,6 +1765,7 @@ pub(super) fn paragraph_kind(
                 w_scale_pct,
                 highlight,
                 underline,
+                underline_color,
                 strike,
                 ..
             } if *char_spacing_twip != 0
@@ -2619,6 +2625,7 @@ pub(super) fn place_note_def(
                     char_spacing_twip: 0,
                     w_scale_pct: text.w_scale_pct,
                     underline: UnderlineKind::None,
+                    underline_color: None,
                     strike: StrikeKind::None,
 
                     outline: false,

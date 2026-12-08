@@ -656,6 +656,7 @@ pub(super) fn render_text_watermark(
     let mut w_scale_pct = 100u32;
     let mut highlight = None;
     let mut underline = UnderlineKind::None;
+    let mut underline_color = None;
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
@@ -694,6 +695,7 @@ pub(super) fn render_text_watermark(
                                             &mut w_scale_pct,
                                             &mut highlight,
                                             &mut underline,
+                                            &mut underline_color,
                                             &mut strike,
                                             &mut em,
                                             &mut outline,
@@ -734,6 +736,7 @@ pub(super) fn render_text_watermark(
                                             &mut w_scale_pct,
                                             &mut highlight,
                                             &mut underline,
+                                            &mut underline_color,
                                             &mut strike,
                                             &mut em,
                                             &mut outline,
@@ -2536,6 +2539,7 @@ pub(super) fn push_pending_float_text(
         char_spacing_twip: line.char_spacing_twip,
         w_scale_pct: line.w_scale_pct,
         underline: UnderlineKind::None,
+        underline_color: None,
         strike: StrikeKind::None,
 
         outline: false,

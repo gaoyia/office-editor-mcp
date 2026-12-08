@@ -1783,6 +1783,7 @@ pub(super) fn apply_char_style(
     w_scale_pct: &mut u32,
     highlight: &mut Option<[u8; 3]>,
     underline: &mut UnderlineKind,
+    underline_color: &mut Option<[u8; 3]>,
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
@@ -1844,6 +1845,7 @@ pub(super) fn apply_char_style(
                     w_scale_pct,
                     highlight,
                     underline,
+                    underline_color,
                     strike,
                     em,
                     outline,
@@ -1877,6 +1879,7 @@ pub(super) fn apply_char_style(
             w_scale_pct,
             highlight,
             underline,
+            underline_color,
             strike,
             em,
             outline,
@@ -1908,6 +1911,7 @@ pub(super) fn apply_char_style_definition(
     w_scale_pct: &mut u32,
     highlight: &mut Option<[u8; 3]>,
     underline: &mut UnderlineKind,
+    underline_color: &mut Option<[u8; 3]>,
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
@@ -1942,6 +1946,7 @@ pub(super) fn apply_char_style_definition(
                     w_scale_pct,
                     highlight,
                     underline,
+                    underline_color,
                     strike,
                     em,
                     outline,
@@ -2095,6 +2100,7 @@ pub(super) fn apply_style_rpr(
     let mut w_scale_pct = 100u32;
     let mut highlight = None;
     let mut underline = UnderlineKind::None;
+    let mut underline_color = None;
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
@@ -2119,6 +2125,7 @@ pub(super) fn apply_style_rpr(
         &mut w_scale_pct,
         &mut highlight,
         &mut underline,
+        &mut underline_color,
         &mut strike,
         &mut em,
         &mut outline,
@@ -2278,6 +2285,7 @@ pub(super) fn first_sdt_run_style(
     let mut w_scale_pct = 100u32;
     let mut highlight = None;
     let mut underline = UnderlineKind::None;
+    let mut underline_color = None;
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
@@ -2308,6 +2316,7 @@ pub(super) fn first_sdt_run_style(
                     &mut w_scale_pct,
                     &mut highlight,
                     &mut underline,
+                    &mut underline_color,
                     &mut strike,
                     &mut em,
                     &mut outline,
@@ -2386,6 +2395,7 @@ pub(super) fn push_inline_picture_sdt(
                             let mut w_scale_pct = 100u32;
                             let mut highlight = None;
                             let mut underline = UnderlineKind::None;
+                            let mut underline_color = None;
                             let mut strike = StrikeKind::None;
                             let mut em = EmKind::None;
                             let mut outline = false;
@@ -2410,6 +2420,7 @@ pub(super) fn push_inline_picture_sdt(
                                 &mut w_scale_pct,
                                 &mut highlight,
                                 &mut underline,
+                                &mut underline_color,
                                 &mut strike,
                                 &mut em,
                                 &mut outline,

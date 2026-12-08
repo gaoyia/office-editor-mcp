@@ -350,6 +350,7 @@ pub(super) struct TextLine {
     /// Official `w:w/@w:val` percent; 100 is unscaled typo advance.
     pub(super) w_scale_pct: u32,
     pub(super) underline: UnderlineKind,
+    pub(super) underline_color: Option<[u8; 3]>,
     pub(super) strike: StrikeKind,
     /// Official w:outline: 0.14 pt unfilled glyph stroke in the run color.
     pub(super) outline: bool,

@@ -4752,3 +4752,61 @@ pub(super) fn demo_tbl_tc_borders_theme_color_and_outset_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_underline_theme_color_exports() {
+    // Official w:u color/themeColor: accent1..6 (+tint) match scheme / tint;
+    // themeColor wins; short dk1/dk2/lt1/lt2/hlink/folHlink inherit text color;
+    // dark1/text1->dk1, hyperlink->hlink etc paint scheme; color=auto inherits.
+    let src = themed_hello("u-theme-src");
+    let cases = [
+        (
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:themeColor="accent1"/>"#,
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:color="4F81BD"/>"#,
+            "accent1",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:themeColor="accent1" w:themeTint="80"/>"#,
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:color="A6BFDD"/>"#,
+            "accent1-tint80",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:themeColor="hlink"/>"#,
+            r#"<w:sz w:val="22"/><w:u w:val="single"/>"#,
+            "hlink-inherit",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:themeColor="accent1"/>"#,
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:color="4F81BD"/>"#,
+            "accent1-on-red",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:themeColor="hlink"/>"#,
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single"/>"#,
+            "hlink-inherit-red",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:themeColor="dark1"/>"#,
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:color="000000"/>"#,
+            "dark1-black",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:themeColor="hyperlink"/>"#,
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:color="0000FF"/>"#,
+            "hyperlink-scheme",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:color="FF0000" w:themeColor="accent1"/>"#,
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:color="4F81BD"/>"#,
+            "theme-wins-color",
+        ),
+    ];
+    for (theme_rpr, hex_rpr, tag) in cases {
+        let doc = inject_run_rpr(&src, &format!("u-theme-{tag}"), theme_rpr, "Hello");
+        let exp = inject_run_rpr(&src, &format!("u-hex-{tag}"), hex_rpr, "Hello");
+        let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+        assert_eq!(a, b, "underline theme {tag} typo-identical");
+    }
+}
+

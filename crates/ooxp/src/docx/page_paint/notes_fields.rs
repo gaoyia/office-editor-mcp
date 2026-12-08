@@ -862,6 +862,7 @@ pub(super) fn parse_plain_rpr(
     w_scale_pct: &mut u32,
     highlight: &mut Option<[u8; 3]>,
     underline: &mut UnderlineKind,
+    underline_color: &mut Option<[u8; 3]>,
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
@@ -1068,37 +1069,46 @@ pub(super) fn parse_plain_rpr(
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
-                let mut seen = false;
+                // Official w:u color/themeColor: see resolve_underline_color.
+                let mut val = None;
+                let mut color = None;
+                let mut theme_color = None;
+                let mut theme_tint = None;
+                let mut theme_shade = None;
                 for (name, value) in child.attrs.iter() {
-                    if local_of(name) != "val" || seen {
-                        return Err(unsupported());
-                    }
-                    seen = true;
-                    *underline = match value.as_str() {
-                        "wave" => UnderlineKind::Wave,
-                        "single" => UnderlineKind::Single,
-                        "double" => UnderlineKind::Double,
-                        "words" => UnderlineKind::Words,
-                        "thick" => UnderlineKind::Thick,
-                        "dotted" => UnderlineKind::Dotted,
-                        "dash" => UnderlineKind::Dash,
-                        "dashLong" => UnderlineKind::DashLong,
-                        "dotDash" => UnderlineKind::DotDash,
-                        "dotDotDash" => UnderlineKind::DotDotDash,
-                        "dottedHeavy" => UnderlineKind::DottedHeavy,
-                        "dashedHeavy" => UnderlineKind::DashedHeavy,
-                        "dashLongHeavy" => UnderlineKind::DashLongHeavy,
-                        "dashDotHeavy" => UnderlineKind::DashDotHeavy,
-                        "dashDotDotHeavy" => UnderlineKind::DashDotDotHeavy,
-                        "wavyHeavy" => UnderlineKind::WavyHeavy,
-                        "wavyDouble" => UnderlineKind::WavyDouble,
-                        "none" => UnderlineKind::None,
+                    match local_of(name) {
+                        "val" => val = Some(value.as_str()),
+                        "color" => color = Some(value.as_str()),
+                        "themeColor" => theme_color = Some(value.as_str()),
+                        "themeTint" => theme_tint = Some(value.as_str()),
+                        "themeShade" => theme_shade = Some(value.as_str()),
                         _ => return Err(unsupported()),
-                    };
+                    }
                 }
-                if !seen {
-                    return Err(unsupported());
-                }
+                let val = val.ok_or_else(unsupported)?;
+                *underline = match val {
+                    "wave" => UnderlineKind::Wave,
+                    "single" => UnderlineKind::Single,
+                    "double" => UnderlineKind::Double,
+                    "words" => UnderlineKind::Words,
+                    "thick" => UnderlineKind::Thick,
+                    "dotted" => UnderlineKind::Dotted,
+                    "dash" => UnderlineKind::Dash,
+                    "dashLong" => UnderlineKind::DashLong,
+                    "dotDash" => UnderlineKind::DotDash,
+                    "dotDotDash" => UnderlineKind::DotDotDash,
+                    "dottedHeavy" => UnderlineKind::DottedHeavy,
+                    "dashedHeavy" => UnderlineKind::DashedHeavy,
+                    "dashLongHeavy" => UnderlineKind::DashLongHeavy,
+                    "dashDotHeavy" => UnderlineKind::DashDotHeavy,
+                    "dashDotDotHeavy" => UnderlineKind::DashDotDotHeavy,
+                    "wavyHeavy" => UnderlineKind::WavyHeavy,
+                    "wavyDouble" => UnderlineKind::WavyDouble,
+                    "none" => UnderlineKind::None,
+                    _ => return Err(unsupported()),
+                };
+                *underline_color =
+                    resolve_underline_color(color, theme_color, theme_tint, theme_shade, theme)?;
             }
             "w" => {
                 let raw = child.attr_local("val").ok_or_else(unsupported)?;
@@ -1929,6 +1939,7 @@ pub(super) fn place_comment_balloons(
                     char_spacing_twip: 0,
                     w_scale_pct: 100,
                     underline: UnderlineKind::None,
+                    underline_color: None,
                     strike: StrikeKind::None,
 
                     outline: false,
@@ -1959,6 +1970,7 @@ pub(super) fn place_comment_balloons(
                     char_spacing_twip: 0,
                     w_scale_pct: 100,
                     underline: UnderlineKind::None,
+                    underline_color: None,
                     strike: StrikeKind::None,
 
                     outline: false,
@@ -2414,7 +2426,7 @@ pub(super) fn paint_wave_underline(
             x = dest;
             low_to_high = !low_to_high;
         }
-        stroke_poly_aa(rgb, width, height, &points, line.color, stroke);
+        stroke_poly_aa(rgb, width, height, &points, line.underline_color.unwrap_or(line.color), stroke);
     }
     Ok(())
 }
@@ -2511,6 +2523,7 @@ pub(super) fn paint_run_bars(
             StrikeKind::None => {}
         }
     }
+    let ul_color = line.underline_color.unwrap_or(line.color);
     if line.underline == UnderlineKind::Single || line.underline == UnderlineKind::Words {
         // SameBaseline: use body_sz slots so smallCaps bars match body underline.
         let ul_sz = match line.vert_align {
@@ -2530,7 +2543,7 @@ pub(super) fn paint_run_bars(
                 mid - th / 2.0,
                 x1,
                 mid + th / 2.0,
-                line.color,
+                ul_color,
             );
         } else {
             // Official words skips the underline under ASCII spaces.
@@ -2550,7 +2563,7 @@ pub(super) fn paint_run_bars(
                         if cx > sx {
                             fill_rect_aa(
                                 rgb, width, height, sx, mid - th / 2.0, cx, mid + th / 2.0,
-                                line.color,
+                                ul_color,
                             );
                         }
                     }
@@ -2565,7 +2578,7 @@ pub(super) fn paint_run_bars(
             if let Some(sx) = seg_start {
                 if cx > sx {
                     fill_rect_aa(
-                        rgb, width, height, sx, mid - th / 2.0, cx, mid + th / 2.0, line.color,
+                        rgb, width, height, sx, mid - th / 2.0, cx, mid + th / 2.0, ul_color,
                     );
                 }
             }
@@ -2584,7 +2597,7 @@ pub(super) fn paint_run_bars(
                 mid - th / 2.0,
                 x1,
                 mid + th / 2.0,
-                line.color,
+                ul_color,
             );
         }
     }
@@ -2600,7 +2613,7 @@ pub(super) fn paint_run_bars(
             mid - th / 2.0,
             x1,
             mid + th / 2.0,
-            line.color,
+            ul_color,
         );
     }
     if let Some(cycle) = underline_dash_cycle_pt(line.underline) {
@@ -2625,7 +2638,7 @@ pub(super) fn paint_run_bars(
             x1,
             mid,
             th,
-            line.color,
+            ul_color,
             cycle,
         );
     }

@@ -33,6 +33,7 @@ pub(super) fn mixed_text_allows_unwrapped_float(mixed: &PendingMixed) -> Result<
                 w_scale_pct,
                 highlight,
                 underline,
+                underline_color,
                 strike,
                 ..
             } => {
@@ -48,6 +49,7 @@ pub(super) fn mixed_text_allows_unwrapped_float(mixed: &PendingMixed) -> Result<
                     || *has_soft_hyphen
                     || *w_scale_pct != 100
                     || *underline != UnderlineKind::None
+                    || underline_color.is_some()
                     || *strike != StrikeKind::None
                     || highlight.is_some()
                 {
@@ -464,6 +466,7 @@ pub(super) fn layout_special_or_tab_with_floats(
                 char_spacing_twip: 0,
                 w_scale_pct: line.w_scale_pct,
                 underline: UnderlineKind::None,
+                underline_color: None,
                 strike: StrikeKind::None,
 
                 outline: false,
@@ -1243,6 +1246,7 @@ pub(super) fn place_table_cells(
                             char_spacing_twip: 0,
                             w_scale_pct: line.w_scale_pct,
                             underline: UnderlineKind::None,
+                            underline_color: None,
                             strike: StrikeKind::None,
                             outline: false,
                             justify,
@@ -1669,6 +1673,54 @@ pub(super) fn parse_uchar_hex(raw: &str) -> Result<u8, Error> {
 /// accent1..6 (+tint/shade) = scheme_slot_rgb / theme_fill_tint|shade; themeColor
 /// wins over color; dk2/lt1/lt2/hlink/folHlink == auto black; tint/shade without
 /// themeColor stay NI; themeless+themeColor NI.
+/// Official ExportAsFixedFormat `w:u` color/themeColor (measured t460u):
+/// accent1..6 (+tint/shade) paint scheme_slot_rgb / theme_fill_tint|shade;
+/// themeColor wins over color. Long-form dark1/text1→dk1, dark2/text2→dk2,
+/// light1/background1→lt1, light2/background2→lt2, hyperlink→hlink,
+/// followedHyperlink→folHlink paint scheme. Short-form dk1/dk2/lt1/lt2/hlink/
+/// folHlink inherit the run text color (tint/shade ignored). color=auto or
+/// omitted inherits. None means inherit.
+pub(super) fn resolve_underline_color(
+    color: Option<&str>,
+    theme_color: Option<&str>,
+    theme_tint: Option<&str>,
+    theme_shade: Option<&str>,
+    theme: Option<(&Package, &str)>,
+) -> Result<Option<[u8; 3]>, Error> {
+    if let Some(name) = theme_color {
+        if matches!(name, "dk1" | "dk2" | "lt1" | "lt2" | "hlink" | "folHlink") {
+            return Ok(None);
+        }
+        let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
+        let slot = match name {
+            "accent1" | "accent2" | "accent3" | "accent4" | "accent5" | "accent6" => name,
+            "dark1" | "text1" => "dk1",
+            "dark2" | "text2" => "dk2",
+            "light1" | "background1" => "lt1",
+            "light2" | "background2" => "lt2",
+            "hyperlink" => "hlink",
+            "followedHyperlink" => "folHlink",
+            _ => return Err(unsupported()),
+        };
+        let mut rgb =
+            crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported)?;
+        if let Some(raw) = theme_tint {
+            rgb = theme_fill_tint(rgb, parse_uchar_hex(raw)?);
+        } else if let Some(raw) = theme_shade {
+            rgb = theme_fill_shade(rgb, parse_uchar_hex(raw)?);
+        }
+        return Ok(Some(rgb));
+    }
+    if theme_tint.is_some() || theme_shade.is_some() {
+        return Err(unsupported());
+    }
+    match color {
+        None => Ok(None),
+        Some(raw) if raw.eq_ignore_ascii_case("auto") => Ok(None),
+        Some(raw) => Ok(Some(parse_rgb_hex(raw)?)),
+    }
+}
+
 pub(super) fn resolve_border_color(
     color: Option<&str>,
     theme_color: Option<&str>,
@@ -2049,6 +2101,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
     let mut w_scale_pct = 100u32;
     let mut highlight = None;
     let mut underline = UnderlineKind::None;
+    let mut underline_color = None;
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
@@ -2073,6 +2126,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         &mut w_scale_pct,
         &mut highlight,
         &mut underline,
+        &mut underline_color,
         &mut strike,
         &mut em,
         &mut outline,
