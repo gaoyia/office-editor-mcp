@@ -628,6 +628,16 @@ pub(super) enum TextAlign {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RunBorderKind {
+    /// Official w:bdr val=single|thick (solid RuleBlit).
+    Solid,
+    /// Official val=dashed: on=3*sz_twip, off=sz_twip (measured vs line width).
+    Dashed,
+    /// Official val=dotted: on=sz_twip, off=sz_twip (measured vs line width).
+    Dotted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RunBorder {
     /// Official w:bdr color; auto is black.
     pub(super) color: [u8; 3],
@@ -635,6 +645,8 @@ pub(super) struct RunBorder {
     pub(super) space_twip: i64,
     /// Official w:bdr sz in twip (eighths-of-a-point * 20 / 8).
     pub(super) sz_twip: i64,
+    /// Official w:bdr val family (solid / dashed / dotted).
+    pub(super) kind: RunBorderKind,
 }
 
 #[derive(Clone)]

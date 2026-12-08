@@ -3837,6 +3837,10 @@ pub(super) fn demo_word_run_bdr_exports() {
             ("thick", r#"<w:bdr w:val="single" w:sz="24" w:space="1" w:color="auto"/>"#),
             ("val-thick", r#"<w:bdr w:val="thick" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("val-thick-sz24", r#"<w:bdr w:val="thick" w:sz="24" w:space="1" w:color="auto"/>"#),
+            ("val-dashed", r#"<w:bdr w:val="dashed" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("val-dotted", r#"<w:bdr w:val="dotted" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("val-dashed-sz8", r#"<w:bdr w:val="dashed" w:sz="8" w:space="1" w:color="auto"/>"#),
+            ("val-dotted-sz12", r#"<w:bdr w:val="dotted" w:sz="12" w:space="1" w:color="auto"/>"#),
             ("spc120", r#"<w:spacing w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("spc-20", r#"<w:spacing w:val="-20"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("spc99", r#"<w:spacing w:val="99"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
@@ -3949,9 +3953,50 @@ pub(super) fn demo_word_run_bdr_val_thick_matches_single() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_run_bdr_dashed_dotted_exports() {
+    // Official: dashed/dotted keep the same outer box as single; stroke
+    // cycles measured vs line width (dashed 3w/1w, dotted 1w/1w).
+    let src = create_text("run-bdr-dash-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("run-bdr-dash-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let single = replace_document_xml(
+            &src,
+            &format!("run-bdr-dash-single-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, s) = decode_png(&export(&single, "page:1").unwrap());
+        for (tag, val) in [("dashed", "dashed"), ("dotted", "dotted")] {
+            let doc = replace_document_xml(
+                &src,
+                &format!("run-bdr-dash-{tag}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="{val}" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+            assert_ne!(a, b, "run bdr {tag} body {pt}pt differs from plain");
+            assert_ne!(s, b, "run bdr {tag} body {pt}pt differs from solid single");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
     // smallCaps spanning Mixed with bdr,
-    // non-single val (except measured thick≡single) / remaining unlisted stay NI.
+    // non-single val (except measured thick≡single and dashed|dotted) stay NI.
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
@@ -3963,8 +4008,12 @@ pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
             r#"<w:r><w:rPr><w:smallCaps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
         ),
         (
-            "dash",
-            r#"<w:r><w:rPr><w:bdr w:val="dashed" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+            "double",
+            r#"<w:r><w:rPr><w:bdr w:val="double" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "wave",
+            r#"<w:r><w:rPr><w:bdr w:val="wave" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
         ),
     ];
     for (tag, xml) in cases {

@@ -1460,12 +1460,15 @@ pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
         }
         return Ok(None);
     }
-    // Official: val=thick is typo-identical to val=single across measured
-    // sz 2|4|8|12|24 × space 0|1|2|5 × body 11/14/16/28 (zero-pixel).
-    // Other non-single vals (dashed/dotted/double/wave/…) stay NI.
-    if val != "single" && val != "thick" {
-        return Err(unsupported());
-    }
+    // Official: val=thick ≡ single (solid). val=dashed|dotted reuse the same
+    // outer=typo+2*(space+sz) box; stroke cycles measured vs line width
+    // (dashed 3w/1w, dotted 1w/1w). double/wave/dashSmallGap/dotDash* stay NI.
+    let kind = match val {
+        "single" | "thick" => RunBorderKind::Solid,
+        "dashed" => RunBorderKind::Dashed,
+        "dotted" => RunBorderKind::Dotted,
+        _ => return Err(unsupported()),
+    };
     let sz_raw = sz.ok_or_else(unsupported)?;
     let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
     // Official slots measured: 2|4|6|8|10|12|14|16|18|20|24|28|32|36|40|48 eighths.
@@ -1494,6 +1497,7 @@ pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
         color,
         space_twip: space_pt.saturating_mul(20),
         sz_twip,
+        kind,
     }))
 }
 

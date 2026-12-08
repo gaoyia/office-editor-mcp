@@ -887,38 +887,133 @@ pub(super) fn paint_run_bdr(
     let outer_h = inner_h.saturating_add(pad.saturating_mul(2));
     let th = bdr.sz_twip.max(1);
     let color = bdr.color;
-    // Top
-    page.fills.push(RuleBlit {
-        left_twip: left,
-        top_twip: top,
-        width_twip: outer_w,
-        thickness_twip: th,
+    let cycle = run_bdr_dash_cycle(bdr.kind, th);
+    // Official: dashed/dotted keep the same outer box as solid; only the
+    // stroke is segmented. Measured cycles are multiples of line width.
+    paint_run_bdr_h(page, left, top, outer_w, th, color, cycle);
+    paint_run_bdr_h(
+        page,
+        left,
+        top.saturating_add(outer_h.saturating_sub(th)),
+        outer_w,
+        th,
         color,
-    });
-    // Bottom
-    page.fills.push(RuleBlit {
-        left_twip: left,
-        top_twip: top.saturating_add(outer_h.saturating_sub(th)),
-        width_twip: outer_w,
-        thickness_twip: th,
+        cycle,
+    );
+    paint_run_bdr_v(page, left, top, th, outer_h, color, cycle);
+    paint_run_bdr_v(
+        page,
+        left.saturating_add(outer_w.saturating_sub(th)),
+        top,
+        th,
+        outer_h,
         color,
-    });
-    // Left
-    page.fills.push(RuleBlit {
-        left_twip: left,
-        top_twip: top,
-        width_twip: th,
-        thickness_twip: outer_h,
-        color,
-    });
-    // Right
-    page.fills.push(RuleBlit {
-        left_twip: left.saturating_add(outer_w.saturating_sub(th)),
-        top_twip: top,
-        width_twip: th,
-        thickness_twip: outer_h,
-        color,
-    });
+        cycle,
+    );
+}
+
+/// Official ExportAsFixedFormat dash cycles vs line width `th` (= sz_twip):
+/// solid none; dashed on=3th off=th; dotted on=th off=th.
+fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i64)]> {
+    match kind {
+        RunBorderKind::Solid => None,
+        RunBorderKind::Dashed => Some(&[(3, 1)]), // scaled by th below
+        RunBorderKind::Dotted => Some(&[(1, 1)]),
+    }
+}
+
+fn paint_run_bdr_h(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    length: i64,
+    th: i64,
+    color: [u8; 3],
+    cycle: Option<&[(i64, i64)]>,
+) {
+    if length <= 0 || th <= 0 {
+        return;
+    }
+    let Some(cycle) = cycle else {
+        page.fills.push(RuleBlit {
+            left_twip: left,
+            top_twip: top,
+            width_twip: length,
+            thickness_twip: th,
+            color,
+        });
+        return;
+    };
+    let mut x = left;
+    let end = left.saturating_add(length);
+    let mut i = 0usize;
+    while x < end {
+        let (on_u, off_u) = cycle[i % cycle.len()];
+        let on = on_u.saturating_mul(th).max(1);
+        let off = off_u.saturating_mul(th);
+        let seg = on.min(end.saturating_sub(x));
+        if seg > 0 {
+            page.fills.push(RuleBlit {
+                left_twip: x,
+                top_twip: top,
+                width_twip: seg,
+                thickness_twip: th,
+                color,
+            });
+        }
+        x = x.saturating_add(on.saturating_add(off));
+        i = i.saturating_add(1);
+        if on.saturating_add(off) <= 0 {
+            break;
+        }
+    }
+}
+
+fn paint_run_bdr_v(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    th: i64,
+    length: i64,
+    color: [u8; 3],
+    cycle: Option<&[(i64, i64)]>,
+) {
+    if length <= 0 || th <= 0 {
+        return;
+    }
+    let Some(cycle) = cycle else {
+        page.fills.push(RuleBlit {
+            left_twip: left,
+            top_twip: top,
+            width_twip: th,
+            thickness_twip: length,
+            color,
+        });
+        return;
+    };
+    let mut y = top;
+    let end = top.saturating_add(length);
+    let mut i = 0usize;
+    while y < end {
+        let (on_u, off_u) = cycle[i % cycle.len()];
+        let on = on_u.saturating_mul(th).max(1);
+        let off = off_u.saturating_mul(th);
+        let seg = on.min(end.saturating_sub(y));
+        if seg > 0 {
+            page.fills.push(RuleBlit {
+                left_twip: left,
+                top_twip: y,
+                width_twip: th,
+                thickness_twip: seg,
+                color,
+            });
+        }
+        y = y.saturating_add(on.saturating_add(off));
+        i = i.saturating_add(1);
+        if on.saturating_add(off) <= 0 {
+            break;
+        }
+    }
 }
 
 pub(super) fn text_line_advance_twip(line: &PendingText) -> Result<i64, Error> {
