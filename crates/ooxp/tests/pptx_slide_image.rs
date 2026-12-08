@@ -5088,6 +5088,86 @@ fn ln_align_in_keeps_rect_stroke_inside_path() {
     assert_ne!(pixel(&rgb_in, w, 200, 136), page, "in stroke still paints inside the path");
 }
 
+#[test]
+fn round_rect_ln_align_and_dash_match_official_rules() {
+    // Official Slide.Export: roundRect algn=ctr expands half stroke outside the
+    // path; algn=in keeps the outer edge on the path; known prstDash paints a
+    // dashed ring (not a solid inward stroke). Residuals under review.
+    let src = tmp("rr-ln-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("rr-ln-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "FFFFFF" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "roundRect",
+                "text": "",
+                "fill": "EE4455",
+                "line": { "color": "003399", "width": 152400 },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 3048000,
+                "cy": 2286000
+            }
+        ]
+    }));
+    let ctr = tmp("rr-ln-ctr");
+    rewrite_slide(&mid, &ctr, |xml| {
+        xml.replacen(r#"<a:ln w="152400">"#, r#"<a:ln w="152400" algn="ctr">"#, 1)
+    });
+    let inset = tmp("rr-ln-in");
+    rewrite_slide(&mid, &inset, |xml| {
+        xml.replacen(r#"<a:ln w="152400">"#, r#"<a:ln w="152400" algn="in">"#, 1)
+    });
+    let dash = tmp("rr-ln-dash");
+    rewrite_slide(&mid, &dash, |xml| {
+        let xml = xml.replacen(r#"<a:ln w="152400">"#, r#"<a:ln w="152400" algn="ctr">"#, 1);
+        xml.replacen(
+            "</a:solidFill></a:ln>",
+            r#"</a:solidFill><a:prstDash val="dash"/></a:ln>"#,
+            1,
+        )
+    });
+    let (w, rgb_ctr) = export_slide_png(&ctr, "rr-ln-ctr-out");
+    let (_, rgb_in) = export_slide_png(&inset, "rr-ln-in-out");
+    let (_, rgb_dash) = export_slide_png(&dash, "rr-ln-dash-out");
+    assert_eq!(w, 1280);
+    let page = [0xFF, 0xFF, 0xFF];
+    // Geom box ~ (192,96). Stroke 16px: ctr spills to y=88; in stays on/inside y>=96.
+    assert_ne!(pixel(&rgb_ctr, w, 360, 88), page, "ctr roundRect stroke spills outside");
+    assert_eq!(pixel(&rgb_in, w, 360, 88), page, "in roundRect stroke must not spill outside");
+    assert_ne!(pixel(&rgb_in, w, 360, 100), page, "in roundRect stroke paints inside");
+    assert_ne!(
+        rgb_dash, rgb_ctr,
+        "roundRect prstDash=dash must differ from solid outline"
+    );
+}
 
 #[test]
 fn preset_geom_lg_sys_dashdot_outlines_differ_from_solid() {
