@@ -5092,3 +5092,54 @@ pub(super) fn demo_word_effect_position_kern0_noop_exports() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_opentype_noop_and_kern_above_sz_exports() {
+    // Official ExportAsFixedFormat (t465u): ligatures none|standard|all,
+    // numForm default|lining|old, numSpacing default|tabular|proportional,
+    // cntxtAlts on/off are zero-px vs omitted. kern>sz (45|100 @ sz=44) ≡
+    // omitted; kern<=sz paints → stay NI.
+    let src = create_text("ot-src", "Hello");
+    let plain = inject_run_rpr(&src, "ot-plain", r#"<w:sz w:val="22"/>"#, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, rpr) in [
+        ("lig-none", r#"<w:sz w:val="22"/><w:ligatures w:val="none"/>"#),
+        ("lig-standard", r#"<w:sz w:val="22"/><w:ligatures w:val="standard"/>"#),
+        ("lig-all", r#"<w:sz w:val="22"/><w:ligatures w:val="all"/>"#),
+        ("numForm-lining", r#"<w:sz w:val="22"/><w:numForm w:val="lining"/>"#),
+        ("numForm-old", r#"<w:sz w:val="22"/><w:numForm w:val="old"/>"#),
+        ("numSpacing-tabular", r#"<w:sz w:val="22"/><w:numSpacing w:val="tabular"/>"#),
+        ("numSpacing-proportional", r#"<w:sz w:val="22"/><w:numSpacing w:val="proportional"/>"#),
+        ("cntxtAlts-on", r#"<w:sz w:val="22"/><w:cntxtAlts w:val="1"/>"#),
+        ("cntxtAlts-off", r#"<w:sz w:val="22"/><w:cntxtAlts w:val="0"/>"#),
+        ("kern-48", r#"<w:sz w:val="22"/><w:kern w:val="48"/>"#),
+        ("kern-200", r#"<w:sz w:val="22"/><w:kern w:val="200"/>"#),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("ot-{tag}"), rpr, "Hello");
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} typo-identical to plain");
+    }
+    let src44 = create_text("ot-src44", "AVATARwxyz");
+    let plain44 = inject_run_rpr(&src44, "ot-plain44", r#"<w:sz w:val="44"/>"#, "AVATARwxyz");
+    let (_, _, p44) = decode_png(&export(&plain44, "page:1").unwrap());
+    for (tag, rpr) in [
+        ("kern-45", r#"<w:sz w:val="44"/><w:kern w:val="45"/>"#),
+        ("kern-100", r#"<w:sz w:val="44"/><w:kern w:val="100"/>"#),
+    ] {
+        let doc = inject_run_rpr(&src44, &format!("ot-{tag}"), rpr, "AVATARwxyz");
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, p44, "{tag} typo-identical to plain @44");
+    }
+    for (tag, rpr) in [
+        ("kern-2", r#"<w:sz w:val="44"/><w:kern w:val="2"/>"#),
+        ("kern-44", r#"<w:sz w:val="44"/><w:kern w:val="44"/>"#),
+    ] {
+        let doc = inject_run_rpr(&src44, &format!("ot-ni-{tag}"), rpr, "AVATARwxyz");
+        assert_eq!(
+            export(&doc, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "{tag} stays NI"
+        );
+    }
+}
+

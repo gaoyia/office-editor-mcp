@@ -874,6 +874,7 @@ pub(super) fn parse_plain_rpr(
     let mut cs_seen = false;
     let mut bold_cs: Option<bool> = None;
     let mut italic_cs: Option<bool> = None;
+    let mut kern_thresh: Option<i64> = None;
     for child in rpr.element_children() {
         match child.local_name() {
             "sz" => {
@@ -1243,10 +1244,9 @@ pub(super) fn parse_plain_rpr(
                 }
             }
             "kern" => {
-                // Official: w:kern is the half-point size threshold above which
-                // pair-kerning applies. kern=0 disables (≡ omitted, t464u).
-                // kern<=sz paints (kern=2 @ sz=44 → 1671 px); kern>sz is a
-                // no-op but needs sz ordering — stay NI except kern=0.
+                // Official (t464u/t465u): half-point size threshold. kern=0
+                // disables. kern>sz (e.g. 45|100 @ sz=44) ≡ omitted; kern<=sz
+                // paints (2|44 @ sz=44 → 1671 px) → NI after sz is known.
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
@@ -1256,14 +1256,81 @@ pub(super) fn parse_plain_rpr(
                         return Err(unsupported());
                     }
                     let n: i64 = value.parse().map_err(|_| unsupported())?;
-                    if n != 0 {
+                    if n < 0 {
                         return Err(unsupported());
+                    }
+                    kern_thresh = Some(n);
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "ligatures" => {
+                // Official ExportAsFixedFormat (t465u): none|standard|all ≡
+                // omitted on Latin (Hello / "office traffic") @96 — fixed PDF
+                // does not apply OpenType ligatures. Accept as no-ops.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    match value.as_str() {
+                        "none" | "standard" | "all" => {}
+                        _ => return Err(unsupported()),
                     }
                     seen = true;
                 }
                 if !seen {
                     return Err(unsupported());
                 }
+            }
+            "numForm" => {
+                // Official (t465u): default|lining|old ≡ omitted on digits @96.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    match value.as_str() {
+                        "default" | "lining" | "old" => {}
+                        _ => return Err(unsupported()),
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "numSpacing" => {
+                // Official (t465u): default|tabular|proportional ≡ omitted @96.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    match value.as_str() {
+                        "default" | "tabular" | "proportional" => {}
+                        _ => return Err(unsupported()),
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "cntxtAlts" => {
+                // Official (t465u): on|off|0|1 ≡ omitted on Latin Hello @96.
+                let _ = parse_on_off(child, true)?;
             }
             "oMath" => {
                 // Official oMath val=0 on a short Latin Hello is pixel-identical to omitted.
@@ -1282,6 +1349,13 @@ pub(super) fn parse_plain_rpr(
                 }
             }
             _ => return Err(unsupported()),
+        }
+    }
+    if let Some(k) = kern_thresh {
+        // Compare to the resolved run sz (half-points). kern==0 or kern>sz
+        // are official no-ops; kern in 1..=sz paints → stay NI.
+        if k != 0 && k <= i64::from(*sz) {
+            return Err(unsupported());
         }
     }
     if rtl_on {
