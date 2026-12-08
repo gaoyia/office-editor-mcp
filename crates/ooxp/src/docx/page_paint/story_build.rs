@@ -2877,30 +2877,36 @@ pub(super) fn accept_empty_ole_like(el: &Element) -> Result<(), Error> {
 /// Official ExportAsFixedFormat (t501): empty `ffData` inside a field or beside
 /// Hello is zero-px vs omitted (no form-field chrome on a short Latin Hello).
 pub(super) fn accept_empty_ff_data(el: &Element) -> Result<(), Error> {
-    // Official (t501/t504): empty ffData, or only name/@val="" child, ≡ omitted.
+    // Official (t501/t504/t505): empty ffData, or only invent-free empty/off
+    // children (name/@val="", enabled/calcOnExit=0, empty entry/exitMacro)
+    // ≡ omitted on short Latin Hello (no form-field chrome).
     if !el.attrs.is_empty() || !el.text_content().is_empty() {
         return Err(unsupported());
     }
-    let kids: Vec<&Element> = el.element_children().collect();
-    if kids.is_empty() {
-        return Ok(());
-    }
-    if kids.len() != 1 || kids[0].local_name() != "name" {
-        return Err(unsupported());
-    }
-    let name = kids[0];
-    if name.element_children().next().is_some() || !name.text_content().is_empty() {
-        return Err(unsupported());
-    }
-    let mut seen = false;
-    for (n, value) in name.attrs.iter() {
-        if local_of(n) != "val" || seen || !value.is_empty() {
-            return Err(unsupported());
+    for kid in el.element_children() {
+        match kid.local_name() {
+            "name" | "entryMacro" | "exitMacro" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen || !value.is_empty() {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "enabled" | "calcOnExit" => {
+                if parse_on_off(kid, true)? {
+                    return Err(unsupported());
+                }
+            }
+            _ => return Err(unsupported()),
         }
-        seen = true;
-    }
-    if !seen {
-        return Err(unsupported());
     }
     Ok(())
 }

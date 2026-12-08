@@ -6055,6 +6055,77 @@ pub(super) fn demo_word_framepr_tr_divid_ffdata_name_exports() {
     assert_eq!(got, tbl_plain, "tr-divId0 ≡ plain");
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_sect_fittext_ealayout_tc_divid_exports() {
+    // Official (t505): ffData enabled/calcOnExit=0 + empty macros; printTwoOnOne absent;
+    // fitText val=0 id=0; empty eastAsianLayout; tcPr divId=0 ≡ omitted.
+    let src = create_text("t505-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        (
+            "ffData-enabled0",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:enabled w:val=\"0\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+        (
+            "ffData-calcOnExit0",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:calcOnExit w:val=\"0\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+        (
+            "ffData-entryMacro",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:entryMacro w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+        (
+            "ffData-exitMacro",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:exitMacro w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t505-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let sect = rewrite_document_xml(&src, "t505-printTwoOnOne-absent", |xml| {
+        xml.replacen("<w:sectPr>", "<w:sectPr><w:printTwoOnOne/>", 1)
+    });
+    let png = export(&sect, "page:1").unwrap_or_else(|e| panic!("printTwoAbsent: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, plain_rgb, "printTwoOnOne-absent ≡ plain");
+
+    let fit = rewrite_document_xml(&src, "t505-fitText-id", |xml| {
+        xml.replacen(
+            "<w:r>",
+            "<w:r><w:rPr><w:fitText w:val=\"0\" w:id=\"0\"/></w:rPr>",
+            1,
+        )
+    });
+    let png = export(&fit, "page:1").unwrap_or_else(|e| panic!("fitText-id: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, plain_rgb, "fitText-id ≡ plain");
+
+    let eal = rewrite_document_xml(&src, "t505-eal-empty", |xml| {
+        xml.replacen(
+            "<w:r>",
+            "<w:r><w:rPr><w:eastAsianLayout/></w:rPr>",
+            1,
+        )
+    });
+    let png = export(&eal, "page:1").unwrap_or_else(|e| panic!("eal: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, plain_rgb, "eastAsianLayout-empty ≡ plain");
+
+    let tbl = create_table("t505-tbl", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl, "page:1").unwrap());
+    let tc = rewrite_document_xml(&tbl, "t505-tc-divId", |xml| {
+        xml.replacen("</w:tcPr>", "<w:divId w:val=\"0\"/></w:tcPr>", 1)
+    });
+    let png = export(&tc, "page:1").unwrap_or_else(|e| panic!("tc-divId: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, tbl_plain, "tc-divId0 ≡ plain");
+}
+
 
 
 

@@ -846,6 +846,26 @@ pub(super) fn parse_plain_cell(
                         "hideMark" => {
                             let _ = parse_on_off(p, true)?;
                         }
+                        // Official (t505): tcPr divId >=0 ≡ omitted on short Hello cell.
+                        "divId" => {
+                            if p.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut seen = false;
+                            for (name, value) in p.attrs.iter() {
+                                if local_of(name) != "val" || seen {
+                                    return Err(unsupported());
+                                }
+                                seen = true;
+                                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                                if n < 0 {
+                                    return Err(unsupported());
+                                }
+                            }
+                            if !seen {
+                                return Err(unsupported());
+                            }
+                        }
                         "cnfStyle" => {}
                         "tcPrChange" => ignore_pr_change(p, "tcPr")?,
                         "cellIns" | "cellDel" => ignore_cell_track(p)?,

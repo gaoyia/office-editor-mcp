@@ -950,36 +950,41 @@ pub(super) fn parse_plain_rpr(
             }
             "eastAsianLayout" => {
                 // Official vert=0 combine=0 is a no-op on a short Latin Hello.
+                // Official (t505): empty eastAsianLayout ≡ omitted too.
                 // Combined or vertical packing is not invented.
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
-                let mut seen_vert = false;
-                let mut seen_combine = false;
-                for (name, value) in child.attrs.iter() {
-                    let off = match value.as_str() {
-                        "1" | "true" | "on" => false,
-                        "0" | "false" | "off" => true,
-                        _ => return Err(unsupported()),
-                    };
-                    match local_of(name) {
-                        "vert" => {
-                            if seen_vert || !off {
-                                return Err(unsupported());
+                if child.attrs.is_empty() {
+                    // empty element ≡ omitted
+                } else {
+                    let mut seen_vert = false;
+                    let mut seen_combine = false;
+                    for (name, value) in child.attrs.iter() {
+                        let off = match value.as_str() {
+                            "1" | "true" | "on" => false,
+                            "0" | "false" | "off" => true,
+                            _ => return Err(unsupported()),
+                        };
+                        match local_of(name) {
+                            "vert" => {
+                                if seen_vert || !off {
+                                    return Err(unsupported());
+                                }
+                                seen_vert = true;
                             }
-                            seen_vert = true;
-                        }
-                        "combine" => {
-                            if seen_combine || !off {
-                                return Err(unsupported());
+                            "combine" => {
+                                if seen_combine || !off {
+                                    return Err(unsupported());
+                                }
+                                seen_combine = true;
                             }
-                            seen_combine = true;
+                            _ => return Err(unsupported()),
                         }
-                        _ => return Err(unsupported()),
                     }
-                }
-                if !seen_vert || !seen_combine {
-                    return Err(unsupported());
+                    if !seen_vert || !seen_combine {
+                        return Err(unsupported());
+                    }
                 }
             }
             "bdr" => {
@@ -1358,24 +1363,33 @@ pub(super) fn parse_plain_rpr(
                     return Err(unsupported());
                 }
             }
-            // Official (t503): fitText val=0 ≡ omitted on short Latin Hello.
+            // Official (t503/t505): fitText val=0 (+ optional id) ≡ omitted.
             // Non-zero / on packing is invent-blocked (stay NI).
             "fitText" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
-                let mut seen = false;
+                let mut seen_val = false;
                 for (name, value) in child.attrs.iter() {
-                    if local_of(name) != "val" || seen {
-                        return Err(unsupported());
+                    match local_of(name) {
+                        "val" => {
+                            if seen_val {
+                                return Err(unsupported());
+                            }
+                            let n: i64 = value.parse().map_err(|_| unsupported())?;
+                            if n != 0 {
+                                return Err(unsupported());
+                            }
+                            seen_val = true;
+                        }
+                        // Official (t505): id present with val=0 ≡ omitted.
+                        "id" => {
+                            let _: i64 = value.parse().map_err(|_| unsupported())?;
+                        }
+                        _ => return Err(unsupported()),
                     }
-                    let n: i64 = value.parse().map_err(|_| unsupported())?;
-                    if n != 0 {
-                        return Err(unsupported());
-                    }
-                    seen = true;
                 }
-                if !seen {
+                if !seen_val {
                     return Err(unsupported());
                 }
             }
@@ -1865,13 +1879,19 @@ pub(super) fn sect_is_plain(
             | "rtlGutter" | "pgNumType" | "titlePg" => true,
             // Official (t502): mirrorMargins / evenAndOddHeaders / noEndnote val=0
             // ≡ omitted on short Hello (on packing is not invented).
-            "mirrorMargins" | "evenAndOddHeaders" | "noEndnote" | "printTwoOnOne" => {
+            "mirrorMargins" | "evenAndOddHeaders" | "noEndnote" => {
                 // Official (t502/t503): val=0 ≡ omitted on short Hello.
                 match parse_on_off(child, true) {
                     Ok(v) => !v,
                     Err(_) => false,
                 }
             }
+            // Official (t503/t505): printTwoOnOne val=0|false|off|absent ≡ omitted.
+            // On packing is not invented (unmeasured).
+            "printTwoOnOne" => match parse_on_off(child, false) {
+                Ok(v) => !v,
+                Err(_) => false,
+            },
             // first / even / default 引用均允许；实际绘制按 titlePg / evenAndOddHeaders 选部件。
             "headerReference" | "footerReference" => matches!(
                 child.attr_local("type").unwrap_or("default"),
