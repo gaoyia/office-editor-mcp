@@ -5430,6 +5430,40 @@ fn overlay_rect_line(
     Ok(())
 }
 
+fn ellipse_outline_polyline(oval: &Oval, turned: bool) -> Vec<(f64, f64)> {
+    let cx = oval.x + oval.w / 2.0;
+    let cy = oval.y + oval.h / 2.0;
+    let rx = (oval.w / 2.0).max(0.0);
+    let ry = (oval.h / 2.0).max(0.0);
+    if rx <= 0.0 || ry <= 0.0 {
+        return Vec::new();
+    }
+    // Dense enough for dash gaps on typical slide export sizes; closed ring.
+    let steps = ((rx + ry) * 0.75).clamp(48.0, 256.0) as usize;
+    let mut pts = Vec::with_capacity(steps + 1);
+    for i in 0..steps {
+        let t = std::f64::consts::TAU * (i as f64) / (steps as f64);
+        let mut x = cx + rx * t.cos();
+        let mut y = cy + ry * t.sin();
+        if oval.flip_h {
+            x = 2.0 * cx - x;
+        }
+        if oval.flip_v {
+            y = 2.0 * cy - y;
+        }
+        if turned && oval.ang.abs() > 1e-12 {
+            let (x2, y2) = rotate_about(x, y, cx, cy, oval.ang);
+            x = x2;
+            y = y2;
+        }
+        pts.push((x, y));
+    }
+    if let Some(first) = pts.first().copied() {
+        pts.push(first);
+    }
+    pts
+}
+
 fn paint_styled_ellipse_outline(
     ln: &Element,
     color: [u8; 3],
@@ -5442,40 +5476,12 @@ fn paint_styled_ellipse_outline(
     let Ok(style) = parse_line_style_from_ln(ln, oval.stroke_f) else {
         return;
     };
-    let cx = oval.x + oval.w / 2.0;
-    let cy = oval.y + oval.h / 2.0;
-    let rx = oval.w / 2.0;
-    let ry = oval.h / 2.0;
-    for (offset, stripe) in compound_stripes(style.compound, oval.stroke_f) {
-        if stripe <= 0.0 {
-            continue;
-        }
-        let crx = rx + offset;
-        let cry = ry + offset;
-        if crx <= 0.0 || cry <= 0.0 {
-            continue;
-        }
-        let stripe_oval = Oval {
-            x: cx - crx,
-            y: cy - cry,
-            w: crx * 2.0,
-            h: cry * 2.0,
-            fill: empty_fill(),
-            grad: None,
-            stroke: Some(color),
-            stroke_f: stripe,
-            ang: oval.ang,
-            flip_h: oval.flip_h,
-            flip_v: oval.flip_v,
-        };
-        let mut mask = blank_rgb_mask(width, height);
-        if turned {
-            paint_ellipse_turned_outline_mask(&mut mask, width, height, &stripe_oval);
-        } else {
-            paint_ellipse_outline_mask(&mut mask, width, height, &stripe_oval);
-        }
-        apply_solid_stroke_mask(rgb, width, height, &mask, color, 255);
+    let pts = ellipse_outline_polyline(oval, turned);
+    if pts.len() < 2 {
+        return;
     }
+    // Closed dash/compound/cap outlines reuse the polyline path (same as diamond/triangle).
+    paint_styled_polyline(rgb, width, height, &pts, oval.stroke_f, &style, color);
 }
 
 fn overlay_ellipse_line(

@@ -4877,11 +4877,11 @@ fn export_style_flag(tag: &str, name: &str, val: &str) -> (u32, Vec<u8>) {
 }
 
 #[test]
-fn preset_diamond_and_triangle_dash_outlines_differ_from_solid() {
-    // Official PowerPoint Slide.Export paints a:prstDash on diamond/triangle
+fn preset_diamond_triangle_ellipse_dash_outlines_differ_from_solid() {
+    // Official PowerPoint Slide.Export paints a:prstDash on diamond/triangle/ellipse
     // outlines (schema order: solidFill then prstDash). Residuals stay under review.
     let fill = [0xEE, 0x44, 0x55];
-    for prst in ["diamond", "triangle"] {
+    for prst in ["diamond", "triangle", "ellipse"] {
         let src = tmp(&format!("{prst}-pdash-src"));
         run_ok(json!({
             "schemaVersion": 1,
