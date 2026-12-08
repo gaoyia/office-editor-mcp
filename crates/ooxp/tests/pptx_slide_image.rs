@@ -4951,6 +4951,77 @@ fn preset_diamond_triangle_ellipse_dash_outlines_differ_from_solid() {
     }
 }
 
+
+#[test]
+fn shape_compound_ln_outlines_differ_from_sng() {
+    // Official Slide.Export paints a:ln cmpd=dbl|thickThin|thinThick|tri as
+    // multi-band outlines (styled polyline compound_stripes). Residuals under review.
+    let fill = [0xEE, 0x44, 0x55];
+    let src = tmp("cmpd-ln-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("cmpd-ln-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "FFFFFF" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "fill": "EE4455",
+                "line": { "color": "003399", "width": 76200 },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 2286000,
+                "cy": 1524000
+            }
+        ]
+    }));
+    let sng = tmp("cmpd-ln-sng");
+    rewrite_slide(&mid, &sng, |xml| {
+        xml.replacen(r#"<a:ln w="76200">"#, r#"<a:ln w="76200" cmpd="sng">"#, 1)
+    });
+    let (w, rgb_s) = export_slide_png(&sng, "cmpd-ln-sng-out");
+    assert_eq!(pixel(&rgb_s, w, 312, 176), fill, "sng fill");
+    for cmpd in ["dbl", "thickThin", "thinThick", "tri"] {
+        let deck = tmp(&format!("cmpd-ln-{cmpd}"));
+        rewrite_slide(&mid, &deck, |xml| {
+            xml.replacen(
+                r#"<a:ln w="76200">"#,
+                &format!(r#"<a:ln w="76200" cmpd="{cmpd}">"#),
+                1,
+            )
+        });
+        let (_, rgb_c) = export_slide_png(&deck, &format!("cmpd-ln-{cmpd}-out"));
+        assert_eq!(pixel(&rgb_c, w, 312, 176), fill, "{cmpd} fill");
+        assert_ne!(rgb_s, rgb_c, "{cmpd} outline must differ from sng");
+    }
+}
+
 #[test]
 fn preset_geom_lg_sys_dashdot_outlines_differ_from_solid() {
     // Official Slide.Export paints lgDashDot/lgDashDotDot/sysDashDot/sysDashDotDot
