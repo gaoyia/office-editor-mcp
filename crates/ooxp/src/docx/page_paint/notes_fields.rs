@@ -790,7 +790,7 @@ pub(super) fn parse_plain_ppr(
                 flow.frame = parse_para_frame(child)?;
             }
             "pBdr" => {
-                flow.pbdr = parse_para_borders(child)?;
+                flow.pbdr = parse_para_borders(child, theme)?;
             }
             "textDirection" => {
                 if child.element_children().next().is_some() {
@@ -1523,32 +1523,7 @@ pub(super) fn parse_run_bdr(
     if !matches!(space_pt, 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 12 | 15) {
         return Err(unsupported());
     }
-    let color = if let Some(name) = theme_color {
-        let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
-        let slot = theme_fill_slot(name).ok_or_else(unsupported)?;
-        // Official run-bdr: dk2/lt1/lt2/hlink/folHlink == auto black, not scheme.
-        let mut rgb = if matches!(slot, "dk2" | "lt1" | "lt2" | "hlink" | "folHlink") {
-            [0_u8, 0, 0]
-        } else {
-            crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported)?
-        };
-        if let Some(raw) = theme_tint {
-            rgb = theme_fill_tint(rgb, parse_uchar_hex(raw)?);
-        } else if let Some(raw) = theme_shade {
-            rgb = theme_fill_shade(rgb, parse_uchar_hex(raw)?);
-        }
-        rgb
-    } else {
-        if theme_tint.is_some() || theme_shade.is_some() {
-            return Err(unsupported());
-        }
-        let color_raw = color.unwrap_or("auto");
-        if color_raw.eq_ignore_ascii_case("auto") {
-            [0, 0, 0]
-        } else {
-            parse_rgb_hex(color_raw)?
-        }
-    };
+    let color = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
     Ok(Some(RunBorder {
         color,
         space_twip: space_pt.saturating_mul(20),

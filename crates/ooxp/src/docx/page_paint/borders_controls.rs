@@ -1335,7 +1335,10 @@ pub(super) fn push_para_border_rules(
     }
 }
 
-pub(super) fn parse_para_borders(el: &Element) -> Result<Option<ParaBorders>, Error> {
+pub(super) fn parse_para_borders(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<Option<ParaBorders>, Error> {
     if el
         .attrs
         .iter()
@@ -1373,7 +1376,7 @@ pub(super) fn parse_para_borders(el: &Element) -> Result<Option<ParaBorders>, Er
                     return Err(unsupported());
                 }
                 seen[idx] = true;
-                let parsed = parse_para_border_side(side)?;
+                let parsed = parse_para_border_side(side, theme)?;
                 match idx {
                     0 => out.top = parsed,
                     1 => out.left = parsed,
@@ -1392,7 +1395,7 @@ pub(super) fn parse_para_borders(el: &Element) -> Result<Option<ParaBorders>, Er
                 out.between = if para_border_side_is_nil(side)? {
                     None
                 } else {
-                    parse_para_border_side(side)?
+                    parse_para_border_side(side, theme)?
                 };
             }
             "bar" => {
@@ -1403,7 +1406,7 @@ pub(super) fn parse_para_borders(el: &Element) -> Result<Option<ParaBorders>, Er
                     return Err(unsupported());
                 }
                 seen_bar = true;
-                let _ = parse_para_border_side(side)?;
+                let _ = parse_para_border_side(side, theme)?;
             }
             _ => return Err(unsupported()),
         }
@@ -1540,7 +1543,10 @@ pub(super) fn official_between_rule(
     Ok(Some(side))
 }
 
-pub(super) fn parse_para_border_side(el: &Element) -> Result<Option<PageBorderSide>, Error> {
+pub(super) fn parse_para_border_side(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<Option<PageBorderSide>, Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
@@ -1548,23 +1554,38 @@ pub(super) fn parse_para_border_side(el: &Element) -> Result<Option<PageBorderSi
     let mut sz = None;
     let mut space = None;
     let mut color = None;
+    let mut theme_color = None;
+    let mut theme_tint = None;
+    let mut theme_shade = None;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "val" => val = Some(value.as_str()),
             "sz" => sz = Some(value.as_str()),
             "space" => space = Some(value.as_str()),
             "color" => color = Some(value.as_str()),
+            // Official pBdr: same themeColor contract as run bdr (accent1..6 +
+            // tint/shade; hlink/dk2/lt* == auto black; thick/outset/inset == single).
+            "themeColor" => theme_color = Some(value.as_str()),
+            "themeTint" => theme_tint = Some(value.as_str()),
+            "themeShade" => theme_shade = Some(value.as_str()),
             _ => return Err(unsupported()),
         }
     }
     let val = val.ok_or_else(unsupported)?;
     if val == "nil" || val == "none" {
-        if sz.is_some() || space.is_some() || color.is_some() {
+        if sz.is_some()
+            || space.is_some()
+            || color.is_some()
+            || theme_color.is_some()
+            || theme_tint.is_some()
+            || theme_shade.is_some()
+        {
             return Err(unsupported());
         }
         return Ok(None);
     }
-    if val != "single" {
+    // Official ExportAsFixedFormat: thick/outset/inset == single on pBdr.
+    if !matches!(val, "single" | "thick" | "outset" | "inset") {
         return Err(unsupported());
     }
     let sz_raw = sz.ok_or_else(unsupported)?;
@@ -1583,12 +1604,7 @@ pub(super) fn parse_para_border_side(el: &Element) -> Result<Option<PageBorderSi
     if space_pt < 0 {
         return Err(unsupported());
     }
-    let color_raw = color.unwrap_or("auto");
-    let color = if color_raw.eq_ignore_ascii_case("auto") {
-        [0, 0, 0]
-    } else {
-        parse_rgb_hex(color_raw)?
-    };
+    let color = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
     Ok(Some(PageBorderSide {
         color,
         space_twip: space_pt.saturating_mul(20),

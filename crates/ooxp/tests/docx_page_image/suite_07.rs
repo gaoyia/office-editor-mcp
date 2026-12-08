@@ -4279,6 +4279,99 @@ pub(super) fn demo_word_run_bdr_theme_color_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_pbdr_theme_color_and_outset_exports() {
+    // Official pBdr: themeColor accent1 (+tint) match scheme / theme_fill_tint
+    // (tint80=A6BFDD); hlink == auto black; thick|outset|inset == single.
+    let src = themed_hello("pbdr-theme-src");
+    let cases = [
+        (
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:themeColor="accent1"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:themeColor="accent1"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:themeColor="accent1"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:themeColor="accent1"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:color="4F81BD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:color="4F81BD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:color="4F81BD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:color="4F81BD"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            "accent1",
+        ),
+        (
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:color="A6BFDD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:color="A6BFDD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:color="A6BFDD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:color="A6BFDD"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            "accent1-tint80",
+        ),
+        (
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="outset" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:left w:val="outset" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:bottom w:val="outset" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:right w:val="outset" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            "outset-eq-single",
+        ),
+        (
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:themeColor="hlink"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:themeColor="hlink"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:themeColor="hlink"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:themeColor="hlink"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            "hlink-auto-black",
+        ),
+    ];
+    for (theme_xml, hex_xml, tag) in cases {
+        let doc = inject_ppr_child(&src, &format!("pbdr-theme-{tag}"), theme_xml);
+        let exp = inject_ppr_child(&src, &format!("pbdr-hex-{tag}"), hex_xml);
+        let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+        assert_eq!(a, b, "pBdr {tag} typo-identical to hex/auto/single");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_run_bdr_outset_inset_exports() {
     // Official: outset/inset ExportAsFixedFormat == single (byte-identical @96 across
     // sz/space/color); paint via Solid. Differ from plain like single.

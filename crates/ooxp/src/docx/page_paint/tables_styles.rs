@@ -1665,6 +1665,43 @@ pub(super) fn parse_uchar_hex(raw: &str) -> Result<u8, Error> {
     u8::from_str_radix(s, 16).map_err(|_| unsupported())
 }
 
+/// Official ExportAsFixedFormat border themeColor (run bdr / pBdr measured):
+/// accent1..6 (+tint/shade) = scheme_slot_rgb / theme_fill_tint|shade; themeColor
+/// wins over color; dk2/lt1/lt2/hlink/folHlink == auto black; tint/shade without
+/// themeColor stay NI; themeless+themeColor NI.
+pub(super) fn resolve_border_color(
+    color: Option<&str>,
+    theme_color: Option<&str>,
+    theme_tint: Option<&str>,
+    theme_shade: Option<&str>,
+    theme: Option<(&Package, &str)>,
+) -> Result<[u8; 3], Error> {
+    if let Some(name) = theme_color {
+        let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
+        let slot = theme_fill_slot(name).ok_or_else(unsupported)?;
+        let mut rgb = if matches!(slot, "dk2" | "lt1" | "lt2" | "hlink" | "folHlink") {
+            [0_u8, 0, 0]
+        } else {
+            crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported)?
+        };
+        if let Some(raw) = theme_tint {
+            rgb = theme_fill_tint(rgb, parse_uchar_hex(raw)?);
+        } else if let Some(raw) = theme_shade {
+            rgb = theme_fill_shade(rgb, parse_uchar_hex(raw)?);
+        }
+        return Ok(rgb);
+    }
+    if theme_tint.is_some() || theme_shade.is_some() {
+        return Err(unsupported());
+    }
+    let color_raw = color.unwrap_or("auto");
+    if color_raw.eq_ignore_ascii_case("auto") {
+        Ok([0, 0, 0])
+    } else {
+        parse_rgb_hex(color_raw)
+    }
+}
+
 /// Exact rational a/b in lowest terms, denominator > 0.
 #[derive(Clone, Copy)]
 pub(super) struct Frac {
