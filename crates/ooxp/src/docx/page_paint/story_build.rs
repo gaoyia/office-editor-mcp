@@ -2072,6 +2072,8 @@ pub(super) fn push_para_parts_with_fields(
                         "ffData" => accept_empty_ff_data(grandchild)?,
                         // Official (t502): empty movie beside Hello ≡ omitted.
                         "movie" => accept_empty_mark(grandchild)?,
+                        // Official (t503): empty contentPart / ink ≡ omitted.
+                        "contentPart" | "ink" => accept_empty_mark(grandchild)?,
                         // Official (t502): empty in-run oMath (xmlns ok) ≡ omitted.
                         "oMath" => {
                             if open.is_some() || handled_field {
@@ -2346,8 +2348,8 @@ pub(super) fn push_run_parts(
             | "customXmlMoveFromRangeEnd"
             | "customXmlMoveToRangeStart"
             | "customXmlMoveToRangeEnd" => accept_range_mark_noop(child)?,
-            // Official (t501/t502): empty ffData / movie / oMath ≡ omitted.
-            "ffData" | "movie" => accept_empty_mark(child)?,
+            // Official (t501/t502/t503): empty ffData / movie / contentPart / ink / oMath ≡ omitted.
+            "ffData" | "movie" | "contentPart" | "ink" => accept_empty_mark(child)?,
             "oMath" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
@@ -2858,8 +2860,10 @@ pub(super) fn accept_empty_ole_like(el: &Element) -> Result<(), Error> {
                 }
                 saw = true;
             }
-            // Official (t502): empty progId with size attrs ≡ omitted (no OLE chrome).
-            "progId" if value.is_empty() => {}
+            // Official (t502/t503): empty progId / style ≡ omitted (alone or with size).
+            "progId" | "style" if value.is_empty() => {
+                saw = true;
+            }
             _ => return Err(unsupported()),
         }
     }

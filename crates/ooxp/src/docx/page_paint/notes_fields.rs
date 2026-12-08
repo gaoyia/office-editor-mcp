@@ -287,7 +287,12 @@ pub(super) fn accept_hyperlink_paint(el: &Element) -> Result<(), Error> {
     let mut target = false;
     for (n, value) in el.attrs.iter() {
         match local_of(n) {
-            "anchor" | "id" if !value.is_empty() => target = true,
+            // Official (t503): empty anchor|id ≡ omitted; non-empty still targets.
+            "anchor" | "id" => {
+                if !value.is_empty() {
+                    target = true;
+                }
+            }
             "tooltip" => {}
             // Official (t501): history=0|1|true|false|on|off ≡ omitted on Hello.
             "history" => match value.as_str() {
@@ -1353,6 +1358,27 @@ pub(super) fn parse_plain_rpr(
                     return Err(unsupported());
                 }
             }
+            // Official (t503): fitText val=0 ≡ omitted on short Latin Hello.
+            // Non-zero / on packing is invent-blocked (stay NI).
+            "fitText" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let n: i64 = value.parse().map_err(|_| unsupported())?;
+                    if n != 0 {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
             "rPrChange" => {
                 // Official Export ignores historic rPr; property-change packing is not invented.
                 accept_track_change(child)?;
@@ -1839,7 +1865,8 @@ pub(super) fn sect_is_plain(
             | "rtlGutter" | "pgNumType" | "titlePg" => true,
             // Official (t502): mirrorMargins / evenAndOddHeaders / noEndnote val=0
             // ≡ omitted on short Hello (on packing is not invented).
-            "mirrorMargins" | "evenAndOddHeaders" | "noEndnote" => {
+            "mirrorMargins" | "evenAndOddHeaders" | "noEndnote" | "printTwoOnOne" => {
+                // Official (t502/t503): val=0 ≡ omitted on short Hello.
                 match parse_on_off(child, true) {
                     Ok(v) => !v,
                     Err(_) => false,

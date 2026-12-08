@@ -5943,6 +5943,68 @@ pub(super) fn demo_word_object_progid_hyperlink_sect_movie_altchunk_omath_export
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_object_style_progid_contentpart_ink_fittext_printtwo_exports() {
+    // Official (t503): object empty style/progId-alone; empty hyperlink anchor;
+    // empty contentPart/ink; fitText=0; printTwoOnOne=0 ≡ omitted.
+    let src = create_text("t503-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, from, to) in [
+        (
+            "object-style",
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:dxaOrig="0" w:style=""/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "object-progId-alone",
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:progId=""/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "contentPart-empty",
+            "<w:t>Hello</w:t>",
+            r#"<w:contentPart/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "ink-empty",
+            "<w:t>Hello</w:t>",
+            r#"<w:ink/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "hyperlink-anchor-empty",
+            "<w:r>",
+            r#"<w:hyperlink w:anchor=""><w:r>"#,
+        ),
+        (
+            "fitText-0",
+            "<w:r>",
+            r#"<w:r><w:rPr><w:fitText w:val="0"/></w:rPr>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t503-{tag}"), |xml| {
+            let mut out = xml.replacen(from, to, 1);
+            if tag.starts_with("hyperlink") {
+                out = out.replacen("</w:r>", "</w:r></w:hyperlink>", 1);
+            }
+            out
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let doc = rewrite_document_xml(&src, "t503-printTwoOnOne0", |xml| {
+        xml.replacen(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:printTwoOnOne w:val="0"/>"#,
+            1,
+        )
+    });
+    let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("printTwoOnOne0: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, plain_rgb, "printTwoOnOne0 ≡ plain");
+}
+
 
 
 
