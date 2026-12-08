@@ -1370,7 +1370,20 @@ pub(super) fn paragraph_kind(
                     has_math = true;
                 }
             }
-            "ruby" => has_ruby = true,
+            "ruby" => {
+                // Official (t499): empty rt + empty rubyPr → unwrap rubyBase runs.
+                // i was already advanced past this child; splice at i-1 then rewind.
+                if super::super::ruby_paint::ruby_empty_rt_unwrap(child)? {
+                    let base = child
+                        .child_by_local("rubyBase")
+                        .ok_or_else(unsupported)?;
+                    let kids: Vec<&Element> = base.element_children().collect();
+                    pending.splice(i - 1..=i - 1, kids);
+                    i -= 1;
+                    continue;
+                }
+                has_ruby = true;
+            }
             "commentRangeStart" | "commentRangeEnd" => has_comment = true,
             "sdt" => has_sdt = true,
             "bookmarkStart" | "bookmarkEnd" => ignore_bookmark(child)?,

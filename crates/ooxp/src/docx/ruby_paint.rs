@@ -52,6 +52,44 @@ fn unsupported() -> Error {
     Error::with_path(ErrorKind::PageImageUnsupported, "id")
 }
 
+
+/// Official ExportAsFixedFormat (t499): `ruby` with empty `rt`, empty `rubyPr`
+/// (no pr children), and a non-empty `rubyBase` is typo-identical to the base
+/// runs alone. Returns true when the caller should unwrap `rubyBase` children.
+pub(crate) fn ruby_empty_rt_unwrap(el: &Element) -> Result<bool, Error> {
+    let mut saw_pr_kids = false;
+    let mut saw_pr = false;
+    let mut rt_empty = false;
+    let mut saw_rt = false;
+    let mut base_nonempty = false;
+    for child in el.element_children() {
+        match child.local_name() {
+            "rubyPr" => {
+                if saw_pr {
+                    return Err(unsupported());
+                }
+                saw_pr = true;
+                saw_pr_kids = child.element_children().next().is_some();
+            }
+            "rt" => {
+                if saw_rt {
+                    return Err(unsupported());
+                }
+                saw_rt = true;
+                rt_empty = ruby_side_text(child)?.is_empty();
+            }
+            "rubyBase" => {
+                if base_nonempty {
+                    return Err(unsupported());
+                }
+                base_nonempty = !ruby_side_text(child)?.is_empty();
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(saw_rt && rt_empty && base_nonempty && !saw_pr_kids)
+}
+
 pub(crate) fn parse_ruby(el: &Element) -> Result<RubySpec, Error> {
     let mut base = None;
     let mut rt = None;
@@ -89,7 +127,12 @@ pub(crate) fn parse_ruby(el: &Element) -> Result<RubySpec, Error> {
         }
     }
     let base = base.filter(|s| !s.is_empty()).ok_or_else(unsupported)?;
-    let rt = rt.filter(|s| !s.is_empty()).ok_or_else(unsupported)?;
+    let rt = rt.unwrap_or_default();
+    // Real ruby paint still needs non-empty rt. Empty rt is only for the
+    // unwrap path (ruby_empty_rt_unwrap); do not build a RubySpec for it.
+    if rt.is_empty() {
+        return Err(unsupported());
+    }
     Ok(RubySpec {
         base,
         rt,
@@ -156,9 +199,8 @@ fn ruby_side_text(side: &Element) -> Result<String, Error> {
             _ => return Err(unsupported()),
         }
     }
-    if out.is_empty() {
-        return Err(unsupported());
-    }
+    // Official (t499): empty `rt` is allowed so callers can unwrap to plain base.
+    // Non-empty ruby still requires non-empty rt via parse_ruby.
     Ok(out)
 }
 
@@ -183,8 +225,28 @@ pub(crate) fn layout_ruby(
         return layout_ruby_right_vertical(spec, measure);
     }
     let (base_w, base_adv) = measure(&spec.base, spec.hps_base)?;
+    if base_w <= 0 || base_adv <= 0 {
+        return Err(unsupported());
+    }
+    // Official (t499): empty rt → base-only box (plain Hello).
+    if spec.rt.is_empty() {
+        let base_ascent = (base_adv * 4) / 5;
+        return Ok(RubyLayout {
+            width_twip: base_w,
+            height_twip: base_adv,
+            ascent_twip: base_ascent,
+            glyphs: vec![RubyGlyph {
+                text: spec.base.clone(),
+                sz: spec.hps_base,
+                left_twip: 0,
+                top_twip: 0,
+                body_w_twip: base_w.max(1),
+                escapement_deg: 0.0,
+            }],
+        });
+    }
     let (rt_w, rt_adv) = measure(&spec.rt, spec.hps)?;
-    if base_w <= 0 || rt_w <= 0 || base_adv <= 0 || rt_adv <= 0 {
+    if rt_w <= 0 || rt_adv <= 0 {
         return Err(unsupported());
     }
     let raise = i64::from(spec.hps_raise) * 10;

@@ -1393,7 +1393,22 @@ pub(super) fn push_para_parts_with_fields(
                 if open.is_some() {
                     return Err(unsupported());
                 }
-                parts.push(ruby_part(child, defaults, [0, 0, 0], false)?);
+                // Official (t499): empty rt + empty rubyPr → plain base runs.
+                if super::super::ruby_paint::ruby_empty_rt_unwrap(child)? {
+                    let base = child
+                        .child_by_local("rubyBase")
+                        .ok_or_else(unsupported)?;
+                    for run in base.element_children() {
+                        if run.local_name() != "r" {
+                            return Err(unsupported());
+                        }
+                        push_run_parts(
+                            pkg, doc_part, run, dpi, defaults, parts, floats,
+                        )?;
+                    }
+                } else {
+                    parts.push(ruby_part(child, defaults, [0, 0, 0], false)?);
+                }
             }
             "commentRangeStart" => {
                 if open.is_some() {
@@ -2049,6 +2064,8 @@ pub(super) fn push_para_parts_with_fields(
                         | "customXmlMoveFromRangeEnd"
                         | "customXmlMoveToRangeStart"
                         | "customXmlMoveToRangeEnd" => accept_range_mark_noop(grandchild)?,
+                        // Official (t499): empty subDoc beside Hello ≡ omitted.
+                        "subDoc" => accept_empty_ole_like(grandchild)?,
                         "sym" => return Err(unsupported()),
                         _ => return Err(unsupported()),
                     }
@@ -2288,7 +2305,7 @@ pub(super) fn push_run_parts(
                 return Err(unsupported())
             }
             // Official (t492): empty object/pict ≡ omitted.
-            "object" | "pict" => accept_empty_ole_like(child)?,
+            "object" | "pict" | "subDoc" => accept_empty_ole_like(child)?,
             // Official (t492): orphan fldChar separate|end ≡ omitted.
             "fldChar" => accept_fld_char_orphan(child)?,
             // Official (t480/t481): empty delText is a no-op vs omitted.

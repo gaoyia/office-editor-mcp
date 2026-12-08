@@ -5787,4 +5787,28 @@ pub(super) fn demo_word_inrun_moveto_customxml_range_marks_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_empty_rt_ruby_and_subdoc_exports() {
+    // Official (t499): ruby with empty rt + empty rubyPr unwraps to plain
+    // rubyBase Hello; empty subDoc beside Hello ≡ omitted.
+    let src = create_text("t499-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let ruby = rewrite_document_xml(&src, "t499-ruby-empty", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:ruby><w:rubyPr/><w:rt/><w:rubyBase><w:r><w:t>Hello</w:t></w:r></w:rubyBase></w:ruby>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&ruby, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "empty-rt ruby ≡ plain");
+    let sub = rewrite_document_xml(&src, "t499-subdoc-empty", |xml| {
+        xml.replacen("<w:t>Hello</w:t>", "<w:subDoc/><w:t>Hello</w:t>", 1)
+    });
+    let (_, _, got) = decode_png(&export(&sub, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "empty subDoc ≡ plain");
+}
+
+
 
