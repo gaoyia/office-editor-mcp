@@ -13414,7 +13414,7 @@ fn export_soft_edge(tag: &str, prst: &str, cx_px: i64, cy_px: i64) -> (u32, Vec<
     export_slide_png(&deck, &format!("{tag}-out"))
 }
 
-fn soft_edge_feathers(rgb: &[u8], w: u32, inside_x: u32, inside_y: u32, out_x: u32, out_y: u32) {
+fn soft_edge_feathers(rgb: &[u8], w: u32, inside_x: u32, inside_y: u32, fringe_x: u32, fringe_y: u32) {
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
     assert_eq!(
@@ -13423,8 +13423,15 @@ fn soft_edge_feathers(rgb: &[u8], w: u32, inside_x: u32, inside_y: u32, out_x: u
         "center should stay solid"
     );
     assert_eq!(pixel(rgb, w, 8, 8), page, "far corner stays page");
-    let fringe = pixel(rgb, w, out_x, out_y);
-    assert_ne!(fringe, page, "soft edge should spill a fringe");
+    // Official softEdge stays inside the silhouette (no outward halo). Probe a
+    // just-inside edge pixel that should be feathered, not solid fill or page.
+    assert_eq!(
+        pixel(rgb, w, 189, fringe_y),
+        page,
+        "outside the silhouette stays page (no outward softEdge halo)"
+    );
+    let fringe = pixel(rgb, w, fringe_x, fringe_y);
+    assert_ne!(fringe, page, "inward soft edge fringe should be visible");
     assert_ne!(fringe, fill, "fringe should not be the solid fill");
 }
 
@@ -13433,22 +13440,24 @@ fn common_soft_edge_feathers_rect_ellipse_round_rect_and_preset() {
     // 80x40 box at (192,96). rad=50800 EMU is about 5px at 96 dpi.
     let (w, rgb) = export_soft_edge("fx-soft-rect", "rect", 80, 40);
     assert_eq!(w, 1280);
-    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+    soft_edge_feathers(&rgb, w, 232, 116, 194, 116);
 
     let (w, rgb) = export_soft_edge("fx-soft-ell", "ellipse", 80, 40);
-    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+    soft_edge_feathers(&rgb, w, 232, 116, 194, 116);
 
     let (w, rgb) = export_soft_edge("fx-soft-rr", "roundRect", 80, 40);
-    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+    soft_edge_feathers(&rgb, w, 232, 116, 194, 116);
 
     let (w, rgb) = export_soft_edge("fx-soft-tri", "triangle", 80, 80);
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
     // triangle peak is near the top-center of the 80x80 box; the body is lower.
     assert_eq!(pixel(&rgb, w, 232, 150), fill, "triangle body");
-    let fringe = pixel(&rgb, w, 232, 94);
-    assert_ne!(fringe, page, "triangle soft fringe above the peak");
+    // Just inside the peak: official softEdge feathers inward, not above the tip.
+    let fringe = pixel(&rgb, w, 232, 98);
+    assert_ne!(fringe, page, "triangle soft fringe just inside the peak");
     assert_ne!(fringe, fill);
+    assert_eq!(pixel(&rgb, w, 232, 94), page, "above the peak stays page");
     assert_eq!(pixel(&rgb, w, 8, 8), page);
 }
 
@@ -13469,7 +13478,7 @@ fn common_soft_edge_feathers_a_picture() {
         inject_every_sp_pr_effect(xml, &soft_edge_xml("50800"))
     });
     let (w, rgb) = export_slide_png(&deck, "fx-soft-pic-out");
-    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+    soft_edge_feathers(&rgb, w, 232, 116, 194, 116);
 }
 
 fn prst_shdw_xml(prst: &str, attrs: &str, color_xml: &str) -> String {
