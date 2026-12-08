@@ -882,13 +882,40 @@ pub(super) fn paint_run_bdr(
     inner_h: i64,
     bdr: RunBorder,
 ) {
-    let pad = bdr.space_twip.saturating_add(bdr.sz_twip);
+    // Official: solid/dash family pad=space+sz; double pad=space+3*sz
+    // (outer = typo + 2*pad; measured dW≈4*sz vs single).
+    let pad = match bdr.kind {
+        RunBorderKind::Double => bdr
+            .space_twip
+            .saturating_add(bdr.sz_twip.saturating_mul(3)),
+        _ => bdr.space_twip.saturating_add(bdr.sz_twip),
+    };
     let outer_w = inner_w.saturating_add(pad.saturating_mul(2));
     let outer_h = inner_h.saturating_add(pad.saturating_mul(2));
     let th = bdr.sz_twip.max(1);
     let color = bdr.color;
+    if bdr.kind == RunBorderKind::Double {
+        // Official: two concentric solid rectangles; stroke=th, gap=th
+        // so the inner box is inset by 2*th on each side.
+        paint_run_bdr_rect(page, left, top, outer_w, outer_h, th, color);
+        let inset = th.saturating_mul(2);
+        let iw = outer_w.saturating_sub(inset.saturating_mul(2));
+        let ih = outer_h.saturating_sub(inset.saturating_mul(2));
+        if iw > 0 && ih > 0 {
+            paint_run_bdr_rect(
+                page,
+                left.saturating_add(inset),
+                top.saturating_add(inset),
+                iw,
+                ih,
+                th,
+                color,
+            );
+        }
+        return;
+    }
     let cycle = run_bdr_dash_cycle(bdr.kind, th);
-    // Official: dashed/dotted keep the same outer box as solid; only the
+    // Official: dashed family keep the same outer box as solid; only the
     // stroke is segmented. Measured cycles are multiples of line width.
     paint_run_bdr_h(page, left, top, outer_w, th, color, cycle);
     paint_run_bdr_h(
@@ -912,6 +939,37 @@ pub(super) fn paint_run_bdr(
     );
 }
 
+fn paint_run_bdr_rect(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    outer_w: i64,
+    outer_h: i64,
+    th: i64,
+    color: [u8; 3],
+) {
+    paint_run_bdr_h(page, left, top, outer_w, th, color, None);
+    paint_run_bdr_h(
+        page,
+        left,
+        top.saturating_add(outer_h.saturating_sub(th)),
+        outer_w,
+        th,
+        color,
+        None,
+    );
+    paint_run_bdr_v(page, left, top, th, outer_h, color, None);
+    paint_run_bdr_v(
+        page,
+        left.saturating_add(outer_w.saturating_sub(th)),
+        top,
+        th,
+        outer_h,
+        color,
+        None,
+    );
+}
+
 /// Official ExportAsFixedFormat dash cycles vs line width `th` (= sz_twip):
 /// solid none; dashed on=3th off=th; dotted on=th off=th.
 fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i64)]> {
@@ -922,6 +980,7 @@ fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i
         RunBorderKind::DotDash => Some(&[(3, 1), (1, 1)]),
         RunBorderKind::DotDotDash => Some(&[(3, 1), (1, 1), (1, 1)]),
         RunBorderKind::DashSmallGap => Some(&[(4, 1)]),
+        RunBorderKind::Double => None, // handled above as concentric solids
     }
 }
 

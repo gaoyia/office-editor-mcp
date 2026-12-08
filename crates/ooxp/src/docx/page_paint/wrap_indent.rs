@@ -641,6 +641,9 @@ pub(super) enum RunBorderKind {
     DotDotDash,
     /// Official val=dashSmallGap: on=4*sz_twip, off=sz_twip (measured vs line width).
     DashSmallGap,
+    /// Official val=double: outer pad=space+3*sz; two concentric solid strokes
+    /// of thickness sz with gap=sz (measured vs single outer and 288dpi dual-band).
+    Double,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

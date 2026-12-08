@@ -3848,6 +3848,10 @@ pub(super) fn demo_word_run_bdr_exports() {
             ("val-dashSmallGap", r#"<w:bdr w:val="dashSmallGap" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("val-dashSmallGap-sz8", r#"<w:bdr w:val="dashSmallGap" w:sz="8" w:space="1" w:color="auto"/>"#),
             ("val-dashSmallGap-sz12", r#"<w:bdr w:val="dashSmallGap" w:sz="12" w:space="1" w:color="auto"/>"#),
+            ("val-double", r#"<w:bdr w:val="double" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("val-double-sz8", r#"<w:bdr w:val="double" w:sz="8" w:space="1" w:color="auto"/>"#),
+            ("val-double-sz12", r#"<w:bdr w:val="double" w:sz="12" w:space="1" w:color="auto"/>"#),
+            ("val-double-sz24", r#"<w:bdr w:val="double" w:sz="24" w:space="1" w:color="auto"/>"#),
             ("spc120", r#"<w:spacing w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("spc-20", r#"<w:spacing w:val="-20"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("spc99", r#"<w:spacing w:val="99"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
@@ -4007,9 +4011,50 @@ pub(super) fn demo_word_run_bdr_dashed_dotted_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_run_bdr_double_exports() {
+    // Official: val=double outer pad=space+3*sz; two concentric solid strokes
+    // of thickness sz with gap=sz (measured dW≈4*sz vs single).
+    let src = create_text("run-bdr-double-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("run-bdr-double-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let single = replace_document_xml(
+            &src,
+            &format!("run-bdr-double-single-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, s) = decode_png(&export(&single, "page:1").unwrap());
+        for bsz in [4u32, 8, 12, 24] {
+            let doc = replace_document_xml(
+                &src,
+                &format!("run-bdr-double-{bsz}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="double" w:sz="{bsz}" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+            assert_ne!(a, b, "run bdr double sz{bsz} body {pt}pt differs from plain");
+            assert_ne!(s, b, "run bdr double sz{bsz} body {pt}pt differs from single");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
     // smallCaps spanning Mixed with bdr,
-    // non-single val (except measured thick/dash family except double/wave) stay NI.
+    // non-single val (except measured thick/dash family/double; wave stays NI).
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
@@ -4019,10 +4064,6 @@ pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
         (
             "smallcaps",
             r#"<w:r><w:rPr><w:smallCaps/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
-        ),
-        (
-            "double",
-            r#"<w:r><w:rPr><w:bdr w:val="double" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
         ),
         (
             "wave",
