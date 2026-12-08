@@ -3285,7 +3285,7 @@ impl LineStyle {
     }
 }
 
-/// 虚线、箭头和指定了非平头线帽的直线仍整页失败。`cmpd="sng"` 按单线画。
+/// 非单线复合、箭头、非平头线帽或非实线虚线走 styled 折线；未知 token 仍失败。`cmpd="sng"` 实线按单线画。
 fn reject_fancy_line(sp_pr: &Element) -> Result<(), Error> {
     let Some(ln) = sp_pr.child_by_local("ln") else {
         return Ok(());
@@ -3357,10 +3357,18 @@ fn parse_line_style_from_ln(ln: &Element, stroke_f: f64) -> Result<LineStyle, Er
     })
 }
 
-fn ln_has_compound_or_end(ln: &Element) -> bool {
+/// Compound lines, arrow ends, non-flat caps, and non-solid dashes need the
+/// styled polyline path. Solid flat single strokes keep the existing simple path.
+fn ln_needs_styled_polyline(ln: &Element) -> bool {
     ln.attr("cmpd").is_some_and(|cmpd| cmpd != "sng")
         || ln.child_by_local("headEnd").is_some()
         || ln.child_by_local("tailEnd").is_some()
+        || ln.attr("cap").is_some_and(|cap| cap != "flat")
+        || ln.child_by_local("custDash").is_some()
+        || ln
+            .child_by_local("prstDash")
+            .and_then(|d| d.attr("val"))
+            .is_some_and(|val| val != "solid")
 }
 
 fn rect_outline_pts(x: i32, y: i32, w: i32, h: i32) -> Vec<(f64, f64)> {
@@ -3382,7 +3390,7 @@ fn paint_styled_ln_polylines(
     height: u32,
     lines: &[&[(f64, f64)]],
 ) -> bool {
-    if stroke_f <= 0.0 || !ln_has_compound_or_end(ln) {
+    if stroke_f <= 0.0 || !ln_needs_styled_polyline(ln) {
         return false;
     }
     let Ok(style) = parse_line_style_from_ln(ln, stroke_f) else {
@@ -5151,7 +5159,7 @@ fn paint_rect(
     let resolved = resolved_shape_stroke(pkg, part, sp, sp_pr, dpi);
     let styled = sp_pr
         .child_by_local("ln")
-        .is_some_and(ln_has_compound_or_end);
+        .is_some_and(ln_needs_styled_polyline);
     if leftover_fill.is_some() || fancy_line || resolved.is_some() || styled {
         if let Some((color, alpha)) = leftover_fill {
             if alpha == 255 {
@@ -5485,7 +5493,7 @@ fn overlay_ellipse_line(
         return Ok(());
     }
     if let Some(ln) = sp_pr.child_by_local("ln") {
-        if ln_has_compound_or_end(ln) {
+        if ln_needs_styled_polyline(ln) {
             if let Ok(Some(color)) = stroke_color(sp_pr) {
                 paint_styled_ellipse_outline(ln, color, rgb, width, height, oval, turned);
             }
@@ -9523,7 +9531,7 @@ fn paint_explicit_cell_diagonal(
     let Some(ln) = pr.child_by_local(name) else {
         return;
     };
-    if ln_has_compound_or_end(ln) {
+    if ln_needs_styled_polyline(ln) {
         if let Some(color) = ln
             .child_by_local("solidFill")
             .and_then(|fill| solid_fill_rgb(pkg, part, fill))
@@ -9566,7 +9574,7 @@ fn ln_same_compound_stroke(
     if a.child_by_local("noFill").is_some() || b.child_by_local("noFill").is_some() {
         return false;
     }
-    if !ln_has_compound_or_end(a) || !ln_has_compound_or_end(b) {
+    if !ln_needs_styled_polyline(a) || !ln_needs_styled_polyline(b) {
         return false;
     }
     let Some(ca) = a
@@ -9627,7 +9635,7 @@ fn paint_matching_cell_compound_rect(
     let Some(ln_b) = pr.child_by_local("lnB") else {
         return false;
     };
-    if !ln_has_compound_or_end(ln_l) {
+    if !ln_needs_styled_polyline(ln_l) {
         return false;
     }
     if !ln_same_compound_stroke(pkg, part, ln_l, ln_r, dpi)
@@ -9737,7 +9745,7 @@ fn paint_explicit_cell_edge(
     if ln.child_by_local("noFill").is_some() {
         return;
     }
-    if ln_has_compound_or_end(ln) {
+    if ln_needs_styled_polyline(ln) {
         if let Some(color) = ln
             .child_by_local("solidFill")
             .and_then(|fill| solid_fill_rgb(pkg, part, fill))

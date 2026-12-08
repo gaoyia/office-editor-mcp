@@ -4877,6 +4877,81 @@ fn export_style_flag(tag: &str, name: &str, val: &str) -> (u32, Vec<u8>) {
 }
 
 #[test]
+fn preset_diamond_and_triangle_dash_outlines_differ_from_solid() {
+    // Official PowerPoint Slide.Export paints a:prstDash on diamond/triangle
+    // outlines (schema order: solidFill then prstDash). Residuals stay under review.
+    let fill = [0xEE, 0x44, 0x55];
+    for prst in ["diamond", "triangle"] {
+        let src = tmp(&format!("{prst}-pdash-src"));
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "create",
+            "path": src.to_string_lossy(),
+            "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+        }));
+        let title = {
+            let RunOutput::Inspect(tree) = run_ok(json!({
+                "schemaVersion": 1,
+                "action": "inspect",
+                "path": src.to_string_lossy(),
+                "scope": { "slide": 1 }
+            })) else {
+                panic!("inspect");
+            };
+            tree["slides"][0]["shapes"][0]["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let mid = tmp(&format!("{prst}-pdash-mid"));
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "apply",
+            "path": src.to_string_lossy(),
+            "output": mid.to_string_lossy(),
+            "ops": [
+                { "op": "setPageBackground", "id": "slide:1", "color": "FFFFFF" },
+                { "op": "deleteShape", "id": title },
+                {
+                    "op": "insertShape",
+                    "id": "slide:1",
+                    "prst": prst,
+                    "text": "",
+                    "fill": "EE4455",
+                    "line": { "color": "003399", "width": 38100 },
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 2286000,
+                    "cy": 1524000
+                }
+            ]
+        }));
+        let solid = tmp(&format!("{prst}-pdash-solid"));
+        rewrite_slide(&mid, &solid, |xml| xml.to_string());
+        let dashed = tmp(&format!("{prst}-pdash-dash"));
+        rewrite_slide(&mid, &dashed, |xml| {
+            if let Some(at) = xml.find("<a:ln") {
+                if let Some(rel) = xml[at..].find("</a:solidFill>") {
+                    let ins = at + rel + "</a:solidFill>".len();
+                    let mut out = xml.to_string();
+                    out.insert_str(ins, r#"<a:prstDash val="dash"/>"#);
+                    return out;
+                }
+            }
+            panic!("{prst}: missing ln solidFill");
+        });
+        let (w, rgb_s) = export_slide_png(&solid, &format!("{prst}-pdash-solid-out"));
+        let (_, rgb_d) = export_slide_png(&dashed, &format!("{prst}-pdash-dash-out"));
+        assert_eq!(pixel(&rgb_s, w, 312, 176), fill, "{prst} solid fill");
+        assert_eq!(pixel(&rgb_d, w, 312, 176), fill, "{prst} dash fill");
+        assert_ne!(
+            rgb_s, rgb_d,
+            "{prst} dash outline must differ from solid outline"
+        );
+    }
+}
+
+#[test]
 fn table_cell_grad_fill_differs_from_empty() {
     let (w, ctrl) = export_plain_table("tbl-grad-ctrl", |xml| xml);
     let (w2, grad) = export_plain_table("tbl-grad-fill", |xml| {
