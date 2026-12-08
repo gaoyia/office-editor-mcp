@@ -5143,3 +5143,55 @@ pub(super) fn demo_word_opentype_noop_and_kern_above_sz_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
+    // Official (t466u): sectPr cols num=1 (+space/equalWidth), docGrid
+    // type=default, vAlign=both are zero-px vs omitted; jc=mediumKashida ≡
+    // left on Latin Hello. vAlign center|bottom and docGrid type=lines paint.
+    let src = create_text("sect-noop-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, inject) in [
+        (
+            "cols-1-space",
+            r#"<w:cols w:num="1" w:space="720"/>"#,
+        ),
+        (
+            "cols-1-equal",
+            r#"<w:cols w:num="1" w:equalWidth="1"/>"#,
+        ),
+        (
+            "docGrid-default",
+            r#"<w:docGrid w:type="default" w:linePitch="360"/>"#,
+        ),
+        ("vAlign-both", r#"<w:vAlign w:val="both"/>"#),
+        ("vAlign-top", r#"<w:vAlign w:val="top"/>"#),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("sect-noop-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], inject, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} typo-identical to plain");
+    }
+    let kashida = inject_ppr_child(&src, "sect-noop-kashida", r#"<w:jc w:val="mediumKashida"/>"#);
+    let left = inject_ppr_child(&src, "sect-noop-left", r#"<w:jc w:val="left"/>"#);
+    let (_, _, a) = decode_png(&export(&kashida, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&left, "page:1").unwrap());
+    assert_eq!(a, b, "mediumKashida typo-identical to left");
+    for (tag, inject) in [
+        ("vAlign-center", r#"<w:vAlign w:val="center"/>"#),
+        ("docGrid-lines", r#"<w:docGrid w:type="lines" w:linePitch="360"/>"#),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("sect-noop-ni-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], inject, &xml[at..])
+        });
+        assert_eq!(
+            export(&doc, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "{tag} stays NI"
+        );
+    }
+}
+

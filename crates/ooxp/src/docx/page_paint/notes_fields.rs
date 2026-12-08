@@ -1793,10 +1793,32 @@ pub(super) fn sect_is_plain(
                 "default" | "even" | "first"
             ),
             "vAlign" => {
+                // Official (t466u): top|both ≡ omitted on short Hello; center|
+                // bottom shift the band (368 px) → stay non-plain.
                 let val = child.attr_local("val").unwrap_or("top");
-                val == "top"
+                matches!(val, "top" | "both")
             }
             "cols" => parse_sect_cols_child(child).is_ok(),
+            "docGrid" => {
+                // Official (t466u): type=default (+linePitch) ≡ omitted; type=
+                // lines paints (228 px) → stay non-plain.
+                if child.element_children().next().is_some() {
+                    return false;
+                }
+                let mut ty = None;
+                for (name, value) in child.attrs.iter() {
+                    match local_of(name) {
+                        "type" => ty = Some(value.as_str()),
+                        "linePitch" | "charSpace" => {
+                            if value.parse::<i64>().ok().filter(|&n| n >= 0).is_none() {
+                                return false;
+                            }
+                        }
+                        _ => return false,
+                    }
+                }
+                matches!(ty.unwrap_or("default"), "default")
+            }
             "footnotePr" | "endnotePr" => sect_note_pr_is_plain(child),
             "sectPrChange" => sect_pr_change_is_plain(child),
             "pgBorders" => parse_pg_borders(child, theme).is_ok(),

@@ -673,32 +673,54 @@ pub(super) fn parse_sect_cols(sect: &Element) -> Result<(i64, i64), Error> {
 }
 
 pub(super) fn parse_sect_cols_child(el: &Element) -> Result<(i64, i64), Error> {
+    // Official ExportAsFixedFormat (t466u): num=1 with space and/or equalWidth
+    // is zero-px vs omitted single-column Hello. Multi-col equalWidth stays NI.
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
-    if el
-        .attrs
-        .iter()
-        .any(|(name, _)| local_of(name) != "num" && local_of(name) != "space")
-    {
-        return Err(unsupported());
+    let mut num = None;
+    let mut space_raw = None;
+    let mut equal_width = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "num" => num = Some(value.as_str()),
+            "space" => space_raw = Some(value.as_str()),
+            "equalWidth" => equal_width = Some(value.as_str()),
+            _ => return Err(unsupported()),
+        }
     }
-    let n = match el.attr_local("num").unwrap_or("1") {
+    let n = match num.unwrap_or("1") {
         "1" => 1,
         "2" => 2,
         _ => return Err(unsupported()),
     };
-    let space = match el.attr_local("space") {
-        None if n == 1 => 0,
+    if n == 1 {
+        if let Some(raw) = space_raw {
+            let s = parse_twip(raw)?;
+            if s < 0 {
+                return Err(unsupported());
+            }
+        }
+        if let Some(eq) = equal_width {
+            match eq {
+                "0" | "1" | "false" | "true" | "off" | "on" => {}
+                _ => return Err(unsupported()),
+            }
+        }
+        return Ok((1, 0));
+    }
+    if equal_width.is_some() {
+        return Err(unsupported());
+    }
+    let space = match space_raw {
         None => DEFAULT_TWO_COL_SPACE_TWIP,
-        Some(raw) if n == 2 => {
+        Some(raw) => {
             let s = parse_twip(raw)?;
             if s != DEFAULT_TWO_COL_SPACE_TWIP {
                 return Err(unsupported());
             }
             s
         }
-        _ => return Err(unsupported()),
     };
     Ok((n, space))
 }
