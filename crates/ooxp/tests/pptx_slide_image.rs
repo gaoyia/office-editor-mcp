@@ -4952,6 +4952,78 @@ fn preset_diamond_triangle_ellipse_dash_outlines_differ_from_solid() {
 }
 
 #[test]
+fn preset_geom_lg_sys_dashdot_outlines_differ_from_solid() {
+    // Official Slide.Export paints lgDashDot/lgDashDotDot/sysDashDot/sysDashDotDot
+    // on diamond outlines (already in preset_dash_pattern). Residuals under review.
+    let fill = [0xEE, 0x44, 0x55];
+    let src = tmp("pdash-more-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("pdash-more-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "FFFFFF" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "diamond",
+                "text": "",
+                "fill": "EE4455",
+                "line": { "color": "003399", "width": 38100 },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 2286000,
+                "cy": 1524000
+            }
+        ]
+    }));
+    let solid = tmp("pdash-more-solid");
+    rewrite_slide(&mid, &solid, |xml| xml.to_string());
+    let (w, rgb_s) = export_slide_png(&solid, "pdash-more-solid-out");
+    assert_eq!(pixel(&rgb_s, w, 312, 176), fill, "solid fill");
+    for dash in ["lgDashDot", "lgDashDotDot", "sysDashDot", "sysDashDotDot"] {
+        let dashed = tmp(&format!("pdash-more-{dash}"));
+        rewrite_slide(&mid, &dashed, |xml| {
+            if let Some(at) = xml.find("<a:ln") {
+                if let Some(rel) = xml[at..].find("</a:solidFill>") {
+                    let ins = at + rel + "</a:solidFill>".len();
+                    let mut out = xml.to_string();
+                    out.insert_str(ins, &format!(r#"<a:prstDash val="{dash}"/>"#));
+                    return out;
+                }
+            }
+            panic!("{dash}: missing ln solidFill");
+        });
+        let (_, rgb_d) = export_slide_png(&dashed, &format!("pdash-more-{dash}-out"));
+        assert_eq!(pixel(&rgb_d, w, 312, 176), fill, "{dash} fill");
+        assert_ne!(rgb_s, rgb_d, "{dash} outline must differ from solid");
+    }
+}
+
+#[test]
 fn ellipse_solid_outline_keeps_blue_ring_against_fill() {
     // Official Slide.Export centers a:ln on the ellipse path; device fill must
     // grow/shrink by half stroke width or the blue ring disappears under the fill.
