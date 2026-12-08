@@ -5581,3 +5581,53 @@ pub(super) fn demo_word_empty_instr_annotation_omathpara_exports() {
     let (_, _, got) = decode_png(&export(&om, "page:1").unwrap());
     assert_eq!(got, plain_rgb, "empty oMathPara ≡ plain");
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_empty_ole_fldchar_hyperlink_omath_exports() {
+    // Official (t492): empty oMath / object / pict; orphan fldChar separate|end;
+    // hyperlink with no attrs wrapping Hello ≡ omitted.
+    let src = create_text("t492-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, from, to) in [
+        (
+            "object-empty",
+            "<w:t>Hello</w:t>",
+            "<w:object/><w:t>Hello</w:t>",
+        ),
+        (
+            "pict-empty",
+            "<w:t>Hello</w:t>",
+            "<w:pict/><w:t>Hello</w:t>",
+        ),
+        (
+            "fldChar-separate",
+            "<w:t>Hello</w:t>",
+            r#"<w:fldChar w:fldCharType="separate"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "fldChar-end",
+            "<w:t>Hello</w:t>",
+            r#"<w:fldChar w:fldCharType="end"/><w:t>Hello</w:t>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t492-{tag}"), |xml| xml.replacen(from, to, 1));
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let om = rewrite_document_xml(&src, "t492-omath-empty", |xml| {
+        xml.replacen(
+            "</w:p>",
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"></m:oMath></w:p>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&om, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "empty oMath ≡ plain");
+    let hl = rewrite_document_xml(&src, "t492-hyperlink-no-anchor", |xml| {
+        xml.replacen("<w:r>", "<w:hyperlink><w:r>", 1)
+            .replacen("</w:r>", "</w:r></w:hyperlink>", 1)
+    });
+    let (_, _, got) = decode_png(&export(&hl, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "hyperlink no-attrs ≡ plain");
+}

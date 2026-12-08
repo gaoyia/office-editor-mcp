@@ -1369,12 +1369,17 @@ pub(super) fn push_para_parts_with_fields(
                 if open.is_some() {
                     return Err(unsupported());
                 }
-                parts.push(InlinePart::Math {
-                    nodes: super::super::math_expr::nodes_of_omath(child),
-                    display: false,
-                    jc: None,
-                    sz: DEFAULT_SZ,
-                });
+                // Official (t492): empty oMath (no math children; xmlns ok) ≡ omitted.
+                if child.element_children().next().is_none() {
+                    // no-op
+                } else {
+                    parts.push(InlinePart::Math {
+                        nodes: super::super::math_expr::nodes_of_omath(child),
+                        display: false,
+                        jc: None,
+                        sz: DEFAULT_SZ,
+                    });
+                }
             }
             "oMathPara" => {
                 if open.is_some() {
@@ -1541,32 +1546,44 @@ pub(super) fn push_para_parts_with_fields(
                             )?;
                         }
                         "fldChar" => {
-                            handled_field = true;
                             match grandchild.attr_local("fldCharType").unwrap_or("") {
                                 "begin" => {
+                                    handled_field = true;
                                     if open.is_some() {
                                         return Err(unsupported());
                                     }
                                     open = Some((String::new(), false, String::new()));
                                 }
                                 "separate" => {
-                                    let Some((instr, in_result, cached)) = open.as_mut() else {
-                                        return Err(unsupported());
-                                    };
-                                    if *in_result {
-                                        return Err(unsupported());
+                                    // Official (t492): separate with no open field ≡ omitted.
+                                    if open.is_none() {
+                                        accept_fld_char_orphan(grandchild)?;
+                                    } else {
+                                        handled_field = true;
+                                        let Some((instr, in_result, cached)) = open.as_mut() else {
+                                            return Err(unsupported());
+                                        };
+                                        if *in_result {
+                                            return Err(unsupported());
+                                        }
+                                        let _ = (instr, cached);
+                                        *in_result = true;
                                     }
-                                    let _ = (instr, cached);
-                                    *in_result = true;
                                 }
                                 "end" => {
-                                    let Some((instr, _in_result, cached)) = open.take() else {
-                                        return Err(unsupported());
-                                    };
-                                    emit_field_part(
-                                        parts, &instr, &cached, ctx, sz, &fonts, color, color_set,
-                                        bold, bold_set, italic, italic_set, sz_set, fonts_set,
-                                    )?;
+                                    // Official (t492): end with no open field ≡ omitted.
+                                    if open.is_none() {
+                                        accept_fld_char_orphan(grandchild)?;
+                                    } else {
+                                        handled_field = true;
+                                        let Some((instr, _in_result, cached)) = open.take() else {
+                                            return Err(unsupported());
+                                        };
+                                        emit_field_part(
+                                            parts, &instr, &cached, ctx, sz, &fonts, color, color_set,
+                                            bold, bold_set, italic, italic_set, sz_set, fonts_set,
+                                        )?;
+                                    }
                                 }
                                 _ => return Err(unsupported()),
                             }
@@ -1868,6 +1885,12 @@ pub(super) fn push_para_parts_with_fields(
                             if open.is_some() {
                                 return Err(unsupported());
                             }
+                            // Official (t492): empty pict ≡ omitted beside Hello.
+                            if grandchild.element_children().next().is_none()
+                                && grandchild.attrs.is_empty()
+                            {
+                                continue;
+                            }
                             if saw_text {
                                 push_resolved_text(
                                     parts,
@@ -1985,7 +2008,9 @@ pub(super) fn push_para_parts_with_fields(
                         // Official (t491): bare annotationRef beside Hello ≡ omitted
                         // (no comment chrome on a short Latin Hello).
                         "annotationRef" => accept_empty_mark(grandchild)?,
-                        "sym" | "object" => return Err(unsupported()),
+                        // Official (t492): empty object ≡ omitted beside Hello.
+                        "object" => accept_empty_ole_like(grandchild)?,
+                        "sym" => return Err(unsupported()),
                         _ => return Err(unsupported()),
                     }
                 }
@@ -2220,8 +2245,13 @@ pub(super) fn push_run_parts(
                     DrawnPic::Float(img) => floats.push(attach_precede(img, parts, dpi)?),
                 }
             }
-            "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" | "object" | "pict"
-            | "fldChar" => return Err(unsupported()),
+            "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" => {
+                return Err(unsupported())
+            }
+            // Official (t492): empty object/pict ≡ omitted.
+            "object" | "pict" => accept_empty_ole_like(child)?,
+            // Official (t492): orphan fldChar separate|end ≡ omitted.
+            "fldChar" => accept_fld_char_orphan(child)?,
             // Official (t480/t481): empty delText is a no-op vs omitted.
             "delText" => accept_empty_del_text(child)?,
             // Official (t491): empty instrText/delInstrText / bare annotationRef ≡ omitted.
@@ -2706,6 +2736,31 @@ pub(super) fn accept_empty_mark(el: &Element) -> Result<(), Error> {
         return Err(unsupported());
     }
     Ok(())
+}
+
+/// Official ExportAsFixedFormat (t492): empty `object` / `pict` beside Hello ≡ omitted.
+pub(super) fn accept_empty_ole_like(el: &Element) -> Result<(), Error> {
+    accept_empty_mark(el)
+}
+
+/// Official ExportAsFixedFormat (t492): orphan `fldChar` separate|end (no open field)
+/// beside Hello ≡ omitted. Begin still opens a field.
+pub(super) fn accept_fld_char_orphan(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut ty = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "fldCharType" => ty = Some(value.as_str()),
+            "dirty" | "fldLock" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    match ty {
+        Some("separate") | Some("end") => Ok(()),
+        _ => Err(unsupported()),
+    }
 }
 pub(super) fn accept_headers_noop(el: &Element) -> Result<(), Error> {
     // Official headers (omitted val, empty val, or val=h1) on a short

@@ -1358,7 +1358,12 @@ pub(super) fn paragraph_kind(
             }
             "r" => runs.push(child),
             "fldSimple" => simples.push(child),
-            "oMath" => has_math = true,
+            // Official (t492): empty oMath ≡ omitted; only element children pack.
+            "oMath" => {
+                if child.element_children().next().is_some() {
+                    has_math = true;
+                }
+            }
             // Official (t491): empty oMathPara ≡ omitted; only real oMath packs.
             "oMathPara" => {
                 if child.child_by_local("oMath").is_some() {

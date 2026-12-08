@@ -282,6 +282,8 @@ pub(super) fn accept_wrapper_pr(el: &Element) -> Result<(), Error> {
 pub(super) fn accept_hyperlink_paint(el: &Element) -> Result<(), Error> {
     // Official Export unwraps anchor-only links and r:id+tooltip links to their
     // children. No underline or theme color is invented.
+    // Official (t492): hyperlink with no attrs (or tooltip-only) wrapping Hello
+    // is zero-px vs omitted — unwrap children; do not invent a required target.
     let mut target = false;
     for (n, value) in el.attrs.iter() {
         match local_of(n) {
@@ -290,9 +292,7 @@ pub(super) fn accept_hyperlink_paint(el: &Element) -> Result<(), Error> {
             _ => return Err(unsupported()),
         }
     }
-    if !target {
-        return Err(unsupported());
-    }
+    let _ = target;
     Ok(())
 }
 
