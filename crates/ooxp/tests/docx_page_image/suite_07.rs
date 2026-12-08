@@ -5544,3 +5544,40 @@ pub(super) fn demo_word_note_numfmt_empty_refs_noop_exports() {
         assert_eq!(got, plain_rgb, "{tag} ≡ plain");
     }
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_empty_instr_annotation_omathpara_exports() {
+    // Official (t491): empty delInstrText / empty instrText (no open field) /
+    // bare annotationRef / empty oMathPara ≡ omitted on a short Hello.
+    let src = create_text("t491-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, repl) in [
+        (
+            "delInstrText-empty",
+            ("<w:t>Hello</w:t>", "<w:delInstrText></w:delInstrText><w:t>Hello</w:t>"),
+        ),
+        (
+            "instrText-empty",
+            ("<w:t>Hello</w:t>", "<w:instrText></w:instrText><w:t>Hello</w:t>"),
+        ),
+        (
+            "annotationRef",
+            ("<w:t>Hello</w:t>", "<w:annotationRef/><w:t>Hello</w:t>"),
+        ),
+    ] {
+        let (from, to) = repl;
+        let doc = rewrite_document_xml(&src, &format!("t491-{tag}"), |xml| xml.replacen(from, to, 1));
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let om = rewrite_document_xml(&src, "t491-omathpara-empty", |xml| {
+        xml.replacen(
+            "</w:p>",
+            r#"<m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"></m:oMathPara></w:p>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&om, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "empty oMathPara ≡ plain");
+}

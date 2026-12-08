@@ -1358,7 +1358,13 @@ pub(super) fn paragraph_kind(
             }
             "r" => runs.push(child),
             "fldSimple" => simples.push(child),
-            "oMath" | "oMathPara" => has_math = true,
+            "oMath" => has_math = true,
+            // Official (t491): empty oMathPara ≡ omitted; only real oMath packs.
+            "oMathPara" => {
+                if child.child_by_local("oMath").is_some() {
+                    has_math = true;
+                }
+            }
             "ruby" => has_ruby = true,
             "commentRangeStart" | "commentRangeEnd" => has_comment = true,
             "sdt" => has_sdt = true,

@@ -1380,7 +1380,9 @@ pub(super) fn push_para_parts_with_fields(
                 if open.is_some() {
                     return Err(unsupported());
                 }
-                parts.push(parse_omath_para(child)?);
+                if let Some(part) = parse_omath_para(child)? {
+                    parts.push(part);
+                }
             }
             "ruby" => {
                 if open.is_some() {
@@ -1570,14 +1572,21 @@ pub(super) fn push_para_parts_with_fields(
                             }
                         }
                         "instrText" => {
-                            handled_field = true;
-                            let Some((instr, in_result, _)) = open.as_mut() else {
-                                return Err(unsupported());
-                            };
-                            if *in_result {
-                                return Err(unsupported());
+                            // Official (t491): empty instrText beside Hello with no
+                            // open field is zero-px vs omitted. Non-empty or in-field
+                            // instrText keeps the field path.
+                            if open.is_none() {
+                                accept_empty_instr_like(grandchild)?;
+                            } else {
+                                handled_field = true;
+                                let Some((instr, in_result, _)) = open.as_mut() else {
+                                    return Err(unsupported());
+                                };
+                                if *in_result {
+                                    return Err(unsupported());
+                                }
+                                instr.push_str(&element_text(grandchild));
                             }
-                            instr.push_str(&element_text(grandchild));
                         }
                         "t" => {
                             if let Some((_, in_result, cached)) = open.as_mut() {
@@ -1971,6 +1980,11 @@ pub(super) fn push_para_parts_with_fields(
                         // zero-px vs omitted (Word rejects non-empty delText
                         // without a del wrapper). Accept empty only.
                         "delText" => accept_empty_del_text(grandchild)?,
+                        // Official (t491): empty delInstrText beside Hello ≡ omitted.
+                        "delInstrText" => accept_empty_instr_like(grandchild)?,
+                        // Official (t491): bare annotationRef beside Hello ≡ omitted
+                        // (no comment chrome on a short Latin Hello).
+                        "annotationRef" => accept_empty_mark(grandchild)?,
                         "sym" | "object" => return Err(unsupported()),
                         _ => return Err(unsupported()),
                     }
@@ -2207,9 +2221,12 @@ pub(super) fn push_run_parts(
                 }
             }
             "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" | "object" | "pict"
-            | "fldChar" | "instrText" => return Err(unsupported()),
+            | "fldChar" => return Err(unsupported()),
             // Official (t480/t481): empty delText is a no-op vs omitted.
             "delText" => accept_empty_del_text(child)?,
+            // Official (t491): empty instrText/delInstrText / bare annotationRef ≡ omitted.
+            "instrText" | "delInstrText" => accept_empty_instr_like(child)?,
+            "annotationRef" => accept_empty_mark(child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -2273,7 +2290,7 @@ pub(super) fn ruby_part(
     })
 }
 
-pub(super) fn parse_omath_para(el: &Element) -> Result<InlinePart, Error> {
+pub(super) fn parse_omath_para(el: &Element) -> Result<Option<InlinePart>, Error> {
     let mut jc = Some(AlignPara::Center);
     let mut om = None;
     for child in el.element_children() {
@@ -2298,13 +2315,16 @@ pub(super) fn parse_omath_para(el: &Element) -> Result<InlinePart, Error> {
             _ => return Err(unsupported()),
         }
     }
-    let om = om.ok_or_else(unsupported)?;
-    Ok(InlinePart::Math {
+    // Official (t491): empty oMathPara (no oMath) beside Hello ≡ omitted.
+    let Some(om) = om else {
+        return Ok(None);
+    };
+    Ok(Some(InlinePart::Math {
         nodes: super::super::math_expr::nodes_of_omath(om),
         display: true,
         jc,
         sz: DEFAULT_SZ,
-    })
+    }))
 }
 
 pub(super) fn parse_on_off(el: &Element, default_when_absent_val: bool) -> Result<bool, Error> {
@@ -2662,6 +2682,25 @@ pub(super) fn accept_empty_del_text(el: &Element) -> Result<(), Error> {
         if local_of(name) != "space" {
             return Err(unsupported());
         }
+    }
+    if !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// Official ExportAsFixedFormat (t491): empty `instrText` / `delInstrText` next to
+/// visible `w:t` (no open field) is typo-identical to omitted. Non-empty text is
+/// not invented away.
+pub(super) fn accept_empty_instr_like(el: &Element) -> Result<(), Error> {
+    accept_empty_del_text(el)
+}
+
+/// Official ExportAsFixedFormat (t491): bare `annotationRef` with no attrs/children
+/// beside Hello is typo-identical to omitted.
+pub(super) fn accept_empty_mark(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() || !el.attrs.is_empty() {
+        return Err(unsupported());
     }
     if !el.text_content().is_empty() {
         return Err(unsupported());
