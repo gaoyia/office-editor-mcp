@@ -635,6 +635,10 @@ pub(super) enum RunBorderKind {
     Dashed,
     /// Official val=dotted: on=sz_twip, off=sz_twip (measured vs line width).
     Dotted,
+    /// Official val=dotDash: (3th/th), (th/th) measured vs line width.
+    DotDash,
+    /// Official val=dotDotDash: (3th/th), (th/th), (th/th) measured vs line width.
+    DotDotDash,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

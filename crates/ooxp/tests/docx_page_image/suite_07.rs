@@ -3841,6 +3841,10 @@ pub(super) fn demo_word_run_bdr_exports() {
             ("val-dotted", r#"<w:bdr w:val="dotted" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("val-dashed-sz8", r#"<w:bdr w:val="dashed" w:sz="8" w:space="1" w:color="auto"/>"#),
             ("val-dotted-sz12", r#"<w:bdr w:val="dotted" w:sz="12" w:space="1" w:color="auto"/>"#),
+            ("val-dotDash", r#"<w:bdr w:val="dotDash" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("val-dotDotDash", r#"<w:bdr w:val="dotDotDash" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("val-dotDash-sz8", r#"<w:bdr w:val="dotDash" w:sz="8" w:space="1" w:color="auto"/>"#),
+            ("val-dotDotDash-sz12", r#"<w:bdr w:val="dotDotDash" w:sz="12" w:space="1" w:color="auto"/>"#),
             ("spc120", r#"<w:spacing w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("spc-20", r#"<w:spacing w:val="-20"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("spc99", r#"<w:spacing w:val="99"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
@@ -3954,8 +3958,8 @@ pub(super) fn demo_word_run_bdr_val_thick_matches_single() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_run_bdr_dashed_dotted_exports() {
-    // Official: dashed/dotted keep the same outer box as single; stroke
-    // cycles measured vs line width (dashed 3w/1w, dotted 1w/1w).
+    // Official: dashed/dotted/dotDash/dotDotDash keep the same outer box as
+    // single; cycles vs line width (3w/1w, 1w/1w, and their combinations).
     let src = create_text("run-bdr-dash-src", "Hello");
     for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
         let plain = replace_document_xml(
@@ -3976,7 +3980,12 @@ pub(super) fn demo_word_run_bdr_dashed_dotted_exports() {
             ),
         );
         let (_, _, s) = decode_png(&export(&single, "page:1").unwrap());
-        for (tag, val) in [("dashed", "dashed"), ("dotted", "dotted")] {
+        for (tag, val) in [
+            ("dashed", "dashed"),
+            ("dotted", "dotted"),
+            ("dotDash", "dotDash"),
+            ("dotDotDash", "dotDotDash"),
+        ] {
             let doc = replace_document_xml(
                 &src,
                 &format!("run-bdr-dash-{tag}-{sz}"),
@@ -3996,7 +4005,7 @@ pub(super) fn demo_word_run_bdr_dashed_dotted_exports() {
 #[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
     // smallCaps spanning Mixed with bdr,
-    // non-single val (except measured thick≡single and dashed|dotted) stay NI.
+    // non-single val (except measured thick/dashed/dotted/dotDash/dotDotDash) stay NI.
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).

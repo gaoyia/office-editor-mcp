@@ -1462,11 +1462,13 @@ pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
     }
     // Official: val=thick ≡ single (solid). val=dashed|dotted reuse the same
     // outer=typo+2*(space+sz) box; stroke cycles measured vs line width
-    // (dashed 3w/1w, dotted 1w/1w). double/wave/dashSmallGap/dotDash* stay NI.
+    // (dashed 3w/1w, dotted 1w/1w). double/wave/dashSmallGap stay NI.
     let kind = match val {
         "single" | "thick" => RunBorderKind::Solid,
         "dashed" => RunBorderKind::Dashed,
         "dotted" => RunBorderKind::Dotted,
+        "dotDash" => RunBorderKind::DotDash,
+        "dotDotDash" => RunBorderKind::DotDotDash,
         _ => return Err(unsupported()),
     };
     let sz_raw = sz.ok_or_else(unsupported)?;
