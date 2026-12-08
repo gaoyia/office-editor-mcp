@@ -1942,42 +1942,76 @@ pub(super) fn parse_style_fill(pkg: &Package, doc_part: &str, shd: &Element) -> 
     }
 }
 
-pub(super) fn parse_border_edge(el: &Element) -> Result<BorderEdge, Error> {
-    if attr_has_theme(el) {
+pub(super) fn parse_border_edge(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<BorderEdge, Error> {
+    // Official ExportAsFixedFormat tblBorders/tcBorders: same themeColor +
+    // thick|outset|inset≡single contract as run bdr / pBdr / pgBorders
+    // (measured t457u zero-pixel theme↔hex / thick↔single).
+    let mut val = None;
+    let mut color = None;
+    let mut theme_color = None;
+    let mut theme_tint = None;
+    let mut theme_shade = None;
+    let mut sz = None;
+    let mut space = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "color" => color = Some(value.as_str()),
+            "themeColor" => theme_color = Some(value.as_str()),
+            "themeTint" => theme_tint = Some(value.as_str()),
+            "themeShade" => theme_shade = Some(value.as_str()),
+            "sz" => sz = Some(value.as_str()),
+            "space" => space = Some(value.as_str()),
+            _ => return Err(unsupported()),
+        }
+    }
+    let val = val.unwrap_or("nil");
+    if val == "nil" || val == "none" {
+        if color.is_some()
+            || theme_color.is_some()
+            || theme_tint.is_some()
+            || theme_shade.is_some()
+            || sz.is_some()
+            || space.is_some()
+        {
+            return Err(unsupported());
+        }
+        return Ok(BorderEdge::off());
+    }
+    if !matches!(val, "single" | "thick" | "outset" | "inset") {
         return Err(unsupported());
     }
-    let val = el.attr_local("val").unwrap_or("nil");
-    match val {
-        "nil" | "none" => Ok(BorderEdge::off()),
-        "single" => {
-            let color = el.attr_local("color").unwrap_or("auto");
-            let rgb = if color.eq_ignore_ascii_case("auto") || color.eq_ignore_ascii_case("000000")
-            {
-                [0, 0, 0]
-            } else {
-                parse_rgb_hex(color)?
-            };
-            let sz = el.attr_local("sz").unwrap_or("4");
-            let sz_eighths: i64 = sz.parse().map_err(|_| unsupported())?;
-            // Official 96 dpi single borders at sz=4 (1/2 pt) and sz=6 (3/4 pt)
-            // are both ~1 px. Thickness beyond the 1 px line is table-line AA
-            // and is not invented.
-            if sz_eighths <= 0 {
-                return Err(unsupported());
-            }
-            Ok(BorderEdge {
-                on: true,
-                color: rgb,
-            })
-        }
-        _ => Err(unsupported()),
+    let sz_raw = sz.unwrap_or("4");
+    let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
+    // Official 96 dpi single/thick/outset/inset at sz=4 (1/2 pt) and sz=6
+    // (3/4 pt) are both ~1 px. Thickness beyond the 1 px line is table-line
+    // AA and is not invented.
+    if sz_eighths <= 0 {
+        return Err(unsupported());
     }
+    if let Some(raw) = space {
+        let space_pt: i64 = raw.parse().map_err(|_| unsupported())?;
+        if space_pt < 0 {
+            return Err(unsupported());
+        }
+    }
+    let rgb = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
+    Ok(BorderEdge {
+        on: true,
+        color: rgb,
+    })
 }
 
-pub(super) fn parse_border_set(el: &Element) -> Result<BorderSet, Error> {
+pub(super) fn parse_border_set(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<BorderSet, Error> {
     let mut set = BorderSet::all_off();
     for b in el.element_children() {
-        let edge = parse_border_edge(b)?;
+        let edge = parse_border_edge(b, theme)?;
         match b.local_name() {
             "top" => set.top = edge,
             "left" | "start" => set.left = edge,
@@ -2119,7 +2153,7 @@ pub(super) fn apply_style_pr(
                 match p.local_name() {
                     "tblBorders" => {
                         if let Some(slot) = borders.as_mut() {
-                            **slot = Some(parse_border_set(p)?);
+                            **slot = Some(parse_border_set(p, Some((pkg, doc_part)))?);
                         }
                     }
                     "shd" => {
@@ -2151,10 +2185,10 @@ pub(super) fn apply_style_pr(
                         }
                     }
                     "tcBorders" => {
-                        // 条件单元格边框本切片不画，避免假称完整；有 theme 时仍 NI。
-                        if p.element_children().any(attr_has_theme) {
-                            return Err(unsupported());
-                        }
+                        // 条件单元格边框本切片不画，避免假称完整。Direct
+                        // tblBorders/tcBorders theme is unlocked via
+                        // parse_border_edge; style tcBorders stay unpainted.
+                        let _ = p;
                     }
                     "tcW" | "tcMar" | "vAlign" | "cnfStyle" | "gridSpan" | "vMerge" | "noWrap"
                     | "textDirection" | "tcFitText" | "hideMark" => {}
@@ -2200,7 +2234,7 @@ pub(super) fn apply_table_style_el(
                             }
                             def.col_band_size = n;
                         }
-                        "tblBorders" => def.borders = Some(parse_border_set(p)?),
+                        "tblBorders" => def.borders = Some(parse_border_set(p, Some((pkg, doc_part)))?),
                         "shd" => def.whole.fill = parse_style_fill(pkg, doc_part, p)?,
                         _ => {}
                     }
@@ -2547,17 +2581,20 @@ pub(super) fn row_span_height(row_heights: &[i64], r0: usize, r1: usize) -> Resu
 
 pub(super) const MAX_TABLE_NEST: u32 = 10;
 
-pub(super) fn parse_cell_borders(el: &Element) -> Result<CellBorderSides, Error> {
+pub(super) fn parse_cell_borders(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<CellBorderSides, Error> {
     let mut sides = CellBorderSides::default();
     for c in el.element_children() {
         match c.local_name() {
-            "top" => sides.top = Some(parse_border_edge(c)?),
-            "left" | "start" => sides.left = Some(parse_border_edge(c)?),
-            "bottom" => sides.bottom = Some(parse_border_edge(c)?),
-            "right" | "end" => sides.right = Some(parse_border_edge(c)?),
+            "top" => sides.top = Some(parse_border_edge(c, theme)?),
+            "left" | "start" => sides.left = Some(parse_border_edge(c, theme)?),
+            "bottom" => sides.bottom = Some(parse_border_edge(c, theme)?),
+            "right" | "end" => sides.right = Some(parse_border_edge(c, theme)?),
             "insideH" | "insideV" => {
                 // 格内内框不是正交四边；官方未单独测量开边，开则仍 NI，nil/none 忽略。
-                if parse_border_edge(c)?.on {
+                if parse_border_edge(c, theme)?.on {
                     return Err(unsupported());
                 }
             }

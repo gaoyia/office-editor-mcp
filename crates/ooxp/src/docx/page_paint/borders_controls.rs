@@ -389,7 +389,7 @@ pub(super) fn parse_plain_table(
                         }
                         "tblBorders" => {
                             saw_borders = true;
-                            borders = parse_border_set(p)?;
+                            borders = parse_border_set(p, Some((pkg, doc_part)))?;
                         }
                         "tblCellMar" => parse_tbl_cell_mar(
                             p,
@@ -785,7 +785,7 @@ pub(super) fn parse_plain_cell(
                                 _ => return Err(unsupported()),
                             });
                         }
-                        "tcBorders" => borders = Some(parse_cell_borders(p)?),
+                        "tcBorders" => borders = Some(parse_cell_borders(p, Some((pkg, doc_part)))?),
                         "tcMar" => return Err(unsupported()),
                         "noWrap" => {
                             // Official on or off is a no-op on a short unwrapped

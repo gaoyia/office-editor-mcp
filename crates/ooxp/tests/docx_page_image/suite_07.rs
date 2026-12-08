@@ -4544,3 +4544,211 @@ pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
         );
     }
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_tbl_tc_borders_theme_color_and_outset_exports() {
+    // Official tblBorders/tcBorders: themeColor accent1 (+tint) match scheme /
+    // theme_fill_tint (tint80=A6BFDD); hlink == auto black; thick|outset|inset == single.
+    let src = themed_empty_table("tbl-bord-theme-src");
+    let pairs = [
+        (
+            "tbl-accent1",
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+        ),
+        (
+            "tbl-accent1-tint80",
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="A6BFDD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="A6BFDD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="A6BFDD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="A6BFDD"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+        ),
+        (
+            "tbl-hlink-auto",
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:themeColor="hlink"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:themeColor="hlink"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:themeColor="hlink"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:themeColor="hlink"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+        ),
+        (
+            "tbl-outset-eq-single",
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+        ),
+        (
+            "tbl-thick-eq-single",
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="thick" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="thick" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="thick" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="thick" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+        ),
+        (
+            "tbl-inset-eq-single",
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="inset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="inset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="inset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="inset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+        ),
+    ];
+    for (tag, theme_xml, hex_xml) in pairs {
+        let doc = rewrite_document_xml(&src, &format!("tblb-theme-{tag}"), |xml| {
+            let start = xml.find("<w:tblBorders>").expect("tblBorders");
+            let end = xml.find("</w:tblBorders>").expect("tblBorders end") + "</w:tblBorders>".len();
+            format!("{}{}{}", &xml[..start], theme_xml, &xml[end..])
+        });
+        let exp = rewrite_document_xml(&src, &format!("tblb-hex-{tag}"), |xml| {
+            let start = xml.find("<w:tblBorders>").expect("tblBorders");
+            let end = xml.find("</w:tblBorders>").expect("tblBorders end") + "</w:tblBorders>".len();
+            format!("{}{}{}", &xml[..start], hex_xml, &xml[end..])
+        });
+        let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+        assert_eq!(a, b, "tblBorders {tag} typo-identical to hex/single");
+    }
+    // tcBorders on first cell with table borders cleared: same theme/outset contract.
+    let cleared = apply_ops(
+        &src,
+        json!([{ "op": "setTableBorders", "id": "table:1", "borders": null }]),
+    );
+    let tc_pairs = [
+        (
+            "tc-accent1",
+            concat!(
+                r#"<w:tcBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"</w:tcBorders>"#,
+            ),
+            concat!(
+                r#"<w:tcBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"</w:tcBorders>"#,
+            ),
+        ),
+        (
+            "tc-outset-eq-single",
+            concat!(
+                r#"<w:tcBorders>"#,
+                r#"<w:top w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"</w:tcBorders>"#,
+            ),
+            concat!(
+                r#"<w:tcBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"</w:tcBorders>"#,
+            ),
+        ),
+    ];
+    for (tag, theme_xml, hex_xml) in tc_pairs {
+        let doc = rewrite_document_xml(&cleared, &format!("tcb-theme-{tag}"), |xml| {
+            xml.replacen("<w:tcPr>", &format!("<w:tcPr>{theme_xml}"), 1)
+        });
+        let exp = rewrite_document_xml(&cleared, &format!("tcb-hex-{tag}"), |xml| {
+            xml.replacen("<w:tcPr>", &format!("<w:tcPr>{hex_xml}"), 1)
+        });
+        let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+        assert_eq!(a, b, "tcBorders {tag} typo-identical to hex/single");
+    }
+}
+
