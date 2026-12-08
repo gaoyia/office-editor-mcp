@@ -884,7 +884,8 @@ pub(super) fn paint_run_bdr(
 ) {
     // Official: solid/dash family pad=space+sz; double pad=space+3*sz;
     // triple pad=space+5*sz; thinThick/thickThin SmallGap pad=space+sz+30;
-    // thinThickThin SmallGap pad=space+sz+60 (outer = typo + 2*pad).
+    // thinThickThin SmallGap pad=space+sz+60; MediumGap 2-band pad=space+2*sz;
+    // MediumGap 3-band pad=space+3*sz (outer = typo + 2*pad). LargeGap stays NI.
     let sz = bdr.sz_twip.max(1);
     let pad = match bdr.kind {
         RunBorderKind::Double => bdr.space_twip.saturating_add(sz.saturating_mul(3)),
@@ -895,6 +896,12 @@ pub(super) fn paint_run_bdr(
         RunBorderKind::ThinThickThinSmallGap => {
             bdr.space_twip.saturating_add(sz).saturating_add(60)
         }
+        RunBorderKind::ThinThickMediumGap | RunBorderKind::ThickThinMediumGap => {
+            bdr.space_twip.saturating_add(sz.saturating_mul(2))
+        }
+        RunBorderKind::ThinThickThinMediumGap => {
+            bdr.space_twip.saturating_add(sz.saturating_mul(3))
+        }
         _ => bdr.space_twip.saturating_add(sz),
     };
     let outer_w = inner_w.saturating_add(pad.saturating_mul(2));
@@ -902,22 +909,23 @@ pub(super) fn paint_run_bdr(
     let th = sz;
     let color = bdr.color;
     // Concentric solid bands: (stroke_twip from outer). Equal-th double/triple
-    // keep gap=th; SmallGap family uses thin=15 gap=15 (measured).
-    let band_strokes: Option<&[i64]> = match bdr.kind {
-        RunBorderKind::Double => Some(&[th, th]),
-        RunBorderKind::Triple => Some(&[th, th, th]),
-        RunBorderKind::ThinThickSmallGap => Some(&[th, 15]),
-        RunBorderKind::ThickThinSmallGap => Some(&[15, th]),
-        RunBorderKind::ThinThickThinSmallGap => Some(&[15, th, 15]),
+    // keep gap=th; SmallGap family uses thin=15 gap=15; MediumGap uses
+    // thin=gap=sz/2 (measured).
+    let thin_med = (sz / 2).max(1);
+    let band: Option<(Vec<i64>, i64)> = match bdr.kind {
+        RunBorderKind::Double => Some((vec![th, th], th)),
+        RunBorderKind::Triple => Some((vec![th, th, th], th)),
+        RunBorderKind::ThinThickSmallGap => Some((vec![th, 15], 15)),
+        RunBorderKind::ThickThinSmallGap => Some((vec![15, th], 15)),
+        RunBorderKind::ThinThickThinSmallGap => Some((vec![15, th, 15], 15)),
+        RunBorderKind::ThinThickMediumGap => Some((vec![th, thin_med], thin_med)),
+        RunBorderKind::ThickThinMediumGap => Some((vec![thin_med, th], thin_med)),
+        RunBorderKind::ThinThickThinMediumGap => {
+            Some((vec![thin_med, th, thin_med], thin_med))
+        }
         _ => None,
     };
-    if let Some(strokes) = band_strokes {
-        let gap = match bdr.kind {
-            RunBorderKind::ThinThickSmallGap
-            | RunBorderKind::ThickThinSmallGap
-            | RunBorderKind::ThinThickThinSmallGap => 15i64,
-            _ => th, // double/triple: gap=sz
-        };
+    if let Some((strokes, gap)) = band {
         let mut inset = 0i64;
         for (i, &stroke) in strokes.iter().enumerate() {
             let iw = outer_w.saturating_sub(inset.saturating_mul(2));
@@ -1009,7 +1017,10 @@ fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i
         | RunBorderKind::Triple
         | RunBorderKind::ThinThickSmallGap
         | RunBorderKind::ThickThinSmallGap
-        | RunBorderKind::ThinThickThinSmallGap => None, // concentric solids above
+        | RunBorderKind::ThinThickThinSmallGap
+        | RunBorderKind::ThinThickMediumGap
+        | RunBorderKind::ThickThinMediumGap
+        | RunBorderKind::ThinThickThinMediumGap => None, // concentric solids above
     }
 }
 

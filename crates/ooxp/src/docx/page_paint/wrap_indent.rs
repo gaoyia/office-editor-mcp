@@ -657,6 +657,15 @@ pub(super) enum RunBorderKind {
     /// Official val=thinThickThinSmallGap: pad=space+sz+60; thin=15, gap=15,
     /// thick=sz, gap=15, thin=15 (twip; measured extra_pad=60).
     ThinThickThinSmallGap,
+    /// Official val=thinThickMediumGap: pad=space+2*sz; outer thick=sz, gap=sz/2,
+    /// inner thin=sz/2 (twip; measured extra_pad=sz vs single @96dpi A4 / 288dpi bands).
+    ThinThickMediumGap,
+    /// Official val=thickThinMediumGap: pad=space+2*sz; outer thin=sz/2, gap=sz/2,
+    /// inner thick=sz (twip; measured).
+    ThickThinMediumGap,
+    /// Official val=thinThickThinMediumGap: pad=space+3*sz; thin=sz/2, gap=sz/2,
+    /// thick=sz, gap=sz/2, thin=sz/2 (twip; measured extra_pad=2*sz). LargeGap stays NI.
+    ThinThickThinMediumGap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
