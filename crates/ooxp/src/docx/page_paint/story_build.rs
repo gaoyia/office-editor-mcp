@@ -2039,8 +2039,16 @@ pub(super) fn push_para_parts_with_fields(
                         | "commentRangeEnd"
                         | "moveFromRangeStart"
                         | "moveFromRangeEnd"
+                        | "moveToRangeStart"
+                        | "moveToRangeEnd"
                         | "customXmlInsRangeStart"
-                        | "customXmlInsRangeEnd" => accept_range_mark_noop(grandchild)?,
+                        | "customXmlInsRangeEnd"
+                        | "customXmlDelRangeStart"
+                        | "customXmlDelRangeEnd"
+                        | "customXmlMoveFromRangeStart"
+                        | "customXmlMoveFromRangeEnd"
+                        | "customXmlMoveToRangeStart"
+                        | "customXmlMoveToRangeEnd" => accept_range_mark_noop(grandchild)?,
                         "sym" => return Err(unsupported()),
                         _ => return Err(unsupported()),
                     }
@@ -2296,8 +2304,16 @@ pub(super) fn push_run_parts(
             | "commentRangeEnd"
             | "moveFromRangeStart"
             | "moveFromRangeEnd"
+            | "moveToRangeStart"
+            | "moveToRangeEnd"
             | "customXmlInsRangeStart"
-            | "customXmlInsRangeEnd" => accept_range_mark_noop(child)?,
+            | "customXmlInsRangeEnd"
+            | "customXmlDelRangeStart"
+            | "customXmlDelRangeEnd"
+            | "customXmlMoveFromRangeStart"
+            | "customXmlMoveFromRangeEnd"
+            | "customXmlMoveToRangeStart"
+            | "customXmlMoveToRangeEnd" => accept_range_mark_noop(child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -2840,7 +2856,7 @@ pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
 }
 
 /// Official ExportAsFixedFormat (t496): proofErr / bookmarkStart|End /
-/// commentRangeStart|End / moveFromRangeStart|End / customXmlInsRangeStart|End
+/// commentRangeStart|End / moveFrom|ToRangeStart|End / customXml Ins|Del|Move* RangeStart|End
 /// with no element children beside Hello are zero-px vs omitted. Attribute
 /// values are accepted but not interpreted (no comment chrome / move paint).
 pub(super) fn accept_range_mark_noop(el: &Element) -> Result<(), Error> {
@@ -2875,14 +2891,21 @@ pub(super) fn accept_range_mark_noop(el: &Element) -> Result<(), Error> {
                     saw_name = true;
                 }
             }
-            "bookmarkEnd" | "commentRangeStart" | "commentRangeEnd" | "moveFromRangeEnd"
-            | "customXmlInsRangeEnd" => {
+            "bookmarkEnd"
+            | "commentRangeStart"
+            | "commentRangeEnd"
+            | "moveFromRangeEnd"
+            | "moveToRangeEnd"
+            | "customXmlInsRangeEnd"
+            | "customXmlDelRangeEnd"
+            | "customXmlMoveFromRangeEnd"
+            | "customXmlMoveToRangeEnd" => {
                 if local != "id" || value.is_empty() {
                     return Err(unsupported());
                 }
                 saw_id = true;
             }
-            "moveFromRangeStart" => {
+            "moveFromRangeStart" | "moveToRangeStart" => {
                 if !matches!(local, "id" | "name") || value.is_empty() {
                     return Err(unsupported());
                 }
@@ -2893,7 +2916,10 @@ pub(super) fn accept_range_mark_noop(el: &Element) -> Result<(), Error> {
                     saw_name = true;
                 }
             }
-            "customXmlInsRangeStart" => {
+            "customXmlInsRangeStart"
+            | "customXmlDelRangeStart"
+            | "customXmlMoveFromRangeStart"
+            | "customXmlMoveToRangeStart" => {
                 if !matches!(local, "id" | "author" | "date") || value.is_empty() {
                     return Err(unsupported());
                 }
@@ -2906,15 +2932,24 @@ pub(super) fn accept_range_mark_noop(el: &Element) -> Result<(), Error> {
     }
     match el.local_name() {
         "proofErr" if !saw_type => return Err(unsupported()),
-        "bookmarkStart" | "moveFromRangeStart" if !(saw_id && saw_name) => {
+        "bookmarkStart" | "moveFromRangeStart" | "moveToRangeStart"
+            if !(saw_id && saw_name) =>
+        {
             return Err(unsupported())
         }
         "bookmarkEnd"
         | "commentRangeStart"
         | "commentRangeEnd"
         | "moveFromRangeEnd"
+        | "moveToRangeEnd"
         | "customXmlInsRangeEnd"
+        | "customXmlDelRangeEnd"
+        | "customXmlMoveFromRangeEnd"
+        | "customXmlMoveToRangeEnd"
         | "customXmlInsRangeStart"
+        | "customXmlDelRangeStart"
+        | "customXmlMoveFromRangeStart"
+        | "customXmlMoveToRangeStart"
             if !saw_id =>
         {
             return Err(unsupported())

@@ -5754,3 +5754,37 @@ pub(super) fn demo_word_ptab_leaders_and_range_marks_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_inrun_moveto_customxml_range_marks_exports() {
+    // Official (t497): in-run moveToRange / customXmlDelRange /
+    // customXmlMoveFromRange / customXmlMoveToRange markers beside Hello ≡ omitted.
+    let src = create_text("t497-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        (
+            "moveTo-inrun",
+            r#"<w:moveToRangeStart w:id="0" w:name="move2"/><w:t>Hello</w:t><w:moveToRangeEnd w:id="0"/>"#,
+        ),
+        (
+            "cxDel-inrun",
+            r#"<w:customXmlDelRangeStart w:id="0" w:author="a" w:date="2020-01-01T00:00:00Z"/><w:t>Hello</w:t><w:customXmlDelRangeEnd w:id="0"/>"#,
+        ),
+        (
+            "cxMvFrom-inrun",
+            r#"<w:customXmlMoveFromRangeStart w:id="0" w:author="a" w:date="2020-01-01T00:00:00Z"/><w:t>Hello</w:t><w:customXmlMoveFromRangeEnd w:id="0"/>"#,
+        ),
+        (
+            "cxMvTo-inrun",
+            r#"<w:customXmlMoveToRangeStart w:id="0" w:author="a" w:date="2020-01-01T00:00:00Z"/><w:t>Hello</w:t><w:customXmlMoveToRangeEnd w:id="0"/>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t497-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+
