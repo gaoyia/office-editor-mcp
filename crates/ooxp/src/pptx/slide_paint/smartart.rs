@@ -1,0 +1,962 @@
+fn paint_frame(
+    pkg: &Package,
+    slide_part: &str,
+    frame: &Element,
+    chain: &[super::layout_check::GroupXfrm],
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let Some(xfrm) = frame.child_by_local("xfrm") else {
+        return Err(unsupported());
+    };
+    let (x, y, cx, cy) = map_box(xfrm, chain);
+    let (x, y, w, h) = (
+        emu_px(x, dpi),
+        emu_px(y, dpi),
+        emu_px(cx, dpi),
+        emu_px(cy, dpi),
+    );
+    if w <= 0 || h <= 0 {
+        return Err(unsupported());
+    }
+    let Some(data) = frame
+        .child_by_local("graphic")
+        .and_then(|graphic| graphic.child_by_local("graphicData"))
+    else {
+        return Err(unsupported());
+    };
+    let uri = data.attr("uri").or_else(|| data.attr_local("uri"));
+    if uri.is_some_and(|u| u.trim_end_matches('/') == crate::chart::CHARTEX_NS) {
+        if let Some(chart) = data.child_by_local("chart") {
+            paint_chartex(pkg, slide_part, chart, rgb, width, height, x, y, w, h, dpi);
+        }
+        return Ok(());
+    }
+    if let Some(chart) = data.child_by_local("chart") {
+        return paint_chart(pkg, slide_part, chart, rgb, width, height, x, y, w, h, dpi);
+    }
+    if let Some(tbl) = data.child_by_local("tbl") {
+        paint_table(pkg, slide_part, tbl, rgb, width, height, x, y, dpi)?;
+        return Ok(());
+    }
+    let uri = data.attr("uri").or_else(|| data.attr_local("uri"));
+    if uri.is_some_and(super::ole::is_ole_uri) {
+        if let Some(pic) = super::ole::preview_pic(frame) {
+            return blit_pic(pkg, slide_part, pic, chain, rgb, width, height, dpi);
+        }
+        return Err(unsupported());
+    }
+    if uri.is_some_and(crate::smartart::is_diagram_uri) {
+        paint_smartart(pkg, slide_part, frame, rgb, width, height, dpi, x, y, w, h);
+        return Ok(());
+    }
+    Err(unsupported())
+}
+
+fn paint_smartart(
+    pkg: &Package,
+    slide_part: &str,
+    frame: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) {
+    let ids = crate::smartart::rel_ids(frame);
+    let Some(dm) = ids.dm.filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let Ok(data_part) = crate::opc::resolve_id(pkg, slide_part, &dm) else {
+        return;
+    };
+    if paint_smartart_cache(
+        pkg, slide_part, &data_part, rgb, width, height, dpi, x, y, w, h,
+    ) {
+        return;
+    }
+    let Ok(bytes) = pkg.get(&data_part) else {
+        return;
+    };
+    let Ok(doc) = crate::xml::parse(bytes) else {
+        return;
+    };
+    let nodes = smartart_nodes(&doc.root);
+    if nodes.is_empty() || w <= 0 || h <= 0 {
+        return;
+    };
+    let fill = theme_accent1(pkg).unwrap_or([0x4F, 0x81, 0xBD]);
+    let stroke = theme_scheme(pkg, "lt1").unwrap_or([255, 255, 255]);
+    let fonts = minor_fonts(pkg);
+    let layout = ids
+        .lo
+        .as_deref()
+        .and_then(|lo| crate::smartart::unique_id_of(pkg, slide_part, lo))
+        .as_deref()
+        .and_then(crate::smartart::family_of)
+        .unwrap_or(crate::smartart::LayoutKind::List);
+    let boxes = match layout {
+        crate::smartart::LayoutKind::Org => smartart_org_boxes(&nodes, x, y, w, h),
+        crate::smartart::LayoutKind::Cycle => smartart_cycle_boxes(nodes.len(), x, y, w, h),
+        crate::smartart::LayoutKind::List => smartart_snake_boxes(nodes.len(), x, y, w, h),
+    };
+    if matches!(layout, crate::smartart::LayoutKind::Org) {
+        paint_smartart_org_links(rgb, width, height, &nodes, &boxes, fill);
+    }
+    if matches!(layout, crate::smartart::LayoutKind::Cycle) {
+        paint_smartart_cycle_arrows(rgb, width, height, &boxes, fill);
+    }
+    let ellipse = matches!(layout, crate::smartart::LayoutKind::Cycle);
+    for (node, (bx, by, bw, bh)) in nodes.iter().zip(boxes) {
+        paint_smartart_node(
+            rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, 3, ellipse, &node.text, &fonts,
+        );
+    }
+}
+
+fn theme_scheme(pkg: &Package, name: &str) -> Option<[u8; 3]> {
+    let bytes = pkg.get("/ppt/theme/theme1.xml").ok()?;
+    let doc = crate::xml::parse(bytes).ok()?;
+    theme_color(&doc.root, name)
+}
+
+fn paint_smartart_cache(
+    pkg: &Package,
+    slide_part: &str,
+    data_part: &str,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    frame_x: i32,
+    frame_y: i32,
+    frame_w: i32,
+    frame_h: i32,
+) -> bool {
+    let Ok(caches) = crate::smartart::collect_drawing_caches(pkg, slide_part, data_part) else {
+        return false;
+    };
+    let mut painted = false;
+    for part in caches {
+        let Ok(bytes) = pkg.get(&part) else {
+            continue;
+        };
+        let Ok(doc) = crate::xml::parse(bytes) else {
+            continue;
+        };
+        if paint_smartart_sp_tree(
+            pkg, &doc.root, rgb, width, height, dpi, frame_x, frame_y, frame_w, frame_h,
+        ) {
+            painted = true;
+        }
+    }
+    painted
+}
+
+fn paint_smartart_sp_tree(
+    pkg: &Package,
+    root: &Element,
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    frame_x: i32,
+    frame_y: i32,
+    frame_w: i32,
+    frame_h: i32,
+) -> bool {
+    let Some(tree) = find_local_named(root, "spTree") else {
+        return false;
+    };
+    let group = tree
+        .child_by_local("grpSpPr")
+        .and_then(|el| el.child_by_local("xfrm"));
+    let (ch_off_x, ch_off_y, ch_ext_cx, ch_ext_cy) =
+        group.map(xfrm_child_space).unwrap_or((0, 0, 0, 0));
+    let fonts = minor_fonts(pkg);
+    let mut painted = false;
+    for el in tree.element_children() {
+        let name = el.local_name();
+        if name != "sp" && name != "cxnSp" {
+            continue;
+        }
+        let Some(sp_pr) = el.child_by_local("spPr") else {
+            continue;
+        };
+        let Some(xfrm) = sp_pr.child_by_local("xfrm") else {
+            continue;
+        };
+        let (bx, by, bw, bh) = map_dsp_box(
+            xfrm, ch_off_x, ch_off_y, ch_ext_cx, ch_ext_cy, frame_x, frame_y, frame_w, frame_h, dpi,
+        );
+        if bw <= 0 || bh <= 0 {
+            continue;
+        }
+        if name == "cxnSp" {
+            let color = sp_pr
+                .child_by_local("ln")
+                .and_then(|ln| solid_or_scheme(pkg, ln))
+                .unwrap_or([0x59, 0x59, 0x59]);
+            paint_smartart_line(
+                rgb,
+                width,
+                height,
+                bx + bw / 2,
+                by,
+                bx + bw / 2,
+                by + bh,
+                color,
+            );
+            painted = true;
+            continue;
+        }
+        let fill = sp_pr
+            .child_by_local("solidFill")
+            .and_then(|el| solid_or_scheme(pkg, el))
+            .or_else(|| theme_accent1(pkg))
+            .unwrap_or([0x4F, 0x81, 0xBD]);
+        let (stroke, stroke_px) = match sp_pr.child_by_local("ln") {
+            Some(ln) => {
+                let color = solid_or_scheme(pkg, ln).unwrap_or([255, 255, 255]);
+                let w = ln
+                    .attr("w")
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .map(|emu| emu_px(emu, dpi).max(1))
+                    .unwrap_or(3);
+                (color, w)
+            }
+            None => ([255, 255, 255], 0),
+        };
+        let prst = sp_pr
+            .child_by_local("prstGeom")
+            .and_then(|el| el.attr("prst"))
+            .unwrap_or("roundRect");
+        let ellipse = prst == "ellipse" || prst == "oval";
+        let square = prst == "rect";
+        let text = dsp_shape_text(el);
+        paint_smartart_node_ex(
+            rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, stroke_px, ellipse, square,
+            &text, &fonts,
+        );
+        painted = true;
+    }
+    painted
+}
+
+fn find_local_named<'a>(root: &'a Element, local: &str) -> Option<&'a Element> {
+    if root.local_name() == local {
+        return Some(root);
+    }
+    ink_descendants(root)
+        .into_iter()
+        .find(|el| el.local_name() == local)
+}
+
+fn xfrm_child_space(xfrm: &Element) -> (i64, i64, i64, i64) {
+    let ch_off = xfrm.child_by_local("chOff");
+    let ch_ext = xfrm.child_by_local("chExt");
+    (
+        attr_i64(ch_off, "x").unwrap_or(0),
+        attr_i64(ch_off, "y").unwrap_or(0),
+        attr_i64(ch_ext, "cx").unwrap_or(0),
+        attr_i64(ch_ext, "cy").unwrap_or(0),
+    )
+}
+
+fn attr_i64(el: Option<&Element>, name: &str) -> Option<i64> {
+    el.and_then(|e| e.attr(name))?.parse().ok()
+}
+
+fn map_dsp_box(
+    xfrm: &Element,
+    ch_off_x: i64,
+    ch_off_y: i64,
+    ch_ext_cx: i64,
+    ch_ext_cy: i64,
+    frame_x: i32,
+    frame_y: i32,
+    frame_w: i32,
+    frame_h: i32,
+    dpi: RenderDpi,
+) -> (i32, i32, i32, i32) {
+    let off = xfrm.child_by_local("off");
+    let ext = xfrm.child_by_local("ext");
+    let ox = attr_i64(off, "x").unwrap_or(0);
+    let oy = attr_i64(off, "y").unwrap_or(0);
+    let cx = attr_i64(ext, "cx").unwrap_or(0);
+    let cy = attr_i64(ext, "cy").unwrap_or(0);
+    if ch_ext_cx > 0 && ch_ext_cy > 0 {
+        let x = frame_x
+            + ((ox - ch_off_x) as f64 * f64::from(frame_w) / ch_ext_cx as f64).round() as i32;
+        let y = frame_y
+            + ((oy - ch_off_y) as f64 * f64::from(frame_h) / ch_ext_cy as f64).round() as i32;
+        let w = (cx as f64 * f64::from(frame_w) / ch_ext_cx as f64).round() as i32;
+        let h = (cy as f64 * f64::from(frame_h) / ch_ext_cy as f64).round() as i32;
+        (x, y, w.max(1), h.max(1))
+    } else {
+        (
+            frame_x + emu_px(ox, dpi),
+            frame_y + emu_px(oy, dpi),
+            emu_px(cx, dpi).max(1),
+            emu_px(cy, dpi).max(1),
+        )
+    }
+}
+
+fn solid_or_scheme(pkg: &Package, el: &Element) -> Option<[u8; 3]> {
+    if let Some(color) = opaque_rgb(el) {
+        return Some(color);
+    }
+    let solid = if el.local_name() == "solidFill" {
+        Some(el)
+    } else {
+        el.child_by_local("solidFill")
+    };
+    let fill = solid.or(Some(el))?;
+    if let Some(color) = opaque_rgb(fill) {
+        return Some(color);
+    }
+    let scheme = fill
+        .child_by_local("schemeClr")
+        .and_then(|c| c.attr("val"))?;
+    theme_scheme(pkg, scheme)
+}
+
+fn dsp_shape_text(sp: &Element) -> String {
+    let Some(tx) = sp.child_by_local("txBody") else {
+        return String::new();
+    };
+    let mut text = String::new();
+    for el in ink_descendants(tx) {
+        if el.local_name() == "t" {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&el.text_content());
+        }
+    }
+    text
+}
+
+fn paint_smartart_node(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    fill: [u8; 3],
+    stroke: [u8; 3],
+    stroke_px: i32,
+    ellipse: bool,
+    text: &str,
+    fonts: &MinorFonts,
+) {
+    paint_smartart_node_ex(
+        rgb, width, height, dpi, bx, by, bw, bh, fill, stroke, stroke_px, ellipse, false, text,
+        fonts,
+    );
+}
+
+fn paint_smartart_node_ex(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dpi: RenderDpi,
+    bx: i32,
+    by: i32,
+    bw: i32,
+    bh: i32,
+    fill: [u8; 3],
+    stroke: [u8; 3],
+    stroke_px: i32,
+    ellipse: bool,
+    square: bool,
+    text: &str,
+    fonts: &MinorFonts,
+) {
+    if bw <= 0 || bh <= 0 {
+        return;
+    }
+    if ellipse {
+        fill_smartart_ellipse(rgb, width, height, bx, by, bw, bh, fill, stroke, stroke_px);
+    } else {
+        let radius = if square {
+            0
+        } else {
+            ((bw.min(bh) as f64) * 16667.0 / 100_000.0).round() as i32
+        };
+        fill_round(
+            rgb,
+            width,
+            height,
+            bx,
+            by,
+            bw,
+            bh,
+            bx + bw,
+            by + bh,
+            radius.max(0),
+            0,
+            RgbaFill {
+                color: fill,
+                alpha: 255,
+                on: true,
+            },
+            None,
+        );
+        if stroke_px > 0 {
+            stroke_smartart_round(
+                rgb,
+                width,
+                height,
+                bx,
+                by,
+                bw,
+                bh,
+                radius.max(0),
+                stroke_px,
+                stroke,
+            );
+        }
+    }
+    if text.is_empty() {
+        return;
+    }
+    // Official body text occupies about 40% of the node height, not the full inner box.
+    let pad = ((bh.min(bw) as f64) * 0.28).round() as i32;
+    let pad = pad.max(stroke_px.max(2) + 2);
+    let inner_w = (bw - pad * 2).max(1);
+    let inner_h = (bh - pad * 2).max(1);
+    let mut pt = 65.0_f64;
+    let mut line = smartart_text_line(text, pt, dpi, fonts);
+    while pt > 8.0 {
+        if piece_width(&line, text) <= f64::from(inner_w) && line_em(&line) <= f64::from(inner_h) {
+            break;
+        }
+        pt -= 1.0;
+        line = smartart_text_line(text, pt, dpi, fonts);
+    }
+    paint_text_block(
+        &[line],
+        bx + pad,
+        by + pad,
+        bx + bw - pad,
+        by + bh - pad,
+        "ctr",
+        false,
+        rgb,
+        width,
+        height,
+    );
+}
+
+fn smartart_text_line(text: &str, pt: f64, dpi: RenderDpi, fonts: &MinorFonts) -> TextLine {
+    TextLine {
+        text: text.to_string(),
+        px: dpi.pt_to_px_font(pt) as f32,
+        bold: false,
+        italic: false,
+        color: [255, 255, 255],
+        latin: fonts.latin.clone(),
+        ea: fonts.ea.clone(),
+        cs: String::new(),
+        sym: String::new(),
+        lang: "zh-CN".to_string(),
+        align: "ctr".to_string(),
+        space_before: 0.0,
+        space_after: 0.0,
+        margin_left: 0.0,
+        first_indent: 0.0,
+        hang_bullet: String::new(),
+        alpha: 255,
+        spc_px: 0.0,
+        small_cap_px: 0.0,
+        small_cap: Vec::new(),
+        baseline_dy: 0.0,
+    }
+}
+
+fn stroke_smartart_round(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    radius: i32,
+    stroke_px: i32,
+    color: [u8; 3],
+) {
+    let inset = stroke_px.max(1);
+    if w <= inset * 2 || h <= inset * 2 {
+        return;
+    }
+    let inner_r = (radius - inset).max(0);
+    for py in y..y + h {
+        for px in x..x + w {
+            if !inside_round(px, py, x, y, w, h, radius) {
+                continue;
+            }
+            if inside_round(
+                px,
+                py,
+                x + inset,
+                y + inset,
+                w - inset * 2,
+                h - inset * 2,
+                inner_r,
+            ) {
+                continue;
+            }
+            blend(rgb, width, height, px, py, color, 255);
+        }
+    }
+}
+
+fn fill_smartart_ellipse(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    fill: [u8; 3],
+    stroke: [u8; 3],
+    stroke_px: i32,
+) {
+    let cx = f64::from(x) + f64::from(w) * 0.5;
+    let cy = f64::from(y) + f64::from(h) * 0.5;
+    let rx = f64::from(w) * 0.5;
+    let ry = f64::from(h) * 0.5;
+    if rx <= 0.0 || ry <= 0.0 {
+        return;
+    }
+    let inner_rx = (rx - f64::from(stroke_px.max(0))).max(0.0);
+    let inner_ry = (ry - f64::from(stroke_px.max(0))).max(0.0);
+    for py in y..y + h {
+        for px in x..x + w {
+            let dx = (f64::from(px) + 0.5 - cx) / rx;
+            let dy = (f64::from(py) + 0.5 - cy) / ry;
+            if dx * dx + dy * dy > 1.0 {
+                continue;
+            }
+            let color = if stroke_px > 0 && inner_rx > 0.0 && inner_ry > 0.0 {
+                let ix = (f64::from(px) + 0.5 - cx) / inner_rx;
+                let iy = (f64::from(py) + 0.5 - cy) / inner_ry;
+                if ix * ix + iy * iy > 1.0 {
+                    stroke
+                } else {
+                    fill
+                }
+            } else {
+                fill
+            };
+            blend(rgb, width, height, px, py, color, 255);
+        }
+    }
+}
+
+fn paint_smartart_line(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    color: [u8; 3],
+) {
+    if x0 == x1 {
+        let (ya, yb) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+        for y in ya..=yb {
+            for dx in -1..=1 {
+                blend(rgb, width, height, x0 + dx, y, color, 255);
+            }
+        }
+        return;
+    }
+    if y0 == y1 {
+        let (xa, xb) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
+        for x in xa..=xb {
+            for dy in -1..=1 {
+                blend(rgb, width, height, x, y0 + dy, color, 255);
+            }
+        }
+    }
+}
+
+struct SmartArtNode {
+    model_id: String,
+    parent: Option<String>,
+    text: String,
+    asst: bool,
+}
+
+fn smartart_nodes(root: &Element) -> Vec<SmartArtNode> {
+    let mut out = Vec::new();
+    for pt in ink_descendants(root) {
+        if pt.local_name() != "pt" {
+            continue;
+        }
+        let typ = pt.attr("type").unwrap_or("");
+        if typ == "doc" || typ == "pres" || typ == "parTrans" || typ == "sibTrans" {
+            continue;
+        }
+        let Some(model_id) = pt.attr("modelId") else {
+            continue;
+        };
+        let mut text = String::new();
+        for el in ink_descendants(pt) {
+            if el.local_name() == "t" {
+                text.push_str(&el.text_content());
+            }
+        }
+        out.push(SmartArtNode {
+            model_id: model_id.to_string(),
+            parent: None,
+            text,
+            asst: typ == "asst",
+        });
+    }
+    let mut parent_of = std::collections::HashMap::<String, String>::new();
+    for cxn in ink_descendants(root) {
+        if cxn.local_name() != "cxn" {
+            continue;
+        }
+        let Some(src) = cxn.attr("srcId") else {
+            continue;
+        };
+        let Some(dest) = cxn.attr("destId") else {
+            continue;
+        };
+        if out.iter().any(|n| n.model_id == src) {
+            parent_of.insert(dest.to_string(), src.to_string());
+        }
+    }
+    for node in &mut out {
+        node.parent = parent_of.get(&node.model_id).cloned();
+    }
+    out
+}
+
+fn smartart_snake_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let cols = (n as f64).sqrt().ceil() as usize;
+    let cols = cols.max(1);
+    let rows = n.div_ceil(cols);
+    let pad_y = ((h as f64) * 25.0 / 300.0).round() as i32;
+    let gap = ((w.min(h) as f64) * 17.0 / 300.0).round() as i32;
+    let inner_h = (h - pad_y * 2).max(1);
+    let box_h = (((inner_h - gap * (rows as i32 - 1).max(0)) as f64) / rows as f64).round() as i32;
+    let box_w = (((w - gap * (cols as i32 - 1).max(0)) as f64) / cols as f64).round() as i32;
+    let box_h = box_h.max(1);
+    let box_w = box_w.max(1);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let r = i / cols;
+        let c = i % cols;
+        let row_count = if r + 1 == rows { n - r * cols } else { cols };
+        let row_w = row_count as i32 * box_w + (row_count as i32 - 1) * gap;
+        let ox = if row_count < cols {
+            x + (w - row_w) / 2
+        } else {
+            x
+        };
+        out.push((
+            ox + c as i32 * (box_w + gap),
+            y + pad_y + r as i32 * (box_h + gap),
+            box_w,
+            box_h,
+        ));
+    }
+    out
+}
+
+fn smartart_has_child(nodes: &[SmartArtNode], i: usize) -> bool {
+    nodes
+        .iter()
+        .any(|c| c.parent.as_deref() == Some(nodes[i].model_id.as_str()))
+}
+
+fn smartart_asst_leaf(nodes: &[SmartArtNode], i: usize) -> bool {
+    nodes[i].asst && !smartart_has_child(nodes, i)
+}
+
+fn smartart_org_boxes(
+    nodes: &[SmartArtNode],
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Vec<(i32, i32, i32, i32)> {
+    let n = nodes.len();
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let id_at: std::collections::HashMap<&str, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.model_id.as_str(), i))
+        .collect();
+    let mut depth = vec![0usize; n];
+    for i in 0..n {
+        if smartart_asst_leaf(nodes, i) {
+            continue;
+        }
+        let mut d = 0;
+        let mut cur = nodes[i].parent.as_deref();
+        let mut guard = 0;
+        while let Some(p) = cur {
+            if let Some(&pi) = id_at.get(p) {
+                if !smartart_asst_leaf(nodes, pi) {
+                    d += 1;
+                }
+                cur = nodes[pi].parent.as_deref();
+            } else {
+                break;
+            }
+            guard += 1;
+            if guard > n {
+                break;
+            }
+        }
+        depth[i] = d;
+    }
+    let regular: Vec<usize> = (0..n).filter(|&i| !smartart_asst_leaf(nodes, i)).collect();
+    let max_depth = regular.iter().map(|&i| depth[i]).max().unwrap_or(0);
+    let mut band_after = vec![false; max_depth + 1];
+    for i in 0..n {
+        if !smartart_asst_leaf(nodes, i) {
+            continue;
+        }
+        let pd = nodes[i]
+            .parent
+            .as_deref()
+            .and_then(|p| id_at.get(p).copied())
+            .map(|pi| depth[pi])
+            .unwrap_or(0);
+        if pd < band_after.len() {
+            band_after[pd] = true;
+        }
+    }
+    let mut row_of_depth = vec![0usize; max_depth + 1];
+    let mut row = 0usize;
+    for d in 0..=max_depth {
+        row_of_depth[d] = row;
+        row += 1;
+        if band_after[d] {
+            row += 1;
+        }
+    }
+    let rows = row.max(1);
+    let mut row_counts = vec![0i32; rows];
+    for &i in &regular {
+        row_counts[row_of_depth[depth[i]]] += 1;
+    }
+    let max_cols = row_counts.iter().copied().max().unwrap_or(1).max(1);
+    let pad_y = ((h as f64) * 25.0 / 300.0).round() as i32;
+    let gap = ((w.min(h) as f64) * 17.0 / 300.0).round() as i32;
+    let inner_h = (h - pad_y * 2).max(1);
+    let box_h = (((inner_h - gap * (rows as i32 - 1).max(0)) as f64) / rows as f64).round() as i32;
+    let box_w = (((w - gap * (max_cols - 1).max(0)) as f64) / max_cols as f64).round() as i32;
+    let box_h = box_h.max(1);
+    let box_w = box_w.max(1);
+    let mut row_index = vec![0i32; rows];
+    let mut out = vec![(0, 0, 0, 0); n];
+    for &i in &regular {
+        let r = row_of_depth[depth[i]];
+        let c = row_index[r];
+        row_index[r] += 1;
+        let row_count = row_counts[r];
+        let row_w = row_count * box_w + (row_count - 1) * gap;
+        let ox = x + (w - row_w) / 2;
+        out[i] = (
+            ox + c * (box_w + gap),
+            y + pad_y + r as i32 * (box_h + gap),
+            box_w,
+            box_h,
+        );
+    }
+    let mut asst_counts: std::collections::HashMap<usize, i32> = std::collections::HashMap::new();
+    let mut asst_index: std::collections::HashMap<usize, i32> = std::collections::HashMap::new();
+    for i in 0..n {
+        if !smartart_asst_leaf(nodes, i) {
+            continue;
+        }
+        let pi = nodes[i]
+            .parent
+            .as_deref()
+            .and_then(|p| id_at.get(p).copied())
+            .unwrap_or(0);
+        *asst_counts.entry(pi).or_insert(0) += 1;
+    }
+    for i in 0..n {
+        if !smartart_asst_leaf(nodes, i) {
+            continue;
+        }
+        let pi = nodes[i]
+            .parent
+            .as_deref()
+            .and_then(|p| id_at.get(p).copied())
+            .unwrap_or(0);
+        let k = *asst_counts.get(&pi).unwrap_or(&1);
+        let j = asst_index.entry(pi).or_insert(0);
+        let idx = *j;
+        *j += 1;
+        let (px, _py, pw, _ph) = out[pi];
+        let parent_cx = px + pw / 2;
+        let pd = depth.get(pi).copied().unwrap_or(0);
+        let band_row = row_of_depth.get(pd).copied().unwrap_or(0) + 1;
+        let band_y = y + pad_y + band_row as i32 * (box_h + gap);
+        let total_w = k * box_w + (k - 1) * gap;
+        let mut start_x = parent_cx - gap - total_w;
+        if start_x < x {
+            start_x = x;
+        }
+        out[i] = (start_x + idx * (box_w + gap), band_y, box_w, box_h);
+    }
+    out
+}
+
+fn smartart_cycle_boxes(n: usize, x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    if n == 0 || w <= 0 || h <= 0 {
+        return Vec::new();
+    }
+    let pad = ((w.min(h) as f64) * 12.0 / 300.0).round() as i32;
+    let size = (((w.min(h) as f64) * 0.28).round() as i32).max(8);
+    let cx = f64::from(x) + f64::from(w) * 0.5;
+    let cy = f64::from(y) + f64::from(h) * 0.5;
+    let radius = (f64::from(w.min(h)) * 0.5 - f64::from(size) * 0.5 - f64::from(pad)).max(0.0);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        // stAng=0 in DrawingML starts at 3 o'clock; first official cycle node is at the top.
+        let ang = -std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU * (i as f64) / (n as f64);
+        let bx = (cx + radius * ang.cos() - f64::from(size) * 0.5).round() as i32;
+        let by = (cy + radius * ang.sin() - f64::from(size) * 0.5).round() as i32;
+        out.push((bx, by, size, size));
+    }
+    out
+}
+
+fn paint_smartart_cycle_arrows(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    boxes: &[(i32, i32, i32, i32)],
+    color: [u8; 3],
+) {
+    let n = boxes.len();
+    if n < 2 {
+        return;
+    }
+    let mut cx = 0.0;
+    let mut cy = 0.0;
+    for &(x, y, w, h) in boxes {
+        cx += f64::from(x) + f64::from(w) * 0.5;
+        cy += f64::from(y) + f64::from(h) * 0.5;
+    }
+    cx /= n as f64;
+    cy /= n as f64;
+    for i in 0..n {
+        let (x0, y0, w0, h0) = boxes[i];
+        let (x1, y1, w1, h1) = boxes[(i + 1) % n];
+        let ax = f64::from(x0) + f64::from(w0) * 0.5;
+        let ay = f64::from(y0) + f64::from(h0) * 0.5;
+        let bx = f64::from(x1) + f64::from(w1) * 0.5;
+        let by = f64::from(y1) + f64::from(h1) * 0.5;
+        let r0 = f64::from(w0.min(h0)) * 0.5;
+        let r1 = f64::from(w1.min(h1)) * 0.5;
+        let a0 = (ay - cy).atan2(ax - cx);
+        let a1 = (by - cy).atan2(bx - cx);
+        let radius = (((ax - cx).hypot(ay - cy) + (bx - cx).hypot(by - cy)) * 0.5).max(1.0);
+        let half0 = (r0 / radius).clamp(0.0, 0.95).asin();
+        let half1 = (r1 / radius).clamp(0.0, 0.95).asin();
+        let pad = 0.12;
+        let start = a0 + half0 + pad;
+        let mut end = a1 - half1 - pad;
+        while end <= start {
+            end += std::f64::consts::TAU;
+        }
+        if end - start < 0.15 {
+            continue;
+        }
+        let shaft = (radius * 0.16).clamp(5.0, 16.0);
+        let outer = radius + shaft * 0.5;
+        let inner = (radius - shaft * 0.5).max(1.0);
+        let head_len = (end - start) * 0.35;
+        let head_len = head_len.clamp(0.18, 0.45);
+        let head_ang = end - head_len;
+        if head_ang <= start {
+            continue;
+        }
+        let flare = shaft * 1.25;
+        let steps = (((head_ang - start) * 10.0).ceil() as i32).clamp(6, 24);
+        let mut pts = Vec::with_capacity((steps as usize + 1) * 2 + 4);
+        for s in 0..=steps {
+            let t = start + (head_ang - start) * (f64::from(s) / f64::from(steps));
+            pts.push((cx + outer * t.cos(), cy + outer * t.sin()));
+        }
+        pts.push((
+            cx + (radius + flare) * head_ang.cos(),
+            cy + (radius + flare) * head_ang.sin(),
+        ));
+        pts.push((cx + radius * end.cos(), cy + radius * end.sin()));
+        pts.push((
+            cx + (radius - flare) * head_ang.cos(),
+            cy + (radius - flare) * head_ang.sin(),
+        ));
+        for s in 0..=steps {
+            let t = head_ang - (head_ang - start) * (f64::from(s) / f64::from(steps));
+            pts.push((cx + inner * t.cos(), cy + inner * t.sin()));
+        }
+        fill_poly(rgb, width, height, &pts, color);
+    }
+}
+
+fn paint_smartart_org_links(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    nodes: &[SmartArtNode],
+    boxes: &[(i32, i32, i32, i32)],
+    color: [u8; 3],
+) {
+    let id_at: std::collections::HashMap<&str, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.model_id.as_str(), i))
+        .collect();
+    for (i, node) in nodes.iter().enumerate() {
+        let Some(parent) = node.parent.as_deref() else {
+            continue;
+        };
+        let Some(&pi) = id_at.get(parent) else {
+            continue;
+        };
+        let (cx, cy, cw, _ch) = boxes[i];
+        let (px, py, pw, ph) = boxes[pi];
+        let child_x = cx + cw / 2;
+        let child_y = cy;
+        let parent_x = px + pw / 2;
+        let parent_y = py + ph;
+        let mid_y = (parent_y + child_y) / 2;
+        paint_smartart_line(
+            rgb, width, height, parent_x, parent_y, parent_x, mid_y, color,
+        );
+        paint_smartart_line(rgb, width, height, parent_x, mid_y, child_x, mid_y, color);
+        paint_smartart_line(rgb, width, height, child_x, mid_y, child_x, child_y, color);
+    }
+}
+

@@ -4877,6 +4877,349 @@ fn export_style_flag(tag: &str, name: &str, val: &str) -> (u32, Vec<u8>) {
 }
 
 #[test]
+fn preset_diamond_triangle_ellipse_dash_outlines_differ_from_solid() {
+    // Official PowerPoint Slide.Export paints a:prstDash on diamond/triangle/ellipse
+    // outlines (schema order: solidFill then prstDash). Residuals stay under review.
+    let fill = [0xEE, 0x44, 0x55];
+    for prst in ["diamond", "triangle", "ellipse"] {
+        let src = tmp(&format!("{prst}-pdash-src"));
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "create",
+            "path": src.to_string_lossy(),
+            "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+        }));
+        let title = {
+            let RunOutput::Inspect(tree) = run_ok(json!({
+                "schemaVersion": 1,
+                "action": "inspect",
+                "path": src.to_string_lossy(),
+                "scope": { "slide": 1 }
+            })) else {
+                panic!("inspect");
+            };
+            tree["slides"][0]["shapes"][0]["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let mid = tmp(&format!("{prst}-pdash-mid"));
+        run_ok(json!({
+            "schemaVersion": 1,
+            "action": "apply",
+            "path": src.to_string_lossy(),
+            "output": mid.to_string_lossy(),
+            "ops": [
+                { "op": "setPageBackground", "id": "slide:1", "color": "FFFFFF" },
+                { "op": "deleteShape", "id": title },
+                {
+                    "op": "insertShape",
+                    "id": "slide:1",
+                    "prst": prst,
+                    "text": "",
+                    "fill": "EE4455",
+                    "line": { "color": "003399", "width": 38100 },
+                    "x": 1828800,
+                    "y": 914400,
+                    "cx": 2286000,
+                    "cy": 1524000
+                }
+            ]
+        }));
+        let solid = tmp(&format!("{prst}-pdash-solid"));
+        rewrite_slide(&mid, &solid, |xml| xml.to_string());
+        let dashed = tmp(&format!("{prst}-pdash-dash"));
+        rewrite_slide(&mid, &dashed, |xml| {
+            if let Some(at) = xml.find("<a:ln") {
+                if let Some(rel) = xml[at..].find("</a:solidFill>") {
+                    let ins = at + rel + "</a:solidFill>".len();
+                    let mut out = xml.to_string();
+                    out.insert_str(ins, r#"<a:prstDash val="dash"/>"#);
+                    return out;
+                }
+            }
+            panic!("{prst}: missing ln solidFill");
+        });
+        let (w, rgb_s) = export_slide_png(&solid, &format!("{prst}-pdash-solid-out"));
+        let (_, rgb_d) = export_slide_png(&dashed, &format!("{prst}-pdash-dash-out"));
+        assert_eq!(pixel(&rgb_s, w, 312, 176), fill, "{prst} solid fill");
+        assert_eq!(pixel(&rgb_d, w, 312, 176), fill, "{prst} dash fill");
+        assert_ne!(
+            rgb_s, rgb_d,
+            "{prst} dash outline must differ from solid outline"
+        );
+    }
+}
+
+
+#[test]
+fn shape_compound_ln_outlines_differ_from_sng() {
+    // Official Slide.Export paints a:ln cmpd=dbl|thickThin|thinThick|tri as
+    // multi-band outlines (styled polyline compound_stripes). Residuals under review.
+    let fill = [0xEE, 0x44, 0x55];
+    let src = tmp("cmpd-ln-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("cmpd-ln-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "FFFFFF" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "fill": "EE4455",
+                "line": { "color": "003399", "width": 76200 },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 2286000,
+                "cy": 1524000
+            }
+        ]
+    }));
+    let sng = tmp("cmpd-ln-sng");
+    rewrite_slide(&mid, &sng, |xml| {
+        xml.replacen(r#"<a:ln w="76200">"#, r#"<a:ln w="76200" cmpd="sng">"#, 1)
+    });
+    let (w, rgb_s) = export_slide_png(&sng, "cmpd-ln-sng-out");
+    assert_eq!(pixel(&rgb_s, w, 312, 176), fill, "sng fill");
+    for cmpd in ["dbl", "thickThin", "thinThick", "tri"] {
+        let deck = tmp(&format!("cmpd-ln-{cmpd}"));
+        rewrite_slide(&mid, &deck, |xml| {
+            xml.replacen(
+                r#"<a:ln w="76200">"#,
+                &format!(r#"<a:ln w="76200" cmpd="{cmpd}">"#),
+                1,
+            )
+        });
+        let (_, rgb_c) = export_slide_png(&deck, &format!("cmpd-ln-{cmpd}-out"));
+        assert_eq!(pixel(&rgb_c, w, 312, 176), fill, "{cmpd} fill");
+        assert_ne!(rgb_s, rgb_c, "{cmpd} outline must differ from sng");
+    }
+}
+
+#[test]
+fn ln_align_in_keeps_rect_stroke_inside_path() {
+    // Official Slide.Export algn=in: outer stroke edge on the path (centerline
+    // inset by half width). algn=ctr (default) still spills half outside.
+    let src = tmp("ln-algn-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("ln-algn-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "FFFFFF" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "fill": "EE4455",
+                "line": { "color": "003399", "width": 152400 },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 1524000,
+                "cy": 762000
+            }
+        ]
+    }));
+    let ctr = tmp("ln-algn-ctr");
+    rewrite_slide(&mid, &ctr, |xml| {
+        xml.replacen(r#"<a:ln w="152400">"#, r#"<a:ln w="152400" algn="ctr">"#, 1)
+    });
+    let inset = tmp("ln-algn-in");
+    rewrite_slide(&mid, &inset, |xml| {
+        xml.replacen(r#"<a:ln w="152400">"#, r#"<a:ln w="152400" algn="in">"#, 1)
+    });
+    let (w, rgb_ctr) = export_slide_png(&ctr, "ln-algn-ctr-out");
+    let (_, rgb_in) = export_slide_png(&inset, "ln-algn-in-out");
+    assert_eq!(w, 1280);
+    // Geom box (192,96)-(352,176). Stroke 16px: ctr spills to x=184; in stays >=192.
+    let page = [0xFF, 0xFF, 0xFF];
+    assert_ne!(pixel(&rgb_ctr, w, 184, 136), page, "ctr stroke spills outside the path");
+    assert_eq!(pixel(&rgb_in, w, 184, 136), page, "in stroke must not spill outside");
+    assert_ne!(pixel(&rgb_in, w, 200, 136), page, "in stroke still paints inside the path");
+}
+
+
+#[test]
+fn preset_geom_lg_sys_dashdot_outlines_differ_from_solid() {
+    // Official Slide.Export paints lgDashDot/lgDashDotDot/sysDashDot/sysDashDotDot
+    // on diamond outlines (already in preset_dash_pattern). Residuals under review.
+    let fill = [0xEE, 0x44, 0x55];
+    let src = tmp("pdash-more-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("pdash-more-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "FFFFFF" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "diamond",
+                "text": "",
+                "fill": "EE4455",
+                "line": { "color": "003399", "width": 38100 },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 2286000,
+                "cy": 1524000
+            }
+        ]
+    }));
+    let solid = tmp("pdash-more-solid");
+    rewrite_slide(&mid, &solid, |xml| xml.to_string());
+    let (w, rgb_s) = export_slide_png(&solid, "pdash-more-solid-out");
+    assert_eq!(pixel(&rgb_s, w, 312, 176), fill, "solid fill");
+    for dash in ["lgDashDot", "lgDashDotDot", "sysDashDot", "sysDashDotDot"] {
+        let dashed = tmp(&format!("pdash-more-{dash}"));
+        rewrite_slide(&mid, &dashed, |xml| {
+            if let Some(at) = xml.find("<a:ln") {
+                if let Some(rel) = xml[at..].find("</a:solidFill>") {
+                    let ins = at + rel + "</a:solidFill>".len();
+                    let mut out = xml.to_string();
+                    out.insert_str(ins, &format!(r#"<a:prstDash val="{dash}"/>"#));
+                    return out;
+                }
+            }
+            panic!("{dash}: missing ln solidFill");
+        });
+        let (_, rgb_d) = export_slide_png(&dashed, &format!("pdash-more-{dash}-out"));
+        assert_eq!(pixel(&rgb_d, w, 312, 176), fill, "{dash} fill");
+        assert_ne!(rgb_s, rgb_d, "{dash} outline must differ from solid");
+    }
+}
+
+#[test]
+fn ellipse_solid_outline_keeps_blue_ring_against_fill() {
+    // Official Slide.Export centers a:ln on the ellipse path; device fill must
+    // grow/shrink by half stroke width or the blue ring disappears under the fill.
+    let src = tmp("ell-solid-ring-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let deck = tmp("ell-solid-ring");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": deck.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "FFFFFF" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "ellipse",
+                "text": "",
+                "fill": "EE4455",
+                "line": { "color": "003399", "width": 38100 },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 2286000,
+                "cy": 1524000
+            }
+        ]
+    }));
+    let (w, rgb) = export_slide_png(&deck, "ell-solid-ring-out");
+    assert_eq!(pixel(&rgb, w, 312, 176), [0xEE, 0x44, 0x55], "fill center");
+    assert_eq!(
+        pixel(&rgb, w, 192, 176),
+        [0x00, 0x33, 0x99],
+        "left outline must stay blue, not buried by fill"
+    );
+}
+
+
+#[test]
 fn table_cell_grad_fill_differs_from_empty() {
     let (w, ctrl) = export_plain_table("tbl-grad-ctrl", |xml| xml);
     let (w2, grad) = export_plain_table("tbl-grad-fill", |xml| {
@@ -13138,7 +13481,7 @@ fn export_soft_edge(tag: &str, prst: &str, cx_px: i64, cy_px: i64) -> (u32, Vec<
     export_slide_png(&deck, &format!("{tag}-out"))
 }
 
-fn soft_edge_feathers(rgb: &[u8], w: u32, inside_x: u32, inside_y: u32, out_x: u32, out_y: u32) {
+fn soft_edge_feathers(rgb: &[u8], w: u32, inside_x: u32, inside_y: u32, fringe_x: u32, fringe_y: u32) {
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
     assert_eq!(
@@ -13147,8 +13490,15 @@ fn soft_edge_feathers(rgb: &[u8], w: u32, inside_x: u32, inside_y: u32, out_x: u
         "center should stay solid"
     );
     assert_eq!(pixel(rgb, w, 8, 8), page, "far corner stays page");
-    let fringe = pixel(rgb, w, out_x, out_y);
-    assert_ne!(fringe, page, "soft edge should spill a fringe");
+    // Official softEdge stays inside the silhouette (no outward halo). Probe a
+    // just-inside edge pixel that should be feathered, not solid fill or page.
+    assert_eq!(
+        pixel(rgb, w, 189, fringe_y),
+        page,
+        "outside the silhouette stays page (no outward softEdge halo)"
+    );
+    let fringe = pixel(rgb, w, fringe_x, fringe_y);
+    assert_ne!(fringe, page, "inward soft edge fringe should be visible");
     assert_ne!(fringe, fill, "fringe should not be the solid fill");
 }
 
@@ -13157,22 +13507,24 @@ fn common_soft_edge_feathers_rect_ellipse_round_rect_and_preset() {
     // 80x40 box at (192,96). rad=50800 EMU is about 5px at 96 dpi.
     let (w, rgb) = export_soft_edge("fx-soft-rect", "rect", 80, 40);
     assert_eq!(w, 1280);
-    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+    soft_edge_feathers(&rgb, w, 232, 116, 194, 116);
 
     let (w, rgb) = export_soft_edge("fx-soft-ell", "ellipse", 80, 40);
-    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+    soft_edge_feathers(&rgb, w, 232, 116, 194, 116);
 
     let (w, rgb) = export_soft_edge("fx-soft-rr", "roundRect", 80, 40);
-    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+    soft_edge_feathers(&rgb, w, 232, 116, 194, 116);
 
     let (w, rgb) = export_soft_edge("fx-soft-tri", "triangle", 80, 80);
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
     // triangle peak is near the top-center of the 80x80 box; the body is lower.
     assert_eq!(pixel(&rgb, w, 232, 150), fill, "triangle body");
-    let fringe = pixel(&rgb, w, 232, 94);
-    assert_ne!(fringe, page, "triangle soft fringe above the peak");
+    // Just inside the peak: official softEdge feathers inward, not above the tip.
+    let fringe = pixel(&rgb, w, 232, 98);
+    assert_ne!(fringe, page, "triangle soft fringe just inside the peak");
     assert_ne!(fringe, fill);
+    assert_eq!(pixel(&rgb, w, 232, 94), page, "above the peak stays page");
     assert_eq!(pixel(&rgb, w, 8, 8), page);
 }
 
@@ -13193,7 +13545,7 @@ fn common_soft_edge_feathers_a_picture() {
         inject_every_sp_pr_effect(xml, &soft_edge_xml("50800"))
     });
     let (w, rgb) = export_slide_png(&deck, "fx-soft-pic-out");
-    soft_edge_feathers(&rgb, w, 232, 116, 189, 116);
+    soft_edge_feathers(&rgb, w, 232, 116, 194, 116);
 }
 
 fn prst_shdw_xml(prst: &str, attrs: &str, color_xml: &str) -> String {

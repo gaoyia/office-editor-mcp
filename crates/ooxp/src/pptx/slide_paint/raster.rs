@@ -1,0 +1,439 @@
+fn pic_box(pic: &Element, chain: &[super::layout_check::GroupXfrm]) -> (i64, i64, i64, i64) {
+    pic.child_by_local("spPr")
+        .and_then(|sp| sp.child_by_local("xfrm"))
+        .map(|xfrm| map_box(xfrm, chain))
+        .unwrap_or((0, 0, 0, 0))
+}
+
+#[derive(Clone)]
+struct Rgba {
+    w: u32,
+    h: u32,
+    px: Vec<u8>,
+}
+
+fn decode_raster(bytes: &[u8]) -> Result<Rgba, Error> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return decode_png(bytes);
+    }
+    if is_gdiplus_raster(bytes)
+        || super::wic_raster::is_emf(bytes)
+        || super::wic_raster::is_wmf(bytes)
+    {
+        let Some((w, h, px)) = decode_device_raster(bytes) else {
+            return Err(unsupported());
+        };
+        if px.len() != (w as usize) * (h as usize) * 4 {
+            return Err(unsupported());
+        }
+        return Ok(Rgba { w, h, px });
+    }
+    if super::wic_raster::is_webp(bytes) {
+        let Some((w, h, px)) = super::wic_raster::decode_wic_raster(bytes) else {
+            return Err(unsupported());
+        };
+        if px.len() != (w as usize) * (h as usize) * 4 {
+            return Err(unsupported());
+        }
+        return Ok(Rgba { w, h, px });
+    }
+    Err(unsupported())
+}
+
+fn is_gdiplus_raster(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || bytes.starts_with(b"BM")
+        || (bytes.len() >= 8 && (bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*")))
+}
+
+fn decode_png(bytes: &[u8]) -> Result<Rgba, Error> {
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    // insertOle / insertInk 预览图 PREVIEW_PNG 的 IDAT CRC 差 4，Office 仍能画。
+    decoder.ignore_checksums(true);
+    let mut reader = decoder.read_info().map_err(|_| unsupported())?;
+    if reader.info().bit_depth != png::BitDepth::Eight {
+        return Err(unsupported());
+    }
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let frame = reader.next_frame(&mut buf).map_err(|_| unsupported())?;
+    if frame.width == 0 || frame.height == 0 || frame.width > MAX_PX || frame.height > MAX_PX {
+        return Err(unsupported());
+    }
+    let raw = &buf[..frame.buffer_size()];
+    let px = match frame.color_type {
+        png::ColorType::Rgb => {
+            let mut out = Vec::with_capacity(raw.len() / 3 * 4);
+            for chunk in raw.as_chunks::<3>().0 {
+                out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+            }
+            out
+        }
+        png::ColorType::Rgba => raw.to_vec(),
+        _ => return Err(unsupported()),
+    };
+    if px.len() != (frame.width as usize) * (frame.height as usize) * 4 {
+        return Err(unsupported());
+    }
+    Ok(Rgba {
+        w: frame.width,
+        h: frame.height,
+        px,
+    })
+}
+
+fn paint_image(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+    image: &Rgba,
+    crop: Option<CropBox>,
+) -> Result<(), Error> {
+    paint_image_covered(
+        rgb,
+        width,
+        height,
+        dest_x,
+        dest_y,
+        dest_w,
+        dest_h,
+        image,
+        crop,
+        |_, _| 255,
+    )
+}
+
+fn paint_image_covered(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+    image: &Rgba,
+    crop: Option<CropBox>,
+    cover: impl Fn(i32, i32) -> u8,
+) -> Result<(), Error> {
+    if dest_w == 0 || dest_h == 0 {
+        return Ok(());
+    }
+    let win = crop_window(crop, image);
+    if let Some((sx0, sy0, src_w, src_h)) = win.whole() {
+        if src_w == dest_w && src_h == dest_h {
+            blit_image_window(
+                rgb, width, height, dest_x, dest_y, dest_w, dest_h, image, sx0, sy0, cover,
+            );
+            return Ok(());
+        }
+        // 放大、缩小或单轴缩放走同一套路径。位置和尺寸靠近 Office，残差不自动标通过。
+        if dest_w > MAX_PX || dest_h > MAX_PX {
+            return Err(unsupported());
+        }
+        #[cfg(windows)]
+        {
+            // 未裁的放大仍走原来的紧凑目标位图，避免改动已验收的纯放大路径。
+            // 裁后再放要把源矩形画在原图上，并按页面上的真实 dest_x/dest_y 取相位。
+            let scaled = if sx0 == 0 && sy0 == 0 && src_w == image.w && src_h == image.h {
+                scale_device_rgba(&image.px, image.w, image.h, dest_w, dest_h)
+            } else {
+                scale_device_rgba_window(
+                    &image.px, image.w, image.h, sx0, sy0, src_w, src_h, dest_x, dest_y, dest_w,
+                    dest_h,
+                )
+            };
+            let Some(scaled) = scaled else {
+                return Err(unsupported());
+            };
+            let scaled = Rgba {
+                w: dest_w,
+                h: dest_h,
+                px: scaled,
+            };
+            blit_image_window(
+                rgb, width, height, dest_x, dest_y, dest_w, dest_h, &scaled, 0, 0, cover,
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            // 非 Windows 没有 GDI+ 对照路径。不透明图沿用原来的最近邻，不声称与 Office 差 0。
+            // 带透明像素的放大不能静默用最近邻冒充成功。
+            let Some(source) = crop_rgba(image, sx0, sy0, src_w, src_h) else {
+                return Err(unsupported());
+            };
+            if !image_is_opaque(&source) {
+                return Err(unsupported());
+            }
+            blit_image_nearest(
+                rgb, width, height, dest_x, dest_y, dest_w, dest_h, &source, cover,
+            );
+        }
+        return Ok(());
+    }
+    let scaled = raster_frac_window(image, win, dest_x, dest_y, dest_w, dest_h)?;
+    blit_image_window(
+        rgb, width, height, dest_x, dest_y, dest_w, dest_h, &scaled, 0, 0, cover,
+    );
+    Ok(())
+}
+
+fn image_is_opaque(image: &Rgba) -> bool {
+    image.px.as_chunks::<4>().0.iter().all(|px| px[3] == 255)
+}
+
+#[cfg(not(windows))]
+fn crop_rgba(image: &Rgba, sx: u32, sy: u32, sw: u32, sh: u32) -> Option<Rgba> {
+    if sx.checked_add(sw).is_none_or(|end| end > image.w)
+        || sy.checked_add(sh).is_none_or(|end| end > image.h)
+    {
+        return None;
+    }
+    if sx == 0 && sy == 0 && sw == image.w && sh == image.h {
+        return Some(Rgba {
+            w: image.w,
+            h: image.h,
+            px: image.px.clone(),
+        });
+    }
+    let mut px = Vec::with_capacity((sw as usize) * (sh as usize) * 4);
+    for row in 0..sh {
+        let i = (((sy + row) as usize) * (image.w as usize) + sx as usize) * 4;
+        px.extend_from_slice(&image.px[i..i + (sw as usize) * 4]);
+    }
+    Some(Rgba { w: sw, h: sh, px })
+}
+
+fn blit_image_window(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+    image: &Rgba,
+    sx0: u32,
+    sy0: u32,
+    cover: impl Fn(i32, i32) -> u8,
+) {
+    for row in 0..dest_h {
+        let y = dest_y + row as i32;
+        if y < 0 || y >= height as i32 {
+            continue;
+        }
+        let sy = sy0 + row;
+        if sy >= image.h {
+            continue;
+        }
+        for col in 0..dest_w {
+            let x = dest_x + col as i32;
+            if x < 0 || x >= width as i32 {
+                continue;
+            }
+            let mask = cover(x, y);
+            if mask == 0 {
+                continue;
+            }
+            let sx = sx0 + col;
+            if sx >= image.w {
+                continue;
+            }
+            let si = ((sy as usize) * (image.w as usize) + sx as usize) * 4;
+            let mut src = [
+                image.px[si],
+                image.px[si + 1],
+                image.px[si + 2],
+                image.px[si + 3],
+            ];
+            if mask < 255 {
+                src[3] = ((u16::from(src[3]) * u16::from(mask) + 127) / 255) as u8;
+            }
+            let di = ((y as usize) * (width as usize) + x as usize) * 3;
+            let dst = [rgb[di], rgb[di + 1], rgb[di + 2]];
+            let mixed = over(dst, src);
+            rgb[di..di + 3].copy_from_slice(&mixed);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn blit_image_nearest(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    dest_x: i32,
+    dest_y: i32,
+    dest_w: u32,
+    dest_h: u32,
+    image: &Rgba,
+    cover: impl Fn(i32, i32) -> u8,
+) {
+    for row in 0..dest_h {
+        let y = dest_y + row as i32;
+        if y < 0 || y >= height as i32 {
+            continue;
+        }
+        let sy = ((row as u64 * image.h as u64) / dest_h as u64).min(image.h as u64 - 1) as u32;
+        for col in 0..dest_w {
+            let x = dest_x + col as i32;
+            if x < 0 || x >= width as i32 {
+                continue;
+            }
+            let mask = cover(x, y);
+            if mask == 0 {
+                continue;
+            }
+            let sx = ((col as u64 * image.w as u64) / dest_w as u64).min(image.w as u64 - 1) as u32;
+            let si = ((sy as usize) * (image.w as usize) + sx as usize) * 4;
+            let mut src = [
+                image.px[si],
+                image.px[si + 1],
+                image.px[si + 2],
+                image.px[si + 3],
+            ];
+            if mask < 255 {
+                src[3] = ((u16::from(src[3]) * u16::from(mask) + 127) / 255) as u8;
+            }
+            let di = ((y as usize) * (width as usize) + x as usize) * 3;
+            let dst = [rgb[di], rgb[di + 1], rgb[di + 2]];
+            let mixed = over(dst, src);
+            rgb[di..di + 3].copy_from_slice(&mixed);
+        }
+    }
+}
+
+fn over(dst: [u8; 3], src: [u8; 4]) -> [u8; 3] {
+    let a = u16::from(src[3]);
+    if a == 255 {
+        return [src[0], src[1], src[2]];
+    }
+    if a == 0 {
+        return dst;
+    }
+    let inv = 255 - a;
+    [
+        ((u16::from(src[0]) * a + u16::from(dst[0]) * inv) / 255) as u8,
+        ((u16::from(src[1]) * a + u16::from(dst[1]) * inv) / 255) as u8,
+        ((u16::from(src[2]) * a + u16::from(dst[2]) * inv) / 255) as u8,
+    ]
+}
+
+fn fill(rgb: &mut [u8], color: [u8; 3]) {
+    for px in rgb.as_chunks_mut::<3>().0 {
+        px.copy_from_slice(&color);
+    }
+}
+
+fn fill_rect(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    color: [u8; 3],
+) {
+    for row in 0..h {
+        let py = y + row;
+        if py < 0 || py >= height as i32 {
+            continue;
+        }
+        for col in 0..w {
+            let px = x + col;
+            if px < 0 || px >= width as i32 {
+                continue;
+            }
+            let i = (py as usize * width as usize + px as usize) * 3;
+            rgb[i..i + 3].copy_from_slice(&color);
+        }
+    }
+}
+
+fn blend_rect(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    color: [u8; 3],
+    alpha: u8,
+) {
+    for row in 0..h {
+        let py = y + row;
+        if py < 0 || py >= height as i32 {
+            continue;
+        }
+        for col in 0..w {
+            let px = x + col;
+            if px < 0 || px >= width as i32 {
+                continue;
+            }
+            blend_src_over(rgb, width, height, px, py, color, alpha);
+        }
+    }
+}
+
+fn emu_span(emu: i64, dpi: RenderDpi) -> Result<u32, Error> {
+    let px = emu_px(emu, dpi);
+    if px < 1 || px > MAX_PX as i32 {
+        return Err(unsupported());
+    }
+    Ok(px as u32)
+}
+
+fn emu_f(emu: i64, dpi: RenderDpi) -> f64 {
+    dpi.emu_to_px_f(emu as f64)
+}
+
+fn emu_px(emu: i64, dpi: RenderDpi) -> i32 {
+    let px = emu_f(emu, dpi);
+    if !px.is_finite() {
+        return 0;
+    }
+    px.round().clamp(-100_000.0, 100_000.0) as i32
+}
+
+fn parse_rgb(raw: &str) -> Option<[u8; 3]> {
+    if raw.len() != 6 {
+        return None;
+    }
+    let n = u32::from_str_radix(raw, 16).ok()?;
+    Some([
+        ((n >> 16) & 0xff) as u8,
+        ((n >> 8) & 0xff) as u8,
+        (n & 0xff) as u8,
+    ])
+}
+
+fn encode_png(w: u32, h: u32, rgb: &[u8], dpi: RenderDpi) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, w, h);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    // 仅非默认 DPI 写入 pHYs，使省略 dpi / dpi=96 的既有 PNG 字节保持不变。
+    if !dpi.is_default() {
+        let ppm = (dpi.get() / 0.0254).round() as u32;
+        encoder.set_pixel_dims(Some(png::PixelDimensions {
+            xppu: ppm,
+            yppu: ppm,
+            unit: png::Unit::Meter,
+        }));
+    }
+    let mut writer = encoder.write_header().map_err(|_| unsupported())?;
+    writer.write_image_data(rgb).map_err(|_| unsupported())?;
+    drop(writer);
+    Ok(out)
+}
+
+fn unsupported() -> Error {
+    Error::with_path(ErrorKind::SlideImageUnsupported, "id")
+}
+

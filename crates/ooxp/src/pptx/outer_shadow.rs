@@ -1,8 +1,7 @@
 //! 幻灯片形状和图片上可稳定落地的 `a:effectLst` 子集（含 `blur` 与 `fillOverlay`），以及只含这些已覆盖效果的 `a:effectDag`（含已命名容器）。
 //!
 //! 外阴影画偏移、模糊、颜色、不透明度和缩放或倾斜。发光画轮廓外的色晕。映像按局部框
-//! 对齐点做缩放或倾斜（常见垂直映像是底边翻转），并沿竖直方向淡出。常见柔化边缘按半径
-//! 模糊形状边缘。常见内阴影叠在填充上，不要缩放或倾斜。
+//! 对齐点做缩放或倾斜（常见垂直映像是底边翻转），并沿竖直方向淡出。常见柔化边缘按半径在轮廓内羽化（官方不向外扩晕）。常见内阴影叠在填充上，不要缩放或倾斜。
 //! 预设阴影按 ECMA `ST_PresetShadowVal` 把 `shdw1`–`shdw20` 映射到已落地的外阴影
 //! （`dist` / `dir` 取自元素，缺省为 0，`rotWithShape` 恒为 false；带缩放或倾斜的预设
 //! 写入对应的 `sx` / `sy` / `kx` / `ky` / `algn`；`shdw13` 另画一层更远的浅色外阴影，
@@ -1035,6 +1034,12 @@ pub(crate) fn paint_soft_edge(
     let blurred = box_blur_approx(bw as u32, bh as u32, &mask, radius);
     for y in 0..bh {
         for x in 0..bw {
+            // Official softEdge feathers inside the silhouette; it does not spill an
+            // outward halo. Keep the blurred alpha only where coverage was present.
+            let orig = mask[(y * bw + x) as usize];
+            if orig <= 1.0 / 255.0 {
+                continue;
+            }
             let a = blurred[(y * bw + x) as usize] as f64;
             if a <= 1.0 / 255.0 {
                 continue;

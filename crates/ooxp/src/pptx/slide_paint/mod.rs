@@ -1,0 +1,47 @@
+//! 幻灯片只读栅格化。先铺页底，再按文档顺序画形状、图、表和文字。
+//! 页底用本页、版式或母版上没有颜色变换的纯色，没有旋转、没有裁剪、拉伸铺满或基本平铺的不透明嵌入 PNG，或 Windows 上的 JPEG / GIF / BMP / TIFF / WebP，以及 EMF / WMF，或两停点、不透明的线性 `a:gradFill`（含非直角），或不透明的两停点 `circle`/`rect`/`shape` 路径渐变。
+//! 没有或画不了时铺白，不再往下继承。画不了的对象让整页失败，不交出缺一块的图。
+//! 不写回包，像素不进 inspect。t93u 的透明放大残差接受不扩到页底。
+//! `p:pic` 的嵌入 PNG 可按自身 xfrm 绕中心旋转或水平/垂直翻转；Windows 上 JPEG、GIF、BMP、TIFF、WebP，以及 EMF 和 WMF 同样走这条路径。视频或音频的海报若是这些格式同样画，不解码媒体流。
+//! 组合可按任意角度绕中心旋转：90 度倍数仍走整数换算；其它角度把组内已覆盖对象绕中心旋转后贴回。
+//! 直线、折线和弯曲连接符除原有 1 / 2 像素不透明实线外，还可画常见虚线、自定义虚线、圆头或方头、线端箭头，以及单线以外的常见复合线和其他宽度；非直角旋转的连接线把路径绕框中心旋转后再画。已覆盖的外阴影、发光、映像、柔化边缘、内阴影和预设阴影也会画在连接符上，残差不自动标通过。连接符上的形状填充会忽略，不再整页失败。连接符线条上的两停点线性渐变会画。形状上的 `scene3d` / `sp3d` 不再整页失败：正交正面相机下的顶棱台会画，常见挤出会画侧壁近似，残差不自动标通过。
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
+
+use crate::error::{Error, ErrorKind, IdReason};
+use crate::opc::{self, Package};
+use crate::render_dpi::RenderDpi;
+use crate::xml::Element;
+
+use super::picture;
+use super::shape;
+use super::ExportedMedia;
+use crate::xlsx::{
+    decode_device_raster, fill_device_beziers, fill_device_ellipse, fill_device_line,
+    fill_device_opaque_round_rect, fill_device_polyline, fill_device_rotated_rect,
+    fill_device_round_rect, fill_device_stroked_rect, Face,
+};
+#[cfg(windows)]
+use crate::xlsx::{scale_device_rgba, scale_device_rgba_window, scale_device_rgba_window_f};
+
+include!("export.rs");
+include!("background.rs");
+include!("tree.rs");
+include!("preset.rs");
+include!("stroke.rs");
+include!("shapes.rs");
+include!("color.rs");
+include!("smartart.rs");
+include!("table.rs");
+include!("text.rs");
+include!("geom_fill.rs");
+include!("effects.rs");
+include!("picture.rs");
+include!("raster.rs");
+
+#[cfg(test)]
+mod tests {
+    include!("tests.rs");
+}
