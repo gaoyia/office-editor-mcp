@@ -1462,7 +1462,7 @@ pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
     }
     // Official: val=thick ≡ single (solid). val=dashed|dotted reuse the same
     // outer=typo+2*(space+sz) box; stroke cycles measured vs line width
-    // (dashed 3w/1w, dotted 1w/1w). triple / thinThick*SmallGap|MediumGap concentric. wave/LargeGap stay NI.
+    // (dashed 3w/1w, dotted 1w/1w). triple / thinThick*SmallGap|MediumGap|LargeGap concentric. wave stay NI.
     let kind = match val {
         "single" | "thick" => RunBorderKind::Solid,
         "dashed" => RunBorderKind::Dashed,
@@ -1478,6 +1478,9 @@ pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
         "thinThickMediumGap" => RunBorderKind::ThinThickMediumGap,
         "thickThinMediumGap" => RunBorderKind::ThickThinMediumGap,
         "thinThickThinMediumGap" => RunBorderKind::ThinThickThinMediumGap,
+        "thinThickLargeGap" => RunBorderKind::ThinThickLargeGap,
+        "thickThinLargeGap" => RunBorderKind::ThickThinLargeGap,
+        "thinThickThinLargeGap" => RunBorderKind::ThinThickThinLargeGap,
         _ => return Err(unsupported()),
     };
     let sz_raw = sz.ok_or_else(unsupported)?;

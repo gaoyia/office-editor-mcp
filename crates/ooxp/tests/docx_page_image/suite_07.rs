@@ -4148,7 +4148,6 @@ pub(super) fn demo_word_run_bdr_thinthick_smallgap_exports() {
 pub(super) fn demo_word_run_bdr_thinthick_mediumgap_exports() {
     // Official: thinThick/thickThin MediumGap pad=space+2*sz; thin=gap=sz/2;
     // thinThickThin MediumGap pad=space+3*sz (measured vs single extra_pad / 288dpi).
-    // LargeGap stays NI (no unique lock across sz matrix).
     let src = create_text("run-bdr-ttmg-src", "Hello");
     for (pt, sz) in [(11u32, 22u32), (14, 28), (28, 56)] {
         let plain = replace_document_xml(
@@ -4186,9 +4185,50 @@ pub(super) fn demo_word_run_bdr_thinthick_mediumgap_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_run_bdr_thinthick_largegap_exports() {
+    // Official: thinThick/thickThin LargeGap pad=space+sz+45; thick=30 thin=15
+    // gap=sz; thinThickThin LargeGap pad=space+2*sz+60 (measured vs single /
+    // 288dpi bands; w:sz sets gap, not thick stroke).
+    let src = create_text("run-bdr-ttlg-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("run-bdr-ttlg-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        for val in [
+            "thinThickLargeGap",
+            "thickThinLargeGap",
+            "thinThickThinLargeGap",
+        ] {
+            for bsz in [4u32, 8, 12, 24] {
+                let doc = replace_document_xml(
+                    &src,
+                    &format!("run-bdr-ttlg-{val}-{bsz}-{sz}"),
+                    "<w:r><w:t>Hello</w:t></w:r>",
+                    &format!(
+                        r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="{val}" w:sz="{bsz}" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                    ),
+                );
+                let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+                assert_ne!(
+                    a, b,
+                    "run bdr {val} sz{bsz} body {pt}pt differs from plain"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
     // smallCaps spanning Mixed with bdr,
-    // non-single val (except measured thick/dash/double/triple/thinThick*SmallGap|MediumGap; wave/LargeGap stay NI).
+    // non-single val (except measured thick/dash/double/triple/thinThick*SmallGap|MediumGap|LargeGap; wave stays NI).
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
@@ -4202,10 +4242,6 @@ pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
         (
             "wave",
             r#"<w:r><w:rPr><w:bdr w:val="wave" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
-        ),
-        (
-            "largegap",
-            r#"<w:r><w:rPr><w:bdr w:val="thinThickLargeGap" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#,
         ),
     ];
     for (tag, xml) in cases {
