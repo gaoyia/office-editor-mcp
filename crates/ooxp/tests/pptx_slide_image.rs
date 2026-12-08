@@ -5023,6 +5023,73 @@ fn shape_compound_ln_outlines_differ_from_sng() {
 }
 
 #[test]
+fn ln_align_in_keeps_rect_stroke_inside_path() {
+    // Official Slide.Export algn=in: outer stroke edge on the path (centerline
+    // inset by half width). algn=ctr (default) still spills half outside.
+    let src = tmp("ln-algn-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("ln-algn-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "FFFFFF" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "rect",
+                "text": "",
+                "fill": "EE4455",
+                "line": { "color": "003399", "width": 152400 },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 1524000,
+                "cy": 762000
+            }
+        ]
+    }));
+    let ctr = tmp("ln-algn-ctr");
+    rewrite_slide(&mid, &ctr, |xml| {
+        xml.replacen(r#"<a:ln w="152400">"#, r#"<a:ln w="152400" algn="ctr">"#, 1)
+    });
+    let inset = tmp("ln-algn-in");
+    rewrite_slide(&mid, &inset, |xml| {
+        xml.replacen(r#"<a:ln w="152400">"#, r#"<a:ln w="152400" algn="in">"#, 1)
+    });
+    let (w, rgb_ctr) = export_slide_png(&ctr, "ln-algn-ctr-out");
+    let (_, rgb_in) = export_slide_png(&inset, "ln-algn-in-out");
+    assert_eq!(w, 1280);
+    // Geom box (192,96)-(352,176). Stroke 16px: ctr spills to x=184; in stays >=192.
+    let page = [0xFF, 0xFF, 0xFF];
+    assert_ne!(pixel(&rgb_ctr, w, 184, 136), page, "ctr stroke spills outside the path");
+    assert_eq!(pixel(&rgb_in, w, 184, 136), page, "in stroke must not spill outside");
+    assert_ne!(pixel(&rgb_in, w, 200, 136), page, "in stroke still paints inside the path");
+}
+
+
+#[test]
 fn preset_geom_lg_sys_dashdot_outlines_differ_from_solid() {
     // Official Slide.Export paints lgDashDot/lgDashDotDot/sysDashDot/sysDashDotDot
     // on diamond outlines (already in preset_dash_pattern). Residuals under review.

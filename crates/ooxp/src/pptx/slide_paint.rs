@@ -3379,6 +3379,79 @@ fn rect_outline_pts(x: i32, y: i32, w: i32, h: i32) -> Vec<(f64, f64)> {
     vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
 }
 
+/// Official `a:ln algn="in"` puts the outer stroke edge on the path (centerline
+/// inset by half the stroke). `algn="ctr"` (default) keeps the stroke centered.
+fn ln_align_inset_px(ln: Option<&Element>, stroke_f: f64) -> f64 {
+    if stroke_f <= 0.0 {
+        return 0.0;
+    }
+    match ln.and_then(|el| el.attr("algn")) {
+        Some("in") => stroke_f * 0.5,
+        _ => 0.0,
+    }
+}
+
+fn inset_rect_xywh(x: i32, y: i32, w: i32, h: i32, inset: f64) -> Option<(i32, i32, i32, i32)> {
+    if inset <= 0.0 {
+        return Some((x, y, w, h));
+    }
+    let d = inset.round().max(0.0) as i32;
+    if w <= 2 * d || h <= 2 * d {
+        return None;
+    }
+    Some((x + d, y + d, w - 2 * d, h - 2 * d))
+}
+
+/// Inset a closed convex polyline by `inset` px (positive = inward). First point
+/// must equal last. Non-convex or degenerate rings fall back to the input.
+fn inset_closed_polyline(pts: &[(f64, f64)], inset: f64) -> Vec<(f64, f64)> {
+    if inset <= 0.0 || pts.len() < 4 {
+        return pts.to_vec();
+    }
+    let n = pts.len() - 1;
+    if pts[0] != pts[n] {
+        return pts.to_vec();
+    }
+    // Edge directions and inward normals (assuming CCW; flip if CW).
+    let mut area = 0.0;
+    for i in 0..n {
+        let (x0, y0) = pts[i];
+        let (x1, y1) = pts[i + 1];
+        area += x0 * y1 - x1 * y0;
+    }
+    let sign = if area >= 0.0 { 1.0 } else { -1.0 };
+    let mut edges = Vec::with_capacity(n);
+    for i in 0..n {
+        let (x0, y0) = pts[i];
+        let (x1, y1) = pts[i + 1];
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len <= 1e-9 {
+            return pts.to_vec();
+        }
+        // inward normal
+        let nx = sign * (-dy) / len;
+        let ny = sign * dx / len;
+        edges.push((x0 + nx * inset, y0 + ny * inset, x1 + nx * inset, y1 + ny * inset));
+    }
+    let mut out = Vec::with_capacity(n + 1);
+    for i in 0..n {
+        let (ax0, ay0, ax1, ay1) = edges[i];
+        let (bx0, by0, bx1, by1) = edges[(i + 1) % n];
+        let det = (ax1 - ax0) * (by1 - by0) - (ay1 - ay0) * (bx1 - bx0);
+        if det.abs() <= 1e-9 {
+            return pts.to_vec();
+        }
+        let t = ((bx0 - ax0) * (by1 - by0) - (by0 - ay0) * (bx1 - bx0)) / det;
+        out.push((ax0 + t * (ax1 - ax0), ay0 + t * (ay1 - ay0)));
+    }
+    if let Some(first) = out.first().copied() {
+        out.push(first);
+    }
+    out
+}
+
 /// 已知复合线或线端走已有折线栅格路径。未知 token 省略描边，不整页失败。
 /// 闭合路径上官方不画 headEnd/tailEnd，这里也不发明。
 fn paint_styled_ln_polylines(
@@ -3427,15 +3500,23 @@ fn paint_styled_shape_polylines(
     let Ok(Some(color)) = stroke_color(sp_pr) else {
         return false;
     };
-    paint_styled_ln_polylines(
-        ln,
-        color,
-        stroke_width_f(sp_pr, dpi),
-        rgb,
-        width,
-        height,
-        lines,
-    )
+    let stroke_f = stroke_width_f(sp_pr, dpi);
+    let inset = ln_align_inset_px(Some(ln), stroke_f);
+    if inset > 0.0 {
+        let adjusted: Vec<Vec<(f64, f64)>> = lines
+            .iter()
+            .map(|line| {
+                if line.len() >= 4 && line.first() == line.last() {
+                    inset_closed_polyline(line, inset)
+                } else {
+                    line.to_vec()
+                }
+            })
+            .collect();
+        let refs: Vec<&[(f64, f64)]> = adjusted.iter().map(|v| v.as_slice()).collect();
+        return paint_styled_ln_polylines(ln, color, stroke_f, rgb, width, height, &refs);
+    }
+    paint_styled_ln_polylines(ln, color, stroke_f, rgb, width, height, lines)
 }
 
 fn preset_dash_pattern(name: &str, width: f64) -> Result<Option<Vec<f64>>, Error> {
@@ -5335,6 +5416,7 @@ fn paint_rect_outline_mask(
     w: i32,
     h: i32,
     stroke_f: f64,
+    align_in: bool,
 ) {
     if w <= 0 || h <= 0 || stroke_f <= 0.0 {
         return;
@@ -5343,7 +5425,10 @@ fn paint_rect_outline_mask(
     let y0 = f64::from(y);
     let x1 = f64::from(x + w);
     let y1 = f64::from(y + h);
-    let pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)];
+    let mut pts = vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)];
+    if align_in {
+        pts = inset_closed_polyline(&pts, stroke_f * 0.5);
+    }
     stroke_open_polyline(
         mask,
         width,
@@ -5402,7 +5487,8 @@ fn overlay_rect_line(
         let stroke_f = stroke_width_f(sp_pr, dpi);
         if stroke_f > 0.0 && w > 0 && h > 0 {
             let mut mask = blank_rgb_mask(width, height);
-            paint_rect_outline_mask(&mut mask, width, height, x, y, w, h, stroke_f);
+            let align_in = sp_pr.child_by_local("ln").and_then(|ln| ln.attr("algn")) == Some("in");
+            paint_rect_outline_mask(&mut mask, width, height, x, y, w, h, stroke_f, align_in);
             apply_shape_line_fill(
                 pkg,
                 part,
@@ -5476,9 +5562,13 @@ fn paint_styled_ellipse_outline(
     let Ok(style) = parse_line_style_from_ln(ln, oval.stroke_f) else {
         return;
     };
-    let pts = ellipse_outline_polyline(oval, turned);
+    let mut pts = ellipse_outline_polyline(oval, turned);
     if pts.len() < 2 {
         return;
+    }
+    let inset = ln_align_inset_px(Some(ln), oval.stroke_f);
+    if inset > 0.0 {
+        pts = inset_closed_polyline(&pts, inset);
     }
     // Closed dash/compound/cap outlines reuse the polyline path (same as diamond/triangle).
     paint_styled_polyline(rgb, width, height, &pts, oval.stroke_f, &style, color);
@@ -5527,10 +5617,11 @@ fn paint_ellipse_outline_mask(mask: &mut [u8], width: u32, height: u32, oval: &O
     let rx = oval.w / 2.0;
     let ry = oval.h / 2.0;
     let half = oval.stroke_f / 2.0;
-    let outer_rx = rx + half;
-    let outer_ry = ry + half;
-    let inner_rx = (rx - half).max(0.0);
-    let inner_ry = (ry - half).max(0.0);
+    let (outer_rx, outer_ry, inner_rx, inner_ry) = if oval.align_in {
+        (rx, ry, (rx - oval.stroke_f).max(0.0), (ry - oval.stroke_f).max(0.0))
+    } else {
+        (rx + half, ry + half, (rx - half).max(0.0), (ry - half).max(0.0))
+    };
     let x0 = (oval.x - half).floor() as i32 - 1;
     let y0 = (oval.y - half).floor() as i32 - 1;
     let x1 = (oval.x + oval.w + half).ceil() as i32 + 1;
@@ -5555,10 +5646,11 @@ fn paint_ellipse_turned_outline_mask(mask: &mut [u8], width: u32, height: u32, o
     let rx = oval.w / 2.0;
     let ry = oval.h / 2.0;
     let half = oval.stroke_f / 2.0;
-    let outer_rx = rx + half;
-    let outer_ry = ry + half;
-    let inner_rx = (rx - half).max(0.0);
-    let inner_ry = (ry - half).max(0.0);
+    let (outer_rx, outer_ry, inner_rx, inner_ry) = if oval.align_in {
+        (rx, ry, (rx - oval.stroke_f).max(0.0), (ry - oval.stroke_f).max(0.0))
+    } else {
+        (rx + half, ry + half, (rx - half).max(0.0), (ry - half).max(0.0))
+    };
     let pad = oval.stroke_f.max(0.0) + 2.0;
     let (x0, y0, x1, y1) = turned_aabb(oval.x, oval.y, oval.w, oval.h, oval.ang, pad);
     for py in y0..y1 {
@@ -6808,6 +6900,8 @@ struct Oval {
     stroke: Option<[u8; 3]>,
     /// 描边宽度，单位是像素。12700 EMU 是 1.333。
     stroke_f: f64,
+    /// `a:ln algn="in"` keeps the stroke inside the ellipse path.
+    align_in: bool,
     ang: f64,
     flip_h: bool,
     flip_v: bool,
@@ -6864,6 +6958,10 @@ fn oval_box(
         grad,
         stroke: stroke_color(sp_pr)?,
         stroke_f: stroke_width_f(sp_pr, dpi),
+        align_in: sp_pr
+            .child_by_local("ln")
+            .and_then(|ln| ln.attr("algn"))
+            == Some("in"),
         ang: rot_radians(xfrm.attr("rot"))?,
         flip_h: crate::xml::attr_is_true(xfrm, "flipH"),
         flip_v: crate::xml::attr_is_true(xfrm, "flipV"),
@@ -9275,6 +9373,8 @@ struct ResolvedStroke {
     dash: Option<Vec<f64>>,
     /// 主题 lnRef 实线按官方 3px 整数格出图；显式 a:ln 仍走已有折线抗锯齿。
     pixel_aligned: bool,
+    /// `a:ln algn="in"`: stroke sits inside the path (official Slide.Export).
+    align_in: bool,
 }
 
 fn line_style_width(pkg: &Package, part: &str, idx: u32, dpi: RenderDpi) -> Option<f64> {
@@ -9310,6 +9410,7 @@ fn style_ln_ref_stroke(
         width,
         dash: None,
         pixel_aligned: true,
+        align_in: false,
     })
 }
 
@@ -9344,6 +9445,7 @@ fn table_line_stroke(
         width,
         dash,
         pixel_aligned: false,
+        align_in: ln.attr("algn") == Some("in"),
     })
 }
 
@@ -9439,54 +9541,31 @@ fn paint_rect_outline_stroke(
     // 显式 a:ln 实线仍走折线抗锯齿，避免改已锁定的 1px 描边。
     if stroke.dash.is_none() && stroke.pixel_aligned {
         let sw = stroke.width.round().clamp(1.0, 100_000.0) as i32;
-        let half = sw / 2;
-        fill_rect(
-            rgb,
-            width,
-            height,
-            x - half,
-            y - half,
-            w + sw,
-            sw,
-            stroke.color,
-        );
-        fill_rect(
-            rgb,
-            width,
-            height,
-            x - half,
-            y + h - half,
-            w + sw,
-            sw,
-            stroke.color,
-        );
-        fill_rect(
-            rgb,
-            width,
-            height,
-            x - half,
-            y - half,
-            sw,
-            h + sw,
-            stroke.color,
-        );
-        fill_rect(
-            rgb,
-            width,
-            height,
-            x + w - half,
-            y - half,
-            sw,
-            h + sw,
-            stroke.color,
-        );
+        if stroke.align_in {
+            // Official algn=in: stroke fills inward from the path edge.
+            if w >= sw && h >= sw {
+                fill_rect(rgb, width, height, x, y, w, sw, stroke.color);
+                fill_rect(rgb, width, height, x, y + h - sw, w, sw, stroke.color);
+                fill_rect(rgb, width, height, x, y, sw, h, stroke.color);
+                fill_rect(rgb, width, height, x + w - sw, y, sw, h, stroke.color);
+            }
+        } else {
+            let half = sw / 2;
+            fill_rect(rgb, width, height, x - half, y - half, w + sw, sw, stroke.color);
+            fill_rect(rgb, width, height, x - half, y + h - half, w + sw, sw, stroke.color);
+            fill_rect(rgb, width, height, x - half, y - half, sw, h + sw, stroke.color);
+            fill_rect(rgb, width, height, x + w - half, y - half, sw, h + sw, stroke.color);
+        }
         return;
     }
     let x0 = f64::from(x);
     let y0 = f64::from(y);
     let x1 = f64::from(x + w);
     let y1 = f64::from(y + h);
-    let pts = vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)];
+    let mut pts = vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)];
+    if stroke.align_in {
+        pts = inset_closed_polyline(&pts, stroke.width * 0.5);
+    }
     let runs = if let Some(pattern) = stroke.dash.as_deref() {
         dash_polylines(&pts, pattern)
     } else {
@@ -13108,20 +13187,31 @@ fn fill_ellipse_turned(rgb: &mut [u8], width: u32, height: u32, oval: &Oval) {
     if path_rx <= 0.0 || path_ry <= 0.0 {
         return;
     }
-    let inset = if oval.stroke.is_some() {
-        oval.stroke_f / 2.0
-    } else {
-        0.0
-    };
-    let fill_rx = (path_rx - inset).max(0.0);
-    let fill_ry = (path_ry - inset).max(0.0);
-    let cx = oval.x + path_rx;
-    let cy = oval.y + path_ry;
     let same = oval
         .stroke
         .is_some_and(|color| oval.fill.on && color == oval.fill.color);
-    let outer_rx = if same { fill_rx } else { path_rx + inset };
-    let outer_ry = if same { fill_ry } else { path_ry + inset };
+    let (outer_rx, outer_ry, fill_rx, fill_ry) = if oval.stroke.is_none() {
+        (path_rx, path_ry, path_rx, path_ry)
+    } else if oval.align_in {
+        // Outer edge on the path; fill pulled in by the full stroke width.
+        (
+            path_rx,
+            path_ry,
+            (path_rx - oval.stroke_f).max(0.0),
+            (path_ry - oval.stroke_f).max(0.0),
+        )
+    } else {
+        let half = oval.stroke_f / 2.0;
+        let fill_rx = (path_rx - half).max(0.0);
+        let fill_ry = (path_ry - half).max(0.0);
+        if same {
+            (fill_rx, fill_ry, fill_rx, fill_ry)
+        } else {
+            (path_rx + half, path_ry + half, fill_rx, fill_ry)
+        }
+    };
+    let cx = oval.x + path_rx;
+    let cy = oval.y + path_ry;
     let pad = outer_rx.max(outer_ry) - path_rx.min(path_ry) + 2.0;
     let (x0, y0, x1, y1) = turned_aabb(oval.x, oval.y, oval.w, oval.h, oval.ang, pad.max(2.0));
     for py in y0..y1 {
@@ -13343,13 +13433,19 @@ fn fill_ellipse_device_grad(rgb: &mut [u8], width: u32, height: u32, oval: &Oval
 
 /// 左上角和右下角四舍五入。有描边时宽高再加 1 像素。
 fn ellipse_device_box(oval: &Oval, grow: bool) -> Option<(i32, i32, i32, i32)> {
-    // Official a:ln is centered on the path (algn=ctr). Outer stroke layer grows by
-    // half the stroke width; the fill layer shrinks by the same amount so the ring
-    // matches Slide.Export. A fixed +1px left almost no blue ink for w>=2px strokes.
-    let half = if oval.stroke.is_some() {
-        (oval.stroke_f * 0.5).round().max(0.0) as i32
-    } else {
+    // Official a:ln algn=ctr centers the stroke on the path (±half width).
+    // algn=in keeps the outer edge on the path (grow 0) and shrinks fill by the
+    // full stroke width so the ring stays inside. Measured vs Slide.Export.
+    let half = if oval.stroke.is_none() {
         0
+    } else if oval.align_in {
+        if grow {
+            0
+        } else {
+            oval.stroke_f.round().max(0.0) as i32
+        }
+    } else {
+        (oval.stroke_f * 0.5).round().max(0.0) as i32
     };
     let left = oval.x.round() as i32;
     let top = oval.y.round() as i32;
@@ -13414,14 +13510,16 @@ fn fill_ellipse_device(rgb: &mut [u8], width: u32, height: u32, oval: &Oval) -> 
     if oval.fill.on && oval.fill.alpha < 255 {
         return paint_translucent_stroked_ellipse(rgb, width, height, oval, stroke);
     }
+    // Hollow (noFill) ellipses must paint the stroke ring only. Painting the
+    // grown disk and returning left a solid blue oval vs official rings.
+    if !oval.fill.on {
+        return paint_translucent_stroked_ellipse(rgb, width, height, oval, stroke);
+    }
     let Some((x, y, w, h)) = ellipse_device_box(oval, true) else {
         return true;
     };
     if !paint_device_ellipse(rgb, width, height, x, y, w, h, stroke, 255) {
         return false;
-    }
-    if !oval.fill.on {
-        return true;
     }
     let Some((x, y, w, h)) = ellipse_device_box(oval, false) else {
         return true;
@@ -13532,20 +13630,31 @@ fn fill_ellipse_ramp(rgb: &mut [u8], width: u32, height: u32, oval: &Oval) {
     if path_rx <= 0.0 || path_ry <= 0.0 {
         return;
     }
-    let inset = if oval.stroke.is_some() {
-        oval.stroke_f / 2.0
-    } else {
-        0.0
-    };
-    let fill_rx = (path_rx - inset).max(0.0);
-    let fill_ry = (path_ry - inset).max(0.0);
-    let cx = oval.x + path_rx;
-    let cy = oval.y + path_ry;
     let same = oval
         .stroke
         .is_some_and(|color| oval.fill.on && color == oval.fill.color);
-    let outer_rx = if same { fill_rx } else { path_rx + inset };
-    let outer_ry = if same { fill_ry } else { path_ry + inset };
+    let (outer_rx, outer_ry, fill_rx, fill_ry) = if oval.stroke.is_none() {
+        (path_rx, path_ry, path_rx, path_ry)
+    } else if oval.align_in {
+        // Outer edge on the path; fill pulled in by the full stroke width.
+        (
+            path_rx,
+            path_ry,
+            (path_rx - oval.stroke_f).max(0.0),
+            (path_ry - oval.stroke_f).max(0.0),
+        )
+    } else {
+        let half = oval.stroke_f / 2.0;
+        let fill_rx = (path_rx - half).max(0.0);
+        let fill_ry = (path_ry - half).max(0.0);
+        if same {
+            (fill_rx, fill_ry, fill_rx, fill_ry)
+        } else {
+            (path_rx + half, path_ry + half, fill_rx, fill_ry)
+        }
+    };
+    let cx = oval.x + path_rx;
+    let cy = oval.y + path_ry;
     let x0 = (cx - outer_rx - 1.0).floor() as i32;
     let x1 = (cx + outer_rx + 1.0).ceil() as i32;
     let y0 = (cy - outer_ry - 1.0).floor() as i32;
@@ -14966,7 +15075,27 @@ fn paint_geom_layers(
     if !stroke_lines.is_empty() {
         if paint_styled_shape_polylines(sp_pr, rgb, width, height, dpi, &stroke_lines) {
         } else if let Some((color, stroke_f)) = simple_preset_stroke(pkg, part, sp, sp_pr, dpi) {
-            for line in stroke_lines {
+            let inset = ln_align_inset_px(sp_pr.child_by_local("ln"), stroke_f);
+            let inset_owned: Vec<Vec<(f64, f64)>> = if inset > 0.0 {
+                stroke_lines
+                    .iter()
+                    .map(|line| {
+                        if line.len() >= 4 && line.first() == line.last() {
+                            inset_closed_polyline(line, inset)
+                        } else {
+                            line.to_vec()
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let lines_to_paint: Vec<&[(f64, f64)]> = if inset > 0.0 {
+                inset_owned.iter().map(|v| v.as_slice()).collect()
+            } else {
+                stroke_lines.clone()
+            };
+            for line in lines_to_paint {
                 stroke_open_polyline(
                     rgb,
                     width,
@@ -19382,6 +19511,7 @@ mod tests {
             },
             grad: None,
             stroke: Some([46, 117, 182]),
+            align_in: false,
             stroke_f: 1.333,
             ang: 0.0,
             flip_h: false,
@@ -19627,7 +19757,8 @@ mod tests {
                 },
                 grad: None,
                 stroke: Some([46, 117, 182]),
-                stroke_f: 1.333,
+                align_in: false,
+            stroke_f: 1.333,
                 ang: 0.0,
                 flip_h: false,
                 flip_v: false,
