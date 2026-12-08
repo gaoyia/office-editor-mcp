@@ -2066,6 +2066,8 @@ pub(super) fn push_para_parts_with_fields(
                         | "customXmlMoveToRangeEnd" => accept_range_mark_noop(grandchild)?,
                         // Official (t499): empty subDoc beside Hello ≡ omitted.
                         "subDoc" => accept_empty_ole_like(grandchild)?,
+                        // Official (t501): empty ffData ≡ omitted.
+                        "ffData" => accept_empty_ff_data(grandchild)?,
                         "sym" => return Err(unsupported()),
                         _ => return Err(unsupported()),
                     }
@@ -2813,8 +2815,9 @@ pub(super) fn accept_empty_mark(el: &Element) -> Result<(), Error> {
 }
 
 /// Official ExportAsFixedFormat (t492): empty `object` / `pict` / `subDoc` beside
-/// Hello ≡ omitted. Official (t500): `object` with only dxaOrig=0 dyaOrig=0
-/// (no children) is also zero-px vs omitted.
+/// Hello ≡ omitted. Official (t500/t501): `object` with only dxaOrig/dyaOrig
+/// (non-negative integers, either or both) and no children is also zero-px vs
+/// omitted — Word does not paint an empty OLE frame from size attrs alone.
 pub(super) fn accept_empty_ole_like(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() || !el.text_content().is_empty() {
         return Err(unsupported());
@@ -2825,30 +2828,30 @@ pub(super) fn accept_empty_ole_like(el: &Element) -> Result<(), Error> {
     if el.local_name() != "object" {
         return Err(unsupported());
     }
-    let mut saw_dxa = false;
-    let mut saw_dya = false;
+    let mut saw = false;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
-            "dxaOrig" if value.as_str() == "0" => {
-                if saw_dxa {
+            "dxaOrig" | "dyaOrig" => {
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n < 0 {
                     return Err(unsupported());
                 }
-                saw_dxa = true;
-            }
-            "dyaOrig" if value.as_str() == "0" => {
-                if saw_dya {
-                    return Err(unsupported());
-                }
-                saw_dya = true;
+                saw = true;
             }
             _ => return Err(unsupported()),
         }
     }
-    if saw_dxa && saw_dya {
+    if saw {
         Ok(())
     } else {
         Err(unsupported())
     }
+}
+
+/// Official ExportAsFixedFormat (t501): empty `ffData` inside a field or beside
+/// Hello is zero-px vs omitted (no form-field chrome on a short Latin Hello).
+pub(super) fn accept_empty_ff_data(el: &Element) -> Result<(), Error> {
+    accept_empty_mark(el)
 }
 
 /// Official ExportAsFixedFormat (t492): orphan `fldChar` separate|end (no open field)

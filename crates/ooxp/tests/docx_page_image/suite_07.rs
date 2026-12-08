@@ -5827,6 +5827,59 @@ pub(super) fn demo_word_object_dxa_dya_zero_exports() {
     assert_eq!(got, plain_rgb, "object dxaOrig/dyaOrig=0 ≡ plain");
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_object_attrs_ffdata_hyperlink_history_exports() {
+    // Official (t501): object dxaOrig/dyaOrig (non-neg, either/both) empty;
+    // empty ffData in begin…end; hyperlink history=0|1 wrapping Hello ≡ omitted.
+    let src = create_text("t501-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, from, to) in [
+        (
+            "object-dxa",
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:dxaOrig="0"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "object-dya",
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:dyaOrig="0"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "object-dxa1-dya0",
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:dxaOrig="1" w:dyaOrig="0"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "ffData-empty",
+            "<w:t>Hello</w:t>",
+            r#"<w:fldChar w:fldCharType="begin"/><w:ffData/><w:fldChar w:fldCharType="end"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "hyperlink-history1",
+            "<w:r>",
+            r#"<w:hyperlink w:history="1"><w:r>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t501-{tag}"), |xml| {
+            let mut out = xml.replacen(from, to, 1);
+            if tag.starts_with("hyperlink") {
+                out = out.replacen("</w:r>", "</w:r></w:hyperlink>", 1);
+            }
+            out
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let h0 = rewrite_document_xml(&src, "t501-hyperlink-history0", |xml| {
+        xml.replacen("<w:r>", r#"<w:hyperlink w:history="0"><w:r>"#, 1)
+            .replacen("</w:r>", "</w:r></w:hyperlink>", 1)
+    });
+    let (_, _, got) = decode_png(&export(&h0, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "hyperlink history=0 ≡ plain");
+}
+
+
 
 
 

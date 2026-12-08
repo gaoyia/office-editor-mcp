@@ -289,6 +289,11 @@ pub(super) fn accept_hyperlink_paint(el: &Element) -> Result<(), Error> {
         match local_of(n) {
             "anchor" | "id" if !value.is_empty() => target = true,
             "tooltip" => {}
+            // Official (t501): history=0|1|true|false|on|off ≡ omitted on Hello.
+            "history" => match value.as_str() {
+                "0" | "1" | "true" | "false" | "on" | "off" => {}
+                _ => return Err(unsupported()),
+            },
             _ => return Err(unsupported()),
         }
     }
