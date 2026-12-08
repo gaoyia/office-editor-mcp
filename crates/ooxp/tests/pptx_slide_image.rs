@@ -14865,6 +14865,53 @@ fn line_shape_arrow_end_is_an_open_chevron() {
 }
 
 #[test]
+fn arrow_open_chevron_tip_and_sm_med_span_match_official() {
+    // Official Slide.Export @96 on horizontal 8px (76200 EMU) connectors:
+    // open-arrow headEnd tip outer edge sits on the geometric start (x=96);
+    // sm/med vertical spans are 28/36 (shared end_mul 2/3 yields 16/24 for
+    // filled triangle — arrow-only half-width uses 2.5/3.5). lg residual
+    // (~48 vs ~45) left under review, not overfitted.
+    let src = connector_h_deck("arrow-chevron-src");
+    for (tag, size, expect_h) in [("sm", "sm", 28u32), ("med", "med", 36u32)] {
+        let (w, h, rgb) = export_h_line_ln(
+            &src,
+            "",
+            &format!(r#"<a:headEnd type="arrow" w="{size}" len="{size}"/>"#),
+            "76200",
+            &format!("arrow-chevron-{tag}"),
+        );
+        assert_eq!((w, h), (1280, 720));
+        // Tip must not spill left of the geometric start (round-cap outer edge).
+        assert_eq!(
+            pixel(&rgb, w, 95, 96),
+            [255, 255, 255],
+            "{tag}: ink must not start left of tip endpoint"
+        );
+        assert_ne!(
+            pixel(&rgb, w, 96, 96),
+            [255, 255, 255],
+            "{tag}: tip outer edge on endpoint"
+        );
+        let mut ymin = None;
+        let mut ymax = None;
+        for y in 70..130 {
+            for x in 96..136 {
+                if pixel(&rgb, w, x, y) != [255, 255, 255] {
+                    ymin = Some(ymin.map_or(y, |v: u32| v.min(y)));
+                    ymax = Some(ymax.map_or(y, |v: u32| v.max(y)));
+                }
+            }
+        }
+        let (ymin, ymax) = (ymin.expect("ink"), ymax.expect("ink"));
+        let span = ymax - ymin + 1;
+        assert!(
+            (span as i32 - expect_h as i32).abs() <= 2,
+            "{tag}: vertical span {span} vs official {expect_h} (ymin={ymin} ymax={ymax})"
+        );
+    }
+}
+
+#[test]
 fn line_shape_oval_end_is_centered_on_the_endpoint() {
     let (w, rgb) = export_diag_line_ends(
         "line-ends-oval-center",

@@ -1784,13 +1784,33 @@ fn paint_line_end(
         LineEndKind::Arrow => {
             // Official arrow is an open chevron: two barbs stroked at the line
             // width with round caps, tip on the endpoint, interior not filled.
-            let left = (back.0 + px * hw, back.1 + py * hw);
-            let right = (back.0 - px * hw, back.1 - py * hw);
+            // Round caps centered on the tip spill past the endpoint by half
+            // stroke (measured: lib ink 4px past official tip on an 8px line).
+            // Anchor the tip cap so its outer edge lands on the endpoint.
+            // `dx/dy` points from tip toward the barb base (into the shaft for
+            // headEnd after the caller negates path dir). Move the round-cap
+            // center toward the base so the tip-side outer edge sits on `tip`.
+            let tip_paint = (
+                tip.0 - dx * (stroke_f * 0.5),
+                tip.1 - dy * (stroke_f * 0.5),
+            );
+            // Official open-chevron vertical span on an 8px stroke: sm 28, med 36
+            // vs triangle's 16/24 from the shared sm=2/med=3 mul. Bump arrow-only
+            // half-width for those slots; lg already lands near official.
+            let arrow_hw = if (end.width_mul - 2.0).abs() < 1e-6 {
+                2.5 * stroke_f * 0.5
+            } else if (end.width_mul - 3.0).abs() < 1e-6 {
+                3.5 * stroke_f * 0.5
+            } else {
+                hw
+            };
+            let left = (back.0 + px * arrow_hw, back.1 + py * arrow_hw);
+            let right = (back.0 - px * arrow_hw, back.1 - py * arrow_hw);
             stroke_segment(
                 rgb,
                 width,
                 height,
-                tip,
+                tip_paint,
                 left,
                 stroke_f,
                 LineCapKind::Round,
@@ -1800,7 +1820,7 @@ fn paint_line_end(
                 rgb,
                 width,
                 height,
-                tip,
+                tip_paint,
                 right,
                 stroke_f,
                 LineCapKind::Round,
