@@ -644,6 +644,10 @@ pub(super) enum RunBorderKind {
     /// Official val=double: outer pad=space+3*sz; two concentric solid strokes
     /// of thickness sz with gap=sz (measured vs single outer and 288dpi dual-band).
     Double,
+    /// Official val=triple: outer pad=space+5*sz; three concentric solid strokes
+    /// of thickness sz with gap=sz (measured vs single outer dW≈8*sz and 288dpi
+    /// triple-band).
+    Triple,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

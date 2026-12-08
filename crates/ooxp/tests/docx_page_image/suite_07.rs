@@ -4050,11 +4050,63 @@ pub(super) fn demo_word_run_bdr_double_exports() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_run_bdr_triple_exports() {
+    // Official: val=triple outer pad=space+5*sz; three concentric solid strokes
+    // of thickness sz with gap=sz (measured dW≈8*sz vs single; 288dpi triple-band).
+    let src = create_text("run-bdr-triple-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("run-bdr-triple-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let single = replace_document_xml(
+            &src,
+            &format!("run-bdr-triple-single-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, s) = decode_png(&export(&single, "page:1").unwrap());
+        let double = replace_document_xml(
+            &src,
+            &format!("run-bdr-triple-double-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="double" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, d) = decode_png(&export(&double, "page:1").unwrap());
+        for bsz in [4u32, 8, 12, 24] {
+            let doc = replace_document_xml(
+                &src,
+                &format!("run-bdr-triple-{bsz}-{sz}"),
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="triple" w:sz="{bsz}" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                ),
+            );
+            let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+            assert_ne!(a, b, "run bdr triple sz{bsz} body {pt}pt differs from plain");
+            assert_ne!(s, b, "run bdr triple sz{bsz} body {pt}pt differs from single");
+            assert_ne!(d, b, "run bdr triple sz{bsz} body {pt}pt differs from double");
+        }
+    }
+}
+
 #[cfg(windows)]
 #[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
     // smallCaps spanning Mixed with bdr,
-    // non-single val (except measured thick/dash family/double; wave stays NI).
+    // non-single val (except measured thick/dash family/double/triple; wave stays NI).
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
