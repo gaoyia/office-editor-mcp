@@ -2653,6 +2653,29 @@ pub(super) fn row_span_height(row_heights: &[i64], r0: usize, r1: usize) -> Resu
 
 pub(super) const MAX_TABLE_NEST: u32 = 10;
 
+/// Official ExportAsFixedFormat (t495): `tcBorders` edge `val=none` with
+/// `sz=0 space=0 color=auto` is typo-identical to omitted (inherit tblBorders).
+/// Bare `nil`/`none` still mean off (suppress). Other attr mixes stay NI.
+pub(super) fn tc_border_none_sz0_inherit(el: &Element) -> bool {
+    let mut val = None;
+    let mut sz = None;
+    let mut space = None;
+    let mut color = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "sz" => sz = Some(value.as_str()),
+            "space" => space = Some(value.as_str()),
+            "color" => color = Some(value.as_str()),
+            _ => return false,
+        }
+    }
+    val == Some("none")
+        && sz == Some("0")
+        && space == Some("0")
+        && color == Some("auto")
+}
+
 pub(super) fn parse_cell_borders(
     el: &Element,
     theme: Option<(&Package, &str)>,
@@ -2660,12 +2683,32 @@ pub(super) fn parse_cell_borders(
     let mut sides = CellBorderSides::default();
     for c in el.element_children() {
         match c.local_name() {
-            "top" => sides.top = Some(parse_border_edge(c, theme)?),
-            "left" | "start" => sides.left = Some(parse_border_edge(c, theme)?),
-            "bottom" => sides.bottom = Some(parse_border_edge(c, theme)?),
-            "right" | "end" => sides.right = Some(parse_border_edge(c, theme)?),
+            "top" => {
+                if !tc_border_none_sz0_inherit(c) {
+                    sides.top = Some(parse_border_edge(c, theme)?);
+                }
+            }
+            "left" | "start" => {
+                if !tc_border_none_sz0_inherit(c) {
+                    sides.left = Some(parse_border_edge(c, theme)?);
+                }
+            }
+            "bottom" => {
+                if !tc_border_none_sz0_inherit(c) {
+                    sides.bottom = Some(parse_border_edge(c, theme)?);
+                }
+            }
+            "right" | "end" => {
+                if !tc_border_none_sz0_inherit(c) {
+                    sides.right = Some(parse_border_edge(c, theme)?);
+                }
+            }
             "insideH" | "insideV" => {
                 // 格内内框不是正交四边；官方未单独测量开边，开则仍 NI，nil/none 忽略。
+                // Official (t495): none sz=0 space=0 color=auto ≡ omitted.
+                if tc_border_none_sz0_inherit(c) {
+                    continue;
+                }
                 if parse_border_edge(c, theme)?.on {
                     return Err(unsupported());
                 }

@@ -5658,3 +5658,48 @@ pub(super) fn demo_word_fldchar_begin_and_ptab_exports() {
     let (_, _, got) = decode_png(&export(&ptab, "page:1").unwrap());
     assert_eq!(got, plain_rgb, "ptab left/margin/none ≡ plain");
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ptab_indent_dot_empty_field_tcborders_none_exports() {
+    // Official (t495): ptab left+indent+none and left+margin+dot ≡ omitted;
+    // empty fldChar begin…end / begin…sep…end beside Hello ≡ omitted;
+    // tcBorders none sz=0 space=0 color=auto ≡ omitted (inherit tblBorders).
+    let src = create_text("t495-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        (
+            "ptab-indent",
+            r#"<w:ptab w:alignment="left" w:relativeTo="indent" w:leader="none"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "ptab-dot",
+            r#"<w:ptab w:alignment="left" w:relativeTo="margin" w:leader="dot"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "fldChar-begin-end",
+            r#"<w:fldChar w:fldCharType="begin"/><w:fldChar w:fldCharType="end"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "fldChar-begin-sep-end",
+            r#"<w:fldChar w:fldCharType="begin"/><w:fldChar w:fldCharType="separate"/><w:fldChar w:fldCharType="end"/><w:t>Hello</w:t>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t495-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let table = create_table("t495-tbl", vec![vec!["Hello"]]);
+    let (_, _, tbl_rgb) = decode_png(&export(&table, "page:1").unwrap());
+    let none = rewrite_document_xml(&table, "t495-tcBorders-none", |xml| {
+        xml.replacen(
+            r#"<w:tcW w:w="1440" w:type="dxa"/>"#,
+            r#"<w:tcW w:w="1440" w:type="dxa"/><w:tcBorders><w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:tcBorders>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&none, "page:1").unwrap());
+    assert_eq!(got, tbl_rgb, "tcBorders none sz0 ≡ plain table");
+}

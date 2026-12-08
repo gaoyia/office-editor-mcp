@@ -1572,17 +1572,24 @@ pub(super) fn push_para_parts_with_fields(
                                 }
                                 "end" => {
                                     // Official (t492): end with no open field ≡ omitted.
+                                    // Official (t495): begin…end / begin…sep…end with empty
+                                    // instr and empty cached result beside Hello ≡ omitted.
                                     if open.is_none() {
                                         accept_fld_char_orphan(grandchild)?;
                                     } else {
-                                        handled_field = true;
                                         let Some((instr, _in_result, cached)) = open.take() else {
                                             return Err(unsupported());
                                         };
-                                        emit_field_part(
-                                            parts, &instr, &cached, ctx, sz, &fonts, color, color_set,
-                                            bold, bold_set, italic, italic_set, sz_set, fonts_set,
-                                        )?;
+                                        if instr.is_empty() && cached.is_empty() {
+                                            accept_fld_char_orphan(grandchild)?;
+                                            handled_field = false;
+                                        } else {
+                                            handled_field = true;
+                                            emit_field_part(
+                                                parts, &instr, &cached, ctx, sz, &fonts, color, color_set,
+                                                bold, bold_set, italic, italic_set, sz_set, fonts_set,
+                                            )?;
+                                        }
                                     }
                                 }
                                 _ => return Err(unsupported()),
@@ -2018,7 +2025,7 @@ pub(super) fn push_para_parts_with_fields(
                         // Official (t491): bare annotationRef beside Hello ≡ omitted
                         // (no comment chrome on a short Latin Hello).
                         "annotationRef" => accept_empty_mark(grandchild)?,
-                        // Official (t493): ptab left/margin/none beside Hello ≡ omitted.
+                        // Official (t493/t495): ptab left + margin|indent + none|dot ≡ omitted.
                         "ptab" => accept_ptab_noop(grandchild)?,
                         // Official (t492): empty object ≡ omitted beside Hello.
                         "object" => accept_empty_ole_like(grandchild)?,
@@ -2776,8 +2783,9 @@ pub(super) fn accept_fld_char_orphan(el: &Element) -> Result<(), Error> {
     }
 }
 
-/// Official ExportAsFixedFormat (t493): `ptab` alignment=left relativeTo=margin
-/// leader=none beside Hello is zero-px vs omitted on a short Latin Hello.
+/// Official ExportAsFixedFormat (t493/t495): `ptab` alignment=left with
+/// relativeTo=margin|indent and leader=none|dot beside Hello is zero-px vs
+/// omitted on a short Latin Hello. center|right alignments paint → stay NI.
 pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
@@ -2793,7 +2801,13 @@ pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
             _ => return Err(unsupported()),
         }
     }
-    if alignment != Some("left") || relative != Some("margin") || leader != Some("none") {
+    if alignment != Some("left") {
+        return Err(unsupported());
+    }
+    if !matches!(relative, Some("margin") | Some("indent")) {
+        return Err(unsupported());
+    }
+    if !matches!(leader, Some("none") | Some("dot")) {
         return Err(unsupported());
     }
     Ok(())
