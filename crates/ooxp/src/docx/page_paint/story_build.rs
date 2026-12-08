@@ -2029,6 +2029,18 @@ pub(super) fn push_para_parts_with_fields(
                         "ptab" => accept_ptab_noop(grandchild)?,
                         // Official (t492): empty object ≡ omitted beside Hello.
                         "object" => accept_empty_ole_like(grandchild)?,
+                        // Official (t496): proofErr / bookmark / commentRange /
+                        // moveFromRange / customXmlInsRange markers beside Hello
+                        // (no children) are zero-px vs omitted.
+                        "proofErr"
+                        | "bookmarkStart"
+                        | "bookmarkEnd"
+                        | "commentRangeStart"
+                        | "commentRangeEnd"
+                        | "moveFromRangeStart"
+                        | "moveFromRangeEnd"
+                        | "customXmlInsRangeStart"
+                        | "customXmlInsRangeEnd" => accept_range_mark_noop(grandchild)?,
                         "sym" => return Err(unsupported()),
                         _ => return Err(unsupported()),
                     }
@@ -2277,6 +2289,15 @@ pub(super) fn push_run_parts(
             "instrText" | "delInstrText" => accept_empty_instr_like(child)?,
             "annotationRef" => accept_empty_mark(child)?,
             "ptab" => accept_ptab_noop(child)?,
+            "proofErr"
+            | "bookmarkStart"
+            | "bookmarkEnd"
+            | "commentRangeStart"
+            | "commentRangeEnd"
+            | "moveFromRangeStart"
+            | "moveFromRangeEnd"
+            | "customXmlInsRangeStart"
+            | "customXmlInsRangeEnd" => accept_range_mark_noop(child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -2784,8 +2805,8 @@ pub(super) fn accept_fld_char_orphan(el: &Element) -> Result<(), Error> {
 }
 
 /// Official ExportAsFixedFormat (t493/t495): `ptab` alignment=left with
-/// relativeTo=margin|indent and leader=none|dot beside Hello is zero-px vs
-/// omitted on a short Latin Hello. center|right alignments paint → stay NI.
+/// relativeTo=margin|indent and leader=none|dot|hyphen|underscore|middleDot
+/// beside Hello is zero-px vs omitted on a short Latin Hello. center|right paint → NI.
 pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
@@ -2807,11 +2828,102 @@ pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
     if !matches!(relative, Some("margin") | Some("indent")) {
         return Err(unsupported());
     }
-    if !matches!(leader, Some("none") | Some("dot")) {
+    // Official (t496): hyphen|underscore|middleDot leaders also zero-px vs
+    // omitted on a short Latin Hello (no visible leader advance).
+    if !matches!(
+        leader,
+        Some("none") | Some("dot") | Some("hyphen") | Some("underscore") | Some("middleDot")
+    ) {
         return Err(unsupported());
     }
     Ok(())
 }
+
+/// Official ExportAsFixedFormat (t496): proofErr / bookmarkStart|End /
+/// commentRangeStart|End / moveFromRangeStart|End / customXmlInsRangeStart|End
+/// with no element children beside Hello are zero-px vs omitted. Attribute
+/// values are accepted but not interpreted (no comment chrome / move paint).
+pub(super) fn accept_range_mark_noop(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut saw_id = false;
+    let mut saw_type = false;
+    let mut saw_name = false;
+    for (name, value) in el.attrs.iter() {
+        let local = local_of(name);
+        match el.local_name() {
+            "proofErr" => {
+                if local != "type"
+                    || !matches!(
+                        value.as_str(),
+                        "spellStart" | "spellEnd" | "gramStart" | "gramEnd"
+                    )
+                {
+                    return Err(unsupported());
+                }
+                saw_type = true;
+            }
+            "bookmarkStart" => {
+                if !matches!(local, "id" | "name") || value.is_empty() {
+                    return Err(unsupported());
+                }
+                if local == "id" {
+                    saw_id = true;
+                }
+                if local == "name" {
+                    saw_name = true;
+                }
+            }
+            "bookmarkEnd" | "commentRangeStart" | "commentRangeEnd" | "moveFromRangeEnd"
+            | "customXmlInsRangeEnd" => {
+                if local != "id" || value.is_empty() {
+                    return Err(unsupported());
+                }
+                saw_id = true;
+            }
+            "moveFromRangeStart" => {
+                if !matches!(local, "id" | "name") || value.is_empty() {
+                    return Err(unsupported());
+                }
+                if local == "id" {
+                    saw_id = true;
+                }
+                if local == "name" {
+                    saw_name = true;
+                }
+            }
+            "customXmlInsRangeStart" => {
+                if !matches!(local, "id" | "author" | "date") || value.is_empty() {
+                    return Err(unsupported());
+                }
+                if local == "id" {
+                    saw_id = true;
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    match el.local_name() {
+        "proofErr" if !saw_type => return Err(unsupported()),
+        "bookmarkStart" | "moveFromRangeStart" if !(saw_id && saw_name) => {
+            return Err(unsupported())
+        }
+        "bookmarkEnd"
+        | "commentRangeStart"
+        | "commentRangeEnd"
+        | "moveFromRangeEnd"
+        | "customXmlInsRangeEnd"
+        | "customXmlInsRangeStart"
+            if !saw_id =>
+        {
+            return Err(unsupported())
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub(super) fn accept_headers_noop(el: &Element) -> Result<(), Error> {
     // Official headers (omitted val, empty val, or val=h1) on a short
     // one-cell Hello table is a no-op. Accessibility header packing is

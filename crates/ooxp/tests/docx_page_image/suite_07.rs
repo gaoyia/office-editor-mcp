@@ -5703,3 +5703,54 @@ pub(super) fn demo_word_ptab_indent_dot_empty_field_tcborders_none_exports() {
     let (_, _, got) = decode_png(&export(&none, "page:1").unwrap());
     assert_eq!(got, tbl_rgb, "tcBorders none sz0 ≡ plain table");
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ptab_leaders_and_range_marks_exports() {
+    // Official (t496): ptab left+margin with leader hyphen|underscore|middleDot
+    // ≡ omitted; proofErr / bookmark / commentRange / moveFromRange /
+    // customXmlInsRange markers beside Hello ≡ omitted.
+    let src = create_text("t496-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        (
+            "ptab-hyphen",
+            r#"<w:ptab w:alignment="left" w:relativeTo="margin" w:leader="hyphen"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "ptab-underscore",
+            r#"<w:ptab w:alignment="left" w:relativeTo="margin" w:leader="underscore"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "ptab-middleDot",
+            r#"<w:ptab w:alignment="left" w:relativeTo="margin" w:leader="middleDot"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "proofErr",
+            r#"<w:proofErr w:type="spellStart"/><w:t>Hello</w:t><w:proofErr w:type="spellEnd"/>"#,
+        ),
+        (
+            "bookmark",
+            r#"<w:bookmarkStart w:id="0" w:name="_GoBack"/><w:t>Hello</w:t><w:bookmarkEnd w:id="0"/>"#,
+        ),
+        (
+            "commentRange",
+            r#"<w:commentRangeStart w:id="0"/><w:t>Hello</w:t><w:commentRangeEnd w:id="0"/>"#,
+        ),
+        (
+            "moveFromRange",
+            r#"<w:moveFromRangeStart w:id="0" w:name="move1"/><w:t>Hello</w:t><w:moveFromRangeEnd w:id="0"/>"#,
+        ),
+        (
+            "customXmlInsRange",
+            r#"<w:customXmlInsRangeStart w:id="0" w:author="a" w:date="2020-01-01T00:00:00Z"/><w:t>Hello</w:t><w:customXmlInsRangeEnd w:id="0"/>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t496-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
