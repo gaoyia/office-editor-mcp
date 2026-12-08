@@ -5301,3 +5301,45 @@ pub(super) fn demo_word_footnote_numfmt_export_aliases() {
         "aiueo numFmt stays NI"
     );
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_cols_sep_and_chapsep_exports() {
+    // Official (t474/t475): cols @sep on|off with num=1 ≡ omitted sep; num=2 sep also Export-ignored
+    // (Export draws no column rule). pgNumType chapSep hyphen|period|colon|
+    // emDash|enDash with decimal(+chapStyle) ≡ omitted on Hello without PAGE.
+    let src = create_text("t474-src", "Hello");
+    let plain = inject_run_rpr(&src, "t474-plain", r#"<w:sz w:val="22"/>"#, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, frag) in [
+        ("cols1-sep1", r#"<w:cols w:num="1" w:sep="1"/>"#),
+        ("cols1-sep0", r#"<w:cols w:num="1" w:sep="0"/>"#),
+        (
+            "chapSep-hyphen",
+            r#"<w:pgNumType w:fmt="decimal" w:chapStyle="1" w:chapSep="hyphen"/>"#,
+        ),
+        (
+            "chapSep-colon",
+            r#"<w:pgNumType w:fmt="decimal" w:chapSep="colon"/>"#,
+        ),
+        (
+            "chapSep-period",
+            r#"<w:pgNumType w:fmt="decimal" w:chapSep="period"/>"#,
+        ),
+        (
+            "chapSep-emDash",
+            r#"<w:pgNumType w:fmt="decimal" w:chapSep="emDash"/>"#,
+        ),
+        (
+            "chapSep-enDash",
+            r#"<w:pgNumType w:fmt="decimal" w:chapSep="enDash"/>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t474-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], frag, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+}

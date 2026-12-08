@@ -678,6 +678,8 @@ pub(super) fn parse_sect_cols_child(el: &Element) -> Result<(i64, i64), Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
+    // Official ExportAsFixedFormat (t474): @sep 0|1 on num=1 and num=2 is
+    // zero-px vs omitted sep (PDF draws no column rule). Accept as no-op.
     let mut num = None;
     let mut space_raw = None;
     let mut equal_width = None;
@@ -686,6 +688,10 @@ pub(super) fn parse_sect_cols_child(el: &Element) -> Result<(i64, i64), Error> {
             "num" => num = Some(value.as_str()),
             "space" => space_raw = Some(value.as_str()),
             "equalWidth" => equal_width = Some(value.as_str()),
+            "sep" => match value.as_str() {
+                "0" | "1" | "false" | "true" | "off" | "on" => {}
+                _ => return Err(unsupported()),
+            },
             _ => return Err(unsupported()),
         }
     }
@@ -960,6 +966,12 @@ pub(super) fn sect_page_start_or(sect: &Element, fallback: i64) -> Result<i64, E
                     return Err(unsupported());
                 }
             }
+            // Official (t475): chapSep hyphen|period|colon|emDash|enDash are
+            // zero-px vs omitted on Hello without PAGE. Accept as no-ops.
+            "chapSep" => match value.as_str() {
+                "hyphen" | "period" | "colon" | "emDash" | "enDash" | "endash" => {}
+                _ => return Err(unsupported()),
+            },
             _ => return Err(unsupported()),
         }
     }
