@@ -4226,9 +4226,45 @@ pub(super) fn demo_word_run_bdr_thinthick_largegap_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_run_bdr_outset_inset_exports() {
+    // Official: outset/inset ExportAsFixedFormat == single (byte-identical @96 across
+    // sz/space/color); paint via Solid. Differ from plain like single.
+    let src = create_text("run-bdr-oi-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("run-bdr-oi-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        for val in ["outset", "inset"] {
+            for bsz in [4u32, 8, 12, 24] {
+                let doc = replace_document_xml(
+                    &src,
+                    &format!("run-bdr-oi-{val}-{bsz}-{sz}"),
+                    "<w:r><w:t>Hello</w:t></w:r>",
+                    &format!(
+                        r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="{val}" w:sz="{bsz}" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                    ),
+                );
+                let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+                assert_ne!(
+                    a, b,
+                    "run bdr {val} sz{bsz} body {pt}pt differs from plain"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
     // smallCaps spanning Mixed with bdr,
-    // non-single val (except measured thick/dash/double/triple/thinThick*SmallGap|MediumGap|LargeGap; wave stays NI).
+    // non-single val (except measured thick/dash/double/triple/thinThick*|outset|inset; wave/doubleWave/threeD*/dashDotStroked stay NI).
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
