@@ -964,7 +964,7 @@ pub(super) fn parse_plain_rpr(
             "bdr" => {
                 // Official run bdr val=nil is pixel-identical to omitted.
                 // Non-nil single: outer box = typo box + 2*(space+sz), top-left at typo origin.
-                *run_bdr = parse_run_bdr(child)?;
+                *run_bdr = parse_run_bdr(child, theme)?;
             }
             // Official Export still paints specVanish text, like webHidden.
             "specVanish" => {
@@ -1435,7 +1435,10 @@ pub(super) fn parse_plain_rpr(
 }
 
 
-pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
+pub(super) fn parse_run_bdr(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<Option<RunBorder>, Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
@@ -1443,19 +1446,35 @@ pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
     let mut sz = None;
     let mut space = None;
     let mut color = None;
+    let mut theme_color = None;
+    let mut theme_tint = None;
+    let mut theme_shade = None;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "val" => val = Some(value.as_str()),
             "sz" => sz = Some(value.as_str()),
             "space" => space = Some(value.as_str()),
             "color" => color = Some(value.as_str()),
-            // themeColor / themeTint / themeShade on run bdr stay NI.
+            // Official: themeColor on run bdr — accent1..6 (+tint/shade) match
+            // scheme_slot_rgb / theme_fill_tint|shade (same as run color; tint80=
+            // A6BFDD, shade80=244061). themeColor wins over color. dk2/lt1/lt2/
+            // hlink/folHlink ExportAsFixedFormat == auto black (not scheme).
+            // tint/shade without themeColor stay NI. themeless+themeColor NI.
+            "themeColor" => theme_color = Some(value.as_str()),
+            "themeTint" => theme_tint = Some(value.as_str()),
+            "themeShade" => theme_shade = Some(value.as_str()),
             _ => return Err(unsupported()),
         }
     }
     let val = val.ok_or_else(unsupported)?;
     if val == "nil" || val == "none" {
-        if sz.is_some() || space.is_some() || color.is_some() {
+        if sz.is_some()
+            || space.is_some()
+            || color.is_some()
+            || theme_color.is_some()
+            || theme_tint.is_some()
+            || theme_shade.is_some()
+        {
             return Err(unsupported());
         }
         return Ok(None);
@@ -1504,11 +1523,31 @@ pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
     if !matches!(space_pt, 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 12 | 15) {
         return Err(unsupported());
     }
-    let color_raw = color.unwrap_or("auto");
-    let color = if color_raw.eq_ignore_ascii_case("auto") {
-        [0, 0, 0]
+    let color = if let Some(name) = theme_color {
+        let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
+        let slot = theme_fill_slot(name).ok_or_else(unsupported)?;
+        // Official run-bdr: dk2/lt1/lt2/hlink/folHlink == auto black, not scheme.
+        let mut rgb = if matches!(slot, "dk2" | "lt1" | "lt2" | "hlink" | "folHlink") {
+            [0_u8, 0, 0]
+        } else {
+            crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported)?
+        };
+        if let Some(raw) = theme_tint {
+            rgb = theme_fill_tint(rgb, parse_uchar_hex(raw)?);
+        } else if let Some(raw) = theme_shade {
+            rgb = theme_fill_shade(rgb, parse_uchar_hex(raw)?);
+        }
+        rgb
     } else {
-        parse_rgb_hex(color_raw)?
+        if theme_tint.is_some() || theme_shade.is_some() {
+            return Err(unsupported());
+        }
+        let color_raw = color.unwrap_or("auto");
+        if color_raw.eq_ignore_ascii_case("auto") {
+            [0, 0, 0]
+        } else {
+            parse_rgb_hex(color_raw)?
+        }
     };
     Ok(Some(RunBorder {
         color,

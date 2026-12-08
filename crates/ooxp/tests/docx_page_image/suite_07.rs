@@ -4226,6 +4226,59 @@ pub(super) fn demo_word_run_bdr_thinthick_largegap_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_run_bdr_theme_color_exports() {
+    // Official: themeColor accent1..6 (+tint/shade) on run bdr match scheme_slot_rgb /
+    // theme_fill_tint|shade (accent1 tint80=A6BFDD, shade80=244061); themeColor wins
+    // over color. dk2/lt1/lt2/hlink/folHlink == auto black.
+    let src = themed_hello("run-bdr-theme-src");
+    let cases = [
+        (
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:themeColor="accent1"/>"#,
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="4F81BD"/>"#,
+            "accent1",
+        ),
+        (
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:themeColor="accent1" w:themeTint="80"/>"#,
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="A6BFDD"/>"#,
+            "accent1-tint80",
+        ),
+        (
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:themeColor="accent1" w:themeShade="80"/>"#,
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="244061"/>"#,
+            "accent1-shade80",
+        ),
+        (
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="FF0000" w:themeColor="accent1"/>"#,
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="4F81BD"/>"#,
+            "accent1-wins-color",
+        ),
+        (
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:themeColor="hlink"/>"#,
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+            "hlink-auto-black",
+        ),
+    ];
+    for (theme_bdr, hex_bdr, tag) in cases {
+        let doc = inject_run_rpr(
+            &src,
+            &format!("bdr-theme-{tag}"),
+            &format!(r#"<w:sz w:val="22"/><w:szCs w:val="22"/>{theme_bdr}"#),
+            "Hello",
+        );
+        let exp = inject_run_rpr(
+            &src,
+            &format!("bdr-hex-{tag}"),
+            &format!(r#"<w:sz w:val="22"/><w:szCs w:val="22"/>{hex_bdr}"#),
+            "Hello",
+        );
+        let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+        assert_eq!(a, b, "run bdr theme {tag} typo-identical to hex/auto");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_run_bdr_outset_inset_exports() {
     // Official: outset/inset ExportAsFixedFormat == single (byte-identical @96 across
     // sz/space/color); paint via Solid. Differ from plain like single.
@@ -4264,7 +4317,7 @@ pub(super) fn demo_word_run_bdr_outset_inset_exports() {
 #[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
     // smallCaps spanning Mixed with bdr,
-    // non-single val (except measured thick/dash/double/triple/thinThick*|outset|inset; wave/doubleWave/threeD*/dashDotStroked stay NI).
+    // non-single val (except measured thick/dash/double/triple/thinThick*|outset|inset|themeColor; wave/doubleWave/threeD*/dashDotStroked stay NI).
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
