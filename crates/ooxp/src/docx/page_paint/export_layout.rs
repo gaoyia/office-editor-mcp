@@ -1,0 +1,2592 @@
+use std::collections::HashMap;
+use std::io::Cursor;
+use crate::error::{Error, ErrorKind, IdReason};
+use crate::opc::{self, Package};
+use crate::render_dpi::RenderDpi;
+use crate::xlsx::Face;
+use crate::xml::{self, Element, Node};
+use super::super::export::ExportedMedia;
+use super::super::numbering;
+use super::super::styles;
+
+use super::*;
+
+pub(super) const LINE_NUM: u64 = 550_000;
+pub(super) const LINE_DEN: u64 = 2048;
+pub(super) const MAX_PX: u64 = 4096;
+pub(super) const DEFAULT_SZ: u32 = 22;
+pub(super) const COMMENT_MARK_TWIP: i64 = 90;
+pub(super) const COMMENT_GAP_TWIP: i64 = 80;
+pub(super) const COMMENT_PAD_TWIP: i64 = 40;
+pub(super) const COMMENT_AUTHOR_SZ: u32 = 18;
+pub(super) const COMMENT_TEXT_SZ: u32 = 16;
+pub(super) const CONTROL_PAD_TWIP: i64 = 30;
+pub(super) const CONTROL_BORDER_TWIP: i64 = 15;
+pub(super) const CONTROL_MIN_W_TWIP: i64 = 240;
+pub(super) const WRAP_POLYGON_SPACE: i64 = 21600;
+
+#[derive(Clone, Debug)]
+pub(super) struct RunFonts {
+    pub(super) ascii: String,
+    pub(super) east_asia: String,
+    /// rFonts/@cs; empty means official default Times New Roman when cs is on.
+    pub(super) cs: String,
+    /// w:cs on. Official uses the cs font slot and szCs (10 pt when szCs is missing).
+    pub(super) cs_on: bool,
+}
+
+impl Default for RunFonts {
+    fn default() -> Self {
+        Self {
+            ascii: "Calibri".into(),
+            east_asia: "宋体".into(),
+            cs: String::new(),
+            cs_on: false,
+        }
+    }
+}
+
+pub(super) fn is_east_asia_char(ch: char) -> bool {
+    let u = ch as u32;
+    matches!(
+        u,
+        0x1100..=0x11FF
+            | 0x2E80..=0x9FFF
+            | 0xA960..=0xA97F
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFE10..=0xFE1F
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFFEF
+            | 0x20000..=0x2FA1F
+    )
+}
+
+/// Official autoSpaceDE / autoSpaceDN. Omitted equals on (ExportAsFixedFormat typo
+/// of a plain 你好Hello / 你好123 matches explicit val=1, not val=0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct AutoSpace {
+    pub(super) de: bool,
+    pub(super) dn: bool,
+}
+
+impl Default for AutoSpace {
+    fn default() -> Self {
+        Self { de: true, dn: true }
+    }
+}
+
+pub(super) fn is_autospace_latin_letter(ch: char) -> bool {
+    // Official typo was measured on ASCII A–Z / a–z only.
+    ch.is_ascii_alphabetic()
+}
+
+pub(super) fn is_autospace_digit(ch: char) -> bool {
+    ch.is_ascii_digit()
+}
+
+pub(super) fn autospace_gap_between(a: char, b: char, policy: AutoSpace) -> bool {
+    let ea_a = is_east_asia_char(a);
+    let ea_b = is_east_asia_char(b);
+    if ea_a == ea_b {
+        return false;
+    }
+    let other = if ea_a { b } else { a };
+    if policy.de && is_autospace_latin_letter(other) {
+        return true;
+    }
+    if policy.dn && is_autospace_digit(other) {
+        return true;
+    }
+    false
+}
+
+/// Official gap is 0.25 em of the run size. Measured at 11 pt (55 twip / 2.75 pt)
+/// and 16 pt (80 twip / 4 pt). A space already between the classes adds no gap.
+pub(super) fn autospace_gap_twip(sz: u32) -> i64 {
+    i64::from(sz) * 10 / 4
+}
+
+pub(super) fn autospace_gap_px(sz: u32, dpi: RenderDpi) -> f64 {
+    dpi.get() * autospace_gap_twip(sz) as f64 / 1440.0
+}
+
+pub(super) fn autospace_extra_px(text: &str, sz: u32, dpi: RenderDpi, policy: AutoSpace) -> f64 {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() < 2 {
+        return 0.0;
+    }
+    let gap = autospace_gap_px(sz, dpi);
+    let mut extra = 0.0;
+    for i in 1..chars.len() {
+        if autospace_gap_between(chars[i - 1], chars[i], policy) {
+            extra += gap;
+        }
+    }
+    extra
+}
+
+pub(super) fn reject_theme_font(name: &str) -> Result<(), Error> {
+    if name.is_empty() || name.starts_with('+') {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// Official w:cs with no szCs uses 10 pt (sz=20), not the Latin w:sz default.
+pub(super) const DEFAULT_CS_SZ: u32 = 20;
+pub(super) const DEFAULT_CS_FONT: &str = "Times New Roman";
+
+pub(super) fn is_unmeasured_cs_char(ch: char) -> bool {
+    let u = ch as u32;
+    matches!(
+        u,
+        0x0590..=0x05FF
+            | 0x0600..=0x06FF
+            | 0x0700..=0x074F
+            | 0x0750..=0x077F
+            | 0x0780..=0x07BF
+            | 0x07C0..=0x07FF
+            | 0x0800..=0x083F
+            | 0x0840..=0x085F
+            | 0x08A0..=0x08FF
+            | 0xFB1D..=0xFB4F
+            | 0xFB50..=0xFDFF
+            | 0xFE70..=0xFEFF
+            | 0x10800..=0x10FFF
+            | 0x1E800..=0x1E95F
+    )
+}
+
+pub(super) fn reject_unmeasured_cs_text(fonts: &RunFonts, text: &str) -> Result<(), Error> {
+    if fonts.cs_on && text.chars().any(is_unmeasured_cs_char) {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub fn export_page_image(bytes: &[u8], id: &str) -> Result<ExportedMedia, Error> {
+    export_page_image_at(bytes, id, RenderDpi::DEFAULT)
+}
+
+pub fn export_page_image_at(
+    bytes: &[u8],
+    id: &str,
+    dpi: RenderDpi,
+) -> Result<ExportedMedia, Error> {
+    let page = parse_page_id(id)?;
+    let pkg = Package::open_bytes(bytes.to_vec())?;
+    let doc_part = opc::office_document_part(&pkg)?;
+    let doc = xml::parse(pkg.get(&doc_part)?)?;
+    let layout = layout_of(&pkg, &doc_part, &doc.root, dpi)?;
+    if page == 0 || page as usize > layout.pages.len() {
+        return Err(Error::with_path(ErrorKind::PageNotFound { n: page }, "id"));
+    }
+    let png = paint_page(&layout, page)?;
+    Ok(ExportedMedia {
+        bytes: png,
+        content_type: Some("image/png".to_string()),
+    })
+}
+
+pub(super) struct Layout {
+    pub(super) dpi: RenderDpi,
+    /// 下标 0 = page:1。
+    pub(super) pages: Vec<Page>,
+    /// 与 `pages` 对齐：每页独立页眉（文字/图/表）。按 titlePg / evenAndOddHeaders 选 first / even / default 部件；缺部件则空白，不回退到 default。
+    pub(super) headers: Vec<Page>,
+    /// 与 `pages` 对齐：每页独立页脚（文字/图/表）。选择与缺省回退同页眉。
+    pub(super) footers: Vec<Page>,
+    /// 与 `pages` 对齐：每页像素宽高（各节 `w:pgSz` 按请求 DPI 换算）。
+    pub(super) page_sizes: Vec<(u32, u32)>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Page {
+    pub(super) texts: Vec<TextLine>,
+    pub(super) rotated_texts: Vec<RotatedTextLine>,
+    pub(super) images: Vec<ImageBlit>,
+    pub(super) tables: Vec<TableBlit>,
+    pub(super) rules: Vec<RuleBlit>,
+    pub(super) maths: Vec<super::super::math_paint::MathBlit>,
+    pub(super) note_refs: Vec<(super::super::para::NoteKind, String)>,
+    pub(super) fills: Vec<RuleBlit>,
+    pub(super) comment_anchors: Vec<(String, i64)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RuleBlit {
+    pub(super) left_twip: i64,
+    pub(super) top_twip: i64,
+    pub(super) width_twip: i64,
+    pub(super) thickness_twip: i64,
+    pub(super) color: [u8; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum VMerge {
+    Restart,
+    Continue,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum VAlign {
+    Top,
+    Center,
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AlignPara {
+    Left,
+    Center,
+    Right,
+    Both,
+    Distribute,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BorderEdge {
+    pub(super) on: bool,
+    pub(super) color: [u8; 3],
+}
+
+impl BorderEdge {
+    pub(super) fn off() -> Self {
+        Self {
+            on: false,
+            color: [0, 0, 0],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct BorderSet {
+    pub(super) top: BorderEdge,
+    pub(super) left: BorderEdge,
+    pub(super) bottom: BorderEdge,
+    pub(super) right: BorderEdge,
+    pub(super) inside_h: BorderEdge,
+    pub(super) inside_v: BorderEdge,
+}
+
+impl BorderSet {
+    pub(super) fn all_off() -> Self {
+        Self {
+            top: BorderEdge::off(),
+            left: BorderEdge::off(),
+            bottom: BorderEdge::off(),
+            right: BorderEdge::off(),
+            inside_h: BorderEdge::off(),
+            inside_v: BorderEdge::off(),
+        }
+    }
+}
+
+/// 格级 tcBorders 的正交四边。None 表示未点名，继承表级对应边。
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct CellBorderSides {
+    pub(super) top: Option<BorderEdge>,
+    pub(super) left: Option<BorderEdge>,
+    pub(super) bottom: Option<BorderEdge>,
+    pub(super) right: Option<BorderEdge>,
+}
+
+/// 合并区 [r0, r1) × [c0, c1)，origin 为左上 restart / 未合并格。
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MergeRect {
+    pub(super) r0: usize,
+    pub(super) c0: usize,
+    pub(super) r1: usize,
+    pub(super) c1: usize,
+}
+
+#[derive(Clone)]
+pub(super) struct TableBlit {
+    pub(super) left_twip: i64,
+    pub(super) top_twip: i64,
+    pub(super) col_widths: Vec<i64>,
+    pub(super) row_heights: Vec<i64>,
+    /// (r0, c0, r1, c1, rgb)，右开区间。
+    pub(super) fills: Vec<(usize, usize, usize, usize, [u8; 3])>,
+    pub(super) borders: BorderSet,
+    pub(super) merges: Vec<MergeRect>,
+    /// 仅合并锚格 / 未合并格有值；未点名的边为 None，继承表边。
+    pub(super) cell_borders: Vec<Vec<Option<CellBorderSides>>>,
+}
+
+#[derive(Clone)]
+pub(super) struct ImageBlit {
+    pub(super) left_twip: i64,
+    pub(super) top_twip: i64,
+    pub(super) width_px: u32,
+    pub(super) height_px: u32,
+    /// RGBA，长度 width*height*4。不透明像素 alpha=255 时仍按原色 1:1 拷贝。
+    pub(super) rgba: Vec<u8>,
+    /// true：画在正文文字之上（wp:anchor/@behindDoc=0）。
+    pub(super) front: bool,
+    /// true：页眉/页脚 DrawingML 水印，先于正文表与正文文字绘制。
+    pub(super) watermark: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct TextLine {
+    pub(super) text: String,
+    pub(super) sz: u32,
+    pub(super) left_twip: i64,
+    pub(super) top_twip: i64,
+    pub(super) body_w_twip: i64,
+    pub(super) fonts: RunFonts,
+    pub(super) color: [u8; 3],
+    pub(super) bold: bool,
+    pub(super) italic: bool,
+    pub(super) super_script: bool,
+    /// Body `w:vertAlign`; strike/underline script slots key off this + body size.
+    pub(super) vert_align: VertAlign,
+    /// Half-point size before script shrink (`line_sz` / body sz).
+    pub(super) body_sz: u32,
+    pub(super) char_spacing_twip: i64,
+    /// Official `w:w/@w:val` percent; 100 is unscaled typo advance.
+    pub(super) w_scale_pct: u32,
+    pub(super) underline: UnderlineKind,
+    pub(super) strike: StrikeKind,
+    /// Official w:outline: 0.14 pt unfilled glyph stroke in the run color.
+    pub(super) outline: bool,
+    /// Official jc=both (non-last typo lines) expands inter-word spaces.
+    /// jc=distribute expands every inter-character typo gap, including the last line.
+    pub(super) justify: JustifyPaint,
+    pub(super) justify_gap_twip: i64,
+    pub(super) justify_rem: i64,
+    pub(super) auto_space: AutoSpace,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(super) enum JustifyPaint {
+    #[default]
+    None,
+    Spaces,
+    Chars,
+}
+
+#[derive(Clone)]
+pub(super) struct RotatedTextLine {
+    pub(super) text: String,
+    pub(super) sz: u32,
+    pub(super) origin_left_twip: i64,
+    pub(super) origin_top_twip: i64,
+    pub(super) body_w_twip: i64,
+    pub(super) fonts: RunFonts,
+    pub(super) color: [u8; 3],
+    pub(super) bold: bool,
+    pub(super) italic: bool,
+    pub(super) escapement_deg: f64,
+}
+
+pub(super) fn layout_of(
+    pkg: &Package,
+    doc_part: &str,
+    root: &Element,
+    dpi: RenderDpi,
+) -> Result<Layout, Error> {
+    let mut body = None;
+    for child in root.element_children() {
+        match child.local_name() {
+            "body" => {
+                if body.is_some() {
+                    return Err(unsupported());
+                }
+                body = Some(child);
+            }
+            "background" => accept_background_auto(child)?,
+            _ => return Err(unsupported()),
+        }
+    }
+    let body = body.ok_or_else(unsupported)?;
+    let defaults = parse_plain_defaults(pkg, doc_part)?;
+
+    let sections = body_sections(pkg, doc_part, body, dpi, &defaults)?;
+    if sections.is_empty() {
+        return Err(unsupported());
+    }
+    let last_sect = sections
+        .last()
+        .map(|(_, sect)| *sect)
+        .ok_or_else(unsupported)?;
+    let stories: Vec<&[StoryItem]> = sections.iter().map(|(story, _)| story.as_slice()).collect();
+    let plan = build_note_plan_many(pkg, doc_part, last_sect, &stories, dpi, &defaults)?;
+    let needs_fields = sections.iter().any(|(story, _)| story_has_fields(story));
+    let bookmark_texts = collect_story_bookmark_texts(&sections);
+    let mut num_pages = 1i64;
+    let mut assembled = None;
+    let mut prior_bookmark_pages = std::collections::HashMap::new();
+    let mut bookmarks_ready = false;
+    for _ in 0..8 {
+        let mut bookmark_pages = prior_bookmark_pages.clone();
+        assembled = Some(layout_document_sections(
+            pkg,
+            doc_part,
+            &sections,
+            dpi,
+            &defaults,
+            &plan,
+            num_pages,
+            &bookmark_texts,
+            &mut bookmark_pages,
+            bookmarks_ready,
+        )?);
+        prior_bookmark_pages = bookmark_pages;
+        let n =
+            i64::try_from(assembled.as_ref().unwrap().pages.len()).map_err(|_| unsupported())?;
+        if !needs_fields || (bookmarks_ready && n == num_pages) {
+            break;
+        }
+        bookmarks_ready = true;
+        num_pages = n;
+    }
+    let assembled = assembled.ok_or_else(unsupported)?;
+    Ok(assembled)
+}
+
+pub(super) struct SectGeom {
+    pub(super) page_w: i64,
+    pub(super) page_h: i64,
+    pub(super) top: i64,
+    pub(super) left: i64,
+    pub(super) body_w: i64,
+    pub(super) body_h: i64,
+    pub(super) n_cols: i64,
+    pub(super) col_space: i64,
+    pub(super) width_px: u32,
+    pub(super) height_px: u32,
+    pub(super) page_start: i64,
+    pub(super) page_borders: Option<PageBorders>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PageBorderSide {
+    pub(super) color: [u8; 3],
+    pub(super) space_twip: i64,
+    pub(super) sz_twip: i64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PageBorders {
+    pub(super) top: Option<PageBorderSide>,
+    pub(super) left: Option<PageBorderSide>,
+    pub(super) bottom: Option<PageBorderSide>,
+    pub(super) right: Option<PageBorderSide>,
+}
+
+/// Official inner left/right inset besides `space` when a left or right
+/// single pBdr is present. Independent of sz and font size (measured on
+/// 11/14 pt, space=0/1/8, sz=4/12, left indent, firstLine, center, and
+/// a later paragraph).
+pub(super) const PBDR_LR_INSET_TWIP: i64 = 28;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ParaBorders {
+    pub(super) top: Option<PageBorderSide>,
+    pub(super) left: Option<PageBorderSide>,
+    pub(super) bottom: Option<PageBorderSide>,
+    pub(super) right: Option<PageBorderSide>,
+    /// Official between on consecutive matching short left Latin paras.
+    /// None means omitted, unmatched, or val=nil (a no-op).
+    pub(super) between: Option<PageBorderSide>,
+}
+
+impl ParaBorders {
+    pub(super) fn top_pad(self) -> i64 {
+        self.top
+            .map(|s| s.space_twip.saturating_add(s.sz_twip))
+            .unwrap_or(0)
+    }
+
+    pub(super) fn bottom_pad(self) -> i64 {
+        self.bottom
+            .map(|s| s.space_twip.saturating_add(s.sz_twip))
+            .unwrap_or(0)
+    }
+}
+
+/// Official `w:framePr` wrap on a rectangular frame (around/auto/tight/through
+/// are identical on the measured rectangle; notBeside is top-and-bottom;
+/// none is out of flow with no wrap box).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FrameWrap {
+    Around,
+    NotBeside,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FrameHAnchor {
+    Margin,
+    Page,
+    /// Official typo at the body origin (dropCap+around, and a measured
+    /// rectangular wrap) is typo-identical to margin with the same x.
+    Text,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FrameVAnchor {
+    Margin,
+    Page,
+    /// Official typo at the body origin is typo-identical to margin with the same y.
+    Text,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FrameXAlign {
+    Offset,
+    /// Official typo: typo_left = margin + (body_w - frame_w) / 2, hAnchor=margin.
+    /// hAnchor=page uses typo_left = (page_w - frame_w) / 2; text at body origin
+    /// is typo-identical to margin.
+    Center,
+    /// Official typo: typo_left = margin + body_w - frame_w, hAnchor=margin.
+    /// hAnchor=page uses typo_left = page_w - frame_w.
+    Right,
+    /// Official typo on the first (odd) default LTR page is typo-identical to left.
+    Inside,
+    /// Official typo on the first (odd) default LTR page is typo-identical to right.
+    Outside,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FrameYAlign {
+    Offset,
+    /// Official typo: typo_top = margin + (body_h - frame_h) / 2, vAnchor=margin.
+    /// vAnchor=page uses typo_top = (page_h - frame_h) / 2 (typo-identical on
+    /// default equal-margin A4).
+    Center,
+    /// Official typo: typo_top = margin + body_h - frame_h, vAnchor=margin.
+    Bottom,
+    /// Official typo at the body origin is typo-identical to y=0.
+    Inline,
+    /// Official typo on the first default page is typo-identical to top.
+    Inside,
+    /// Official typo on the first default page is typo-identical to bottom.
+    Outside,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ParaFrame {
+    pub(super) wrap: FrameWrap,
+    pub(super) w_twip: i64,
+    pub(super) h_twip: i64,
+    pub(super) h_space: i64,
+    pub(super) v_space: i64,
+    pub(super) x_twip: i64,
+    pub(super) y_twip: i64,
+    pub(super) x_align: FrameXAlign,
+    pub(super) y_align: FrameYAlign,
+    pub(super) h_anchor: FrameHAnchor,
+    pub(super) v_anchor: FrameVAnchor,
+    /// Official dropCap+around with no explicit w/h uses the typo width
+    /// of the drop letter and one typo line of height. Not a lines*em box.
+    pub(super) typo_extent: bool,
+}
+
+pub(super) struct PendingFramePaint {
+    pub(super) page: usize,
+    pub(super) typo_left: i64,
+    pub(super) typo_top: i64,
+    pub(super) frame_w: i64,
+    /// Official dropCap typo-extent: paint content_w may include typo-rounding slack.
+    pub(super) typo_extent: bool,
+    pub(super) line: PendingText,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct StyleRunDefaults {
+    pub(super) sz: Option<u32>,
+    pub(super) bold: Option<bool>,
+    pub(super) italic: Option<bool>,
+    pub(super) color: Option<[u8; 3]>,
+    pub(super) fonts: Option<RunFonts>,
+    pub(super) shd_fill: Option<[u8; 3]>,
+}
+
+pub(super) fn parse_sect_geom(
+    sect: &Element,
+    dpi: RenderDpi,
+    running_page_no: i64,
+) -> Result<SectGeom, Error> {
+    if !sect_is_plain(sect, true) {
+        return Err(unsupported());
+    }
+    let page_w = page_twip(sect, "w")?;
+    let page_h = page_twip(sect, "h")?;
+    let top = margin(sect, "top")?;
+    let bottom = margin(sect, "bottom")?;
+    let left = margin(sect, "left")?;
+    let right = margin(sect, "right")?;
+    let body_h = page_h - top - bottom;
+    let body_w = page_w - left - right;
+    if body_h <= 0 || body_w <= 0 {
+        return Err(unsupported());
+    }
+    if let Some(mar) = sect.child_by_local("pgMar") {
+        if let Some(gutter) = mar.attr_local("gutter") {
+            if parse_twip(gutter)? != 0 {
+                return Err(unsupported());
+            }
+        }
+    }
+    let width_px = twip_px(page_w, dpi)?;
+    let height_px = twip_px(page_h, dpi)?;
+    let page_start = adjust_page_start_for_break(
+        sect_page_start_or(sect, running_page_no)?,
+        sect_break_type(sect)?,
+    )?;
+    let (n_cols, col_space) = parse_sect_cols(sect)?;
+    let _ = col_width_twip(body_w, n_cols, col_space)?;
+    let page_borders = match sect.child_by_local("pgBorders") {
+        Some(el) => parse_pg_borders(el)?,
+        None => None,
+    };
+    Ok(SectGeom {
+        page_w,
+        page_h,
+        top,
+        left,
+        body_w,
+        body_h,
+        n_cols,
+        col_space,
+        width_px,
+        height_px,
+        page_start,
+        page_borders,
+    })
+}
+
+pub(super) const DEFAULT_TWO_COL_SPACE_TWIP: i64 = 720;
+
+pub(super) fn parse_sect_cols(sect: &Element) -> Result<(i64, i64), Error> {
+    let Some(el) = sect.child_by_local("cols") else {
+        return Ok((1, 0));
+    };
+    parse_sect_cols_child(el)
+}
+
+pub(super) fn parse_sect_cols_child(el: &Element) -> Result<(i64, i64), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    if el
+        .attrs
+        .iter()
+        .any(|(name, _)| local_of(name) != "num" && local_of(name) != "space")
+    {
+        return Err(unsupported());
+    }
+    let n = match el.attr_local("num").unwrap_or("1") {
+        "1" => 1,
+        "2" => 2,
+        _ => return Err(unsupported()),
+    };
+    let space = match el.attr_local("space") {
+        None if n == 1 => 0,
+        None => DEFAULT_TWO_COL_SPACE_TWIP,
+        Some(raw) if n == 2 => {
+            let s = parse_twip(raw)?;
+            if s != DEFAULT_TWO_COL_SPACE_TWIP {
+                return Err(unsupported());
+            }
+            s
+        }
+        _ => return Err(unsupported()),
+    };
+    Ok((n, space))
+}
+
+pub(super) fn col_width_twip(body_w: i64, n_cols: i64, col_space: i64) -> Result<i64, Error> {
+    if n_cols <= 0 {
+        return Err(unsupported());
+    }
+    if n_cols == 1 {
+        if col_space != 0 {
+            return Err(unsupported());
+        }
+        return Ok(body_w);
+    }
+    let gaps = n_cols.saturating_sub(1).saturating_mul(col_space);
+    if body_w <= gaps {
+        return Err(unsupported());
+    }
+    let remain = body_w - gaps;
+    if remain % n_cols != 0 {
+        return Err(unsupported());
+    }
+    let w = remain / n_cols;
+    if w <= 0 {
+        return Err(unsupported());
+    }
+    Ok(w)
+}
+
+pub(super) fn sect_break_type(sect: &Element) -> Result<&str, Error> {
+    Ok(sect
+        .child_by_local("type")
+        .and_then(|el| el.attr_local("val"))
+        .unwrap_or("nextPage"))
+}
+
+/// Official ExportAsFixedFormat starts evenPage, oddPage, and nextColumn
+/// on a new page, typo-identical to nextPage. It does not emit a blank
+/// filler page. nextColumn does not start mid-page in the next column.
+pub(super) fn sect_break_starts_next_page(sect: &Element) -> Result<bool, Error> {
+    match sect_break_type(sect)? {
+        "nextPage" | "continuous" | "evenPage" | "oddPage" | "nextColumn" => Ok(true),
+        _ => Err(unsupported()),
+    }
+}
+
+/// Official printed PAGE numbers (footer, computed at export) start the
+/// section on the required parity: evenPage bumps an odd nominal start by
+/// one; oddPage bumps an even nominal start by one. Later exported pages
+/// increment from that first printed number; no skipped numbers appear
+/// in the export.
+pub(super) fn adjust_page_start_for_break(start: i64, typ: &str) -> Result<i64, Error> {
+    match typ {
+        "evenPage" if start % 2 != 0 => Ok(start.saturating_add(1)),
+        "oddPage" if start % 2 == 0 => Ok(start.saturating_add(1)),
+        "nextPage" | "continuous" | "evenPage" | "oddPage" | "nextColumn" => Ok(start),
+        _ => Err(unsupported()),
+    }
+}
+
+pub(super) fn layout_document_sections(
+    pkg: &Package,
+    doc_part: &str,
+    sections: &[(Vec<StoryItem>, &Element)],
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    plan: &NotePlan,
+    num_pages: i64,
+    bookmark_texts: &std::collections::HashMap<String, String>,
+    bookmark_pages: &mut std::collections::HashMap<String, i64>,
+    bookmarks_ready: bool,
+) -> Result<Layout, Error> {
+    let mut pages: Vec<Page> = Vec::new();
+    let mut headers: Vec<Page> = Vec::new();
+    let mut footers: Vec<Page> = Vec::new();
+    let mut page_sizes: Vec<(u32, u32)> = Vec::new();
+    let mut running_page_no = 1i64;
+    let comments = super::super::comment_paint::load_comments(pkg, doc_part)?;
+    let stories: Vec<&[StoryItem]> = sections.iter().map(|(s, _)| s.as_slice()).collect();
+    for (index, (story, sect)) in sections.iter().enumerate() {
+        if index > 0 {
+            let prev = sections[index - 1].1;
+            if !sect_break_starts_next_page(prev)? {
+                return Err(unsupported());
+            }
+        }
+        let geom = parse_sect_geom(sect, dpi, running_page_no)?;
+        let place_endnotes = index + 1 == sections.len();
+        let mut sect_pages = layout_body_pages(
+            story,
+            geom.left,
+            geom.top,
+            geom.body_w,
+            geom.body_h,
+            geom.n_cols,
+            geom.col_space,
+            geom.page_w,
+            geom.page_h,
+            dpi,
+            geom.page_start,
+            num_pages,
+            bookmark_texts,
+            bookmark_pages,
+            bookmarks_ready,
+            plan,
+            place_endnotes,
+            if place_endnotes {
+                Some(stories.as_slice())
+            } else {
+                None
+            },
+        )?;
+        if sect_pages.is_empty() {
+            sect_pages = vec![Page::default()];
+        }
+        place_comment_balloons(
+            &mut sect_pages,
+            &comments,
+            geom.left,
+            geom.body_w,
+            geom.page_w,
+            geom.page_h,
+            geom.top,
+            dpi,
+        )?;
+        let sect_headers = layout_headers_for_pages(
+            pkg,
+            doc_part,
+            sect,
+            geom.left,
+            geom.body_w,
+            geom.page_h,
+            dpi,
+            defaults,
+            sect_pages.len(),
+            geom.page_start,
+            num_pages,
+        )?;
+        let sect_footers = layout_footers_for_pages(
+            pkg,
+            doc_part,
+            sect,
+            geom.left,
+            geom.body_w,
+            geom.page_h,
+            dpi,
+            defaults,
+            sect_pages.len(),
+            geom.page_start,
+            num_pages,
+        )?;
+        if sect_headers.len() != sect_pages.len() || sect_footers.len() != sect_pages.len() {
+            return Err(unsupported());
+        }
+        if let Some(borders) = geom.page_borders {
+            for page in &mut sect_pages {
+                push_page_border_rules(page, geom.page_w, geom.page_h, borders);
+            }
+        }
+        running_page_no = geom
+            .page_start
+            .saturating_add(i64::try_from(sect_pages.len()).map_err(|_| unsupported())?);
+        for _ in 0..sect_pages.len() {
+            page_sizes.push((geom.width_px, geom.height_px));
+        }
+        pages.append(&mut sect_pages);
+        headers.extend(sect_headers);
+        footers.extend(sect_footers);
+    }
+    if pages.is_empty() || page_sizes.len() != pages.len() {
+        return Err(unsupported());
+    }
+    Ok(Layout {
+        dpi,
+        pages,
+        headers,
+        footers,
+        page_sizes,
+    })
+}
+
+pub(super) fn header_distance_twip(sect: &Element) -> Result<i64, Error> {
+    hf_distance_twip(sect, "header")
+}
+
+/// `w:pgMar/@w:footer`：页底到页脚内容底（ECMA 17.6.11）。缺省 708，不是正文 bottom 的 1440。
+pub(super) fn footer_distance_twip(sect: &Element) -> Result<i64, Error> {
+    hf_distance_twip(sect, "footer")
+}
+
+pub(super) fn hf_distance_twip(sect: &Element, local: &str) -> Result<i64, Error> {
+    let Some(mar) = sect.child_by_local("pgMar") else {
+        return Ok(708);
+    };
+    match mar.attr_local(local) {
+        None => Ok(708),
+        Some(raw) => {
+            let n = parse_twip(raw)?;
+            if n < 0 {
+                return Err(unsupported());
+            }
+            Ok(n)
+        }
+    }
+}
+
+/// 解析并排版唯一的 default 页眉。无引用 → 空；有图/表/域/奇偶首页 → NI。
+pub(super) fn sect_title_page(sect: &Element) -> bool {
+    super::super::hf::on_off_opt(sect, "titlePg").unwrap_or(false)
+}
+
+pub(super) fn sect_page_start_or(sect: &Element, fallback: i64) -> Result<i64, Error> {
+    let Some(el) = sect.child_by_local("pgNumType") else {
+        return Ok(fallback);
+    };
+    let mut start: Option<i64> = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "start" => {
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n < 0 {
+                    return Err(unsupported());
+                }
+                start = Some(n);
+            }
+            "fmt" => {
+                if !value.is_empty() && !value.eq_ignore_ascii_case("decimal") {
+                    return Err(unsupported());
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    Ok(start.unwrap_or(fallback))
+}
+
+pub(super) fn hf_type_for_page(
+    title_pg: bool,
+    even_and_odd: bool,
+    page_index: usize,
+    page_start: i64,
+) -> super::super::hf::HfType {
+    if title_pg && page_index == 0 {
+        return super::super::hf::HfType::First;
+    }
+    let page_no = page_start.saturating_add(page_index as i64);
+    if even_and_odd && page_no % 2 == 0 {
+        super::super::hf::HfType::Even
+    } else {
+        super::super::hf::HfType::Default
+    }
+}
+
+pub(super) fn layout_headers_for_pages(
+    pkg: &Package,
+    doc_part: &str,
+    sect: &Element,
+    margin_left: i64,
+    body_w: i64,
+    page_h: i64,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    page_count: usize,
+    page_start: i64,
+    num_pages: i64,
+) -> Result<Vec<Page>, Error> {
+    layout_hf_for_pages(
+        pkg,
+        doc_part,
+        sect,
+        super::super::hf::HfKind::Header,
+        margin_left,
+        body_w,
+        page_h,
+        dpi,
+        defaults,
+        page_count,
+        page_start,
+        num_pages,
+        layout_header_part,
+    )
+}
+
+pub(super) fn layout_footers_for_pages(
+    pkg: &Package,
+    doc_part: &str,
+    sect: &Element,
+    margin_left: i64,
+    body_w: i64,
+    page_h: i64,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    page_count: usize,
+    page_start: i64,
+    num_pages: i64,
+) -> Result<Vec<Page>, Error> {
+    layout_hf_for_pages(
+        pkg,
+        doc_part,
+        sect,
+        super::super::hf::HfKind::Footer,
+        margin_left,
+        body_w,
+        page_h,
+        dpi,
+        defaults,
+        page_count,
+        page_start,
+        num_pages,
+        layout_footer_part,
+    )
+}
+
+pub(super) fn layout_hf_for_pages(
+    pkg: &Package,
+    doc_part: &str,
+    sect: &Element,
+    kind: super::super::hf::HfKind,
+    margin_left: i64,
+    body_w: i64,
+    page_h: i64,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    page_count: usize,
+    page_start: i64,
+    num_pages: i64,
+    layout_part: fn(
+        &Package,
+        &str,
+        &Element,
+        i64,
+        i64,
+        i64,
+        RenderDpi,
+        &RunFonts,
+        &FieldCtx,
+    ) -> Result<Page, Error>,
+) -> Result<Vec<Page>, Error> {
+    let title_pg = sect_title_page(sect);
+    let even_and_odd = super::super::hf::even_and_odd_headers(pkg, doc_part)?;
+    let rels = crate::opc::Relationships::from_package(pkg, doc_part)?;
+    let local = match kind {
+        super::super::hf::HfKind::Header => "headerReference",
+        super::super::hf::HfKind::Footer => "footerReference",
+    };
+    let map = super::super::hf::explicit_refs(sect, local, kind, doc_part, &rels)?;
+    let num_section_pages = i64::try_from(page_count).map_err(|_| unsupported())?;
+    let mut out = Vec::with_capacity(page_count);
+    for i in 0..page_count {
+        let typ = hf_type_for_page(title_pg, even_and_odd, i, page_start);
+        let page = match map.get(&typ) {
+            None => Page::default(),
+            Some(part) => {
+                let ctx = FieldCtx {
+                    page_no: page_start.saturating_add(i as i64),
+                    num_pages,
+                    section_pages: num_section_pages,
+                    bookmark_pages: std::collections::HashMap::new(),
+                    bookmark_texts: std::collections::HashMap::new(),
+                    bookmarks_ready: false,
+                };
+                layout_part(
+                    pkg,
+                    part,
+                    sect,
+                    margin_left,
+                    body_w,
+                    page_h,
+                    dpi,
+                    defaults,
+                    &ctx,
+                )?
+            }
+        };
+        out.push(page);
+    }
+    Ok(out)
+}
+
+pub(super) fn layout_header_part(
+    pkg: &Package,
+    part: &str,
+    sect: &Element,
+    margin_left: i64,
+    body_w: i64,
+    page_h: i64,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    field_ctx: &FieldCtx,
+) -> Result<Page, Error> {
+    let header_top = header_distance_twip(sect)?;
+    if header_top >= page_h {
+        return Err(unsupported());
+    }
+    let bytes = pkg.get(part)?;
+    let doc = xml::parse(bytes)?;
+    if doc.root.local_name() != "hdr" {
+        return Err(unsupported());
+    }
+    let items = hf_story(pkg, part, &doc.root, dpi, defaults, Some(field_ctx))?;
+    if items.is_empty() {
+        return Ok(Page::default());
+    }
+    // 页眉不跨页；可用高度为页高减去页眉顶距。
+    let avail = page_h.saturating_sub(header_top);
+    let page_w = margin_left
+        .saturating_add(body_w)
+        .saturating_add(margin_left);
+    let pages = layout_story(
+        &items,
+        margin_left,
+        header_top,
+        body_w,
+        avail,
+        1,
+        0,
+        page_w,
+        page_h,
+        dpi,
+        field_ctx.page_no,
+        field_ctx.num_pages,
+        field_ctx.section_pages,
+        &[],
+        &NotePlan::default(),
+        &field_ctx.bookmark_texts,
+        &mut field_ctx.bookmark_pages.clone(),
+        field_ctx.bookmarks_ready,
+    )?;
+    if pages.len() != 1 {
+        return Err(unsupported());
+    }
+    pages.into_iter().next().ok_or_else(unsupported)
+}
+
+pub(super) fn layout_footer_part(
+    pkg: &Package,
+    part: &str,
+    sect: &Element,
+    margin_left: i64,
+    body_w: i64,
+    page_h: i64,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    field_ctx: &FieldCtx,
+) -> Result<Page, Error> {
+    let footer_dist = footer_distance_twip(sect)?;
+    if footer_dist <= 0 || footer_dist >= page_h {
+        return Err(unsupported());
+    }
+    let bytes = pkg.get(part)?;
+    let doc = xml::parse(bytes)?;
+    if doc.root.local_name() != "ftr" {
+        return Err(unsupported());
+    }
+    let items = hf_story(pkg, part, &doc.root, dpi, defaults, Some(field_ctx))?;
+    if items.is_empty() {
+        return Ok(Page::default());
+    }
+    // 先在页顶排版量高度，再把内容底对齐到 page_h - @footer；向上长，不把正文原点上推。
+    let page_w = margin_left
+        .saturating_add(body_w)
+        .saturating_add(margin_left);
+    let pages = layout_story(
+        &items,
+        margin_left,
+        0,
+        body_w,
+        page_h,
+        1,
+        0,
+        page_w,
+        page_h,
+        dpi,
+        field_ctx.page_no,
+        field_ctx.num_pages,
+        field_ctx.section_pages,
+        &[],
+        &NotePlan::default(),
+        &field_ctx.bookmark_texts,
+        &mut field_ctx.bookmark_pages.clone(),
+        field_ctx.bookmarks_ready,
+    )?;
+    if pages.len() != 1 {
+        return Err(unsupported());
+    }
+    let mut page = pages.into_iter().next().ok_or_else(unsupported)?;
+    if page_is_empty(&page) {
+        return Ok(Page::default());
+    }
+    let content_bottom = page_content_bottom(&page, dpi)?;
+    let target_bottom = page_h - footer_dist;
+    let shift = target_bottom - content_bottom;
+    shift_page(&mut page, shift)?;
+    Ok(page)
+}
+
+pub(super) fn page_is_empty(page: &Page) -> bool {
+    page.texts.is_empty()
+        && page.images.is_empty()
+        && page.tables.is_empty()
+        && page.maths.is_empty()
+        && page.fills.is_empty()
+}
+
+pub(super) fn page_content_bottom(page: &Page, dpi: RenderDpi) -> Result<i64, Error> {
+    let mut bottom = 0i64;
+    for line in &page.texts {
+        let b = line.top_twip.saturating_add(line_advance_twip(line.sz)?);
+        if b > bottom {
+            bottom = b;
+        }
+    }
+    for img in &page.images {
+        let h = (f64::from(img.height_px) * 1440.0 / dpi.get()).round() as i64;
+        let b = img.top_twip.saturating_add(h.max(0));
+        if b > bottom {
+            bottom = b;
+        }
+    }
+    for tbl in &page.tables {
+        let h = tbl
+            .row_heights
+            .iter()
+            .copied()
+            .fold(0i64, i64::saturating_add);
+        let b = tbl.top_twip.saturating_add(h);
+        if b > bottom {
+            bottom = b;
+        }
+    }
+    for math in &page.maths {
+        let b = math.top_twip.saturating_add(math.layout.height_twip.max(0));
+        if b > bottom {
+            bottom = b;
+        }
+    }
+    for fill in &page.fills {
+        let b = fill.top_twip.saturating_add(fill.thickness_twip.max(0));
+        if b > bottom {
+            bottom = b;
+        }
+    }
+    Ok(bottom)
+}
+
+pub(super) fn shift_page(page: &mut Page, shift: i64) -> Result<(), Error> {
+    for line in &mut page.texts {
+        let top = line.top_twip.checked_add(shift).ok_or_else(unsupported)?;
+        if top < 0 {
+            return Err(unsupported());
+        }
+        line.top_twip = top;
+    }
+    for img in &mut page.images {
+        let top = img.top_twip.checked_add(shift).ok_or_else(unsupported)?;
+        if top < 0 {
+            return Err(unsupported());
+        }
+        img.top_twip = top;
+    }
+    for tbl in &mut page.tables {
+        let top = tbl.top_twip.checked_add(shift).ok_or_else(unsupported)?;
+        if top < 0 {
+            return Err(unsupported());
+        }
+        tbl.top_twip = top;
+    }
+    for math in &mut page.maths {
+        let top = math.top_twip.checked_add(shift).ok_or_else(unsupported)?;
+        if top < 0 {
+            return Err(unsupported());
+        }
+        math.top_twip = top;
+    }
+    for fill in &mut page.fills {
+        let top = fill.top_twip.checked_add(shift).ok_or_else(unsupported)?;
+        if top < 0 {
+            return Err(unsupported());
+        }
+        fill.top_twip = top;
+    }
+    Ok(())
+}
+
+pub(super) fn hf_story(
+    pkg: &Package,
+    part: &str,
+    root: &Element,
+    dpi: RenderDpi,
+    defaults: &RunFonts,
+    field_ctx: Option<&FieldCtx>,
+) -> Result<Vec<StoryItem>, Error> {
+    let mut story = Vec::new();
+    for child in root.element_children() {
+        match child.local_name() {
+            "p" => {
+                let item = paragraph_kind(pkg, part, child, dpi, defaults, field_ctx, None)?;
+                reject_mirror_indents_outside_body(&item)?;
+                story.push(item);
+            }
+            "tbl" => {
+                story.push(StoryItem {
+                    para: StoryPara::Table(parse_plain_table(pkg, part, child, dpi, defaults, 0)?),
+                    floats: Vec::new(),
+                    bookmark_names: Vec::new(),
+                    bookmark_texts: Vec::new(),
+                });
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    let flagged = story.iter().any(|it| story_contextual_spacing(&it.para));
+    reject_multi_item_contextual(flagged, story.len())?;
+    Ok(story)
+}
+
+pub(super) fn ensure_space(
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    margin_top: i64,
+    page_bottom: i64,
+    need: i64,
+) -> Result<(), Error> {
+    if need <= 0 {
+        return Ok(());
+    }
+    if *y + need <= page_bottom {
+        return Ok(());
+    }
+    if *at_page_top {
+        return Err(unsupported());
+    }
+    pages.push(Page::default());
+    *y = margin_top;
+    *at_page_top = true;
+    if *y + need > page_bottom {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn start_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &mut bool, margin_top: i64) {
+    if *at_page_top {
+        return;
+    }
+    pages.push(Page::default());
+    *y = margin_top;
+    *at_page_top = true;
+}
+
+/// Official leading type=page/column with following text, and a
+/// pending type=column at the top of an empty page, still emit the
+/// new page (the current page may be blank of typo and ink).
+pub(super) fn force_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &mut bool, margin_top: i64) {
+    pages.push(Page::default());
+    *y = margin_top;
+    *at_page_top = true;
+}
+
+pub(super) fn force_new_page_in_story(
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    margin_top: i64,
+    n_cols: i64,
+) -> Result<(), Error> {
+    if n_cols > 1 {
+        return Err(unsupported());
+    }
+    force_new_page(pages, y, at_page_top, margin_top);
+    Ok(())
+}
+
+pub(super) fn start_new_page_in_story(
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    margin_top: i64,
+    n_cols: i64,
+) -> Result<(), Error> {
+    if n_cols > 1 {
+        // Auto overflow from the bottom of a column, and a new page
+        // inside a multi-column section, were not official-exported.
+        return Err(unsupported());
+    }
+    start_new_page(pages, y, at_page_top, margin_top);
+    Ok(())
+}
+
+pub(super) fn ensure_space_in_story(
+    pages: &mut Vec<Page>,
+    y: &mut i64,
+    at_page_top: &mut bool,
+    margin_top: i64,
+    page_bottom: i64,
+    need: i64,
+    n_cols: i64,
+) -> Result<(), Error> {
+    let n = pages.len();
+    ensure_space(pages, y, at_page_top, margin_top, page_bottom, need)?;
+    if n_cols > 1 && pages.len() != n {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn para_page_break_before(para: &StoryPara) -> bool {
+    match para {
+        StoryPara::Empty(flow) => flow.page_break_before,
+        StoryPara::Text(line) => line.page_break_before,
+        StoryPara::Image(img) => img.page_break_before,
+        StoryPara::Mixed(m) => m.page_break_before,
+        StoryPara::Table(_) => false,
+    }
+}
+
+pub(super) fn para_keep_next(para: &StoryPara) -> bool {
+    match para {
+        StoryPara::Empty(flow) => flow.keep_next,
+        StoryPara::Text(line) => line.keep_next,
+        StoryPara::Image(img) => img.keep_next,
+        StoryPara::Mixed(m) => m.keep_next,
+        StoryPara::Table(_) => false,
+    }
+}
+
+pub(super) fn para_first_need(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i64, Error> {
+    match para {
+        StoryPara::Empty(flow) => Ok(flow
+            .before
+            .max(0)
+            .saturating_add(line_advance_spaced(DEFAULT_SZ, flow.line)?)),
+        StoryPara::Text(line) => {
+            if line.frame.is_some() {
+                // Official framed paragraphs are out of typo flow.
+                return Ok(0);
+            }
+            let _ = indent_boxes_of(line, 0, body_w)?;
+            let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
+            Ok(line
+                .before_twip
+                .max(0)
+                .saturating_add(top_pad)
+                .saturating_add(text_line_advance_twip(line)?))
+        }
+        StoryPara::Image(img) => Ok(img.before_twip.max(0).saturating_add(emu_twip(img.cy_emu)?)),
+        StoryPara::Mixed(m) => {
+            let content_w = body_w.saturating_sub(m.indent_twip.max(0));
+            if content_w <= 0 {
+                return Err(unsupported());
+            }
+            let lines = wrap_mixed_lines(m, 0, content_w, dpi)?;
+            let first = lines.first().map(|l| l.height_twip).unwrap_or(0);
+            Ok(m.before_twip.max(0).saturating_add(first))
+        }
+        StoryPara::Table(table) => {
+            let row_heights = table_row_heights(table, dpi)?;
+            let table_h: i64 = row_heights.iter().copied().sum();
+            if table_h <= 0 {
+                return Err(unsupported());
+            }
+            Ok(table_h)
+        }
+    }
+}
+
+pub(super) fn para_block_height(para: &StoryPara, body_w: i64, dpi: RenderDpi) -> Result<i64, Error> {
+    match para {
+        StoryPara::Empty(flow) => Ok(flow
+            .before
+            .max(0)
+            .saturating_add(line_advance_spaced(DEFAULT_SZ, flow.line)?)
+            .saturating_add(flow.after.max(0))),
+        StoryPara::Text(line) => {
+            if line.frame.is_some() {
+                return Ok(0);
+            }
+            let (_, _, first_w, rest_w) = indent_boxes_of(line, 0, body_w)?;
+            let section = first_section_text(&line.text);
+            let rows = if section.contains('\t') {
+                if section.contains('\n') {
+                    return Err(unsupported());
+                }
+                vec![section.to_string()]
+            } else {
+                wrap_text_lines_var(
+                    section,
+                    line.sz,
+                    first_w,
+                    rest_w,
+                    dpi,
+                    &line.fonts,
+                    line.bold,
+                    line.italic,
+                    line.word_wrap_off,
+                )?
+            };
+            reject_bidi_wrap(line, &rows)?;
+            if line.word_wrap_off && first_w != rest_w {
+                // Official typo was measured on default indents only.
+                return Err(unsupported());
+            }
+            let n = i64::try_from(rows.len()).map_err(|_| unsupported())?;
+            if n <= 0 {
+                return Err(unsupported());
+            }
+            let top_pad = line.pbdr.map(ParaBorders::top_pad).unwrap_or(0);
+            let bottom_pad = line.pbdr.map(ParaBorders::bottom_pad).unwrap_or(0);
+            Ok(line
+                .before_twip
+                .max(0)
+                .saturating_add(top_pad)
+                .saturating_add(text_line_advance_twip(line)?.saturating_mul(n))
+                .saturating_add(bottom_pad)
+                .saturating_add(line.after_twip.max(0)))
+        }
+        StoryPara::Image(img) => Ok(img
+            .before_twip
+            .max(0)
+            .saturating_add(emu_twip(img.cy_emu)?)
+            .saturating_add(img.after_twip.max(0))),
+        StoryPara::Mixed(m) => {
+            let content_w = body_w.saturating_sub(m.indent_twip.max(0));
+            if content_w <= 0 {
+                return Err(unsupported());
+            }
+            let lines = wrap_mixed_lines(m, 0, content_w, dpi)?;
+            let mut h = m.before_twip.max(0);
+            for line in &lines {
+                h = h.saturating_add(line.height_twip);
+            }
+            Ok(h.saturating_add(m.after_twip.max(0)))
+        }
+        StoryPara::Table(table) => {
+            let row_heights = table_row_heights(table, dpi)?;
+            let table_h: i64 = row_heights.iter().copied().sum();
+            if table_h <= 0 {
+                return Err(unsupported());
+            }
+            Ok(table_h)
+        }
+    }
+}
+
+pub(super) fn lines_fitting_now(y: i64, first_lead: i64, adv: i64, n: usize, page_bottom: i64) -> usize {
+    if n == 0 || adv <= 0 {
+        return 0;
+    }
+    if y.saturating_add(first_lead).saturating_add(adv) > page_bottom {
+        return 0;
+    }
+    let mut count = 1usize;
+    let mut yy = y.saturating_add(first_lead).saturating_add(adv);
+    while count < n && yy.saturating_add(adv) <= page_bottom {
+        yy = yy.saturating_add(adv);
+        count += 1;
+    }
+    count
+}
+
+/// 多段流式排版。缺省行距见 `line_advance_twip`（Calibri TTF 2500/2048）；
+/// 显式 `line`/`lineRule` 走 `line_advance_spaced`。段前在段起始计入一次。
+/// 空段占一行当前行距。分页：`pageBreakBefore` / `keepNext` / `keepLines` / 缺省开启的 `widowControl`。
+pub(super) fn layout_body_pages(
+    story: &[StoryItem],
+    margin_left: i64,
+    margin_top: i64,
+    body_w: i64,
+    body_h: i64,
+    n_cols: i64,
+    col_space: i64,
+    page_w: i64,
+    page_h: i64,
+    dpi: RenderDpi,
+    page_start: i64,
+    num_pages: i64,
+    bookmark_texts: &std::collections::HashMap<String, String>,
+    bookmark_pages: &mut std::collections::HashMap<String, i64>,
+    bookmarks_ready: bool,
+    plan: &NotePlan,
+    place_endnotes: bool,
+    endnote_stories: Option<&[&[StoryItem]]>,
+) -> Result<Vec<Page>, Error> {
+    let has_fields = story_has_fields(story);
+    let has_own_notes = !story_note_refs(story).is_empty();
+    let has_endnotes = place_endnotes
+        && endnote_stories.is_some_and(|stories| {
+            stories.iter().any(|s| {
+                story_note_refs(s)
+                    .iter()
+                    .any(|(k, _)| *k == super::super::para::NoteKind::Endnote)
+            })
+        });
+    if n_cols > 1 && (has_fields || has_own_notes || has_endnotes) {
+        return Err(unsupported());
+    }
+    if !has_fields && !has_own_notes && !has_endnotes {
+        return layout_story(
+            story,
+            margin_left,
+            margin_top,
+            body_w,
+            body_h,
+            n_cols,
+            col_space,
+            page_w,
+            page_h,
+            dpi,
+            page_start,
+            num_pages,
+            1,
+            &[],
+            plan,
+            bookmark_texts,
+            bookmark_pages,
+            bookmarks_ready,
+        );
+    }
+    let mut section_pages = 1i64;
+    let mut reserves: Vec<i64> = vec![0];
+    let mut pages;
+    let page_bottom = quantized_page_bottom(margin_top, body_h)?;
+    let usable = page_bottom.saturating_sub(margin_top);
+    let min_body = line_advance_twip(DEFAULT_SZ)?;
+    for _ in 0..8 {
+        pages = layout_story(
+            story,
+            margin_left,
+            margin_top,
+            body_w,
+            body_h,
+            n_cols,
+            col_space,
+            page_w,
+            page_h,
+            dpi,
+            page_start,
+            num_pages,
+            section_pages,
+            &reserves,
+            plan,
+            bookmark_texts,
+            bookmark_pages,
+            bookmarks_ready,
+        )?;
+        let n = i64::try_from(pages.len()).map_err(|_| unsupported())?;
+        let mut needed = Vec::with_capacity(pages.len());
+        for page in &pages {
+            let h = footnote_area_height(&page.note_refs, plan, body_w, dpi)?;
+            if h > 0 && h.saturating_add(min_body) > usable {
+                return Err(unsupported());
+            }
+            needed.push(h);
+        }
+        if n == section_pages && needed == reserves {
+            apply_footnote_areas(
+                &mut pages,
+                plan,
+                margin_left,
+                margin_top,
+                body_w,
+                body_h,
+                dpi,
+            )?;
+            if place_endnotes {
+                let fallback = [story];
+                let stories = endnote_stories.unwrap_or(&fallback);
+                apply_endnotes(
+                    &mut pages,
+                    stories,
+                    plan,
+                    margin_left,
+                    margin_top,
+                    body_w,
+                    body_h,
+                    dpi,
+                )?;
+            }
+            return Ok(pages);
+        }
+        section_pages = n;
+        reserves = needed;
+    }
+    Err(unsupported())
+}
+
+pub(super) fn layout_story(
+    story: &[StoryItem],
+    margin_left: i64,
+    margin_top: i64,
+    body_w: i64,
+    body_h: i64,
+    n_cols: i64,
+    col_space: i64,
+    page_w: i64,
+    page_h: i64,
+    dpi: RenderDpi,
+    page_start: i64,
+    num_pages: i64,
+    section_pages: i64,
+    fn_reserves: &[i64],
+    plan: &NotePlan,
+    bookmark_texts: &std::collections::HashMap<String, String>,
+    bookmark_pages: &mut std::collections::HashMap<String, i64>,
+    bookmarks_ready: bool,
+) -> Result<Vec<Page>, Error> {
+    // 页底仍按 11 磅单倍行整数条数量化，避免 52 空段分页测试漂移。
+    let adv11 = line_advance_twip(DEFAULT_SZ)?;
+    let lines_fit = (body_h as u64).saturating_mul(LINE_DEN) / LINE_NUM;
+    let usable = (lines_fit as i64).saturating_mul(adv11).min(body_h);
+    let page_bottom = margin_top.saturating_add(usable);
+    let mut pages: Vec<Page> = vec![Page::default()];
+    let body_limit = |pages: &[Page]| -> i64 {
+        let i = pages.len().saturating_sub(1);
+        page_bottom.saturating_sub(*fn_reserves.get(i).unwrap_or(&0))
+    };
+    let paint_w = col_width_twip(body_w, n_cols, col_space)?;
+    let mut col_i = 0i64;
+    let mut col_left = margin_left;
+    let mut y = margin_top;
+    let mut at_page_top = true;
+    let mut wrap_boxes: Vec<WrapBox> = Vec::new();
+    let mut frame_paints: Vec<PendingFramePaint> = Vec::new();
+    // Official: a trailing w:br type=page starts a new page only when a
+    // following paragraph (or later content) in this section needs it.
+    // Official Export does not emit a blank page when the trailing break
+    // is last in the section or document.
+    let mut pending_page_break = false;
+    let mut pending_column_break = false;
+    let mut pending_column_empty_adv = 0i64;
+
+    for (idx, item) in story.iter().enumerate() {
+        if pending_page_break {
+            start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
+            pending_page_break = false;
+        }
+        if pending_column_break {
+            // Official: trailing or only type=column starts a new
+            // page even at the top of an empty page, then reserves
+            // one typo line (no visible glyph) before later content.
+            force_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
+            y = y.saturating_add(pending_column_empty_adv);
+            at_page_top = false;
+            pending_column_break = false;
+            pending_column_empty_adv = 0;
+        }
+        if n_cols > 1 && col_i > 0 {
+            // A later paragraph in column 2 was not official-exported.
+            return Err(unsupported());
+        }
+        if n_cols > 1 && !item.floats.is_empty() {
+            return Err(unsupported());
+        }
+        let mut resolved_store: Option<StoryPara> = None;
+        let mut next_store: Option<StoryPara> = None;
+        let bind = |pages: &[Page],
+                    store: &mut Option<StoryPara>,
+                    original: &StoryPara,
+                    bookmark_pages: &std::collections::HashMap<String, i64>|
+         -> Result<(), Error> {
+            let ctx = field_ctx_at(
+                pages,
+                page_start,
+                num_pages,
+                section_pages,
+                bookmark_pages,
+                bookmark_texts,
+                bookmarks_ready,
+            )?;
+            *store = resolve_para(original, &ctx)?;
+            Ok(())
+        };
+        bind(&pages, &mut resolved_store, &item.para, bookmark_pages)?;
+        let para = resolved_store.as_ref().unwrap_or(&item.para);
+        if !item.floats.is_empty() && matches!(para, StoryPara::Image(_) | StoryPara::Table(_)) {
+            return Err(unsupported());
+        }
+        if para_page_break_before(para) {
+            start_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
+            bind(&pages, &mut resolved_store, &item.para, bookmark_pages)?;
+        }
+        let para = resolved_store.as_ref().unwrap_or(&item.para);
+        if para_keep_next(para) {
+            if let Some(next) = story.get(idx + 1) {
+                bind(&pages, &mut next_store, &next.para, bookmark_pages)?;
+                let next_para = next_store.as_ref().unwrap_or(&next.para);
+                if !para_page_break_before(next_para) {
+                    let this_h = para_block_height(&resolve_notes_para(para, plan)?, paint_w, dpi)?;
+                    let next_first =
+                        para_first_need(&resolve_notes_para(next_para, plan)?, paint_w, dpi)?;
+                    let group = this_h.saturating_add(next_first);
+                    if y.saturating_add(group) > body_limit(&pages)
+                        && !at_page_top
+                        && margin_top.saturating_add(group) <= body_limit(&pages)
+                    {
+                        start_new_page_in_story(
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            margin_top,
+                            n_cols,
+                        )?;
+                        bind(&pages, &mut resolved_store, &item.para, bookmark_pages)?;
+                    }
+                }
+            }
+        }
+        let para = resolved_store.as_ref().unwrap_or(&item.para);
+        let notes_owned = resolve_notes_para(para, plan)?;
+        let para = &notes_owned;
+        if n_cols > 1 {
+            if para_page_break_before(para) {
+                return Err(unsupported());
+            }
+            match para {
+                StoryPara::Text(line) => {
+                    if line.indent_right != 0 || line.text.contains('\t') {
+                        return Err(unsupported());
+                    }
+                    match line.jc {
+                        None | Some(AlignPara::Left) => {}
+                        _ => return Err(unsupported()),
+                    }
+                }
+                StoryPara::Empty(_) => {}
+                _ => return Err(unsupported()),
+            }
+        }
+        let note_page_at = pages.len();
+        {
+            let ctx = field_ctx_at(
+                &pages,
+                page_start,
+                num_pages,
+                section_pages,
+                bookmark_pages,
+                bookmark_texts,
+                bookmarks_ready,
+            )?;
+            for name in &item.bookmark_names {
+                bookmark_pages.insert(name.clone(), ctx.page_no);
+            }
+        }
+        match para {
+            StoryPara::Empty(flow) => {
+                if flow.bidi {
+                    // Official bidi on an empty paragraph was not measured.
+                    return Err(unsupported());
+                }
+                if flow.pbdr.is_some() {
+                    // Official empty-paragraph pBdr was not measured in this batch.
+                    return Err(unsupported());
+                }
+                let adv = line_advance_spaced(DEFAULT_SZ, flow.line)?;
+                let before_use = flow.before.max(0);
+                if flow.keep_lines {
+                    let total = before_use.saturating_add(adv);
+                    if y.saturating_add(total) > body_limit(&pages)
+                        && !at_page_top
+                        && margin_top.saturating_add(total) <= body_limit(&pages)
+                    {
+                        start_new_page_in_story(
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            margin_top,
+                            n_cols,
+                        )?;
+                    }
+                }
+                let fn_limit = body_limit(&pages);
+                ensure_space_in_story(
+                    &mut pages,
+                    &mut y,
+                    &mut at_page_top,
+                    margin_top,
+                    fn_limit,
+                    before_use.saturating_add(adv),
+                    n_cols,
+                )?;
+                // 换页后段前仍计（文档首页/段起始与 Word COM 一致；见 first-before 探针）。
+                y = y.saturating_add(before_use);
+                let page_index = current_page(&pages);
+                place_floats(
+                    &item.floats,
+                    y,
+                    pages.last_mut().ok_or_else(unsupported)?,
+                    page_index,
+                    &mut wrap_boxes,
+                    page_w,
+                    page_h,
+                    margin_left,
+                    margin_top,
+                    body_w,
+                    body_h,
+                    margin_left,
+                    body_w,
+                    dpi,
+                    0,
+                )?;
+                y = y.saturating_add(adv);
+                at_page_top = false;
+                y = y.saturating_add(flow.after.max(0));
+            }
+            StoryPara::Image(img) => {
+                let before_use = img.before_twip.max(0);
+                let h_twip = emu_twip(img.cy_emu)?;
+                let fn_limit = body_limit(&pages);
+                ensure_space_in_story(
+                    &mut pages,
+                    &mut y,
+                    &mut at_page_top,
+                    margin_top,
+                    fn_limit,
+                    before_use.saturating_add(h_twip),
+                    n_cols,
+                )?;
+                let before_use = img.before_twip.max(0);
+                y = y.saturating_add(before_use);
+                let left_twip = margin_left.saturating_add(img.indent_twip.max(0));
+                if left_twip < 0 {
+                    return Err(unsupported());
+                }
+                let w_twip = emu_twip(img.cx_emu)?;
+                if w_twip > body_w.saturating_sub(img.indent_twip.max(0)) {
+                    return Err(unsupported());
+                }
+                pages
+                    .last_mut()
+                    .ok_or_else(unsupported)?
+                    .images
+                    .push(ImageBlit {
+                        left_twip,
+                        top_twip: y,
+                        width_px: img.width_px,
+                        height_px: img.height_px,
+                        rgba: img.rgba.clone(),
+                        front: false,
+                        watermark: false,
+                    });
+                y = y.saturating_add(h_twip);
+                at_page_top = false;
+                y = y.saturating_add(img.after_twip.max(0));
+            }
+            StoryPara::Table(table) => {
+                let row_heights = table_row_heights(table, dpi)?;
+                let table_h: i64 = row_heights.iter().copied().sum();
+                if table_h <= 0 || table.col_widths.is_empty() || row_heights.is_empty() {
+                    return Err(unsupported());
+                }
+                let fn_limit = body_limit(&pages);
+                ensure_space_in_story(
+                    &mut pages,
+                    &mut y,
+                    &mut at_page_top,
+                    margin_top,
+                    fn_limit,
+                    table_h,
+                    n_cols,
+                )?;
+                bind(&pages, &mut resolved_store, &item.para, bookmark_pages)?;
+                let para = resolved_store.as_ref().unwrap_or(&item.para);
+                let notes_owned = resolve_notes_para(para, plan)?;
+                let StoryPara::Table(table) = &notes_owned else {
+                    return Err(unsupported());
+                };
+                let (left_twip, laid) = laid_out_table(table, margin_left, body_w)?;
+                let row_heights = table_row_heights(&laid, dpi)?;
+                let page = pages.last_mut().ok_or_else(unsupported)?;
+                page.tables.push(TableBlit {
+                    left_twip,
+                    top_twip: y,
+                    col_widths: laid.col_widths.clone(),
+                    row_heights: row_heights.clone(),
+                    fills: laid.fills.clone(),
+                    borders: laid.borders,
+                    merges: laid.merges.clone(),
+                    cell_borders: laid.cell_borders.clone(),
+                });
+                place_table_cells(&laid, left_twip, y, &row_heights, dpi, page)?;
+                y = y.saturating_add(table_h);
+                at_page_top = false;
+            }
+            StoryPara::Mixed(mixed) => {
+                if !item.floats.is_empty() || !wrap_boxes.is_empty() {
+                    let fn_limit = body_limit(&pages);
+                    layout_mixed_with_floats(
+                        mixed,
+                        &item.floats,
+                        &mut wrap_boxes,
+                        &mut pages,
+                        &mut y,
+                        &mut at_page_top,
+                        margin_left,
+                        margin_top,
+                        body_w,
+                        body_h,
+                        page_w,
+                        page_h,
+                        fn_limit,
+                        dpi,
+                        n_cols,
+                    )?;
+                    continue;
+                }
+                let content_w = body_w.saturating_sub(mixed.indent_twip.max(0));
+                if content_w <= 0 {
+                    return Err(unsupported());
+                }
+                let left_base = margin_left.saturating_add(mixed.indent_twip.max(0));
+                if left_base < 0 {
+                    return Err(unsupported());
+                }
+                let first_lead = mixed.before_twip.max(0);
+                let after_twip = mixed.after_twip.max(0);
+                let keep_lines = mixed.keep_lines;
+                let widow_control = mixed.widow_control;
+                let mut lines = wrap_mixed_lines(mixed, left_base, content_w, dpi)?;
+                if lines.is_empty() {
+                    return Err(unsupported());
+                }
+                let total =
+                    first_lead.saturating_add(lines.iter().map(|l| l.height_twip).sum::<i64>());
+                // keepLines：整段能放到下一整页就先换页。
+                let fits_here = {
+                    let mut yy = y.saturating_add(first_lead);
+                    let mut ok = true;
+                    for line in &lines {
+                        if yy.saturating_add(line.height_twip) > body_limit(&pages) {
+                            ok = false;
+                            break;
+                        }
+                        yy = yy.saturating_add(line.height_twip);
+                    }
+                    ok
+                };
+                let mut moved = false;
+                if keep_lines && !fits_here && !at_page_top {
+                    if margin_top.saturating_add(total) <= body_limit(&pages) {
+                        start_new_page_in_story(
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            margin_top,
+                            n_cols,
+                        )?;
+                        moved = true;
+                    }
+                } else if widow_control && lines.len() >= 2 && !fits_here {
+                    // 按行高估算当前页还能放下几行。
+                    let mut yy = y.saturating_add(first_lead);
+                    let mut fit = 0usize;
+                    for line in &lines {
+                        if yy.saturating_add(line.height_twip) > body_limit(&pages) {
+                            break;
+                        }
+                        yy = yy.saturating_add(line.height_twip);
+                        fit += 1;
+                    }
+                    let n = lines.len();
+                    if fit == 1
+                        && !at_page_top
+                        && margin_top.saturating_add(total) <= body_limit(&pages)
+                    {
+                        start_new_page_in_story(
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            margin_top,
+                            n_cols,
+                        )?;
+                        moved = true;
+                    } else if fit == n - 1 {
+                        let take_here = n - 2;
+                        for (i, line) in lines.into_iter().enumerate() {
+                            if i == take_here {
+                                start_new_page_in_story(
+                                    &mut pages,
+                                    &mut y,
+                                    &mut at_page_top,
+                                    margin_top,
+                                    n_cols,
+                                )?;
+                            }
+                            let lead = if i == 0 { first_lead } else { 0 };
+                            let fn_limit = body_limit(&pages);
+                            ensure_space_in_story(
+                                &mut pages,
+                                &mut y,
+                                &mut at_page_top,
+                                margin_top,
+                                fn_limit,
+                                lead.saturating_add(line.height_twip),
+                                n_cols,
+                            )?;
+                            y = y.saturating_add(lead);
+                            place_mixed_line(
+                                pages.last_mut().ok_or_else(unsupported)?,
+                                &line,
+                                y,
+                                dpi,
+                            )?;
+                            y = y.saturating_add(line.height_twip);
+                            at_page_top = false;
+                        }
+                        y = y.saturating_add(after_twip);
+                        continue;
+                    }
+                }
+                // 整段因首行放不下而换页时，先换页再按落地页重算 PAGE / NUMPAGES。
+                if !moved && !at_page_top {
+                    let need = first_lead.saturating_add(lines[0].height_twip);
+                    if y.saturating_add(need) > body_limit(&pages)
+                        && margin_top.saturating_add(need) <= body_limit(&pages)
+                    {
+                        start_new_page_in_story(
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            margin_top,
+                            n_cols,
+                        )?;
+                        moved = true;
+                    }
+                }
+                if moved {
+                    bind(&pages, &mut resolved_store, &item.para, bookmark_pages)?;
+                    let para = resolved_store.as_ref().unwrap_or(&item.para);
+                    let notes_owned = resolve_notes_para(para, plan)?;
+                    let StoryPara::Mixed(mixed) = &notes_owned else {
+                        return Err(unsupported());
+                    };
+                    lines = wrap_mixed_lines(mixed, left_base, content_w, dpi)?;
+                    if lines.is_empty() {
+                        return Err(unsupported());
+                    }
+                }
+                for (i, line) in lines.into_iter().enumerate() {
+                    let lead = if i == 0 { first_lead } else { 0 };
+                    let fn_limit = body_limit(&pages);
+                    ensure_space_in_story(
+                        &mut pages,
+                        &mut y,
+                        &mut at_page_top,
+                        margin_top,
+                        fn_limit,
+                        lead.saturating_add(line.height_twip),
+                        n_cols,
+                    )?;
+                    y = y.saturating_add(lead);
+                    place_mixed_line(pages.last_mut().ok_or_else(unsupported)?, &line, y, dpi)?;
+                    y = y.saturating_add(line.height_twip);
+                    at_page_top = false;
+                }
+                y = y.saturating_add(after_twip);
+            }
+            StoryPara::Text(line) => {
+                reject_unmeasured_pbdr_stacks(line)?;
+                if line.frame.is_some() {
+                    if !item.floats.is_empty() || n_cols > 1 {
+                        return Err(unsupported());
+                    }
+                    stash_frame_para(
+                        line,
+                        &mut wrap_boxes,
+                        &mut frame_paints,
+                        current_page(&pages),
+                        margin_left,
+                        margin_top,
+                        body_w,
+                        body_h,
+                        page_w,
+                        page_h,
+                        y,
+                        at_page_top,
+                        dpi,
+                    )?;
+                    continue;
+                }
+                if line.pbdr.is_some() && (!item.floats.is_empty() || !wrap_boxes.is_empty()) {
+                    return Err(unsupported());
+                }
+                if !item.floats.is_empty() || !wrap_boxes.is_empty() {
+                    let fn_limit = body_limit(&pages);
+                    layout_text_with_floats(
+                        line,
+                        &item.floats,
+                        &mut wrap_boxes,
+                        &mut pages,
+                        &mut y,
+                        &mut at_page_top,
+                        margin_left,
+                        margin_top,
+                        body_w,
+                        body_h,
+                        page_w,
+                        page_h,
+                        fn_limit,
+                        dpi,
+                        n_cols,
+                    )?;
+                    continue;
+                }
+                reject_unmeasured_bidi(line)?;
+                let page_index = pages.len().saturating_sub(1);
+                let (first_left, rest_left, first_w, rest_w) =
+                    indent_boxes_of_on_page(line, col_left, paint_w, page_index)?;
+                let content_right = first_left.saturating_add(first_w);
+                if line.text.contains('\u{0c}') || line.text.contains('\u{0e}') {
+                    if line.pbdr.is_some() {
+                        return Err(unsupported());
+                    }
+                    if line.text.contains('\u{0c}') && line.text.contains('\u{0e}') {
+                        return Err(unsupported());
+                    }
+                    if n_cols > 1 {
+                        if line.text.contains('\u{0c}') {
+                            // type=page plus a multi-column section was not official-exported.
+                            return Err(unsupported());
+                        }
+                        layout_column_break_text(
+                            line,
+                            &mut col_i,
+                            n_cols,
+                            margin_left,
+                            paint_w,
+                            col_space,
+                            &mut col_left,
+                            margin_top,
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            &body_limit,
+                            dpi,
+                        )?;
+                        continue;
+                    }
+                    // In a single-column section official Export paints
+                    // a same-paragraph continued type=column like type=page.
+                    // A trailing type=column is not typo-identical: the
+                    // next paragraph starts on the second typo line of
+                    // the new page after one reserved typo line.
+                    // A leading type=column with following text is
+                    // typo-identical to a leading type=page.
+                    if line.text == "\u{0e}" {
+                        layout_only_column_break(
+                            line,
+                            &mut pending_column_break,
+                            &mut pending_column_empty_adv,
+                        )?;
+                        continue;
+                    }
+                    if line.text.starts_with('\u{0e}') {
+                        if line.text.ends_with('\u{0e}') {
+                            // Leading plus trailing type=column in the
+                            // same paragraph was not official-exported.
+                            return Err(unsupported());
+                        }
+                        let mut mapped_line = line.clone();
+                        mapped_line.text = line.text.replace('\u{0e}', "\u{0c}");
+                        layout_leading_page_break_text(
+                            &mapped_line,
+                            first_left,
+                            first_w,
+                            rest_w,
+                            content_right,
+                            col_left,
+                            margin_top,
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            &body_limit,
+                            dpi,
+                        )?;
+                        continue;
+                    }
+                    if line.text.contains('\u{0e}') && line.text.ends_with('\u{0e}') {
+                        layout_trailing_column_break_text(
+                            line,
+                            first_left,
+                            rest_left,
+                            first_w,
+                            rest_w,
+                            content_right,
+                            col_left,
+                            margin_top,
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            &mut pending_column_break,
+                            &mut pending_column_empty_adv,
+                            &body_limit,
+                            dpi,
+                        )?;
+                        continue;
+                    }
+                    if line.text == "\u{0c}" {
+                        layout_only_page_break(
+                            line,
+                            margin_top,
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            &mut pending_page_break,
+                            &body_limit,
+                        )?;
+                        continue;
+                    }
+                    if line.text.starts_with('\u{0c}') {
+                        if line.text.ends_with('\u{0c}') {
+                            // Leading plus trailing type=page in the
+                            // same paragraph was not official-exported.
+                            return Err(unsupported());
+                        }
+                        layout_leading_page_break_text(
+                            line,
+                            first_left,
+                            first_w,
+                            rest_w,
+                            content_right,
+                            col_left,
+                            margin_top,
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            &body_limit,
+                            dpi,
+                        )?;
+                        continue;
+                    }
+                    let mapped = line.text.replace('\u{0e}', "\u{0c}");
+                    let mut mapped_line = line.clone();
+                    mapped_line.text = mapped;
+                    layout_page_break_text(
+                        &mapped_line,
+                        first_left,
+                        rest_left,
+                        first_w,
+                        rest_w,
+                        content_right,
+                        col_left,
+                        margin_top,
+                        &mut pages,
+                        &mut y,
+                        &mut at_page_top,
+                        &mut pending_page_break,
+                        &body_limit,
+                        dpi,
+                    )?;
+                    continue;
+                }
+                let rows = typo_rows_of_text(line, first_w, rest_w, dpi)?;
+                let n = rows.len();
+                if n == 0 {
+                    return Err(unsupported());
+                }
+                reject_unmeasured_mirror_indents(line, pages.len().saturating_sub(1), n)?;
+                if n_cols > 1
+                    && (n > 1 || line.vert_align != VertAlign::Baseline || line.pbdr.is_some())
+                {
+                    // Wrap overflow inside a column, or vertAlign plus columns, was not official-exported.
+                    return Err(unsupported());
+                }
+                if n_cols > 1 && line.pbdr.is_some() {
+                    return Err(unsupported());
+                }
+                let adv = text_line_advance_twip(line)?;
+                let merge_prev = official_pbdr_merged_with_prev(line, story, idx, n)?;
+                let merge_next = official_pbdr_merged_with_next(line, story, idx, n)?;
+                let top_pad = if merge_prev {
+                    0
+                } else {
+                    line.pbdr.map(ParaBorders::top_pad).unwrap_or(0)
+                };
+                let bottom_pad = if merge_next {
+                    0
+                } else {
+                    line.pbdr.map(ParaBorders::bottom_pad).unwrap_or(0)
+                };
+                let first_lead =
+                    first_lead_for_two_body_text(line, story, idx, at_page_top, top_pad);
+                let n_i64 = i64::try_from(n).map_err(|_| unsupported())?;
+                let total = first_lead
+                    .saturating_add(adv.saturating_mul(n_i64))
+                    .saturating_add(bottom_pad);
+                let fit = lines_fitting_now(y, first_lead, adv, n, body_limit(&pages));
+                if line.keep_lines && fit < n && !at_page_top {
+                    if margin_top.saturating_add(total) <= body_limit(&pages) {
+                        start_new_page_in_story(
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            margin_top,
+                            n_cols,
+                        )?;
+                    }
+                } else if line.widow_control && n >= 2 && fit < n {
+                    if line.pbdr.is_some() {
+                        // Mid-paragraph page splits of a pBdr box were not official-exported.
+                        return Err(unsupported());
+                    }
+                    if fit == 1
+                        && !at_page_top
+                        && margin_top.saturating_add(total) <= body_limit(&pages)
+                    {
+                        // 孤行：第一行不能单独留在页底。
+                        start_new_page_in_story(
+                            &mut pages,
+                            &mut y,
+                            &mut at_page_top,
+                            margin_top,
+                            n_cols,
+                        )?;
+                    } else if fit == n - 1 {
+                        // 寡行：最后一行不能单独落到下页；先放下 n-2 行再分页。
+                        let take_here = n - 2;
+                        for (i, row) in rows.into_iter().enumerate() {
+                            if i == take_here {
+                                start_new_page_in_story(
+                                    &mut pages,
+                                    &mut y,
+                                    &mut at_page_top,
+                                    margin_top,
+                                    n_cols,
+                                )?;
+                            }
+                            let lead = if i == 0 { first_lead } else { 0 };
+                            let fn_limit = body_limit(&pages);
+                            ensure_space_in_story(
+                                &mut pages,
+                                &mut y,
+                                &mut at_page_top,
+                                margin_top,
+                                fn_limit,
+                                lead.saturating_add(adv),
+                                n_cols,
+                            )?;
+                            y = y.saturating_add(lead);
+                            let (base_left, content_w) = if i == 0 {
+                                (first_left, first_w)
+                            } else {
+                                (rest_left, rest_w)
+                            };
+                            place_text_row(
+                                pages.last_mut().ok_or_else(unsupported)?,
+                                line,
+                                &row,
+                                base_left,
+                                content_w,
+                                margin_left,
+                                content_right,
+                                y,
+                                dpi,
+                                i == 0,
+                                i + 1 == n,
+                            )?;
+                            y = y.saturating_add(adv);
+                            at_page_top = false;
+                        }
+                        y = y.saturating_add(trailing_two_body_text_spacing(line, story, idx));
+                        apply_trailing_column_pending(
+                            line,
+                            n_cols,
+                            &mut pending_column_break,
+                            &mut pending_column_empty_adv,
+                        )?;
+                        continue;
+                    }
+                }
+                for (i, row) in rows.into_iter().enumerate() {
+                    let lead = if i == 0 { first_lead } else { 0 };
+                    let fn_limit = body_limit(&pages);
+                    ensure_space_in_story(
+                        &mut pages,
+                        &mut y,
+                        &mut at_page_top,
+                        margin_top,
+                        fn_limit,
+                        lead.saturating_add(adv),
+                        n_cols,
+                    )?;
+                    y = y.saturating_add(lead);
+                    let (base_left, content_w) = if i == 0 {
+                        (first_left, first_w)
+                    } else {
+                        (rest_left, rest_w)
+                    };
+                    place_text_row(
+                        pages.last_mut().ok_or_else(unsupported)?,
+                        line,
+                        &row,
+                        base_left,
+                        content_w,
+                        margin_left,
+                        content_right,
+                        y,
+                        dpi,
+                        i == 0,
+                        i + 1 == n,
+                    )?;
+                    y = y.saturating_add(adv);
+                    at_page_top = false;
+                }
+                if let Some(borders) = line.pbdr {
+                    let typo_box_bottom = y;
+                    let typo_box_top = typo_box_bottom.saturating_sub(adv.saturating_mul(n_i64));
+                    let border_y0 = typo_box_top.saturating_sub(top_pad);
+                    let v_extend = if merge_next {
+                        official_between_rule(line, story, idx, n)?
+                            .map(|side| {
+                                side.space_twip
+                                    .saturating_add(side.sz_twip)
+                                    .saturating_add(side.space_twip)
+                            })
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    // rest_left already includes matching left indent from
+                    // indent_boxes_of; box/between right stays on content_right.
+                    push_para_border_rules(
+                        pages.last_mut().ok_or_else(unsupported)?,
+                        rest_left,
+                        content_right,
+                        border_y0,
+                        typo_box_bottom,
+                        borders,
+                        !merge_prev,
+                        !merge_next,
+                        v_extend,
+                    );
+                }
+                y = y.saturating_add(bottom_pad);
+                if let Some(side) = official_between_rule(line, story, idx, n)? {
+                    y = y.saturating_add(side.space_twip);
+                    let left = rest_left.saturating_sub(PBDR_LR_INSET_TWIP);
+                    let right = content_right.saturating_add(PBDR_LR_INSET_TWIP);
+                    if right <= left
+                        || y.saturating_add(side.sz_twip)
+                            .saturating_add(side.space_twip)
+                            > body_limit(&pages)
+                    {
+                        // Between packing across a page split was not official-exported.
+                        return Err(unsupported());
+                    }
+                    push_border_rule(
+                        pages.last_mut().ok_or_else(unsupported)?,
+                        left,
+                        y,
+                        right.saturating_sub(left),
+                        side.sz_twip,
+                        side.color,
+                    );
+                    y = y
+                        .saturating_add(side.sz_twip)
+                        .saturating_add(side.space_twip);
+                }
+                y = y.saturating_add(trailing_two_body_text_spacing(line, story, idx));
+                apply_trailing_column_pending(
+                    line,
+                    n_cols,
+                    &mut pending_column_break,
+                    &mut pending_column_empty_adv,
+                )?;
+            }
+        }
+        let refs = para_note_refs(&item.para);
+        if !refs.is_empty() {
+            if pages.len() != note_page_at {
+                // 含注引用的段若在段中跨页，不猜测注归属哪一页。
+                return Err(unsupported());
+            }
+            pages
+                .last_mut()
+                .ok_or_else(unsupported)?
+                .note_refs
+                .extend(refs);
+        }
+    }
+    // Official: a trailing type=column at the end of a section or
+    // document still emits the reserved new page (blank of visible
+    // ink). Unlike trailing type=page, do not drop it.
+    if pending_column_break {
+        force_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
+    }
+    paint_stashed_frames(&mut pages, &frame_paints, dpi)?;
+    Ok(pages)
+}
+

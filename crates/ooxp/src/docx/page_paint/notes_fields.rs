@@ -1,0 +1,3088 @@
+use std::collections::HashMap;
+use std::io::Cursor;
+use crate::error::{Error, ErrorKind, IdReason};
+use crate::opc::{self, Package};
+use crate::render_dpi::RenderDpi;
+use crate::xlsx::Face;
+use crate::xml::{self, Element, Node};
+use super::super::export::ExportedMedia;
+use super::super::numbering;
+use super::super::styles;
+
+use super::*;
+
+
+pub(super) fn accept_track_change(el: &Element) -> Result<(), Error> {
+    let mut seen_id = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "id" => {
+                if seen_id || value.is_empty() {
+                    return Err(unsupported());
+                }
+                seen_id = true;
+            }
+            "author" | "date" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    if !seen_id {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn ignore_pr_change(el: &Element, inner: &str) -> Result<(), Error> {
+    accept_track_change(el)?;
+    let mut kids = el.element_children();
+    let child = kids.next().ok_or_else(unsupported)?;
+    if kids.next().is_some() || child.local_name() != inner {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn ignore_cell_track(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    accept_track_change(el)
+}
+
+pub(super) fn ignore_cell_merge(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut seen_id = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "id" => {
+                if seen_id || value.is_empty() {
+                    return Err(unsupported());
+                }
+                seen_id = true;
+            }
+            "author" | "date" => {}
+            "vMerge" | "vMergeOrig" if value == "cont" || value == "rest" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    if !seen_id {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn accept_textbox_tight_wrap(el: &Element) -> Result<(), Error> {
+    // Official Export of these values on a short body Hello is a no-op.
+    // Tight wrap inside a text box is not invented.
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut seen = false;
+    for (name, value) in el.attrs.iter() {
+        if local_of(name) != "val" || seen {
+            return Err(unsupported());
+        }
+        seen = true;
+        match value.as_str() {
+            "none" | "allLines" | "firstAndLastLine" | "firstLineOnly" | "lastLineOnly" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    if !seen {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
+    // Official empty tabs on a short Hello is a no-op. Custom tab packing is not invented.
+    if !el.attrs.is_empty() || el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn accept_num_pr(el: &Element, flow: &mut ParaFlow) -> Result<(), Error> {
+    // Official Export of numPr without a numId on a short Latin Hello is a no-op.
+    // A numId applies list packing from numbering.xml.
+    if !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    let mut num_id: Option<u32> = None;
+    let mut ilvl: Option<u32> = None;
+    for child in el.element_children() {
+        match child.local_name() {
+            "ilvl" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let n: u32 = value.parse().map_err(|_| unsupported())?;
+                    if n > 8 {
+                        return Err(unsupported());
+                    }
+                    // Without a numId, only ilvl=0 stays the official no-op.
+                    ilvl = Some(n);
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "numId" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    num_id = Some(value.parse().map_err(|_| unsupported())?);
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "numberingChange" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_id = false;
+                for (name, value) in child.attrs.iter() {
+                    match local_of(name) {
+                        "id" => {
+                            if seen_id || value.is_empty() {
+                                return Err(unsupported());
+                            }
+                            seen_id = true;
+                        }
+                        "author" | "date" | "original" => {}
+                        _ => return Err(unsupported()),
+                    }
+                }
+                if !seen_id {
+                    return Err(unsupported());
+                }
+            }
+            "ins" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                accept_track_change(child)?;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if let Some(id) = num_id {
+        flow.num_id = Some(id);
+        flow.ilvl = ilvl.unwrap_or(0);
+    } else if ilvl.is_some_and(|n| n != 0) {
+        // Official ilvl-only no-op was measured only for val=0.
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn accept_tbl_pr_ex_noop(el: &Element) -> Result<(), Error> {
+    if !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    for child in el.element_children() {
+        if child.local_name() != "tblPrExChange" {
+            return Err(unsupported());
+        }
+        ignore_pr_change(child, "tblPrEx")?;
+    }
+    Ok(())
+}
+
+/// Official Export of these wrappers on a short Latin Hello is a no-op, except
+/// `del`, which official omits entirely (no revision chrome). Official `bdo`
+/// val=rtl reverses the contained characters in the same typo box; that packing
+/// is applied in push_para_parts_with_fields, not invented as a glyph mirror.
+pub(super) fn unwrap_inline_markup(el: &Element) -> Result<Option<Vec<&Element>>, Error> {
+    Ok(Some(match el.local_name() {
+        "dir" => {
+            // Official typo of dir=ltr/rtl on a short Latin Hello is handled
+            // in push_para_parts_with_fields; unwrap here so the pre-walk
+            // sees the inner run.
+            let _ = accept_dir(el)?;
+            el.element_children().collect()
+        }
+        "bdo" => {
+            let _ = accept_bdo(el)?;
+            el.element_children().collect()
+        }
+        "smartTag" | "customXml" => {
+            accept_named_wrapper(el, &["uri", "element"])?;
+            let pr_name = if el.local_name() == "smartTag" {
+                "smartTagPr"
+            } else {
+                "customXmlPr"
+            };
+            let mut out = Vec::new();
+            for child in el.element_children() {
+                if child.local_name() == pr_name {
+                    accept_wrapper_pr(child)?;
+                } else {
+                    out.push(child);
+                }
+            }
+            out
+        }
+        "hyperlink" => {
+            accept_hyperlink_paint(el)?;
+            el.element_children().collect()
+        }
+        "ins" | "moveTo" | "conflictIns" | "conflictDel" => {
+            accept_track_change(el)?;
+            el.element_children().collect()
+        }
+        "del" | "moveFrom" => {
+            // Official Export omits deleted and moveFrom text; markup paint is not invented.
+            accept_track_change(el)?;
+            Vec::new()
+        }
+        _ => return Ok(None),
+    }))
+}
+
+pub(super) fn accept_wrapper_pr(el: &Element) -> Result<(), Error> {
+    if !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    for child in el.element_children() {
+        if child.local_name() != "attr" || child.element_children().next().is_some() {
+            return Err(unsupported());
+        }
+        let mut name = false;
+        let mut val = false;
+        for (n, value) in child.attrs.iter() {
+            match local_of(n) {
+                "name" if !value.is_empty() && !name => name = true,
+                "val" if !val => val = true,
+                _ => return Err(unsupported()),
+            }
+        }
+        if !name || !val {
+            return Err(unsupported());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn accept_hyperlink_paint(el: &Element) -> Result<(), Error> {
+    // Official Export unwraps anchor-only links and r:id+tooltip links to their
+    // children. No underline or theme color is invented.
+    let mut target = false;
+    for (n, value) in el.attrs.iter() {
+        match local_of(n) {
+            "anchor" | "id" if !value.is_empty() => target = true,
+            "tooltip" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    if !target {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn unwrap_block_markup(el: &Element) -> Result<Option<Vec<&Element>>, Error> {
+    Ok(Some(match el.local_name() {
+        "ins" | "moveTo" => {
+            accept_track_change(el)?;
+            block_track_paragraphs(el)?
+        }
+        "moveFrom" => {
+            // Official Export omits block moveFrom text; markup paint is not invented.
+            // Block-level del was official-unopenable and is not invented.
+            accept_track_change(el)?;
+            let _ = block_track_paragraphs(el)?;
+            Vec::new()
+        }
+        _ => return Ok(None),
+    }))
+}
+
+pub(super) fn block_track_paragraphs<'a>(el: &'a Element) -> Result<Vec<&'a Element>, Error> {
+    let kids: Vec<&'a Element> = el.element_children().collect();
+    if kids.is_empty() || kids.iter().any(|child| child.local_name() != "p") {
+        return Err(unsupported());
+    }
+    Ok(kids)
+}
+
+pub(super) fn ignore_custom_xml_range(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    match el.local_name() {
+        "customXmlInsRangeStart"
+        | "customXmlDelRangeStart"
+        | "customXmlMoveFromRangeStart"
+        | "customXmlMoveToRangeStart" => {
+            let mut id = false;
+            for (n, value) in el.attrs.iter() {
+                match local_of(n) {
+                    "id" => {
+                        if id || value.is_empty() {
+                            return Err(unsupported());
+                        }
+                        id = true;
+                    }
+                    "author" | "date" => {}
+                    _ => return Err(unsupported()),
+                }
+            }
+            if !id {
+                return Err(unsupported());
+            }
+        }
+        "customXmlInsRangeEnd"
+        | "customXmlDelRangeEnd"
+        | "customXmlMoveFromRangeEnd"
+        | "customXmlMoveToRangeEnd" => {
+            let mut id = false;
+            for (n, value) in el.attrs.iter() {
+                if local_of(n) != "id" {
+                    return Err(unsupported());
+                }
+                if id || value.is_empty() {
+                    return Err(unsupported());
+                }
+                id = true;
+            }
+            if !id {
+                return Err(unsupported());
+            }
+        }
+        _ => return Err(unsupported()),
+    }
+    Ok(())
+}
+
+pub(super) fn ignore_move_range(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    match el.local_name() {
+        "moveFromRangeStart" | "moveToRangeStart" => {
+            let mut id = false;
+            let mut name = false;
+            for (n, _) in el.attrs.iter() {
+                match local_of(n) {
+                    "id" => id = true,
+                    "name" => name = true,
+                    "author" | "date" => {}
+                    _ => return Err(unsupported()),
+                }
+            }
+            if !id || !name {
+                return Err(unsupported());
+            }
+        }
+        "moveFromRangeEnd" | "moveToRangeEnd" => {
+            let mut id = false;
+            for (n, _) in el.attrs.iter() {
+                if local_of(n) != "id" {
+                    return Err(unsupported());
+                }
+                if id {
+                    return Err(unsupported());
+                }
+                id = true;
+            }
+            if !id {
+                return Err(unsupported());
+            }
+        }
+        _ => return Err(unsupported()),
+    }
+    Ok(())
+}
+
+pub(super) fn ignore_bookmark(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    match el.local_name() {
+        "bookmarkStart" => {
+            let mut id = false;
+            let mut name = false;
+            for (n, _) in el.attrs.iter() {
+                match local_of(n) {
+                    "id" => id = true,
+                    "name" => name = true,
+                    _ => return Err(unsupported()),
+                }
+            }
+            if !id || !name {
+                return Err(unsupported());
+            }
+        }
+        "bookmarkEnd" => {
+            let mut id = false;
+            for (n, _) in el.attrs.iter() {
+                if local_of(n) != "id" {
+                    return Err(unsupported());
+                }
+                if id {
+                    return Err(unsupported());
+                }
+                id = true;
+            }
+            if !id {
+                return Err(unsupported());
+            }
+        }
+        _ => return Err(unsupported()),
+    }
+    Ok(())
+}
+
+pub(super) fn ignore_proof_err(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut seen = false;
+    for (n, v) in el.attrs.iter() {
+        if local_of(n) != "type" {
+            return Err(unsupported());
+        }
+        if seen {
+            return Err(unsupported());
+        }
+        seen = true;
+        match v.as_str() {
+            "spellStart" | "spellEnd" | "gramStart" | "gramEnd" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    if !seen {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn ignore_last_rendered_page_break(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() || !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn reject_unmeasured_mirror_indents(
+    line: &PendingText,
+    page_index: usize,
+    n_rows: usize,
+) -> Result<(), Error> {
+    if !line.mirror_indents {
+        return Ok(());
+    }
+    // Official typo: short unwrapped left-aligned Hello with left/right/firstLine.
+    // Odd export pages (page_index even) are typo-identical to the same indent
+    // without mirrorIndents. Even pages swap left <-> right; firstLine is kept.
+    // pageBreakBefore is allowed so the measured even-page Hello can start a
+    // new page. Do not invent wrapping, hanging, or non-left alignment.
+    let _ = page_index;
+    if n_rows != 1
+        || line.indent_first_delta < 0
+        || !matches!(line.jc, None | Some(AlignPara::Left))
+        || line.bidi
+        || line.frame.is_some()
+        || line.list_marker.is_some()
+    {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn reject_mirror_indents_outside_body(item: &StoryItem) -> Result<(), Error> {
+    let measured_body_only = match &item.para {
+        StoryPara::Text(t) => {
+            t.mirror_indents
+                && (t.indent_twip != 0 || t.indent_right != 0 || t.indent_first_delta != 0)
+        }
+        StoryPara::Empty(flow) => {
+            flow.mirror_indents && (flow.indent_right != 0 || flow.indent_first_delta != 0)
+        }
+        StoryPara::Mixed(_) | StoryPara::Image(_) | StoryPara::Table(_) => false,
+    };
+    if measured_body_only {
+        // Official typo was a body first-page Hello only.
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn parse_plain_ppr(
+    ppr: &Element,
+    indent: &mut i64,
+    flow: &mut ParaFlow,
+    theme: Option<(&Package, &str)>,
+) -> Result<(), Error> {
+    let mut mirror_indents = false;
+    for child in ppr.element_children() {
+        match child.local_name() {
+            "ind" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                for (name, value) in child.attrs.iter() {
+                    let local = local_of(name);
+                    match local {
+                        "left" | "start" => *indent = parse_twip(value)?,
+                        "right" | "end" => {
+                            let n = parse_twip(value)?;
+                            if n < 0 {
+                                return Err(unsupported());
+                            }
+                            flow.indent_right = n;
+                        }
+                        "firstLine" => {
+                            let n = parse_twip(value)?;
+                            if n < 0 || flow.indent_first_delta < 0 {
+                                return Err(unsupported());
+                            }
+                            flow.indent_first_delta = n;
+                        }
+                        "hanging" => {
+                            let n = parse_twip(value)?;
+                            if n < 0 || flow.indent_first_delta > 0 {
+                                return Err(unsupported());
+                            }
+                            flow.indent_first_delta = -n;
+                        }
+                        "leftChars" | "rightChars" | "startChars" | "endChars" | "hangingChars"
+                        | "firstLineChars" => {
+                            if value != "0" {
+                                return Err(unsupported());
+                            }
+                        }
+                        _ => return Err(unsupported()),
+                    }
+                }
+            }
+            "spacing" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut line_val: Option<i64> = None;
+                let mut line_rule: Option<String> = None;
+                for (name, value) in child.attrs.iter() {
+                    let local = local_of(name);
+                    match local {
+                        "before" => flow.before = parse_twip(value)?,
+                        "after" => flow.after = parse_twip(value)?,
+                        "beforeAutospacing" | "afterAutospacing" => {
+                            if value != "0" {
+                                return Err(unsupported());
+                            }
+                        }
+                        "line" => {
+                            let n = parse_twip(value)?;
+                            if n <= 0 {
+                                return Err(unsupported());
+                            }
+                            line_val = Some(n);
+                        }
+                        "lineRule" => line_rule = Some(value.to_string()),
+                        _ => return Err(unsupported()),
+                    }
+                }
+                let rule = line_rule.as_deref().unwrap_or("auto");
+                flow.line = match (line_val, rule) {
+                    (None, "auto") => LineSpacing::default(),
+                    (Some(v), "auto") => {
+                        let two_hundred_fortieths = u32::try_from(v).map_err(|_| unsupported())?;
+                        if two_hundred_fortieths == 0 {
+                            return Err(unsupported());
+                        }
+                        LineSpacing::Auto {
+                            two_hundred_fortieths,
+                        }
+                    }
+                    (Some(v), "exact") => LineSpacing::Exact(v),
+                    (Some(v), "atLeast") => LineSpacing::AtLeast(v),
+                    _ => return Err(unsupported()),
+                };
+            }
+            "jc" => {
+                flow.jc = Some(parse_jc_val(child.attr_local("val").unwrap_or("left"))?);
+            }
+            "pageBreakBefore" => {
+                flow.page_break_before = parse_on_off(child, true)?;
+            }
+            "keepNext" => {
+                flow.keep_next = parse_on_off(child, true)?;
+            }
+            "keepLines" => {
+                flow.keep_lines = parse_on_off(child, true)?;
+            }
+            "widowControl" => {
+                // Word 缺省开启孤行/寡行控制；显式 val="0" 关闭后仍导出。
+                flow.widow_control = parse_on_off(child, true)?;
+            }
+            "autoSpaceDE" => {
+                flow.auto_space.de = parse_on_off(child, true)?;
+            }
+            "autoSpaceDN" => {
+                flow.auto_space.dn = parse_on_off(child, true)?;
+            }
+            "adjustRightInd" => {
+                flow.adjust_right_ind = parse_on_off(child, true)?;
+            }
+            "snapToGrid" => {
+                let _ = parse_on_off(child, true)?;
+            }
+            "wordWrap" => {
+                flow.word_wrap_off = !parse_on_off(child, true)?;
+            }
+            "overflowPunct" | "kinsoku" | "topLinePunct" => {
+                let _ = parse_on_off(child, true)?;
+                flow.ea_punct_present = true;
+            }
+            "contextualSpacing" => {
+                flow.contextual_spacing = parse_on_off(child, true)?;
+            }
+            "outlineLvl" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    let n: i64 = value.parse().map_err(|_| unsupported())?;
+                    if !(0..=8).contains(&n) {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            "textAlignment" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    match value.as_str() {
+                        "auto" | "baseline" => {}
+                        "center" => flow.text_align = TextAlign::Center,
+                        "top" => flow.text_align = TextAlign::Top,
+                        "bottom" => flow.text_align = TextAlign::Bottom,
+                        _ => return Err(unsupported()),
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            "suppressAutoHyphens" | "suppressLineNumbers" | "suppressOverlap" => {
+                let _ = parse_on_off(child, true)?;
+            }
+            "mirrorIndents" => {
+                mirror_indents = parse_on_off(child, true)?;
+            }
+            "bidi" => {
+                // Official bidi=off is typo-identical to omitted. On packs a
+                // short unwrapped Latin Hello to the RTL start edge (physical
+                // right). jc left/omitted is start; jc=right is end (physical
+                // left); jc=center stays center. w:ind left/start is start
+                // indent (physical right). Unmeasured stacks stay NI.
+                flow.bidi = parse_on_off(child, true)?;
+            }
+            "pStyle" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    if value.is_empty() {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            "cnfStyle" => {
+                // Official body-para cnfStyle, including a firstRow bit, is a no-op
+                // on a short Latin Hello. Table conditional packing is not invented.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    if value.len() != 12 || !value.bytes().all(|b| b == b'0' || b == b'1') {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            "divId" => {
+                // Official divId is a no-op on a short Hello without web div layout.
+                // webSettings div packing is not invented.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    let n: i64 = value.parse().map_err(|_| unsupported())?;
+                    if n < 0 {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            "framePr" => {
+                if flow.frame.is_some() {
+                    return Err(unsupported());
+                }
+                flow.frame = parse_para_frame(child)?;
+            }
+            "pBdr" => {
+                flow.pbdr = parse_para_borders(child)?;
+            }
+            "textDirection" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    match value.as_str() {
+                        "lrTb" => {}
+                        "tbRl" => flow.text_dir_tbrl = true,
+                        _ => return Err(unsupported()),
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            // Paragraph-mark rPr does not paint body runs. Official color and 16 pt
+            // on the mark are pixel-identical to omitted on a short Latin Hello.
+            "numPr" => accept_num_pr(child, flow)?,
+            "textboxTightWrap" => accept_textbox_tight_wrap(child)?,
+            "shd" => flow.shd_fill = parse_para_shd(child, theme)?,
+            "tabs" => accept_empty_tabs(child)?,
+            "pPrChange" => {
+                // Official Export ignores historic pPr; property-change packing is not invented.
+                accept_track_change(child)?;
+                let mut kids = child.element_children();
+                let inner = kids.next().ok_or_else(unsupported)?;
+                if kids.next().is_some() || inner.local_name() != "pPr" {
+                    return Err(unsupported());
+                }
+            }
+            "rPr" => {}
+            "sectPr" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    flow.mirror_indents = mirror_indents;
+    if mirror_indents && flow.indent_first_delta < 0 {
+        // Official typo did not lock hanging plus mirrorIndents.
+        return Err(unsupported());
+    }
+    Ok(())
+}
+pub(super) fn parse_plain_rpr(
+    rpr: &Element,
+    sz: &mut u32,
+    fonts: &mut RunFonts,
+    color: &mut [u8; 3],
+    color_set: &mut bool,
+    bold: &mut bool,
+    bold_set: &mut bool,
+    italic: &mut bool,
+    italic_set: &mut bool,
+    sz_set: &mut bool,
+    fonts_set: &mut bool,
+    caps: &mut bool,
+    spacing_twip: &mut i64,
+    vert_align: &mut VertAlign,
+    vanish: &mut bool,
+    small_caps: &mut bool,
+    w_scale_pct: &mut u32,
+    highlight: &mut Option<[u8; 3]>,
+    underline: &mut UnderlineKind,
+    strike: &mut StrikeKind,
+    em: &mut EmKind,
+    outline: &mut bool,
+    run_bdr: &mut Option<RunBorder>,
+    theme: Option<(&Package, &str)>,
+) -> Result<(), Error> {
+    let mut sz_cs: Option<u32> = None;
+    let mut rtl_on = false;
+    let mut cs_seen = false;
+    let mut bold_cs: Option<bool> = None;
+    let mut italic_cs: Option<bool> = None;
+    for child in rpr.element_children() {
+        match child.local_name() {
+            "sz" => {
+                *sz = parse_sz(child)?;
+                *sz_set = true;
+            }
+            "szCs" => sz_cs = Some(parse_sz(child)?),
+            "rFonts" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                apply_rfonts_attrs(child, fonts)?;
+                *fonts_set = true;
+            }
+            "color" => {
+                *color = parse_run_color(child, theme)?;
+                *color_set = true;
+            }
+            "b" => {
+                *bold = parse_on_off(child, true)?;
+                *bold_set = true;
+            }
+            "bCs" => bold_cs = Some(parse_on_off(child, true)?),
+            "i" => {
+                *italic = parse_on_off(child, true)?;
+                *italic_set = true;
+            }
+            "iCs" => italic_cs = Some(parse_on_off(child, true)?),
+            "noProof" => {}
+            "lang" => {}
+            "snapToGrid" => {
+                let _ = parse_on_off(child, true)?;
+            }
+            "rtl" => {
+                // Official rtl=off is typo-identical to omitted. Official rtl=on
+                // on a short Latin Hello is typo-identical to w:cs (Times New
+                // Roman, 10 pt when szCs is missing).
+                rtl_on = parse_on_off(child, true)?;
+            }
+            "cs" => {
+                // Official cs=off is pixel-identical to omitted.
+                fonts.cs_on = parse_on_off(child, true)?;
+                cs_seen = true;
+            }
+            // Official outline/shadow/emboss/imprint off is pixel-identical to omitted.
+            // Official outline on is a 0.14 pt unfilled glyph stroke in the run color.
+            "outline" => {
+                *outline = parse_on_off(child, true)?;
+            }
+            "shadow" | "emboss" | "imprint" => {
+                if parse_on_off(child, true)? {
+                    return Err(unsupported());
+                }
+            }
+            "eastAsianLayout" => {
+                // Official vert=0 combine=0 is a no-op on a short Latin Hello.
+                // Combined or vertical packing is not invented.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_vert = false;
+                let mut seen_combine = false;
+                for (name, value) in child.attrs.iter() {
+                    let off = match value.as_str() {
+                        "1" | "true" | "on" => false,
+                        "0" | "false" | "off" => true,
+                        _ => return Err(unsupported()),
+                    };
+                    match local_of(name) {
+                        "vert" => {
+                            if seen_vert || !off {
+                                return Err(unsupported());
+                            }
+                            seen_vert = true;
+                        }
+                        "combine" => {
+                            if seen_combine || !off {
+                                return Err(unsupported());
+                            }
+                            seen_combine = true;
+                        }
+                        _ => return Err(unsupported()),
+                    }
+                }
+                if !seen_vert || !seen_combine {
+                    return Err(unsupported());
+                }
+            }
+            "bdr" => {
+                // Official run bdr val=nil is pixel-identical to omitted.
+                // Non-nil single: outer box = typo box + 2*(space+sz), top-left at typo origin.
+                *run_bdr = parse_run_bdr(child)?;
+            }
+            // Official Export still paints specVanish text, like webHidden.
+            "specVanish" => {
+                let _ = parse_on_off(child, true)?;
+            }
+            "effect" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    if value != "none" {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            "strike" => {
+                if parse_on_off(child, true)? {
+                    if *strike == StrikeKind::Double {
+                        return Err(unsupported());
+                    }
+                    *strike = StrikeKind::Single;
+                }
+            }
+            "dstrike" => {
+                if parse_on_off(child, true)? {
+                    if *strike == StrikeKind::Single {
+                        return Err(unsupported());
+                    }
+                    *strike = StrikeKind::Double;
+                }
+            }
+            "em" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    *em = match value.as_str() {
+                        "none" => EmKind::None,
+                        "dot" => EmKind::Dot,
+                        "comma" => EmKind::Comma,
+                        "circle" => EmKind::Circle,
+                        "underDot" => EmKind::UnderDot,
+                        _ => return Err(unsupported()),
+                    };
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            // Official ExportAsFixedFormat still paints webHidden text.
+            "webHidden" => {
+                let _ = parse_on_off(child, true)?;
+            }
+            "vanish" => *vanish = parse_on_off(child, true)?,
+            "caps" => *caps = parse_on_off(child, true)?,
+            "smallCaps" => *small_caps = parse_on_off(child, true)?,
+            "highlight" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                    // Official typo: w:highlight typo-identical over a prior shd
+                    // fill (either attribute order, including style shd + run
+                    // highlight). val=none over a painted shd stays unmeasured.
+                    let color = parse_highlight_color(value)?;
+                    if let Some(c) = color {
+                        *highlight = Some(c);
+                    } else if highlight.is_some() {
+                        return Err(unsupported());
+                    }
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "u" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                    *underline = match value.as_str() {
+                        "wave" => UnderlineKind::Wave,
+                        "single" => UnderlineKind::Single,
+                        "double" => UnderlineKind::Double,
+                        "words" => UnderlineKind::Words,
+                        "thick" => UnderlineKind::Thick,
+                        "dotted" => UnderlineKind::Dotted,
+                        "dash" => UnderlineKind::Dash,
+                        "dashLong" => UnderlineKind::DashLong,
+                        "dotDash" => UnderlineKind::DotDash,
+                        "dotDotDash" => UnderlineKind::DotDotDash,
+                        "dottedHeavy" => UnderlineKind::DottedHeavy,
+                        "dashedHeavy" => UnderlineKind::DashedHeavy,
+                        "dashLongHeavy" => UnderlineKind::DashLongHeavy,
+                        "dashDotHeavy" => UnderlineKind::DashDotHeavy,
+                        "dashDotDotHeavy" => UnderlineKind::DashDotDotHeavy,
+                        "wavyHeavy" => UnderlineKind::WavyHeavy,
+                        "wavyDouble" => UnderlineKind::WavyDouble,
+                        "none" => UnderlineKind::None,
+                        _ => return Err(unsupported()),
+                    };
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "w" => {
+                let raw = child.attr_local("val").ok_or_else(unsupported)?;
+                let n: u32 = raw.parse().map_err(|_| unsupported())?;
+                if !(1..=600).contains(&n) {
+                    return Err(unsupported());
+                }
+                *w_scale_pct = n;
+            }
+            "vertAlign" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    *vert_align = match value.as_str() {
+                        "baseline" => VertAlign::Baseline,
+                        "superscript" => VertAlign::Super,
+                        "subscript" => VertAlign::Sub,
+                        _ => return Err(unsupported()),
+                    };
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            "spacing" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen_val = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" {
+                        return Err(unsupported());
+                    }
+                    if seen_val {
+                        return Err(unsupported());
+                    }
+                    seen_val = true;
+                    let n = parse_twip(value)?;
+                    *spacing_twip = n;
+                }
+                if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            "rStyle" => {
+                // Official typo: a missing character style is a no-op. Measured
+                // character styles are applied in apply_char_style before this
+                // parse so run rPr can overlay them. Footnote/comment/DPF ids
+                // stay paint-owned and are not applied from styles.xml.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen || value.is_empty() {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "wCs" => {
+                // Official wCs on a short Latin Hello (cs off) is pixel-identical to omitted.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen || value.is_empty() {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "shd" => {
+                // Official typo: run shd val=clear with an RGB or theme fill
+                // uses the same typo line box as highlight (Hello: 72.02,
+                // 72.0, 95.18, 85.46 pt). clear/nil/auto stays a no-op.
+                // Paragraph and character style rPr shd typo-identical to a
+                // body run shd. Official typo: highlight wins over shd
+                // (either attribute order; also style highlight + run shd,
+                // and style shd + run highlight).
+                if let Some(color) = parse_para_shd(child, theme)? {
+                    if highlight.is_none() {
+                        *highlight = Some(color);
+                    }
+                }
+            }
+            "oMath" => {
+                // Official oMath val=0 on a short Latin Hello is pixel-identical to omitted.
+                // On packing is not invented.
+                if parse_on_off(child, true)? {
+                    return Err(unsupported());
+                }
+            }
+            "rPrChange" => {
+                // Official Export ignores historic rPr; property-change packing is not invented.
+                accept_track_change(child)?;
+                let mut kids = child.element_children();
+                let inner = kids.next().ok_or_else(unsupported)?;
+                if kids.next().is_some() || inner.local_name() != "rPr" {
+                    return Err(unsupported());
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if rtl_on {
+        if cs_seen && !fonts.cs_on {
+            // Official rtl on plus explicit cs=off was not measured.
+            return Err(unsupported());
+        }
+        fonts.cs_on = true;
+    }
+    if fonts.cs_on {
+        // Official cs on uses szCs (10 pt / sz=20 when szCs is missing, even if
+        // Latin w:sz is 14 or 28 pt), the cs font slot (Times New Roman when
+        // rFonts/@cs is missing; ascii/hAnsi is ignored), and bCs/iCs (Latin
+        // w:b / w:i are ignored). Typo baseline is the face typo ascent at that
+        // size; a baseline shift is not invented.
+        *sz = sz_cs.unwrap_or(DEFAULT_CS_SZ);
+        *sz_set = true;
+        *bold = bold_cs.unwrap_or(false);
+        *bold_set = true;
+        *italic = italic_cs.unwrap_or(false);
+        *italic_set = true;
+        if fonts.cs.is_empty() {
+            fonts.ascii = DEFAULT_CS_FONT.into();
+        } else {
+            fonts.ascii = fonts.cs.clone();
+        }
+    } else {
+        if let Some(other) = bold_cs {
+            if *bold_set {
+                if other != *bold {
+                    return Err(unsupported());
+                }
+            } else {
+                *bold = other;
+                *bold_set = true;
+            }
+        }
+        if let Some(other) = italic_cs {
+            if *italic_set {
+                if other != *italic {
+                    return Err(unsupported());
+                }
+            } else {
+                *italic = other;
+                *italic_set = true;
+            }
+        }
+        if let Some(other) = sz_cs {
+            if other != *sz {
+                return Err(unsupported());
+            }
+        }
+    }
+    if *vert_align != VertAlign::Baseline {
+        if matches!(*vert_align, VertAlign::Super | VertAlign::Sub) {
+            // Official Super/Sub y-offset is a measured lookup, not every size.
+            // Official caps / spacing / bold / italic + Super/Sub: same script
+            // origin (measured). Face weight/style follow the run.
+            let _ = vert_align_script_shift_twip(*sz, *vert_align)?;
+        } else if *sz != DEFAULT_SZ {
+            return Err(unsupported());
+        } else if *caps || *spacing_twip != 0 || (*italic_set && *italic) || (*bold_set && *bold) {
+            // SameBaseline / other non-script vertAlign stacks stay NI.
+            return Err(unsupported());
+        }
+    }
+    // vanish+caps/spacing/smallCaps: official omits the whole run (blank =
+    // vanish alone), same as vanish+Super/Sub/strike/bdr. Gate removed after
+    // official Export blank matrix at body 11/14/16/28.
+    if *small_caps {
+        // Official smallCaps + bold/italic: reduced/uppercase glyphs use the
+        // run face weight/style (SameBaseline ascent match). caps/spacing stay NI.
+        // Super/Sub + smallCaps measured: smallCaps packing at super_sz(body) /
+        // reduced(super_sz), script origin via body_sz shift table (11/14/16/28).
+        // outline gated in push_resolved_text / forwarded on parts.
+        if *caps || *spacing_twip != 0 {
+            return Err(unsupported());
+        }
+        if matches!(*vert_align, VertAlign::Super | VertAlign::Sub) {
+            let _ = vert_align_script_shift_twip(*sz, *vert_align)?;
+            if !matches!(*sz, 22 | 28 | 32 | 56) {
+                return Err(unsupported());
+            }
+        } else if *vert_align != VertAlign::Baseline {
+            return Err(unsupported());
+        }
+    }
+    if *w_scale_pct != 100 {
+        if *caps
+            || *small_caps
+            || *spacing_twip != 0
+            || *vert_align != VertAlign::Baseline
+        {
+            // vanish+w:w: official omits the whole run (blank = vanish alone).
+            return Err(unsupported());
+        }
+        if *italic_set && *italic {
+            return Err(unsupported());
+        }
+        if *bold_set && *bold {
+            return Err(unsupported());
+        }
+    }
+    if matches!(
+        *underline,
+        UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
+    ) {
+        if !matches!(*sz, 22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64) {
+            // Official wave family slots at 11-16/18/20/22/24/26/28/30/32 pt.
+            return Err(unsupported());
+        }
+        if *w_scale_pct != 100
+            || *caps
+            || *small_caps
+            || *vert_align != VertAlign::Baseline
+        {
+            // vanish+wave: official omits (blank); keep wave stacks without vanish gated.
+            return Err(unsupported());
+        }
+    }
+    if *underline == UnderlineKind::Double
+            && !matches!(*sz, 22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64 | 72)
+        {
+            return Err(unsupported());
+        }
+    if matches!(
+        *underline,
+        UnderlineKind::Thick
+            | UnderlineKind::DottedHeavy
+            | UnderlineKind::DashedHeavy
+            | UnderlineKind::DashLongHeavy
+            | UnderlineKind::DashDotHeavy
+            | UnderlineKind::DashDotDotHeavy
+    ) && !matches!(*sz, 22 | 24 | 26 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 52 | 56 | 60 | 64)
+    {
+        // Official thick / heavy-dash slots at 11-16/18/20/22/24/26/28/30/32 pt.
+        return Err(unsupported());
+    }
+    // Official ExportAsFixedFormat: strike/dstrike stacked with single, double,
+    // or wave underline keeps the typo origin and uses the same slots as each
+    // mark alone (measured unwrapped left Hello at 11/14/16/28 pt for single,
+    // 11/14/28 pt for double, 11/14 pt for wave; run color; firstLine only
+    // shifts x). Do not invent a shifted stack. Extra typography stacked with
+    // both marks is rejected in push_resolved_text.
+    if *strike != StrikeKind::None && *w_scale_pct != 100 {
+        // Official caps / smallCaps + strike/dstrike measured.
+        // w:w + strike stays NI. vanish+strike: official omits (blank).
+        return Err(unsupported());
+    }
+    if *strike != StrikeKind::None && *vert_align != VertAlign::Baseline {
+        // Official strike/dstrike + Super/Sub slots measured at body
+        // 11/14/15/16/18/20/22/24/28 Super+Sub (listed sizes). SameBaseline / unlisted stay NI.
+        let ok = matches!(
+            (*sz, *vert_align),
+            (
+                22 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 56,
+                VertAlign::Super | VertAlign::Sub
+            )
+        );
+        if !ok {
+            return Err(unsupported());
+        }
+    }
+    if run_bdr.is_some() {
+        // Official run bdr measured on short left Hello at body 11/14/16/28,
+        // val=single, sz 4|8|24, space 0|1|2, color auto|rgb. Outer box =
+        // typo box + 2*(space+sz), top-left at typo origin (not ink-bbox).
+        // bold/italic/caps (+thick sz24) + bdr measured via typo(face).
+        // spacing slots -20|40|60|80|99|100|120|160|200 measured with bdr (typo includes spacing).
+        // smallCaps + bdr stay NI (one outer spanning Mixed box; do not invent).
+        // Mixed text per-run bdr (Hi + bdr Hello) measured via MixedSeg.
+        // vanish+bdr: official omits the whole run (blank), same as vanish alone.
+        // Super/Sub + bdr: outer height = body line advance; top-left at body
+        // typo origin; width = typo(super_sz(body)) (script shrink), measured.
+        // strike/dstrike/single-ul/highlight/outline/em/w:50|75|90|120|125|150|200 + bdr measured:
+        // outer = typo(face)+2*(space+sz), top-left at typo origin.
+        // Extra body slots 12/15/18/20/22/24 pt measured for plain single bdr.
+        if !matches!(*sz, 22 | 24 | 28 | 30 | 32 | 36 | 40 | 44 | 48 | 56) {
+            return Err(unsupported());
+        }
+        // Extra spacing/w slots measured with bdr (typo includes spacing/scale).
+        if !matches!(
+            *spacing_twip,
+            0 | -20 | 20 | 30 | 40 | 50 | 60 | 70 | 80 | 90 | 99 | 100 | 110
+                | 120 | 140 | 160 | 180 | 200 | 240
+        ) {
+            return Err(unsupported());
+        }
+        if !matches!(
+            *w_scale_pct,
+            25 | 50 | 60 | 75 | 80 | 90 | 100 | 110 | 120 | 125 | 150 | 175 | 200 | 250
+        ) {
+            return Err(unsupported());
+        }
+        // smallCaps+bdr stays NI: official one outer box; MixedSeg packing
+        // would need a spanning bdr (not invent per-seg boxes).
+        if !matches!(
+                *vert_align,
+                VertAlign::Baseline | VertAlign::Super | VertAlign::Sub
+            ) || *small_caps
+            || !matches!(
+                *underline,
+                UnderlineKind::None | UnderlineKind::Single
+            )
+            || !matches!(
+                *strike,
+                StrikeKind::None | StrikeKind::Single | StrikeKind::Double
+            )
+            || !matches!(*em, EmKind::None | EmKind::Dot)
+        {
+            return Err(unsupported());
+        }
+    }
+    Ok(())
+}
+
+
+pub(super) fn parse_run_bdr(el: &Element) -> Result<Option<RunBorder>, Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut val = None;
+    let mut sz = None;
+    let mut space = None;
+    let mut color = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "sz" => sz = Some(value.as_str()),
+            "space" => space = Some(value.as_str()),
+            "color" => color = Some(value.as_str()),
+            // themeColor / themeTint / themeShade on run bdr stay NI.
+            _ => return Err(unsupported()),
+        }
+    }
+    let val = val.ok_or_else(unsupported)?;
+    if val == "nil" || val == "none" {
+        if sz.is_some() || space.is_some() || color.is_some() {
+            return Err(unsupported());
+        }
+        return Ok(None);
+    }
+    // Official: val=thick ≡ single (solid). val=dashed|dotted reuse the same
+    // outer=typo+2*(space+sz) box; stroke cycles measured vs line width
+    // (dashed 3w/1w, dotted 1w/1w). triple / thinThick*SmallGap concentric. wave stay NI.
+    let kind = match val {
+        "single" | "thick" => RunBorderKind::Solid,
+        "dashed" => RunBorderKind::Dashed,
+        "dotted" => RunBorderKind::Dotted,
+        "dotDash" => RunBorderKind::DotDash,
+        "dotDotDash" => RunBorderKind::DotDotDash,
+        "dashSmallGap" => RunBorderKind::DashSmallGap,
+        "double" => RunBorderKind::Double,
+        "triple" => RunBorderKind::Triple,
+        "thinThickSmallGap" => RunBorderKind::ThinThickSmallGap,
+        "thickThinSmallGap" => RunBorderKind::ThickThinSmallGap,
+        "thinThickThinSmallGap" => RunBorderKind::ThinThickThinSmallGap,
+        _ => return Err(unsupported()),
+    };
+    let sz_raw = sz.ok_or_else(unsupported)?;
+    let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
+    // Official slots measured: 2|4|6|8|10|12|14|16|18|20|24|28|32|36|40|48 eighths.
+    if !matches!(
+        sz_eighths,
+        2 | 4 | 6 | 8 | 10 | 12 | 14 | 16 | 18 | 20 | 24 | 28 | 32 | 36 | 40 | 48
+    ) {
+        return Err(unsupported());
+    }
+    let sz_twip = sz_eighths.saturating_mul(20) / 8;
+    let space_pt: i64 = match space {
+        Some(raw) => raw.parse().map_err(|_| unsupported())?,
+        None => 0,
+    };
+    // Official space 0|1|2|3|4|5|6|7|8|9|10|12|15 pt measured.
+    if !matches!(space_pt, 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 12 | 15) {
+        return Err(unsupported());
+    }
+    let color_raw = color.unwrap_or("auto");
+    let color = if color_raw.eq_ignore_ascii_case("auto") {
+        [0, 0, 0]
+    } else {
+        parse_rgb_hex(color_raw)?
+    };
+    Ok(Some(RunBorder {
+        color,
+        space_twip: space_pt.saturating_mul(20),
+        sz_twip,
+        kind,
+    }))
+}
+
+pub(super) fn parse_highlight_color(val: &str) -> Result<Option<[u8; 3]>, Error> {
+    // Official ExportAsFixedFormat typo-band fill mode (96 dpi). Do not
+    // invent unmeasured ST_HighlightColor values or a CSS/ECMA palette
+    // that differs from these official RGB (darkBlue 0,0,138 not 139;
+    // darkGreen 0,99,0; lightGray 210,210,210).
+    Ok(Some(match val {
+        "yellow" => [255, 255, 0],
+        "green" => [0, 255, 0],
+        "cyan" => [0, 255, 255],
+        "magenta" => [255, 0, 255],
+        "blue" => [0, 0, 255],
+        "red" => [255, 0, 0],
+        "darkBlue" => [0, 0, 138],
+        "darkCyan" => [0, 138, 138],
+        "darkGreen" => [0, 99, 0],
+        "darkMagenta" => [128, 0, 128],
+        "darkRed" => [138, 0, 0],
+        "darkYellow" => [128, 128, 0],
+        "darkGray" => [169, 169, 169],
+        "lightGray" => [210, 210, 210],
+        "black" => [0, 0, 0],
+        "white" => [255, 255, 255],
+        "none" => return Ok(None),
+        _ => return Err(unsupported()),
+    }))
+}
+
+pub(super) fn parse_sz(el: &Element) -> Result<u32, Error> {
+    let raw = el.attr_local("val").ok_or_else(unsupported)?;
+    let n: u32 = raw.parse().map_err(|_| unsupported())?;
+    if !(2..=3276).contains(&n) {
+        return Err(unsupported());
+    }
+    Ok(n)
+}
+
+pub(super) fn parse_twip(raw: &str) -> Result<i64, Error> {
+    raw.parse().map_err(|_| unsupported())
+}
+
+pub(super) fn element_text(el: &Element) -> String {
+    let mut out = String::new();
+    for node in &el.children {
+        if let Node::Text(text) = node {
+            out.push_str(text);
+        }
+    }
+    out
+}
+
+pub(super) fn local_of(name: &str) -> &str {
+    name.rsplit_once(':')
+        .map(|(_, local)| local)
+        .unwrap_or(name)
+}
+
+pub(super) fn sect_pr_change_is_plain(el: &Element) -> bool {
+    if accept_track_change(el).is_err() {
+        return false;
+    }
+    let kids: Vec<&Element> = el.element_children().collect();
+    // Official Export ignores the historic sectPr; packing of those properties is not invented.
+    kids.len() == 1 && kids[0].local_name() == "sectPr"
+}
+
+pub(super) fn pg_borders_all_nil(el: &Element) -> bool {
+    if !el.attrs.is_empty() {
+        return false;
+    }
+    let mut seen = [false; 4];
+    for side in el.element_children() {
+        let idx = match side.local_name() {
+            "top" => 0,
+            "left" => 1,
+            "bottom" => 2,
+            "right" => 3,
+            _ => return false,
+        };
+        if seen[idx] || side.element_children().next().is_some() {
+            return false;
+        }
+        let mut seen_val = false;
+        for (name, value) in side.attrs.iter() {
+            if local_of(name) != "val" || seen_val || value != "nil" {
+                return false;
+            }
+            seen_val = true;
+        }
+        if !seen_val {
+            return false;
+        }
+        seen[idx] = true;
+    }
+    seen.iter().all(|&ok| ok)
+}
+
+pub(super) fn sect_is_plain(sect: &Element, _has_text: bool) -> bool {
+    sect.element_children()
+        .all(|child| match child.local_name() {
+            "pgSz" | "pgMar" | "type" | "formProt" | "paperSrc" | "textDirection" | "bidi"
+            | "rtlGutter" | "pgNumType" | "titlePg" => true,
+            // first / even / default 引用均允许；实际绘制按 titlePg / evenAndOddHeaders 选部件。
+            "headerReference" | "footerReference" => matches!(
+                child.attr_local("type").unwrap_or("default"),
+                "default" | "even" | "first"
+            ),
+            "vAlign" => {
+                let val = child.attr_local("val").unwrap_or("top");
+                val == "top"
+            }
+            "cols" => parse_sect_cols_child(child).is_ok(),
+            "footnotePr" | "endnotePr" => sect_note_pr_is_plain(child),
+            "sectPrChange" => sect_pr_change_is_plain(child),
+            "pgBorders" => parse_pg_borders(child).is_ok(),
+            _ => false,
+        })
+}
+
+pub(super) fn parse_plain_defaults(pkg: &Package, doc_part: &str) -> Result<RunFonts, Error> {
+    let Some(part) = styles::styles_part(pkg, doc_part)? else {
+        return Err(unsupported());
+    };
+    let styles = xml::parse(pkg.get(&part)?)?;
+    let root = &styles.root;
+    let Some(defaults) = root.child_by_local("docDefaults") else {
+        return Err(unsupported());
+    };
+    if let Some(ppr_default) = defaults.child_by_local("pPrDefault") {
+        if let Some(ppr) = ppr_default.child_by_local("pPr") {
+            if ppr.element_children().next().is_some() {
+                return Err(unsupported());
+            }
+        }
+        if ppr_default
+            .element_children()
+            .any(|el| el.local_name() != "pPr")
+        {
+            return Err(unsupported());
+        }
+    }
+    let Some(rpr) = defaults
+        .child_by_local("rPrDefault")
+        .and_then(|el| el.child_by_local("rPr"))
+    else {
+        return Err(unsupported());
+    };
+    if rpr.child_by_local("sz").and_then(|el| el.attr_local("val")) != Some("22") {
+        return Err(unsupported());
+    }
+    let mut fonts = RunFonts::default();
+    if let Some(rfonts) = rpr.child_by_local("rFonts") {
+        // 只读属性，复用 run 解析；缺省值已在 fonts 里。
+        parse_plain_rpr_fonts_only(rfonts, &mut fonts)?;
+    }
+    let Some(normal) = root.element_children().find(|el| {
+        el.local_name() == "style"
+            && el.attr_local("type") == Some("paragraph")
+            && el.attr_local("default") == Some("1")
+    }) else {
+        return Err(unsupported());
+    };
+    if let Some(ppr) = normal.child_by_local("pPr") {
+        if ppr.element_children().next().is_some() {
+            return Err(unsupported());
+        }
+    }
+    Ok(fonts)
+}
+
+pub(super) fn parse_plain_rpr_fonts_only(rfonts: &Element, fonts: &mut RunFonts) -> Result<(), Error> {
+    if rfonts.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    apply_rfonts_attrs(rfonts, fonts)
+}
+
+pub(super) fn apply_rfonts_attrs(rfonts: &Element, fonts: &mut RunFonts) -> Result<(), Error> {
+    let mut ascii: Option<String> = None;
+    let mut h_ansi: Option<String> = None;
+    for (name, value) in rfonts.attrs.iter() {
+        let local = local_of(name);
+        match local {
+            "ascii" => {
+                reject_theme_font(value)?;
+                ascii = Some(value.to_string());
+            }
+            "hAnsi" => {
+                reject_theme_font(value)?;
+                h_ansi = Some(value.to_string());
+            }
+            "eastAsia" => {
+                reject_theme_font(value)?;
+                fonts.east_asia = value.to_string();
+            }
+            "cs" => {
+                reject_theme_font(value)?;
+                fonts.cs = value.to_string();
+            }
+            "hint" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    match (ascii, h_ansi) {
+        (Some(a), Some(h)) if a != h => return Err(unsupported()),
+        (Some(a), _) => fonts.ascii = a,
+        (None, Some(h)) => fonts.ascii = h,
+        (None, None) => {}
+    }
+    Ok(())
+}
+
+pub(super) fn page_twip(sect: &Element, local: &str) -> Result<i64, Error> {
+    let raw = sect
+        .child_by_local("pgSz")
+        .and_then(|el| el.attr_local(local))
+        .ok_or_else(unsupported)?;
+    let n: i64 = raw.parse().map_err(|_| unsupported())?;
+    if n <= 0 {
+        return Err(unsupported());
+    }
+    Ok(n)
+}
+
+pub(super) fn margin(sect: &Element, local: &str) -> Result<i64, Error> {
+    let Some(mar) = sect.child_by_local("pgMar") else {
+        return Ok(1440);
+    };
+    match mar.attr_local(local) {
+        None => Ok(1440),
+        Some(raw) => raw.parse().map_err(|_| unsupported()),
+    }
+}
+
+pub(super) fn twip_px(twip: i64, dpi: RenderDpi) -> Result<u32, Error> {
+    let px = dpi.twip_to_px_round(twip);
+    let px = u64::try_from(px).map_err(|_| unsupported())?;
+    if !(1..=MAX_PX).contains(&px) {
+        return Err(unsupported());
+    }
+    Ok(px as u32)
+}
+
+pub(super) fn place_comment_balloons(
+    pages: &mut [Page],
+    comments: &std::collections::HashMap<String, Result<super::super::comment_paint::CommentDef, ()>>,
+    margin_left: i64,
+    body_w: i64,
+    page_w: i64,
+    page_h: i64,
+    margin_top: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let band_left = margin_left
+        .saturating_add(body_w)
+        .saturating_add(COMMENT_GAP_TWIP);
+    let band_w = page_w
+        .saturating_sub(band_left)
+        .saturating_sub(COMMENT_PAD_TWIP);
+    if band_w < 200 {
+        if pages.iter().any(|p| !p.comment_anchors.is_empty()) {
+            return Err(unsupported());
+        }
+        return Ok(());
+    }
+    let fonts = RunFonts::default();
+    let inner_w = band_w.saturating_sub(COMMENT_PAD_TWIP * 2).max(1);
+    for page in pages.iter_mut() {
+        let mut seen = std::collections::HashSet::new();
+        let mut items: Vec<(String, i64)> = Vec::new();
+        for (id, y) in &page.comment_anchors {
+            if seen.insert(id.clone()) {
+                items.push((id.clone(), *y));
+            }
+        }
+        if items.is_empty() {
+            continue;
+        }
+        let mut y = margin_top;
+        for (id, anchor_y) in items {
+            let def = match comments.get(&id) {
+                Some(Ok(def)) => def,
+                Some(Err(())) => return Err(unsupported()),
+                None => return Err(unsupported()),
+            };
+            y = y.max(anchor_y);
+            let author = if def.author.trim().is_empty() {
+                "Comment".to_string()
+            } else {
+                def.author.clone()
+            };
+            let body = def.text.clone();
+            let author_rows = wrap_text_lines(
+                &author,
+                COMMENT_AUTHOR_SZ,
+                inner_w,
+                dpi,
+                &fonts,
+                true,
+                false,
+                false,
+            )?;
+            let text_rows = if body.trim().is_empty() {
+                Vec::new()
+            } else {
+                wrap_text_lines(
+                    &body,
+                    COMMENT_TEXT_SZ,
+                    inner_w,
+                    dpi,
+                    &fonts,
+                    false,
+                    false,
+                    false,
+                )?
+            };
+            let author_adv = line_advance_twip(COMMENT_AUTHOR_SZ)?;
+            let text_adv = line_advance_twip(COMMENT_TEXT_SZ)?;
+            let inner_h = (author_rows.len() as i64)
+                .saturating_mul(author_adv)
+                .saturating_add((text_rows.len() as i64).saturating_mul(text_adv))
+                .max(author_adv);
+            let box_h = inner_h
+                .saturating_add(COMMENT_PAD_TWIP * 2)
+                .max(COMMENT_MARK_TWIP);
+            if y.saturating_add(box_h) > page_h.saturating_sub(COMMENT_PAD_TWIP) {
+                let lifted = page_h
+                    .saturating_sub(COMMENT_PAD_TWIP)
+                    .saturating_sub(box_h);
+                if lifted < margin_top {
+                    return Err(unsupported());
+                }
+                y = lifted;
+            }
+            let box_left = band_left;
+            page.fills.push(RuleBlit {
+                left_twip: box_left,
+                top_twip: y,
+                width_twip: band_w,
+                thickness_twip: box_h,
+                color: [255, 244, 220],
+            });
+            let border = [200, 90, 20];
+            let thick = 15i64;
+            page.rules.push(RuleBlit {
+                left_twip: box_left,
+                top_twip: y,
+                width_twip: band_w,
+                thickness_twip: thick,
+                color: border,
+            });
+            page.rules.push(RuleBlit {
+                left_twip: box_left,
+                top_twip: y.saturating_add(box_h).saturating_sub(thick),
+                width_twip: band_w,
+                thickness_twip: thick,
+                color: border,
+            });
+            page.rules.push(RuleBlit {
+                left_twip: box_left,
+                top_twip: y,
+                width_twip: thick,
+                thickness_twip: box_h,
+                color: border,
+            });
+            page.rules.push(RuleBlit {
+                left_twip: box_left.saturating_add(band_w).saturating_sub(thick),
+                top_twip: y,
+                width_twip: thick,
+                thickness_twip: box_h,
+                color: border,
+            });
+            let mut ty = y.saturating_add(COMMENT_PAD_TWIP);
+            let tx = box_left.saturating_add(COMMENT_PAD_TWIP);
+            for row in author_rows {
+                let tw = typo_width_twip(&row, COMMENT_AUTHOR_SZ, &fonts, dpi, true, false)?
+                    .saturating_add(20)
+                    .max(inner_w);
+                page.texts.push(TextLine {
+                    text: row,
+                    sz: COMMENT_AUTHOR_SZ,
+                    left_twip: tx,
+                    top_twip: ty,
+                    body_w_twip: tw,
+                    fonts: fonts.clone(),
+                    color: [120, 50, 0],
+                    bold: true,
+                    italic: false,
+                    super_script: false,
+                    vert_align: VertAlign::Baseline,
+                    body_sz: COMMENT_AUTHOR_SZ,
+                    char_spacing_twip: 0,
+                    w_scale_pct: 100,
+                    underline: UnderlineKind::None,
+                    strike: StrikeKind::None,
+
+                    outline: false,
+                    justify: JustifyPaint::None,
+                    justify_gap_twip: 0,
+                    justify_rem: 0,
+                    auto_space: AutoSpace::default(),
+                });
+                ty = ty.saturating_add(author_adv);
+            }
+            for row in text_rows {
+                let tw = typo_width_twip(&row, COMMENT_TEXT_SZ, &fonts, dpi, false, false)?
+                    .saturating_add(20)
+                    .max(inner_w);
+                page.texts.push(TextLine {
+                    text: row,
+                    sz: COMMENT_TEXT_SZ,
+                    left_twip: tx,
+                    top_twip: ty,
+                    body_w_twip: tw,
+                    fonts: fonts.clone(),
+                    color: [0, 0, 0],
+                    bold: false,
+                    italic: false,
+                    super_script: false,
+                    vert_align: VertAlign::Baseline,
+                    body_sz: COMMENT_TEXT_SZ,
+                    char_spacing_twip: 0,
+                    w_scale_pct: 100,
+                    underline: UnderlineKind::None,
+                    strike: StrikeKind::None,
+
+                    outline: false,
+                    justify: JustifyPaint::None,
+                    justify_gap_twip: 0,
+                    justify_rem: 0,
+                    auto_space: AutoSpace::default(),
+                });
+                ty = ty.saturating_add(text_adv);
+            }
+            y = y.saturating_add(box_h).saturating_add(COMMENT_GAP_TWIP);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
+    let idx = (page as usize).saturating_sub(1);
+    let (width, height) = layout
+        .page_sizes
+        .get(idx)
+        .copied()
+        .ok_or_else(unsupported)?;
+    let mut rgb = vec![255u8; (width as usize) * (height as usize) * 3];
+    if let Some(page_items) = layout.pages.get(idx) {
+        let header = layout.headers.get(idx);
+        let footer = layout.footers.get(idx);
+        for img in header
+            .iter()
+            .flat_map(|p| p.images.iter())
+            .filter(|img| img.watermark)
+        {
+            paint_image(&mut rgb, width, height, img, layout.dpi)?;
+        }
+        for img in footer
+            .iter()
+            .flat_map(|p| p.images.iter())
+            .filter(|img| img.watermark)
+        {
+            paint_image(&mut rgb, width, height, img, layout.dpi)?;
+        }
+        for img in page_items.images.iter().filter(|img| img.watermark) {
+            paint_image(&mut rgb, width, height, img, layout.dpi)?;
+        }
+        for tbl in &page_items.tables {
+            paint_table(&mut rgb, width, height, tbl, layout.dpi)?;
+        }
+        for img in page_items
+            .images
+            .iter()
+            .filter(|img| !img.front && !img.watermark)
+        {
+            paint_image(&mut rgb, width, height, img, layout.dpi)?;
+        }
+        if let Some(header) = layout.headers.get(idx) {
+            for fill in &header.fills {
+                paint_rule(&mut rgb, width, height, fill, layout.dpi)?;
+            }
+            for tbl in &header.tables {
+                paint_table(&mut rgb, width, height, tbl, layout.dpi)?;
+            }
+            for img in header
+                .images
+                .iter()
+                .filter(|img| !img.front && !img.watermark)
+            {
+                paint_image(&mut rgb, width, height, img, layout.dpi)?;
+            }
+            for line in &header.texts {
+                paint_text(&mut rgb, width, height, line, layout.dpi)?;
+            }
+            for line in &header.rotated_texts {
+                paint_rotated_text(&mut rgb, width, height, line, layout.dpi)?;
+            }
+            for math in &header.maths {
+                super::super::math_paint::paint_math_blit(&mut rgb, width, height, math, layout.dpi)?;
+            }
+        }
+        if let Some(footer) = layout.footers.get(idx) {
+            for fill in &footer.fills {
+                paint_rule(&mut rgb, width, height, fill, layout.dpi)?;
+            }
+            for tbl in &footer.tables {
+                paint_table(&mut rgb, width, height, tbl, layout.dpi)?;
+            }
+            for img in footer
+                .images
+                .iter()
+                .filter(|img| !img.front && !img.watermark)
+            {
+                paint_image(&mut rgb, width, height, img, layout.dpi)?;
+            }
+            for line in &footer.texts {
+                paint_text(&mut rgb, width, height, line, layout.dpi)?;
+            }
+            for line in &footer.rotated_texts {
+                paint_rotated_text(&mut rgb, width, height, line, layout.dpi)?;
+            }
+            for math in &footer.maths {
+                super::super::math_paint::paint_math_blit(&mut rgb, width, height, math, layout.dpi)?;
+            }
+        }
+        for fill in &page_items.fills {
+            paint_rule(&mut rgb, width, height, fill, layout.dpi)?;
+        }
+        for line in &page_items.texts {
+            paint_text(&mut rgb, width, height, line, layout.dpi)?;
+        }
+        for line in &page_items.rotated_texts {
+            paint_rotated_text(&mut rgb, width, height, line, layout.dpi)?;
+        }
+        for math in &page_items.maths {
+            super::super::math_paint::paint_math_blit(&mut rgb, width, height, math, layout.dpi)?;
+        }
+        for rule in &page_items.rules {
+            paint_rule(&mut rgb, width, height, rule, layout.dpi)?;
+        }
+        if let Some(header) = layout.headers.get(idx) {
+            for img in header.images.iter().filter(|img| img.front) {
+                paint_image(&mut rgb, width, height, img, layout.dpi)?;
+            }
+        }
+        if let Some(footer) = layout.footers.get(idx) {
+            for img in footer.images.iter().filter(|img| img.front) {
+                paint_image(&mut rgb, width, height, img, layout.dpi)?;
+            }
+        }
+        for img in page_items.images.iter().filter(|img| img.front) {
+            paint_image(&mut rgb, width, height, img, layout.dpi)?;
+        }
+    }
+    encode_png(width, height, &rgb, layout.dpi)
+}
+
+pub(super) fn paint_image(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    img: &ImageBlit,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let x0 = twip_px_unclamped(img.left_twip, dpi)? as i32;
+    let y0 = twip_px_unclamped(img.top_twip, dpi)? as i32;
+    let w = img.width_px as i32;
+    let h = img.height_px as i32;
+    if !img.watermark && (x0 < 0 || y0 < 0 || x0 + w > page_w as i32 || y0 + h > page_h as i32) {
+        return Err(unsupported());
+    }
+    let src_stride = (img.width_px as usize) * 4;
+    let expect = src_stride
+        .checked_mul(img.height_px as usize)
+        .ok_or_else(unsupported)?;
+    if img.rgba.len() != expect {
+        return Err(unsupported());
+    }
+    let opaque = img.rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255);
+    for row in 0..img.height_px {
+        let src_off = (row as usize) * src_stride;
+        let dst_y = (y0 as u32).saturating_add(row);
+        let dst_off = (dst_y as usize * page_w as usize + x0 as usize) * 3;
+        if opaque {
+            for col in 0..img.width_px as usize {
+                let s = src_off + col * 4;
+                let d = dst_off + col * 3;
+                rgb[d..d + 3].copy_from_slice(&img.rgba[s..s + 3]);
+            }
+        } else {
+            for col in 0..img.width_px as usize {
+                let s = src_off + col * 4;
+                let a = img.rgba[s + 3];
+                if a == 0 {
+                    continue;
+                }
+                let d = dst_off + col * 3;
+                if a == 255 {
+                    rgb[d..d + 3].copy_from_slice(&img.rgba[s..s + 3]);
+                    continue;
+                }
+                let c = u16::from(a);
+                let inv = 255 - c;
+                for k in 0..3 {
+                    let src = u16::from(img.rgba[s + k]);
+                    let dst = u16::from(rgb[d + k]);
+                    rgb[d + k] = ((src * c + 127) / 255 + (dst * inv + 127) / 255) as u8;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn paint_text(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    line: &TextLine,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let ascii = open_run_face(line.sz, dpi, &line.fonts.ascii, line.bold, line.italic)?;
+    let east = if line.fonts.east_asia == line.fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(
+            line.sz,
+            dpi,
+            &line.fonts.east_asia,
+            line.bold,
+            line.italic,
+        )?)
+    };
+    let body_w = f64::from(twip_px_unclamped(line.body_w_twip, dpi)?);
+    let spacing_px = f64::from(line.char_spacing_twip as i32) * dpi.get() / 1440.0;
+    let scale_x = f64::from(line.w_scale_pct) / 100.0;
+    // Trailing spaces kept on a wrapped typo line may hang past the content
+    // box (official line-break space stays on the upper line). Do not fail
+    // export for that hang.
+    let measured = line.text.trim_end_matches(' ');
+    let n_chars = measured.chars().count() as f64;
+    let tw = typo_width_mixed(measured, &ascii, east.as_ref()) * scale_x
+        + autospace_extra_px(measured, line.sz, dpi, line.auto_space)
+        + spacing_px * n_chars;
+    if tw > body_w {
+        return Err(unsupported());
+    }
+    let mut x = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
+    let y = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
+    if line.outline && line.justify != JustifyPaint::None {
+        // Official outline+w:w measured; justify stacks stay NI.
+        return Err(unsupported());
+    }
+    if line.outline
+        && (line.underline != UnderlineKind::None || line.strike != StrikeKind::None)
+        && !matches!(line.body_sz, DEFAULT_SZ | 28 | 32 | 36 | 40 | 44 | 48 | 56)
+    {
+        // Official outline plus strike/underline measured at body 11/14/16/18/20/22/24/28 pt.
+        // Key body_sz (not paint_sz) so Super/Sub script shrink does not invent-fail.
+        return Err(unsupported());
+    }
+    if line.outline
+        && (line.underline != UnderlineKind::None || line.strike != StrikeKind::None)
+        && line.vert_align != VertAlign::Baseline
+    {
+        // Official outline + strike/ul + Super/Sub: hollow + bars at script origin.
+        let _ = vert_align_script_shift_twip(line.body_sz, line.vert_align)?;
+    }
+    if line.char_spacing_twip == 0 && line.justify == JustifyPaint::None {
+        let mut buf = String::new();
+        let mut current_is_ea: Option<bool> = None;
+        for ch in line.text.chars() {
+            let is_ea = is_east_asia_char(ch);
+            if current_is_ea != Some(is_ea) && !buf.is_empty() {
+                let face = if current_is_ea == Some(true) {
+                    east.as_ref().unwrap_or(&ascii)
+                } else {
+                    &ascii
+                };
+                let adv = face.typo_width(&buf) * scale_x;
+                if line.outline {
+                    face.draw_outline(&buf, x, y, line.color, |px, py, color, cov| {
+                        let sx = if (scale_x - 1.0).abs() < 1e-12 {
+                            px
+                        } else {
+                            (x + (f64::from(px) - x) * scale_x).round() as i32
+                        };
+                        blend(rgb, width, height, sx, py, color, cov);
+                    });
+                } else {
+                    face.draw_hscaled(&buf, x, y, scale_x, line.color, |px, py, color, cov| {
+                        blend(rgb, width, height, px, py, color, cov);
+                    });
+                }
+                x += adv;
+                if let Some(prev) = buf.chars().last() {
+                    if autospace_gap_between(prev, ch, line.auto_space) {
+                        x += autospace_gap_px(line.sz, dpi);
+                    }
+                }
+                buf.clear();
+            }
+            current_is_ea = Some(is_ea);
+            buf.push(ch);
+        }
+        if !buf.is_empty() {
+            let face = if current_is_ea == Some(true) {
+                east.as_ref().unwrap_or(&ascii)
+            } else {
+                &ascii
+            };
+            if line.outline {
+                face.draw_outline(&buf, x, y, line.color, |px, py, color, cov| {
+                    let sx = if (scale_x - 1.0).abs() < 1e-12 {
+                        px
+                    } else {
+                        (x + (f64::from(px) - x) * scale_x).round() as i32
+                    };
+                    blend(rgb, width, height, sx, py, color, cov);
+                });
+            } else {
+                face.draw_hscaled(&buf, x, y, scale_x, line.color, |px, py, color, cov| {
+                    blend(rgb, width, height, px, py, color, cov);
+                });
+            }
+        }
+        paint_wave_underline(rgb, width, height, line, &ascii, dpi)?;
+        paint_run_bars(rgb, width, height, line, &ascii, dpi)?;
+        return Ok(());
+    }
+    let x0 = x;
+    let mut prefix = String::new();
+    let chars: Vec<char> = line.text.chars().collect();
+    for (i, ch) in chars.iter().enumerate() {
+        let face = if is_east_asia_char(*ch) {
+            east.as_ref().unwrap_or(&ascii)
+        } else {
+            &ascii
+        };
+        let extra_px = f64::from(twip_px_unclamped(
+            justify_extra_twip_before(line, i, &chars),
+            dpi,
+        )?);
+        let mut xch = x0
+            + typo_width_mixed(&prefix, &ascii, east.as_ref()) * scale_x
+            + autospace_extra_px(&prefix, line.sz, dpi, line.auto_space)
+            + spacing_px * (i as f64)
+            + extra_px;
+        if let Some(prev) = prefix.chars().last() {
+            if autospace_gap_between(prev, *ch, line.auto_space) {
+                xch += autospace_gap_px(line.sz, dpi);
+            }
+        }
+        let s = ch.to_string();
+        if line.outline {
+            // Official outline+spacing (+ optional w:w): hollow glyphs at spaced
+            // advances, with the same horizontal scale as filled w:w.
+            face.draw_outline(&s, xch, y, line.color, |px, py, color, cov| {
+                let sx = if (scale_x - 1.0).abs() < 1e-12 {
+                    px
+                } else {
+                    (xch + (f64::from(px) - xch) * scale_x).round() as i32
+                };
+                blend(rgb, width, height, sx, py, color, cov);
+            });
+        } else if line.w_scale_pct != 100 {
+            face.draw_hscaled(&s, xch, y, scale_x, line.color, |px, py, color, cov| {
+                blend(rgb, width, height, px, py, color, cov);
+            });
+        } else {
+            face.draw(&s, xch, y, line.color, |px, py, color, cov| {
+                blend(rgb, width, height, px, py, color, cov);
+            });
+        }
+        prefix.push(*ch);
+    }
+    paint_wave_underline(rgb, width, height, line, &ascii, dpi)?;
+    paint_run_bars(rgb, width, height, line, &ascii, dpi)?;
+    Ok(())
+}
+
+pub(super) fn paint_wave_underline(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    line: &TextLine,
+    ascii: &Face,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if !matches!(
+        line.underline,
+        UnderlineKind::Wave | UnderlineKind::WavyHeavy | UnderlineKind::WavyDouble
+    ) {
+        return Ok(());
+    }
+    let spacing_px = f64::from(line.char_spacing_twip as i32) * dpi.get() / 1440.0;
+    let scale_x = f64::from(line.w_scale_pct) / 100.0;
+    let east = if line.fonts.east_asia == line.fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(
+            line.sz,
+            dpi,
+            &line.fonts.east_asia,
+            line.bold,
+            line.italic,
+        )?)
+    };
+    let n_chars = line.text.chars().count() as f64;
+    let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x
+        + autospace_extra_px(&line.text, line.sz, dpi, line.auto_space)
+        + spacing_px * n_chars;
+    if tw <= 0.0 {
+        return Ok(());
+    }
+    let x0 = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
+    let top = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
+    let baseline = top + ascii.typo_ascent_px();
+    let dpi_f = dpi.get();
+    let period = 2.4 * dpi_f / 72.0;
+    let half = period / 2.0;
+    let x1 = x0 + tw;
+    let stroke_pt = if line.underline == UnderlineKind::WavyHeavy {
+        // Official ExportAsFixedFormat: wavyHeavy matches wave path, stroke 0.96 pt.
+        0.96
+    } else {
+        0.24
+    };
+    let stroke = stroke_pt * dpi_f / 72.0;
+    let slots: Vec<(f64, f64)> = if line.underline == UnderlineKind::WavyDouble {
+        let (a, b) = wave_double_slots_pt(line.sz)?;
+        vec![a, b]
+    } else {
+        vec![wave_slot_pt(line.sz)?]
+    };
+    for (mid_pt, amp_pt) in slots {
+        let mid = mid_pt * dpi_f / 72.0;
+        let amp = amp_pt * dpi_f / 72.0;
+        let y_low = baseline + mid - amp / 2.0;
+        let y_high = baseline + mid + amp / 2.0;
+        let mut x = x0;
+        let mut low_to_high = true;
+        let mut points: Vec<(f64, f64)> = Vec::new();
+        points.push((x, y_low));
+        while x + 0.25 < x1 {
+            let dest = (x + half).min(x1);
+            let tspan = half.max(1e-6);
+            let (y_a, y_b) = if low_to_high {
+                (y_low, y_high)
+            } else {
+                (y_high, y_low)
+            };
+            let samples = 8;
+            for i in 1..=samples {
+                let t = f64::from(i) / f64::from(samples) * ((dest - x) / tspan);
+                // Cubic: p0=x,y_a; c1=x+half/2,y_a; c2=x+half/2,y_b; p3=x+half,y_b
+                let p0x = x;
+                let p0y = y_a;
+                let p1x = x + half / 2.0;
+                let p1y = y_a;
+                let p2x = x + half / 2.0;
+                let p2y = y_b;
+                let p3x = x + half;
+                let p3y = y_b;
+                let u = 1.0 - t;
+                let px = u * u * u * p0x
+                    + 3.0 * u * u * t * p1x
+                    + 3.0 * u * t * t * p2x
+                    + t * t * t * p3x;
+                let py = u * u * u * p0y
+                    + 3.0 * u * u * t * p1y
+                    + 3.0 * u * t * t * p2y
+                    + t * t * t * p3y;
+                points.push((px.min(x1), py));
+            }
+            x = dest;
+            low_to_high = !low_to_high;
+        }
+        stroke_poly_aa(rgb, width, height, &points, line.color, stroke);
+    }
+    Ok(())
+}
+
+/// Official wave slots: 11 pt Calibri mid+0.97 amp 0.74; 14 pt Calibri-leading mid+1.80 amp 0.96.
+/// Other sizes interpolate those two official points (face residuals are not overfitted).
+
+pub(super) fn paint_run_bars(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    line: &TextLine,
+    ascii: &Face,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if line.strike == StrikeKind::None
+        && matches!(
+            line.underline,
+            UnderlineKind::None
+                | UnderlineKind::Wave
+                | UnderlineKind::WavyHeavy
+                | UnderlineKind::WavyDouble
+        )
+    {
+        return Ok(());
+    }
+    let spacing_px = f64::from(line.char_spacing_twip as i32) * dpi.get() / 1440.0;
+    let scale_x = f64::from(line.w_scale_pct) / 100.0;
+    let east = if line.fonts.east_asia == line.fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(
+            line.sz,
+            dpi,
+            &line.fonts.east_asia,
+            line.bold,
+            line.italic,
+        )?)
+    };
+    let n_chars = line.text.chars().count() as f64;
+    let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x
+        + autospace_extra_px(&line.text, line.sz, dpi, line.auto_space)
+        + spacing_px * n_chars;
+    if tw <= 0.0 {
+        return Ok(());
+    }
+    let x0 = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
+    let top = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
+    let baseline = top + ascii.typo_ascent_px();
+    let dpi_f = dpi.get();
+    let x1 = x0 + tw;
+    if line.strike != StrikeKind::None {
+        let (mid_pt, th_pt) = match line.vert_align {
+            // SameBaseline (smallCaps reduced glyphs): bar mid/th keyed by body_sz.
+            VertAlign::Baseline => strike_slot_pt(line.sz),
+            VertAlign::SameBaseline => strike_slot_pt(line.body_sz),
+            VertAlign::Super | VertAlign::Sub => strike_script_slot_pt(line.body_sz, line.vert_align)?,
+        };
+        let mid = baseline + mid_pt * dpi_f / 72.0;
+        let th = th_pt * dpi_f / 72.0;
+        match line.strike {
+            StrikeKind::Single => fill_rect_aa(
+                rgb,
+                width,
+                height,
+                x0,
+                mid - th / 2.0,
+                x1,
+                mid + th / 2.0,
+                line.color,
+            ),
+            StrikeKind::Double => {
+                fill_rect_aa(
+                    rgb,
+                    width,
+                    height,
+                    x0,
+                    mid - th - th / 2.0,
+                    x1,
+                    mid - th + th / 2.0,
+                    line.color,
+                );
+                fill_rect_aa(
+                    rgb,
+                    width,
+                    height,
+                    x0,
+                    mid + th - th / 2.0,
+                    x1,
+                    mid + th + th / 2.0,
+                    line.color,
+                );
+            }
+            StrikeKind::None => {}
+        }
+    }
+    if line.underline == UnderlineKind::Single || line.underline == UnderlineKind::Words {
+        // SameBaseline: use body_sz slots so smallCaps bars match body underline.
+        let ul_sz = match line.vert_align {
+            VertAlign::SameBaseline => line.body_sz,
+            _ => line.sz,
+        };
+        let (mid_pt, th_pt) = underline_single_slot_pt(ul_sz);
+        let mid = baseline + mid_pt * dpi_f / 72.0;
+        let th = th_pt * dpi_f / 72.0;
+        if line.underline == UnderlineKind::Single || !line.text.chars().any(|c| c == ' ') {
+            // Official words on unbroken Latin is typo-identical to single.
+            fill_rect_aa(
+                rgb,
+                width,
+                height,
+                x0,
+                mid - th / 2.0,
+                x1,
+                mid + th / 2.0,
+                line.color,
+            );
+        } else {
+            // Official words skips the underline under ASCII spaces.
+            let mut cx = x0;
+            let mut seg_start: Option<f64> = None;
+            for ch in line.text.chars() {
+                let face = if is_east_asia_char(ch) {
+                    east.as_ref().unwrap_or(ascii)
+                } else {
+                    ascii
+                };
+                let adv = face.typo_width(&ch.to_string()) * scale_x + spacing_px;
+                // autospace between CJK/latin is already in tw; for space gaps
+                // official measured skip is the advance of ' ' only.
+                if ch == ' ' {
+                    if let Some(sx) = seg_start.take() {
+                        if cx > sx {
+                            fill_rect_aa(
+                                rgb, width, height, sx, mid - th / 2.0, cx, mid + th / 2.0,
+                                line.color,
+                            );
+                        }
+                    }
+                    cx += adv;
+                } else {
+                    if seg_start.is_none() {
+                        seg_start = Some(cx);
+                    }
+                    cx += adv;
+                }
+            }
+            if let Some(sx) = seg_start {
+                if cx > sx {
+                    fill_rect_aa(
+                        rgb, width, height, sx, mid - th / 2.0, cx, mid + th / 2.0, line.color,
+                    );
+                }
+            }
+        }
+    }
+    if line.underline == UnderlineKind::Double {
+        let ((m1, t1), (m2, t2)) = underline_double_slots_for_line(line)?;
+        for (mid_pt, th_pt) in [(m1, t1), (m2, t2)] {
+            let mid = baseline + mid_pt * dpi_f / 72.0;
+            let th = th_pt * dpi_f / 72.0;
+            fill_rect_aa(
+                rgb,
+                width,
+                height,
+                x0,
+                mid - th / 2.0,
+                x1,
+                mid + th / 2.0,
+                line.color,
+            );
+        }
+    }
+    if line.underline == UnderlineKind::Thick {
+        let (mid_pt, th_pt) = underline_thick_slot_for_line(line)?;
+        let mid = baseline + mid_pt * dpi_f / 72.0;
+        let th = th_pt * dpi_f / 72.0;
+        fill_rect_aa(
+            rgb,
+            width,
+            height,
+            x0,
+            mid - th / 2.0,
+            x1,
+            mid + th / 2.0,
+            line.color,
+        );
+    }
+    if let Some(cycle) = underline_dash_cycle_pt(line.underline) {
+        // Official dash/dot patterns are fixed point lengths across sz.
+        // Normal styles reuse the single vertical slot; *Heavy reuse thick slots.
+        let (mid_pt, th_pt) = if underline_dash_uses_thick_slot(line.underline) {
+            underline_thick_slot_for_line(line)?
+        } else {
+            let ul_sz = match line.vert_align {
+                VertAlign::SameBaseline => line.body_sz,
+                _ => line.sz,
+            };
+            underline_single_slot_pt(ul_sz)
+        };
+        let mid = baseline + mid_pt * dpi_f / 72.0;
+        let th = th_pt * dpi_f / 72.0;
+        fill_ul_dash_cycle(
+            rgb,
+            width,
+            height,
+            x0,
+            x1,
+            mid,
+            th,
+            line.color,
+            cycle,
+        );
+    }
+    Ok(())
+}
+
+/// Official ExportAsFixedFormat thick underline mids/thickness vs text origin.
+/// Measured on Calibri Hello at 11/14/28 pt only.
+/// Official thick / *Heavy underline on Super/Sub, mid+th relative to the
+/// *script* typo baseline (TextLine top already shifted). Measured body sizes
+/// only — do not invent unlisted sizes or reuse baseline body slots on paint_sz.
+fn underline_thick_script_slot_pt(body_sz: u32, align: VertAlign) -> Result<(f64, f64), Error> {
+    match (body_sz, align) {
+        (22, VertAlign::Super) => Ok((1.08, 1.2)),
+        (22, VertAlign::Sub) => Ok((1.1, 1.2)),
+        (28, VertAlign::Super | VertAlign::Sub) => Ok((1.14, 1.32)),
+        (30, VertAlign::Super | VertAlign::Sub) => Ok((1.26, 1.32)),
+        (32, VertAlign::Super) => Ok((1.268, 1.344)),
+        (32, VertAlign::Sub) => Ok((1.26, 1.32)),
+        (36, VertAlign::Super) => Ok((1.4, 1.32)),
+        (36, VertAlign::Sub) => Ok((1.38, 1.32)),
+        (40, VertAlign::Super | VertAlign::Sub) => Ok((1.44, 1.44)),
+        (44, VertAlign::Super | VertAlign::Sub) => Ok((1.56, 1.44)),
+        (48, VertAlign::Super | VertAlign::Sub) => Ok((1.68, 1.44)),
+        (56, VertAlign::Super | VertAlign::Sub) => Ok((1.86, 1.56)),
+        _ => Err(unsupported()),
+    }
+}
+
+/// Official double underline on Super/Sub, dual mid+th vs script typo baseline.
+fn underline_double_script_slots_pt(
+    body_sz: u32,
+    align: VertAlign,
+) -> Result<((f64, f64), (f64, f64)), Error> {
+    match (body_sz, align) {
+        (22, VertAlign::Super) => Ok(((0.6, 0.24), (1.8, 0.24))),
+        (22, VertAlign::Sub) => Ok(((0.62, 0.24), (1.82, 0.24))),
+        (28, VertAlign::Super | VertAlign::Sub) => Ok(((0.66, 0.36), (1.98, 0.36))),
+        (30, VertAlign::Super | VertAlign::Sub) => Ok(((0.78, 0.36), (2.1, 0.36))),
+        (32, VertAlign::Super) => Ok(((0.78, 0.36), (2.12, 0.36))),
+        (32, VertAlign::Sub) => Ok(((0.78, 0.36), (2.1, 0.36))),
+        (36, VertAlign::Super) => Ok(((0.92, 0.36), (2.24, 0.36))),
+        (36, VertAlign::Sub) => Ok(((0.9, 0.36), (2.22, 0.36))),
+        (40, VertAlign::Super | VertAlign::Sub) => Ok(((0.96, 0.48), (2.4, 0.48))),
+        (44, VertAlign::Super | VertAlign::Sub) => Ok(((1.08, 0.48), (2.52, 0.48))),
+        (48, VertAlign::Super | VertAlign::Sub) => Ok(((1.2, 0.48), (2.64, 0.48))),
+        (56, VertAlign::Super | VertAlign::Sub) => Ok(((1.38, 0.6), (2.94, 0.6))),
+        _ => Err(unsupported()),
+    }
+}
+
+fn underline_thick_slot_for_line(line: &TextLine) -> Result<(f64, f64), Error> {
+    match line.vert_align {
+        VertAlign::Baseline => underline_thick_slot_pt(line.sz),
+        VertAlign::SameBaseline => underline_thick_slot_pt(line.body_sz),
+        VertAlign::Super | VertAlign::Sub => {
+            underline_thick_script_slot_pt(line.body_sz, line.vert_align)
+        }
+    }
+}
+
+fn underline_double_slots_for_line(
+    line: &TextLine,
+) -> Result<((f64, f64), (f64, f64)), Error> {
+    match line.vert_align {
+        VertAlign::Baseline => underline_double_slots_pt(line.sz),
+        VertAlign::SameBaseline => underline_double_slots_pt(line.body_sz),
+        VertAlign::Super | VertAlign::Sub => {
+            underline_double_script_slots_pt(line.body_sz, line.vert_align)
+        }
+    }
+}
+
+pub(super) fn underline_thick_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        Ok((1.268, 1.344))
+    } else if (pt - 12.0).abs() < 0.01 {
+        Ok((1.46, 1.44))
+    } else if (pt - 13.0).abs() < 0.01 {
+        Ok((1.44, 1.44))
+    } else if (pt - 14.0).abs() < 0.01 {
+        Ok((1.56, 1.44))
+    } else if (pt - 15.0).abs() < 0.01 {
+        Ok((1.56, 1.44))
+    } else if (pt - 16.0).abs() < 0.01 {
+        Ok((1.74, 1.56))
+    } else if (pt - 18.0).abs() < 0.01 {
+        Ok((1.86, 1.56))
+    } else if (pt - 20.0).abs() < 0.01 {
+        Ok((2.04, 1.68))
+    } else if (pt - 22.0).abs() < 0.01 {
+        Ok((2.28, 1.92))
+    } else if (pt - 24.0).abs() < 0.01 {
+        Ok((2.46, 2.04))
+    } else if (pt - 26.0).abs() < 0.01 {
+        Ok((2.7, 2.28))
+    } else if (pt - 28.0).abs() < 0.01 {
+        Ok((2.76, 2.4))
+    } else if (pt - 30.0).abs() < 0.01 {
+        Ok((3.0, 2.64))
+    } else if (pt - 32.0).abs() < 0.01 {
+        Ok((3.18, 2.76))
+    } else {
+        Err(unsupported())
+    }
+}
+
+/// Official dash/dot underline on/off lengths in points (fixed across sz).
+pub(super) fn underline_dash_cycle_pt(kind: UnderlineKind) -> Option<&'static [(f64, f64)]> {
+    match kind {
+        UnderlineKind::Dotted | UnderlineKind::DottedHeavy => Some(&[(1.44, 1.44)]),
+        UnderlineKind::Dash | UnderlineKind::DashedHeavy => Some(&[(3.96, 1.92)]),
+        UnderlineKind::DashLong | UnderlineKind::DashLongHeavy => Some(&[(7.92, 3.96)]),
+        UnderlineKind::DotDash | UnderlineKind::DashDotHeavy => Some(&[(3.0, 0.96), (0.96, 0.96)]),
+        UnderlineKind::DotDotDash | UnderlineKind::DashDotDotHeavy => {
+            Some(&[(2.16, 0.72), (0.72, 0.72), (0.72, 0.72)])
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn underline_dash_uses_thick_slot(kind: UnderlineKind) -> bool {
+    matches!(
+        kind,
+        UnderlineKind::DottedHeavy
+            | UnderlineKind::DashedHeavy
+            | UnderlineKind::DashLongHeavy
+            | UnderlineKind::DashDotHeavy
+            | UnderlineKind::DashDotDotHeavy
+    )
+}
+
+pub(super) fn fill_ul_dash_cycle(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f64,
+    x1: f64,
+    mid: f64,
+    th: f64,
+    color: [u8; 3],
+    cycle: &[(f64, f64)],
+) {
+    if x1 <= x0 || cycle.is_empty() || th <= 0.0 {
+        return;
+    }
+    let mut x = x0;
+    let mut i = 0usize;
+    while x < x1 {
+        let (on, off) = cycle[i % cycle.len()];
+        let end = (x + on).min(x1);
+        if end > x {
+            fill_rect_aa(rgb, width, height, x, mid - th / 2.0, end, mid + th / 2.0, color);
+        }
+        x += on + off;
+        i += 1;
+        if on + off <= 0.0 {
+            break;
+        }
+    }
+}
+
+pub(super) fn strike_slot_pt(sz: u32) -> (f64, f64) {
+    // Official 11 pt: mid -2.40, thickness 0.72; 14 pt: mid -3.02, thickness 0.96 (from typo baseline).
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        (-2.40, 0.72)
+    } else if (pt - 14.0).abs() < 0.01 {
+        (-3.02, 0.96)
+    } else {
+        let t = (pt - 11.0) / 3.0;
+        (-2.40 + t * (-0.62), 0.72 + t * 0.24)
+    }
+}
+
+/// Official strike/dstrike on Super/Sub, mid+th relative to the *script* typo
+/// baseline (TextLine top already shifted). Body-baseline PDF mids converted
+/// with measured raise/lower: 11→4pt/1pt, 14→5pt, 28→9.5pt.
+/// Measured body sizes only — do not invent unlisted sizes.
+fn strike_script_slot_pt(body_sz: u32, align: VertAlign) -> Result<(f64, f64), Error> {
+    // Mid/th relative to script typo baseline (measured). Unlisted sizes stay NI.
+    match (body_sz, align) {
+        (22, VertAlign::Super) => Ok((-1.52, 0.48)),
+        (22, VertAlign::Sub) => Ok((-1.60, 0.48)),
+        (28, VertAlign::Super) => Ok((-2.04, 0.60)),
+        (28, VertAlign::Sub) => Ok((-1.98, 0.60)),
+        (30, VertAlign::Super | VertAlign::Sub) => Ok((-2.10, 0.60)),
+        (32, VertAlign::Super | VertAlign::Sub) => Ok((-2.28, 0.72)),
+        (36, VertAlign::Super | VertAlign::Sub) => Ok((-2.52, 0.72)),
+        (40, VertAlign::Super) => Ok((-2.84, 0.84)),
+        (40, VertAlign::Sub) => Ok((-2.82, 0.84)),
+        (44, VertAlign::Super) => Ok((-3.14, 0.96)),
+        (44, VertAlign::Sub) => Ok((-3.12, 0.96)),
+        (48, VertAlign::Super) => Ok((-3.372, 0.984)),
+        (48, VertAlign::Sub) => Ok((-3.36, 0.96)),
+        (56, VertAlign::Super) => Ok((-3.94, 1.20)),
+        (56, VertAlign::Sub) => Ok((-3.96, 1.20)),
+        _ => Err(unsupported()),
+    }
+}
+
+pub(super) fn underline_single_slot_pt(sz: u32) -> (f64, f64) {
+    // Official 11 pt: mid +1.58, thickness 0.72; 14 pt: mid +2.04, thickness 0.96 (from typo baseline).
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        (1.58, 0.72)
+    } else if (pt - 14.0).abs() < 0.01 {
+        (2.04, 0.96)
+    } else {
+        let t = (pt - 11.0) / 3.0;
+        (1.58 + t * 0.46, 0.72 + t * 0.24)
+    }
+}
+
+pub(super) fn underline_double_slots_pt(sz: u32) -> Result<((f64, f64), (f64, f64)), Error> {
+    // Official ExportAsFixedFormat PDF drawing fill rects vs text origin.
+    // Table measured on unwrapped left Calibri "Hello" (half-point sz).
+    // Do not invent unlisted sizes or a linear fit across the table.
+    let pt = f64::from(sz) / 2.0;
+    let slots = if (pt - 11.0).abs() < 0.01 {
+        ((0.78, 0.36), (2.12, 0.36))
+    } else if (pt - 12.0).abs() < 0.01 {
+        ((0.98, 0.48), (2.42, 0.48))
+    } else if (pt - 14.0).abs() < 0.01 {
+        ((1.08, 0.48), (2.52, 0.48))
+    } else if (pt - 15.0).abs() < 0.01 {
+        // Official 15 pt double matches the 14 pt mid/th pair (measured).
+        ((1.08, 0.48), (2.52, 0.48))
+    } else if (pt - 16.0).abs() < 0.01 {
+        ((1.26, 0.6), (2.82, 0.6))
+    } else if (pt - 18.0).abs() < 0.01 {
+        ((1.38, 0.6), (2.94, 0.6))
+    } else if (pt - 20.0).abs() < 0.01 {
+        ((1.56, 0.72), (3.24, 0.72))
+    } else if (pt - 22.0).abs() < 0.01 {
+        ((1.68, 0.72), (3.60, 0.72))
+    } else if (pt - 13.0).abs() < 0.01 {
+        ((0.96, 0.48), (2.4, 0.48))
+    } else if (pt - 24.0).abs() < 0.01 {
+        ((1.86, 0.84), (3.90, 0.84))
+    } else if (pt - 26.0).abs() < 0.01 {
+        ((1.98, 0.84), (4.26, 0.84))
+    } else if (pt - 28.0).abs() < 0.01 {
+        ((2.04, 0.96), (4.44, 0.96))
+    } else if (pt - 30.0).abs() < 0.01 {
+        ((2.16, 0.96), (4.8, 0.96))
+    } else if (pt - 32.0).abs() < 0.01 {
+        ((2.34, 1.08), (5.1, 1.08))
+    } else if (pt - 36.0).abs() < 0.01 {
+        ((2.64, 1.2), (5.88, 1.2))
+    } else {
+        return Err(unsupported());
+    };
+    Ok(slots)
+}
+
+pub(super) fn fill_rect_aa(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    color: [u8; 3],
+) {
+    let (x0, x1) = if x1 >= x0 { (x0, x1) } else { (x1, x0) };
+    let (y0, y1) = if y1 >= y0 { (y0, y1) } else { (y1, y0) };
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let xi0 = x0.floor() as i32;
+    let yi0 = y0.floor() as i32;
+    let xi1 = x1.ceil() as i32;
+    let yi1 = y1.ceil() as i32;
+    for y in yi0..yi1 {
+        for x in xi0..xi1 {
+            let ox = overlap_1d(x as f64, x as f64 + 1.0, x0, x1);
+            let oy = overlap_1d(y as f64, y as f64 + 1.0, y0, y1);
+            let cov = (ox * oy * 255.0).round() as i32;
+            if cov > 0 {
+                blend(rgb, width, height, x, y, color, cov.clamp(0, 255) as u8);
+            }
+        }
+    }
+}
+
+pub(super) fn overlap_1d(a0: f64, a1: f64, b0: f64, b1: f64) -> f64 {
+    let lo = a0.max(b0);
+    let hi = a1.min(b1);
+    (hi - lo).max(0.0)
+}
+
+pub(super) fn wave_slot_pt(sz: u32) -> Result<(f64, f64), Error> {
+    // Official ExportAsFixedFormat wave mid/amp vs typo baseline (Calibri Hello).
+    // Do not invent a linear fit for unlisted sizes.
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        Ok((0.97, 0.74))
+    } else if (pt - 12.0).abs() < 0.01 {
+        Ok((1.245, 1.01))
+    } else if (pt - 13.0).abs() < 0.01 {
+        Ok((1.12, 0.88))
+    } else if (pt - 14.0).abs() < 0.01 {
+        Ok((1.80, 0.96))
+    } else if (pt - 15.0).abs() < 0.01 {
+        Ok((1.18, 1.0))
+    } else if (pt - 16.0).abs() < 0.01 {
+        Ok((1.335, 1.17))
+    } else if (pt - 18.0).abs() < 0.01 {
+        Ok((1.60, 1.04))
+    } else if (pt - 20.0).abs() < 0.01 {
+        Ok((1.86, 1.32))
+    } else if (pt - 22.0).abs() < 0.01 {
+        Ok((1.86, 1.32))
+    } else if (pt - 24.0).abs() < 0.01 {
+        Ok((1.945, 1.63))
+    } else if (pt - 26.0).abs() < 0.01 {
+        Ok((2.34, 1.56))
+    } else if (pt - 28.0).abs() < 0.01 {
+        Ok((2.49, 1.85))
+    } else if (pt - 30.0).abs() < 0.01 {
+        Ok((2.46, 1.8))
+    } else if (pt - 32.0).abs() < 0.01 {
+        Ok((2.52, 2.16))
+    } else {
+        Err(unsupported())
+    }
+}
+
+/// Official ExportAsFixedFormat wavyDouble dual wave mids/amps vs typo baseline.
+/// Measured on Calibri Hello at 11/14/28 pt (same size gate as wave).
+pub(super) fn wave_double_slots_pt(sz: u32) -> Result<((f64, f64), (f64, f64)), Error> {
+    let pt = f64::from(sz) / 2.0;
+    if (pt - 11.0).abs() < 0.01 {
+        Ok(((0.75, 0.29), (1.24, 0.27)))
+    } else if (pt - 12.0).abs() < 0.01 {
+        Ok(((0.885, 0.29), (1.485, 0.29)))
+    } else if (pt - 13.0).abs() < 0.01 {
+        Ok(((0.84, 0.24), (1.44, 0.24)))
+    } else if (pt - 14.0).abs() < 0.01 {
+        Ok(((0.94, 0.28), (1.54, 0.28)))
+    } else if (pt - 15.0).abs() < 0.01 {
+        Ok(((0.94, 0.28), (1.54, 0.28)))
+    } else if (pt - 16.0).abs() < 0.01 {
+        Ok(((1.095, 0.45), (1.695, 0.45)))
+    } else if (pt - 18.0).abs() < 0.01 {
+        Ok(((1.275, 0.39), (1.875, 0.39)))
+    } else if (pt - 20.0).abs() < 0.01 {
+        Ok(((1.42, 0.44), (2.14, 0.44)))
+    } else if (pt - 22.0).abs() < 0.01 {
+        Ok(((1.525, 0.55), (2.245, 0.55)))
+    } else if (pt - 24.0).abs() < 0.01 {
+        Ok(((1.62, 0.6), (2.46, 0.6)))
+    } else if (pt - 26.0).abs() < 0.01 {
+        Ok(((1.875, 0.63), (2.715, 0.63)))
+    } else if (pt - 28.0).abs() < 0.01 {
+        Ok(((1.92, 0.72), (2.88, 0.72)))
+    } else if (pt - 30.0).abs() < 0.01 {
+        Ok(((2.005, 0.79), (2.965, 0.79)))
+    } else if (pt - 32.0).abs() < 0.01 {
+        Ok(((2.08, 0.88), (3.16, 0.88)))
+    } else {
+        Err(unsupported())
+    }
+}
+
+pub(super) fn stroke_poly_aa(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    points: &[(f64, f64)],
+    color: [u8; 3],
+    stroke_px: f64,
+) {
+    if points.len() < 2 {
+        return;
+    }
+    let radius = (stroke_px / 2.0).max(0.35);
+    for w in points.windows(2) {
+        let (x0, y0) = w[0];
+        let (x1, y1) = w[1];
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let len = (dx * dx + dy * dy).sqrt().max(1e-6);
+        let steps = ((len * 2.0).ceil() as i32).max(1);
+        for i in 0..=steps {
+            let t = f64::from(i) / f64::from(steps);
+            stamp_aa(rgb, width, height, x0 + dx * t, y0 + dy * t, radius, color);
+        }
+    }
+}
+
+pub(super) fn stamp_aa(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    color: [u8; 3],
+) {
+    let pad = radius + 1.0;
+    let x0 = (cx - pad).floor() as i32;
+    let x1 = (cx + pad).ceil() as i32;
+    let y0 = (cy - pad).floor() as i32;
+    let y1 = (cy + pad).ceil() as i32;
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let d = ((f64::from(x) + 0.5 - cx).powi(2) + (f64::from(y) + 0.5 - cy).powi(2)).sqrt();
+            if d >= radius + 0.5 {
+                continue;
+            }
+            let cov = if d <= radius - 0.5 {
+                255
+            } else {
+                (((radius + 0.5 - d) * 255.0).round() as i32).clamp(0, 255) as u8
+            };
+            blend(rgb, width, height, x, y, color, cov);
+        }
+    }
+}
+
+pub(super) fn paint_rotated_text(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    line: &RotatedTextLine,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let ascii = open_run_face(line.sz, dpi, &line.fonts.ascii, line.bold, line.italic)?;
+    let east = if line.fonts.east_asia == line.fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(
+            line.sz,
+            dpi,
+            &line.fonts.east_asia,
+            line.bold,
+            line.italic,
+        )?)
+    };
+    let body_w = f64::from(twip_px_unclamped(line.body_w_twip, dpi)?);
+    if typo_width_mixed(&line.text, &ascii, east.as_ref())
+        + autospace_extra_px(&line.text, line.sz, dpi, AutoSpace::default())
+        > body_w
+    {
+        return Err(unsupported());
+    }
+    let mut x = f64::from(twip_px_unclamped(line.origin_left_twip, dpi)?);
+    let mut y = f64::from(twip_px_unclamped(line.origin_top_twip, dpi)?);
+    let mut buf = String::new();
+    let mut current_is_ea: Option<bool> = None;
+    let deg = line.escapement_deg;
+    let mut paint_buf =
+        |buf: &str, is_ea: Option<bool>, x: &mut f64, y: &mut f64| -> Result<(), Error> {
+            if buf.is_empty() {
+                return Ok(());
+            }
+            let face = if is_ea == Some(true) {
+                east.as_ref().unwrap_or(&ascii)
+            } else {
+                &ascii
+            };
+            let adv = face.typo_width(buf);
+            face.draw_cells_rotated(buf, *x, *y, deg, line.color, |px, py, color, cov| {
+                blend(rgb, width, height, px, py, color, cov);
+            });
+            let rad = deg.to_radians();
+            *x += adv * rad.cos();
+            *y += adv * (-rad.sin());
+            Ok(())
+        };
+    for ch in line.text.chars() {
+        let is_ea = is_east_asia_char(ch);
+        if current_is_ea != Some(is_ea) && !buf.is_empty() {
+            paint_buf(&buf, current_is_ea, &mut x, &mut y)?;
+            buf.clear();
+        }
+        current_is_ea = Some(is_ea);
+        buf.push(ch);
+    }
+    paint_buf(&buf, current_is_ea, &mut x, &mut y)?;
+    Ok(())
+}
+
