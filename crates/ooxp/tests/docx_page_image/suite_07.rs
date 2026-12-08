@@ -5263,7 +5263,8 @@ pub(super) fn demo_word_kashida_nolinebreaks_outline9_szcs_exports() {
 pub(super) fn demo_word_footnote_numfmt_export_aliases() {
     // Official (t468u/t469/t470): sect footnotePr numFmt bullet|hex ≡ decimal
     // paint; russianLower|russianUpper ≡ lowerLetter|upperLetter. Without
-    // footnotes the Pr alone is typo-identical to plain. aiueo stays NI.
+    // footnotes the Pr alone is typo-identical to plain. aiueo without refs
+    // is also ≡ plain (t489 empty-refs unlock); with refs stays NI.
     let src = create_text("t470-src", "Hello");
     let plain = inject_run_rpr(&src, "t470-plain", r#"<w:sz w:val="22"/>"#, "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
@@ -5295,11 +5296,8 @@ pub(super) fn demo_word_footnote_numfmt_export_aliases() {
             &xml[at..]
         )
     });
-    assert_eq!(
-        export(&aiueo, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "aiueo numFmt stays NI"
-    );
+    let (_, _, got) = decode_png(&export(&aiueo, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "aiueo numFmt without refs ≡ plain");
 }
 
 #[cfg(windows)]
@@ -5493,5 +5491,56 @@ pub(super) fn demo_word_numrestart_beneath_overlap_exports() {
         });
         let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
         assert_eq!(got, tbl_rgb, "tblOverlap {tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_note_numfmt_empty_refs_noop_exports() {
+    // Official (t489): many ST_NumberFormat vals on footnotePr/endnotePr are
+    // zero-px vs omitted on a short Hello with no note refs. Paint aliases
+    // (bullet/hex/russian*) stay mapped; other vals with refs stay NI.
+    let src = create_text("t489-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, frag) in [
+        (
+            "fn-ordinal",
+            r#"<w:footnotePr><w:numFmt w:val="ordinal"/></w:footnotePr>"#,
+        ),
+        (
+            "fn-none",
+            r#"<w:footnotePr><w:numFmt w:val="none"/></w:footnotePr>"#,
+        ),
+        (
+            "fn-chineseCounting",
+            r#"<w:footnotePr><w:numFmt w:val="chineseCounting"/></w:footnotePr>"#,
+        ),
+        (
+            "fn-decimalFullWidth",
+            r#"<w:footnotePr><w:numFmt w:val="decimalFullWidth"/></w:footnotePr>"#,
+        ),
+        (
+            "fn-aiueo",
+            r#"<w:footnotePr><w:numFmt w:val="aiueo"/></w:footnotePr>"#,
+        ),
+        (
+            "en-ordinalText",
+            r#"<w:endnotePr><w:numFmt w:val="ordinalText"/></w:endnotePr>"#,
+        ),
+        (
+            "en-ideographDigital",
+            r#"<w:endnotePr><w:numFmt w:val="ideographDigital"/></w:endnotePr>"#,
+        ),
+        (
+            "en-custom",
+            r#"<w:endnotePr><w:numFmt w:val="custom"/></w:endnotePr>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t489-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], frag, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
     }
 }

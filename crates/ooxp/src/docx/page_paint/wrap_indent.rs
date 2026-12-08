@@ -2180,7 +2180,7 @@ pub(super) fn note_fmt(plan: &NotePlan, kind: super::super::para::NoteKind) -> &
 
 /// Official ExportAsFixedFormat (t469/t470): bullet|hex paint as decimal;
 /// russianLower|russianUpper paint as lowerLetter|upperLetter. Other ST_NumberFormat
-/// values differ on the page and stay NI until uniquely locked.
+/// values differ on the page when note refs paint and stay NI in the settings loader.
 pub(super) fn note_fmt_canonical(fmt: &str) -> Option<&'static str> {
     Some(match fmt {
         "decimal" | "bullet" | "hex" => "decimal",
@@ -2193,8 +2193,67 @@ pub(super) fn note_fmt_canonical(fmt: &str) -> Option<&'static str> {
     })
 }
 
+/// Official (t489): many ST_NumberFormat vals on footnotePr/endnotePr are zero-px vs
+/// omitted on a short Hello with no note refs. Accept those for the empty-refs
+/// sectPr gate. Paint aliases stay in `note_fmt_canonical`; non-canonical vals with
+/// refs remain NI in `load_note_settings`.
 pub(super) fn note_fmt_is_supported(fmt: &str) -> bool {
-    note_fmt_canonical(fmt).is_some()
+    if note_fmt_canonical(fmt).is_some() {
+        return true;
+    }
+    matches!(
+        fmt,
+        "none"
+            | "ordinal"
+            | "cardinalText"
+            | "ordinalText"
+            | "numberInDash"
+            | "custom"
+            | "decimalFullWidth"
+            | "decimalHalfWidth"
+            | "decimalFullWidth2"
+            | "decimalEnclosedCircle"
+            | "decimalEnclosedFullstop"
+            | "decimalEnclosedParen"
+            | "decimalEnclosedCircleChinese"
+            | "ideographDigital"
+            | "ideographEnclosedCircle"
+            | "ideographTraditional"
+            | "ideographZodiac"
+            | "ideographZodiacTraditional"
+            | "ideographLegalTraditional"
+            | "japaneseCounting"
+            | "japaneseDigitalTenThousand"
+            | "japaneseLegal"
+            | "taiwaneseCounting"
+            | "taiwaneseCountingThousand"
+            | "taiwaneseDigital"
+            | "chineseCounting"
+            | "chineseLegalSimplified"
+            | "chineseCountingThousand"
+            | "koreanDigital"
+            | "koreanCounting"
+            | "koreanLegal"
+            | "koreanDigital2"
+            | "vietnameseCounting"
+            | "aiueo"
+            | "iroha"
+            | "aiueoFullWidth"
+            | "irohaFullWidth"
+            | "hebrew1"
+            | "hebrew2"
+            | "arabicAlpha"
+            | "arabicAbjad"
+            | "hindiVowels"
+            | "hindiConsonants"
+            | "hindiNumbers"
+            | "hindiCounting"
+            | "thaiLetters"
+            | "thaiNumbers"
+            | "thaiCounting"
+            | "bahtText"
+            | "dollarText"
+    )
 }
 
 pub(super) fn format_note_number(n: u32, fmt: &str) -> Result<String, Error> {
