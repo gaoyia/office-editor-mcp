@@ -1,0 +1,91 @@
+const MAX_PX: u32 = 4096;
+
+#[allow(dead_code)]
+pub fn export_slide_image(bytes: &[u8], id: &str) -> Result<ExportedMedia, Error> {
+    export_slide_image_at(bytes, id, RenderDpi::DEFAULT)
+}
+
+pub fn export_slide_image_at(
+    bytes: &[u8],
+    id: &str,
+    dpi: RenderDpi,
+) -> Result<ExportedMedia, Error> {
+    let n = parse_slide_id(id)?;
+    let pkg = Package::open_bytes(bytes.to_vec())?;
+    let pres_part = opc::office_document_part(&pkg)?;
+    let pres = super::list_pin::parse_part(&pkg, &pres_part)?;
+    let slides = shape::list_slides(&pkg, &pres_part, &pres.root)?;
+    let slide = slides
+        .iter()
+        .find(|s| s.index == n)
+        .ok_or_else(|| Error::with_path(ErrorKind::SlideNotFound { n: n as u32 }, "id"))?;
+    let doc = super::list_pin::parse_part(&pkg, &slide.part)?;
+    let (cx, cy) = picture::canvas_size(&pres.root);
+    let width = emu_span(cx, dpi)?;
+    let height = emu_span(cy, dpi)?;
+    let mut rgb = vec![0u8; (width as usize) * (height as usize) * 3];
+    paint_page_background(&pkg, &slide.part, &doc.root, &mut rgb, width, height, dpi)?;
+    let bg = rgb.clone();
+    paint_inherited(
+        &pkg,
+        &slide.part,
+        &doc.root,
+        &mut rgb,
+        &bg,
+        width,
+        height,
+        dpi,
+    )?;
+    paint_tree(
+        &pkg,
+        &slide.part,
+        &doc.root,
+        &mut rgb,
+        &bg,
+        width,
+        height,
+        dpi,
+    )?;
+    let png = encode_png(width, height, &rgb, dpi)?;
+    Ok(ExportedMedia {
+        bytes: png,
+        content_type: Some("image/png".to_string()),
+    })
+}
+
+fn parse_slide_id(id: &str) -> Result<usize, Error> {
+    let Some(rest) = id.strip_prefix("slide:") else {
+        return Err(Error::with_path(
+            ErrorKind::InvalidId {
+                reason: IdReason::ExportSlideNeedsSlide,
+            },
+            "id",
+        ));
+    };
+    if rest.contains('/') || rest.is_empty() {
+        return Err(Error::with_path(
+            ErrorKind::InvalidId {
+                reason: IdReason::ExportSlideNeedsSlide,
+            },
+            "id",
+        ));
+    }
+    let n: u32 = rest.parse().map_err(|_| {
+        Error::with_path(
+            ErrorKind::InvalidId {
+                reason: IdReason::SlideIndexNotInt,
+            },
+            "id",
+        )
+    })?;
+    if n == 0 {
+        return Err(Error::with_path(
+            ErrorKind::InvalidId {
+                reason: IdReason::SlideIndexFromOne,
+            },
+            "id",
+        ));
+    }
+    Ok(n as usize)
+}
+

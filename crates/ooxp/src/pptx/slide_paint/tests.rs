@@ -1,0 +1,2466 @@
+    use super::*;
+
+    #[test]
+    fn flipped_solid_rect_keeps_the_same_box() {
+        let xml = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm flipH="1" flipV="1"><a:off x="1828800" y="914400"/><a:ext cx="914400" cy="457200"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let (color, x, y, w, h) = plain_rect(&doc.root, &[], RenderDpi::DEFAULT).unwrap();
+        assert_eq!(color, [0xEE, 0x44, 0x55]);
+        assert_eq!((x, y, w, h), (192, 96, 96, 48));
+    }
+
+    #[test]
+    fn grouped_rect_maps_emu_before_pixels() {
+        let grp = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="15000" cy="15000"/><a:chOff x="0" y="0"/><a:chExt cx="10000" cy="10000"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let sp = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="5000" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let group = crate::xml::parse(grp.as_bytes()).unwrap();
+        let chain = [super::super::layout_check::group_xfrm(&group.root)];
+        let shape = crate::xml::parse(sp.as_bytes()).unwrap();
+        let (_, x, y, w, h) = plain_rect(&shape.root, &chain, RenderDpi::DEFAULT).unwrap();
+        // 5000×1.5=7500 EMU，先换算再取整是 1 像素。先取整再乘会变成 2。
+        assert_eq!((x, y, w, h), (1, 0, 144, 72));
+    }
+
+    #[test]
+    fn a_group_off_the_quarter_turn_fails() {
+        let xml = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm rot="100"><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/><a:chOff x="0" y="0"/><a:chExt cx="914400" cy="914400"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        assert!(group_turns(&doc.root));
+    }
+
+    #[test]
+    fn a_quarter_turn_group_maps_the_solid_rects() {
+        let grp = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm rot="5400000"><a:off x="762000" y="457200"/><a:ext cx="1524000" cy="609600"/><a:chOff x="762000" y="457200"/><a:chExt cx="1524000" cy="609600"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let group = crate::xml::parse(grp.as_bytes()).unwrap();
+        assert!(!group_turns(&group.root));
+        let chain = [super::super::layout_check::group_xfrm(&group.root)];
+        let wide = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="762000" y="762000"/><a:ext cx="1524000" cy="304800"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln w="25400"><a:noFill/><a:prstDash val="solid"/></a:ln><a:effectLst/></p:spPr></p:sp>"#;
+        let narrow = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="1905000" y="457200"/><a:ext cx="304800" cy="457200"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let wide = crate::xml::parse(wide.as_bytes()).unwrap();
+        let narrow = crate::xml::parse(narrow.as_bytes()).unwrap();
+        let (_, x, y, w, h) = plain_rect(&wide.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (128, 0, 32, 160));
+        let (_, x, y, w, h) = plain_rect(&narrow.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (144, 120, 48, 32));
+    }
+
+    #[test]
+    fn a_child_quarter_turn_maps_before_the_group() {
+        let grp = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm><a:off x="1371600" y="152400"/><a:ext cx="1752600" cy="1524000"/><a:chOff x="1371600" y="152400"/><a:chExt cx="1752600" cy="1524000"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let group = crate::xml::parse(grp.as_bytes()).unwrap();
+        let chain = [super::super::layout_check::group_xfrm(&group.root)];
+        let turned = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm rot="5400000"><a:off x="762000" y="762000"/><a:ext cx="1524000" cy="304800"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln w="25400"><a:noFill/><a:prstDash val="solid"/></a:ln><a:effectLst/></p:spPr></p:sp>"#;
+        let plain = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="2667000" y="762000"/><a:ext cx="457200" cy="304800"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let turned = crate::xml::parse(turned.as_bytes()).unwrap();
+        let plain = crate::xml::parse(plain.as_bytes()).unwrap();
+        let (_, x, y, w, h) = plain_rect(&turned.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (144, 16, 32, 160));
+        let (_, x, y, w, h) = plain_rect(&plain.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (280, 80, 48, 32));
+    }
+
+    #[test]
+    fn a_child_turn_and_a_group_turn_compose() {
+        let turned = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm rot="5400000"><a:off x="2514600" y="914400"/><a:ext cx="1752600" cy="1524000"/><a:chOff x="2514600" y="914400"/><a:chExt cx="1752600" cy="1524000"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let flipped = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm flipH="1"><a:off x="2514600" y="3962400"/><a:ext cx="1752600" cy="1524000"/><a:chOff x="2514600" y="3962400"/><a:chExt cx="1752600" cy="1524000"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let turned = crate::xml::parse(turned.as_bytes()).unwrap();
+        let flipped = crate::xml::parse(flipped.as_bytes()).unwrap();
+        let wide = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm rot="5400000"><a:off x="1905000" y="1524000"/><a:ext cx="1524000" cy="304800"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let side = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="3810000" y="1524000"/><a:ext cx="457200" cy="304800"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let wide = crate::xml::parse(wide.as_bytes()).unwrap();
+        let side = crate::xml::parse(side.as_bytes()).unwrap();
+        let chain = [super::super::layout_check::group_xfrm(&turned.root)];
+        let (_, x, y, w, h) = plain_rect(&wide.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (276, 84, 160, 32));
+        let (_, x, y, w, h) = plain_rect(&side.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (340, 220, 32, 48));
+        let wide = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm rot="5400000"><a:off x="1905000" y="4572000"/><a:ext cx="1524000" cy="304800"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let side = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="3810000" y="4572000"/><a:ext cx="457200" cy="304800"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let wide = crate::xml::parse(wide.as_bytes()).unwrap();
+        let side = crate::xml::parse(side.as_bytes()).unwrap();
+        let chain = [super::super::layout_check::group_xfrm(&flipped.root)];
+        let (_, x, y, w, h) = plain_rect(&wide.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (416, 416, 32, 160));
+        let (_, x, y, w, h) = plain_rect(&side.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (264, 480, 48, 32));
+    }
+
+    #[test]
+    fn a_child_flip_keeps_the_solid_rectangle() {
+        let plain = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm><a:off x="762000" y="762000"/><a:ext cx="2362200" cy="304800"/><a:chOff x="762000" y="762000"/><a:chExt cx="2362200" cy="304800"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let plain = crate::xml::parse(plain.as_bytes()).unwrap();
+        let chain = [super::super::layout_check::group_xfrm(&plain.root)];
+        let wide = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm flipH="1"><a:off x="762000" y="762000"/><a:ext cx="1524000" cy="304800"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let side = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm flipV="1"><a:off x="2667000" y="762000"/><a:ext cx="457200" cy="304800"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let wide = crate::xml::parse(wide.as_bytes()).unwrap();
+        let side = crate::xml::parse(side.as_bytes()).unwrap();
+        let (_, x, y, w, h) = plain_rect(&wide.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (80, 80, 160, 32));
+        let (_, x, y, w, h) = plain_rect(&side.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (280, 80, 48, 32));
+
+        let turned = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm><a:off x="1371600" y="2057400"/><a:ext cx="1752600" cy="1524000"/><a:chOff x="1371600" y="2057400"/><a:chExt cx="1752600" cy="1524000"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let turned = crate::xml::parse(turned.as_bytes()).unwrap();
+        let chain = [super::super::layout_check::group_xfrm(&turned.root)];
+        let child = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm rot="16200000" flipH="1"><a:off x="762000" y="2667000"/><a:ext cx="1524000" cy="304800"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let child = crate::xml::parse(child.as_bytes()).unwrap();
+        let (_, x, y, w, h) = plain_rect(&child.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (144, 216, 32, 160));
+
+        let flipped = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm flipH="1"><a:off x="762000" y="4953000"/><a:ext cx="2362200" cy="304800"/><a:chOff x="762000" y="4953000"/><a:chExt cx="2362200" cy="304800"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let flipped = crate::xml::parse(flipped.as_bytes()).unwrap();
+        let chain = [super::super::layout_check::group_xfrm(&flipped.root)];
+        let wide = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm flipV="1"><a:off x="762000" y="4953000"/><a:ext cx="1524000" cy="304800"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let side = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="2667000" y="4953000"/><a:ext cx="457200" cy="304800"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let wide = crate::xml::parse(wide.as_bytes()).unwrap();
+        let side = crate::xml::parse(side.as_bytes()).unwrap();
+        let (_, x, y, w, h) = plain_rect(&wide.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (168, 520, 160, 32));
+        let (_, x, y, w, h) = plain_rect(&side.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (80, 520, 48, 32));
+    }
+
+    #[test]
+    fn a_nested_group_maps_from_the_inside_out() {
+        let outer = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm><a:off x="952500" y="762000"/><a:ext cx="1333500" cy="571500"/><a:chOff x="952500" y="762000"/><a:chExt cx="1333500" cy="571500"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let inner = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm><a:off x="952500" y="762000"/><a:ext cx="1333500" cy="228600"/><a:chOff x="952500" y="762000"/><a:chExt cx="1333500" cy="228600"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let outer = crate::xml::parse(outer.as_bytes()).unwrap();
+        let inner = crate::xml::parse(inner.as_bytes()).unwrap();
+        let chain = [
+            super::super::layout_check::group_xfrm(&outer.root),
+            super::super::layout_check::group_xfrm(&inner.root),
+        ];
+        let wide = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="952500" y="762000"/><a:ext cx="762000" cy="228600"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let side = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="1905000" y="762000"/><a:ext cx="381000" cy="228600"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let wide = crate::xml::parse(wide.as_bytes()).unwrap();
+        let side = crate::xml::parse(side.as_bytes()).unwrap();
+        let (_, x, y, w, h) = plain_rect(&wide.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (100, 80, 80, 24));
+        let (_, x, y, w, h) = plain_rect(&side.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (200, 80, 40, 24));
+
+        let outer = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm rot="5400000"><a:off x="952500" y="3429000"/><a:ext cx="1333500" cy="571500"/><a:chOff x="952500" y="3429000"/><a:chExt cx="1333500" cy="571500"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let inner = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm><a:off x="952500" y="3429000"/><a:ext cx="1333500" cy="228600"/><a:chOff x="952500" y="3429000"/><a:chExt cx="1333500" cy="228600"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let outer = crate::xml::parse(outer.as_bytes()).unwrap();
+        let inner = crate::xml::parse(inner.as_bytes()).unwrap();
+        let chain = [
+            super::super::layout_check::group_xfrm(&outer.root),
+            super::super::layout_check::group_xfrm(&inner.root),
+        ];
+        let wide = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="952500" y="3429000"/><a:ext cx="762000" cy="228600"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let side = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="1905000" y="3429000"/><a:ext cx="381000" cy="228600"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let wide = crate::xml::parse(wide.as_bytes()).unwrap();
+        let side = crate::xml::parse(side.as_bytes()).unwrap();
+        let (_, x, y, w, h) = plain_rect(&wide.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (176, 320, 24, 80));
+        let (_, x, y, w, h) = plain_rect(&side.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (176, 420, 24, 40));
+    }
+
+    #[test]
+    fn an_inner_quarter_turn_maps_before_the_outer_group() {
+        let outer = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm><a:off x="952500" y="209550"/><a:ext cx="781050" cy="1333500"/><a:chOff x="952500" y="209550"/><a:chExt cx="781050" cy="1333500"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let inner = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm rot="5400000"><a:off x="952500" y="762000"/><a:ext cx="1333500" cy="228600"/><a:chOff x="952500" y="762000"/><a:chExt cx="1333500" cy="228600"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let outer = crate::xml::parse(outer.as_bytes()).unwrap();
+        let inner = crate::xml::parse(inner.as_bytes()).unwrap();
+        let chain = [
+            super::super::layout_check::group_xfrm(&outer.root),
+            super::super::layout_check::group_xfrm(&inner.root),
+        ];
+        let wide = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="952500" y="762000"/><a:ext cx="762000" cy="228600"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let side = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="1905000" y="762000"/><a:ext cx="381000" cy="228600"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let wide = crate::xml::parse(wide.as_bytes()).unwrap();
+        let side = crate::xml::parse(side.as_bytes()).unwrap();
+        let (_, x, y, w, h) = plain_rect(&wide.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (158, 22, 24, 80));
+        let (_, x, y, w, h) = plain_rect(&side.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (158, 122, 24, 40));
+
+        let chain = [super::super::layout_check::group_xfrm(&outer.root)];
+        let extra = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="952500" y="1143000"/><a:ext cx="571500" cy="190500"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let extra = crate::xml::parse(extra.as_bytes()).unwrap();
+        let (_, x, y, w, h) = plain_rect(&extra.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (100, 120, 60, 20));
+    }
+
+    #[test]
+    fn both_groups_turn_by_a_quarter() {
+        let outer = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm rot="5400000"><a:off x="952500" y="209550"/><a:ext cx="781050" cy="1333500"/><a:chOff x="952500" y="209550"/><a:chExt cx="781050" cy="1333500"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let inner = r#"<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:grpSpPr><a:xfrm rot="5400000"><a:off x="952500" y="762000"/><a:ext cx="1333500" cy="228600"/><a:chOff x="952500" y="762000"/><a:chExt cx="1333500" cy="228600"/></a:xfrm></p:grpSpPr></p:grpSp>"#;
+        let outer = crate::xml::parse(outer.as_bytes()).unwrap();
+        let inner = crate::xml::parse(inner.as_bytes()).unwrap();
+        let chain = [
+            super::super::layout_check::group_xfrm(&outer.root),
+            super::super::layout_check::group_xfrm(&inner.root),
+        ];
+        let wide = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="952500" y="762000"/><a:ext cx="762000" cy="228600"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let side = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="1905000" y="762000"/><a:ext cx="381000" cy="228600"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let wide = crate::xml::parse(wide.as_bytes()).unwrap();
+        let side = crate::xml::parse(side.as_bytes()).unwrap();
+        let (_, x, y, w, h) = plain_rect(&wide.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (131, 109, 80, 24));
+        let (_, x, y, w, h) = plain_rect(&side.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (71, 109, 40, 24));
+
+        let chain = [super::super::layout_check::group_xfrm(&outer.root)];
+        let extra = r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="952500" y="1143000"/><a:ext cx="571500" cy="190500"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE4455"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#;
+        let extra = crate::xml::parse(extra.as_bytes()).unwrap();
+        let (_, x, y, w, h) = plain_rect(&extra.root, &chain, RenderDpi::DEFAULT).unwrap();
+        assert_eq!((x, y, w, h), (93, 51, 20, 60));
+    }
+
+    #[test]
+    fn crop_percent_lands_on_whole_pixels_or_not_at_all() {
+        assert_eq!(percent_px(25_000, 4), Some(1));
+        assert_eq!(percent_px(33_333, 3), Some(1));
+        assert_eq!(percent_px(0, 4), Some(0));
+        assert_eq!(percent_px(12_500, 4), None);
+        assert_eq!(percent_px(-25_000, 4), None);
+    }
+
+    #[test]
+    fn one_to_one_crop_keeps_the_source_pixels() {
+        let xml = r#"<p:pic xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:blipFill><a:blip r:embed="rId2"/><a:srcRect l="25000" t="25000" r="25000" b="25000"/><a:stretch><a:fillRect/></a:stretch></p:blipFill></p:pic>"#;
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        assert_eq!(
+            source_window(&doc.root, 4, 4)
+                .unwrap()
+                .and_then(CropBox::whole),
+            Some((1, 1, 2, 2))
+        );
+        let frac = concat!(
+            r#"<p:pic xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+            r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<p:blipFill><a:blip r:embed="rId2"/><a:srcRect l="12500"/>"#,
+            r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill></p:pic>"#,
+        );
+        let frac_doc = crate::xml::parse(frac.as_bytes()).unwrap();
+        let frac_win = source_window(&frac_doc.root, 4, 4)
+            .unwrap()
+            .expect("frac crop");
+        assert!(frac_win.whole().is_none(), "12.5% of 4px is not whole");
+        assert!((frac_win.x - 0.5).abs() < 1e-9);
+        assert!(frac_win.y.abs() < 1e-9);
+        assert!((frac_win.w - 3.5).abs() < 1e-9);
+        assert!((frac_win.h - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn two_stop_gradient_follows_the_office_curve() {
+        let mut rgb = vec![0u8; 720 * 3];
+        fill_gradient(
+            &mut rgb,
+            1,
+            720,
+            0,
+            0,
+            1,
+            720,
+            LinearGrad::ends(
+                GradStop {
+                    color: [0, 0, 0],
+                    alpha: 255,
+                },
+                GradStop {
+                    color: [255, 255, 255],
+                    alpha: 255,
+                },
+                RIGHT_ANGLE,
+                None,
+            ),
+        );
+        let at = |y: usize| rgb[y * 3];
+        assert_eq!(at(180), 105);
+        assert_eq!(at(360), 186);
+        assert_eq!(at(540), 238);
+
+        let mut navy = vec![0u8; 720 * 3];
+        fill_gradient(
+            &mut navy,
+            1,
+            720,
+            0,
+            0,
+            1,
+            720,
+            LinearGrad::ends(
+                GradStop {
+                    color: [0x0B, 0x25, 0x45],
+                    alpha: 255,
+                },
+                GradStop {
+                    color: [0x1B, 0x6C, 0xA8],
+                    alpha: 255,
+                },
+                RIGHT_ANGLE,
+                None,
+            ),
+        );
+        assert_eq!(&navy[360 * 3..360 * 3 + 3], &[21, 82, 130]);
+    }
+
+    #[test]
+    fn round_rect_stroke_covers_only_the_outer_pixel() {
+        let mut rgb = vec![0u8; 8 * 6 * 3];
+        let fill = RgbaFill {
+            color: [255, 255, 255],
+            alpha: 255,
+            on: true,
+        };
+        fill_round(&mut rgb, 8, 6, 1, 1, 6, 4, 7, 5, 0, 0, fill, None);
+        stroke_round(&mut rgb, 8, 6, 1, 1, 6, 4, 0, 1, 7, 5, [1, 2, 3]);
+        assert_eq!(&rgb[(8 + 1) * 3..][..3], &[1, 2, 3]);
+        assert_eq!(&rgb[(3 * 8 + 3) * 3..][..3], &[255, 255, 255]);
+
+        // 半径 3、线宽 1 时，实色直边从第 4 像素开始。拐角像素走圆弧。
+        let mut curved = vec![255u8; 16 * 24 * 3];
+        let white = RgbaFill {
+            color: [255, 255, 255],
+            alpha: 255,
+            on: true,
+        };
+        let inset = stroke_inset(3.0, 1.0);
+        assert_eq!(inset, 4);
+        paint_round_corners(
+            &mut curved,
+            16,
+            24,
+            1,
+            1,
+            14,
+            20,
+            15,
+            21,
+            inset,
+            3.0,
+            1.0,
+            white,
+            None,
+            [1, 2, 3],
+        );
+        fill_round(
+            &mut curved,
+            16,
+            24,
+            1,
+            1,
+            14,
+            20,
+            15,
+            21,
+            3,
+            inset,
+            white,
+            None,
+        );
+        stroke_round(
+            &mut curved,
+            16,
+            24,
+            1,
+            1,
+            14,
+            20,
+            inset,
+            1,
+            15,
+            21,
+            [1, 2, 3],
+        );
+        let at = |buf: &[u8], x: usize, y: usize| {
+            let i = (y * 16 + x) * 3;
+            [buf[i], buf[i + 1], buf[i + 2]]
+        };
+        assert_eq!(at(&curved, 1, 1), [255, 255, 255]);
+        assert_eq!(at(&curved, 1, 5), [1, 2, 3]);
+        let arc = at(&curved, 4, 1);
+        assert!(arc[0] < 128, "圆弧没有描边 {arc:?}");
+    }
+
+    #[test]
+    fn drawingml_font_slot_splits_digits_from_han() {
+        assert!(matches!(font_slot('1', "zh-CN"), FontSlot::Latin));
+        assert!(matches!(font_slot(' ', "zh-CN"), FontSlot::Latin));
+        assert!(matches!(font_slot('万', "zh-CN"), FontSlot::Ea));
+        assert!(matches!(font_slot('\u{201C}', "zh-CN"), FontSlot::Ea));
+        assert!(matches!(font_slot('\u{201C}', "en-US"), FontSlot::Latin));
+        assert!(matches!(font_slot('ا', "ar-SA"), FontSlot::Cs));
+    }
+
+    #[test]
+    fn stroked_ellipse_device_box_grows_and_shrinks_by_half_stroke() {
+        // stroke_f 1.333 → half rounds to 1px; outer expands, fill contracts (algn=ctr).
+        let oval = Oval {
+            x: 104.987,
+            y: 225.722,
+            w: 73.491,
+            h: 73.491,
+            fill: RgbaFill {
+                color: [46, 117, 182],
+                alpha: 255,
+                on: true,
+            },
+            grad: None,
+            stroke: Some([46, 117, 182]),
+            align_in: false,
+            stroke_f: 1.333,
+            ang: 0.0,
+            flip_h: false,
+            flip_v: false,
+        };
+        assert_eq!(ellipse_device_box(&oval, true), Some((104, 225, 75, 75)));
+        assert_eq!(ellipse_device_box(&oval, false), Some((106, 227, 71, 71)));
+        let carried = Oval { x: 388.451, ..oval };
+        assert_eq!(ellipse_device_box(&carried, true), Some((387, 225, 76, 75)));
+    }
+
+    #[test]
+    fn table_header_uses_minor_font_and_bold_white() {
+        let xml = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:t>季度</a:t></a:r></a:p>"#;
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let fonts = MinorFonts {
+            latin: "Calibri".to_string(),
+            ea: "微软雅黑".to_string(),
+        };
+        let pkg = Package::create();
+        let part = "ppt/slides/slide1.xml";
+        let line = cell_line(&pkg, part, &doc.root, &fonts, true, RenderDpi::DEFAULT).unwrap();
+        assert_eq!(line.latin, "Calibri");
+        assert_eq!(line.ea, "微软雅黑");
+        assert!(line.bold);
+        assert_eq!(line.color, [255, 255, 255]);
+        assert!((line.px - 24.0).abs() < 0.01, "{}", line.px);
+        assert_eq!(line.align, "l");
+        let body = cell_line(&pkg, part, &doc.root, &fonts, false, RenderDpi::DEFAULT).unwrap();
+        assert!(!body.bold);
+        assert_eq!(body.color, [0, 0, 0]);
+    }
+
+    #[test]
+    fn table_run_properties_override_the_header_style() {
+        let xml = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1400" b="0"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:latin typeface="Arial"/><a:ea typeface="宋体"/></a:rPr><a:t>A</a:t></a:r></a:p>"#;
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let fonts = MinorFonts {
+            latin: "Calibri".to_string(),
+            ea: "微软雅黑".to_string(),
+        };
+        let pkg = Package::create();
+        let line = cell_line(
+            &pkg,
+            "ppt/slides/slide1.xml",
+            &doc.root,
+            &fonts,
+            true,
+            RenderDpi::DEFAULT,
+        )
+        .unwrap();
+        assert_eq!(line.latin, "Arial");
+        assert_eq!(line.ea, "宋体");
+        assert!(!line.bold);
+        assert_eq!(line.color, [255, 0, 0]);
+        assert!((line.px - 14.0 * 96.0 / 72.0).abs() < 0.01, "{}", line.px);
+    }
+
+    #[test]
+    fn medium_style_header_is_only_the_known_guid() {
+        let on = r#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tblPr firstRow="1"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr></a:tbl>"#;
+        let off = r#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tblPr firstRow="0"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr></a:tbl>"#;
+        let other = r#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tblPr firstRow="1"><a:tableStyleId>{00000000-0000-0000-0000-000000000000}</a:tableStyleId></a:tblPr></a:tbl>"#;
+        assert!(header_is_bold_light(
+            &crate::xml::parse(on.as_bytes()).unwrap().root
+        ));
+        assert!(!header_is_bold_light(
+            &crate::xml::parse(off.as_bytes()).unwrap().root
+        ));
+        assert!(!header_is_bold_light(
+            &crate::xml::parse(other.as_bytes()).unwrap().root
+        ));
+    }
+
+    #[test]
+    fn default_table_grid_is_two_pixel_half_black() {
+        let w = 48u32;
+        let h = 32u32;
+        let mut rgb = vec![0u8; (w * h * 3) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                let color = if (8..24).contains(&x) && (8..24).contains(&y) {
+                    [0x00, 0xAA, 0x00]
+                } else {
+                    [0xAA, 0xBB, 0xCC]
+                };
+                rgb[i..i + 3].copy_from_slice(&color);
+            }
+        }
+        paint_default_table_grid(
+            &mut rgb,
+            w,
+            h,
+            &[8, 24],
+            &[8, 24],
+            RenderDpi::DEFAULT,
+            &[],
+            &[],
+            [0, 0, 0],
+            true,
+        );
+        let at = |x: i32, y: i32| {
+            let i = ((y as u32 * w + x as u32) * 3) as usize;
+            [rgb[i], rgb[i + 1], rgb[i + 2]]
+        };
+        assert_eq!(at(7, 16), [0x55, 0x5D, 0x66], "左边外侧");
+        assert_eq!(at(8, 16), [0x00, 0x55, 0x00], "左边内侧");
+        assert_eq!(at(9, 16), [0x00, 0xAA, 0x00], "左边内侧下一列仍是填色");
+        assert_eq!(at(23, 16), [0x00, 0x55, 0x00], "右边内侧");
+        assert_eq!(at(24, 16), [0x55, 0x5D, 0x66], "右边外侧");
+        assert_eq!(at(16, 7), [0x55, 0x5D, 0x66], "上边外侧");
+        assert_eq!(at(16, 8), [0x00, 0x55, 0x00], "上边内侧");
+        assert_eq!(at(16, 23), [0x00, 0x55, 0x00], "下边内侧");
+        assert_eq!(at(16, 24), [0x55, 0x5D, 0x66], "下边外侧");
+        assert_eq!(at(4, 16), [0xAA, 0xBB, 0xCC], "框外页底不动");
+        assert_eq!(at(8, 8), [0x00, 0x2A, 0x00], "内角两次 50% 叠在填色上");
+    }
+
+    #[test]
+    fn default_table_grid_half_accent_uses_the_same_two_pixel_coverage() {
+        let w = 48u32;
+        let h = 32u32;
+        let mut rgb = vec![0u8; (w * h * 3) as usize];
+        let fill = [233, 237, 244];
+        let page = [170, 187, 204];
+        let accent = [79, 129, 189];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                let color = if (8..24).contains(&x) && (8..24).contains(&y) {
+                    fill
+                } else {
+                    page
+                };
+                rgb[i..i + 3].copy_from_slice(&color);
+            }
+        }
+        paint_default_table_grid(
+            &mut rgb,
+            w,
+            h,
+            &[8, 24],
+            &[8, 24],
+            RenderDpi::DEFAULT,
+            &[],
+            &[],
+            accent,
+            true,
+        );
+        let at = |x: i32, y: i32| {
+            let i = ((y as u32 * w + x as u32) * 3) as usize;
+            [rgb[i], rgb[i + 1], rgb[i + 2]]
+        };
+        assert_eq!(at(7, 16), [125, 158, 197], "左边外侧 50% accent1 叠在页底");
+        assert_eq!(
+            at(8, 16),
+            [156, 183, 217],
+            "左边内侧 50% accent1 叠在 80% 带"
+        );
+        assert_eq!(at(9, 16), fill, "左边内侧下一列仍是填色");
+        assert_eq!(at(16, 7), [125, 158, 197], "上边外侧");
+        assert_eq!(at(16, 8), [156, 183, 217], "上边内侧");
+        assert_eq!(at(4, 16), page, "框外页底不动");
+    }
+
+    #[test]
+    fn default_table_grid_can_omit_inner_verticals() {
+        let w = 48u32;
+        let h = 32u32;
+        let mut rgb = vec![0u8; (w * h * 3) as usize];
+        let fill = [233, 237, 244];
+        let page = [170, 187, 204];
+        let accent = [79, 129, 189];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                let color = if (8..40).contains(&x) && (8..24).contains(&y) {
+                    fill
+                } else {
+                    page
+                };
+                rgb[i..i + 3].copy_from_slice(&color);
+            }
+        }
+        paint_default_table_grid(
+            &mut rgb,
+            w,
+            h,
+            &[8, 24, 40],
+            &[8, 24],
+            RenderDpi::DEFAULT,
+            &[],
+            &[],
+            accent,
+            false,
+        );
+        let at = |x: i32, y: i32| {
+            let i = ((y as u32 * w + x as u32) * 3) as usize;
+            [rgb[i], rgb[i + 1], rgb[i + 2]]
+        };
+        assert_eq!(at(7, 16), [125, 158, 197], "左边外侧仍画");
+        assert_eq!(at(8, 16), [156, 183, 217], "左边内侧仍画");
+        assert_eq!(at(39, 16), [156, 183, 217], "右边内侧仍画");
+        assert_eq!(at(40, 16), [125, 158, 197], "右边外侧仍画");
+        assert_eq!(at(16, 7), [125, 158, 197], "上边外侧仍画");
+        assert_eq!(at(16, 8), [156, 183, 217], "上边内侧仍画");
+        assert_eq!(at(23, 16), fill, "竖向内线左侧不画");
+        assert_eq!(at(24, 16), fill, "竖向内线本身不画");
+    }
+
+    #[test]
+    fn table_grid_edges_round_the_cumulative_emu() {
+        assert_eq!(
+            table_grid_edges(192, &[812800, 812800, 812800], RenderDpi::DEFAULT),
+            vec![192, 277, 363, 448]
+        );
+        assert_eq!(
+            table_grid_edges(384, &[914400, 914400], RenderDpi::DEFAULT),
+            vec![384, 480, 576]
+        );
+    }
+
+    #[test]
+    fn translucent_ellipse_composites_over_the_page() {
+        let mut rgb = vec![0u8; 80 * 80 * 3];
+        for px in rgb.chunks_mut(3) {
+            px.copy_from_slice(&[25, 100, 156]);
+        }
+        fill_ellipse(
+            &mut rgb,
+            80,
+            80,
+            &Oval {
+                x: 10.0,
+                y: 10.0,
+                w: 40.0,
+                h: 40.0,
+                fill: RgbaFill {
+                    color: [255, 255, 255],
+                    alpha: 26,
+                    on: true,
+                },
+                grad: None,
+                stroke: Some([46, 117, 182]),
+                align_in: false,
+            stroke_f: 1.333,
+                ang: 0.0,
+                flip_h: false,
+                flip_v: false,
+            },
+        );
+        let at = |x: usize, y: usize| {
+            let i = (y * 80 + x) * 3;
+            [rgb[i], rgb[i + 1], rgb[i + 2]]
+        };
+        let center = at(30, 30);
+        assert_eq!(center, [48, 116, 166], "圆心应叠在页底上 {center:?}");
+        assert_eq!(at(1, 1), [25, 100, 156]);
+    }
+
+    #[test]
+    fn ellipse_edge_is_partial_not_a_step() {
+        let signed = ellipse_signed(10, 15, 10.5, 10.5, 5.0, 5.0);
+        assert!(signed.abs() < 1e-9, "{signed}");
+        let edge = ellipse_cover(10, 15, 10.5, 10.5, 5.0, 5.0);
+        assert!(edge > 0.4 && edge < 0.6, "{edge}");
+        assert_eq!(ellipse_cover(10, 10, 10.5, 10.5, 5.0, 5.0), 1.0);
+        assert_eq!(ellipse_cover(10, 20, 10.5, 10.5, 5.0, 5.0), 0.0);
+    }
+
+    #[test]
+    fn para_lines_keep_text_after_a_break() {
+        let xml = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1800"><a:solidFill><a:srgbClr val="112233"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>AAAA</a:t></a:r><a:br/><a:r><a:rPr sz="1800"><a:solidFill><a:srgbClr val="112233"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>BBBB</a:t></a:r></a:p>"#;
+        let doc = crate::xml::parse(xml.as_bytes()).unwrap();
+        let pkg = Package::create();
+        let part = "ppt/slides/slide1.xml";
+        let lines = para_lines(&pkg, part, &doc.root, RenderDpi::DEFAULT, None, None, false);
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>(),
+            ["AAAA", "BBBB"]
+        );
+        assert_eq!(lines[1].color, [0x11, 0x22, 0x33]);
+        assert_eq!(lines[1].latin, "Calibri");
+        assert_eq!(
+            para_line(&pkg, part, &doc.root, RenderDpi::DEFAULT)
+                .unwrap()
+                .text,
+            "AAAA"
+        );
+    }
+
+    #[test]
+    fn text_line_italic_and_cap_all_and_field_text() {
+        let italic = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1800" i="1"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>HHHHHH</a:t></a:r></a:p>"#;
+        let cap = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:rPr sz="1800" cap="all"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>hhhhhh</a:t></a:r></a:p>"#;
+        let field = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:fld id="{00000000-0000-0000-0000-000000000001}" type="slidenum"><a:rPr sz="1800"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>HHHHHH</a:t></a:fld></a:p>"#;
+        let pkg = Package::create();
+        let part = "ppt/slides/slide1.xml";
+        let italic_line = para_line(
+            &pkg,
+            part,
+            &crate::xml::parse(italic.as_bytes()).unwrap().root,
+            RenderDpi::DEFAULT,
+        )
+        .unwrap();
+        assert!(italic_line.italic, "rPr i=1 should set italic");
+        assert_eq!(italic_line.text, "HHHHHH");
+        let cap_line = para_line(
+            &pkg,
+            part,
+            &crate::xml::parse(cap.as_bytes()).unwrap().root,
+            RenderDpi::DEFAULT,
+        )
+        .unwrap();
+        assert_eq!(cap_line.text, "HHHHHH");
+        assert!(!cap_line.italic);
+        let field_line = para_line(
+            &pkg,
+            part,
+            &crate::xml::parse(field.as_bytes()).unwrap().root,
+            RenderDpi::DEFAULT,
+        )
+        .unwrap();
+        assert_eq!(field_line.text, "HHHHHH");
+        assert_eq!(field_line.latin, "Calibri");
+    }
+
+    #[test]
+    fn para_lines_read_spcpts_and_indent() {
+        let xml = r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:pPr algn="l" marL="457200" indent="91440"><a:spcBef><a:spcPts val="2400"/></a:spcBef><a:spcAft><a:spcPts val="1200"/></a:spcAft></a:pPr><a:r><a:rPr sz="1800"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>AAAA</a:t></a:r></a:p>"#;
+        let pkg = Package::create();
+        let line = para_line(
+            &pkg,
+            "ppt/slides/slide1.xml",
+            &crate::xml::parse(xml.as_bytes()).unwrap().root,
+            RenderDpi::DEFAULT,
+        )
+        .unwrap();
+        assert!(
+            (line.space_before - 32.0).abs() < 0.01,
+            "{}",
+            line.space_before
+        );
+        assert!(
+            (line.space_after - 16.0).abs() < 0.01,
+            "{}",
+            line.space_after
+        );
+        assert!(
+            (line.margin_left - 48.0).abs() < 0.01,
+            "{}",
+            line.margin_left
+        );
+        assert!(
+            (line.first_indent - 9.6).abs() < 0.01,
+            "{}",
+            line.first_indent
+        );
+        assert_eq!(line.align, "l");
+    }
+
+    #[test]
+    fn translucent_gradient_blends_over_the_page() {
+        let mut rgb = vec![0u8; 10 * 3];
+        for px in rgb.chunks_mut(3) {
+            px.copy_from_slice(&[0xAA, 0xBB, 0xCC]);
+        }
+        fill_gradient(
+            &mut rgb,
+            10,
+            1,
+            0,
+            0,
+            10,
+            1,
+            LinearGrad::ends(
+                GradStop {
+                    color: [255, 0, 0],
+                    alpha: 128,
+                },
+                GradStop {
+                    color: [255, 0, 0],
+                    alpha: 128,
+                },
+                0,
+                None,
+            ),
+        );
+        let over =
+            |dst: u8, src: u8| ((u16::from(src) * 128 + u16::from(dst) * 127 + 127) / 255) as u8;
+        let mixed = [over(0xAA, 255), over(0xBB, 0), over(0xCC, 0)];
+        assert_eq!(&rgb[..3], &mixed);
+        assert_ne!(&rgb[..3], &[0xAA, 0xBB, 0xCC]);
+        assert_ne!(&rgb[..3], &[255, 0, 0]);
+    }
+
+    #[test]
+    fn translucent_red_blue_gradient_matches_srgb_float_composite() {
+        let mut rgb = vec![0u8; 96 * 3];
+        for px in rgb.chunks_mut(3) {
+            px.copy_from_slice(&[0xAA, 0xBB, 0xCC]);
+        }
+        fill_gradient(
+            &mut rgb,
+            96,
+            1,
+            0,
+            0,
+            96,
+            1,
+            LinearGrad::ends(
+                GradStop {
+                    color: [255, 0, 0],
+                    alpha: 128,
+                },
+                GradStop {
+                    color: [0, 0, 255],
+                    alpha: 128,
+                },
+                0,
+                None,
+            ),
+        );
+        let at = |x: usize| [rgb[x * 3], rgb[x * 3 + 1], rgb[x * 3 + 2]];
+        // 与 Office 16.0 96x48 半透明红到蓝金样的端点和中点一致。
+        assert_eq!(at(0), [212, 93, 102]);
+        assert_eq!(at(48), [148, 93, 166]);
+        assert_eq!(at(95), [85, 93, 229]);
+        assert_ne!(at(24), at(0));
+        assert_ne!(at(24), at(95));
+    }
+
+    #[test]
+    fn default_line_spacing_is_120_percent_of_em() {
+        let line = |px: f32| TextLine {
+            text: "AAAA".to_string(),
+            px,
+            bold: false,
+            italic: false,
+            color: [0, 0, 0],
+            latin: "Calibri".to_string(),
+            ea: String::new(),
+            cs: String::new(),
+            sym: String::new(),
+            lang: String::new(),
+            align: "l".to_string(),
+            space_before: 0.0,
+            space_after: 0.0,
+            margin_left: 0.0,
+            first_indent: 0.0,
+            hang_bullet: String::new(),
+            alpha: 255,
+            spc_px: 0.0,
+            small_cap_px: 0.0,
+            small_cap: Vec::new(),
+            baseline_dy: 0.0,
+        };
+        assert!((line_em(&line(24.0)) - 28.8).abs() < 1e-9);
+        assert!((line_em(&line(48.0)) - 57.6).abs() < 1e-9);
+        assert!((line_em(&line(96.0)) - 115.2).abs() < 1e-9);
+    }
+
+    fn blank(w: u32, h: u32) -> Vec<u8> {
+        vec![255; (w * h * 3) as usize]
+    }
+
+    #[test]
+    fn a_two_pixel_horizontal_line_is_a_solid_block() {
+        let w = 400u32;
+        let h = 200u32;
+        let mut rgb = blank(w, h);
+        paint_h_line(&mut rgb, w, h, 96, 288, 96, 2, [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 96, 95), [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 96, 96), [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 287, 96), [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 288, 96), [255, 255, 255]);
+        assert_eq!(pixel(&rgb, w, 96, 97), [255, 255, 255]);
+        assert_eq!(pixel(&rgb, w, 95, 96), [255, 255, 255]);
+    }
+
+    #[test]
+    fn a_two_pixel_vertical_line_is_a_solid_block() {
+        let w = 400u32;
+        let h = 400u32;
+        let mut rgb = blank(w, h);
+        paint_v_line(&mut rgb, w, h, 96, 96, 288, 2, [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 95, 96), [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 96, 96), [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 96, 287), [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 96, 288), [255, 255, 255]);
+        assert_eq!(pixel(&rgb, w, 97, 96), [255, 255, 255]);
+    }
+
+    #[test]
+    fn a_one_pixel_horizontal_line_has_three_quarter_caps() {
+        let w = 400u32;
+        let h = 200u32;
+        let mut rgb = blank(w, h);
+        paint_h_line(&mut rgb, w, h, 96, 288, 96, 1, [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 96, 96), [64, 64, 64]);
+        assert_eq!(pixel(&rgb, w, 97, 96), [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 287, 96), [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 288, 96), [64, 64, 64]);
+        assert_eq!(pixel(&rgb, w, 96, 95), [255, 255, 255]);
+        assert_eq!(pixel(&rgb, w, 96, 97), [255, 255, 255]);
+        let mut red = blank(w, h);
+        paint_h_line(&mut red, w, h, 96, 288, 96, 1, [238, 68, 85]);
+        assert_eq!(pixel(&red, w, 97, 96), [238, 68, 85]);
+        assert_ne!(pixel(&red, w, 96, 96), [238, 68, 85]);
+        assert_ne!(pixel(&red, w, 96, 96), [255, 255, 255]);
+    }
+
+    #[test]
+    fn a_one_pixel_vertical_line_has_asymmetric_caps() {
+        let w = 400u32;
+        let h = 400u32;
+        let mut rgb = blank(w, h);
+        paint_v_line(&mut rgb, w, h, 96, 96, 288, 1, [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 96, 96), [96, 96, 96]);
+        assert_eq!(pixel(&rgb, w, 96, 97), [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 96, 287), [0, 0, 0]);
+        assert_eq!(pixel(&rgb, w, 96, 288), [32, 32, 32]);
+        assert_eq!(pixel(&rgb, w, 95, 96), [255, 255, 255]);
+        assert_eq!(pixel(&rgb, w, 97, 96), [255, 255, 255]);
+        assert_eq!(pixel(&rgb, w, 96, 95), [255, 255, 255]);
+        assert_eq!(pixel(&rgb, w, 96, 289), [255, 255, 255]);
+        let mut red = blank(w, h);
+        paint_v_line(&mut red, w, h, 96, 96, 288, 1, [238, 68, 85]);
+        assert_eq!(pixel(&red, w, 96, 100), [238, 68, 85]);
+        assert_eq!(pixel(&red, w, 96, 96), [244, 138, 149]);
+        assert_eq!(pixel(&red, w, 96, 288), [240, 91, 106]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_one_pixel_diagonal_matches_office_coverage() {
+        let w = 400u32;
+        let h = 400u32;
+        let mut rgb = blank(w, h);
+        assert!(paint_diag_line(
+            &mut rgb,
+            w,
+            h,
+            96,
+            96,
+            288,
+            288,
+            1,
+            [0, 0, 0]
+        ));
+        assert_eq!(pixel(&rgb, w, 96, 96), [112, 112, 112]);
+        assert_eq!(pixel(&rgb, w, 97, 97), [64, 64, 64]);
+        assert_eq!(pixel(&rgb, w, 288, 288), [80, 80, 80]);
+        assert_eq!(pixel(&rgb, w, 95, 96), [255, 255, 255]);
+        let mut shallow = blank(w, h);
+        assert!(paint_diag_line(
+            &mut shallow,
+            w,
+            h,
+            96,
+            96,
+            288,
+            144,
+            1,
+            [0, 0, 0]
+        ));
+        assert_eq!(pixel(&shallow, w, 96, 96), [96, 96, 96]);
+        assert_eq!(pixel(&shallow, w, 288, 144), [64, 64, 64]);
+        let mut flipped = blank(w, h);
+        assert!(paint_diag_line(
+            &mut flipped,
+            w,
+            h,
+            288,
+            96,
+            96,
+            288,
+            1,
+            [0, 0, 0]
+        ));
+        assert_eq!(pixel(&flipped, w, 288, 96), [112, 112, 112]);
+        assert_eq!(pixel(&flipped, w, 96, 288), [80, 80, 80]);
+        let mut two = blank(w, h);
+        assert!(paint_diag_line(
+            &mut two,
+            w,
+            h,
+            96,
+            96,
+            288,
+            288,
+            2,
+            [0, 0, 0]
+        ));
+        assert_eq!(pixel(&two, w, 96, 96), [8, 8, 8]);
+        assert_eq!(pixel(&two, w, 97, 97), [0, 0, 0]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_one_pixel_elbow_matches_office_coverage() {
+        let w = 400u32;
+        let h = 400u32;
+        let mut l = blank(w, h);
+        assert!(paint_elbow_line(
+            &mut l,
+            w,
+            h,
+            &[(96.0, 96.0), (288.0, 96.0), (288.0, 288.0)],
+            1,
+            [0, 0, 0]
+        ));
+        assert_eq!(pixel(&l, w, 96, 96), [64, 64, 64]);
+        assert_eq!(pixel(&l, w, 200, 96), [0, 0, 0]);
+        assert_eq!(pixel(&l, w, 288, 96), [48, 48, 48]);
+        assert_eq!(pixel(&l, w, 288, 200), [0, 0, 0]);
+        assert_eq!(pixel(&l, w, 288, 288), [32, 32, 32]);
+        let mut flipped = blank(w, h);
+        assert!(paint_elbow_line(
+            &mut flipped,
+            w,
+            h,
+            &[(96.0, 288.0), (288.0, 288.0), (288.0, 96.0)],
+            1,
+            [0, 0, 0]
+        ));
+        assert_eq!(pixel(&flipped, w, 96, 288), [64, 64, 64]);
+        assert_eq!(pixel(&flipped, w, 288, 288), [16, 16, 16]);
+        assert_eq!(pixel(&flipped, w, 288, 96), [96, 96, 96]);
+        let mut z = blank(w, h);
+        assert!(paint_elbow_line(
+            &mut z,
+            w,
+            h,
+            &[(96.0, 96.0), (144.0, 96.0), (144.0, 288.0), (288.0, 288.0)],
+            1,
+            [0, 0, 0]
+        ));
+        assert_eq!(pixel(&z, w, 96, 96), [64, 64, 64]);
+        assert_eq!(pixel(&z, w, 144, 96), [48, 48, 48]);
+        assert_eq!(pixel(&z, w, 144, 288), [16, 16, 16]);
+        assert_eq!(pixel(&z, w, 288, 288), [64, 64, 64]);
+        let mut frac = blank(w, h);
+        assert!(paint_elbow_line(
+            &mut frac,
+            w,
+            h,
+            &[(96.0, 96.0), (153.6, 96.0), (153.6, 288.0), (288.0, 288.0)],
+            1,
+            [0, 0, 0]
+        ));
+        assert_ne!(pixel(&frac, w, 153, 200), [255, 255, 255]);
+        assert_ne!(pixel(&frac, w, 154, 200), [255, 255, 255]);
+        let mut two = blank(w, h);
+        assert!(paint_elbow_line(
+            &mut two,
+            w,
+            h,
+            &[(96.0, 96.0), (288.0, 96.0), (288.0, 288.0)],
+            2,
+            [0, 0, 0]
+        ));
+        assert_eq!(pixel(&two, w, 96, 96), [0, 0, 0]);
+        assert_eq!(pixel(&two, w, 96, 95), [0, 0, 0]);
+        assert_eq!(pixel(&two, w, 288, 95), [96, 96, 96]);
+        assert_eq!(pixel(&two, w, 288, 287), [0, 0, 0]);
+        assert_eq!(pixel(&two, w, 288, 288), [255, 255, 255]);
+    }
+
+    #[test]
+    fn bent4_and_bent5_follow_the_preset_guides() {
+        let x = 914_400;
+        let y = 914_400;
+        let cx = 1_828_800;
+        let cy = 1_828_800;
+        let px = |pt: (f32, f32)| (pt.0, pt.1);
+        let b4 = elbow_points(
+            "bentConnector4",
+            x,
+            y,
+            cx,
+            cy,
+            false,
+            false,
+            50_000,
+            50_000,
+            50_000,
+            RenderDpi::DEFAULT,
+        );
+        assert_eq!(
+            b4.iter().copied().map(px).collect::<Vec<_>>(),
+            vec![
+                (96.0, 96.0),
+                (192.0, 96.0),
+                (192.0, 192.0),
+                (288.0, 192.0),
+                (288.0, 288.0)
+            ]
+        );
+        let b4h = elbow_points(
+            "bentConnector4",
+            x,
+            y,
+            cx,
+            cy,
+            true,
+            false,
+            50_000,
+            50_000,
+            50_000,
+            RenderDpi::DEFAULT,
+        );
+        assert_eq!(
+            b4h.iter().copied().map(px).collect::<Vec<_>>(),
+            vec![
+                (288.0, 96.0),
+                (192.0, 96.0),
+                (192.0, 192.0),
+                (96.0, 192.0),
+                (96.0, 288.0)
+            ]
+        );
+        let b5 = elbow_points(
+            "bentConnector5",
+            x,
+            y,
+            cx,
+            cy,
+            false,
+            false,
+            25_000,
+            50_000,
+            75_000,
+            RenderDpi::DEFAULT,
+        );
+        assert_eq!(
+            b5.iter().copied().map(px).collect::<Vec<_>>(),
+            vec![
+                (96.0, 96.0),
+                (144.0, 96.0),
+                (144.0, 192.0),
+                (240.0, 192.0),
+                (240.0, 288.0),
+                (288.0, 288.0)
+            ]
+        );
+        let b5d = elbow_points(
+            "bentConnector5",
+            x,
+            y,
+            cx,
+            cy,
+            false,
+            false,
+            50_000,
+            50_000,
+            50_000,
+            RenderDpi::DEFAULT,
+        );
+        assert_eq!(
+            b5d.iter().copied().map(px).collect::<Vec<_>>(),
+            vec![
+                (96.0, 96.0),
+                (192.0, 96.0),
+                (192.0, 192.0),
+                (192.0, 192.0),
+                (192.0, 288.0),
+                (288.0, 288.0)
+            ]
+        );
+        let mid = elbow_points(
+            "bentConnector3",
+            x,
+            y,
+            cx,
+            cy,
+            false,
+            false,
+            25_000,
+            50_000,
+            50_000,
+            RenderDpi::DEFAULT,
+        );
+        assert_eq!(
+            mid.iter().copied().map(px).collect::<Vec<_>>(),
+            vec![(96.0, 96.0), (144.0, 96.0), (144.0, 288.0), (288.0, 288.0)]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_one_pixel_multi_elbow_keeps_the_turns() {
+        let w = 400u32;
+        let h = 400u32;
+        let mut b4 = blank(w, h);
+        assert!(paint_elbow_line(
+            &mut b4,
+            w,
+            h,
+            &[
+                (96.0, 96.0),
+                (192.0, 96.0),
+                (192.0, 192.0),
+                (288.0, 192.0),
+                (288.0, 288.0)
+            ],
+            1,
+            [0, 0, 0]
+        ));
+        assert_ne!(pixel(&b4, w, 96, 96), [255, 255, 255]);
+        assert_ne!(pixel(&b4, w, 144, 96), [255, 255, 255]);
+        assert_ne!(pixel(&b4, w, 192, 144), [255, 255, 255]);
+        assert_ne!(pixel(&b4, w, 240, 192), [255, 255, 255]);
+        assert_ne!(pixel(&b4, w, 288, 240), [255, 255, 255]);
+        assert_eq!(pixel(&b4, w, 240, 144), [255, 255, 255]);
+        let mut b5 = blank(w, h);
+        assert!(paint_elbow_line(
+            &mut b5,
+            w,
+            h,
+            &[
+                (96.0, 96.0),
+                (144.0, 96.0),
+                (144.0, 192.0),
+                (240.0, 192.0),
+                (240.0, 288.0),
+                (288.0, 288.0)
+            ],
+            1,
+            [0, 0, 0]
+        ));
+        assert_ne!(pixel(&b5, w, 96, 96), [255, 255, 255]);
+        assert_ne!(pixel(&b5, w, 144, 144), [255, 255, 255]);
+        assert_ne!(pixel(&b5, w, 192, 192), [255, 255, 255]);
+        assert_ne!(pixel(&b5, w, 240, 240), [255, 255, 255]);
+        assert_ne!(pixel(&b5, w, 288, 288), [255, 255, 255]);
+        assert_eq!(pixel(&b5, w, 200, 120), [255, 255, 255]);
+    }
+
+    #[test]
+    fn curved4_and_curved5_follow_the_preset_guides() {
+        let x = 914_400;
+        let y = 914_400;
+        let cx = 1_828_800;
+        let cy = 1_828_800;
+        let c4 = curve_points(
+            "curvedConnector4",
+            x,
+            y,
+            cx,
+            cy,
+            false,
+            false,
+            50_000,
+            50_000,
+            50_000,
+            RenderDpi::DEFAULT,
+        );
+        assert_eq!(
+            c4,
+            vec![
+                (96.0, 96.0),
+                (144.0, 96.0),
+                (192.0, 120.0),
+                (192.0, 144.0),
+                (192.0, 168.0),
+                (216.0, 192.0),
+                (240.0, 192.0),
+                (264.0, 192.0),
+                (288.0, 240.0),
+                (288.0, 288.0)
+            ]
+        );
+        let c4h = curve_points(
+            "curvedConnector4",
+            x,
+            y,
+            cx,
+            cy,
+            true,
+            false,
+            50_000,
+            50_000,
+            50_000,
+            RenderDpi::DEFAULT,
+        );
+        assert_eq!(
+            c4h,
+            vec![
+                (288.0, 96.0),
+                (240.0, 96.0),
+                (192.0, 120.0),
+                (192.0, 144.0),
+                (192.0, 168.0),
+                (168.0, 192.0),
+                (144.0, 192.0),
+                (120.0, 192.0),
+                (96.0, 240.0),
+                (96.0, 288.0)
+            ]
+        );
+        let c5 = curve_points(
+            "curvedConnector5",
+            x,
+            y,
+            cx,
+            cy,
+            false,
+            false,
+            25_000,
+            50_000,
+            75_000,
+            RenderDpi::DEFAULT,
+        );
+        assert_eq!(
+            c5,
+            vec![
+                (96.0, 96.0),
+                (120.0, 96.0),
+                (144.0, 120.0),
+                (144.0, 144.0),
+                (144.0, 168.0),
+                (168.0, 192.0),
+                (192.0, 192.0),
+                (216.0, 192.0),
+                (240.0, 216.0),
+                (240.0, 240.0),
+                (240.0, 264.0),
+                (264.0, 288.0),
+                (288.0, 288.0)
+            ]
+        );
+        let c5d = curve_points(
+            "curvedConnector5",
+            x,
+            y,
+            cx,
+            cy,
+            false,
+            false,
+            50_000,
+            50_000,
+            50_000,
+            RenderDpi::DEFAULT,
+        );
+        assert_eq!(
+            c5d,
+            vec![
+                (96.0, 96.0),
+                (144.0, 96.0),
+                (192.0, 120.0),
+                (192.0, 144.0),
+                (192.0, 168.0),
+                (192.0, 192.0),
+                (192.0, 192.0),
+                (192.0, 192.0),
+                (192.0, 216.0),
+                (192.0, 240.0),
+                (192.0, 264.0),
+                (240.0, 288.0),
+                (288.0, 288.0)
+            ]
+        );
+        let c3 = curve_points(
+            "curvedConnector3",
+            x,
+            y,
+            cx,
+            cy,
+            false,
+            false,
+            25_000,
+            50_000,
+            50_000,
+            RenderDpi::DEFAULT,
+        );
+        assert_eq!(
+            c3,
+            vec![
+                (96.0, 96.0),
+                (120.0, 96.0),
+                (144.0, 144.0),
+                (144.0, 192.0),
+                (144.0, 240.0),
+                (216.0, 288.0),
+                (288.0, 288.0)
+            ]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_one_pixel_multi_curve_keeps_the_turns() {
+        let w = 400u32;
+        let h = 400u32;
+        let mut c4 = blank(w, h);
+        assert!(paint_curve_line(
+            &mut c4,
+            w,
+            h,
+            &[
+                (96.0, 96.0),
+                (144.0, 96.0),
+                (192.0, 120.0),
+                (192.0, 144.0),
+                (192.0, 168.0),
+                (216.0, 192.0),
+                (240.0, 192.0),
+                (264.0, 192.0),
+                (288.0, 240.0),
+                (288.0, 288.0)
+            ],
+            1,
+            [0, 0, 0]
+        ));
+        assert_ne!(pixel(&c4, w, 96, 96), [255, 255, 255]);
+        assert_ne!(pixel(&c4, w, 192, 144), [255, 255, 255]);
+        assert_ne!(pixel(&c4, w, 240, 192), [255, 255, 255]);
+        assert_ne!(pixel(&c4, w, 288, 288), [255, 255, 255]);
+        assert_eq!(pixel(&c4, w, 130, 200), [255, 255, 255]);
+        let mut c5 = blank(w, h);
+        assert!(paint_curve_line(
+            &mut c5,
+            w,
+            h,
+            &[
+                (96.0, 96.0),
+                (120.0, 96.0),
+                (144.0, 120.0),
+                (144.0, 144.0),
+                (144.0, 168.0),
+                (168.0, 192.0),
+                (192.0, 192.0),
+                (216.0, 192.0),
+                (240.0, 216.0),
+                (240.0, 240.0),
+                (240.0, 264.0),
+                (264.0, 288.0),
+                (288.0, 288.0)
+            ],
+            1,
+            [0, 0, 0]
+        ));
+        assert_ne!(pixel(&c5, w, 96, 96), [255, 255, 255]);
+        assert_ne!(pixel(&c5, w, 144, 144), [255, 255, 255]);
+        assert_ne!(pixel(&c5, w, 192, 192), [255, 255, 255]);
+        assert_ne!(pixel(&c5, w, 240, 240), [255, 255, 255]);
+        assert_ne!(pixel(&c5, w, 288, 288), [255, 255, 255]);
+        assert_eq!(pixel(&c5, w, 200, 120), [255, 255, 255]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_one_pixel_curve_matches_office_coverage() {
+        let w = 400u32;
+        let h = 400u32;
+        let mut c2 = blank(w, h);
+        assert!(paint_curve_line(
+            &mut c2,
+            w,
+            h,
+            &[(96.0, 96.0), (192.0, 96.0), (288.0, 192.0), (288.0, 288.0)],
+            1,
+            [0, 0, 0]
+        ));
+        assert_eq!(pixel(&c2, w, 96, 96), [96, 96, 96]);
+        assert_eq!(pixel(&c2, w, 97, 96), [64, 64, 64]);
+        assert_eq!(pixel(&c2, w, 192, 96), [255, 255, 255]);
+        assert_eq!(pixel(&c2, w, 205, 136), [64, 64, 64]);
+        assert_eq!(pixel(&c2, w, 288, 285), [0, 0, 0]);
+        assert_eq!(pixel(&c2, w, 288, 288), [32, 32, 32]);
+        let mut flipped = blank(w, h);
+        assert!(paint_curve_line(
+            &mut flipped,
+            w,
+            h,
+            &[(96.0, 288.0), (192.0, 288.0), (288.0, 192.0), (288.0, 96.0)],
+            1,
+            [0, 0, 0]
+        ));
+        assert_eq!(pixel(&flipped, w, 96, 288), [64, 64, 64]);
+        assert_eq!(pixel(&flipped, w, 288, 96), [96, 96, 96]);
+        assert_eq!(pixel(&flipped, w, 288, 97), [0, 0, 0]);
+        let mut c3 = blank(w, h);
+        assert!(paint_curve_line(
+            &mut c3,
+            w,
+            h,
+            &[
+                (96.0, 96.0),
+                (144.0, 96.0),
+                (192.0, 144.0),
+                (192.0, 192.0),
+                (192.0, 240.0),
+                (240.0, 288.0),
+                (288.0, 288.0)
+            ],
+            1,
+            [0, 0, 0]
+        ));
+        assert_eq!(pixel(&c3, w, 96, 96), [96, 96, 96]);
+        assert_eq!(pixel(&c3, w, 192, 192), [8, 8, 8]);
+        assert_eq!(pixel(&c3, w, 285, 288), [0, 0, 0]);
+        assert_eq!(pixel(&c3, w, 288, 288), [64, 64, 64]);
+        let mut frac = blank(w, h);
+        assert!(paint_curve_line(
+            &mut frac,
+            w,
+            h,
+            &[
+                (96.0, 96.0),
+                (124.8, 96.0),
+                (153.6, 144.0),
+                (153.6, 192.0),
+                (153.6, 240.0),
+                (220.8, 288.0),
+                (288.0, 288.0)
+            ],
+            1,
+            [0, 0, 0]
+        ));
+        assert_eq!(pixel(&frac, w, 153, 192), [167, 167, 167]);
+        assert_eq!(pixel(&frac, w, 154, 192), [88, 88, 88]);
+        let mut two = blank(w, h);
+        assert!(paint_curve_line(
+            &mut two,
+            w,
+            h,
+            &[(96.0, 96.0), (192.0, 96.0), (288.0, 192.0), (288.0, 288.0)],
+            2,
+            [0, 0, 0]
+        ));
+        assert_eq!(pixel(&two, w, 96, 96), [32, 32, 32]);
+        assert_eq!(pixel(&two, w, 96, 95), [88, 88, 88]);
+        assert_eq!(pixel(&two, w, 234, 163), [0, 0, 0]);
+        assert_eq!(pixel(&two, w, 288, 287), [0, 0, 0]);
+        assert_eq!(pixel(&two, w, 288, 288), [191, 191, 191]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_one_pixel_rect_stroke_matches_office_corners() {
+        let w = 400u32;
+        let h = 400u32;
+        let mut one = blank(w, h);
+        assert!(paint_stroked_rect(
+            &mut one,
+            w,
+            h,
+            96,
+            96,
+            192,
+            192,
+            Some([255, 255, 255]),
+            [0, 0, 0],
+            1
+        ));
+        assert_eq!(pixel(&one, w, 96, 96), [48, 48, 48]);
+        assert_eq!(pixel(&one, w, 288, 96), [48, 48, 48]);
+        assert_eq!(pixel(&one, w, 96, 288), [16, 16, 16]);
+        assert_eq!(pixel(&one, w, 288, 288), [16, 16, 16]);
+        assert_eq!(pixel(&one, w, 192, 96), [0, 0, 0]);
+        assert_eq!(pixel(&one, w, 96, 192), [0, 0, 0]);
+        assert_eq!(pixel(&one, w, 288, 192), [0, 0, 0]);
+        assert_eq!(pixel(&one, w, 192, 288), [0, 0, 0]);
+        assert_eq!(pixel(&one, w, 97, 97), [255, 255, 255]);
+        let mut two = blank(w, h);
+        assert!(paint_stroked_rect(
+            &mut two,
+            w,
+            h,
+            96,
+            96,
+            192,
+            192,
+            None,
+            [0, 0, 0],
+            2
+        ));
+        assert_eq!(pixel(&two, w, 95, 95), [120, 120, 120]);
+        assert_eq!(pixel(&two, w, 288, 95), [96, 96, 96]);
+        assert_eq!(pixel(&two, w, 288, 288), [32, 32, 32]);
+        assert_eq!(pixel(&two, w, 96, 96), [0, 0, 0]);
+        assert_eq!(pixel(&two, w, 192, 95), [0, 0, 0]);
+        let mut on_bg = blank(w, h);
+        for py in 0..h as i32 {
+            for px in 0..w as i32 {
+                let i = (py as usize * w as usize + px as usize) * 3;
+                on_bg[i..i + 3].copy_from_slice(&[0xAA, 0xBB, 0xCC]);
+            }
+        }
+        assert!(paint_stroked_rect(
+            &mut on_bg,
+            w,
+            h,
+            96,
+            96,
+            192,
+            192,
+            Some([255, 255, 255]),
+            [0, 0, 0],
+            1
+        ));
+        assert_eq!(pixel(&on_bg, w, 96, 96), [36, 38, 41]);
+        assert_eq!(pixel(&on_bg, w, 288, 288), [12, 13, 14]);
+        assert_eq!(pixel(&on_bg, w, 10, 10), [0xAA, 0xBB, 0xCC]);
+    }
+
+    #[test]
+    fn translucent_solid_rect_matches_office_src_over() {
+        let w = 40u32;
+        let h = 40u32;
+        let fill_bg = |rgb: &mut [u8], color: [u8; 3]| {
+            for px in rgb.chunks_mut(3) {
+                px.copy_from_slice(&color);
+            }
+        };
+        let mut rgb = vec![0u8; (w * h * 3) as usize];
+        fill_bg(&mut rgb, [0xAA, 0xBB, 0xCC]);
+        blend_rect(&mut rgb, w, h, 4, 4, 16, 8, [0xEE, 0x44, 0x55], 128);
+        assert_eq!(pixel(&rgb, w, 4, 4), [0xCC, 0x7F, 0x91]);
+        assert_eq!(pixel(&rgb, w, 19, 11), [0xCC, 0x7F, 0x91]);
+        assert_eq!(pixel(&rgb, w, 3, 4), [0xAA, 0xBB, 0xCC]);
+        // 一次除法的 blend 会得到 CC7F90，不能拿来画这一档。
+        let mut one_shot = [0xAA, 0xBB, 0xCC];
+        {
+            let c = 128u16;
+            for (k, src) in [0xEEu8, 0x44, 0x55].into_iter().enumerate() {
+                let dst = u16::from(one_shot[k]);
+                one_shot[k] = ((u16::from(src) * c + dst * (255 - c) + 127) / 255) as u8;
+            }
+        }
+        assert_eq!(one_shot, [0xCC, 0x7F, 0x90]);
+
+        let cases = [
+            (
+                [0xEE, 0x44, 0x55],
+                [0xFF, 0xFF, 0xFF],
+                128,
+                [0xF6, 0xA1, 0xAA],
+            ),
+            (
+                [0xEE, 0x44, 0x55],
+                [0x00, 0x00, 0x00],
+                128,
+                [0x77, 0x22, 0x2B],
+            ),
+            (
+                [0x00, 0x00, 0xFF],
+                [0xAA, 0xBB, 0xCC],
+                128,
+                [0x55, 0x5D, 0xE6],
+            ),
+            (
+                [0xFF, 0xFF, 0xFF],
+                [0xAA, 0xBB, 0xCC],
+                128,
+                [0xD5, 0xDD, 0xE6],
+            ),
+            (
+                [0x00, 0x00, 0x00],
+                [0xAA, 0xBB, 0xCC],
+                128,
+                [0x55, 0x5D, 0x66],
+            ),
+            (
+                [0x00, 0xFF, 0x00],
+                [0xAA, 0xBB, 0xCC],
+                128,
+                [0x55, 0xDD, 0x66],
+            ),
+            (
+                [0xEE, 0x44, 0x55],
+                [0x11, 0x22, 0x33],
+                128,
+                [0x7F, 0x33, 0x44],
+            ),
+            (
+                [0xEE, 0x44, 0x55],
+                [0xAA, 0xBB, 0xCC],
+                64,
+                [0xBB, 0x9D, 0xAE],
+            ),
+            (
+                [0xEE, 0x44, 0x55],
+                [0xAA, 0xBB, 0xCC],
+                191,
+                [0xDD, 0x62, 0x73],
+            ),
+            (
+                [0xEE, 0x44, 0x55],
+                [0xAA, 0xBB, 0xCC],
+                26,
+                [0xB1, 0xAF, 0xC0],
+            ),
+        ];
+        for (src, dst, cov, want) in cases {
+            let mut page = vec![0u8; (w * h * 3) as usize];
+            fill_bg(&mut page, dst);
+            blend_rect(&mut page, w, h, 8, 8, 8, 8, src, cov);
+            assert_eq!(
+                pixel(&page, w, 10, 10),
+                want,
+                "src={src:?} dst={dst:?} cov={cov}"
+            );
+        }
+
+        // 不透明红上面再叠 50% 蓝，以及两个 50% 连续叠在页底上。
+        let mut over = vec![0u8; (w * h * 3) as usize];
+        fill_bg(&mut over, [0xAA, 0xBB, 0xCC]);
+        fill_rect(&mut over, w, h, 4, 4, 16, 8, [0xEE, 0x44, 0x55]);
+        blend_rect(&mut over, w, h, 12, 4, 16, 8, [0x00, 0x00, 0xFF], 128);
+        assert_eq!(pixel(&over, w, 8, 6), [0xEE, 0x44, 0x55]);
+        assert_eq!(pixel(&over, w, 14, 6), [0x77, 0x22, 0xAA]);
+        assert_eq!(pixel(&over, w, 24, 6), [0x55, 0x5D, 0xE6]);
+
+        let mut two = vec![0u8; (w * h * 3) as usize];
+        fill_bg(&mut two, [0xAA, 0xBB, 0xCC]);
+        blend_rect(&mut two, w, h, 4, 4, 16, 8, [0xEE, 0x44, 0x55], 128);
+        blend_rect(&mut two, w, h, 12, 4, 16, 8, [0x00, 0x00, 0xFF], 128);
+        assert_eq!(pixel(&two, w, 8, 6), [0xCC, 0x7F, 0x91]);
+        assert_eq!(pixel(&two, w, 14, 6), [0x66, 0x3F, 0xC8]);
+        assert_eq!(pixel(&two, w, 24, 6), [0x55, 0x5D, 0xE6]);
+    }
+
+    fn pixel(rgb: &[u8], w: u32, x: i32, y: i32) -> [u8; 3] {
+        let i = (y as usize * w as usize + x as usize) * 3;
+        [rgb[i], rgb[i + 1], rgb[i + 2]]
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn slide_multiline_layout_follows_windows_cell_and_120_pitch() {
+        // 验收：行距 1.2 倍字号；首墨走 Windows 单元格模型。
+        // Office 16.0 金图 12/18/24 磅与此对齐，36/48/72 磅金图再高 1 像素。
+        // 不要求灰阶与 Slide.Export 逐像素一致。
+        let line = |pt: f64| TextLine {
+            text: "AAAA".to_string(),
+            px: (pt * 96.0 / 72.0) as f32,
+            bold: false,
+            italic: false,
+            color: [0, 0, 0],
+            latin: "Calibri".to_string(),
+            ea: String::new(),
+            cs: String::new(),
+            sym: String::new(),
+            lang: String::new(),
+            align: "l".to_string(),
+            space_before: 0.0,
+            space_after: 0.0,
+            margin_left: 0.0,
+            first_indent: 0.0,
+            hang_bullet: String::new(),
+            alpha: 255,
+            spc_px: 0.0,
+            small_cap_px: 0.0,
+            small_cap: Vec::new(),
+            baseline_dy: 0.0,
+        };
+        let office_first = [
+            (12.0, 5),
+            (18.0, 7),
+            (24.0, 9),
+            (36.0, 14),
+            (48.0, 19),
+            (72.0, 29),
+        ];
+        for (pt, office_dy) in office_first {
+            let width = 400u32;
+            let height = 400u32;
+            let mut rgb = vec![255u8; (width * height * 3) as usize];
+            let row = line(pt);
+            let pitch = line_em(&row);
+            let second = TextLine {
+                text: "BBBB".to_string(),
+                ..line(pt)
+            };
+            paint_text_block(
+                &[row, second],
+                0,
+                0,
+                400,
+                400,
+                "t",
+                false,
+                &mut rgb,
+                width,
+                height,
+            );
+            let ink_rows: Vec<i32> = (0..height as i32)
+                .filter(|&y| {
+                    (0..width as i32).any(|x| {
+                        let i = (y as usize * width as usize + x as usize) * 3;
+                        rgb[i] < 254 || rgb[i + 1] < 254 || rgb[i + 2] < 254
+                    })
+                })
+                .collect();
+            assert!(ink_rows.len() >= 2, "pt={pt} 应画出墨迹");
+            let first = ink_rows[0];
+            // 第二行首墨：在第一行首墨加一个行距附近寻找新的墨迹带。
+            let expected_second = (f64::from(first) + pitch).round() as i32;
+            let second_ink = ink_rows
+                .iter()
+                .copied()
+                .find(|&y| (y - expected_second).abs() <= 1)
+                .unwrap_or_else(|| {
+                    panic!("pt={pt} 找不到第二行首墨, first={first}, expect~{expected_second}, rows={ink_rows:?}")
+                });
+            let face =
+                Face::open_named((pt * 96.0 / 72.0) as f32, false, "Calibri").expect("Calibri");
+            let mut cell_first = None;
+            face.draw_slide("AAAA", 0.0, 0.0, [0, 0, 0], |_, y, _, cov| {
+                if cov > 0 {
+                    cell_first = Some(cell_first.map_or(y, |v: i32| v.min(y)));
+                }
+            });
+            let cell_dy = cell_first.expect("cell ink");
+            assert_eq!(first, cell_dy, "pt={pt} 块排版首墨应等于单元格模型");
+            assert!(
+                (second_ink - first - pitch.round() as i32).abs() <= 1,
+                "pt={pt} pitch first={first} second={second_ink} em={pitch}"
+            );
+            let residual = first - office_dy;
+            if pt <= 24.0 {
+                assert_eq!(
+                    residual, 0,
+                    "pt={pt} 应对齐 Office 首墨 {office_dy}, 实际 {first}"
+                );
+            } else {
+                assert_eq!(
+                    residual, 1,
+                    "pt={pt} 相对 Office 首墨 {office_dy} 的已知残余应是 +1, 实际 first={first}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn round_rect_straight_edges_are_fully_covered() {
+        // Office 16.0 竖直直边是整像素实心。192x96、半径 16 时，左右列不得叠到页底。
+        let width = 200u32;
+        let height = 100u32;
+        let page = [170u8, 187, 204];
+        let mut rgb = Vec::new();
+        rgb.extend(std::iter::repeat_n(page, (width * height) as usize).flatten());
+        let fill = RgbaFill {
+            color: [0, 170, 0],
+            alpha: 255,
+            on: true,
+        };
+        assert!(fill_round_device(
+            &mut rgb, width, height, 4, 2, 192, 96, 16.0, fill, None,
+        ));
+        let at = |x: i32, y: i32| -> [u8; 3] {
+            let i = (y as usize * width as usize + x as usize) * 3;
+            [rgb[i], rgb[i + 1], rgb[i + 2]]
+        };
+        // 直边中点在 y=2+16 到 y=2+96-16 之间。
+        assert_eq!(at(4, 50), [0, 170, 0]);
+        assert_eq!(at(195, 50), [0, 170, 0]);
+        assert_eq!(at(3, 50), page);
+        assert_eq!(at(196, 50), page);
+
+        // 与手测页同一外接矩形：slide 上 (384,96) 192x96。
+        let width = 1280u32;
+        let height = 720u32;
+        let mut rgb = Vec::new();
+        rgb.extend(std::iter::repeat_n(page, (width * height) as usize).flatten());
+        assert!(fill_round_device(
+            &mut rgb, width, height, 384, 96, 192, 96, 16.00032, fill, None,
+        ));
+        let at = |x: i32, y: i32| -> [u8; 3] {
+            let i = (y as usize * width as usize + x as usize) * 3;
+            [rgb[i], rgb[i + 1], rgb[i + 2]]
+        };
+        assert_eq!(at(384, 144), [0, 170, 0], "left mid");
+        assert_eq!(at(575, 144), [0, 170, 0], "right mid");
+        assert_eq!(at(383, 144), page, "outside left");
+        assert_eq!(at(576, 144), page, "outside right");
+    }
+
+    #[test]
+    fn linear_srgb_tint_matches_official_medium_style2_bands() {
+        // 官方 3x2 多样本（默认 Office accent1 与 accent1=FF0000）实心区内像素。
+        let office = [0x4F, 0x81, 0xBD];
+        assert_eq!(tint_toward_white_linear_srgb(office, 0.60), [208, 216, 232]);
+        assert_eq!(tint_toward_white_linear_srgb(office, 0.80), [233, 237, 244]);
+        let red = [0xFF, 0x00, 0x00];
+        assert_eq!(tint_toward_white_linear_srgb(red, 0.60), [255, 203, 203]);
+        assert_eq!(tint_toward_white_linear_srgb(red, 0.80), [255, 231, 231]);
+    }
+
+    #[test]
+    fn medium_style2_cell_fill_uses_header_then_body_relative_bands() {
+        let accent = [0x4F, 0x81, 0xBD];
+        let on = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style2_cell_fill(on, Some(accent), 0, 1, 3, 3),
+            Some(accent)
+        );
+        assert_eq!(
+            medium_style2_cell_fill(on, Some(accent), 1, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(on, Some(accent), 2, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        let off = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style2_cell_fill(off, Some(accent), 0, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(off, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        let no_band = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style2_cell_fill(no_band, Some(accent), 0, 1, 3, 3),
+            None
+        );
+        assert_eq!(
+            medium_style2_cell_fill(None, Some(accent), 0, 1, 3, 3),
+            None
+        );
+        let first_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: true,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style2_cell_fill(first_col, Some(accent), 1, 0, 3, 3),
+            Some(accent)
+        );
+        assert_eq!(
+            medium_style2_cell_fill(first_col, Some(accent), 1, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        let last_row = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: true,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style2_cell_fill(last_row, Some(accent), 2, 1, 3, 3),
+            Some(accent)
+        );
+        let last_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: true,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style2_cell_fill(last_col, Some(accent), 1, 2, 3, 3),
+            Some(accent)
+        );
+        assert_eq!(
+            medium_style2_cell_fill(last_col, Some(accent), 1, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        let band_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            medium_style2_cell_fill(band_col, Some(accent), 1, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(band_col, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(band_col, Some(accent), 2, 2, 3, 3),
+            Some([208, 216, 232])
+        );
+        let both = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            medium_style2_cell_fill(both, Some(accent), 0, 1, 3, 3),
+            Some(accent)
+        );
+        assert_eq!(
+            medium_style2_cell_fill(both, Some(accent), 1, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(both, Some(accent), 2, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(both, Some(accent), 2, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style2_cell_fill(both, Some(accent), 2, 2, 3, 3),
+            Some([208, 216, 232])
+        );
+    }
+
+    #[test]
+    fn medium_style1_cell_fill_uses_slot_header_and_80_white_bands() {
+        let accent = [79, 129, 189];
+        let on = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style1_cell_fill(on, Some(accent), 0, 1, 3, 3),
+            Some(accent)
+        );
+        assert_eq!(
+            medium_style1_cell_fill(on, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(on, Some(accent), 2, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+        let first_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: true,
+            last_row: true,
+            last_col: true,
+            band_col: false,
+        });
+        // firstCol / lastRow / lastCol do not recolor cells.
+        assert_eq!(
+            medium_style1_cell_fill(first_col, Some(accent), 1, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(first_col, Some(accent), 2, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+        let no_first = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style1_cell_fill(no_first, Some(accent), 0, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(no_first, Some(accent), 1, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+        let band_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            medium_style1_cell_fill(band_col, Some(accent), 0, 1, 3, 3),
+            Some(accent)
+        );
+        assert_eq!(
+            medium_style1_cell_fill(band_col, Some(accent), 1, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(band_col, Some(accent), 1, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+        let no_band = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style1_cell_fill(no_band, Some(accent), 1, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+        let both = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            medium_style1_cell_fill(both, Some(accent), 0, 1, 3, 3),
+            Some(accent)
+        );
+        assert_eq!(
+            medium_style1_cell_fill(both, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(both, Some(accent), 2, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style1_cell_fill(both, Some(accent), 2, 1, 3, 3),
+            Some([255, 255, 255])
+        );
+    }
+
+    #[test]
+    fn medium_style4_cell_fill_uses_80_header_and_60_80_bands_for_row_and_flag_variants() {
+        let accent = [79, 129, 189];
+        let on = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: true,
+            last_row: true,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(on, Some(accent), 0, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(on, Some(accent), 1, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(on, Some(accent), 2, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        let no_band = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(no_band, Some(accent), 0, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_band, Some(accent), 1, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_band, Some(accent), 2, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        let no_first = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(no_first, Some(accent), 0, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_first, Some(accent), 1, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_first, Some(accent), 2, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        let both_off = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(both_off, Some(accent), 0, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        let band_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(band_col, Some(accent), 0, 0, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(band_col, Some(accent), 1, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(band_col, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(band_col, Some(accent), 1, 2, 3, 3),
+            Some([208, 216, 232])
+        );
+        let both = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(both, Some(accent), 0, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(both, Some(accent), 1, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(both, Some(accent), 2, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(both, Some(accent), 2, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+        let no_first_both = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            medium_style4_cell_fill(no_first_both, Some(accent), 0, 1, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_first_both, Some(accent), 1, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            medium_style4_cell_fill(no_first_both, Some(accent), 1, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+    }
+
+    #[test]
+    fn builtin_table_grid_style_id_is_the_ms_oe376_guid() {
+        assert!(is_builtin_table_grid_style(
+            "{5940675A-B579-460E-94D1-54222C63F5DA}"
+        ));
+        assert!(is_builtin_table_grid_style(
+            "{5940675a-b579-460e-94d1-54222c63f5da}"
+        ));
+        assert!(!is_builtin_table_grid_style(
+            "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"
+        ));
+        assert!(!is_builtin_table_grid_style(
+            "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"
+        ));
+    }
+
+    #[test]
+    fn dark_style2_base_cell_fill_uses_dk1_header_and_60_80_bands() {
+        let colors = Some(DarkStyle2Colors {
+            header: [0, 0, 0],
+            body: [0, 0, 0],
+            bar: [0, 0, 0],
+        });
+        let on = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: true,
+            last_row: true,
+            last_col: true,
+            band_col: false,
+        });
+        assert_eq!(
+            dark_style2_cell_fill(on, colors, 0, 1, 3, 3),
+            Some([0, 0, 0])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(on, colors, 1, 0, 3, 3),
+            Some([203, 203, 203])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(on, colors, 2, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+        let band_col = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            dark_style2_cell_fill(band_col, colors, 0, 1, 3, 3),
+            Some([0, 0, 0])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(band_col, colors, 1, 0, 3, 3),
+            Some([203, 203, 203])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(band_col, colors, 1, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+        let no_band = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: false,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            dark_style2_cell_fill(no_band, colors, 1, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+        let both = Some(MediumStyle2Look {
+            first_row: true,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: true,
+        });
+        assert_eq!(
+            dark_style2_cell_fill(both, colors, 0, 1, 3, 3),
+            Some([0, 0, 0])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(both, colors, 1, 1, 3, 3),
+            Some([203, 203, 203])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(both, colors, 2, 0, 3, 3),
+            Some([203, 203, 203])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(both, colors, 2, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+        let no_first = Some(MediumStyle2Look {
+            first_row: false,
+            band_row: true,
+            first_col: false,
+            last_row: false,
+            last_col: false,
+            band_col: false,
+        });
+        assert_eq!(
+            dark_style2_cell_fill(no_first, colors, 0, 1, 3, 3),
+            Some([203, 203, 203])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(no_first, colors, 1, 1, 3, 3),
+            Some([231, 231, 231])
+        );
+        let accent = Some(DarkStyle2Colors {
+            header: [192, 80, 77],
+            body: [79, 129, 189],
+            bar: [0, 0, 0],
+        });
+        assert_eq!(
+            dark_style2_cell_fill(on, accent, 0, 1, 3, 3),
+            Some([192, 80, 77])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(on, accent, 1, 0, 3, 3),
+            Some([208, 216, 232])
+        );
+        assert_eq!(
+            dark_style2_cell_fill(on, accent, 2, 1, 3, 3),
+            Some([233, 237, 244])
+        );
+    }
+
+    #[test]
+    fn dark_style2_scheme_maps_base_and_dual_slot_accents() {
+        assert_eq!(
+            dark_style2_scheme("{5202B0CA-FC54-4496-8BCA-5EF66A818D29}"),
+            Some(("dk1", "dk1"))
+        );
+        assert_eq!(
+            dark_style2_scheme("{0660B408-B3CF-4A94-85FC-2B1E0A45F4A2}"),
+            Some(("accent2", "accent1"))
+        );
+        assert_eq!(
+            dark_style2_scheme("{91EBBBCC-DAD2-459C-BE2E-F6DE35CF9A28}"),
+            Some(("accent4", "accent3"))
+        );
+        assert_eq!(
+            dark_style2_scheme("{46F890A9-2807-4EBB-B81D-B2AA78EC7F39}"),
+            Some(("accent6", "accent5"))
+        );
+        assert_eq!(
+            dark_style2_scheme("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"),
+            None
+        );
+    }
