@@ -1628,7 +1628,11 @@ pub(super) fn pg_borders_all_nil(el: &Element) -> bool {
     seen.iter().all(|&ok| ok)
 }
 
-pub(super) fn sect_is_plain(sect: &Element, _has_text: bool) -> bool {
+pub(super) fn sect_is_plain(
+    sect: &Element,
+    _has_text: bool,
+    theme: Option<(&Package, &str)>,
+) -> bool {
     sect.element_children()
         .all(|child| match child.local_name() {
             "pgSz" | "pgMar" | "type" | "formProt" | "paperSrc" | "textDirection" | "bidi"
@@ -1645,7 +1649,7 @@ pub(super) fn sect_is_plain(sect: &Element, _has_text: bool) -> bool {
             "cols" => parse_sect_cols_child(child).is_ok(),
             "footnotePr" | "endnotePr" => sect_note_pr_is_plain(child),
             "sectPrChange" => sect_pr_change_is_plain(child),
-            "pgBorders" => parse_pg_borders(child).is_ok(),
+            "pgBorders" => parse_pg_borders(child, theme).is_ok(),
             _ => false,
         })
 }

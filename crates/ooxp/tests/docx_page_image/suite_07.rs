@@ -312,6 +312,105 @@ pub(super) fn official_latin_headers_tblppr_noops() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_page_borders_theme_color_and_outset_exports() {
+    // Official pgBorders: themeColor accent1 (+tint) match scheme / theme_fill_tint
+    // (tint80=A6BFDD); hlink == auto black; thick|outset|inset == single; color=auto black.
+    let src = themed_hello("pgb-theme-src");
+    let pairs = [
+        (
+            "accent1",
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:themeColor="accent1"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:themeColor="accent1"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:themeColor="accent1"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:themeColor="accent1"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:color="4F81BD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:color="4F81BD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:color="4F81BD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:color="4F81BD"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+        ),
+        (
+            "accent1-tint80",
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:color="A6BFDD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:color="A6BFDD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:color="A6BFDD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:color="A6BFDD"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+        ),
+        (
+            "hlink-auto-black",
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:themeColor="hlink"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:themeColor="hlink"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:themeColor="hlink"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:themeColor="hlink"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:color="000000"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:color="000000"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:color="000000"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:color="000000"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+        ),
+        (
+            "outset-eq-single",
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="outset" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="outset" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="outset" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="outset" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+        ),
+    ];
+    for (tag, theme_xml, hex_xml) in pairs {
+        let doc = rewrite_document_xml(&src, &format!("pgb-theme-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], theme_xml, &xml[at..])
+        });
+        let exp = rewrite_document_xml(&src, &format!("pgb-hex-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], hex_xml, &xml[at..])
+        });
+        let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+        assert_eq!(a, b, "pgBorders {tag} typo-identical to hex/single");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_page_borders_single_rgb_frame_keeps_hello() {
     // Official Export at 96 dpi: space=18pt is 24 px from the page edge;
     // sz=12 (1.5 pt) is a 2 px 1F4E79 stroke. Hello typo is unshifted.

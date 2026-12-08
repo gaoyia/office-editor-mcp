@@ -611,8 +611,9 @@ pub(super) fn parse_sect_geom(
     sect: &Element,
     dpi: RenderDpi,
     running_page_no: i64,
+    theme: Option<(&Package, &str)>,
 ) -> Result<SectGeom, Error> {
-    if !sect_is_plain(sect, true) {
+    if !sect_is_plain(sect, true, theme) {
         return Err(unsupported());
     }
     let page_w = page_twip(sect, "w")?;
@@ -642,7 +643,7 @@ pub(super) fn parse_sect_geom(
     let (n_cols, col_space) = parse_sect_cols(sect)?;
     let _ = col_width_twip(body_w, n_cols, col_space)?;
     let page_borders = match sect.child_by_local("pgBorders") {
-        Some(el) => parse_pg_borders(el)?,
+        Some(el) => parse_pg_borders(el, theme)?,
         None => None,
     };
     Ok(SectGeom {
@@ -783,7 +784,7 @@ pub(super) fn layout_document_sections(
                 return Err(unsupported());
             }
         }
-        let geom = parse_sect_geom(sect, dpi, running_page_no)?;
+        let geom = parse_sect_geom(sect, dpi, running_page_no, Some((pkg, doc_part)))?;
         let place_endnotes = index + 1 == sections.len();
         let mut sect_pages = layout_body_pages(
             story,

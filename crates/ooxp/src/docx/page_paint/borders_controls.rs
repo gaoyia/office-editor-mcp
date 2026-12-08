@@ -1612,7 +1612,10 @@ pub(super) fn parse_para_border_side(
     }))
 }
 
-pub(super) fn parse_pg_borders(el: &Element) -> Result<Option<PageBorders>, Error> {
+pub(super) fn parse_pg_borders(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<Option<PageBorders>, Error> {
     if pg_borders_all_nil(el) {
         return Ok(None);
     }
@@ -1649,7 +1652,7 @@ pub(super) fn parse_pg_borders(el: &Element) -> Result<Option<PageBorders>, Erro
             return Err(unsupported());
         }
         seen[idx] = true;
-        let parsed = parse_page_border_side(side)?;
+        let parsed = parse_page_border_side(side, theme)?;
         match idx {
             0 => out.top = parsed,
             1 => out.left = parsed,
@@ -1664,7 +1667,10 @@ pub(super) fn parse_pg_borders(el: &Element) -> Result<Option<PageBorders>, Erro
     Ok(Some(out))
 }
 
-pub(super) fn parse_page_border_side(el: &Element) -> Result<Option<PageBorderSide>, Error> {
+pub(super) fn parse_page_border_side(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<Option<PageBorderSide>, Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
@@ -1672,23 +1678,38 @@ pub(super) fn parse_page_border_side(el: &Element) -> Result<Option<PageBorderSi
     let mut sz = None;
     let mut space = None;
     let mut color = None;
+    let mut theme_color = None;
+    let mut theme_tint = None;
+    let mut theme_shade = None;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "val" => val = Some(value.as_str()),
             "sz" => sz = Some(value.as_str()),
             "space" => space = Some(value.as_str()),
             "color" => color = Some(value.as_str()),
+            // Official pgBorders: same themeColor contract as run bdr / pBdr;
+            // color=auto paints black (measured vs theme-hlink / auto).
+            "themeColor" => theme_color = Some(value.as_str()),
+            "themeTint" => theme_tint = Some(value.as_str()),
+            "themeShade" => theme_shade = Some(value.as_str()),
             _ => return Err(unsupported()),
         }
     }
     let val = val.ok_or_else(unsupported)?;
     if val == "nil" || val == "none" {
-        if sz.is_some() || space.is_some() || color.is_some() {
+        if sz.is_some()
+            || space.is_some()
+            || color.is_some()
+            || theme_color.is_some()
+            || theme_tint.is_some()
+            || theme_shade.is_some()
+        {
             return Err(unsupported());
         }
         return Ok(None);
     }
-    if val != "single" {
+    // Official ExportAsFixedFormat: thick/outset/inset == single on pgBorders.
+    if !matches!(val, "single" | "thick" | "outset" | "inset") {
         return Err(unsupported());
     }
     let sz_raw = sz.ok_or_else(unsupported)?;
@@ -1707,11 +1728,7 @@ pub(super) fn parse_page_border_side(el: &Element) -> Result<Option<PageBorderSi
     if space_pt < 0 {
         return Err(unsupported());
     }
-    let color_raw = color.unwrap_or("auto");
-    if color_raw.eq_ignore_ascii_case("auto") {
-        return Err(unsupported());
-    }
-    let color = parse_rgb_hex(color_raw)?;
+    let color = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
     Ok(Some(PageBorderSide {
         color,
         space_twip: space_pt.saturating_mul(20),
