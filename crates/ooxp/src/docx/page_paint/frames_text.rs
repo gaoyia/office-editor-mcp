@@ -883,42 +883,58 @@ pub(super) fn paint_run_bdr(
     bdr: RunBorder,
 ) {
     // Official: solid/dash family pad=space+sz; double pad=space+3*sz;
-    // triple pad=space+5*sz (outer = typo + 2*pad; dW≈4*sz / 8*sz vs single).
+    // triple pad=space+5*sz; thinThick/thickThin SmallGap pad=space+sz+30;
+    // thinThickThin SmallGap pad=space+sz+60 (outer = typo + 2*pad).
+    let sz = bdr.sz_twip.max(1);
     let pad = match bdr.kind {
-        RunBorderKind::Double => bdr
-            .space_twip
-            .saturating_add(bdr.sz_twip.saturating_mul(3)),
-        RunBorderKind::Triple => bdr
-            .space_twip
-            .saturating_add(bdr.sz_twip.saturating_mul(5)),
-        _ => bdr.space_twip.saturating_add(bdr.sz_twip),
+        RunBorderKind::Double => bdr.space_twip.saturating_add(sz.saturating_mul(3)),
+        RunBorderKind::Triple => bdr.space_twip.saturating_add(sz.saturating_mul(5)),
+        RunBorderKind::ThinThickSmallGap | RunBorderKind::ThickThinSmallGap => {
+            bdr.space_twip.saturating_add(sz).saturating_add(30)
+        }
+        RunBorderKind::ThinThickThinSmallGap => {
+            bdr.space_twip.saturating_add(sz).saturating_add(60)
+        }
+        _ => bdr.space_twip.saturating_add(sz),
     };
     let outer_w = inner_w.saturating_add(pad.saturating_mul(2));
     let outer_h = inner_h.saturating_add(pad.saturating_mul(2));
-    let th = bdr.sz_twip.max(1);
+    let th = sz;
     let color = bdr.color;
-    let bands = match bdr.kind {
-        // Official: N concentric solid rectangles; stroke=th, gap=th
-        // so each inner box is inset by 2*th on each side vs the previous.
-        RunBorderKind::Double => 2usize,
-        RunBorderKind::Triple => 3usize,
-        _ => 0,
+    // Concentric solid bands: (stroke_twip from outer). Equal-th double/triple
+    // keep gap=th; SmallGap family uses thin=15 gap=15 (measured).
+    let band_strokes: Option<&[i64]> = match bdr.kind {
+        RunBorderKind::Double => Some(&[th, th]),
+        RunBorderKind::Triple => Some(&[th, th, th]),
+        RunBorderKind::ThinThickSmallGap => Some(&[th, 15]),
+        RunBorderKind::ThickThinSmallGap => Some(&[15, th]),
+        RunBorderKind::ThinThickThinSmallGap => Some(&[15, th, 15]),
+        _ => None,
     };
-    if bands > 0 {
-        for i in 0..bands {
-            let inset = th.saturating_mul(2).saturating_mul(i as i64);
+    if let Some(strokes) = band_strokes {
+        let gap = match bdr.kind {
+            RunBorderKind::ThinThickSmallGap
+            | RunBorderKind::ThickThinSmallGap
+            | RunBorderKind::ThinThickThinSmallGap => 15i64,
+            _ => th, // double/triple: gap=sz
+        };
+        let mut inset = 0i64;
+        for (i, &stroke) in strokes.iter().enumerate() {
             let iw = outer_w.saturating_sub(inset.saturating_mul(2));
             let ih = outer_h.saturating_sub(inset.saturating_mul(2));
-            if iw > 0 && ih > 0 {
+            if iw > 0 && ih > 0 && stroke > 0 {
                 paint_run_bdr_rect(
                     page,
                     left.saturating_add(inset),
                     top.saturating_add(inset),
                     iw,
                     ih,
-                    th,
+                    stroke,
                     color,
                 );
+            }
+            if i + 1 < strokes.len() {
+                inset = inset.saturating_add(stroke).saturating_add(gap);
             }
         }
         return;
@@ -989,7 +1005,11 @@ fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i
         RunBorderKind::DotDash => Some(&[(3, 1), (1, 1)]),
         RunBorderKind::DotDotDash => Some(&[(3, 1), (1, 1), (1, 1)]),
         RunBorderKind::DashSmallGap => Some(&[(4, 1)]),
-        RunBorderKind::Double | RunBorderKind::Triple => None, // concentric solids above
+        RunBorderKind::Double
+        | RunBorderKind::Triple
+        | RunBorderKind::ThinThickSmallGap
+        | RunBorderKind::ThickThinSmallGap
+        | RunBorderKind::ThinThickThinSmallGap => None, // concentric solids above
     }
 }
 
