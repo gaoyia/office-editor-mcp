@@ -5445,3 +5445,53 @@ pub(super) fn demo_word_tcmar_zero_and_empty_deltext_exports() {
     let (_, _, got) = decode_png(&export(&empty_del, "page:1").unwrap());
     assert_eq!(got, text_rgb, "empty delText ≡ plain");
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_numrestart_beneath_overlap_exports() {
+    // Official (t486): footnotePr/endnotePr numRestart eachSect|eachPage ≡
+    // omitted on a short Hello with no note refs. continuous already plain.
+    // Official (t486): footnotePr pos=beneathText ≡ omitted without footnote
+    // refs; with refs Official paints away from pageBottom (t473) → stays NI
+    // in the note-settings loader. Official (t486): tblOverlap never|overlap ≡
+    // omitted on a short one-cell Hello.
+    let src = create_text("t486-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, frag) in [
+        (
+            "fn-eachSect",
+            r#"<w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr>"#,
+        ),
+        (
+            "fn-eachPage",
+            r#"<w:footnotePr><w:numRestart w:val="eachPage"/></w:footnotePr>"#,
+        ),
+        (
+            "en-eachSect",
+            r#"<w:endnotePr><w:numRestart w:val="eachSect"/></w:endnotePr>"#,
+        ),
+        (
+            "fn-beneath",
+            r#"<w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t486-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], frag, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let table = create_table("t486-tbl", vec![vec!["Hello"]]);
+    let (_, _, tbl_rgb) = decode_png(&export(&table, "page:1").unwrap());
+    for (tag, inject) in [
+        ("never", r#"<w:tblOverlap w:val="never"/>"#),
+        ("overlap", r#"<w:tblOverlap w:val="overlap"/>"#),
+    ] {
+        let doc = rewrite_document_xml(&table, &format!("t486-overlap-{tag}"), |xml| {
+            xml.replacen("<w:tblPr>", &format!("<w:tblPr>{inject}"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, tbl_rgb, "tblOverlap {tag} ≡ plain");
+    }
+}

@@ -421,8 +421,11 @@ pub(super) fn parse_plain_table(
                         }
                         "tblCaption" | "tblDescription" => {}
                         "tblOverlap" => {
+                            // Official (t486): val=never|overlap ≡ omitted on a
+                            // short first/only-page one-cell Hello table (zero-px).
+                            // Floating overlap packing is not invented.
                             let val = p.attr_local("val").unwrap_or("never");
-                            if val != "never" {
+                            if val != "never" && val != "overlap" {
                                 return Err(unsupported());
                             }
                         }

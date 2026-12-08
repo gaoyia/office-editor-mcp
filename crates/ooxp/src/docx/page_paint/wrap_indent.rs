@@ -2290,15 +2290,20 @@ pub(super) fn sect_note_pr_is_plain(pr: &Element) -> bool {
             .attr_local("val")
             .and_then(|s| s.parse::<u32>().ok())
             .is_some(),
+        // Official (t486): numRestart continuous|eachSect|eachPage ≡ omitted on
+        // a short Hello with no note refs (zero-px). Restart packing when notes
+        // exist stays NI in load_note_settings.
         "numRestart" => matches!(
             child.attr_local("val").unwrap_or("continuous"),
-            "continuous"
+            "continuous" | "eachSect" | "eachPage"
         ),
         // Official (t477): endnote pos=sectEnd ≡ docEnd on a single-section
         // Hello with an endnote (ExportAsFixedFormat zero-px). Accept.
+        // Official (t486): footnote pos=beneathText ≡ pageBottom/omitted on a
+        // short Hello with no footnote refs. Beneath packing with refs stays NI.
         "pos" => matches!(
             child.attr_local("val"),
-            None | Some("pageBottom") | Some("docEnd") | Some("sectEnd")
+            None | Some("pageBottom") | Some("docEnd") | Some("sectEnd") | Some("beneathText")
         ),
         "footnote" | "endnote" => true,
         _ => false,
@@ -2339,6 +2344,11 @@ pub(super) fn load_note_settings(
                 if !sect_note_pr_is_plain(pr) {
                     return Err(unsupported());
                 }
+                if let Some(r) = pr_val(Some(pr), "numRestart") {
+                    if r != "continuous" {
+                        return Err(unsupported());
+                    }
+                }
                 start = pr_u32(Some(pr), "numStart", 1)?;
                 pos = pr_val(Some(pr), "pos").map(str::to_string);
             }
@@ -2347,6 +2357,13 @@ pub(super) fn load_note_settings(
     if let Some(pr) = sect.child_by_local(kind.pr_local()) {
         if !sect_note_pr_is_plain(pr) {
             return Err(unsupported());
+        }
+        // Official (t486): eachSect|eachPage are no-ops only with no note refs
+        // (empty-refs path skips this loader). With refs, restart packing stays NI.
+        if let Some(r) = pr_val(Some(pr), "numRestart") {
+            if r != "continuous" {
+                return Err(unsupported());
+            }
         }
         if let Some(v) = pr_val(Some(pr), "numFmt") {
             fmt = v.to_string();
