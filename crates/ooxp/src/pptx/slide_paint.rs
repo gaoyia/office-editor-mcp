@@ -5867,9 +5867,17 @@ fn paint_ellipse(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    let Some(oval) = oval_box(pkg, part, sp, sp_pr, chain, dpi)? else {
+    let Some(mut oval) = oval_box(pkg, part, sp, sp_pr, chain, dpi)? else {
         return Ok(());
     };
+    // Fancy/dash outlines are painted by overlay_ellipse_line via styled polyline.
+    // Clear oval.stroke so fill_ellipse_device does not also lay a solid ring underneath.
+    if sp_pr
+        .child_by_local("ln")
+        .is_some_and(ln_needs_styled_polyline)
+    {
+        oval.stroke = None;
+    }
     if oval_is_turned(&oval) {
         return paint_ellipse_turned(
             pkg, part, sp, sp_pr, rgb, bg, width, height, dpi, &oval, &effects,
@@ -13335,13 +13343,27 @@ fn fill_ellipse_device_grad(rgb: &mut [u8], width: u32, height: u32, oval: &Oval
 
 /// 左上角和右下角四舍五入。有描边时宽高再加 1 像素。
 fn ellipse_device_box(oval: &Oval, grow: bool) -> Option<(i32, i32, i32, i32)> {
+    // Official a:ln is centered on the path (algn=ctr). Outer stroke layer grows by
+    // half the stroke width; the fill layer shrinks by the same amount so the ring
+    // matches Slide.Export. A fixed +1px left almost no blue ink for w>=2px strokes.
+    let half = if oval.stroke.is_some() {
+        (oval.stroke_f * 0.5).round().max(0.0) as i32
+    } else {
+        0
+    };
     let left = oval.x.round() as i32;
     let top = oval.y.round() as i32;
     let right = (oval.x + oval.w).round() as i32;
     let bottom = (oval.y + oval.h).round() as i32;
-    let extra = if grow { 1 } else { 0 };
-    let w = right - left + extra;
-    let h = bottom - top + extra;
+    let (left, top, right, bottom) = if half <= 0 {
+        (left, top, right, bottom)
+    } else if grow {
+        (left - half, top - half, right + half, bottom + half)
+    } else {
+        (left + half, top + half, right - half, bottom - half)
+    };
+    let w = right - left;
+    let h = bottom - top;
     (w > 0 && h > 0).then_some((left, top, w, h))
 }
 
@@ -19346,7 +19368,8 @@ mod tests {
     }
 
     #[test]
-    fn stroked_ellipse_uses_the_rounded_rect_plus_one_pixel() {
+    fn stroked_ellipse_device_box_grows_and_shrinks_by_half_stroke() {
+        // stroke_f 1.333 → half rounds to 1px; outer expands, fill contracts (algn=ctr).
         let oval = Oval {
             x: 104.987,
             y: 225.722,
@@ -19364,10 +19387,10 @@ mod tests {
             flip_h: false,
             flip_v: false,
         };
-        assert_eq!(ellipse_device_box(&oval, true), Some((105, 226, 74, 74)));
-        assert_eq!(ellipse_device_box(&oval, false), Some((105, 226, 73, 73)));
+        assert_eq!(ellipse_device_box(&oval, true), Some((104, 225, 75, 75)));
+        assert_eq!(ellipse_device_box(&oval, false), Some((106, 227, 71, 71)));
         let carried = Oval { x: 388.451, ..oval };
-        assert_eq!(ellipse_device_box(&carried, true), Some((388, 226, 75, 74)));
+        assert_eq!(ellipse_device_box(&carried, true), Some((387, 225, 76, 75)));
     }
 
     #[test]
