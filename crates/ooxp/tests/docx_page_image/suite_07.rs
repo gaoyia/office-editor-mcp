@@ -5810,5 +5810,23 @@ pub(super) fn demo_word_empty_rt_ruby_and_subdoc_exports() {
     assert_eq!(got, plain_rgb, "empty subDoc ≡ plain");
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_object_dxa_dya_zero_exports() {
+    // Official (t500): empty object with dxaOrig=0 dyaOrig=0 beside Hello ≡ omitted.
+    let src = create_text("t500-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let doc = rewrite_document_xml(&src, "t500-object-dxa-dya0", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:dxaOrig="0" w:dyaOrig="0"/><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "object dxaOrig/dyaOrig=0 ≡ plain");
+}
+
+
 
 

@@ -2812,9 +2812,43 @@ pub(super) fn accept_empty_mark(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-/// Official ExportAsFixedFormat (t492): empty `object` / `pict` beside Hello ≡ omitted.
+/// Official ExportAsFixedFormat (t492): empty `object` / `pict` / `subDoc` beside
+/// Hello ≡ omitted. Official (t500): `object` with only dxaOrig=0 dyaOrig=0
+/// (no children) is also zero-px vs omitted.
 pub(super) fn accept_empty_ole_like(el: &Element) -> Result<(), Error> {
-    accept_empty_mark(el)
+    if el.element_children().next().is_some() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    if el.attrs.is_empty() {
+        return Ok(());
+    }
+    if el.local_name() != "object" {
+        return Err(unsupported());
+    }
+    let mut saw_dxa = false;
+    let mut saw_dya = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "dxaOrig" if value.as_str() == "0" => {
+                if saw_dxa {
+                    return Err(unsupported());
+                }
+                saw_dxa = true;
+            }
+            "dyaOrig" if value.as_str() == "0" => {
+                if saw_dya {
+                    return Err(unsupported());
+                }
+                saw_dya = true;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if saw_dxa && saw_dya {
+        Ok(())
+    } else {
+        Err(unsupported())
+    }
 }
 
 /// Official ExportAsFixedFormat (t492): orphan `fldChar` separate|end (no open field)
