@@ -5195,3 +5195,66 @@ pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_kashida_nolinebreaks_outline9_szcs_exports() {
+    // Official (t467u): low/highKashida + thaiDistribute ≡ left; noLineBreaks*
+    // on/off ≡ omitted; outlineLvl 9 ≡ omitted; szCs≠sz with cs off ≡ omitted;
+    // pgNumType chapStyle with decimal ≡ omitted. Non-decimal fmt stays NI.
+    let src = create_text("t467-src", "Hello");
+    let plain = inject_run_rpr(&src, "t467-plain", r#"<w:sz w:val="22"/>"#, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, ppr) in [
+        ("lowKashida", r#"<w:jc w:val="lowKashida"/>"#),
+        ("highKashida", r#"<w:jc w:val="highKashida"/>"#),
+        ("thaiDistribute", r#"<w:jc w:val="thaiDistribute"/>"#),
+        ("noLineBreaksKana-0", r#"<w:noLineBreaksKana w:val="0"/>"#),
+        ("noLineBreaksKana-1", r#"<w:noLineBreaksKana w:val="1"/>"#),
+        ("noLineBreaksAfter-0", r#"<w:noLineBreaksAfter w:val="0"/>"#),
+        ("noLineBreaksAfter-1", r#"<w:noLineBreaksAfter w:val="1"/>"#),
+        ("outlineLvl-9", r#"<w:outlineLvl w:val="9"/>"#),
+    ] {
+        let doc = inject_ppr_child(&src, &format!("t467-{tag}"), ppr);
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} typo-identical to plain");
+    }
+    let left = inject_ppr_child(&src, "t467-left", r#"<w:jc w:val="left"/>"#);
+    let (_, _, left_rgb) = decode_png(&export(&left, "page:1").unwrap());
+    let low = inject_ppr_child(&src, "t467-low-vs-left", r#"<w:jc w:val="lowKashida"/>"#);
+    let (_, _, low_rgb) = decode_png(&export(&low, "page:1").unwrap());
+    assert_eq!(low_rgb, left_rgb, "lowKashida ≡ left");
+    let szcs = inject_run_rpr(
+        &src,
+        "t467-szcs20",
+        r#"<w:sz w:val="22"/><w:szCs w:val="20"/>"#,
+        "Hello",
+    );
+    let (_, _, got) = decode_png(&export(&szcs, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "szCs≠sz with cs off ≡ plain");
+    let chap = rewrite_document_xml(&src, "t467-chapStyle", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!(
+            "{}{}{}",
+            &xml[..at],
+            r#"<w:pgNumType w:fmt="decimal" w:chapStyle="1"/>"#,
+            &xml[at..]
+        )
+    });
+    let (_, _, got) = decode_png(&export(&chap, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "chapStyle ≡ plain");
+    let roman = rewrite_document_xml(&src, "t467-ni-roman", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!(
+            "{}{}{}",
+            &xml[..at],
+            r#"<w:pgNumType w:fmt="lowerRoman"/>"#,
+            &xml[at..]
+        )
+    });
+    assert_eq!(
+        export(&roman, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "non-decimal pgNumType fmt stays NI"
+    );
+}
+

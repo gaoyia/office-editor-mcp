@@ -2197,9 +2197,12 @@ pub(super) fn parse_style_ppr_jc(ppr: &Element, bits: &mut CellStyleBits) -> Res
 pub(super) fn parse_jc_val(val: &str) -> Result<AlignPara, Error> {
     match val {
         "left" | "start" => Ok(AlignPara::Left),
-        // Official ExportAsFixedFormat (t466u): mediumKashida on short Latin
-        // Hello is zero-px vs left/omitted; map to Left, no invent.
-        "mediumKashida" => Ok(AlignPara::Left),
+        // Official ExportAsFixedFormat (t466u/t467u): medium/low/highKashida
+        // and thaiDistribute on short Latin Hello are zero-px vs left; map to
+        // Left, no invent.
+        "mediumKashida" | "lowKashida" | "highKashida" | "thaiDistribute" => {
+            Ok(AlignPara::Left)
+        }
         "center" => Ok(AlignPara::Center),
         "right" | "end" => Ok(AlignPara::Right),
         "both" => Ok(AlignPara::Both),

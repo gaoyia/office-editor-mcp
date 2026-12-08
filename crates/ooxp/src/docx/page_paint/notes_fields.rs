@@ -668,7 +668,9 @@ pub(super) fn parse_plain_ppr(
                     }
                     seen_val = true;
                     let n: i64 = value.parse().map_err(|_| unsupported())?;
-                    if !(0..=8).contains(&n) {
+                    // Official (t467u): outlineLvl 0..=9 ≡ omitted on Hello
+                    // (ECMA ST_DecimalNumber 0-9); was 0..=8 only.
+                    if !(0..=9).contains(&n) {
                         return Err(unsupported());
                     }
                 }
@@ -702,6 +704,11 @@ pub(super) fn parse_plain_ppr(
                 }
             }
             "suppressAutoHyphens" | "suppressLineNumbers" | "suppressOverlap" => {
+                let _ = parse_on_off(child, true)?;
+            }
+            // Official (t467u): noLineBreaksKana/After on|off ≡ omitted on
+            // Latin Hello @96 — East Asian line-break controls do not paint.
+            "noLineBreaksKana" | "noLineBreaksAfter" => {
                 let _ = parse_on_off(child, true)?;
             }
             "mirrorIndents" => {
@@ -1403,11 +1410,9 @@ pub(super) fn parse_plain_rpr(
                 *italic_set = true;
             }
         }
-        if let Some(other) = sz_cs {
-            if other != *sz {
-                return Err(unsupported());
-            }
-        }
+        // Official (t467u): with cs off, szCs is ignored (szCs=20 + sz=22 ≡
+        // plain). Accept any measured szCs as a no-op; do not invent cs packing.
+        let _ = sz_cs;
     }
     if *vert_align != VertAlign::Baseline {
         if matches!(*vert_align, VertAlign::Super | VertAlign::Sub) {

@@ -951,6 +951,15 @@ pub(super) fn sect_page_start_or(sect: &Element, fallback: i64) -> Result<i64, E
                     return Err(unsupported());
                 }
             }
+            // Official (t467u, Hello without PAGE): chapStyle is zero-px vs
+            // omitted; accept non-neg int as no-op. Non-decimal fmt stays NI
+            // (would invent wrong PAGE marks when a PAGE field is present).
+            "chapStyle" => {
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n < 0 {
+                    return Err(unsupported());
+                }
+            }
             _ => return Err(unsupported()),
         }
     }
