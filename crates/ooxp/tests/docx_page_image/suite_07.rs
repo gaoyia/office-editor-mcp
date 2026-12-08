@@ -5631,3 +5631,30 @@ pub(super) fn demo_word_empty_ole_fldchar_hyperlink_omath_exports() {
     let (_, _, got) = decode_png(&export(&hl, "page:1").unwrap());
     assert_eq!(got, plain_rgb, "hyperlink no-attrs ≡ plain");
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_fldchar_begin_and_ptab_exports() {
+    // Official (t493): fldChar begin with no instr before Hello is ignored;
+    // ptab alignment=left relativeTo=margin leader=none ≡ omitted.
+    let src = create_text("t493-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let begin = rewrite_document_xml(&src, "t493-fldchar-begin", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:fldChar w:fldCharType="begin"/><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&begin, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "fldChar begin alone ≡ plain");
+    let ptab = rewrite_document_xml(&src, "t493-ptab", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:ptab w:alignment="left" w:relativeTo="margin" w:leader="none"/><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&ptab, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "ptab left/margin/none ≡ plain");
+}

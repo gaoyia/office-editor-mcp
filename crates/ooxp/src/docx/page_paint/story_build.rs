@@ -1606,12 +1606,22 @@ pub(super) fn push_para_parts_with_fields(
                             }
                         }
                         "t" => {
-                            if let Some((_, in_result, cached)) = open.as_mut() {
-                                handled_field = true;
+                            if let Some((instr, in_result, cached)) = open.as_mut() {
                                 if !*in_result {
-                                    return Err(unsupported());
+                                    // Official (t493): fldChar begin with no instrText
+                                    // before body text is ignored — Hello paints as plain.
+                                    if instr.is_empty() {
+                                        open = None;
+                                        handled_field = false;
+                                        saw_text = true;
+                                        pending_text.push_str(&element_text(grandchild));
+                                    } else {
+                                        return Err(unsupported());
+                                    }
+                                } else {
+                                    handled_field = true;
+                                    cached.push_str(&element_text(grandchild));
                                 }
-                                cached.push_str(&element_text(grandchild));
                             } else {
                                 saw_text = true;
                                 pending_text.push_str(&element_text(grandchild));
@@ -2008,6 +2018,8 @@ pub(super) fn push_para_parts_with_fields(
                         // Official (t491): bare annotationRef beside Hello ≡ omitted
                         // (no comment chrome on a short Latin Hello).
                         "annotationRef" => accept_empty_mark(grandchild)?,
+                        // Official (t493): ptab left/margin/none beside Hello ≡ omitted.
+                        "ptab" => accept_ptab_noop(grandchild)?,
                         // Official (t492): empty object ≡ omitted beside Hello.
                         "object" => accept_empty_ole_like(grandchild)?,
                         "sym" => return Err(unsupported()),
@@ -2257,6 +2269,7 @@ pub(super) fn push_run_parts(
             // Official (t491): empty instrText/delInstrText / bare annotationRef ≡ omitted.
             "instrText" | "delInstrText" => accept_empty_instr_like(child)?,
             "annotationRef" => accept_empty_mark(child)?,
+            "ptab" => accept_ptab_noop(child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -2761,6 +2774,29 @@ pub(super) fn accept_fld_char_orphan(el: &Element) -> Result<(), Error> {
         Some("separate") | Some("end") => Ok(()),
         _ => Err(unsupported()),
     }
+}
+
+/// Official ExportAsFixedFormat (t493): `ptab` alignment=left relativeTo=margin
+/// leader=none beside Hello is zero-px vs omitted on a short Latin Hello.
+pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut alignment = None;
+    let mut relative = None;
+    let mut leader = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "alignment" => alignment = Some(value.as_str()),
+            "relativeTo" => relative = Some(value.as_str()),
+            "leader" => leader = Some(value.as_str()),
+            _ => return Err(unsupported()),
+        }
+    }
+    if alignment != Some("left") || relative != Some("margin") || leader != Some("none") {
+        return Err(unsupported());
+    }
+    Ok(())
 }
 pub(super) fn accept_headers_noop(el: &Element) -> Result<(), Error> {
     // Official headers (omitted val, empty val, or val=h1) on a short
