@@ -759,6 +759,12 @@ fn fade_alpha(t: f64, effect: &Reflection) -> f64 {
 /// official dark>5 span past the shape was ~15px vs library ~21px with radius=blur_px;
 /// half radius brings the falloff near official without inventing a kernel. Soft-edge
 /// keeps its own radius mapping.
+/// Pad the outerShdw temp buffer by passes*radius so the cascaded box kernel is
+/// not clipped at the buffer edge (measured: pad=radius cut lib to 0 while
+/// official still had dark 1–14). Keep two passes — three overshoots dark>5 span
+/// past the half-radius mapping already tuned to official.
+const OUTER_SHADOW_BLUR_PASSES: i32 = 2;
+
 fn shadow_blur_radius_px(blur_px: f64) -> i32 {
     if blur_px > 0.5 {
         (blur_px * 0.5).round().max(1.0) as i32
@@ -806,10 +812,11 @@ pub(crate) fn paint_outer_shadow(
         );
         return;
     }
-    let bx0 = x0 + ox - radius;
-    let by0 = y0 + oy - radius;
-    let bx1 = x1 + ox + radius;
-    let by1 = y1 + oy + radius;
+    let pad = radius * OUTER_SHADOW_BLUR_PASSES;
+    let bx0 = x0 + ox - pad;
+    let by0 = y0 + oy - pad;
+    let bx1 = x1 + ox + pad;
+    let by1 = y1 + oy + pad;
     let bw = bx1 - bx0;
     let bh = by1 - by0;
     if bw <= 0 || bh <= 0 {
@@ -838,7 +845,7 @@ pub(crate) fn paint_outer_shadow(
         }
     }
     if radius > 0 {
-        shadow_a = box_blur_approx(bw as u32, bh as u32, &shadow_a, radius);
+        shadow_a = box_blur_approx_passes(bw as u32, bh as u32, &shadow_a, radius, OUTER_SHADOW_BLUR_PASSES as u32);
     }
     let color = [
         f64::from(shadow.color[0]),
@@ -985,9 +992,13 @@ fn read_soft_edge(node: &Element) -> Result<SoftEdge, Error> {
 }
 
 fn soft_radius_px(dpi: RenderDpi, rad_emu: f64) -> i32 {
+    // Official softEdge erodes the solid fill core further than a 1:1 EMU→px
+    // box radius (measured rad=76200≈8px: lib solid inset ~6px, official ~9px).
+    // Scale 1.4× (integer R=11) matches official solid-core end bbox and fill
+    // count; keep the inward-only silhouette gate (no outward halo).
     let rad_px = dpi.emu_to_px_f(rad_emu).max(0.0).min(64.0);
     if rad_px > 0.5 {
-        rad_px.round().max(1.0) as i32
+        (rad_px * 1.4).round().max(1.0) as i32
     } else {
         0
     }
@@ -1077,9 +1088,19 @@ pub(crate) fn paint_soft_edge(
 }
 
 fn box_blur_approx(w: u32, h: u32, src: &[f32], radius: i32) -> Vec<f32> {
-    // 两次方框模糊近似高斯。接近即可，不是官方核的唯一锁定。
-    let once = box_blur_pass(w, h, src, radius);
-    box_blur_pass(w, h, &once, radius)
+    // Soft-edge keeps two passes (inward silhouette gate already matches official).
+    box_blur_approx_passes(w, h, src, radius, 2)
+}
+
+fn box_blur_approx_passes(w: u32, h: u32, src: &[f32], radius: i32, passes: u32) -> Vec<f32> {
+    // Cascaded axis-aligned box passes. OuterShdw uses two with pad=2*radius so
+    // faint far tails are not clipped by the temp buffer.
+    let mut cur = src.to_vec();
+    let n = passes.max(1);
+    for _ in 0..n {
+        cur = box_blur_pass(w, h, &cur, radius);
+    }
+    cur
 }
 
 fn box_blur_pass(w: u32, h: u32, src: &[f32], radius: i32) -> Vec<f32> {
@@ -1665,10 +1686,11 @@ fn paint_outer_shadow_transformed(
         max_x = max_x.max(dx);
         max_y = max_y.max(dy);
     }
-    let bx0 = min_x.floor() as i32 + ox - 1 - radius;
-    let by0 = min_y.floor() as i32 + oy - 1 - radius;
-    let bx1 = max_x.ceil() as i32 + ox + 1 + radius;
-    let by1 = max_y.ceil() as i32 + oy + 1 + radius;
+    let pad = radius * OUTER_SHADOW_BLUR_PASSES;
+    let bx0 = min_x.floor() as i32 + ox - 1 - pad;
+    let by0 = min_y.floor() as i32 + oy - 1 - pad;
+    let bx1 = max_x.ceil() as i32 + ox + 1 + pad;
+    let by1 = max_y.ceil() as i32 + oy + 1 + pad;
     let bw = bx1 - bx0;
     let bh = by1 - by0;
     if bw <= 0 || bh <= 0 {
@@ -1714,7 +1736,7 @@ fn paint_outer_shadow_transformed(
         }
     }
     if radius > 0 {
-        shadow_a = box_blur_approx(bw as u32, bh as u32, &shadow_a, radius);
+        shadow_a = box_blur_approx_passes(bw as u32, bh as u32, &shadow_a, radius, OUTER_SHADOW_BLUR_PASSES as u32);
     }
     let color = [
         f64::from(shadow.color[0]),
