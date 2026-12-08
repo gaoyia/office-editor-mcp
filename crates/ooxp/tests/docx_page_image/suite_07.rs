@@ -5258,3 +5258,46 @@ pub(super) fn demo_word_kashida_nolinebreaks_outline9_szcs_exports() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_footnote_numfmt_export_aliases() {
+    // Official (t468u/t469/t470): sect footnotePr numFmt bullet|hex ≡ decimal
+    // paint; russianLower|russianUpper ≡ lowerLetter|upperLetter. Without
+    // footnotes the Pr alone is typo-identical to plain. aiueo stays NI.
+    let src = create_text("t470-src", "Hello");
+    let plain = inject_run_rpr(&src, "t470-plain", r#"<w:sz w:val="22"/>"#, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, fmt) in [
+        ("bullet", "bullet"),
+        ("hex", "hex"),
+        ("russianLower", "russianLower"),
+        ("russianUpper", "russianUpper"),
+        ("decimal", "decimal"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t470-pr-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!(
+                "{}{}{}",
+                &xml[..at],
+                format!(r#"<w:footnotePr><w:numFmt w:val="{fmt}"/></w:footnotePr>"#),
+                &xml[at..]
+            )
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "footnotePr {tag} without notes ≡ plain");
+    }
+    let aiueo = rewrite_document_xml(&src, "t470-pr-aiueo", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!(
+            "{}{}{}",
+            &xml[..at],
+            r#"<w:footnotePr><w:numFmt w:val="aiueo"/></w:footnotePr>"#,
+            &xml[at..]
+        )
+    });
+    assert_eq!(
+        export(&aiueo, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "aiueo numFmt stays NI"
+    );
+}

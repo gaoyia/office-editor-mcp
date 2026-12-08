@@ -2178,14 +2178,27 @@ pub(super) fn note_fmt(plan: &NotePlan, kind: super::super::para::NoteKind) -> &
     }
 }
 
+/// Official ExportAsFixedFormat (t469/t470): bullet|hex paint as decimal;
+/// russianLower|russianUpper paint as lowerLetter|upperLetter. Other ST_NumberFormat
+/// values differ on the page and stay NI until uniquely locked.
+pub(super) fn note_fmt_canonical(fmt: &str) -> Option<&'static str> {
+    Some(match fmt {
+        "decimal" | "bullet" | "hex" => "decimal",
+        "lowerRoman" => "lowerRoman",
+        "upperRoman" => "upperRoman",
+        "lowerLetter" | "russianLower" => "lowerLetter",
+        "upperLetter" | "russianUpper" => "upperLetter",
+        "chicago" => "chicago",
+        _ => return None,
+    })
+}
+
 pub(super) fn note_fmt_is_supported(fmt: &str) -> bool {
-    matches!(
-        fmt,
-        "decimal" | "lowerRoman" | "upperRoman" | "lowerLetter" | "upperLetter" | "chicago"
-    )
+    note_fmt_canonical(fmt).is_some()
 }
 
 pub(super) fn format_note_number(n: u32, fmt: &str) -> Result<String, Error> {
+    let fmt = note_fmt_canonical(fmt).ok_or_else(unsupported)?;
     match fmt {
         "decimal" => Ok(n.to_string()),
         "lowerRoman" => to_roman(n, false).ok_or_else(unsupported),
@@ -2341,9 +2354,10 @@ pub(super) fn load_note_settings(
             pos = Some(v.to_string());
         }
     }
-    if !note_fmt_is_supported(&fmt) {
+    let Some(canon) = note_fmt_canonical(&fmt) else {
         return Err(unsupported());
-    }
+    };
+    fmt = canon.to_string();
     if let Some(restart) = pos.as_deref() {
         let _ = restart;
     }
