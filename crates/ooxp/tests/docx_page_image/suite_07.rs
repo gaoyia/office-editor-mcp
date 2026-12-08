@@ -4810,3 +4810,173 @@ pub(super) fn demo_word_underline_theme_color_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_border_shadow_frame_noop_exports() {
+    // Official ExportAsFixedFormat (t461u): border attr shadow=0|false|off and
+    // frame=0|1|false|true|off|on are zero-px vs omitted on run bdr / pBdr /
+    // pgBorders / tblBorders. shadow=1|true|on paints → stay NI.
+    let src = create_text("bdr-sf-src", "Hello");
+    let plain_rpr = r#"<w:sz w:val="22"/><w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#;
+    let plain = inject_run_rpr(&src, "bdr-sf-plain", plain_rpr, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, extra) in [
+        ("shadow0", r#" w:shadow="0""#),
+        ("shadow-false", r#" w:shadow="false""#),
+        ("shadow-off", r#" w:shadow="off""#),
+        ("frame0", r#" w:frame="0""#),
+        ("frame1", r#" w:frame="1""#),
+        ("frame-true", r#" w:frame="true""#),
+        ("frame-false", r#" w:frame="false""#),
+        ("shadow0-frame0", r#" w:shadow="0" w:frame="0""#),
+    ] {
+        let rpr = format!(
+            r#"<w:sz w:val="22"/><w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#
+        );
+        let doc = inject_run_rpr(&src, &format!("bdr-sf-{tag}"), &rpr, "Hello");
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "run bdr {tag} typo-identical to plain");
+    }
+    for (tag, extra) in [("shadow1", r#" w:shadow="1""#), ("shadow-true", r#" w:shadow="true""#)]
+    {
+        let rpr = format!(
+            r#"<w:sz w:val="22"/><w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#
+        );
+        let doc = inject_run_rpr(&src, &format!("bdr-sf-ni-{tag}"), &rpr, "Hello");
+        assert_eq!(
+            export(&doc, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "run bdr {tag} stays NI"
+        );
+    }
+
+    fn side4(extra: &str) -> String {
+        format!(
+            concat!(
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#,
+            ),
+            extra = extra
+        )
+    }
+    let pbdr_plain = format!("<w:pBdr>{}</w:pBdr>", side4(""));
+    let pbdr_doc = inject_ppr_child(&src, "pbdr-sf-plain", &pbdr_plain);
+    let (_, _, pbdr_rgb) = decode_png(&export(&pbdr_doc, "page:1").unwrap());
+    for (tag, extra) in [
+        ("shadow0", r#" w:shadow="0""#),
+        ("frame0", r#" w:frame="0""#),
+        ("frame1", r#" w:frame="1""#),
+    ] {
+        let xml = format!("<w:pBdr>{}</w:pBdr>", side4(extra));
+        let doc = inject_ppr_child(&src, &format!("pbdr-sf-{tag}"), &xml);
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, pbdr_rgb, "pBdr {tag} typo-identical to plain");
+    }
+    let pbdr_ni = format!("<w:pBdr>{}</w:pBdr>", side4(r#" w:shadow="1""#));
+    let doc = inject_ppr_child(&src, "pbdr-sf-ni-shadow1", &pbdr_ni);
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "pBdr shadow=1 stays NI"
+    );
+
+    fn pg_side4(extra: &str) -> String {
+        format!(
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="24" w:space="24" w:color="auto"{extra}/>"#,
+                r#"<w:left w:val="single" w:sz="24" w:space="24" w:color="auto"{extra}/>"#,
+                r#"<w:bottom w:val="single" w:sz="24" w:space="24" w:color="auto"{extra}/>"#,
+                r#"<w:right w:val="single" w:sz="24" w:space="24" w:color="auto"{extra}/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            extra = extra
+        )
+    }
+    let pgb_plain = pg_side4("");
+    let pgb_doc = rewrite_document_xml(&src, "pgb-sf-plain", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!("{}{}{}", &xml[..at], pgb_plain, &xml[at..])
+    });
+    let (_, _, pgb_rgb) = decode_png(&export(&pgb_doc, "page:1").unwrap());
+    for (tag, extra) in [
+        ("shadow0", r#" w:shadow="0""#),
+        ("frame1", r#" w:frame="1""#),
+    ] {
+        let block = pg_side4(extra);
+        let doc = rewrite_document_xml(&src, &format!("pgb-sf-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], block, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, pgb_rgb, "pgBorders {tag} typo-identical to plain");
+    }
+    let pgb_ni = pg_side4(r#" w:shadow="1""#);
+    let doc = rewrite_document_xml(&src, "pgb-sf-ni-shadow1", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!("{}{}{}", &xml[..at], pgb_ni, &xml[at..])
+    });
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "pgBorders shadow=1 stays NI"
+    );
+
+    let tbl_src = create_table("tbl-sf-src", vec![vec!["Hello"]]);
+    // Clear any default borders then set single.
+    let tbl_plain_xml = concat!(
+        r#"<w:tblBorders>"#,
+        r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+        r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+        r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+        r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+        r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+        r#"</w:tblBorders>"#,
+    );
+    let tbl_plain = rewrite_document_xml(&tbl_src, "tbl-sf-plain", |xml| {
+        xml.replacen("</w:tblPr>", &format!("{tbl_plain_xml}</w:tblPr>"), 1)
+    });
+    let (_, _, tbl_rgb) = decode_png(&export(&tbl_plain, "page:1").unwrap());
+    for (tag, extra) in [
+        ("shadow0", r#" w:shadow="0""#),
+        ("frame1", r#" w:frame="1""#),
+    ] {
+        let block = format!(
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="auto"{extra}/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="auto"{extra}/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="auto"{extra}/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="auto"{extra}/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            extra = extra
+        );
+        let doc = rewrite_document_xml(&tbl_src, &format!("tbl-sf-{tag}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("{block}</w:tblPr>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, tbl_rgb, "tblBorders {tag} typo-identical to plain");
+    }
+    let tbl_ni = concat!(
+        r#"<w:tblBorders>"#,
+        r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="auto" w:shadow="1"/>"#,
+        r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="auto" w:shadow="1"/>"#,
+        r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="auto" w:shadow="1"/>"#,
+        r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="auto" w:shadow="1"/>"#,
+        r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+        r#"</w:tblBorders>"#,
+    );
+    let doc = rewrite_document_xml(&tbl_src, "tbl-sf-ni-shadow1", |xml| {
+        xml.replacen("</w:tblPr>", &format!("{tbl_ni}</w:tblPr>"), 1)
+    });
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "tblBorders shadow=1 stays NI"
+    );
+}
+

@@ -1473,6 +1473,18 @@ pub(super) fn parse_run_bdr(
             "themeColor" => theme_color = Some(value.as_str()),
             "themeTint" => theme_tint = Some(value.as_str()),
             "themeShade" => theme_shade = Some(value.as_str()),
+            // Official ExportAsFixedFormat (t461u): shadow=0|false|off ≡ omitted
+            // (zero-px on run bdr / pBdr / pgBorders / tblBorders). shadow=1|true|on
+            // paints a drop shadow → stay NI. frame=0|1|false|true|off|on ≡ omitted
+            // on the same measured Hello fixtures (zero-px); accept all as no-op.
+            "shadow" => match value.as_str() {
+                "0" | "false" | "off" => {}
+                _ => return Err(unsupported()),
+            },
+            "frame" => match value.as_str() {
+                "0" | "1" | "false" | "true" | "off" | "on" => {}
+                _ => return Err(unsupported()),
+            },
             _ => return Err(unsupported()),
         }
     }
