@@ -1967,6 +1967,10 @@ pub(super) fn push_para_parts_with_fields(
                             has_soft_hyphen = true;
                         }
                         "lastRenderedPageBreak" => ignore_last_rendered_page_break(grandchild)?,
+                        // Official (t480/t481): empty delText beside Hello is
+                        // zero-px vs omitted (Word rejects non-empty delText
+                        // without a del wrapper). Accept empty only.
+                        "delText" => accept_empty_del_text(grandchild)?,
                         "sym" | "object" => return Err(unsupported()),
                         _ => return Err(unsupported()),
                     }
@@ -2204,6 +2208,8 @@ pub(super) fn push_run_parts(
             }
             "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" | "object" | "pict"
             | "fldChar" | "instrText" => return Err(unsupported()),
+            // Official (t480/t481): empty delText is a no-op vs omitted.
+            "delText" => accept_empty_del_text(child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -2645,6 +2651,23 @@ pub(super) fn accept_named_wrapper(el: &Element, required: &[&str]) -> Result<()
     Ok(())
 }
 
+/// Official ExportAsFixedFormat (t481): empty `w:delText` next to visible `w:t`
+/// is typo-identical to omitted. Non-empty delText without a del wrapper is
+/// rejected by Word; do not invent omission of non-empty deleted text here.
+pub(super) fn accept_empty_del_text(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    for (name, _) in el.attrs.iter() {
+        if local_of(name) != "space" {
+            return Err(unsupported());
+        }
+    }
+    if !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    Ok(())
+}
 pub(super) fn accept_headers_noop(el: &Element) -> Result<(), Error> {
     // Official headers (omitted val, empty val, or val=h1) on a short
     // one-cell Hello table is a no-op. Accessibility header packing is

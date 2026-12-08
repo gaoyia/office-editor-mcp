@@ -786,7 +786,10 @@ pub(super) fn parse_plain_cell(
                             });
                         }
                         "tcBorders" => borders = Some(parse_cell_borders(p, Some((pkg, doc_part)))?),
-                        "tcMar" => return Err(unsupported()),
+                        // Official (t484/t485): empty tcMar, or top/bottom/right
+                        // dxa=0 without a left child, is zero-px vs omitted on a
+                        // short one-cell Hello. left=0 (or any left) paints → NI.
+                        "tcMar" => accept_tc_mar_noop(p)?,
                         "noWrap" => {
                             // Official on or off is a no-op on a short unwrapped
                             // one-cell Hello. Wrap packing when a line would wrap
@@ -2101,6 +2104,43 @@ pub(super) fn apply_style_definition(
     Ok(())
 }
 
+/// Official ExportAsFixedFormat (t485): `tcMar` with no `left`/`start`/`end`
+/// child and only zero dxa top/bottom/right (or empty) is typo-identical to
+/// omitted on a short one-cell Hello. A `left` side — even 0 — paints and
+/// stays NI until uniquely locked.
+pub(super) fn accept_tc_mar_noop(el: &Element) -> Result<(), Error> {
+    if !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    for child in el.element_children() {
+        match child.local_name() {
+            "top" | "bottom" | "right" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut w = None;
+                let mut ty = None;
+                for (name, value) in child.attrs.iter() {
+                    match local_of(name) {
+                        "w" => w = Some(value.as_str()),
+                        "type" => ty = Some(value.as_str()),
+                        _ => return Err(unsupported()),
+                    }
+                }
+                if ty != Some("dxa") {
+                    return Err(unsupported());
+                }
+                let n: i64 = w.ok_or_else(unsupported)?.parse().map_err(|_| unsupported())?;
+                if n != 0 {
+                    return Err(unsupported());
+                }
+            }
+            "left" | "start" | "end" => return Err(unsupported()),
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
 pub(super) fn accept_style_meta(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
