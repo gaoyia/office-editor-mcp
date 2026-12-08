@@ -1783,6 +1783,44 @@ pub(super) fn pg_borders_all_nil(el: &Element) -> bool {
     seen.iter().all(|&ok| ok)
 }
 
+/// Official ExportAsFixedFormat (t476/t478): `lnNumType` with omitted or
+/// countBy=0 draws no line numbers on Hello. restart/distance alone do not
+/// invent marks when countBy is zero. countBy>=1 stays non-plain.
+pub(super) fn sect_ln_num_type_is_plain(el: &Element) -> bool {
+    if el.element_children().next().is_some() {
+        return false;
+    }
+    let mut count_by: Option<i64> = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "countBy" => {
+                let Ok(n) = value.parse::<i64>() else {
+                    return false;
+                };
+                if n < 0 {
+                    return false;
+                }
+                count_by = Some(n);
+            }
+            "restart" => match value.as_str() {
+                "newPage" | "newSection" | "continuous" => {}
+                _ => return false,
+            },
+            "distance" => {
+                if value.parse::<i64>().ok().filter(|&n| n >= 0).is_none() {
+                    return false;
+                }
+            }
+            "start" => {
+                if value.parse::<i64>().ok().filter(|&n| n >= 0).is_none() {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    matches!(count_by.unwrap_or(0), 0)
+}
 pub(super) fn sect_is_plain(
     sect: &Element,
     _has_text: bool,
@@ -1825,6 +1863,9 @@ pub(super) fn sect_is_plain(
                 matches!(ty.unwrap_or("default"), "default")
             }
             "footnotePr" | "endnotePr" => sect_note_pr_is_plain(child),
+            // Official (t476/t478): empty lnNumType or countBy=0 (+restart/distance)
+            // is zero-px vs omitted (no line numbers). countBy>=1 paints → stay NI.
+            "lnNumType" => sect_ln_num_type_is_plain(child),
             "sectPrChange" => sect_pr_change_is_plain(child),
             "pgBorders" => parse_pg_borders(child, theme).is_ok(),
             _ => false,

@@ -2294,9 +2294,11 @@ pub(super) fn sect_note_pr_is_plain(pr: &Element) -> bool {
             child.attr_local("val").unwrap_or("continuous"),
             "continuous"
         ),
+        // Official (t477): endnote pos=sectEnd ≡ docEnd on a single-section
+        // Hello with an endnote (ExportAsFixedFormat zero-px). Accept.
         "pos" => matches!(
             child.attr_local("val"),
-            None | Some("pageBottom") | Some("docEnd")
+            None | Some("pageBottom") | Some("docEnd") | Some("sectEnd")
         ),
         "footnote" | "endnote" => true,
         _ => false,
@@ -2364,9 +2366,9 @@ pub(super) fn load_note_settings(
     if let Some(pos) = pos.as_deref() {
         match (kind, pos) {
             (super::super::para::NoteKind::Footnote, "pageBottom") => {}
-            (super::super::para::NoteKind::Endnote, "docEnd") => {}
-            (super::super::para::NoteKind::Footnote, "beneathText")
-            | (super::super::para::NoteKind::Endnote, "sectEnd") => {
+            // Official (t477): sectEnd ≡ docEnd for endnotes on Export PDF.
+            (super::super::para::NoteKind::Endnote, "docEnd" | "sectEnd") => {}
+            (super::super::para::NoteKind::Footnote, "beneathText") => {
                 return Err(unsupported());
             }
             (_, "pageBottom" | "docEnd") => {}

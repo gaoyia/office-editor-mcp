@@ -5343,3 +5343,56 @@ pub(super) fn demo_word_cols_sep_and_chapsep_exports() {
         assert_eq!(got, plain_rgb, "{tag} ≡ plain");
     }
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_lnnum0_and_endnote_sectend_exports() {
+    // Official (t476/t478): empty lnNumType or countBy=0 (+restart/distance) ≡
+    // omitted (no line numbers). countBy=1 paints and stays NI.
+    // Official (t477): endnotePr pos=sectEnd ≡ docEnd / plain without notes;
+    // with endnotes Export paints sectEnd as docEnd.
+    let src = create_text("t478-src", "Hello");
+    let plain = inject_run_rpr(&src, "t478-plain", r#"<w:sz w:val="22"/>"#, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, frag) in [
+        ("lnNum-empty", r#"<w:lnNumType/>"#),
+        ("lnNum-countBy0", r#"<w:lnNumType w:countBy="0"/>"#),
+        (
+            "lnNum-countBy0-restart",
+            r#"<w:lnNumType w:countBy="0" w:restart="newPage"/>"#,
+        ),
+        (
+            "lnNum-countBy0-dist",
+            r#"<w:lnNumType w:countBy="0" w:distance="720"/>"#,
+        ),
+        (
+            "endnote-sectEnd",
+            r#"<w:endnotePr><w:pos w:val="sectEnd"/></w:endnotePr>"#,
+        ),
+        (
+            "endnote-docEnd",
+            r#"<w:endnotePr><w:pos w:val="docEnd"/></w:endnotePr>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t478-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], frag, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let painted = rewrite_document_xml(&src, "t478-lnNum1", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!(
+            "{}{}{}",
+            &xml[..at],
+            r#"<w:lnNumType w:countBy="1"/>"#,
+            &xml[at..]
+        )
+    });
+    assert_eq!(
+        export(&painted, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "lnNumType countBy=1 stays NI"
+    );
+}
