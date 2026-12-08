@@ -972,6 +972,10 @@ pub(super) fn parse_plain_rpr(
                 let _ = parse_on_off(child, true)?;
             }
             "effect" => {
+                // Official ExportAsFixedFormat (t464u): ST_TextEffect vals
+                // none|blinkBackground|lights|antsBlack|antsRed|shimmer|sparkle
+                // are all zero-px vs omitted (animated screen effects do not
+                // paint into the fixed PDF). Accept as no-ops; no invent.
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
@@ -984,8 +988,15 @@ pub(super) fn parse_plain_rpr(
                         return Err(unsupported());
                     }
                     seen_val = true;
-                    if value != "none" {
-                        return Err(unsupported());
+                    match value.as_str() {
+                        "none"
+                        | "blinkBackground"
+                        | "lights"
+                        | "antsBlack"
+                        | "antsRed"
+                        | "shimmer"
+                        | "sparkle" => {}
+                        _ => return Err(unsupported()),
                     }
                 }
                 if !seen_val {
@@ -1209,6 +1220,49 @@ pub(super) fn parse_plain_rpr(
                     if highlight.is_none() {
                         *highlight = Some(color);
                     }
+                }
+            }
+            "position" => {
+                // Official ExportAsFixedFormat (t464u): w:position any measured
+                // signed half-point val (0|±2|±20|±100) is byte-identical to
+                // omitted on Latin Hello @96 — fixed export ignores raised/
+                // lowered text. Accept integer val as no-op; no invent.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let _: i64 = value.parse().map_err(|_| unsupported())?;
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "kern" => {
+                // Official: w:kern is the half-point size threshold above which
+                // pair-kerning applies. kern=0 disables (≡ omitted, t464u).
+                // kern<=sz paints (kern=2 @ sz=44 → 1671 px); kern>sz is a
+                // no-op but needs sz ordering — stay NI except kern=0.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let n: i64 = value.parse().map_err(|_| unsupported())?;
+                    if n != 0 {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
                 }
             }
             "oMath" => {

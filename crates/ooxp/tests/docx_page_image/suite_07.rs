@@ -5051,3 +5051,44 @@ pub(super) fn demo_page_borders_display_all_zorder_noop_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_effect_position_kern0_noop_exports() {
+    // Official ExportAsFixedFormat (t464u): all ST_TextEffect vals and any
+    // measured w:position half-points are byte-identical to omitted; w:kern=0
+    // disables pair-kerning (≡ omitted). kern=2@sz=44 paints → stay NI.
+    let src = create_text("fx-pos-src", "Hello");
+    let plain = inject_run_rpr(&src, "fx-pos-plain", r#"<w:sz w:val="22"/>"#, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, rpr) in [
+        ("effect-none", r#"<w:sz w:val="22"/><w:effect w:val="none"/>"#),
+        ("effect-antsBlack", r#"<w:sz w:val="22"/><w:effect w:val="antsBlack"/>"#),
+        ("effect-antsRed", r#"<w:sz w:val="22"/><w:effect w:val="antsRed"/>"#),
+        ("effect-blinkBackground", r#"<w:sz w:val="22"/><w:effect w:val="blinkBackground"/>"#),
+        ("effect-lights", r#"<w:sz w:val="22"/><w:effect w:val="lights"/>"#),
+        ("effect-shimmer", r#"<w:sz w:val="22"/><w:effect w:val="shimmer"/>"#),
+        ("effect-sparkle", r#"<w:sz w:val="22"/><w:effect w:val="sparkle"/>"#),
+        ("position-0", r#"<w:sz w:val="22"/><w:position w:val="0"/>"#),
+        ("position-20", r#"<w:sz w:val="22"/><w:position w:val="20"/>"#),
+        ("position--20", r#"<w:sz w:val="22"/><w:position w:val="-20"/>"#),
+        ("position-100", r#"<w:sz w:val="22"/><w:position w:val="100"/>"#),
+        ("kern-0", r#"<w:sz w:val="22"/><w:kern w:val="0"/>"#),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("fx-pos-{tag}"), rpr, "Hello");
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} typo-identical to plain");
+    }
+    // Official kern=2 @ sz=22 (threshold 1pt < 11pt face) paints on Hello.
+    let ni = inject_run_rpr(
+        &src,
+        "fx-pos-ni-kern2",
+        r#"<w:sz w:val="22"/><w:kern w:val="2"/>"#,
+        "Hello",
+    );
+    assert_eq!(
+        export(&ni, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "kern threshold<=sz stays NI"
+    );
+}
+
