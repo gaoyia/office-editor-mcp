@@ -3845,6 +3845,9 @@ pub(super) fn demo_word_run_bdr_exports() {
             ("val-dotDotDash", r#"<w:bdr w:val="dotDotDash" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("val-dotDash-sz8", r#"<w:bdr w:val="dotDash" w:sz="8" w:space="1" w:color="auto"/>"#),
             ("val-dotDotDash-sz12", r#"<w:bdr w:val="dotDotDash" w:sz="12" w:space="1" w:color="auto"/>"#),
+            ("val-dashSmallGap", r#"<w:bdr w:val="dashSmallGap" w:sz="4" w:space="1" w:color="auto"/>"#),
+            ("val-dashSmallGap-sz8", r#"<w:bdr w:val="dashSmallGap" w:sz="8" w:space="1" w:color="auto"/>"#),
+            ("val-dashSmallGap-sz12", r#"<w:bdr w:val="dashSmallGap" w:sz="12" w:space="1" w:color="auto"/>"#),
             ("spc120", r#"<w:spacing w:val="120"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("spc-20", r#"<w:spacing w:val="-20"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
             ("spc99", r#"<w:spacing w:val="99"/><w:bdr w:val="single" w:sz="4" w:space="1" w:color="auto"/>"#),
@@ -3985,6 +3988,7 @@ pub(super) fn demo_word_run_bdr_dashed_dotted_exports() {
             ("dotted", "dotted"),
             ("dotDash", "dotDash"),
             ("dotDotDash", "dotDotDash"),
+            ("dashSmallGap", "dashSmallGap"),
         ] {
             let doc = replace_document_xml(
                 &src,
@@ -4005,7 +4009,7 @@ pub(super) fn demo_word_run_bdr_dashed_dotted_exports() {
 #[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
     // smallCaps spanning Mixed with bdr,
-    // non-single val (except measured thick/dashed/dotted/dotDash/dotDotDash) stay NI.
+    // non-single val (except measured thick/dash family except double/wave) stay NI.
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).

@@ -639,6 +639,8 @@ pub(super) enum RunBorderKind {
     DotDash,
     /// Official val=dotDotDash: (3th/th), (th/th), (th/th) measured vs line width.
     DotDotDash,
+    /// Official val=dashSmallGap: on=4*sz_twip, off=sz_twip (measured vs line width).
+    DashSmallGap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

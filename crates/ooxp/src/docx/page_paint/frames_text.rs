@@ -921,6 +921,7 @@ fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i
         RunBorderKind::Dotted => Some(&[(1, 1)]),
         RunBorderKind::DotDash => Some(&[(3, 1), (1, 1)]),
         RunBorderKind::DotDotDash => Some(&[(3, 1), (1, 1), (1, 1)]),
+        RunBorderKind::DashSmallGap => Some(&[(4, 1)]),
     }
 }
 
