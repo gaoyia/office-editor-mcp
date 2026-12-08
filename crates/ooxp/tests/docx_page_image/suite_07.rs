@@ -4980,3 +4980,74 @@ pub(super) fn demo_word_border_shadow_frame_noop_exports() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_page_borders_display_all_zorder_noop_exports() {
+    // Official (t462u): pgBorders display=all and zOrder=front|back are zero-px
+    // vs omitted on single-page Hello. display=firstPage/notFirstPage stay NI
+    // (multi-page / page-1 suppress not invented).
+    let src = create_text("pgb-dz-src", "Hello");
+    let plain = concat!(
+        r#"<w:pgBorders w:offsetFrom="page">"#,
+        r#"<w:top w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+        r#"<w:left w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+        r#"<w:bottom w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+        r#"<w:right w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+        r#"</w:pgBorders>"#,
+    );
+    let plain_doc = rewrite_document_xml(&src, "pgb-dz-plain", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!("{}{}{}", &xml[..at], plain, &xml[at..])
+    });
+    let (_, _, plain_rgb) = decode_png(&export(&plain_doc, "page:1").unwrap());
+    for (tag, attrs) in [
+        ("display-all", r#" w:display="all""#),
+        ("z-front", r#" w:zOrder="front""#),
+        ("z-back", r#" w:zOrder="back""#),
+        ("display-all-z-front", r#" w:display="all" w:zOrder="front""#),
+    ] {
+        let block = format!(
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page"{attrs}>"#,
+                r#"<w:top w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"<w:left w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"<w:bottom w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"<w:right w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            attrs = attrs
+        );
+        let doc = rewrite_document_xml(&src, &format!("pgb-dz-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], block, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "pgBorders {tag} typo-identical to plain");
+    }
+    for (tag, attrs) in [
+        ("firstPage", r#" w:display="firstPage""#),
+        ("notFirstPage", r#" w:display="notFirstPage""#),
+    ] {
+        let block = format!(
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page"{attrs}>"#,
+                r#"<w:top w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"<w:left w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"<w:bottom w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"<w:right w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            attrs = attrs
+        );
+        let doc = rewrite_document_xml(&src, &format!("pgb-dz-ni-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], block, &xml[at..])
+        });
+        assert_eq!(
+            export(&doc, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "pgBorders display={tag} stays NI"
+        );
+    }
+}
+

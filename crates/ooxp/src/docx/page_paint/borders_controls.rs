@@ -1638,7 +1638,19 @@ pub(super) fn parse_pg_borders(
                 "page" => offset_from_page = true,
                 _ => return Err(unsupported()),
             },
-            "display" | "zOrder" => return Err(unsupported()),
+            // Official ExportAsFixedFormat (t462u, single-page Hello): display=all
+            // ≡ omitted (zero-px). display=firstPage also ≡ omitted on 1-page but
+            // would differ on page 2+ → stay NI. display=notFirstPage suppresses
+            // page-1 borders (16020 px) → stay NI. zOrder=front|back ≡ omitted
+            // (zero-px on measured Hello); accept as no-op.
+            "display" => match value.as_str() {
+                "all" => {}
+                _ => return Err(unsupported()),
+            },
+            "zOrder" => match value.as_str() {
+                "front" | "back" => {}
+                _ => return Err(unsupported()),
+            },
             _ => return Err(unsupported()),
         }
     }
