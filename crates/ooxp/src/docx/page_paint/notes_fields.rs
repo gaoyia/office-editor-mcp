@@ -1981,15 +1981,15 @@ pub(super) fn pg_borders_all_nil(el: &Element) -> bool {
     seen.iter().all(|&ok| ok)
 }
 
-/// Official ExportAsFixedFormat (t476/t478): `lnNumType` with omitted or
+/// Official ExportAsFixedFormat (t476/t478/t544): `lnNumType` with omitted or
 /// countBy=0 draws no line numbers on Hello. restart/distance alone do not
-/// invent marks when countBy is zero. countBy>=1 stays non-plain.
+/// invent marks when countBy is zero. countBy=1 paints (multi-digit / multi-line
+/// / any start>=0). countBy>1 stays non-plain.
 pub(super) fn sect_ln_num_type_is_plain(el: &Element) -> bool {
     if el.element_children().next().is_some() {
         return false;
     }
     let mut count_by: Option<i64> = None;
-    let mut start: Option<i64> = None;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "countBy" => {
@@ -2011,10 +2011,9 @@ pub(super) fn sect_ln_num_type_is_plain(el: &Element) -> bool {
                 }
             }
             "start" => {
-                let Some(n) = value.parse::<i64>().ok().filter(|&n| n >= 0) else {
+                if value.parse::<i64>().ok().filter(|&n| n >= 0).is_none() {
                     return false;
-                };
-                start = Some(n);
+                }
             }
             _ => return false,
         }
@@ -2022,8 +2021,8 @@ pub(super) fn sect_ln_num_type_is_plain(el: &Element) -> bool {
     if matches!(count_by.unwrap_or(0), 0) {
         return true;
     }
-    // Official (t476): countBy=1 paints one-digit "1" when start is omitted or 1.
-    count_by == Some(1) && matches!(start, None | Some(1))
+    // Official (t476/t544): countBy=1 paints; omitted start->1, start=N->N+1.
+    count_by == Some(1)
 }
 pub(super) fn sect_is_plain(
     sect: &Element,
@@ -2110,8 +2109,8 @@ pub(super) fn sect_is_plain(
                 }
             }
             "footnotePr" | "endnotePr" => sect_note_pr_is_plain(child),
-            // Official (t476/t478): empty lnNumType or countBy=0 (+restart/distance)
-            // is zero-px vs omitted (no line numbers). countBy>=1 paints → stay NI.
+            // Official (t476/t478/t544): empty lnNumType or countBy=0 (+restart/distance)
+            // is zero-px vs omitted. countBy=1 paints (sect_ln_num_type_is_plain).
             "lnNumType" => sect_ln_num_type_is_plain(child),
             "sectPrChange" => sect_pr_change_is_plain(child),
             "pgBorders" => parse_pg_borders(child, theme).is_ok(),
