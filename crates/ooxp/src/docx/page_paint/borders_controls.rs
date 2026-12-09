@@ -428,10 +428,9 @@ pub(super) fn parse_plain_table(
                             // 用 style_id 之后的 direct_fill。
                         }
                         "tblCaption" | "tblDescription" => {}
-                        // Official (t517): tblCellSpacing w=0 type=nil ≡ omitted on
-                        // short one-cell Hello. type=dxa @0 paints → stay NI.
-                        // Official (t517/t520): tblCellSpacing w=0 type=nil|auto ≡ omitted
-                        // on short one-cell Hello. type=dxa @0 paints → stay NI.
+                        // Official (t517/t520/t546): tblCellSpacing w=0 type=nil|auto
+                        // ≡ omitted on short one-cell Hello. type=dxa @0 paints a
+                        // taller cell (h 41 vs 37 @96) → stay NI; do not invent.
                         "tblCellSpacing" => {
                             if p.element_children().next().is_some() {
                                 return Err(unsupported());
