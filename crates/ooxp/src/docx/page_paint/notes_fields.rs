@@ -2599,9 +2599,10 @@ pub(super) fn paint_image(
     Ok(())
 }
 
-/// Official emboss: gray #999999 at origin + black at (-1.92,-1.92) pt (fixed).
-/// Official imprint: gray #999999 at origin + black at (+1.92,+1.92) pt (fixed).
-/// Intermediate ±0.96 pt layer is extract-unstable — omitted.
+/// Official emboss/imprint: three filled Calibri draws (not bold, Tr=fill).
+/// Emboss: gray #999999 @ origin, then black @ (-1.92,-1.92) pt, then black @ (-0.96,-0.96) pt.
+/// Imprint: black @ (+1.92,+1.92) pt, then gray @ origin, then black @ (+0.96,+0.96) pt.
+/// Offsets fixed across sizes; half-offset confirmed from official PDF content streams.
 fn paint_run_effect<F>(
     face: &Face,
     text: &str,
@@ -2616,20 +2617,31 @@ fn paint_run_effect<F>(
 ) where
     F: FnMut(i32, i32, [u8; 3], u8),
 {
+    // Official ExportAsFixedFormat (t534 PDF streams, sizes 11..56): three filled
+    // text draws per glyph, same Tf size, Tr omitted (=fill), not bold.
+    // Emboss order: gray #999999 @ origin, black @ (-1.92,-1.92) pt, black @ (-0.96,-0.96) pt.
+    // Imprint order: black @ (+1.92,+1.92) pt, gray @ origin, black @ (+0.96,+0.96) pt.
+    // Offsets are fixed in points (not size-scaled). The half-offset black layer was
+    // re-confirmed from content streams (second extract); without it large sizes show
+    // two separated thin strokes instead of a thicker black stem with a gray edge.
     let pt = dpi.get() / 72.0;
-    let off = 1.92 * pt;
+    let full = 1.92 * pt;
+    let half = 0.96 * pt;
     if emboss {
-        face.draw_hscaled(text, x - off, y - off, scale_x, [0, 0, 0], &mut blend_px);
         face.draw_hscaled(text, x, y, scale_x, [0x99, 0x99, 0x99], &mut blend_px);
+        face.draw_hscaled(text, x - full, y - full, scale_x, [0, 0, 0], &mut blend_px);
+        face.draw_hscaled(text, x - half, y - half, scale_x, [0, 0, 0], &mut blend_px);
         return;
     }
     if imprint {
-        face.draw_hscaled(text, x + off, y + off, scale_x, [0, 0, 0], &mut blend_px);
+        face.draw_hscaled(text, x + full, y + full, scale_x, [0, 0, 0], &mut blend_px);
         face.draw_hscaled(text, x, y, scale_x, [0x99, 0x99, 0x99], &mut blend_px);
+        face.draw_hscaled(text, x + half, y + half, scale_x, [0, 0, 0], &mut blend_px);
         return;
     }
     face.draw_hscaled(text, x, y, scale_x, color, &mut blend_px);
 }
+
 
 pub(super) fn paint_text(
     rgb: &mut [u8],
