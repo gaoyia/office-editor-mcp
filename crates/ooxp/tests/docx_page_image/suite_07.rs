@@ -6232,6 +6232,32 @@ pub(super) fn demo_word_ffdata_more_pgborders_firstpage_eal_id_spacing_stylsets_
     assert_eq!(decode_png(&png).2, plain_rgb, "pgBorders-firstPage ≡ plain");
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_help_status_checkbox_textinput_ddlist_more_exports() {
+    // Official (t508): helpText/statusText type=text val=""; checkBox sizeAuto/default0/size;
+    // textInput maxLength0/default""/format""; ddList result0/default0 ≡ omitted.
+    let src = create_text("t508-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("help", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:helpText w:type=\"text\" w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("status", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:statusText w:type=\"text\" w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("cb-sizeAuto", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox><w:sizeAuto/></w:checkBox></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("cb-default0", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox><w:default w:val=\"0\"/></w:checkBox></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("cb-size20", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox><w:size w:val=\"20\"/></w:checkBox></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-max0", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:maxLength w:val=\"0\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-def", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:default w:val=\"\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-fmt", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:format w:val=\"\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("dd-result0", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:ddList><w:result w:val=\"0\"/></w:ddList></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("dd-default0", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:ddList><w:default w:val=\"0\"/></w:ddList></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t508-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
 
 
 

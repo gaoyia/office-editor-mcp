@@ -2928,15 +2928,10 @@ pub(super) fn accept_empty_ff_data(el: &Element) -> Result<(), Error> {
             // or textInput type=regular ≡ omitted (no form chrome on Hello).
             "checkBox" => accept_ff_checkbox(kid)?,
             "textInput" => accept_ff_text_input(kid)?,
-            // Official (t507): empty ddList ≡ omitted.
-            "ddList" => {
-                if kid.element_children().next().is_some()
-                    || !kid.attrs.is_empty()
-                    || !kid.text_content().is_empty()
-                {
-                    return Err(unsupported());
-                }
-            }
+            // Official (t507/t508): empty ddList, or only result/default=0 ≡ omitted.
+            "ddList" => accept_ff_dd_list(kid)?,
+            // Official (t508): helpText/statusText type=text val="" ≡ omitted.
+            "helpText" | "statusText" => accept_ff_help_or_status(kid)?,
             _ => return Err(unsupported()),
         }
     }
@@ -2947,48 +2942,172 @@ pub(super) fn accept_empty_ff_data(el: &Element) -> Result<(), Error> {
 /// beside Hello ≡ omitted. Begin still opens a field.
 
 fn accept_ff_checkbox(el: &Element) -> Result<(), Error> {
+    // Official (t506/t508): empty; checked=0; default=0; empty sizeAuto; size>=0 ≡ omitted.
     if !el.attrs.is_empty() || !el.text_content().is_empty() {
         return Err(unsupported());
     }
-    let kids: Vec<&Element> = el.element_children().collect();
-    if kids.is_empty() {
-        return Ok(());
-    }
-    if kids.len() != 1 || kids[0].local_name() != "checked" {
-        return Err(unsupported());
-    }
-    if parse_on_off(kids[0], true)? {
-        return Err(unsupported());
+    for kid in el.element_children() {
+        match kid.local_name() {
+            "checked" | "default" => {
+                if parse_on_off(kid, true)? {
+                    return Err(unsupported());
+                }
+            }
+            "sizeAuto" => {
+                if kid.element_children().next().is_some()
+                    || !kid.attrs.is_empty()
+                    || !kid.text_content().is_empty()
+                {
+                    return Err(unsupported());
+                }
+            }
+            "size" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let v: i64 = value.parse().map_err(|_| unsupported())?;
+                    if v < 0 {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            _ => return Err(unsupported()),
+        }
     }
     Ok(())
 }
 
 fn accept_ff_text_input(el: &Element) -> Result<(), Error> {
+    // Official (t506/t508): empty; type=regular; maxLength=0; default=""; format="" ≡ omitted.
     if !el.attrs.is_empty() || !el.text_content().is_empty() {
         return Err(unsupported());
     }
-    let kids: Vec<&Element> = el.element_children().collect();
-    if kids.is_empty() {
-        return Ok(());
+    for kid in el.element_children() {
+        match kid.local_name() {
+            "type" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    if value != "regular" {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "maxLength" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let v: i64 = value.parse().map_err(|_| unsupported())?;
+                    if v != 0 {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "default" | "format" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen || !value.is_empty() {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            _ => return Err(unsupported()),
+        }
     }
-    if kids.len() != 1 || kids[0].local_name() != "type" {
+    Ok(())
+}
+
+fn accept_ff_dd_list(el: &Element) -> Result<(), Error> {
+    // Official (t507/t508): empty; result=0; default=0 ≡ omitted.
+    if !el.attrs.is_empty() || !el.text_content().is_empty() {
         return Err(unsupported());
     }
-    let ty = kids[0];
-    if ty.element_children().next().is_some() || !ty.text_content().is_empty() {
+    for kid in el.element_children() {
+        match kid.local_name() {
+            "result" | "default" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let v: i64 = value.parse().map_err(|_| unsupported())?;
+                    if v != 0 {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
+fn accept_ff_help_or_status(el: &Element) -> Result<(), Error> {
+    // Official (t508): type=text + val="" ≡ omitted on Hello.
+    if el.element_children().next().is_some() || !el.text_content().is_empty() {
         return Err(unsupported());
     }
-    let mut seen = false;
-    for (n, value) in ty.attrs.iter() {
-        if local_of(n) != "val" || seen {
-            return Err(unsupported());
+    let mut seen_type = false;
+    let mut seen_val = false;
+    for (n, value) in el.attrs.iter() {
+        match local_of(n) {
+            "type" => {
+                if seen_type || value != "text" {
+                    return Err(unsupported());
+                }
+                seen_type = true;
+            }
+            "val" => {
+                if seen_val || !value.is_empty() {
+                    return Err(unsupported());
+                }
+                seen_val = true;
+            }
+            _ => return Err(unsupported()),
         }
-        if value != "regular" {
-            return Err(unsupported());
-        }
-        seen = true;
     }
-    if !seen {
+    if !(seen_type && seen_val) {
         return Err(unsupported());
     }
     Ok(())
