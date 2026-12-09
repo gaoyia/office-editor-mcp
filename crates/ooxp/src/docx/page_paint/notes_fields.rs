@@ -2056,10 +2056,10 @@ pub(super) fn sect_is_plain(
                 "default" | "even" | "first"
             ),
             "vAlign" => {
-                // Official (t466u): top|both ≡ omitted on short Hello; center|
-                // bottom shift the band (368 px) → stay non-plain.
+                // Official (t466u/t551): top|both ≡ omitted; center|bottom shift
+                // the single-page body band (measured Hello ink y).
                 let val = child.attr_local("val").unwrap_or("top");
-                matches!(val, "top" | "both")
+                matches!(val, "top" | "both" | "center" | "bottom")
             }
             "cols" => parse_sect_cols_child(child).is_ok(),
             "docGrid" => {

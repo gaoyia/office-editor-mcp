@@ -5078,18 +5078,15 @@ pub(super) fn demo_word_effect_position_kern0_noop_exports() {
         let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
         assert_eq!(got, plain_rgb, "{tag} typo-identical to plain");
     }
-    // Official kern=2 @ sz=22 (threshold 1pt < 11pt face) paints on Hello.
-    let ni = inject_run_rpr(
+    // Official kern=2 @ sz=22 paints (GetKerningPairs); residual AA vs plain.
+    let kern2 = inject_run_rpr(
         &src,
-        "fx-pos-ni-kern2",
+        "fx-pos-kern2",
         r#"<w:sz w:val="22"/><w:kern w:val="2"/>"#,
         "Hello",
     );
-    assert_eq!(
-        export(&ni, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "kern threshold<=sz stays NI"
-    );
+    let (_, _, kern_rgb) = decode_png(&export(&kern2, "page:1").unwrap());
+    assert_ne!(kern_rgb, plain_rgb, "kern=2 @ sz=22 paints");
 }
 
 #[cfg(windows)]
@@ -5098,7 +5095,7 @@ pub(super) fn demo_word_opentype_noop_and_kern_above_sz_exports() {
     // Official ExportAsFixedFormat (t465u): ligatures none|standard|all,
     // numForm default|lining|old, numSpacing default|tabular|proportional,
     // cntxtAlts on/off are zero-px vs omitted. kern>sz (45|100 @ sz=44) ≡
-    // omitted; kern<=sz paints → stay NI.
+    // omitted; kern<=sz paints (GetKerningPairs).
     let src = create_text("ot-src", "Hello");
     let plain = inject_run_rpr(&src, "ot-plain", r#"<w:sz w:val="22"/>"#, "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
@@ -5134,20 +5131,17 @@ pub(super) fn demo_word_opentype_noop_and_kern_above_sz_exports() {
         ("kern-2", r#"<w:sz w:val="44"/><w:kern w:val="2"/>"#),
         ("kern-44", r#"<w:sz w:val="44"/><w:kern w:val="44"/>"#),
     ] {
-        let doc = inject_run_rpr(&src44, &format!("ot-ni-{tag}"), rpr, "AVATARwxyz");
-        assert_eq!(
-            export(&doc, "page:1").unwrap_err().code(),
-            ErrorCode::NotImplemented,
-            "{tag} stays NI"
-        );
+        let doc = inject_run_rpr(&src44, &format!("ot-kern-{tag}"), rpr, "AVATARwxyz");
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_ne!(got, p44, "{tag} paints vs plain @44");
     }
 }
 
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
-    // Official (t466u): sectPr cols num=1 (+space/equalWidth), docGrid
-    // type=default, vAlign=both are zero-px vs omitted; jc=mediumKashida ≡
+    // Official (t466u/t551): sectPr cols num=1 (+space/equalWidth), docGrid
+    // type=default, vAlign=both|top are zero-px vs omitted; jc=mediumKashida ≡
     // left on Latin Hello. vAlign center|bottom and docGrid type=lines paint.
     let src = create_text("sect-noop-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
@@ -5179,15 +5173,19 @@ pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
     let (_, _, a) = decode_png(&export(&kashida, "page:1").unwrap());
     let (_, _, b) = decode_png(&export(&left, "page:1").unwrap());
     assert_eq!(a, b, "mediumKashida typo-identical to left");
-    let valign = rewrite_document_xml(&src, "sect-noop-ni-vAlign-center", |xml| {
+    let valign = rewrite_document_xml(&src, "sect-vAlign-center", |xml| {
         let at = xml.rfind("</w:sectPr>").expect("body sectPr");
         format!("{}{}{}", &xml[..at], r#"<w:vAlign w:val="center"/>"#, &xml[at..])
     });
-    assert_eq!(
-        export(&valign, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "vAlign-center stays NI"
-    );
+    let (_, _, valign_rgb) = decode_png(&export(&valign, "page:1").unwrap());
+    assert_ne!(valign_rgb, plain_rgb, "vAlign=center shifts Hello band");
+    let valign_b = rewrite_document_xml(&src, "sect-vAlign-bottom", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!("{}{}{}", &xml[..at], r#"<w:vAlign w:val="bottom"/>"#, &xml[at..])
+    });
+    let (_, _, valign_b_rgb) = decode_png(&export(&valign_b, "page:1").unwrap());
+    assert_ne!(valign_b_rgb, plain_rgb, "vAlign=bottom shifts Hello band");
+    assert_ne!(valign_b_rgb, valign_rgb, "vAlign=bottom ≠ center");
     let grid = rewrite_document_xml(&src, "sect-noop-docGrid-lines", |xml| {
         let at = xml.rfind("</w:sectPr>").expect("body sectPr");
         format!(

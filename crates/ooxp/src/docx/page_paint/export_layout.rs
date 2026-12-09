@@ -481,6 +481,9 @@ pub(super) struct SectGeom {
     pub(super) doc_grid_lines_and_chars: bool,
     /// Official lnNumType countBy=1. None = no line numbers.
     pub(super) ln_num: Option<LnNumSpec>,
+    /// Official sectPr vAlign. top|both keep body origin; center|bottom shift
+    /// a single short page's content band (t551 Hello ink y).
+    pub(super) v_align: VAlign,
 }
 
 /// Official countBy=1 line numbers (t476/t544).
@@ -947,6 +950,141 @@ fn doc_grid_shift_and_snapped(pitch: i64, sz: u32) -> Result<(i64, i64), Error> 
     Ok((extra / 2, snapped))
 }
 
+/// Official ExportAsFixedFormat (t551): sectPr vAlign top|both ≡ omitted;
+/// center|bottom shift a one-page short Hello body band. Multi-page or
+/// overflowing content stays NI until measured.
+pub(super) fn parse_sect_v_align(sect: &Element) -> Result<VAlign, Error> {
+    let Some(el) = sect.child_by_local("vAlign") else {
+        return Ok(VAlign::Top);
+    };
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut val = None;
+    for (name, value) in el.attrs.iter() {
+        if local_of(name) != "val" || val.is_some() {
+            return Err(unsupported());
+        }
+        val = Some(value.as_str());
+    }
+    match val.unwrap_or("top") {
+        "top" | "both" => Ok(VAlign::Top),
+        "center" => Ok(VAlign::Center),
+        "bottom" => Ok(VAlign::Bottom),
+        _ => Err(unsupported()),
+    }
+}
+
+fn page_content_y_span(page: &Page) -> Option<(i64, i64)> {
+    let mut top = None;
+    let mut bottom = None;
+    let mut note = |t: i64, b: i64| {
+        top = Some(top.map_or(t, |u: i64| u.min(t)));
+        bottom = Some(bottom.map_or(b, |u: i64| u.max(b)));
+    };
+    for t in &page.texts {
+        let h = line_advance_twip(t.sz).unwrap_or(240);
+        note(t.top_twip, t.top_twip.saturating_add(h));
+    }
+    for t in &page.rotated_texts {
+        let h = line_advance_twip(t.sz).unwrap_or(240);
+        note(t.origin_top_twip, t.origin_top_twip.saturating_add(h));
+    }
+    for img in &page.images {
+        // height_px at unknown dpi → use top only as span start; assume >=1 twip
+        note(img.top_twip, img.top_twip.saturating_add(1));
+    }
+    for tbl in &page.tables {
+        let h: i64 = tbl.row_heights.iter().copied().sum();
+        note(tbl.top_twip, tbl.top_twip.saturating_add(h));
+    }
+    for r in &page.rules {
+        note(r.top_twip, r.top_twip.saturating_add(r.thickness_twip.max(1)));
+    }
+    for r in &page.fills {
+        note(r.top_twip, r.top_twip.saturating_add(r.thickness_twip.max(1)));
+    }
+    for m in &page.maths {
+        note(m.top_twip, m.top_twip.saturating_add(m.layout.height_twip.max(1)));
+    }
+    for (_, y) in &page.comment_anchors {
+        note(*y, y.saturating_add(1));
+    }
+    match (top, bottom) {
+        (Some(t), Some(b)) if b > t => Some((t, b)),
+        _ => None,
+    }
+}
+
+fn shift_page_y(page: &mut Page, dy: i64) {
+    if dy == 0 {
+        return;
+    }
+    for t in &mut page.texts {
+        t.top_twip = t.top_twip.saturating_add(dy);
+    }
+    for t in &mut page.rotated_texts {
+        t.origin_top_twip = t.origin_top_twip.saturating_add(dy);
+    }
+    for img in &mut page.images {
+        img.top_twip = img.top_twip.saturating_add(dy);
+    }
+    for tbl in &mut page.tables {
+        tbl.top_twip = tbl.top_twip.saturating_add(dy);
+    }
+    for r in &mut page.rules {
+        r.top_twip = r.top_twip.saturating_add(dy);
+    }
+    for r in &mut page.fills {
+        r.top_twip = r.top_twip.saturating_add(dy);
+    }
+    for m in &mut page.maths {
+        m.top_twip = m.top_twip.saturating_add(dy);
+    }
+    for (_, y) in &mut page.comment_anchors {
+        *y = y.saturating_add(dy);
+    }
+}
+
+/// Official (t551): one-page short Hello with vAlign=center|bottom shifts the
+/// body content band inside body_h. Multi-page stays NI.
+pub(super) fn apply_sect_v_align(
+    pages: &mut [Page],
+    v_align: VAlign,
+    margin_top: i64,
+    body_h: i64,
+) -> Result<(), Error> {
+    if matches!(v_align, VAlign::Top) {
+        return Ok(());
+    }
+    if pages.len() != 1 {
+        return Err(unsupported());
+    }
+    let page = &mut pages[0];
+    let Some((content_top, content_bottom)) = page_content_y_span(page) else {
+        return Ok(());
+    };
+    // Content must start at the body top (no prior shift / header collision).
+    if content_top < margin_top.saturating_sub(20) {
+        return Err(unsupported());
+    }
+    let content_h = content_bottom.saturating_sub(content_top);
+    if content_h <= 0 || content_h >= body_h {
+        return Err(unsupported());
+    }
+    let room = body_h.saturating_sub(content_h);
+    let dy = match v_align {
+        VAlign::Center => room / 2,
+        VAlign::Bottom => room,
+        VAlign::Top => 0,
+    };
+    // Keep the band origin relative: shift so content_top lands at margin_top+dy.
+    let target_top = margin_top.saturating_add(dy);
+    let shift = target_top.saturating_sub(content_top);
+    shift_page_y(page, shift);
+    Ok(())
+}
+
 pub(super) fn parse_sect_geom(
     sect: &Element,
     dpi: RenderDpi,
@@ -1002,6 +1140,7 @@ pub(super) fn parse_sect_geom(
         doc_grid_lines_pitch: doc_grid_lines_pitch(sect)?,
         doc_grid_lines_and_chars: doc_grid_is_lines_and_chars(sect),
         ln_num: ln_num_count_by_one(sect),
+        v_align: parse_sect_v_align(sect)?,
     })
 }
 
@@ -1184,6 +1323,7 @@ pub(super) fn layout_document_sections(
         if sect_pages.is_empty() {
             sect_pages = vec![Page::default()];
         }
+        apply_sect_v_align(&mut sect_pages, geom.v_align, geom.top, geom.body_h)?;
         if let Some(pitch) = geom.doc_grid_lines_pitch {
             apply_doc_grid_lines_first_line(
                 story,
