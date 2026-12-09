@@ -224,9 +224,9 @@ pub(super) fn resolved_v_edge(tbl: &TableBlit, x_index: usize, row: usize) -> Bo
 
 /// Official packing: tblW type=pct is fiftieths of a percent of the
 /// section content width (5000 = 100%). Columns keep their relative
-/// widths; the last column absorbs the remainder. jc=center shifts the
-/// table by (content_width - table_width) / 2. tblInd plus center was
-/// not measured.
+/// widths; the last column absorbs the remainder. jc=center|right shift
+/// by (body_w-table_w)/2 or body_w-table_w (t552). tblInd plus center/right
+/// was not measured.
 pub(super) fn table_cols_and_left(
     table: &PendingTable,
     margin_left: i64,
@@ -265,8 +265,11 @@ pub(super) fn table_cols_and_left(
     if table_w <= 0 {
         return Err(unsupported());
     }
+    // Official (t552): tblPr/trPr jc=center|right|end shift the short auto
+    // Hello table by (body_w-table_w)/2 or body_w-table_w. tblInd+center/right
+    // unmeasured → NI. both|distribute stay NI.
     let indent = match table.jc {
-        Some(AlignPara::Center) => {
+        Some(AlignPara::Center) | Some(AlignPara::Right) => {
             if table.indent_twip != 0 {
                 return Err(unsupported());
             }
@@ -274,11 +277,13 @@ pub(super) fn table_cols_and_left(
             if rest < 0 {
                 return Err(unsupported());
             }
-            rest / 2
+            if matches!(table.jc, Some(AlignPara::Right)) {
+                rest
+            } else {
+                rest / 2
+            }
         }
-        Some(AlignPara::Right) | Some(AlignPara::Both) | Some(AlignPara::Distribute) => {
-            return Err(unsupported())
-        }
+        Some(AlignPara::Both) | Some(AlignPara::Distribute) => return Err(unsupported()),
         None | Some(AlignPara::Left) => table.indent_twip,
     };
     if table_w > body_w.saturating_sub(indent.max(0)) {
@@ -346,8 +351,8 @@ pub(super) fn parse_plain_table(
                                 }
                                 seen = true;
                                 let jc = parse_jc_val(value)?;
-                                // Official right/end table packing was not measured.
-                                if matches!(jc, AlignPara::Right) {
+                                // Official (t552): center|right|end pack; both|distribute NI.
+                                if matches!(jc, AlignPara::Both | AlignPara::Distribute) {
                                     return Err(unsupported());
                                 }
                                 tbl_jc = Some(jc);
@@ -587,10 +592,11 @@ pub(super) fn parse_plain_table(
         }
         cell_borders[m.r0][m.c0] = cell.borders;
     }
+    let jc = resolve_table_jc(tbl_jc, &rows)?;
     Ok(PendingTable {
         indent_twip: indent,
         width_pct,
-        jc: tbl_jc,
+        jc,
         col_widths,
         margin_top,
         margin_left,
@@ -604,9 +610,36 @@ pub(super) fn parse_plain_table(
     })
 }
 
+/// Official (t552): trPr jc center|right ≡ tblPr jc on a short one-row Hello
+/// table (zero-px). Conflicting tblPr vs trPr, or mixed row jc, stay NI.
+pub(super) fn resolve_table_jc(
+    tbl_jc: Option<AlignPara>,
+    rows: &[PendingRowBuild],
+) -> Result<Option<AlignPara>, Error> {
+    let mut row_jc: Option<AlignPara> = None;
+    for row in rows {
+        let Some(jc) = row.jc else {
+            continue;
+        };
+        match row_jc {
+            None => row_jc = Some(jc),
+            Some(prev) if prev == jc => {}
+            Some(_) => return Err(unsupported()),
+        }
+    }
+    match (tbl_jc, row_jc) {
+        (None, r) => Ok(r),
+        (t, None) => Ok(t),
+        (Some(a), Some(b)) if a == b => Ok(Some(a)),
+        _ => Err(unsupported()),
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct PendingRowBuild {
     pub(super) height: RowHeight,
+    /// Official trPr jc. left|start no-op; center|right ≡ tblPr jc (t552).
+    pub(super) jc: Option<AlignPara>,
     pub(super) cells: Vec<PendingCellBuild>,
 }
 
@@ -641,6 +674,7 @@ pub(super) fn parse_plain_row(
     nest: u32,
 ) -> Result<PendingRowBuild, Error> {
     let mut height = RowHeight::Auto;
+    let mut row_jc: Option<AlignPara> = None;
     let mut cells: Vec<PendingCellBuild> = Vec::new();
     for child in tr.element_children() {
         match child.local_name() {
@@ -681,9 +715,8 @@ pub(super) fn parse_plain_row(
                             let _ = parse_on_off(p, true)?;
                         }
                         "jc" => {
-                            // Official left/start is a no-op on this short auto
-                            // one-cell Hello table. center/right move the table
-                            // and are not invented.
+                            // Official (t552): left|start ≡ omitted; center|right|end
+                            // ≡ tblPr jc on a short auto Hello table (zero-px).
                             if p.element_children().next().is_some() {
                                 return Err(unsupported());
                             }
@@ -693,9 +726,12 @@ pub(super) fn parse_plain_row(
                                     return Err(unsupported());
                                 }
                                 seen = true;
-                                match value.as_str() {
-                                    "left" | "start" => {}
-                                    _ => return Err(unsupported()),
+                                let jc = parse_jc_val(value)?;
+                                if matches!(jc, AlignPara::Both | AlignPara::Distribute) {
+                                    return Err(unsupported());
+                                }
+                                if !matches!(jc, AlignPara::Left) {
+                                    row_jc = Some(jc);
                                 }
                             }
                             if !seen {
@@ -745,7 +781,11 @@ pub(super) fn parse_plain_row(
     if cells.is_empty() {
         return Err(unsupported());
     }
-    Ok(PendingRowBuild { height, cells })
+    Ok(PendingRowBuild {
+        height,
+        jc: row_jc,
+        cells,
+    })
 }
 
 pub(super) fn in_cell_layout_float_image(floats: &[PendingFloat]) -> Result<PendingImage, Error> {

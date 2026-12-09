@@ -373,6 +373,7 @@ pub(super) fn resolve_table(table: &PendingTable, ctx: &FieldCtx) -> Result<Pend
         }
         rows.push(PendingRowBuild {
             height: row.height,
+            jc: row.jc,
             cells,
         });
     }
