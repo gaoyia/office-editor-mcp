@@ -549,6 +549,12 @@ pub(super) fn parse_plain_table(
     if tbl_w_auto {
         if let Some(preferred) = preferred_auto_col_widths(&rows, col_widths.len()) {
             col_widths = preferred;
+        } else if col_widths.len() == 1 {
+            // Official autofit + omitted/dxa=0 tcW: one-cell Hello is
+            // content-sized (text + L/R border sz), not stale tblGrid.
+            if let Some(w) = autofit_one_cell_content_col_width(&rows, &borders, dpi)? {
+                col_widths[0] = w;
+            }
         }
     }
 
@@ -806,9 +812,10 @@ pub(super) fn parse_plain_cell(
                             let w = p.attr_local("w").ok_or_else(unsupported)?;
                             let ty = p.attr_local("type").unwrap_or("dxa");
                             match ty {
-                                // Official ExportAsFixedFormat (t545): dxa=0 is
-                                // zero-px vs omitted tcW on a one-cell Hello
-                                // (content-sized cell). Positive dxa still sets width.
+                                // Official ExportAsFixedFormat (t545): dxa=0 ≡
+                                // omitted tcW on a one-cell Hello — both paint a
+                                // content-sized cell (~text+L/R border), not tblGrid.
+                                // Positive dxa still sets width.
                                 "dxa" => {
                                     let n = parse_twip(w)?;
                                     if n < 0 {
@@ -984,6 +991,69 @@ pub(super) fn parse_plain_cell(
         fit_text,
         paras,
     })
+}
+
+/// Official tblW=auto with omitted or dxa=0 tcW on a short one-cell Hello:
+/// outer cell width ≈ typo(Hello) + L/R logical border sz (measured 35px @96
+/// vs tblGrid 2880). Positive tcW stays on preferred_auto_col_widths.
+pub(super) fn autofit_one_cell_content_col_width(
+    rows: &[PendingRowBuild],
+    borders: &BorderSet,
+    dpi: RenderDpi,
+) -> Result<Option<i64>, Error> {
+    if rows.len() != 1 || rows[0].cells.len() != 1 {
+        return Ok(None);
+    }
+    let cell = &rows[0].cells[0];
+    if cell.tc_w.is_some() || cell.grid_span != 1 {
+        return Ok(None);
+    }
+    if cell.paras.len() != 1 {
+        return Ok(None);
+    }
+    let CellPara::Text(line) = &cell.paras[0] else {
+        return Ok(None);
+    };
+    if line.indent_twip != 0
+        || line.indent_first_delta != 0
+        || line.indent_right != 0
+        || line.char_spacing_twip != 0
+        || line.w_scale_pct != 100
+        || line.list_marker.is_some()
+        || line.bidi
+        || line.text.contains('\n')
+        || line.text.contains('\t')
+    {
+        // Unmeasured autofit stacks stay on tblGrid / NI.
+        return Ok(None);
+    }
+    let measured = line.text.trim_end_matches(' ');
+    if measured.is_empty() {
+        return Ok(None);
+    }
+    let typo = typo_width_twip(
+        measured,
+        line.sz,
+        &line.fonts,
+        dpi,
+        line.bold,
+        line.italic,
+    )?;
+    let left = cell
+        .borders
+        .and_then(|b| b.left)
+        .unwrap_or(borders.left);
+    let right = cell
+        .borders
+        .and_then(|b| b.right)
+        .unwrap_or(borders.right);
+    let bl = if left.on { left.sz_twip.max(0) } else { 0 };
+    let br = if right.on { right.sz_twip.max(0) } else { 0 };
+    let w = typo.saturating_add(bl).saturating_add(br);
+    if w <= 0 {
+        return Err(unsupported());
+    }
+    Ok(Some(w))
 }
 
 pub(super) fn preferred_auto_col_widths(rows: &[PendingRowBuild], n: usize) -> Option<Vec<i64>> {
