@@ -6366,6 +6366,81 @@ pub(super) fn demo_word_ffdata_tabs_eal_tblstyle_more_exports() {
 }
 
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_eal_tabs_docgrid_tblstyle_more_exports() {
+    // Official (t513): ffData name any; textInput default/format any + type number|date;
+    // ddList listEntry; checkBox checked on|off; help/status type=autoText;
+    // eal combineBrackets round|square|angle|curly with vert0/combine0;
+    // tabs clear@any-nonneg / left@0; sect docGrid type=words; tblStyle TableNormal.
+    let src = create_text("t513-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("name-hi", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:name w:val=\"hi\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-def", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:default w:val=\"hi\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-fmt", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:format w:val=\"hi\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-num", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:type w:val=\"number\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-date", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:type w:val=\"date\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("dd-le", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:ddList><w:listEntry w:val=\"a\"/></w:ddList></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("cb-on", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox><w:checked w:val=\"1\"/></w:checkBox></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("help-at", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:helpText w:type=\"autoText\" w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("status-at", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:statusText w:type=\"autoText\" w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t513-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    for (tag, brackets) in [
+        ("round", "round"),
+        ("square", "square"),
+        ("angle", "angle"),
+        ("curly", "curly"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t513-eal-{tag}"), |xml| {
+            xml.replacen(
+                "<w:r>",
+                &format!(
+                    "<w:r><w:rPr><w:eastAsianLayout w:vert=\"0\" w:combine=\"0\" w:combineBrackets=\"{brackets}\"/></w:rPr>"
+                ),
+                1,
+            )
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("eal-{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "eal-{tag} ≡ plain");
+    }
+    for (tag, inner) in [
+        ("clear720", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\"/></w:tabs>"),
+        ("left0", "<w:tabs><w:tab w:val=\"left\" w:pos=\"0\"/></w:tabs>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t513-tabs-{tag}"), |xml| {
+            let re = "<w:p";
+            if let Some(i) = xml.find(re) {
+                let mut out = xml.to_string();
+                if let Some(gt) = out[i..].find('>') {
+                    out.insert_str(i + gt + 1, &format!("<w:pPr>{inner}</w:pPr>"));
+                    return out;
+                }
+            }
+            xml.to_string()
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tabs-{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "tabs-{tag} ≡ plain");
+    }
+    let dg = rewrite_document_xml(&src, "t513-docGrid-words", |xml| {
+        xml.replacen("<w:sectPr>", "<w:sectPr><w:docGrid w:type=\"words\" w:linePitch=\"360\"/>", 1)
+    });
+    assert_eq!(
+        decode_png(&export(&dg, "page:1").unwrap_or_else(|e| panic!("docGrid: {e:?}"))).2,
+        plain_rgb,
+        "docGrid words ≡ plain"
+    );
 
-
+    let tbl_src = create_table("t513-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    let tn = rewrite_document_xml(&tbl_src, "t513-tblStyle-TableNormal", |xml| {
+        xml.replacen("</w:tblPr>", "<w:tblStyle w:val=\"TableNormal\"/></w:tblPr>", 1)
+    });
+    let png = export(&tn, "page:1").unwrap_or_else(|e| panic!("TableNormal: {e:?}"));
+    assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle TableNormal ≡ plain");
+}
 

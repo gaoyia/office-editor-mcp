@@ -98,7 +98,7 @@ pub(super) fn accept_textbox_tight_wrap(el: &Element) -> Result<(), Error> {
 
 pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     // Official empty tabs on a short Hello is a no-op. Custom tab packing is not invented.
-    // Official (t512): a single clear@pos=0 child ≡ omitted too.
+    // Official (t512/t513): a single clear@any-nonneg-pos, or left@pos=0 ≡ omitted.
     if !el.attrs.is_empty() {
         return Err(unsupported());
     }
@@ -113,30 +113,37 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     if tab.element_children().next().is_some() || !tab.text_content().is_empty() {
         return Err(unsupported());
     }
-    let mut saw_val = false;
-    let mut saw_pos = false;
+    let mut saw_val = None;
+    let mut saw_pos = None;
     for (n, value) in tab.attrs.iter() {
         match local_of(n) {
             "val" => {
-                if saw_val || value != "clear" {
+                if saw_val.is_some() {
                     return Err(unsupported());
                 }
-                saw_val = true;
+                if !matches!(value.as_str(), "clear" | "left") {
+                    return Err(unsupported());
+                }
+                saw_val = Some(value.as_str());
             }
             "pos" => {
-                if saw_pos {
+                if saw_pos.is_some() {
                     return Err(unsupported());
                 }
                 let v: i64 = value.parse().map_err(|_| unsupported())?;
-                if v != 0 {
+                if v < 0 {
                     return Err(unsupported());
                 }
-                saw_pos = true;
+                saw_pos = Some(v);
             }
             _ => return Err(unsupported()),
         }
     }
-    if !(saw_val && saw_pos) {
+    let (Some(val), Some(pos)) = (saw_val, saw_pos) else {
+        return Err(unsupported());
+    };
+    // left only invent-free at pos=0; clear any non-neg.
+    if val == "left" && pos != 0 {
         return Err(unsupported());
     }
     Ok(())
@@ -1012,9 +1019,15 @@ pub(super) fn parse_plain_rpr(
                             "id" => {
                                 let _: i64 = value.parse().map_err(|_| unsupported())?;
                             }
-                            // Official (t512): combineBrackets=none with vert/combine=0 ≡ omitted.
+                            // Official (t512/t513): combineBrackets=none|round|square|angle|curly
+                            // with vert/combine=0 ≡ omitted on short Latin Hello.
                             "combineBrackets" => {
-                                if saw_combine_brackets || value != "none" {
+                                if saw_combine_brackets
+                                    || !matches!(
+                                        value.as_str(),
+                                        "none" | "round" | "square" | "angle" | "curly"
+                                    )
+                                {
                                     return Err(unsupported());
                                 }
                                 saw_combine_brackets = true;
@@ -1978,8 +1991,8 @@ pub(super) fn sect_is_plain(
             }
             "cols" => parse_sect_cols_child(child).is_ok(),
             "docGrid" => {
-                // Official (t466u): type=default (+linePitch) ≡ omitted; type=
-                // lines paints (228 px) → stay non-plain.
+                // Official (t466u/t513): type=default|words (+linePitch) ≡ omitted;
+                // type=lines / linesAndChars paint → stay non-plain.
                 if child.element_children().next().is_some() {
                     return false;
                 }
@@ -1995,7 +2008,9 @@ pub(super) fn sect_is_plain(
                         _ => return false,
                     }
                 }
-                matches!(ty.unwrap_or("default"), "default")
+                // Official (t513): type=words (+linePitch) ≡ omitted on Hello.
+                // type=lines / linesAndChars paint → stay NI.
+                matches!(ty.unwrap_or("default"), "default" | "words")
             }
             "footnotePr" | "endnotePr" => sect_note_pr_is_plain(child),
             // Official (t476/t478): empty lnNumType or countBy=0 (+restart/distance)

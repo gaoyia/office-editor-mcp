@@ -405,10 +405,10 @@ pub(super) fn parse_plain_table(
                             }
                         }
                         "tblStyle" => {
-                            // Official (t512): empty or TableGrid ≡ omitted on a
-                            // short one-cell Hello table (zero-px vs plain).
+                            // Official (t512/t513): empty, TableGrid, or TableNormal
+                            // ≡ omitted on a short one-cell Hello table (zero-px).
                             let val = p.attr_local("val").ok_or_else(unsupported)?;
-                            if val.is_empty() || val == "TableGrid" {
+                            if val.is_empty() || val == "TableGrid" || val == "TableNormal" {
                                 // invent-free no-op aliases
                             } else {
                                 style_id = Some(val.to_string());

@@ -2892,7 +2892,25 @@ pub(super) fn accept_empty_ff_data(el: &Element) -> Result<(), Error> {
     }
     for kid in el.element_children() {
         match kid.local_name() {
-            "name" | "entryMacro" | "exitMacro" => {
+            // Official (t513): name any val ≡ omitted on Hello (no chrome).
+            // entryMacro/exitMacro stay empty-val only (non-empty unmeasured).
+            "name" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let _ = value;
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            "entryMacro" | "exitMacro" => {
                 if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
                     return Err(unsupported());
                 }
@@ -2955,7 +2973,12 @@ fn accept_ff_checkbox(el: &Element) -> Result<(), Error> {
     }
     for kid in el.element_children() {
         match kid.local_name() {
-            "checked" | "default" => {
+            // Official (t513): checked on|off ≡ omitted on Hello (no chrome).
+            // default stays off-only (on unmeasured).
+            "checked" => {
+                let _ = parse_on_off(kid, true)?;
+            }
+            "default" => {
                 if parse_on_off(kid, true)? {
                     return Err(unsupported());
                 }
@@ -3000,6 +3023,7 @@ fn accept_ff_text_input(el: &Element) -> Result<(), Error> {
     }
     for kid in el.element_children() {
         match kid.local_name() {
+            // Official (t513): type=regular|number|date ≡ omitted on Hello.
             "type" => {
                 if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
                     return Err(unsupported());
@@ -3009,7 +3033,7 @@ fn accept_ff_text_input(el: &Element) -> Result<(), Error> {
                     if local_of(n) != "val" || seen {
                         return Err(unsupported());
                     }
-                    if value != "regular" {
+                    if !matches!(value.as_str(), "regular" | "number" | "date") {
                         return Err(unsupported());
                     }
                     seen = true;
@@ -3038,15 +3062,17 @@ fn accept_ff_text_input(el: &Element) -> Result<(), Error> {
                     return Err(unsupported());
                 }
             }
+            // Official (t513): default/format any val ≡ omitted on Hello.
             "default" | "format" => {
                 if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
                     return Err(unsupported());
                 }
                 let mut seen = false;
                 for (n, value) in kid.attrs.iter() {
-                    if local_of(n) != "val" || seen || !value.is_empty() {
+                    if local_of(n) != "val" || seen {
                         return Err(unsupported());
                     }
+                    let _ = value;
                     seen = true;
                 }
                 if !seen {
@@ -3085,6 +3111,23 @@ fn accept_ff_dd_list(el: &Element) -> Result<(), Error> {
                     return Err(unsupported());
                 }
             }
+            // Official (t513): listEntry any val ≡ omitted on Hello (no chrome).
+            "listEntry" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let _ = value;
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
             _ => return Err(unsupported()),
         }
     }
@@ -3100,8 +3143,9 @@ fn accept_ff_help_or_status(el: &Element) -> Result<(), Error> {
     let mut seen_val = false;
     for (n, value) in el.attrs.iter() {
         match local_of(n) {
+            // Official (t513): type=text|autoText ≡ omitted on Hello.
             "type" => {
-                if seen_type || value != "text" {
+                if seen_type || !matches!(value.as_str(), "text" | "autoText") {
                     return Err(unsupported());
                 }
                 let _ = value;
