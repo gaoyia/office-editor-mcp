@@ -6903,3 +6903,42 @@ pub(super) fn demo_word_monthlatin_docgrid_lines_tblstyle_more_exports() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_datemarks_hyphen_tblstyle_light_exports() {
+    // Official (t524): empty yearMonth/era/aiueo/iroha/hyphen; more Light Accent tblStyles.
+    // permEnd alone skipped (pair invent).
+    let src = create_text("t524-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("yearMonth", "<w:yearMonth/><w:t>Hello</w:t>"),
+        ("era", "<w:era/><w:t>Hello</w:t>"),
+        ("aiueo", "<w:aiueo/><w:t>Hello</w:t>"),
+        ("iroha", "<w:iroha/><w:t>Hello</w:t>"),
+        ("hyphen", "<w:hyphen/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t524-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb, "{tag}");
+    }
+    let tbl_src = create_table("t524-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "GridTable1LightAccent2",
+        "ListTable1LightAccent3",
+        "TableSimple1Accent1",
+        "LightShadingAccent3",
+        "MediumList1Accent4",
+        "ColorfulGridAccent2",
+    ] {
+        let d = rewrite_document_xml(&tbl_src, &format!("t524-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        assert_eq!(
+            decode_png(&export(&d, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"))).2,
+            tbl_plain,
+            "{val}"
+        );
+    }
+}
+
