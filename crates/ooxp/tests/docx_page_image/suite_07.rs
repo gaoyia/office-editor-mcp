@@ -6630,3 +6630,69 @@ pub(super) fn demo_word_tabs_leaders_ms_tblstyle_grid_exports() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_empty_marks_tabs_bookmark_tblstyle_spacing_exports() {
+    // Official (t517): bare absolute/ordinal/ordinalText/cardinalText/hex; tabs left|center
+    // @0 + leader=dot; empty bookmark name; tblStyle Accent/Plain/Grid/List samples;
+    // tblCellSpacing w=0 type=nil.
+    let src = create_text("t517-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("abs", "<w:absolute/><w:t>Hello</w:t>"),
+        ("ord", "<w:ordinal/><w:t>Hello</w:t>"),
+        ("ordT", "<w:ordinalText/><w:t>Hello</w:t>"),
+        ("card", "<w:cardinalText/><w:t>Hello</w:t>"),
+        ("hex", "<w:hex/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t517-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    for (tag, inner) in [
+        ("left-dot", "<w:tabs><w:tab w:val=\"left\" w:pos=\"0\" w:leader=\"dot\"/></w:tabs>"),
+        ("ctr-dot", "<w:tabs><w:tab w:val=\"center\" w:pos=\"0\" w:leader=\"dot\"/></w:tabs>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t517-{tag}"), |xml| {
+            let re = "<w:p";
+            if let Some(i) = xml.find(re) {
+                let mut out = xml.to_string();
+                if let Some(gt) = out[i..].find('>') {
+                    out.insert_str(i + gt + 1, &format!("<w:pPr>{inner}</w:pPr>"));
+                    return out;
+                }
+            }
+            xml.to_string()
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let bm = rewrite_document_xml(&src, "t517-bm-empty", |xml| {
+        xml.replacen("<w:r>", "<w:bookmarkStart w:id=\"0\" w:name=\"\"/><w:r>", 1)
+            .replacen("</w:p>", "<w:bookmarkEnd w:id=\"0\"/></w:p>", 1)
+    });
+    assert_eq!(decode_png(&export(&bm, "page:1").unwrap()).2, plain_rgb);
+
+    let tbl_src = create_table("t517-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "PlainTable1",
+        "GridTable1Light",
+        "ListTable1Light",
+        "ColorfulGrid",
+        "DarkListAccent1",
+        "TableGridAccent1",
+    ] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t517-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
+    }
+    let sp = rewrite_document_xml(&tbl_src, "t517-cellSpacing-nil", |xml| {
+        xml.replacen("</w:tblPr>", "<w:tblCellSpacing w:w=\"0\" w:type=\"nil\"/></w:tblPr>", 1)
+    });
+    assert_eq!(decode_png(&export(&sp, "page:1").unwrap()).2, tbl_plain);
+}
+

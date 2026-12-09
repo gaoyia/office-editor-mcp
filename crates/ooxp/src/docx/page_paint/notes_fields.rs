@@ -167,9 +167,10 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     if let Some(leader) = saw_leader {
         if val == "clear" {
             // none|dot|hyphen|underscore|middleDot ok
-        } else if matches!(val, "left" | "center" | "right" | "decimal") && leader == "none"
+        } else if matches!(val, "left" | "center" | "right" | "decimal")
+            && (leader == "none" || leader == "dot")
         {
-            // ok
+            // Official (t516/t517): @0 + leader=none|dot ≡ omitted on Hello.
         } else {
             return Err(unsupported());
         }

@@ -428,6 +428,39 @@ pub(super) fn parse_plain_table(
                             // 用 style_id 之后的 direct_fill。
                         }
                         "tblCaption" | "tblDescription" => {}
+                        // Official (t517): tblCellSpacing w=0 type=nil ≡ omitted on
+                        // short one-cell Hello. type=dxa @0 paints → stay NI.
+                        "tblCellSpacing" => {
+                            if p.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut saw_w = false;
+                            let mut saw_ty = false;
+                            for (name, value) in p.attrs.iter() {
+                                match local_of(name) {
+                                    "w" => {
+                                        if saw_w {
+                                            return Err(unsupported());
+                                        }
+                                        let n: i64 = value.parse().map_err(|_| unsupported())?;
+                                        if n != 0 {
+                                            return Err(unsupported());
+                                        }
+                                        saw_w = true;
+                                    }
+                                    "type" => {
+                                        if saw_ty || value != "nil" {
+                                            return Err(unsupported());
+                                        }
+                                        saw_ty = true;
+                                    }
+                                    _ => return Err(unsupported()),
+                                }
+                            }
+                            if !(saw_w && saw_ty) {
+                                return Err(unsupported());
+                            }
+                        }
                         "tblOverlap" => {
                             // Official (t486): val=never|overlap ≡ omitted on a
                             // short first/only-page one-cell Hello table (zero-px).
@@ -1896,6 +1929,26 @@ pub(super) fn tbl_style_is_plain_noop(val: &str) -> bool {
             | "MediumGrid2"
             | "MediumGrid3"
             | "DarkList"
+            | "DarkListAccent1"
+            | "ColorfulGrid"
+            | "ColorfulList"
+            | "ColorfulShading"
+            | "LightGridAccent1"
+            | "LightListAccent1"
+            | "LightShadingAccent1"
+            | "MediumGrid1Accent1"
+            | "MediumList1Accent1"
+            | "MediumShading1Accent1"
+            | "TableGridAccent1"
+            | "PlainTable1"
+            | "PlainTable2"
+            | "PlainTable3"
+            | "PlainTable4"
+            | "PlainTable5"
+            | "GridTable1Light"
+            | "GridTable2"
+            | "ListTable1Light"
+            | "ListTable2"
     )
 }
 

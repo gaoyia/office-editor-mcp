@@ -581,8 +581,9 @@ pub(super) fn para_bookmarks(p: &Element) -> Result<(Vec<String>, Vec<(String, S
                     .attr_local("name")
                     .ok_or_else(unsupported)?
                     .to_string();
+                // Official (t517): empty bookmark name ≡ omitted (no REF target).
                 if name.is_empty() {
-                    return Err(unsupported());
+                    continue;
                 }
                 names.push(name.clone());
                 open.push((id, name, String::new()));
@@ -2036,7 +2037,7 @@ pub(super) fn push_para_parts_with_fields(
                         }
                         // Official (t514): bare hour/minute/amPm beside Hello ≡ omitted
                         // (Short|Long date parts paint → stay NI).
-                        "hour" | "minute" | "amPm" | "second" | "milliseconds" => accept_empty_mark(grandchild)?,
+                        "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" => accept_empty_mark(grandchild)?,
                         "lastRenderedPageBreak" => ignore_last_rendered_page_break(grandchild)?,
                         // Official (t480/t481): empty delText beside Hello is
                         // zero-px vs omitted (Word rejects non-empty delText
@@ -2327,7 +2328,7 @@ pub(super) fn push_run_parts(
                 return Err(unsupported())
             }
             // Official (t514): orphan hour/minute/amPm ≡ omitted.
-            "hour" | "minute" | "amPm" | "second" | "milliseconds" => accept_empty_mark(child)?,
+            "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" => accept_empty_mark(child)?,
             // Official (t492): empty object/pict ≡ omitted.
             "object" | "pict" | "subDoc" => accept_empty_ole_like(child)?,
             // Official (t492): orphan fldChar separate|end ≡ omitted.
@@ -3348,14 +3349,19 @@ pub(super) fn accept_range_mark_noop(el: &Element) -> Result<(), Error> {
                 saw_type = true;
             }
             "bookmarkStart" => {
-                if !matches!(local, "id" | "name") || value.is_empty() {
-                    return Err(unsupported());
-                }
+                // Official (t517): empty name ≡ omitted; id still required non-empty.
                 if local == "id" {
+                    if value.is_empty() || saw_id {
+                        return Err(unsupported());
+                    }
                     saw_id = true;
-                }
-                if local == "name" {
+                } else if local == "name" {
+                    if saw_name {
+                        return Err(unsupported());
+                    }
                     saw_name = true;
+                } else {
+                    return Err(unsupported());
                 }
             }
             "bookmarkEnd"
