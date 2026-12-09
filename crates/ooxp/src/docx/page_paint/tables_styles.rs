@@ -27,6 +27,7 @@ pub(super) fn mixed_text_allows_unwrapped_float(mixed: &PendingMixed) -> Result<
             InlinePart::Text {
                 text,
                 char_spacing_twip,
+                pair_kern,
                 has_no_break_hyphen,
                 has_soft_hyphen,
                 vert_align,
@@ -45,6 +46,7 @@ pub(super) fn mixed_text_allows_unwrapped_float(mixed: &PendingMixed) -> Result<
                     return Err(unsupported());
                 }
                 if *char_spacing_twip != 0
+                    || *pair_kern
                     || *has_no_break_hyphen
                     || *has_soft_hyphen
                     || *w_scale_pct != 100
@@ -464,6 +466,7 @@ pub(super) fn layout_special_or_tab_with_floats(
                 vert_align: VertAlign::Baseline,
                 body_sz: line.sz,
                 char_spacing_twip: 0,
+                pair_kern: false,
                 w_scale_pct: line.w_scale_pct,
                 underline: UnderlineKind::None,
                 underline_color: None,
@@ -1330,6 +1333,7 @@ pub(super) fn place_table_cells(
                             vert_align: VertAlign::Baseline,
                             body_sz: line.sz,
                             char_spacing_twip: 0,
+                            pair_kern: false,
                             w_scale_pct: line.w_scale_pct,
                             underline: UnderlineKind::None,
                             underline_color: None,
@@ -2215,6 +2219,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
     let mut imprint = false;
     let mut shadow = false;
                 let mut run_bdr = None;
+    let mut pair_kern = false;
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -2243,6 +2248,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         &mut imprint,
         &mut shadow,
         &mut run_bdr,
+        &mut pair_kern,
         None,
     )?;
     if caps

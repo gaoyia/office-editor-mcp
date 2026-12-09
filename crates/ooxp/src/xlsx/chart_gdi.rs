@@ -3,6 +3,7 @@
 #[cfg(windows)]
 mod win {
 
+    use std::collections::HashMap;
     use std::ffi::c_void;
     use std::sync::OnceLock;
 
@@ -56,6 +57,15 @@ mod win {
         e_m22: Fixed,
     }
 
+    /// GDI KERNINGPAIR: device-unit pair adjustment for the selected HFONT.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct KerningPair {
+        w_first: u16,
+        w_second: u16,
+        i_kern_amount: i32,
+    }
+
     const GGO_GRAY8_BITMAP: u32 = 6;
     const GGO_GLYPH_INDEX: u32 = 0x80;
     const GDI_ERROR: u32 = 0xFFFF_FFFF;
@@ -98,6 +108,32 @@ mod win {
             buffer: *mut c_void,
             mat: *const Mat2,
         ) -> u32;
+        fn GetKerningPairsW(
+            hdc: *mut c_void,
+            n_pairs: u32,
+            pairs: *mut KerningPair,
+        ) -> u32;
+    }
+
+    fn load_kern_pairs(dc: *mut c_void) -> HashMap<(u16, u16), i32> {
+        let n = unsafe { GetKerningPairsW(dc, 0, std::ptr::null_mut()) };
+        if n == 0 {
+            return HashMap::new();
+        }
+        let mut buf = vec![
+            KerningPair {
+                w_first: 0,
+                w_second: 0,
+                i_kern_amount: 0,
+            };
+            n as usize
+        ];
+        let got = unsafe { GetKerningPairsW(dc, n, buf.as_mut_ptr()) };
+        let mut map = HashMap::with_capacity(got as usize);
+        for pair in buf.into_iter().take(got as usize) {
+            map.insert((pair.w_first, pair.w_second), pair.i_kern_amount);
+        }
+        map
     }
 
     pub struct Face {
@@ -108,6 +144,8 @@ mod win {
         italic: bool,
         pt: f32,
         dpi: f32,
+        /// Official Word Export pair-kern amounts from GetKerningPairs (device px).
+        kern_pairs: HashMap<(u16, u16), i32>,
     }
 
     impl Drop for Face {
@@ -220,6 +258,7 @@ mod win {
                     return None;
                 }
                 SelectObject(dc, font);
+                let kern_pairs = load_kern_pairs(dc);
                 Some(Self {
                     dc,
                     font,
@@ -228,6 +267,7 @@ mod win {
                     italic,
                     pt,
                     dpi: dpi as f32,
+                    kern_pairs,
                 })
             }
         }
@@ -259,6 +299,37 @@ mod win {
         /// 用于 Word 拉丁换行决策：逐字 GetGlyphOutline 前进宽之和偏大，会过早断行。
         pub fn typo_width(&self, text: &str) -> f64 {
             self.measure_typo(text).unwrap_or_else(|| self.width(text))
+        }
+
+        /// Official Word Export (t546u k3): when w:kern threshold is active
+        /// (1..=sz), pair advances use GetKerningPairs device amounts.
+        pub fn kern_pair_px(&self, a: char, b: char) -> f64 {
+            let Ok(a) = u16::try_from(a as u32) else {
+                return 0.0;
+            };
+            let Ok(b) = u16::try_from(b as u32) else {
+                return 0.0;
+            };
+            f64::from(*self.kern_pairs.get(&(a, b)).unwrap_or(&0))
+        }
+
+        /// Sum of GetKerningPairs adjustments across consecutive chars.
+        pub fn kern_adjust_px(&self, text: &str) -> f64 {
+            let mut chars = text.chars();
+            let Some(mut prev) = chars.next() else {
+                return 0.0;
+            };
+            let mut acc = 0.0;
+            for ch in chars {
+                acc += self.kern_pair_px(prev, ch);
+                prev = ch;
+            }
+            acc
+        }
+
+        /// typo_width plus official pair-kern adjustments.
+        pub fn typo_width_kerned(&self, text: &str) -> f64 {
+            self.typo_width(text) + self.kern_adjust_px(text)
         }
 
         /// Tight ink extents of `text` relative to the typo baseline, in pixels:
@@ -3482,6 +3553,27 @@ impl Face {
         match &self.inner {
             FaceInner::Gdi(face) => face.typo_width(text),
             FaceInner::Soft(face) => face.typo_width(text),
+        }
+    }
+
+    pub fn kern_pair_px(&self, a: char, b: char) -> f64 {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.kern_pair_px(a, b),
+            FaceInner::Soft(face) => face.kern_pair_px(a, b),
+        }
+    }
+
+    pub fn kern_adjust_px(&self, text: &str) -> f64 {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.kern_adjust_px(text),
+            FaceInner::Soft(face) => face.kern_adjust_px(text),
+        }
+    }
+
+    pub fn typo_width_kerned(&self, text: &str) -> f64 {
+        match &self.inner {
+            FaceInner::Gdi(face) => face.typo_width_kerned(text),
+            FaceInner::Soft(face) => face.typo_width_kerned(text),
         }
     }
 

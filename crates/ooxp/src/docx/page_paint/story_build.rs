@@ -61,6 +61,7 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                     super_script: true,
                     line_sz: *sz,
                     char_spacing_twip: 0,
+                    pair_kern: false,
                     has_no_break_hyphen: false,
                     has_soft_hyphen: false,
                     vert_align: VertAlign::Baseline,
@@ -284,6 +285,7 @@ pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<
                         super_script: false,
                         line_sz: *sz,
                         char_spacing_twip: 0,
+                        pair_kern: false,
                         has_no_break_hyphen: false,
                         has_soft_hyphen: false,
                         vert_align: VertAlign::Baseline,
@@ -660,6 +662,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 super_script,
                 line_sz,
                 char_spacing_twip,
+                pair_kern,
                 has_no_break_hyphen,
                 has_soft_hyphen,
                 vert_align,
@@ -690,6 +693,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 super_script: super_script2,
                 line_sz: line_sz2,
                 char_spacing_twip: spacing2,
+                pair_kern: pair_kern2,
                 has_no_break_hyphen: nobr2,
                 has_soft_hyphen: soft2,
                 vert_align: vert_align2,
@@ -721,6 +725,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && super_script == super_script2
                 && line_sz == line_sz2
                 && char_spacing_twip == spacing2
+                && pair_kern == pair_kern2
                 && has_no_break_hyphen == nobr2
                 && has_soft_hyphen == soft2
                 && vert_align == vert_align2
@@ -775,6 +780,7 @@ pub(super) fn push_resolved_text(
     fonts_set: bool,
     caps: bool,
     char_spacing_twip: i64,
+    pair_kern: bool,
     has_no_break_hyphen: bool,
     has_soft_hyphen: bool,
     vert_align: VertAlign,
@@ -818,6 +824,23 @@ pub(super) fn push_resolved_text(
         && (has_no_break_hyphen || has_soft_hyphen)
     {
         // smallCaps + Super/Sub measured (script packing); hyphen stacks stay NI.
+        return Err(unsupported());
+    }
+    if pair_kern
+        && (caps
+            || char_spacing_twip != 0
+            || small_caps
+            || w_scale_pct != 100
+            || vert_align != VertAlign::Baseline
+            || has_no_break_hyphen
+            || has_soft_hyphen
+            || outline
+            || emboss
+            || imprint
+            || shadow
+            || run_bdr.is_some())
+    {
+        // Official kern stacks with spacing/caps/scale/script/effects were not measured.
         return Err(unsupported());
     }
     if vert_align != VertAlign::Baseline && (caps || char_spacing_twip != 0) {
@@ -1065,6 +1088,7 @@ pub(super) fn push_resolved_text(
         super_script: false,
         line_sz,
         char_spacing_twip,
+        pair_kern,
         has_no_break_hyphen,
         has_soft_hyphen,
         vert_align,
@@ -1159,6 +1183,7 @@ pub(super) fn push_small_caps_parts(
             super_script: false,
             line_sz: sz,
             char_spacing_twip: 0,
+            pair_kern: false,
             has_no_break_hyphen: false,
             has_soft_hyphen: false,
             vert_align: part_align,
@@ -1262,6 +1287,7 @@ pub(super) fn emit_field_part(
             fonts_set,
             false,
             0,
+            false,
             false,
             false,
             VertAlign::Baseline,
@@ -1537,6 +1563,7 @@ pub(super) fn push_para_parts_with_fields(
                 let mut imprint = false;
                 let mut shadow = false;
                 let mut run_bdr = None;
+    let mut pair_kern = false;
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
                 let mut pending_text = String::new();
@@ -1576,6 +1603,7 @@ pub(super) fn push_para_parts_with_fields(
                                     &mut imprint,
                                     &mut shadow,
                                     &mut run_bdr,
+                                    &mut pair_kern,
                                 )?;
                             }
                             parse_plain_rpr(
@@ -1606,6 +1634,7 @@ pub(super) fn push_para_parts_with_fields(
                                 &mut imprint,
                                 &mut shadow,
                                 &mut run_bdr,
+                                &mut pair_kern,
                                 Some((pkg, doc_part)),
                             )?;
                         }
@@ -1721,6 +1750,7 @@ pub(super) fn push_para_parts_with_fields(
                                     fonts_set,
                                     caps,
                                     spacing_twip,
+                                    pair_kern,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -1779,6 +1809,7 @@ pub(super) fn push_para_parts_with_fields(
                                     fonts_set,
                                     caps,
                                     spacing_twip,
+                                    pair_kern,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -1857,6 +1888,7 @@ pub(super) fn push_para_parts_with_fields(
                                     fonts_set,
                                     caps,
                                     spacing_twip,
+                                    pair_kern,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -1915,6 +1947,7 @@ pub(super) fn push_para_parts_with_fields(
                                     fonts_set,
                                     caps,
                                     spacing_twip,
+                                    pair_kern,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -1956,6 +1989,7 @@ pub(super) fn push_para_parts_with_fields(
                                     fonts_set,
                                     caps,
                                     spacing_twip,
+                                    pair_kern,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -2003,6 +2037,7 @@ pub(super) fn push_para_parts_with_fields(
                                     fonts_set,
                                     caps,
                                     spacing_twip,
+                                    pair_kern,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -2241,6 +2276,7 @@ pub(super) fn push_para_parts_with_fields(
                         fonts_set,
                         caps,
                         spacing_twip,
+                        pair_kern,
                         has_no_break_hyphen,
                         has_soft_hyphen,
                         vert_align,
@@ -2307,6 +2343,7 @@ pub(super) fn push_run_parts(
     let mut imprint = false;
     let mut shadow = false;
                 let mut run_bdr = None;
+    let mut pair_kern = false;
     let _has_no_break_hyphen = false;
     let _has_soft_hyphen = false;
     let mut pending_text = String::new();
@@ -2341,6 +2378,7 @@ pub(super) fn push_run_parts(
                 &mut imprint,
                 &mut shadow,
                 &mut run_bdr,
+                &mut pair_kern,
                 None,
             )?,
             "t" => {
@@ -2367,11 +2405,12 @@ pub(super) fn push_run_parts(
                             fonts_set,
                             super_script: false,
                             line_sz: sz,
-                            char_spacing_twip: 0,
+                            char_spacing_twip: spacing_twip,
+                            pair_kern,
                             has_no_break_hyphen: false,
                             has_soft_hyphen: false,
-                            vert_align: VertAlign::Baseline,
-                            w_scale_pct: 100,
+                            vert_align,
+                            w_scale_pct,
                             highlight: None,
                             underline: UnderlineKind::None,
                             underline_color: None,
@@ -2468,11 +2507,12 @@ pub(super) fn push_run_parts(
                 fonts_set,
                 super_script: false,
                 line_sz: sz,
-                char_spacing_twip: 0,
+                char_spacing_twip: spacing_twip,
+                pair_kern,
                 has_no_break_hyphen: false,
                 has_soft_hyphen: false,
-                vert_align: VertAlign::Baseline,
-                w_scale_pct: 100,
+                vert_align,
+                w_scale_pct,
                 highlight: None,
                 underline: UnderlineKind::None,
                 underline_color: None,
@@ -2743,6 +2783,7 @@ pub(super) fn reject_unmeasured_ppr_noops(
                 vert_align,
                 w_scale_pct,
                 char_spacing_twip,
+                pair_kern,
                 ..
             } => {
                 text_parts += 1;
@@ -2751,6 +2792,7 @@ pub(super) fn reject_unmeasured_ppr_noops(
                     || *vert_align != VertAlign::Baseline
                     || *w_scale_pct != 100
                     || *char_spacing_twip != 0
+                    || *pair_kern
                 {
                     default_plain = false;
                 }

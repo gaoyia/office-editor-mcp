@@ -989,6 +989,7 @@ pub(super) fn parse_plain_rpr(
     imprint: &mut bool,
     shadow: &mut bool,
     run_bdr: &mut Option<RunBorder>,
+    pair_kern: &mut bool,
     theme: Option<(&Package, &str)>,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
@@ -1413,9 +1414,9 @@ pub(super) fn parse_plain_rpr(
                 }
             }
             "kern" => {
-                // Official (t464u/t465u): half-point size threshold. kern=0
-                // disables. kern>sz (e.g. 45|100 @ sz=44) ≡ omitted; kern<=sz
-                // paints (2|44 @ sz=44 → 1671 px) → NI after sz is known.
+                // Official (t464u/t465u/t546u): half-point size threshold.
+                // kern=0 disables. kern>sz ≡ omitted; kern in 1..=sz paints
+                // pair-kern via GetKerningPairs (after sz is known).
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
@@ -1557,10 +1558,11 @@ pub(super) fn parse_plain_rpr(
         }
     }
     if let Some(k) = kern_thresh {
-        // Compare to the resolved run sz (half-points). kern==0 or kern>sz
-        // are official no-ops; kern in 1..=sz paints → stay NI.
+        // Official (t464u/t465u/t546u k3): half-point threshold. kern==0 or
+        // kern>sz ≡ omitted. kern in 1..=sz applies GetKerningPairs pair
+        // advances (To @sz44 kern2 shortens by Calibri To/ff amounts).
         if k != 0 && k <= i64::from(*sz) {
-            return Err(unsupported());
+            *pair_kern = true;
         }
     }
     if rtl_on {
@@ -2391,6 +2393,7 @@ pub(super) fn place_comment_balloons(
                     vert_align: VertAlign::Baseline,
                     body_sz: COMMENT_AUTHOR_SZ,
                     char_spacing_twip: 0,
+                    pair_kern: false,
                     w_scale_pct: 100,
                     underline: UnderlineKind::None,
                     underline_color: None,
@@ -2427,6 +2430,7 @@ pub(super) fn place_comment_balloons(
                     vert_align: VertAlign::Baseline,
                     body_sz: COMMENT_TEXT_SZ,
                     char_spacing_twip: 0,
+                    pair_kern: false,
                     w_scale_pct: 100,
                     underline: UnderlineKind::None,
                     underline_color: None,
@@ -2720,9 +2724,19 @@ pub(super) fn paint_text(
     // export for that hang.
     let measured = line.text.trim_end_matches(' ');
     let n_chars = measured.chars().count() as f64;
+    let kern_px = if line.pair_kern {
+        if measured.chars().any(is_east_asia_char) {
+            // Mixed EA glyphs + pair-kern was not official-exported.
+            return Err(unsupported());
+        }
+        ascii.kern_adjust_px(measured)
+    } else {
+        0.0
+    };
     let tw = typo_width_mixed(measured, &ascii, east.as_ref()) * scale_x
         + autospace_extra_px(measured, line.sz, dpi, line.auto_space)
-        + spacing_px * n_chars;
+        + spacing_px * n_chars
+        + kern_px * scale_x;
     if tw > body_w {
         return Err(unsupported());
     }
@@ -2730,6 +2744,12 @@ pub(super) fn paint_text(
     let y = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
     if line.outline && line.justify != JustifyPaint::None {
         // Official outline+w:w measured; justify stacks stay NI.
+        return Err(unsupported());
+    }
+    if line.pair_kern && line.justify != JustifyPaint::None {
+        return Err(unsupported());
+    }
+    if line.pair_kern && line.char_spacing_twip != 0 {
         return Err(unsupported());
     }
     if (line.emboss || line.imprint || line.shadow) && line.outline {
@@ -2762,7 +2782,7 @@ pub(super) fn paint_text(
         // Official outline + strike/ul + Super/Sub: hollow + bars at script origin.
         let _ = vert_align_script_shift_twip(line.body_sz, line.vert_align)?;
     }
-    if line.char_spacing_twip == 0 && line.justify == JustifyPaint::None {
+    if line.char_spacing_twip == 0 && !line.pair_kern && line.justify == JustifyPaint::None {
         let mut buf = String::new();
         let mut current_is_ea: Option<bool> = None;
         for ch in line.text.chars() {
@@ -2863,10 +2883,16 @@ pub(super) fn paint_text(
             justify_extra_twip_before(line, i, &chars),
             dpi,
         )?);
+        let kern_prefix = if line.pair_kern {
+            ascii.kern_adjust_px(&prefix)
+        } else {
+            0.0
+        };
         let mut xch = x0
             + typo_width_mixed(&prefix, &ascii, east.as_ref()) * scale_x
             + autospace_extra_px(&prefix, line.sz, dpi, line.auto_space)
             + spacing_px * (i as f64)
+            + kern_prefix * scale_x
             + extra_px;
         if let Some(prev) = prefix.chars().last() {
             if autospace_gap_between(prev, *ch, line.auto_space) {

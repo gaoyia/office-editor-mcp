@@ -351,6 +351,8 @@ pub(super) struct TextLine {
     /// Half-point size before script shrink (`line_sz` / body sz).
     pub(super) body_sz: u32,
     pub(super) char_spacing_twip: i64,
+    /// Official w:kern in 1..=sz: GetKerningPairs pair advances.
+    pub(super) pair_kern: bool,
     /// Official `w:w/@w:val` percent; 100 is unscaled typo advance.
     pub(super) w_scale_pct: u32,
     pub(super) underline: UnderlineKind,

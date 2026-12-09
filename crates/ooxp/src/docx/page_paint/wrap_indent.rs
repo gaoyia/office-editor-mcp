@@ -547,6 +547,7 @@ pub(super) fn place_list_marker(
         vert_align: VertAlign::Baseline,
         body_sz: line.sz,
         char_spacing_twip: 0,
+        pair_kern: false,
         w_scale_pct: 100,
         underline: UnderlineKind::None,
         underline_color: None,
@@ -728,6 +729,8 @@ pub(super) struct PendingText {
     pub(super) pbdr: Option<ParaBorders>,
     pub(super) tab_stop_twip: i64,
     pub(super) char_spacing_twip: i64,
+    /// Official w:kern in 1..=sz: GetKerningPairs pair advances.
+    pub(super) pair_kern: bool,
     pub(super) has_no_break_hyphen: bool,
     pub(super) has_soft_hyphen: bool,
     pub(super) vert_align: VertAlign,
@@ -1012,6 +1015,8 @@ pub(super) enum InlinePart {
         super_script: bool,
         line_sz: u32,
         char_spacing_twip: i64,
+        /// Official w:kern in 1..=sz: GetKerningPairs pair advances.
+        pair_kern: bool,
         has_no_break_hyphen: bool,
         has_soft_hyphen: bool,
         vert_align: VertAlign,
@@ -1565,6 +1570,7 @@ pub(super) fn paragraph_kind(
         }
         if let Some(InlinePart::Text {
             char_spacing_twip,
+            pair_kern,
             has_no_break_hyphen,
             has_soft_hyphen,
             vert_align,
@@ -1574,6 +1580,7 @@ pub(super) fn paragraph_kind(
         }) = parts.first()
         {
             if *char_spacing_twip != 0
+                || *pair_kern
                 || *has_no_break_hyphen
                 || *has_soft_hyphen
                 || *vert_align != VertAlign::Baseline
@@ -1620,6 +1627,7 @@ pub(super) fn paragraph_kind(
                 sz_set,
                 fonts_set,
                 char_spacing_twip,
+                pair_kern,
                 has_no_break_hyphen,
                 has_soft_hyphen,
                 line_sz,
@@ -1714,6 +1722,7 @@ pub(super) fn paragraph_kind(
                     tab_stop_twip: parse_default_tab_stop(pkg, doc_part)?,
                     super_script: false,
                     char_spacing_twip,
+                    pair_kern,
                     has_no_break_hyphen,
                     has_soft_hyphen,
                     vert_align,
@@ -1816,6 +1825,7 @@ pub(super) fn paragraph_kind(
             part,
             InlinePart::Text {
                 char_spacing_twip,
+                pair_kern,
                 w_scale_pct,
                 highlight,
                 underline,
@@ -1867,6 +1877,7 @@ pub(super) fn paragraph_kind(
             InlinePart::Text {
                 w_scale_pct,
                 char_spacing_twip,
+                pair_kern,
                 ..
             } if *w_scale_pct != 100 && *char_spacing_twip != 0
         )
@@ -2777,6 +2788,7 @@ pub(super) fn place_note_def(
                     vert_align: VertAlign::Baseline,
                     body_sz: sz,
                     char_spacing_twip: 0,
+                    pair_kern: false,
                     w_scale_pct: text.w_scale_pct,
                     underline: UnderlineKind::None,
                     underline_color: None,

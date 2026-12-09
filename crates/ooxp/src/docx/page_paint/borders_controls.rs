@@ -2532,6 +2532,7 @@ pub(super) fn apply_char_style(
     imprint: &mut bool,
     shadow: &mut bool,
     run_bdr: &mut Option<RunBorder>,
+    pair_kern: &mut bool,
 ) -> Result<(), Error> {
     if paint_owned_rstyle(style_id) {
         return Ok(());
@@ -2597,6 +2598,7 @@ pub(super) fn apply_char_style(
                     imprint,
                     shadow,
                     run_bdr,
+                    pair_kern,
                 )?;
             }
             cur = None;
@@ -2634,6 +2636,7 @@ pub(super) fn apply_char_style(
             imprint,
             shadow,
             run_bdr,
+            pair_kern,
         )?;
     }
     Ok(())
@@ -2669,6 +2672,7 @@ pub(super) fn apply_char_style_definition(
     imprint: &mut bool,
     shadow: &mut bool,
     run_bdr: &mut Option<RunBorder>,
+    pair_kern: &mut bool,
 ) -> Result<(), Error> {
     for child in el.element_children() {
         match child.local_name() {
@@ -2707,6 +2711,7 @@ pub(super) fn apply_char_style_definition(
                     imprint,
                     shadow,
                     run_bdr,
+                    pair_kern,
                     Some((pkg, doc_part)),
                 )?;
                 // Official typo: character style highlight is a no-op
@@ -2904,6 +2909,7 @@ pub(super) fn apply_style_rpr(
     let mut imprint = false;
     let mut shadow = false;
     let mut run_bdr = None;
+    let mut pair_kern = false;
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -2932,6 +2938,7 @@ pub(super) fn apply_style_rpr(
         &mut imprint,
         &mut shadow,
         &mut run_bdr,
+        &mut pair_kern,
         theme,
     )?;
     // Official typo: paragraph style rPr highlight typo-identical to a body
@@ -2950,6 +2957,7 @@ pub(super) fn apply_style_rpr(
         || imprint
         || shadow
         || run_bdr.is_some()
+        || pair_kern
         || fonts.cs_on
     {
         return Err(unsupported());
@@ -3100,6 +3108,7 @@ pub(super) fn first_sdt_run_style(
     let mut imprint = false;
     let mut shadow = false;
                 let mut run_bdr = None;
+    let mut pair_kern = false;
     for child in content.element_children() {
         if child.local_name() != "r" {
             continue;
@@ -3134,6 +3143,7 @@ pub(super) fn first_sdt_run_style(
                     &mut imprint,
                     &mut shadow,
                     &mut run_bdr,
+                    &mut pair_kern,
                     None,
                 )?;
                 if vert_align != VertAlign::Baseline
@@ -3220,6 +3230,7 @@ pub(super) fn push_inline_picture_sdt(
                             let mut imprint = false;
                             let mut shadow = false;
                 let mut run_bdr = None;
+    let mut pair_kern = false;
                             parse_plain_rpr(
                                 g,
                                 &mut sz,
@@ -3248,6 +3259,7 @@ pub(super) fn push_inline_picture_sdt(
                                 &mut imprint,
                                 &mut shadow,
                                 &mut run_bdr,
+                                &mut pair_kern,
                                 None,
                             )?;
                             if vert_align != VertAlign::Baseline

@@ -732,6 +732,7 @@ pub(super) enum MixedSeg {
         line_sz: u32,
         vert_align: VertAlign,
         char_spacing_twip: i64,
+        pair_kern: bool,
         w_scale_pct: u32,
         highlight: Option<[u8; 3]>,
         underline: UnderlineKind,
@@ -1445,6 +1446,7 @@ pub(super) fn place_text_row(
                 vert_align: VertAlign::Baseline,
                 body_sz: line.sz,
                 char_spacing_twip: 0,
+                pair_kern: false,
                 w_scale_pct: line.w_scale_pct,
                 underline: UnderlineKind::None,
                 underline_color: None,
@@ -1572,6 +1574,8 @@ pub(super) fn place_text_row(
     let measured = row.trim_end_matches(' ');
     let typo_w = if measured.is_empty() {
         0
+    } else if line.pair_kern {
+        typo_width_kerned_twip(measured, line.sz, &line.fonts, dpi, line.bold, line.italic)?
     } else {
         typo_width_twip(measured, line.sz, &line.fonts, dpi, line.bold, line.italic)?
     };
@@ -1591,6 +1595,7 @@ pub(super) fn place_text_row(
         vert_align: line.vert_align,
         body_sz: line.sz,
         char_spacing_twip: line.char_spacing_twip,
+        pair_kern: line.pair_kern,
         w_scale_pct: line.w_scale_pct,
         underline: line.underline,
         underline_color: line.underline_color,
@@ -1687,6 +1692,7 @@ pub(super) fn place_em_marks(
                 vert_align: VertAlign::Baseline,
                 body_sz: line.sz,
                 char_spacing_twip: 0,
+                pair_kern: false,
                 w_scale_pct: line.w_scale_pct,
                 underline: UnderlineKind::None,
                 underline_color: None,
@@ -2245,6 +2251,24 @@ pub(super) fn typo_width_spaced(
     Ok(base.saturating_add(spacing_twip.saturating_mul(n)))
 }
 
+/// Official w:kern in 1..=sz: typo_width plus GetKerningPairs adjust (twips).
+pub(super) fn typo_width_kerned_twip(
+    text: &str,
+    sz: u32,
+    fonts: &RunFonts,
+    dpi: RenderDpi,
+    bold: bool,
+    italic: bool,
+) -> Result<i64, Error> {
+    if text.chars().any(is_east_asia_char) {
+        // Mixed EA + pair-kern was not official-exported.
+        return Err(unsupported());
+    }
+    let face = open_run_face(sz, dpi, &fonts.ascii, bold, italic)?;
+    let px = face.typo_width_kerned(text) + autospace_extra_px(text, sz, dpi, AutoSpace::default());
+    Ok((px * 1440.0 / dpi.get()).round() as i64)
+}
+
 pub(super) fn typo_width_run(
     text: &str,
     sz: u32,
@@ -2658,6 +2682,7 @@ pub(super) fn wrap_mixed_lines(
                 line_sz,
                 vert_align,
                 char_spacing_twip,
+                pair_kern,
                 w_scale_pct,
                 highlight,
                 underline,
@@ -2731,6 +2756,7 @@ pub(super) fn wrap_mixed_lines(
                                 line_sz: *line_sz,
                                 vert_align: *vert_align,
                                 char_spacing_twip: *char_spacing_twip,
+                                pair_kern: *pair_kern,
                                 w_scale_pct: *w_scale_pct,
                                 highlight: *highlight,
                                 underline: *underline,
@@ -2806,6 +2832,7 @@ pub(super) fn place_mixed_line(
                 line_sz,
                 vert_align,
                 char_spacing_twip,
+                pair_kern,
                 w_scale_pct,
                 highlight,
                 underline,
@@ -2897,6 +2924,7 @@ pub(super) fn place_mixed_line(
                     vert_align: *vert_align,
                     body_sz: *line_sz,
                     char_spacing_twip: *char_spacing_twip,
+                    pair_kern: *pair_kern,
                     w_scale_pct: *w_scale_pct,
                     underline: *underline,
                     underline_color: *underline_color,
@@ -2985,6 +3013,7 @@ pub(super) fn place_mixed_line(
                             vert_align: VertAlign::Baseline,
                             body_sz: g.sz,
                             char_spacing_twip: 0,
+                            pair_kern: false,
                             w_scale_pct: 100,
                             underline: UnderlineKind::None,
                             underline_color: None,
@@ -3057,6 +3086,7 @@ pub(super) fn place_mixed_line(
                         vert_align: VertAlign::Baseline,
                         body_sz: *sz,
                         char_spacing_twip: 0,
+                        pair_kern: false,
                         w_scale_pct: 100,
                         underline: UnderlineKind::None,
                         underline_color: None,

@@ -94,6 +94,19 @@ impl Face {
         self.width(text)
     }
 
+    /// Soft path has no GDI kern table; pair-kern stays 0 (Windows GDI locks Export).
+    pub fn kern_pair_px(&self, _a: char, _b: char) -> f64 {
+        0.0
+    }
+
+    pub fn kern_adjust_px(&self, _text: &str) -> f64 {
+        0.0
+    }
+
+    pub fn typo_width_kerned(&self, text: &str) -> f64 {
+        self.typo_width(text)
+    }
+
     /// Tight ink extents of `text` relative to the typo baseline, in pixels:
     /// (above, below). Spaces and empty glyphs contribute nothing.
     pub fn typo_ink_vertical(&self, text: &str) -> (f64, f64) {
