@@ -405,11 +405,14 @@ pub(super) fn parse_plain_table(
                             }
                         }
                         "tblStyle" => {
+                            // Official (t512): empty or TableGrid ≡ omitted on a
+                            // short one-cell Hello table (zero-px vs plain).
                             let val = p.attr_local("val").ok_or_else(unsupported)?;
-                            if val.is_empty() {
-                                return Err(unsupported());
+                            if val.is_empty() || val == "TableGrid" {
+                                // invent-free no-op aliases
+                            } else {
+                                style_id = Some(val.to_string());
                             }
-                            style_id = Some(val.to_string());
                         }
                         "shd" => {
                             // 表级填充在样式之后按缺省铺到还没有直接填色的单元格。

@@ -3018,6 +3018,7 @@ fn accept_ff_text_input(el: &Element) -> Result<(), Error> {
                     return Err(unsupported());
                 }
             }
+            // Official (t508/t512): maxLength any non-neg ≡ omitted on Hello.
             "maxLength" => {
                 if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
                     return Err(unsupported());
@@ -3028,7 +3029,7 @@ fn accept_ff_text_input(el: &Element) -> Result<(), Error> {
                         return Err(unsupported());
                     }
                     let v: i64 = value.parse().map_err(|_| unsupported())?;
-                    if v != 0 {
+                    if v < 0 {
                         return Err(unsupported());
                     }
                     seen = true;
@@ -3059,7 +3060,7 @@ fn accept_ff_text_input(el: &Element) -> Result<(), Error> {
 }
 
 fn accept_ff_dd_list(el: &Element) -> Result<(), Error> {
-    // Official (t507/t508): empty; result=0; default=0 ≡ omitted.
+    // Official (t507/t508/t512): empty; result/default any non-neg ≡ omitted.
     if !el.attrs.is_empty() || !el.text_content().is_empty() {
         return Err(unsupported());
     }
@@ -3075,7 +3076,7 @@ fn accept_ff_dd_list(el: &Element) -> Result<(), Error> {
                         return Err(unsupported());
                     }
                     let v: i64 = value.parse().map_err(|_| unsupported())?;
-                    if v != 0 {
+                    if v < 0 {
                         return Err(unsupported());
                     }
                     seen = true;
@@ -3091,7 +3092,7 @@ fn accept_ff_dd_list(el: &Element) -> Result<(), Error> {
 }
 
 fn accept_ff_help_or_status(el: &Element) -> Result<(), Error> {
-    // Official (t508): type=text + val="" ≡ omitted on Hello.
+    // Official (t508/t512): type=text + any val ≡ omitted on Hello (no chrome).
     if el.element_children().next().is_some() || !el.text_content().is_empty() {
         return Err(unsupported());
     }
@@ -3103,12 +3104,14 @@ fn accept_ff_help_or_status(el: &Element) -> Result<(), Error> {
                 if seen_type || value != "text" {
                     return Err(unsupported());
                 }
+                let _ = value;
                 seen_type = true;
             }
             "val" => {
-                if seen_val || !value.is_empty() {
+                if seen_val {
                     return Err(unsupported());
                 }
+                let _ = value;
                 seen_val = true;
             }
             _ => return Err(unsupported()),

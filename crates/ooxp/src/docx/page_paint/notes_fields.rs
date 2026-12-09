@@ -98,7 +98,45 @@ pub(super) fn accept_textbox_tight_wrap(el: &Element) -> Result<(), Error> {
 
 pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     // Official empty tabs on a short Hello is a no-op. Custom tab packing is not invented.
-    if !el.attrs.is_empty() || el.element_children().next().is_some() {
+    // Official (t512): a single clear@pos=0 child ≡ omitted too.
+    if !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    let kids: Vec<&Element> = el.element_children().collect();
+    if kids.is_empty() {
+        return Ok(());
+    }
+    if kids.len() != 1 || kids[0].local_name() != "tab" {
+        return Err(unsupported());
+    }
+    let tab = kids[0];
+    if tab.element_children().next().is_some() || !tab.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    let mut saw_val = false;
+    let mut saw_pos = false;
+    for (n, value) in tab.attrs.iter() {
+        match local_of(n) {
+            "val" => {
+                if saw_val || value != "clear" {
+                    return Err(unsupported());
+                }
+                saw_val = true;
+            }
+            "pos" => {
+                if saw_pos {
+                    return Err(unsupported());
+                }
+                let v: i64 = value.parse().map_err(|_| unsupported())?;
+                if v != 0 {
+                    return Err(unsupported());
+                }
+                saw_pos = true;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if !(saw_val && saw_pos) {
         return Err(unsupported());
     }
     Ok(())
@@ -967,28 +1005,37 @@ pub(super) fn parse_plain_rpr(
                 } else {
                     let mut seen_vert = false;
                     let mut seen_combine = false;
+                    let mut saw_combine_brackets = false;
                     for (name, value) in child.attrs.iter() {
-                        let off = match value.as_str() {
-                            "1" | "true" | "on" => false,
-                            "0" | "false" | "off" => true,
-                            _ => return Err(unsupported()),
-                        };
                         match local_of(name) {
-                            "vert" => {
-                                if seen_vert || !off {
-                                    return Err(unsupported());
-                                }
-                                seen_vert = true;
-                            }
-                            "combine" => {
-                                if seen_combine || !off {
-                                    return Err(unsupported());
-                                }
-                                seen_combine = true;
-                            }
                             // Official (t507): id alone (or with vert/combine=0) ≡ omitted.
                             "id" => {
                                 let _: i64 = value.parse().map_err(|_| unsupported())?;
+                            }
+                            // Official (t512): combineBrackets=none with vert/combine=0 ≡ omitted.
+                            "combineBrackets" => {
+                                if saw_combine_brackets || value != "none" {
+                                    return Err(unsupported());
+                                }
+                                saw_combine_brackets = true;
+                            }
+                            "vert" | "combine" => {
+                                let off = match value.as_str() {
+                                    "1" | "true" | "on" => false,
+                                    "0" | "false" | "off" => true,
+                                    _ => return Err(unsupported()),
+                                };
+                                if local_of(name) == "vert" {
+                                    if seen_vert || !off {
+                                        return Err(unsupported());
+                                    }
+                                    seen_vert = true;
+                                } else {
+                                    if seen_combine || !off {
+                                        return Err(unsupported());
+                                    }
+                                    seen_combine = true;
+                                }
                             }
                             _ => return Err(unsupported()),
                         }

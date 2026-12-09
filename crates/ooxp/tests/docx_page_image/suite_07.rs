@@ -6316,6 +6316,55 @@ pub(super) fn demo_word_custom_xml_empty_uri_exports() {
     assert_eq!(decode_png(&png).2, plain_rgb, "customXml empty uri ≡ plain");
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_tabs_eal_tblstyle_more_exports() {
+    // Official (t512): textInput maxLength>=0; ddList result>=0; help/status any text val;
+    // eal combineBrackets=none with vert0/combine0; tabs clear@0; tblStyle empty|TableGrid.
+    let src = create_text("t512-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("ti-max1", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:maxLength w:val=\"1\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("dd-r1", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:ddList><w:result w:val=\"1\"/></w:ddList></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("help-hi", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:helpText w:type=\"text\" w:val=\"hi\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("status-hi", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:statusText w:type=\"text\" w:val=\"hi\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t512-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let eal = rewrite_document_xml(&src, "t512-eal-cb", |xml| {
+        xml.replacen(
+            "<w:r>",
+            "<w:r><w:rPr><w:eastAsianLayout w:vert=\"0\" w:combine=\"0\" w:combineBrackets=\"none\"/></w:rPr>",
+            1,
+        )
+    });
+    assert_eq!(decode_png(&export(&eal, "page:1").unwrap()).2, plain_rgb);
+    let tabs = rewrite_document_xml(&src, "t512-tabs", |xml| {
+        let re = "<w:p";
+        if let Some(i) = xml.find(re) {
+            let mut out = xml.to_string();
+            if let Some(gt) = out[i..].find('>') {
+                out.insert_str(i + gt + 1, "<w:pPr><w:tabs><w:tab w:val=\"clear\" w:pos=\"0\"/></w:tabs></w:pPr>");
+                return out;
+            }
+        }
+        xml.to_string()
+    });
+    assert_eq!(decode_png(&export(&tabs, "page:1").unwrap()).2, plain_rgb);
+
+    let tbl_src = create_table("t512-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for (tag, inner) in [("empty", "<w:tblStyle w:val=\"\"/>"), ("TableGrid", "<w:tblStyle w:val=\"TableGrid\"/>")] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t512-tblStyle-{tag}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("{inner}</w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{tag} ≡ plain");
+    }
+}
+
 
 
 
