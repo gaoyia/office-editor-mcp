@@ -898,10 +898,31 @@ pub(super) fn cell_lr_border_twip(table: &PendingTable, cell: &PendingCellBuild)
     )
 }
 
-pub(super) fn inner_cell_width(col_w: i64, table: &PendingTable, indent: i64) -> Result<i64, Error> {
+pub(super) fn cell_mar_top(table: &PendingTable, cell: &PendingCellBuild) -> i64 {
+    cell.margin_top.unwrap_or(table.margin_top).max(0)
+}
+
+pub(super) fn cell_mar_left(table: &PendingTable, cell: &PendingCellBuild) -> i64 {
+    cell.margin_left.unwrap_or(table.margin_left).max(0)
+}
+
+pub(super) fn cell_mar_bottom(table: &PendingTable, cell: &PendingCellBuild) -> i64 {
+    cell.margin_bottom.unwrap_or(table.margin_bottom).max(0)
+}
+
+pub(super) fn cell_mar_right(table: &PendingTable, cell: &PendingCellBuild) -> i64 {
+    cell.margin_right.unwrap_or(table.margin_right).max(0)
+}
+
+pub(super) fn inner_cell_width(
+    col_w: i64,
+    table: &PendingTable,
+    cell: &PendingCellBuild,
+    indent: i64,
+) -> Result<i64, Error> {
     let inner = col_w
-        .saturating_sub(table.margin_left.max(0))
-        .saturating_sub(table.margin_right.max(0))
+        .saturating_sub(cell_mar_left(table, cell))
+        .saturating_sub(cell_mar_right(table, cell))
         .saturating_sub(indent.max(0));
     if inner <= 0 {
         return Err(unsupported());
@@ -934,6 +955,7 @@ pub(super) fn cell_paras_height(
     paras: &[CellPara],
     col_w: i64,
     table: &PendingTable,
+    cell: &PendingCellBuild,
     dpi: RenderDpi,
 ) -> Result<i64, Error> {
     let mut height = 0i64;
@@ -952,7 +974,7 @@ pub(super) fn cell_paras_height(
                 if line.bidi {
                     return Err(unsupported());
                 }
-                let inner = inner_cell_width(col_w, table, 0)?;
+                let inner = inner_cell_width(col_w, table, cell, 0)?;
                 let (_, _, first_w, rest_w) = indent_boxes_of(line, 0, inner)?;
                 let rows = wrap_text_lines_var(
                     &line.text,
@@ -977,12 +999,12 @@ pub(super) fn cell_paras_height(
                     .saturating_add(line.after_twip.max(0));
             }
             CellPara::Image(img) => {
-                height = height.saturating_add(cell_image_para_height(img, col_w, table)?);
+                height = height.saturating_add(cell_image_para_height(img, col_w, table, cell)?);
             }
             CellPara::InCellFloat { flow, img } => {
                 // Official layoutInCell square left/top: image sits at the inline
                 // cell origin, and the row also keeps the empty paragraph line box.
-                let _ = inner_cell_width(col_w, table, img.indent_twip)?;
+                let _ = inner_cell_width(col_w, table, cell, img.indent_twip)?;
                 let h = emu_twip(img.cy_emu)?;
                 if h <= 0 {
                     return Err(unsupported());
@@ -994,10 +1016,12 @@ pub(super) fn cell_paras_height(
                     .saturating_add(flow.after.max(0));
             }
             CellPara::Mixed(mixed) => {
-                height = height.saturating_add(cell_mixed_para_height(mixed, col_w, table, dpi)?);
+                height =
+                    height.saturating_add(cell_mixed_para_height(mixed, col_w, table, cell, dpi)?);
             }
             CellPara::Table(inner) => {
-                height = height.saturating_add(cell_nested_table_height(inner, col_w, table, dpi)?);
+                height =
+                    height.saturating_add(cell_nested_table_height(inner, col_w, table, cell, dpi)?);
             }
         }
     }
@@ -1025,7 +1049,9 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
             if cell.v_merge.is_none() {
                 saw_unmerged = true;
                 let w = col_span_width(&table.col_widths, c0, c1)?;
-                let h = cell_paras_height(&cell.paras, w, table, dpi)?;
+                let h = cell_paras_height(&cell.paras, w, table, cell, dpi)?
+                    .saturating_add(cell_mar_top(table, cell))
+                    .saturating_add(cell_mar_bottom(table, cell));
                 content = content.max(h);
             }
             ci = c1;
@@ -1034,14 +1060,13 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
             return Err(unsupported());
         }
         if !saw_unmerged {
-            content = cell_line_box_spaced(DEFAULT_SZ, LineSpacing::default())?;
+            content = cell_line_box_spaced(DEFAULT_SZ, LineSpacing::default())?
+                .saturating_add(table.margin_top.max(0))
+                .saturating_add(table.margin_bottom.max(0));
         }
-        let with_mar = content
-            .saturating_add(table.margin_top.max(0))
-            .saturating_add(table.margin_bottom.max(0));
         let height = match row.height {
-            RowHeight::Auto => with_mar,
-            RowHeight::AtLeast(n) => with_mar.max(n),
+            RowHeight::Auto => content,
+            RowHeight::AtLeast(n) => content.max(n),
             RowHeight::Exact(n) => n,
         };
         if height <= 0 {
@@ -1056,9 +1081,9 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
         }
         let origin = origin_cell_at(&table.rows, m.r0, m.c0)?;
         let w = col_span_width(&table.col_widths, m.c0, m.c1)?;
-        let need = cell_paras_height(&origin.paras, w, table, dpi)?
-            .saturating_add(table.margin_top.max(0))
-            .saturating_add(table.margin_bottom.max(0));
+        let need = cell_paras_height(&origin.paras, w, table, origin, dpi)?
+            .saturating_add(cell_mar_top(table, origin))
+            .saturating_add(cell_mar_bottom(table, origin));
         let sum_h = row_span_height(&heights, m.r0, m.r1)?;
         if need > sum_h {
             if let Some(idx) = (m.r0..m.r1)
@@ -1076,8 +1101,9 @@ pub(super) fn cell_image_para_height(
     img: &PendingImage,
     col_w: i64,
     table: &PendingTable,
+    cell: &PendingCellBuild,
 ) -> Result<i64, Error> {
-    let content_w = inner_cell_width(col_w, table, img.indent_twip)?;
+    let content_w = inner_cell_width(col_w, table, cell, img.indent_twip)?;
     let w = emu_twip(img.cx_emu)?;
     let h = emu_twip(img.cy_emu)?;
     if w > content_w || w <= 0 || h <= 0 {
@@ -1094,9 +1120,10 @@ pub(super) fn cell_mixed_para_height(
     mixed: &PendingMixed,
     col_w: i64,
     table: &PendingTable,
+    cell: &PendingCellBuild,
     dpi: RenderDpi,
 ) -> Result<i64, Error> {
-    let content_w = inner_cell_width(col_w, table, mixed.indent_twip)?;
+    let content_w = inner_cell_width(col_w, table, cell, mixed.indent_twip)?;
     let lines = wrap_mixed_lines(mixed, 0, content_w, dpi)?;
     let mut h = mixed
         .before_twip
@@ -1112,9 +1139,10 @@ pub(super) fn cell_nested_table_height(
     inner: &PendingTable,
     col_w: i64,
     outer: &PendingTable,
+    outer_cell: &PendingCellBuild,
     dpi: RenderDpi,
 ) -> Result<i64, Error> {
-    let content_w = inner_cell_width(col_w, outer, inner.indent_twip)?;
+    let content_w = inner_cell_width(col_w, outer, outer_cell, inner.indent_twip)?;
     let inner_w: i64 = inner.col_widths.iter().copied().sum();
     if inner_w <= 0 || inner_w > content_w {
         return Err(unsupported());
@@ -1166,19 +1194,18 @@ pub(super) fn place_table_cells(
                 .fold(0i64, i64::saturating_add),
         );
         let cell_bottom = cell_top.saturating_add(span_h);
-        let content_h = cell_paras_height(&origin.paras, col_w, table, dpi)?;
-        let inner_h = span_h
-            .saturating_sub(table.margin_top.max(0))
-            .saturating_sub(table.margin_bottom.max(0));
+        let content_h = cell_paras_height(&origin.paras, col_w, table, origin, dpi)?;
+        let mar_t = cell_mar_top(table, origin);
+        let mar_b = cell_mar_bottom(table, origin);
+        let mar_l = cell_mar_left(table, origin);
+        let inner_h = span_h.saturating_sub(mar_t).saturating_sub(mar_b);
         let extra = (inner_h.saturating_sub(content_h)).max(0);
         let shift = match origin.v_align {
             VAlign::Top => 0,
             VAlign::Center => extra / 2,
             VAlign::Bottom => extra,
         };
-        let mut y = cell_top
-            .saturating_add(table.margin_top.max(0))
-            .saturating_add(shift);
+        let mut y = cell_top.saturating_add(mar_t).saturating_add(shift);
         for (i, para) in origin.paras.iter().enumerate() {
             match para {
                 CellPara::Empty(flow) => {
@@ -1212,8 +1239,8 @@ pub(super) fn place_table_cells(
                             return Err(unsupported());
                         }
                     }
-                    let inner = inner_cell_width(col_w, table, 0)?;
-                    let origin_left = cell_left.saturating_add(table.margin_left.max(0));
+                    let inner = inner_cell_width(col_w, table, origin, 0)?;
+                    let origin_left = cell_left.saturating_add(mar_l);
                     let (border_l, border_r) = cell_lr_border_twip(table, origin);
                     let (first_left, rest_left, first_w, rest_w) =
                         indent_boxes_of(line, origin_left, inner)?;
@@ -1352,12 +1379,12 @@ pub(super) fn place_table_cells(
                     y = y.saturating_add(line.after_twip.max(0));
                 }
                 CellPara::Image(img) => {
-                    let _ = inner_cell_width(col_w, table, img.indent_twip)?;
+                    let _ = inner_cell_width(col_w, table, origin, img.indent_twip)?;
                     let h = emu_twip(img.cy_emu)?;
                     y = y.saturating_add(img.before_twip.max(0));
                     if y.saturating_add(h) <= cell_bottom && y >= 0 {
                         let left_twip = cell_left
-                            .saturating_add(table.margin_left.max(0))
+                            .saturating_add(mar_l)
                             .saturating_add(img.indent_twip.max(0));
                         page.images.push(ImageBlit {
                             left_twip,
@@ -1372,13 +1399,13 @@ pub(super) fn place_table_cells(
                     y = y.saturating_add(h).saturating_add(img.after_twip.max(0));
                 }
                 CellPara::InCellFloat { flow, img } => {
-                    let _ = inner_cell_width(col_w, table, img.indent_twip)?;
+                    let _ = inner_cell_width(col_w, table, origin, img.indent_twip)?;
                     let h = emu_twip(img.cy_emu)?;
                     let line = cell_line_box_spaced(DEFAULT_SZ, flow.line)?;
                     y = y.saturating_add(flow.before.max(0));
                     if y.saturating_add(h) <= cell_bottom && y >= 0 {
                         let left_twip = cell_left
-                            .saturating_add(table.margin_left.max(0))
+                            .saturating_add(mar_l)
                             .saturating_add(img.indent_twip.max(0));
                         page.images.push(ImageBlit {
                             left_twip,
@@ -1396,9 +1423,9 @@ pub(super) fn place_table_cells(
                         .saturating_add(flow.after.max(0));
                 }
                 CellPara::Mixed(mixed) => {
-                    let content_w = inner_cell_width(col_w, table, mixed.indent_twip)?;
+                    let content_w = inner_cell_width(col_w, table, origin, mixed.indent_twip)?;
                     let left_base = cell_left
-                        .saturating_add(table.margin_left.max(0))
+                        .saturating_add(mar_l)
                         .saturating_add(mixed.indent_twip.max(0));
                     let lines = wrap_mixed_lines(mixed, left_base, content_w, dpi)?;
                     y = y.saturating_add(mixed.before_twip.max(0));
@@ -1421,7 +1448,7 @@ pub(super) fn place_table_cells(
                     y = y.saturating_add(mixed.after_twip.max(0));
                 }
                 CellPara::Table(inner) => {
-                    let content_w = inner_cell_width(col_w, table, inner.indent_twip)?;
+                    let content_w = inner_cell_width(col_w, table, origin, inner.indent_twip)?;
                     let inner_w: i64 = inner.col_widths.iter().copied().sum();
                     if inner_w <= 0 || inner_w > content_w {
                         return Err(unsupported());
@@ -1433,7 +1460,7 @@ pub(super) fn place_table_cells(
                     }
                     if y.saturating_add(table_h) <= cell_bottom && y >= 0 {
                         let left_twip = cell_left
-                            .saturating_add(table.margin_left.max(0))
+                            .saturating_add(mar_l)
                             .saturating_add(inner.indent_twip.max(0));
                         page.tables.push(TableBlit {
                             left_twip,

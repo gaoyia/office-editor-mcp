@@ -621,6 +621,13 @@ pub(super) struct PendingCellBuild {
     pub(super) borders: Option<CellBorderSides>,
     /// Official tcFitText on/bare: equal inter-char gaps fill tcW−L−R borders.
     pub(super) fit_text: bool,
+    /// Per-side override of tblCellMar. None inherits table margin (default 0).
+    /// Official (t550): tcMar left=108 ≡ tblCellMar left=108 Hello ink x;
+    /// left=0 / empty / top|bottom|right-only 0 ≡ omitted.
+    pub(super) margin_top: Option<i64>,
+    pub(super) margin_left: Option<i64>,
+    pub(super) margin_bottom: Option<i64>,
+    pub(super) margin_right: Option<i64>,
     pub(super) paras: Vec<CellPara>,
 }
 
@@ -801,6 +808,10 @@ pub(super) fn parse_plain_cell(
     let mut v_align = VAlign::Top;
     let mut borders = None;
     let mut fit_text = false;
+    let mut cell_margin_top: Option<i64> = None;
+    let mut cell_margin_left: Option<i64> = None;
+    let mut cell_margin_bottom: Option<i64> = None;
+    let mut cell_margin_right: Option<i64> = None;
     let mut paras: Vec<CellPara> = Vec::new();
     for child in tc.element_children() {
         match child.local_name() {
@@ -866,10 +877,15 @@ pub(super) fn parse_plain_cell(
                             });
                         }
                         "tcBorders" => borders = Some(parse_cell_borders(p, Some((pkg, doc_part)))?),
-                        // Official (t484/t485): empty tcMar, or top/bottom/right
-                        // dxa=0 without a left child, is zero-px vs omitted on a
-                        // short one-cell Hello. left=0 (or any left) paints → NI.
-                        "tcMar" => accept_tc_mar_noop(p)?,
+                        // Official (t550): tcMar dxa sides override tblCellMar for
+                        // that cell. left=108 ≡ tblCellMar left=108; left=0 ≡ plain.
+                        "tcMar" => parse_tc_mar(
+                            p,
+                            &mut cell_margin_top,
+                            &mut cell_margin_left,
+                            &mut cell_margin_bottom,
+                            &mut cell_margin_right,
+                        )?,
                         "noWrap" => {
                             // Official on or off is a no-op on a short unwrapped
                             // one-cell Hello. Wrap packing when a line would wrap
@@ -988,6 +1004,10 @@ pub(super) fn parse_plain_cell(
         v_align,
         borders,
         fit_text,
+        margin_top: cell_margin_top,
+        margin_left: cell_margin_left,
+        margin_bottom: cell_margin_bottom,
+        margin_right: cell_margin_right,
         paras,
     })
 }
@@ -2829,38 +2849,45 @@ pub(super) fn apply_style_definition(
     Ok(())
 }
 
-/// Official ExportAsFixedFormat (t485): `tcMar` with no `left`/`start`/`end`
-/// child and only zero dxa top/bottom/right (or empty) is typo-identical to
-/// omitted on a short one-cell Hello. A `left` side — even 0 — paints and
-/// stays NI until uniquely locked.
-pub(super) fn accept_tc_mar_noop(el: &Element) -> Result<(), Error> {
+/// Official ExportAsFixedFormat (t550): each `tcMar` side with type=dxa and
+/// w>=0 overrides that side of tblCellMar for the cell. Omitted sides inherit.
+/// Measured on a short one-cell Hello: left=108 ≡ tblCellMar left=108 (ink x);
+/// left=0 / empty / top|bottom|right-only 0 ≡ omitted.
+pub(super) fn parse_tc_mar(
+    el: &Element,
+    top: &mut Option<i64>,
+    left: &mut Option<i64>,
+    bottom: &mut Option<i64>,
+    right: &mut Option<i64>,
+) -> Result<(), Error> {
     if !el.attrs.is_empty() {
         return Err(unsupported());
     }
     for child in el.element_children() {
-        match child.local_name() {
-            "top" | "bottom" | "right" => {
-                if child.element_children().next().is_some() {
-                    return Err(unsupported());
-                }
-                let mut w = None;
-                let mut ty = None;
-                for (name, value) in child.attrs.iter() {
-                    match local_of(name) {
-                        "w" => w = Some(value.as_str()),
-                        "type" => ty = Some(value.as_str()),
-                        _ => return Err(unsupported()),
-                    }
-                }
-                if ty != Some("dxa") {
-                    return Err(unsupported());
-                }
-                let n: i64 = w.ok_or_else(unsupported)?.parse().map_err(|_| unsupported())?;
-                if n != 0 {
-                    return Err(unsupported());
-                }
+        if child.element_children().next().is_some() {
+            return Err(unsupported());
+        }
+        let mut w = None;
+        let mut ty = None;
+        for (name, value) in child.attrs.iter() {
+            match local_of(name) {
+                "w" => w = Some(value.as_str()),
+                "type" => ty = Some(value.as_str()),
+                _ => return Err(unsupported()),
             }
-            "left" | "start" | "end" => return Err(unsupported()),
+        }
+        if ty != Some("dxa") {
+            return Err(unsupported());
+        }
+        let n: i64 = w.ok_or_else(unsupported)?.parse().map_err(|_| unsupported())?;
+        if n < 0 {
+            return Err(unsupported());
+        }
+        match child.local_name() {
+            "top" => *top = Some(n),
+            "left" | "start" => *left = Some(n),
+            "bottom" => *bottom = Some(n),
+            "right" | "end" => *right = Some(n),
             _ => return Err(unsupported()),
         }
     }

@@ -5466,8 +5466,8 @@ pub(super) fn demo_word_lnnum0_and_endnote_sectend_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_tcmar_zero_and_empty_deltext_exports() {
-    // Official (t485): empty tcMar, or top/bottom/right dxa=0 without left, ≡
-    // omitted on a short one-cell Hello. left=0 paints and stays NI.
+    // Official (t485/t550): empty tcMar, top/bottom/right dxa=0, or left=0 ≡
+    // omitted on a short one-cell Hello. left=108 paints (= tblCellMar left).
     // Official (t480/t481): empty delText beside Hello ≡ omitted.
     let table = create_table("t485-tbl", vec![vec!["Hello"]]);
     let (_, _, plain_rgb) = decode_png(&export(&table, "page:1").unwrap());
@@ -5480,6 +5480,7 @@ pub(super) fn demo_word_tcmar_zero_and_empty_deltext_exports() {
             "top-bottom-right0",
             r#"<w:tcMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tcMar>"#,
         ),
+        ("left0", r#"<w:tcMar><w:left w:w="0" w:type="dxa"/></w:tcMar>"#),
     ] {
         let doc = rewrite_document_xml(&table, &format!("t485-{tag}"), |xml| {
             xml.replacen(
@@ -5491,18 +5492,6 @@ pub(super) fn demo_word_tcmar_zero_and_empty_deltext_exports() {
         let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
         assert_eq!(got, plain_rgb, "tcMar {tag} ≡ plain");
     }
-    let left0 = rewrite_document_xml(&table, "t485-left0", |xml| {
-        xml.replacen(
-            r#"<w:tcW w:w="1440" w:type="dxa"/>"#,
-            r#"<w:tcW w:w="1440" w:type="dxa"/><w:tcMar><w:left w:w="0" w:type="dxa"/></w:tcMar>"#,
-            1,
-        )
-    });
-    assert_eq!(
-        export(&left0, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "tcMar left=0 stays NI"
-    );
     let src = create_text("t481-del-src", "Hello");
     let (_, _, text_rgb) = decode_png(&export(&src, "page:1").unwrap());
     let empty_del = rewrite_document_xml(&src, "t481-del-empty", |xml| {
