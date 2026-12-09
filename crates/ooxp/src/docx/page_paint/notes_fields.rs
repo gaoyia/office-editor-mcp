@@ -2041,12 +2041,14 @@ pub(super) fn sect_is_plain(
             }
             "cols" => parse_sect_cols_child(child).is_ok(),
             "docGrid" => {
-                // Official (t466u/t513): type=default|words (+linePitch) ≡ omitted;
-                // type=lines / linesAndChars paint → stay non-plain.
+                // Official (t466u/t513): type=default|words (+linePitch) ≡ omitted.
+                // Official (t523): bare type=lines (no linePitch/charSpace) ≡ omitted
+                // on Hello. type=lines+pitch / linesAndChars paint → stay NI.
                 if child.element_children().next().is_some() {
                     return false;
                 }
                 let mut ty = None;
+                let mut saw_pitch = false;
                 for (name, value) in child.attrs.iter() {
                     match local_of(name) {
                         "type" => ty = Some(value.as_str()),
@@ -2054,13 +2056,16 @@ pub(super) fn sect_is_plain(
                             if value.parse::<i64>().ok().filter(|&n| n >= 0).is_none() {
                                 return false;
                             }
+                            saw_pitch = true;
                         }
                         _ => return false,
                     }
                 }
-                // Official (t513): type=words (+linePitch) ≡ omitted on Hello.
-                // type=lines / linesAndChars paint → stay NI.
-                matches!(ty.unwrap_or("default"), "default" | "words")
+                match ty.unwrap_or("default") {
+                    "default" | "words" => true,
+                    "lines" if !saw_pitch => true,
+                    _ => false,
+                }
             }
             "footnotePr" | "endnotePr" => sect_note_pr_is_plain(child),
             // Official (t476/t478): empty lnNumType or countBy=0 (+restart/distance)

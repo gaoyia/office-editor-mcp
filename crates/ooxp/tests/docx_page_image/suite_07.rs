@@ -6863,3 +6863,43 @@ pub(super) fn demo_word_pgborders_allpages_tblstyle_more_exports() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_monthlatin_docgrid_lines_tblstyle_more_exports() {
+    // Official (t523): empty monthLatin/yearLatin; bare docGrid type=lines;
+    // more Table* Accent tblStyles.
+    let src = create_text("t523-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("monthLatin", "<w:monthLatin/><w:t>Hello</w:t>"),
+        ("yearLatin", "<w:yearLatin/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t523-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb, "{tag}");
+    }
+    let grid = rewrite_document_xml(&src, "t523-docGrid-lines", |xml| {
+        xml.replacen("<w:sectPr>", "<w:sectPr><w:docGrid w:type=\"lines\"/>", 1)
+    });
+    assert_eq!(decode_png(&export(&grid, "page:1").unwrap()).2, plain_rgb);
+    let tbl_src = create_table("t523-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "TableElegantAccent1",
+        "TableProfessionalAccent3",
+        "TableGrid1Accent1",
+        "TableList2Accent6",
+        "TableWeb3Accent1",
+        "TableClassic4Accent6",
+    ] {
+        let d = rewrite_document_xml(&tbl_src, &format!("t523-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        assert_eq!(
+            decode_png(&export(&d, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"))).2,
+            tbl_plain,
+            "{val}"
+        );
+    }
+}
+
