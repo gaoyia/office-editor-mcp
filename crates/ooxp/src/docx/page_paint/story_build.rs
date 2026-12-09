@@ -1363,6 +1363,7 @@ pub(super) fn push_para_parts_with_fields(
     ctx: Option<&FieldCtx>,
     parts: &mut Vec<InlinePart>,
     floats: &mut Vec<PendingFloat>,
+    leading_ptab_jc: &mut Option<AlignPara>,
 ) -> Result<(), Error> {
     let mut open: Option<(String, bool, String)> = None;
     let mut pending: Vec<&Element> = p.element_children().collect();
@@ -2150,8 +2151,21 @@ pub(super) fn push_para_parts_with_fields(
                         // Official (t491): bare annotationRef beside Hello ≡ omitted
                         // (no comment chrome on a short Latin Hello).
                         "annotationRef" => accept_empty_mark(grandchild)?,
-                        // Official (t493/t495): ptab left + margin|indent + none|dot ≡ omitted.
-                        "ptab" => accept_ptab_noop(grandchild)?,
+                        // Official (t493/t552): left ptab ≡ omitted; leading
+                        // center|right+leader=none promotes paragraph jc.
+                        "ptab" => match parse_ptab(grandchild)? {
+                            PtabAction::LeftNoop => {}
+                            PtabAction::Align(jc) => {
+                                if saw_text
+                                    || !pending_text.is_empty()
+                                    || !parts.is_empty()
+                                    || leading_ptab_jc.is_some()
+                                {
+                                    return Err(unsupported());
+                                }
+                                *leading_ptab_jc = Some(jc);
+                            }
+                        },
                         // Official (t492): empty object ≡ omitted beside Hello.
                         "object" => accept_empty_ole_like(grandchild)?,
                         // Official (t496): proofErr / bookmark / commentRange /
@@ -3355,10 +3369,16 @@ pub(super) fn accept_fld_char_orphan(el: &Element) -> Result<(), Error> {
     }
 }
 
-/// Official ExportAsFixedFormat (t493/t495): `ptab` alignment=left with
-/// relativeTo=margin|indent and leader=none|dot|hyphen|underscore|middleDot
-/// beside Hello is zero-px vs omitted on a short Latin Hello. center|right paint → NI.
-pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
+/// Official ExportAsFixedFormat (t493/t495/t552): `ptab` left + margin|indent +
+/// none|dot|hyphen|underscore|middleDot ≡ omitted. center|right + margin|indent
+/// + leader=none shifts following Hello (leading ptab only; mid-run stays NI).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PtabAction {
+    LeftNoop,
+    Align(AlignPara),
+}
+
+pub(super) fn parse_ptab(el: &Element) -> Result<PtabAction, Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
@@ -3373,21 +3393,45 @@ pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
             _ => return Err(unsupported()),
         }
     }
-    if alignment != Some("left") {
-        return Err(unsupported());
-    }
     if !matches!(relative, Some("margin") | Some("indent")) {
         return Err(unsupported());
     }
-    // Official (t496): hyphen|underscore|middleDot leaders also zero-px vs
-    // omitted on a short Latin Hello (no visible leader advance).
-    if !matches!(
-        leader,
-        Some("none") | Some("dot") | Some("hyphen") | Some("underscore") | Some("middleDot")
-    ) {
-        return Err(unsupported());
+    match alignment {
+        Some("left") => {
+            if !matches!(
+                leader,
+                Some("none")
+                    | Some("dot")
+                    | Some("hyphen")
+                    | Some("underscore")
+                    | Some("middleDot")
+            ) {
+                return Err(unsupported());
+            }
+            Ok(PtabAction::LeftNoop)
+        }
+        Some("center") => {
+            if leader != Some("none") {
+                return Err(unsupported());
+            }
+            Ok(PtabAction::Align(AlignPara::Center))
+        }
+        Some("right") => {
+            if leader != Some("none") {
+                return Err(unsupported());
+            }
+            Ok(PtabAction::Align(AlignPara::Right))
+        }
+        _ => Err(unsupported()),
     }
-    Ok(())
+}
+
+pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
+    // Left-only no-op path (callers that cannot promote jc).
+    match parse_ptab(el)? {
+        PtabAction::LeftNoop => Ok(()),
+        PtabAction::Align(_) => Err(unsupported()),
+    }
 }
 
 /// Official ExportAsFixedFormat (t496): proofErr / bookmarkStart|End /

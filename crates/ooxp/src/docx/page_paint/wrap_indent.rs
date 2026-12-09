@@ -1454,6 +1454,7 @@ pub(super) fn paragraph_kind(
     }
     let mut parts: Vec<InlinePart> = Vec::new();
     let mut floats: Vec<PendingFloat> = Vec::new();
+    let mut leading_ptab_jc: Option<AlignPara> = None;
     push_para_parts_with_fields(
         pkg,
         doc_part,
@@ -1464,7 +1465,16 @@ pub(super) fn paragraph_kind(
         field_ctx,
         &mut parts,
         &mut floats,
+        &mut leading_ptab_jc,
     )?;
+    if let Some(jc) = leading_ptab_jc {
+        // Official (t552): leading ptab center|right ≡ paragraph jc on Hello.
+        match flow.jc {
+            None | Some(AlignPara::Left) => flow.jc = Some(jc),
+            Some(prev) if prev == jc => {}
+            _ => return Err(unsupported()),
+        }
+    }
     merge_adjacent_plain_text(&mut parts);
     let mut trailing_column_empty_adv = None;
     if let Some(adv) = trailing_column_break_run_adv(&parts, flow.line)? {
