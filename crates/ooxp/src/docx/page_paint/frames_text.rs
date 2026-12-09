@@ -1152,6 +1152,25 @@ pub(super) fn typo_rows_of_text(
     if line.text.contains('\u{0c}') || line.text.contains('\u{0e}') {
         return Err(unsupported());
     }
+    if line.mid_ptab_jc.is_some() {
+        if line.text.contains('\t')
+            || line.text.contains('\n')
+            || line.text.contains('\u{0c}')
+            || line.text.contains('\u{0e}')
+            || line.char_spacing_twip != 0
+            || line.has_no_break_hyphen
+            || line.has_soft_hyphen
+            || line.vert_align != VertAlign::Baseline
+            || line.w_scale_pct != 100
+            || line.em != EmKind::None
+            || line.outline
+            || line.list_marker.is_some()
+            || line.frame.is_some()
+        {
+            return Err(unsupported());
+        }
+        return Ok(vec![line.text.clone()]);
+    }
     if line.text.contains('\t') {
         if line.text.contains('\n') {
             return Err(unsupported());
@@ -1399,6 +1418,87 @@ pub(super) fn place_text_row(
             line.char_spacing_twip,
         )?;
         paint_run_bdr(page, typo_left, y, tw.max(0), height, bdr);
+    }
+    if let Some(jc) = line.mid_ptab_jc {
+        // Official (t554): prefix at left; suffix center|right on the body box.
+        if line.outline
+            || line.frame.is_some()
+            || line.list_marker.is_some()
+            || line.has_no_break_hyphen
+            || line.has_soft_hyphen
+            || line.char_spacing_twip != 0
+            || line.vert_align != VertAlign::Baseline
+            || line.w_scale_pct != 100
+            || line.em != EmKind::None
+            || line.highlight.is_some()
+            || line.underline != UnderlineKind::None
+            || line.strike != StrikeKind::None
+            || line.run_bdr.is_some()
+            || line.emboss
+            || line.imprint
+            || line.shadow
+            || row.contains('\t')
+            || row.contains('\n')
+            || row.contains('\u{0c}')
+            || row.contains('\u{0e}')
+        {
+            return Err(unsupported());
+        }
+        match line.jc {
+            None | Some(AlignPara::Left) => {}
+            _ => return Err(unsupported()),
+        }
+        let mut bits = row.split(super::wrap_indent::PTAB_MID_MARK);
+        let prefix = bits.next().unwrap_or("");
+        let suffix = bits.next().ok_or_else(unsupported)?;
+        if bits.next().is_some() || prefix.is_empty() || suffix.is_empty() {
+            return Err(unsupported());
+        }
+        for (seg, seg_jc) in [
+            (prefix, None),
+            (suffix, Some(jc)),
+        ] {
+            let left_twip = align_text_left(
+                typo_left,
+                content_w,
+                seg,
+                line.sz,
+                &line.fonts,
+                dpi,
+                line.bold,
+                line.italic,
+                seg_jc,
+            )?;
+            page.texts.push(TextLine {
+                text: seg.to_string(),
+                sz: line.sz,
+                left_twip,
+                top_twip: y,
+                body_w_twip: content_w,
+                fonts: line.fonts.clone(),
+                color: line.color,
+                bold: line.bold,
+                italic: line.italic,
+                super_script: false,
+                vert_align: VertAlign::Baseline,
+                body_sz: line.sz,
+                char_spacing_twip: 0,
+                pair_kern: line.pair_kern,
+                w_scale_pct: line.w_scale_pct,
+                underline: UnderlineKind::None,
+                underline_color: None,
+                strike: StrikeKind::None,
+                outline: false,
+                emboss: false,
+                imprint: false,
+                shadow: false,
+                justify: JustifyPaint::None,
+                justify_gap_twip: 0,
+                justify_rem: 0,
+                auto_space: line.auto_space,
+            });
+        }
+        return Ok(());
     }
     if row.contains('\t') {
         if line.outline {

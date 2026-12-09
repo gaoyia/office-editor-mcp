@@ -697,6 +697,10 @@ pub(super) struct RunBorder {
     pub(super) kind: RunBorderKind,
 }
 
+/// Official mid-run ptab (t554): splits prefix|suffix inside PendingText.text.
+/// Private-use mark so push_resolved_text control checks stay clean.
+pub(super) const PTAB_MID_MARK: char = '\u{E000}';
+
 #[derive(Clone)]
 pub(super) struct PendingText {
     pub(super) text: String,
@@ -728,6 +732,8 @@ pub(super) struct PendingText {
     pub(super) shd_fill: Option<[u8; 3]>,
     pub(super) pbdr: Option<ParaBorders>,
     pub(super) tab_stop_twip: i64,
+    /// Official mid-run ptab center|right + leader=none (t554).
+    pub(super) mid_ptab_jc: Option<AlignPara>,
     pub(super) char_spacing_twip: i64,
     /// Official w:kern in 1..=sz: GetKerningPairs pair advances.
     pub(super) pair_kern: bool,
@@ -1455,6 +1461,7 @@ pub(super) fn paragraph_kind(
     let mut parts: Vec<InlinePart> = Vec::new();
     let mut floats: Vec<PendingFloat> = Vec::new();
     let mut leading_ptab_jc: Option<AlignPara> = None;
+    let mut mid_ptab_jc: Option<AlignPara> = None;
     push_para_parts_with_fields(
         pkg,
         doc_part,
@@ -1466,6 +1473,7 @@ pub(super) fn paragraph_kind(
         &mut parts,
         &mut floats,
         &mut leading_ptab_jc,
+        &mut mid_ptab_jc,
     )?;
     if let Some(jc) = leading_ptab_jc {
         // Official (t552): leading ptab center|right ≡ paragraph jc on Hello.
@@ -1475,7 +1483,28 @@ pub(super) fn paragraph_kind(
             _ => return Err(unsupported()),
         }
     }
+    if mid_ptab_jc.is_some() {
+        // Official (t554): mid-run ptab measured on left/default jc only.
+        match flow.jc {
+            None | Some(AlignPara::Left) => {}
+            _ => return Err(unsupported()),
+        }
+    }
     merge_adjacent_plain_text(&mut parts);
+    if mid_ptab_jc.is_some() {
+        // Official mid-run: single plain Text with exactly one mark.
+        match parts.as_slice() {
+            [InlinePart::Text { text, .. }]
+                if text.matches(PTAB_MID_MARK).count() == 1
+                    && !text.starts_with(PTAB_MID_MARK)
+                    && !text.ends_with(PTAB_MID_MARK)
+                    && !text.contains('\t')
+                    && !text.contains('\n')
+                    && !text.contains('\u{0c}')
+                    && !text.contains('\u{0e}') => {}
+            _ => return Err(unsupported()),
+        }
+    }
     let mut trailing_column_empty_adv = None;
     if let Some(adv) = trailing_column_break_run_adv(&parts, flow.line)? {
         // Official mixed-sz evidence is a single preceding Text run
@@ -1730,6 +1759,7 @@ pub(super) fn paragraph_kind(
                     pbdr: flow.pbdr,
                     frame: flow.frame,
                     tab_stop_twip: parse_default_tab_stop(pkg, doc_part)?,
+                    mid_ptab_jc,
                     super_script: false,
                     char_spacing_twip,
                     pair_kern,

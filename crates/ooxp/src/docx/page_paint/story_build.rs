@@ -1364,6 +1364,7 @@ pub(super) fn push_para_parts_with_fields(
     parts: &mut Vec<InlinePart>,
     floats: &mut Vec<PendingFloat>,
     leading_ptab_jc: &mut Option<AlignPara>,
+    mid_ptab_jc: &mut Option<AlignPara>,
 ) -> Result<(), Error> {
     let mut open: Option<(String, bool, String)> = None;
     let mut pending: Vec<&Element> = p.element_children().collect();
@@ -2151,19 +2152,40 @@ pub(super) fn push_para_parts_with_fields(
                         // Official (t491): bare annotationRef beside Hello ≡ omitted
                         // (no comment chrome on a short Latin Hello).
                         "annotationRef" => accept_empty_mark(grandchild)?,
-                        // Official (t493/t552): left ptab ≡ omitted; leading
-                        // center|right+leader=none promotes paragraph jc.
+                        // Official (t493/t552/t554): left ptab ≡ omitted; leading
+                        // center|right+leader=none promotes paragraph jc; mid-run
+                        // inserts PTAB_MID_MARK and records mid_ptab_jc.
                         "ptab" => match parse_ptab(grandchild)? {
                             PtabAction::LeftNoop => {}
                             PtabAction::Align(jc) => {
-                                if saw_text
-                                    || !pending_text.is_empty()
-                                    || !parts.is_empty()
-                                    || leading_ptab_jc.is_some()
-                                {
+                                if leading_ptab_jc.is_some() || mid_ptab_jc.is_some() {
                                     return Err(unsupported());
                                 }
-                                *leading_ptab_jc = Some(jc);
+                                let leading = !saw_text
+                                    && pending_text.is_empty()
+                                    && parts.is_empty();
+                                if leading {
+                                    *leading_ptab_jc = Some(jc);
+                                } else if !pending_text.is_empty() {
+                                    if pending_text.contains(super::wrap_indent::PTAB_MID_MARK) {
+                                        return Err(unsupported());
+                                    }
+                                    pending_text.push(super::wrap_indent::PTAB_MID_MARK);
+                                    *mid_ptab_jc = Some(jc);
+                                } else if parts.len() == 1 {
+                                    let InlinePart::Text { text, .. } = &mut parts[0] else {
+                                        return Err(unsupported());
+                                    };
+                                    if text.is_empty()
+                                        || text.contains(super::wrap_indent::PTAB_MID_MARK)
+                                    {
+                                        return Err(unsupported());
+                                    }
+                                    text.push(super::wrap_indent::PTAB_MID_MARK);
+                                    *mid_ptab_jc = Some(jc);
+                                } else {
+                                    return Err(unsupported());
+                                }
                             }
                         },
                         // Official (t492): empty object ≡ omitted beside Hello.
@@ -3369,9 +3391,10 @@ pub(super) fn accept_fld_char_orphan(el: &Element) -> Result<(), Error> {
     }
 }
 
-/// Official ExportAsFixedFormat (t493/t495/t552): `ptab` left + margin|indent +
+/// Official ExportAsFixedFormat (t493/t495/t552/t554): `ptab` left + margin|indent +
 /// none|dot|hyphen|underscore|middleDot ≡ omitted. center|right + margin|indent
-/// + leader=none shifts following Hello (leading ptab only; mid-run stays NI).
+/// + leader=none: leading promotes paragraph jc; mid-run places the suffix at
+/// center|right of the body (prefix stays left). Non-none leaders stay NI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PtabAction {
     LeftNoop,
