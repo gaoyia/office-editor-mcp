@@ -614,6 +614,8 @@ pub(super) struct PendingCellBuild {
     pub(super) h_merge: Option<VMerge>,
     pub(super) v_align: VAlign,
     pub(super) borders: Option<CellBorderSides>,
+    /// Official tcFitText on/bare: equal inter-char gaps fill tcW−L−R borders.
+    pub(super) fit_text: bool,
     pub(super) paras: Vec<CellPara>,
 }
 
@@ -793,6 +795,7 @@ pub(super) fn parse_plain_cell(
     let mut h_merge = None;
     let mut v_align = VAlign::Top;
     let mut borders = None;
+    let mut fit_text = false;
     let mut paras: Vec<CellPara> = Vec::new();
     for child in tc.element_children() {
         match child.local_name() {
@@ -868,11 +871,9 @@ pub(super) fn parse_plain_cell(
                             let _ = parse_on_off(p, true)?;
                         }
                         "tcFitText" => {
-                            // Official val=0 is a no-op on a short one-cell Hello.
-                            // On packing is not invented.
-                            if parse_on_off(p, true)? {
-                                return Err(unsupported());
-                            }
+                            // Official val=0 ≡ omitted. On/bare expands equal
+                            // inter-char gaps to fill tcW − L/R border sz (measured).
+                            fit_text = parse_on_off(p, true)?;
                         }
                         "textDirection" => {
                             // Official lrTb in a short one-cell Hello is a no-op.
@@ -980,6 +981,7 @@ pub(super) fn parse_plain_cell(
         h_merge,
         v_align,
         borders,
+        fit_text,
         paras,
     })
 }

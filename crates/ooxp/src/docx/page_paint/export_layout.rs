@@ -250,6 +250,9 @@ pub(super) enum AlignPara {
 pub(super) struct BorderEdge {
     pub(super) on: bool,
     pub(super) color: [u8; 3],
+    /// Logical w:sz in twip (eighths-of-a-point * 20 / 8). Painted table
+    /// strokes stay 1px; tcFitText uses this for the inner fit width.
+    pub(super) sz_twip: i64,
 }
 
 impl BorderEdge {
@@ -257,6 +260,7 @@ impl BorderEdge {
         Self {
             on: false,
             color: [0, 0, 0],
+            sz_twip: 0,
         }
     }
 }

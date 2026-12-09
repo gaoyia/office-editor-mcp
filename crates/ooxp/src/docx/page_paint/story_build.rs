@@ -361,6 +361,7 @@ pub(super) fn resolve_table(table: &PendingTable, ctx: &FieldCtx) -> Result<Pend
                 h_merge: cell.h_merge,
                 v_align: cell.v_align,
                 borders: cell.borders,
+                fit_text: cell.fit_text,
                 paras,
             });
         }

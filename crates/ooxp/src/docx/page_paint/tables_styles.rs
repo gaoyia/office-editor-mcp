@@ -878,6 +878,23 @@ pub(super) fn parse_tbl_cell_mar(
     Ok(())
 }
 
+/// Official tcFitText fill width uses logical L/R border sz (eighths→twip),
+/// even though painted table strokes stay ~1px.
+pub(super) fn cell_lr_border_twip(table: &PendingTable, cell: &PendingCellBuild) -> (i64, i64) {
+    let left = cell
+        .borders
+        .and_then(|b| b.left)
+        .unwrap_or(table.borders.left);
+    let right = cell
+        .borders
+        .and_then(|b| b.right)
+        .unwrap_or(table.borders.right);
+    (
+        if left.on { left.sz_twip.max(0) } else { 0 },
+        if right.on { right.sz_twip.max(0) } else { 0 },
+    )
+}
+
 pub(super) fn inner_cell_width(col_w: i64, table: &PendingTable, indent: i64) -> Result<i64, Error> {
     let inner = col_w
         .saturating_sub(table.margin_left.max(0))
@@ -1174,8 +1191,27 @@ pub(super) fn place_table_cells(
                     if line.bidi {
                         return Err(unsupported());
                     }
+                    if origin.fit_text {
+                        // Official tcFitText measured on short left-aligned
+                        // one-line Latin in a one-cell table. Indents, jc,
+                        // rPr spacing/scale, and multi-line wraps stay NI.
+                        if line.indent_twip != 0
+                            || line.indent_first_delta != 0
+                            || line.indent_right != 0
+                            || line.char_spacing_twip != 0
+                            || line.w_scale_pct != 100
+                            || line.list_marker.is_some()
+                            || !matches!(
+                                line.jc.unwrap_or(AlignPara::Left),
+                                AlignPara::Left
+                            )
+                        {
+                            return Err(unsupported());
+                        }
+                    }
                     let inner = inner_cell_width(col_w, table, 0)?;
                     let origin_left = cell_left.saturating_add(table.margin_left.max(0));
+                    let (border_l, border_r) = cell_lr_border_twip(table, origin);
                     let (first_left, rest_left, first_w, rest_w) =
                         indent_boxes_of(line, origin_left, inner)?;
                     let rows = wrap_text_lines_var(
@@ -1191,6 +1227,12 @@ pub(super) fn place_table_cells(
                     )?;
                     reject_if_word_wrap_off(line.word_wrap_off, &line.text, &rows)?;
                     reject_bidi_wrap(line, &rows)?;
+                    if origin.fit_text && rows.len() != 1 {
+                        // Official long HelloWorldABC in 1440 stays one
+                        // overflowing line (no shrink). Multi-line + fit
+                        // was not measured.
+                        return Err(unsupported());
+                    }
                     let adv = cell_line_box_spaced(line.sz, line.line)?;
                     y = y.saturating_add(line.before_twip.max(0));
                     let n_rows = rows.len();
@@ -1233,8 +1275,47 @@ pub(super) fn place_table_cells(
                             )?
                         };
                         let last_typo = i + 1 == n_rows;
-                        let (justify, justify_gap_twip, justify_rem) =
-                            justify_plan(&row_text, line.jc, last_typo, content_w, typo_w)?;
+                        let (left_twip, content_w, justify, justify_gap_twip, justify_rem) =
+                            if origin.fit_text {
+                                // Official: text starts after L border; equal
+                                // inter-char gaps fill tcW − L − R. Natural
+                                // width ≥ target is a no-op (no shrink) ≡ omitted.
+                                let fit_left = base_left.saturating_add(border_l);
+                                let fit_w = content_w
+                                    .saturating_sub(border_l)
+                                    .saturating_sub(border_r);
+                                if fit_w <= 0 {
+                                    return Err(unsupported());
+                                }
+                                if typo_w < fit_w {
+                                    let (j, g, r) = justify_plan(
+                                        &row_text,
+                                        Some(AlignPara::Distribute),
+                                        true,
+                                        fit_w,
+                                        typo_w,
+                                    )?;
+                                    (fit_left, fit_w, j, g, r)
+                                } else {
+                                    let (j, g, r) = justify_plan(
+                                        &row_text,
+                                        line.jc,
+                                        last_typo,
+                                        content_w,
+                                        typo_w,
+                                    )?;
+                                    (left_twip, content_w, j, g, r)
+                                }
+                            } else {
+                                let (j, g, r) = justify_plan(
+                                    &row_text,
+                                    line.jc,
+                                    last_typo,
+                                    content_w,
+                                    typo_w,
+                                )?;
+                                (left_twip, content_w, j, g, r)
+                            };
                         page.texts.push(TextLine {
                             text: row_text,
                             sz: line.sz,
@@ -2070,10 +2151,15 @@ pub(super) fn parse_border_edge(
             return Err(unsupported());
         }
     }
+    let sz_twip = sz_eighths.saturating_mul(20) / 8;
+    if sz_twip <= 0 {
+        return Err(unsupported());
+    }
     let rgb = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
     Ok(BorderEdge {
         on: true,
         color: rgb,
+        sz_twip,
     })
 }
 
