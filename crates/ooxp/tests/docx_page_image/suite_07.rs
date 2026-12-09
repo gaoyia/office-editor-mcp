@@ -6969,3 +6969,30 @@ pub(super) fn demo_word_numfmt_marks_tblstyle_more_exports() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_chicago_baht_tblstyle_exports() {
+    // Official (t526): empty chicago/ganada/bahtText/…; leftover Accent tblStyle.
+    let src = create_text("t526-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("chicago", "<w:chicago/><w:t>Hello</w:t>"),
+        ("ganada", "<w:ganada/><w:t>Hello</w:t>"),
+        ("bahtText", "<w:bahtText/><w:t>Hello</w:t>"),
+        ("dollarText", "<w:dollarText/><w:t>Hello</w:t>"),
+        ("decimalEnclosedParen", "<w:decimalEnclosedParen/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t526-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb, "{tag}");
+    }
+    let tbl_src = create_table("t526-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in ["MediumList2Accent1"] {
+        let d = rewrite_document_xml(&tbl_src, &format!("t526-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        assert_eq!(decode_png(&export(&d, "page:1").unwrap()).2, tbl_plain, "{val}");
+    }
+}
+
