@@ -6942,3 +6942,30 @@ pub(super) fn demo_word_datemarks_hyphen_tblstyle_light_exports() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_numfmt_marks_tblstyle_more_exports() {
+    // Official (t525): empty numbering-format marks; leftover Accent tblStyles.
+    let src = create_text("t525-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("chineseCounting", "<w:chineseCounting/><w:t>Hello</w:t>"),
+        ("hebrew1", "<w:hebrew1/><w:t>Hello</w:t>"),
+        ("thaiNumbers", "<w:thaiNumbers/><w:t>Hello</w:t>"),
+        ("ideographZodiac", "<w:ideographZodiac/><w:t>Hello</w:t>"),
+        ("japaneseLegal", "<w:japaneseLegal/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t525-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb, "{tag}");
+    }
+    let tbl_src = create_table("t525-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in ["MediumShading2Accent1", "MediumGrid2Accent1", "MediumGrid3Accent1"] {
+        let d = rewrite_document_xml(&tbl_src, &format!("t525-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        assert_eq!(decode_png(&export(&d, "page:1").unwrap()).2, tbl_plain, "{val}");
+    }
+}
+

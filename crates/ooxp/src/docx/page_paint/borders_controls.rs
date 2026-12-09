@@ -2401,6 +2401,9 @@ pub(super) fn tbl_style_is_plain_noop(val: &str) -> bool {
             | "TableSimple1Accent4"
             | "TableSimple1Accent5"
             | "TableSimple1Accent6"
+            | "MediumShading2Accent1"
+            | "MediumGrid2Accent1"
+            | "MediumGrid3Accent1"
     )
 }
 
