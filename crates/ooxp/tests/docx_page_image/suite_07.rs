@@ -6830,3 +6830,36 @@ pub(super) fn demo_word_month_day_year_rfonts_bidi_heavy_tblstyle_exports() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pgborders_allpages_tblstyle_more_exports() {
+    // Official (t522): pgBorders display=allPages + all-nil; more Accent tblStyles.
+    let src = create_text("t522-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let doc = rewrite_document_xml(&src, "t522-pgBorders-allPages", |xml| {
+        xml.replacen(
+            "<w:sectPr>",
+            "<w:sectPr><w:pgBorders w:display=\"allPages\"><w:top w:val=\"nil\"/><w:left w:val=\"nil\"/><w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/></w:pgBorders>",
+            1,
+        )
+    });
+    assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb);
+    let tbl_src = create_table("t522-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "GridTable6Accent1",
+        "ListTable4Accent1",
+        "PlainTable3Accent1",
+        "TableClassic1Accent1",
+        "TableColorful1Accent3",
+        "TableWeb1Accent6",
+    ] {
+        let d = rewrite_document_xml(&tbl_src, &format!("t522-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&d, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
+    }
+}
+
