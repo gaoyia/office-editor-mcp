@@ -6785,3 +6785,48 @@ pub(super) fn demo_word_hansi_hint_tblstyle_accent_spacing_exports() {
     assert_eq!(decode_png(&export(&sp, "page:1").unwrap()).2, tbl_plain);
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_month_day_year_rfonts_bidi_heavy_tblstyle_exports() {
+    // Official (t521): empty month/day/year/rFonts; rPr bidi=off; tabs leader=heavy;
+    // tblStyle Accent4-6 samples.
+    let src = create_text("t521-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("month", "<w:month/><w:t>Hello</w:t>"),
+        ("day", "<w:day/><w:t>Hello</w:t>"),
+        ("year", "<w:year/><w:t>Hello</w:t>"),
+        ("rFonts", "<w:rFonts/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t521-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let bidi = rewrite_document_xml(&src, "t521-bidi0", |xml| {
+        xml.replacen("<w:r>", "<w:r><w:rPr><w:bidi w:val=\"0\"/></w:rPr>", 1)
+    });
+    assert_eq!(decode_png(&export(&bidi, "page:1").unwrap()).2, plain_rgb);
+    let tabs = rewrite_document_xml(&src, "t521-heavy", |xml| {
+        let inner = "<w:pPr><w:tabs><w:tab w:val=\"left\" w:pos=\"0\" w:leader=\"heavy\"/></w:tabs></w:pPr>";
+        xml.replacen("<w:p>", &format!("<w:p>{inner}"), 1)
+    });
+    assert_eq!(decode_png(&export(&tabs, "page:1").unwrap()).2, plain_rgb);
+    let tbl_src = create_table("t521-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "GridTable1Accent4",
+        "ListTable1Accent4",
+        "PlainTable1Accent4",
+        "ColorfulShadingAccent2",
+        "MediumGrid3Accent6",
+        "TableGridAccent6",
+    ] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t521-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
+    }
+}
+

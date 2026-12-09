@@ -2037,7 +2037,7 @@ pub(super) fn push_para_parts_with_fields(
                         }
                         // Official (t514): bare hour/minute/amPm beside Hello ≡ omitted
                         // (Short|Long date parts paint → stay NI).
-                        "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" => accept_empty_mark(grandchild)?,
+                        "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "month" | "day" | "year" | "rFonts" => accept_empty_mark(grandchild)?,
                         "lastRenderedPageBreak" => ignore_last_rendered_page_break(grandchild)?,
                         // Official (t480/t481): empty delText beside Hello is
                         // zero-px vs omitted (Word rejects non-empty delText
@@ -2328,7 +2328,7 @@ pub(super) fn push_run_parts(
                 return Err(unsupported())
             }
             // Official (t514): orphan hour/minute/amPm ≡ omitted.
-            "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" => accept_empty_mark(child)?,
+            "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "month" | "day" | "year" | "rFonts" => accept_empty_mark(child)?,
             // Official (t492): empty object/pict ≡ omitted.
             "object" | "pict" | "subDoc" => accept_empty_ole_like(child)?,
             // Official (t492): orphan fldChar separate|end ≡ omitted.

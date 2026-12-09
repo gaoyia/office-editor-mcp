@@ -146,7 +146,7 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
                 if saw_leader.is_some()
                     || !matches!(
                         value.as_str(),
-                        "none" | "dot" | "hyphen" | "underscore" | "middleDot"
+                        "none" | "dot" | "hyphen" | "underscore" | "middleDot" | "heavy"
                     )
                 {
                     return Err(unsupported());
@@ -170,10 +170,10 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
         } else if matches!(val, "left" | "center" | "right" | "decimal")
             && matches!(
                 leader,
-                "none" | "dot" | "hyphen" | "underscore" | "middleDot"
+                "none" | "dot" | "hyphen" | "underscore" | "middleDot" | "heavy"
             )
         {
-            // Official (t516..t519): @0 + clear-style leaders ≡ omitted on Hello.
+            // Official (t516..t521): @0 + clear-style leaders (+ heavy) ≡ omitted on Hello.
         } else {
             return Err(unsupported());
         }
@@ -1018,6 +1018,13 @@ pub(super) fn parse_plain_rpr(
             "lang" => {}
             "snapToGrid" => {
                 let _ = parse_on_off(child, true)?;
+            }
+            "bidi" => {
+                // Official (t521): rPr bidi=off ≡ omitted on short Hello.
+                // bidi=on at run level unmeasured → stay NI.
+                if parse_on_off(child, true)? {
+                    return Err(unsupported());
+                }
             }
             "rtl" => {
                 // Official rtl=off is typo-identical to omitted. Official rtl=on
