@@ -140,9 +140,15 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
                 }
                 saw_pos = Some(v);
             }
-            // Official (t514/t515): leader=none|dot on clear; leader=none on left@0.
+            // Official (t514..t516): clear leaders none|dot|hyphen|underscore|middleDot;
+            // left|center|right|decimal @0 may carry leader=none.
             "leader" => {
-                if saw_leader.is_some() || !matches!(value.as_str(), "none" | "dot") {
+                if saw_leader.is_some()
+                    || !matches!(
+                        value.as_str(),
+                        "none" | "dot" | "hyphen" | "underscore" | "middleDot"
+                    )
+                {
                     return Err(unsupported());
                 }
                 saw_leader = Some(value.as_str());
@@ -160,8 +166,9 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     }
     if let Some(leader) = saw_leader {
         if val == "clear" {
-            // none|dot ok
-        } else if val == "left" && leader == "none" {
+            // none|dot|hyphen|underscore|middleDot ok
+        } else if matches!(val, "left" | "center" | "right" | "decimal") && leader == "none"
+        {
             // ok
         } else {
             return Err(unsupported());

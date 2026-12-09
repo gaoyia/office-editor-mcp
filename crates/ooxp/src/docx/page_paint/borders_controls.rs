@@ -410,28 +410,10 @@ pub(super) fn parse_plain_table(
                             let val = p.attr_local("val").ok_or_else(unsupported)?;
                             // Official (t514): TableSimple1 / LightShading also ≡ omitted
                             // on a short one-cell Hello (zero-px vs plain).
-                            // Official (t512..t515): these style ids ≡ omitted on a
-                            // short one-cell Hello (zero-px vs plain). Other ids that
-                            // paint stay on the style-apply path / NI.
-                            if val.is_empty()
-                                || matches!(
-                                    val,
-                                    "TableGrid"
-                                        | "TableNormal"
-                                        | "TableSimple1"
-                                        | "LightShading"
-                                        | "TableClassic1"
-                                        | "TableColorful1"
-                                        | "TableColumns1"
-                                        | "TableContemporary"
-                                        | "TableElegant"
-                                        | "TableList1"
-                                        | "TableProfessional"
-                                        | "TableSubtle1"
-                                        | "NormalTable"
-                                        | "TableGridLight"
-                                )
-                            {
+                            // Official (t512..t516): on a short one-cell Hello these
+                            // built-in tblStyle ids are zero-px vs plain. Unlisted ids
+                            // that paint stay on the style-apply path / NI.
+                            if val.is_empty() || tbl_style_is_plain_noop(val) {
                                 // invent-free no-op aliases
                             } else {
                                 style_id = Some(val.to_string());
@@ -1856,6 +1838,65 @@ pub(super) fn rpr_style_id(rpr: &Element) -> Option<String> {
         .and_then(|el| el.attr_local("val"))
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+
+/// Official ExportAsFixedFormat (t512..t516): these tblStyle @val ids are
+/// pixel-identical to omitted on a short one-cell Latin Hello table.
+pub(super) fn tbl_style_is_plain_noop(val: &str) -> bool {
+    matches!(
+        val,
+        "TableGrid"
+            | "TableNormal"
+            | "TableSimple1"
+            | "LightShading"
+            | "TableClassic1"
+            | "TableClassic2"
+            | "TableClassic3"
+            | "TableClassic4"
+            | "TableColorful1"
+            | "TableColorful2"
+            | "TableColorful3"
+            | "TableColumns1"
+            | "TableColumns2"
+            | "TableColumns3"
+            | "TableColumns4"
+            | "TableColumns5"
+            | "TableContemporary"
+            | "TableElegant"
+            | "TableList1"
+            | "TableList2"
+            | "TableList3"
+            | "TableList4"
+            | "TableList5"
+            | "TableList6"
+            | "TableList7"
+            | "TableList8"
+            | "TableProfessional"
+            | "TableSubtle1"
+            | "NormalTable"
+            | "TableGridLight"
+            | "TableGrid1"
+            | "TableGrid2"
+            | "TableGrid3"
+            | "TableGrid4"
+            | "TableGrid5"
+            | "TableGrid6"
+            | "TableGrid7"
+            | "TableGrid8"
+            | "TableWeb2"
+            | "TableWeb3"
+            | "LightList"
+            | "LightGrid"
+            | "MediumShading1"
+            | "MediumShading2"
+            | "MediumList1"
+            | "MediumList2"
+            | "MediumGrid1"
+            | "MediumGrid2"
+            | "MediumGrid3"
+            | "DarkList"
+    )
 }
 
 pub(super) fn paint_owned_rstyle(id: &str) -> bool {

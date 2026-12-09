@@ -6571,3 +6571,62 @@ pub(super) fn demo_word_tabs_second_tblstyle_more_exports() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_tabs_leaders_ms_tblstyle_grid_exports() {
+    // Official (t516): tabs clear leaders hyphen|underscore|middleDot; center|right|decimal
+    // @0 + leader=none; bare milliseconds; sample tblStyle Grid/List/Medium* / DarkList.
+    let src = create_text("t516-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, inner) in [
+        ("clear-hy", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"hyphen\"/></w:tabs>"),
+        ("clear-us", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"underscore\"/></w:tabs>"),
+        ("clear-md", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"middleDot\"/></w:tabs>"),
+        ("ctr-none", "<w:tabs><w:tab w:val=\"center\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>"),
+        ("right-none", "<w:tabs><w:tab w:val=\"right\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>"),
+        ("dec-none", "<w:tabs><w:tab w:val=\"decimal\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t516-{tag}"), |xml| {
+            let re = "<w:p";
+            if let Some(i) = xml.find(re) {
+                let mut out = xml.to_string();
+                if let Some(gt) = out[i..].find('>') {
+                    out.insert_str(i + gt + 1, &format!("<w:pPr>{inner}</w:pPr>"));
+                    return out;
+                }
+            }
+            xml.to_string()
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let ms = rewrite_document_xml(&src, "t516-ms", |xml| {
+        xml.replacen("<w:t>Hello</w:t>", "<w:milliseconds/><w:t>Hello</w:t>", 1)
+    });
+    assert_eq!(decode_png(&export(&ms, "page:1").unwrap()).2, plain_rgb);
+
+    let tbl_src = create_table("t516-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "TableGrid1",
+        "TableList2",
+        "TableColorful2",
+        "TableColumns2",
+        "TableClassic2",
+        "TableWeb2",
+        "LightList",
+        "LightGrid",
+        "MediumShading1",
+        "MediumList1",
+        "MediumGrid1",
+        "DarkList",
+    ] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t516-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
+    }
+}
+
