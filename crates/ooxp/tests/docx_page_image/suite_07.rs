@@ -6517,3 +6517,57 @@ pub(super) fn demo_word_ffdata_eal_tabs_hour_customxml_tblstyle_more_exports() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_tabs_second_tblstyle_more_exports() {
+    // Official (t515): tabs clear+leader=dot; left@0+leader=none; bare second;
+    // tblStyle TableClassic1|Colorful1|Columns1|Contemporary|Elegant|List1|
+    // Professional|Subtle1|NormalTable|TableGridLight ≡ omitted on Hello / one-cell.
+    let src = create_text("t515-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, inner) in [
+        ("clear-dot", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"dot\"/></w:tabs>"),
+        ("left-none", "<w:tabs><w:tab w:val=\"left\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t515-{tag}"), |xml| {
+            let re = "<w:p";
+            if let Some(i) = xml.find(re) {
+                let mut out = xml.to_string();
+                if let Some(gt) = out[i..].find('>') {
+                    out.insert_str(i + gt + 1, &format!("<w:pPr>{inner}</w:pPr>"));
+                    return out;
+                }
+            }
+            xml.to_string()
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let sec = rewrite_document_xml(&src, "t515-second", |xml| {
+        xml.replacen("<w:t>Hello</w:t>", "<w:second/><w:t>Hello</w:t>", 1)
+    });
+    assert_eq!(decode_png(&export(&sec, "page:1").unwrap()).2, plain_rgb);
+
+    let tbl_src = create_table("t515-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "TableClassic1",
+        "TableColorful1",
+        "TableColumns1",
+        "TableContemporary",
+        "TableElegant",
+        "TableList1",
+        "TableProfessional",
+        "TableSubtle1",
+        "NormalTable",
+        "TableGridLight",
+    ] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t515-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
+    }
+}
+

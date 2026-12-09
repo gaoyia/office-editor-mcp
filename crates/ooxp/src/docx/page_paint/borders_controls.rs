@@ -410,10 +410,26 @@ pub(super) fn parse_plain_table(
                             let val = p.attr_local("val").ok_or_else(unsupported)?;
                             // Official (t514): TableSimple1 / LightShading also ≡ omitted
                             // on a short one-cell Hello (zero-px vs plain).
+                            // Official (t512..t515): these style ids ≡ omitted on a
+                            // short one-cell Hello (zero-px vs plain). Other ids that
+                            // paint stay on the style-apply path / NI.
                             if val.is_empty()
                                 || matches!(
                                     val,
-                                    "TableGrid" | "TableNormal" | "TableSimple1" | "LightShading"
+                                    "TableGrid"
+                                        | "TableNormal"
+                                        | "TableSimple1"
+                                        | "LightShading"
+                                        | "TableClassic1"
+                                        | "TableColorful1"
+                                        | "TableColumns1"
+                                        | "TableContemporary"
+                                        | "TableElegant"
+                                        | "TableList1"
+                                        | "TableProfessional"
+                                        | "TableSubtle1"
+                                        | "NormalTable"
+                                        | "TableGridLight"
                                 )
                             {
                                 // invent-free no-op aliases
