@@ -5088,6 +5088,86 @@ fn ln_align_in_keeps_rect_stroke_inside_path() {
     assert_ne!(pixel(&rgb_in, w, 200, 136), page, "in stroke still paints inside the path");
 }
 
+#[test]
+fn round_rect_ln_align_and_dash_match_official_rules() {
+    // Official Slide.Export: roundRect algn=ctr expands half stroke outside the
+    // path; algn=in keeps the outer edge on the path; known prstDash paints a
+    // dashed ring (not a solid inward stroke). Residuals under review.
+    let src = tmp("rr-ln-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "presentation": { "slides": [{ "shapes": [{ "text": "标题" }] }] }
+    }));
+    let title = {
+        let RunOutput::Inspect(tree) = run_ok(json!({
+            "schemaVersion": 1,
+            "action": "inspect",
+            "path": src.to_string_lossy(),
+            "scope": { "slide": 1 }
+        })) else {
+            panic!("inspect");
+        };
+        tree["slides"][0]["shapes"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mid = tmp("rr-ln-mid");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "apply",
+        "path": src.to_string_lossy(),
+        "output": mid.to_string_lossy(),
+        "ops": [
+            { "op": "setPageBackground", "id": "slide:1", "color": "FFFFFF" },
+            { "op": "deleteShape", "id": title },
+            {
+                "op": "insertShape",
+                "id": "slide:1",
+                "prst": "roundRect",
+                "text": "",
+                "fill": "EE4455",
+                "line": { "color": "003399", "width": 152400 },
+                "x": 1828800,
+                "y": 914400,
+                "cx": 3048000,
+                "cy": 2286000
+            }
+        ]
+    }));
+    let ctr = tmp("rr-ln-ctr");
+    rewrite_slide(&mid, &ctr, |xml| {
+        xml.replacen(r#"<a:ln w="152400">"#, r#"<a:ln w="152400" algn="ctr">"#, 1)
+    });
+    let inset = tmp("rr-ln-in");
+    rewrite_slide(&mid, &inset, |xml| {
+        xml.replacen(r#"<a:ln w="152400">"#, r#"<a:ln w="152400" algn="in">"#, 1)
+    });
+    let dash = tmp("rr-ln-dash");
+    rewrite_slide(&mid, &dash, |xml| {
+        let xml = xml.replacen(r#"<a:ln w="152400">"#, r#"<a:ln w="152400" algn="ctr">"#, 1);
+        xml.replacen(
+            "</a:solidFill></a:ln>",
+            r#"</a:solidFill><a:prstDash val="dash"/></a:ln>"#,
+            1,
+        )
+    });
+    let (w, rgb_ctr) = export_slide_png(&ctr, "rr-ln-ctr-out");
+    let (_, rgb_in) = export_slide_png(&inset, "rr-ln-in-out");
+    let (_, rgb_dash) = export_slide_png(&dash, "rr-ln-dash-out");
+    assert_eq!(w, 1280);
+    let page = [0xFF, 0xFF, 0xFF];
+    // Geom box ~ (192,96). Stroke 16px: ctr spills to y=88; in stays on/inside y>=96.
+    assert_ne!(pixel(&rgb_ctr, w, 360, 88), page, "ctr roundRect stroke spills outside");
+    assert_eq!(pixel(&rgb_in, w, 360, 88), page, "in roundRect stroke must not spill outside");
+    assert_ne!(pixel(&rgb_in, w, 360, 100), page, "in roundRect stroke paints inside");
+    assert_ne!(
+        rgb_dash, rgb_ctr,
+        "roundRect prstDash=dash must differ from solid outline"
+    );
+}
 
 #[test]
 fn preset_geom_lg_sys_dashdot_outlines_differ_from_solid() {
@@ -12340,7 +12420,9 @@ fn outer_shadow_blur_softens_the_offset_edge() {
     let page = rgb_at(0xAABBCC);
     let fill = rgb_at(0x112233);
     assert_eq!(pixel(&rgb, w, 192, 96), fill);
-    let leaked = pixel(&rgb, w, 282, 146);
+    // Half-radius outer blur (official-measured) softens just past the hard
+    // offset (~10px at 45° from the bottom-right), not 10px beyond that.
+    let leaked = pixel(&rgb, w, 280, 144);
     assert_ne!(leaked, page, "blur should leak past the hard offset");
     assert_ne!(leaked, fill);
 }
@@ -14780,6 +14862,53 @@ fn line_shape_arrow_end_is_an_open_chevron() {
         is_red_stroke(pixel(&rgb, w, 96, 240)) || is_red_stroke(pixel(&rgb, w, 97, 240)),
         "arrow tip should land on the endpoint"
     );
+}
+
+#[test]
+fn arrow_open_chevron_tip_and_sm_med_span_match_official() {
+    // Official Slide.Export @96 on horizontal 8px (76200 EMU) connectors:
+    // open-arrow headEnd tip outer edge sits on the geometric start (x=96);
+    // sm/med vertical spans are 28/36 (shared end_mul 2/3 yields 16/24 for
+    // filled triangle — arrow-only half-width uses 2.5/3.5). lg residual
+    // (~48 vs ~45) left under review, not overfitted.
+    let src = connector_h_deck("arrow-chevron-src");
+    for (tag, size, expect_h) in [("sm", "sm", 28u32), ("med", "med", 36u32)] {
+        let (w, h, rgb) = export_h_line_ln(
+            &src,
+            "",
+            &format!(r#"<a:headEnd type="arrow" w="{size}" len="{size}"/>"#),
+            "76200",
+            &format!("arrow-chevron-{tag}"),
+        );
+        assert_eq!((w, h), (1280, 720));
+        // Tip must not spill left of the geometric start (round-cap outer edge).
+        assert_eq!(
+            pixel(&rgb, w, 95, 96),
+            [255, 255, 255],
+            "{tag}: ink must not start left of tip endpoint"
+        );
+        assert_ne!(
+            pixel(&rgb, w, 96, 96),
+            [255, 255, 255],
+            "{tag}: tip outer edge on endpoint"
+        );
+        let mut ymin = None;
+        let mut ymax = None;
+        for y in 70..130 {
+            for x in 96..136 {
+                if pixel(&rgb, w, x, y) != [255, 255, 255] {
+                    ymin = Some(ymin.map_or(y, |v: u32| v.min(y)));
+                    ymax = Some(ymax.map_or(y, |v: u32| v.max(y)));
+                }
+            }
+        }
+        let (ymin, ymax) = (ymin.expect("ink"), ymax.expect("ink"));
+        let span = ymax - ymin + 1;
+        assert!(
+            (span as i32 - expect_h as i32).abs() <= 2,
+            "{tag}: vertical span {span} vs official {expect_h} (ymin={ymin} ymax={ymax})"
+        );
+    }
 }
 
 #[test]

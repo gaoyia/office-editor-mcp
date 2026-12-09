@@ -312,6 +312,105 @@ pub(super) fn official_latin_headers_tblppr_noops() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_page_borders_theme_color_and_outset_exports() {
+    // Official pgBorders: themeColor accent1 (+tint) match scheme / theme_fill_tint
+    // (tint80=A6BFDD); hlink == auto black; thick|outset|inset == single; color=auto black.
+    let src = themed_hello("pgb-theme-src");
+    let pairs = [
+        (
+            "accent1",
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:themeColor="accent1"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:themeColor="accent1"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:themeColor="accent1"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:themeColor="accent1"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:color="4F81BD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:color="4F81BD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:color="4F81BD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:color="4F81BD"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+        ),
+        (
+            "accent1-tint80",
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:color="A6BFDD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:color="A6BFDD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:color="A6BFDD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:color="A6BFDD"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+        ),
+        (
+            "hlink-auto-black",
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:themeColor="hlink"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:themeColor="hlink"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:themeColor="hlink"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:themeColor="hlink"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:color="000000"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:color="000000"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:color="000000"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:color="000000"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+        ),
+        (
+            "outset-eq-single",
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="outset" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="outset" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="outset" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="outset" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="18" w:color="1F4E79"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+        ),
+    ];
+    for (tag, theme_xml, hex_xml) in pairs {
+        let doc = rewrite_document_xml(&src, &format!("pgb-theme-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], theme_xml, &xml[at..])
+        });
+        let exp = rewrite_document_xml(&src, &format!("pgb-hex-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], hex_xml, &xml[at..])
+        });
+        let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+        assert_eq!(a, b, "pgBorders {tag} typo-identical to hex/single");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_page_borders_single_rgb_frame_keeps_hello() {
     // Official Export at 96 dpi: space=18pt is 24 px from the page edge;
     // sz=12 (1.5 pt) is a 2 px 1F4E79 stroke. Hello typo is unshifted.
@@ -4145,9 +4244,272 @@ pub(super) fn demo_word_run_bdr_thinthick_smallgap_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_run_bdr_thinthick_mediumgap_exports() {
+    // Official: thinThick/thickThin MediumGap pad=space+2*sz; thin=gap=sz/2;
+    // thinThickThin MediumGap pad=space+3*sz (measured vs single extra_pad / 288dpi).
+    let src = create_text("run-bdr-ttmg-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("run-bdr-ttmg-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        for val in [
+            "thinThickMediumGap",
+            "thickThinMediumGap",
+            "thinThickThinMediumGap",
+        ] {
+            for bsz in [4u32, 8, 12, 24] {
+                let doc = replace_document_xml(
+                    &src,
+                    &format!("run-bdr-ttmg-{val}-{bsz}-{sz}"),
+                    "<w:r><w:t>Hello</w:t></w:r>",
+                    &format!(
+                        r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="{val}" w:sz="{bsz}" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                    ),
+                );
+                let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+                assert_ne!(
+                    a, b,
+                    "run bdr {val} sz{bsz} body {pt}pt differs from plain"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_run_bdr_thinthick_largegap_exports() {
+    // Official: thinThick/thickThin LargeGap pad=space+sz+45; thick=30 thin=15
+    // gap=sz; thinThickThin LargeGap pad=space+2*sz+60 (measured vs single /
+    // 288dpi bands; w:sz sets gap, not thick stroke).
+    let src = create_text("run-bdr-ttlg-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("run-bdr-ttlg-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        for val in [
+            "thinThickLargeGap",
+            "thickThinLargeGap",
+            "thinThickThinLargeGap",
+        ] {
+            for bsz in [4u32, 8, 12, 24] {
+                let doc = replace_document_xml(
+                    &src,
+                    &format!("run-bdr-ttlg-{val}-{bsz}-{sz}"),
+                    "<w:r><w:t>Hello</w:t></w:r>",
+                    &format!(
+                        r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="{val}" w:sz="{bsz}" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                    ),
+                );
+                let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+                assert_ne!(
+                    a, b,
+                    "run bdr {val} sz{bsz} body {pt}pt differs from plain"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_run_bdr_theme_color_exports() {
+    // Official: themeColor accent1..6 (+tint/shade) on run bdr match scheme_slot_rgb /
+    // theme_fill_tint|shade (accent1 tint80=A6BFDD, shade80=244061); themeColor wins
+    // over color. dk2/lt1/lt2/hlink/folHlink == auto black.
+    let src = themed_hello("run-bdr-theme-src");
+    let cases = [
+        (
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:themeColor="accent1"/>"#,
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="4F81BD"/>"#,
+            "accent1",
+        ),
+        (
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:themeColor="accent1" w:themeTint="80"/>"#,
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="A6BFDD"/>"#,
+            "accent1-tint80",
+        ),
+        (
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:themeColor="accent1" w:themeShade="80"/>"#,
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="244061"/>"#,
+            "accent1-shade80",
+        ),
+        (
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="FF0000" w:themeColor="accent1"/>"#,
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="4F81BD"/>"#,
+            "accent1-wins-color",
+        ),
+        (
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:themeColor="hlink"/>"#,
+            r#"<w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+            "hlink-auto-black",
+        ),
+    ];
+    for (theme_bdr, hex_bdr, tag) in cases {
+        let doc = inject_run_rpr(
+            &src,
+            &format!("bdr-theme-{tag}"),
+            &format!(r#"<w:sz w:val="22"/><w:szCs w:val="22"/>{theme_bdr}"#),
+            "Hello",
+        );
+        let exp = inject_run_rpr(
+            &src,
+            &format!("bdr-hex-{tag}"),
+            &format!(r#"<w:sz w:val="22"/><w:szCs w:val="22"/>{hex_bdr}"#),
+            "Hello",
+        );
+        let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+        assert_eq!(a, b, "run bdr theme {tag} typo-identical to hex/auto");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pbdr_theme_color_and_outset_exports() {
+    // Official pBdr: themeColor accent1 (+tint) match scheme / theme_fill_tint
+    // (tint80=A6BFDD); hlink == auto black; thick|outset|inset == single.
+    let src = themed_hello("pbdr-theme-src");
+    let cases = [
+        (
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:themeColor="accent1"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:themeColor="accent1"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:themeColor="accent1"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:themeColor="accent1"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:color="4F81BD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:color="4F81BD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:color="4F81BD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:color="4F81BD"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            "accent1",
+        ),
+        (
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:color="A6BFDD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:color="A6BFDD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:color="A6BFDD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:color="A6BFDD"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            "accent1-tint80",
+        ),
+        (
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="outset" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:left w:val="outset" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:bottom w:val="outset" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:right w:val="outset" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            "outset-eq-single",
+        ),
+        (
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:themeColor="hlink"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:themeColor="hlink"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:themeColor="hlink"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:themeColor="hlink"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            concat!(
+                r#"<w:pBdr>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#,
+                r#"</w:pBdr>"#,
+            ),
+            "hlink-auto-black",
+        ),
+    ];
+    for (theme_xml, hex_xml, tag) in cases {
+        let doc = inject_ppr_child(&src, &format!("pbdr-theme-{tag}"), theme_xml);
+        let exp = inject_ppr_child(&src, &format!("pbdr-hex-{tag}"), hex_xml);
+        let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+        assert_eq!(a, b, "pBdr {tag} typo-identical to hex/auto/single");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_run_bdr_outset_inset_exports() {
+    // Official: outset/inset ExportAsFixedFormat == single (byte-identical @96 across
+    // sz/space/color); paint via Solid. Differ from plain like single.
+    let src = create_text("run-bdr-oi-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("run-bdr-oi-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        for val in ["outset", "inset"] {
+            for bsz in [4u32, 8, 12, 24] {
+                let doc = replace_document_xml(
+                    &src,
+                    &format!("run-bdr-oi-{val}-{bsz}-{sz}"),
+                    "<w:r><w:t>Hello</w:t></w:r>",
+                    &format!(
+                        r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="{val}" w:sz="{bsz}" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+                    ),
+                );
+                let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+                assert_ne!(
+                    a, b,
+                    "run bdr {val} sz{bsz} body {pt}pt differs from plain"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
     // smallCaps spanning Mixed with bdr,
-    // non-single val (except measured thick/dash/double/triple/thinThick*SmallGap; wave stays NI).
+    // non-single val (except measured thick/dash/double/triple/thinThick*|outset|inset|themeColor; wave/doubleWave/threeD*/dashDotStroked stay NI).
     // bold/italic/caps/spacing/thick/strike/ul/hl/outline/em/w:150/vanish/Super/Sub + bdr measured.
     // vanish+bdr: official omits the whole run (blank = vanish alone).
     // Super/Sub+bdr: body-origin box height; width = typo(super_sz).
@@ -4182,3 +4544,2455 @@ pub(super) fn unmeasured_run_bdr_stacks_stay_ni() {
         );
     }
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_tbl_tc_borders_theme_color_and_outset_exports() {
+    // Official tblBorders/tcBorders: themeColor accent1 (+tint) match scheme /
+    // theme_fill_tint (tint80=A6BFDD); hlink == auto black; thick|outset|inset == single.
+    let src = themed_empty_table("tbl-bord-theme-src");
+    let pairs = [
+        (
+            "tbl-accent1",
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+        ),
+        (
+            "tbl-accent1-tint80",
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:themeColor="accent1" w:themeTint="80"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="A6BFDD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="A6BFDD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="A6BFDD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="A6BFDD"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+        ),
+        (
+            "tbl-hlink-auto",
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:themeColor="hlink"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:themeColor="hlink"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:themeColor="hlink"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:themeColor="hlink"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+        ),
+        (
+            "tbl-outset-eq-single",
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+        ),
+        (
+            "tbl-thick-eq-single",
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="thick" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="thick" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="thick" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="thick" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+        ),
+        (
+            "tbl-inset-eq-single",
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="inset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="inset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="inset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="inset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+        ),
+    ];
+    for (tag, theme_xml, hex_xml) in pairs {
+        let doc = rewrite_document_xml(&src, &format!("tblb-theme-{tag}"), |xml| {
+            let start = xml.find("<w:tblBorders>").expect("tblBorders");
+            let end = xml.find("</w:tblBorders>").expect("tblBorders end") + "</w:tblBorders>".len();
+            format!("{}{}{}", &xml[..start], theme_xml, &xml[end..])
+        });
+        let exp = rewrite_document_xml(&src, &format!("tblb-hex-{tag}"), |xml| {
+            let start = xml.find("<w:tblBorders>").expect("tblBorders");
+            let end = xml.find("</w:tblBorders>").expect("tblBorders end") + "</w:tblBorders>".len();
+            format!("{}{}{}", &xml[..start], hex_xml, &xml[end..])
+        });
+        let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+        assert_eq!(a, b, "tblBorders {tag} typo-identical to hex/single");
+    }
+    // tcBorders on first cell with table borders cleared: same theme/outset contract.
+    let cleared = apply_ops(
+        &src,
+        json!([{ "op": "setTableBorders", "id": "table:1", "borders": null }]),
+    );
+    let tc_pairs = [
+        (
+            "tc-accent1",
+            concat!(
+                r#"<w:tcBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:themeColor="accent1"/>"#,
+                r#"</w:tcBorders>"#,
+            ),
+            concat!(
+                r#"<w:tcBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="4F81BD"/>"#,
+                r#"</w:tcBorders>"#,
+            ),
+        ),
+        (
+            "tc-outset-eq-single",
+            concat!(
+                r#"<w:tcBorders>"#,
+                r#"<w:top w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="outset" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"</w:tcBorders>"#,
+            ),
+            concat!(
+                r#"<w:tcBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="1F4E79"/>"#,
+                r#"</w:tcBorders>"#,
+            ),
+        ),
+    ];
+    for (tag, theme_xml, hex_xml) in tc_pairs {
+        let doc = rewrite_document_xml(&cleared, &format!("tcb-theme-{tag}"), |xml| {
+            xml.replacen("<w:tcPr>", &format!("<w:tcPr>{theme_xml}"), 1)
+        });
+        let exp = rewrite_document_xml(&cleared, &format!("tcb-hex-{tag}"), |xml| {
+            xml.replacen("<w:tcPr>", &format!("<w:tcPr>{hex_xml}"), 1)
+        });
+        let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+        assert_eq!(a, b, "tcBorders {tag} typo-identical to hex/single");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_underline_theme_color_exports() {
+    // Official w:u color/themeColor: accent1..6 (+tint) match scheme / tint;
+    // themeColor wins; short dk1/dk2/lt1/lt2/hlink/folHlink inherit text color;
+    // dark1/text1->dk1, hyperlink->hlink etc paint scheme; color=auto inherits.
+    let src = themed_hello("u-theme-src");
+    let cases = [
+        (
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:themeColor="accent1"/>"#,
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:color="4F81BD"/>"#,
+            "accent1",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:themeColor="accent1" w:themeTint="80"/>"#,
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:color="A6BFDD"/>"#,
+            "accent1-tint80",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:themeColor="hlink"/>"#,
+            r#"<w:sz w:val="22"/><w:u w:val="single"/>"#,
+            "hlink-inherit",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:themeColor="accent1"/>"#,
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:color="4F81BD"/>"#,
+            "accent1-on-red",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:themeColor="hlink"/>"#,
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single"/>"#,
+            "hlink-inherit-red",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:themeColor="dark1"/>"#,
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:color="000000"/>"#,
+            "dark1-black",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:themeColor="hyperlink"/>"#,
+            r#"<w:sz w:val="22"/><w:color w:val="FF0000"/><w:u w:val="single" w:color="0000FF"/>"#,
+            "hyperlink-scheme",
+        ),
+        (
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:color="FF0000" w:themeColor="accent1"/>"#,
+            r#"<w:sz w:val="22"/><w:u w:val="single" w:color="4F81BD"/>"#,
+            "theme-wins-color",
+        ),
+    ];
+    for (theme_rpr, hex_rpr, tag) in cases {
+        let doc = inject_run_rpr(&src, &format!("u-theme-{tag}"), theme_rpr, "Hello");
+        let exp = inject_run_rpr(&src, &format!("u-hex-{tag}"), hex_rpr, "Hello");
+        let (_, _, a) = decode_png(&export(&doc, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&exp, "page:1").unwrap());
+        assert_eq!(a, b, "underline theme {tag} typo-identical");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_border_shadow_frame_noop_exports() {
+    // Official ExportAsFixedFormat (t461u): border attr shadow=0|false|off and
+    // frame=0|1|false|true|off|on are zero-px vs omitted on run bdr / pBdr /
+    // pgBorders / tblBorders. shadow=1|true|on paints → stay NI.
+    let src = create_text("bdr-sf-src", "Hello");
+    let plain_rpr = r#"<w:sz w:val="22"/><w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"/>"#;
+    let plain = inject_run_rpr(&src, "bdr-sf-plain", plain_rpr, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, extra) in [
+        ("shadow0", r#" w:shadow="0""#),
+        ("shadow-false", r#" w:shadow="false""#),
+        ("shadow-off", r#" w:shadow="off""#),
+        ("frame0", r#" w:frame="0""#),
+        ("frame1", r#" w:frame="1""#),
+        ("frame-true", r#" w:frame="true""#),
+        ("frame-false", r#" w:frame="false""#),
+        ("shadow0-frame0", r#" w:shadow="0" w:frame="0""#),
+    ] {
+        let rpr = format!(
+            r#"<w:sz w:val="22"/><w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#
+        );
+        let doc = inject_run_rpr(&src, &format!("bdr-sf-{tag}"), &rpr, "Hello");
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "run bdr {tag} typo-identical to plain");
+    }
+    for (tag, extra) in [("shadow1", r#" w:shadow="1""#), ("shadow-true", r#" w:shadow="true""#)]
+    {
+        let rpr = format!(
+            r#"<w:sz w:val="22"/><w:bdr w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#
+        );
+        let doc = inject_run_rpr(&src, &format!("bdr-sf-ni-{tag}"), &rpr, "Hello");
+        assert_eq!(
+            export(&doc, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "run bdr {tag} stays NI"
+        );
+    }
+
+    fn side4(extra: &str) -> String {
+        format!(
+            concat!(
+                r#"<w:top w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="1" w:color="auto"{extra}/>"#,
+            ),
+            extra = extra
+        )
+    }
+    let pbdr_plain = format!("<w:pBdr>{}</w:pBdr>", side4(""));
+    let pbdr_doc = inject_ppr_child(&src, "pbdr-sf-plain", &pbdr_plain);
+    let (_, _, pbdr_rgb) = decode_png(&export(&pbdr_doc, "page:1").unwrap());
+    for (tag, extra) in [
+        ("shadow0", r#" w:shadow="0""#),
+        ("frame0", r#" w:frame="0""#),
+        ("frame1", r#" w:frame="1""#),
+    ] {
+        let xml = format!("<w:pBdr>{}</w:pBdr>", side4(extra));
+        let doc = inject_ppr_child(&src, &format!("pbdr-sf-{tag}"), &xml);
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, pbdr_rgb, "pBdr {tag} typo-identical to plain");
+    }
+    let pbdr_ni = format!("<w:pBdr>{}</w:pBdr>", side4(r#" w:shadow="1""#));
+    let doc = inject_ppr_child(&src, "pbdr-sf-ni-shadow1", &pbdr_ni);
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "pBdr shadow=1 stays NI"
+    );
+
+    fn pg_side4(extra: &str) -> String {
+        format!(
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page">"#,
+                r#"<w:top w:val="single" w:sz="24" w:space="24" w:color="auto"{extra}/>"#,
+                r#"<w:left w:val="single" w:sz="24" w:space="24" w:color="auto"{extra}/>"#,
+                r#"<w:bottom w:val="single" w:sz="24" w:space="24" w:color="auto"{extra}/>"#,
+                r#"<w:right w:val="single" w:sz="24" w:space="24" w:color="auto"{extra}/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            extra = extra
+        )
+    }
+    let pgb_plain = pg_side4("");
+    let pgb_doc = rewrite_document_xml(&src, "pgb-sf-plain", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!("{}{}{}", &xml[..at], pgb_plain, &xml[at..])
+    });
+    let (_, _, pgb_rgb) = decode_png(&export(&pgb_doc, "page:1").unwrap());
+    for (tag, extra) in [
+        ("shadow0", r#" w:shadow="0""#),
+        ("frame1", r#" w:frame="1""#),
+    ] {
+        let block = pg_side4(extra);
+        let doc = rewrite_document_xml(&src, &format!("pgb-sf-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], block, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, pgb_rgb, "pgBorders {tag} typo-identical to plain");
+    }
+    let pgb_ni = pg_side4(r#" w:shadow="1""#);
+    let doc = rewrite_document_xml(&src, "pgb-sf-ni-shadow1", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!("{}{}{}", &xml[..at], pgb_ni, &xml[at..])
+    });
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "pgBorders shadow=1 stays NI"
+    );
+
+    let tbl_src = create_table("tbl-sf-src", vec![vec!["Hello"]]);
+    // Clear any default borders then set single.
+    let tbl_plain_xml = concat!(
+        r#"<w:tblBorders>"#,
+        r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+        r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+        r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+        r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="auto"/>"#,
+        r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+        r#"</w:tblBorders>"#,
+    );
+    let tbl_plain = rewrite_document_xml(&tbl_src, "tbl-sf-plain", |xml| {
+        xml.replacen("</w:tblPr>", &format!("{tbl_plain_xml}</w:tblPr>"), 1)
+    });
+    let (_, _, tbl_rgb) = decode_png(&export(&tbl_plain, "page:1").unwrap());
+    for (tag, extra) in [
+        ("shadow0", r#" w:shadow="0""#),
+        ("frame1", r#" w:frame="1""#),
+    ] {
+        let block = format!(
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="auto"{extra}/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="auto"{extra}/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="auto"{extra}/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="auto"{extra}/>"#,
+                r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            extra = extra
+        );
+        let doc = rewrite_document_xml(&tbl_src, &format!("tbl-sf-{tag}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("{block}</w:tblPr>"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, tbl_rgb, "tblBorders {tag} typo-identical to plain");
+    }
+    let tbl_ni = concat!(
+        r#"<w:tblBorders>"#,
+        r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="auto" w:shadow="1"/>"#,
+        r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="auto" w:shadow="1"/>"#,
+        r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="auto" w:shadow="1"/>"#,
+        r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="auto" w:shadow="1"/>"#,
+        r#"<w:insideH w:val="nil"/><w:insideV w:val="nil"/>"#,
+        r#"</w:tblBorders>"#,
+    );
+    let doc = rewrite_document_xml(&tbl_src, "tbl-sf-ni-shadow1", |xml| {
+        xml.replacen("</w:tblPr>", &format!("{tbl_ni}</w:tblPr>"), 1)
+    });
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "tblBorders shadow=1 stays NI"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_page_borders_display_all_zorder_noop_exports() {
+    // Official (t462u): pgBorders display=all and zOrder=front|back are zero-px
+    // vs omitted on single-page Hello. display=firstPage/notFirstPage stay NI
+    // (multi-page / page-1 suppress not invented).
+    let src = create_text("pgb-dz-src", "Hello");
+    let plain = concat!(
+        r#"<w:pgBorders w:offsetFrom="page">"#,
+        r#"<w:top w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+        r#"<w:left w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+        r#"<w:bottom w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+        r#"<w:right w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+        r#"</w:pgBorders>"#,
+    );
+    let plain_doc = rewrite_document_xml(&src, "pgb-dz-plain", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!("{}{}{}", &xml[..at], plain, &xml[at..])
+    });
+    let (_, _, plain_rgb) = decode_png(&export(&plain_doc, "page:1").unwrap());
+    for (tag, attrs) in [
+        ("display-all", r#" w:display="all""#),
+        ("z-front", r#" w:zOrder="front""#),
+        ("z-back", r#" w:zOrder="back""#),
+        ("display-all-z-front", r#" w:display="all" w:zOrder="front""#),
+    ] {
+        let block = format!(
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page"{attrs}>"#,
+                r#"<w:top w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"<w:left w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"<w:bottom w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"<w:right w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            attrs = attrs
+        );
+        let doc = rewrite_document_xml(&src, &format!("pgb-dz-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], block, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "pgBorders {tag} typo-identical to plain");
+    }
+    for (tag, attrs) in [
+        ("firstPage", r#" w:display="firstPage""#),
+        ("notFirstPage", r#" w:display="notFirstPage""#),
+    ] {
+        let block = format!(
+            concat!(
+                r#"<w:pgBorders w:offsetFrom="page"{attrs}>"#,
+                r#"<w:top w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"<w:left w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"<w:bottom w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"<w:right w:val="single" w:sz="24" w:space="24" w:color="auto"/>"#,
+                r#"</w:pgBorders>"#,
+            ),
+            attrs = attrs
+        );
+        let doc = rewrite_document_xml(&src, &format!("pgb-dz-ni-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], block, &xml[at..])
+        });
+        assert_eq!(
+            export(&doc, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "pgBorders display={tag} stays NI"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_effect_position_kern0_noop_exports() {
+    // Official ExportAsFixedFormat (t464u): all ST_TextEffect vals and any
+    // measured w:position half-points are byte-identical to omitted; w:kern=0
+    // disables pair-kerning (≡ omitted). kern=2@sz=44 paints → stay NI.
+    let src = create_text("fx-pos-src", "Hello");
+    let plain = inject_run_rpr(&src, "fx-pos-plain", r#"<w:sz w:val="22"/>"#, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, rpr) in [
+        ("effect-none", r#"<w:sz w:val="22"/><w:effect w:val="none"/>"#),
+        ("effect-antsBlack", r#"<w:sz w:val="22"/><w:effect w:val="antsBlack"/>"#),
+        ("effect-antsRed", r#"<w:sz w:val="22"/><w:effect w:val="antsRed"/>"#),
+        ("effect-blinkBackground", r#"<w:sz w:val="22"/><w:effect w:val="blinkBackground"/>"#),
+        ("effect-lights", r#"<w:sz w:val="22"/><w:effect w:val="lights"/>"#),
+        ("effect-shimmer", r#"<w:sz w:val="22"/><w:effect w:val="shimmer"/>"#),
+        ("effect-sparkle", r#"<w:sz w:val="22"/><w:effect w:val="sparkle"/>"#),
+        ("position-0", r#"<w:sz w:val="22"/><w:position w:val="0"/>"#),
+        ("position-20", r#"<w:sz w:val="22"/><w:position w:val="20"/>"#),
+        ("position--20", r#"<w:sz w:val="22"/><w:position w:val="-20"/>"#),
+        ("position-100", r#"<w:sz w:val="22"/><w:position w:val="100"/>"#),
+        ("kern-0", r#"<w:sz w:val="22"/><w:kern w:val="0"/>"#),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("fx-pos-{tag}"), rpr, "Hello");
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} typo-identical to plain");
+    }
+    // Official kern=2 @ sz=22 (threshold 1pt < 11pt face) paints on Hello.
+    let ni = inject_run_rpr(
+        &src,
+        "fx-pos-ni-kern2",
+        r#"<w:sz w:val="22"/><w:kern w:val="2"/>"#,
+        "Hello",
+    );
+    assert_eq!(
+        export(&ni, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "kern threshold<=sz stays NI"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_opentype_noop_and_kern_above_sz_exports() {
+    // Official ExportAsFixedFormat (t465u): ligatures none|standard|all,
+    // numForm default|lining|old, numSpacing default|tabular|proportional,
+    // cntxtAlts on/off are zero-px vs omitted. kern>sz (45|100 @ sz=44) ≡
+    // omitted; kern<=sz paints → stay NI.
+    let src = create_text("ot-src", "Hello");
+    let plain = inject_run_rpr(&src, "ot-plain", r#"<w:sz w:val="22"/>"#, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, rpr) in [
+        ("lig-none", r#"<w:sz w:val="22"/><w:ligatures w:val="none"/>"#),
+        ("lig-standard", r#"<w:sz w:val="22"/><w:ligatures w:val="standard"/>"#),
+        ("lig-all", r#"<w:sz w:val="22"/><w:ligatures w:val="all"/>"#),
+        ("numForm-lining", r#"<w:sz w:val="22"/><w:numForm w:val="lining"/>"#),
+        ("numForm-old", r#"<w:sz w:val="22"/><w:numForm w:val="old"/>"#),
+        ("numSpacing-tabular", r#"<w:sz w:val="22"/><w:numSpacing w:val="tabular"/>"#),
+        ("numSpacing-proportional", r#"<w:sz w:val="22"/><w:numSpacing w:val="proportional"/>"#),
+        ("cntxtAlts-on", r#"<w:sz w:val="22"/><w:cntxtAlts w:val="1"/>"#),
+        ("cntxtAlts-off", r#"<w:sz w:val="22"/><w:cntxtAlts w:val="0"/>"#),
+        ("kern-48", r#"<w:sz w:val="22"/><w:kern w:val="48"/>"#),
+        ("kern-200", r#"<w:sz w:val="22"/><w:kern w:val="200"/>"#),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("ot-{tag}"), rpr, "Hello");
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} typo-identical to plain");
+    }
+    let src44 = create_text("ot-src44", "AVATARwxyz");
+    let plain44 = inject_run_rpr(&src44, "ot-plain44", r#"<w:sz w:val="44"/>"#, "AVATARwxyz");
+    let (_, _, p44) = decode_png(&export(&plain44, "page:1").unwrap());
+    for (tag, rpr) in [
+        ("kern-45", r#"<w:sz w:val="44"/><w:kern w:val="45"/>"#),
+        ("kern-100", r#"<w:sz w:val="44"/><w:kern w:val="100"/>"#),
+    ] {
+        let doc = inject_run_rpr(&src44, &format!("ot-{tag}"), rpr, "AVATARwxyz");
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, p44, "{tag} typo-identical to plain @44");
+    }
+    for (tag, rpr) in [
+        ("kern-2", r#"<w:sz w:val="44"/><w:kern w:val="2"/>"#),
+        ("kern-44", r#"<w:sz w:val="44"/><w:kern w:val="44"/>"#),
+    ] {
+        let doc = inject_run_rpr(&src44, &format!("ot-ni-{tag}"), rpr, "AVATARwxyz");
+        assert_eq!(
+            export(&doc, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "{tag} stays NI"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
+    // Official (t466u): sectPr cols num=1 (+space/equalWidth), docGrid
+    // type=default, vAlign=both are zero-px vs omitted; jc=mediumKashida ≡
+    // left on Latin Hello. vAlign center|bottom and docGrid type=lines paint.
+    let src = create_text("sect-noop-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, inject) in [
+        (
+            "cols-1-space",
+            r#"<w:cols w:num="1" w:space="720"/>"#,
+        ),
+        (
+            "cols-1-equal",
+            r#"<w:cols w:num="1" w:equalWidth="1"/>"#,
+        ),
+        (
+            "docGrid-default",
+            r#"<w:docGrid w:type="default" w:linePitch="360"/>"#,
+        ),
+        ("vAlign-both", r#"<w:vAlign w:val="both"/>"#),
+        ("vAlign-top", r#"<w:vAlign w:val="top"/>"#),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("sect-noop-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], inject, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} typo-identical to plain");
+    }
+    let kashida = inject_ppr_child(&src, "sect-noop-kashida", r#"<w:jc w:val="mediumKashida"/>"#);
+    let left = inject_ppr_child(&src, "sect-noop-left", r#"<w:jc w:val="left"/>"#);
+    let (_, _, a) = decode_png(&export(&kashida, "page:1").unwrap());
+    let (_, _, b) = decode_png(&export(&left, "page:1").unwrap());
+    assert_eq!(a, b, "mediumKashida typo-identical to left");
+    for (tag, inject) in [
+        ("vAlign-center", r#"<w:vAlign w:val="center"/>"#),
+        ("docGrid-lines", r#"<w:docGrid w:type="lines" w:linePitch="360"/>"#),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("sect-noop-ni-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], inject, &xml[at..])
+        });
+        assert_eq!(
+            export(&doc, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "{tag} stays NI"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_kashida_nolinebreaks_outline9_szcs_exports() {
+    // Official (t467u): low/highKashida + thaiDistribute ≡ left; noLineBreaks*
+    // on/off ≡ omitted; outlineLvl 9 ≡ omitted; szCs≠sz with cs off ≡ omitted;
+    // pgNumType chapStyle with decimal ≡ omitted. Non-decimal fmt stays NI.
+    let src = create_text("t467-src", "Hello");
+    let plain = inject_run_rpr(&src, "t467-plain", r#"<w:sz w:val="22"/>"#, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, ppr) in [
+        ("lowKashida", r#"<w:jc w:val="lowKashida"/>"#),
+        ("highKashida", r#"<w:jc w:val="highKashida"/>"#),
+        ("thaiDistribute", r#"<w:jc w:val="thaiDistribute"/>"#),
+        ("noLineBreaksKana-0", r#"<w:noLineBreaksKana w:val="0"/>"#),
+        ("noLineBreaksKana-1", r#"<w:noLineBreaksKana w:val="1"/>"#),
+        ("noLineBreaksAfter-0", r#"<w:noLineBreaksAfter w:val="0"/>"#),
+        ("noLineBreaksAfter-1", r#"<w:noLineBreaksAfter w:val="1"/>"#),
+        ("outlineLvl-9", r#"<w:outlineLvl w:val="9"/>"#),
+    ] {
+        let doc = inject_ppr_child(&src, &format!("t467-{tag}"), ppr);
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} typo-identical to plain");
+    }
+    let left = inject_ppr_child(&src, "t467-left", r#"<w:jc w:val="left"/>"#);
+    let (_, _, left_rgb) = decode_png(&export(&left, "page:1").unwrap());
+    let low = inject_ppr_child(&src, "t467-low-vs-left", r#"<w:jc w:val="lowKashida"/>"#);
+    let (_, _, low_rgb) = decode_png(&export(&low, "page:1").unwrap());
+    assert_eq!(low_rgb, left_rgb, "lowKashida ≡ left");
+    let szcs = inject_run_rpr(
+        &src,
+        "t467-szcs20",
+        r#"<w:sz w:val="22"/><w:szCs w:val="20"/>"#,
+        "Hello",
+    );
+    let (_, _, got) = decode_png(&export(&szcs, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "szCs≠sz with cs off ≡ plain");
+    let chap = rewrite_document_xml(&src, "t467-chapStyle", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!(
+            "{}{}{}",
+            &xml[..at],
+            r#"<w:pgNumType w:fmt="decimal" w:chapStyle="1"/>"#,
+            &xml[at..]
+        )
+    });
+    let (_, _, got) = decode_png(&export(&chap, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "chapStyle ≡ plain");
+    let roman = rewrite_document_xml(&src, "t467-ni-roman", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!(
+            "{}{}{}",
+            &xml[..at],
+            r#"<w:pgNumType w:fmt="lowerRoman"/>"#,
+            &xml[at..]
+        )
+    });
+    assert_eq!(
+        export(&roman, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "non-decimal pgNumType fmt stays NI"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_footnote_numfmt_export_aliases() {
+    // Official (t468u/t469/t470): sect footnotePr numFmt bullet|hex ≡ decimal
+    // paint; russianLower|russianUpper ≡ lowerLetter|upperLetter. Without
+    // footnotes the Pr alone is typo-identical to plain. aiueo without refs
+    // is also ≡ plain (t489 empty-refs unlock); with refs stays NI.
+    let src = create_text("t470-src", "Hello");
+    let plain = inject_run_rpr(&src, "t470-plain", r#"<w:sz w:val="22"/>"#, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, fmt) in [
+        ("bullet", "bullet"),
+        ("hex", "hex"),
+        ("russianLower", "russianLower"),
+        ("russianUpper", "russianUpper"),
+        ("decimal", "decimal"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t470-pr-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!(
+                "{}{}{}",
+                &xml[..at],
+                format!(r#"<w:footnotePr><w:numFmt w:val="{fmt}"/></w:footnotePr>"#),
+                &xml[at..]
+            )
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "footnotePr {tag} without notes ≡ plain");
+    }
+    let aiueo = rewrite_document_xml(&src, "t470-pr-aiueo", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!(
+            "{}{}{}",
+            &xml[..at],
+            r#"<w:footnotePr><w:numFmt w:val="aiueo"/></w:footnotePr>"#,
+            &xml[at..]
+        )
+    });
+    let (_, _, got) = decode_png(&export(&aiueo, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "aiueo numFmt without refs ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_cols_sep_and_chapsep_exports() {
+    // Official (t474/t475): cols @sep on|off with num=1 ≡ omitted sep; num=2 sep also Export-ignored
+    // (Export draws no column rule). pgNumType chapSep hyphen|period|colon|
+    // emDash|enDash with decimal(+chapStyle) ≡ omitted on Hello without PAGE.
+    let src = create_text("t474-src", "Hello");
+    let plain = inject_run_rpr(&src, "t474-plain", r#"<w:sz w:val="22"/>"#, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, frag) in [
+        ("cols1-sep1", r#"<w:cols w:num="1" w:sep="1"/>"#),
+        ("cols1-sep0", r#"<w:cols w:num="1" w:sep="0"/>"#),
+        (
+            "chapSep-hyphen",
+            r#"<w:pgNumType w:fmt="decimal" w:chapStyle="1" w:chapSep="hyphen"/>"#,
+        ),
+        (
+            "chapSep-colon",
+            r#"<w:pgNumType w:fmt="decimal" w:chapSep="colon"/>"#,
+        ),
+        (
+            "chapSep-period",
+            r#"<w:pgNumType w:fmt="decimal" w:chapSep="period"/>"#,
+        ),
+        (
+            "chapSep-emDash",
+            r#"<w:pgNumType w:fmt="decimal" w:chapSep="emDash"/>"#,
+        ),
+        (
+            "chapSep-enDash",
+            r#"<w:pgNumType w:fmt="decimal" w:chapSep="enDash"/>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t474-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], frag, &xml[at..])
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_lnnum0_and_endnote_sectend_exports() {
+    // Official (t476/t478): empty lnNumType or countBy=0 (+restart/distance) ≡
+    // omitted (no line numbers). countBy=1 paints and stays NI.
+    // Official (t477): endnotePr pos=sectEnd ≡ docEnd / plain without notes;
+    // with endnotes Export paints sectEnd as docEnd.
+    let src = create_text("t478-src", "Hello");
+    let plain = inject_run_rpr(&src, "t478-plain", r#"<w:sz w:val="22"/>"#, "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, frag) in [
+        ("lnNum-empty", r#"<w:lnNumType/>"#),
+        ("lnNum-countBy0", r#"<w:lnNumType w:countBy="0"/>"#),
+        (
+            "lnNum-countBy0-restart",
+            r#"<w:lnNumType w:countBy="0" w:restart="newPage"/>"#,
+        ),
+        (
+            "lnNum-countBy0-dist",
+            r#"<w:lnNumType w:countBy="0" w:distance="720"/>"#,
+        ),
+        (
+            "endnote-sectEnd",
+            r#"<w:endnotePr><w:pos w:val="sectEnd"/></w:endnotePr>"#,
+        ),
+        (
+            "endnote-docEnd",
+            r#"<w:endnotePr><w:pos w:val="docEnd"/></w:endnotePr>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t478-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], frag, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let painted = rewrite_document_xml(&src, "t478-lnNum1", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!(
+            "{}{}{}",
+            &xml[..at],
+            r#"<w:lnNumType w:countBy="1"/>"#,
+            &xml[at..]
+        )
+    });
+    assert_eq!(
+        export(&painted, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "lnNumType countBy=1 stays NI"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_tcmar_zero_and_empty_deltext_exports() {
+    // Official (t485): empty tcMar, or top/bottom/right dxa=0 without left, ≡
+    // omitted on a short one-cell Hello. left=0 paints and stays NI.
+    // Official (t480/t481): empty delText beside Hello ≡ omitted.
+    let table = create_table("t485-tbl", vec![vec!["Hello"]]);
+    let (_, _, plain_rgb) = decode_png(&export(&table, "page:1").unwrap());
+    for (tag, inject) in [
+        ("empty", r#"<w:tcMar/>"#),
+        ("top0", r#"<w:tcMar><w:top w:w="0" w:type="dxa"/></w:tcMar>"#),
+        ("bottom0", r#"<w:tcMar><w:bottom w:w="0" w:type="dxa"/></w:tcMar>"#),
+        ("right0", r#"<w:tcMar><w:right w:w="0" w:type="dxa"/></w:tcMar>"#),
+        (
+            "top-bottom-right0",
+            r#"<w:tcMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tcMar>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&table, &format!("t485-{tag}"), |xml| {
+            xml.replacen(
+                r#"<w:tcW w:w="1440" w:type="dxa"/>"#,
+                &format!(r#"<w:tcW w:w="1440" w:type="dxa"/>{inject}"#),
+                1,
+            )
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "tcMar {tag} ≡ plain");
+    }
+    let left0 = rewrite_document_xml(&table, "t485-left0", |xml| {
+        xml.replacen(
+            r#"<w:tcW w:w="1440" w:type="dxa"/>"#,
+            r#"<w:tcW w:w="1440" w:type="dxa"/><w:tcMar><w:left w:w="0" w:type="dxa"/></w:tcMar>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        export(&left0, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "tcMar left=0 stays NI"
+    );
+    let src = create_text("t481-del-src", "Hello");
+    let (_, _, text_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let empty_del = rewrite_document_xml(&src, "t481-del-empty", |xml| {
+        xml.replacen("<w:t>Hello</w:t>", "<w:delText></w:delText><w:t>Hello</w:t>", 1)
+    });
+    let (_, _, got) = decode_png(&export(&empty_del, "page:1").unwrap());
+    assert_eq!(got, text_rgb, "empty delText ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_numrestart_beneath_overlap_exports() {
+    // Official (t486): footnotePr/endnotePr numRestart eachSect|eachPage ≡
+    // omitted on a short Hello with no note refs. continuous already plain.
+    // Official (t486): footnotePr pos=beneathText ≡ omitted without footnote
+    // refs; with refs Official paints away from pageBottom (t473) → stays NI
+    // in the note-settings loader. Official (t486): tblOverlap never|overlap ≡
+    // omitted on a short one-cell Hello.
+    let src = create_text("t486-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, frag) in [
+        (
+            "fn-eachSect",
+            r#"<w:footnotePr><w:numRestart w:val="eachSect"/></w:footnotePr>"#,
+        ),
+        (
+            "fn-eachPage",
+            r#"<w:footnotePr><w:numRestart w:val="eachPage"/></w:footnotePr>"#,
+        ),
+        (
+            "en-eachSect",
+            r#"<w:endnotePr><w:numRestart w:val="eachSect"/></w:endnotePr>"#,
+        ),
+        (
+            "fn-beneath",
+            r#"<w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t486-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], frag, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let table = create_table("t486-tbl", vec![vec!["Hello"]]);
+    let (_, _, tbl_rgb) = decode_png(&export(&table, "page:1").unwrap());
+    for (tag, inject) in [
+        ("never", r#"<w:tblOverlap w:val="never"/>"#),
+        ("overlap", r#"<w:tblOverlap w:val="overlap"/>"#),
+    ] {
+        let doc = rewrite_document_xml(&table, &format!("t486-overlap-{tag}"), |xml| {
+            xml.replacen("<w:tblPr>", &format!("<w:tblPr>{inject}"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, tbl_rgb, "tblOverlap {tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_note_numfmt_empty_refs_noop_exports() {
+    // Official (t489): many ST_NumberFormat vals on footnotePr/endnotePr are
+    // zero-px vs omitted on a short Hello with no note refs. Paint aliases
+    // (bullet/hex/russian*) stay mapped; other vals with refs stay NI.
+    let src = create_text("t489-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, frag) in [
+        (
+            "fn-ordinal",
+            r#"<w:footnotePr><w:numFmt w:val="ordinal"/></w:footnotePr>"#,
+        ),
+        (
+            "fn-none",
+            r#"<w:footnotePr><w:numFmt w:val="none"/></w:footnotePr>"#,
+        ),
+        (
+            "fn-chineseCounting",
+            r#"<w:footnotePr><w:numFmt w:val="chineseCounting"/></w:footnotePr>"#,
+        ),
+        (
+            "fn-decimalFullWidth",
+            r#"<w:footnotePr><w:numFmt w:val="decimalFullWidth"/></w:footnotePr>"#,
+        ),
+        (
+            "fn-aiueo",
+            r#"<w:footnotePr><w:numFmt w:val="aiueo"/></w:footnotePr>"#,
+        ),
+        (
+            "en-ordinalText",
+            r#"<w:endnotePr><w:numFmt w:val="ordinalText"/></w:endnotePr>"#,
+        ),
+        (
+            "en-ideographDigital",
+            r#"<w:endnotePr><w:numFmt w:val="ideographDigital"/></w:endnotePr>"#,
+        ),
+        (
+            "en-custom",
+            r#"<w:endnotePr><w:numFmt w:val="custom"/></w:endnotePr>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t489-{tag}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], frag, &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_empty_instr_annotation_omathpara_exports() {
+    // Official (t491): empty delInstrText / empty instrText (no open field) /
+    // bare annotationRef / empty oMathPara ≡ omitted on a short Hello.
+    let src = create_text("t491-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, repl) in [
+        (
+            "delInstrText-empty",
+            ("<w:t>Hello</w:t>", "<w:delInstrText></w:delInstrText><w:t>Hello</w:t>"),
+        ),
+        (
+            "instrText-empty",
+            ("<w:t>Hello</w:t>", "<w:instrText></w:instrText><w:t>Hello</w:t>"),
+        ),
+        (
+            "annotationRef",
+            ("<w:t>Hello</w:t>", "<w:annotationRef/><w:t>Hello</w:t>"),
+        ),
+    ] {
+        let (from, to) = repl;
+        let doc = rewrite_document_xml(&src, &format!("t491-{tag}"), |xml| xml.replacen(from, to, 1));
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let om = rewrite_document_xml(&src, "t491-omathpara-empty", |xml| {
+        xml.replacen(
+            "</w:p>",
+            r#"<m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"></m:oMathPara></w:p>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&om, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "empty oMathPara ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_empty_ole_fldchar_hyperlink_omath_exports() {
+    // Official (t492): empty oMath / object / pict; orphan fldChar separate|end;
+    // hyperlink with no attrs wrapping Hello ≡ omitted.
+    let src = create_text("t492-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, from, to) in [
+        (
+            "object-empty",
+            "<w:t>Hello</w:t>",
+            "<w:object/><w:t>Hello</w:t>",
+        ),
+        (
+            "pict-empty",
+            "<w:t>Hello</w:t>",
+            "<w:pict/><w:t>Hello</w:t>",
+        ),
+        (
+            "fldChar-separate",
+            "<w:t>Hello</w:t>",
+            r#"<w:fldChar w:fldCharType="separate"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "fldChar-end",
+            "<w:t>Hello</w:t>",
+            r#"<w:fldChar w:fldCharType="end"/><w:t>Hello</w:t>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t492-{tag}"), |xml| xml.replacen(from, to, 1));
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let om = rewrite_document_xml(&src, "t492-omath-empty", |xml| {
+        xml.replacen(
+            "</w:p>",
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"></m:oMath></w:p>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&om, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "empty oMath ≡ plain");
+    let hl = rewrite_document_xml(&src, "t492-hyperlink-no-anchor", |xml| {
+        xml.replacen("<w:r>", "<w:hyperlink><w:r>", 1)
+            .replacen("</w:r>", "</w:r></w:hyperlink>", 1)
+    });
+    let (_, _, got) = decode_png(&export(&hl, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "hyperlink no-attrs ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_fldchar_begin_and_ptab_exports() {
+    // Official (t493): fldChar begin with no instr before Hello is ignored;
+    // ptab alignment=left relativeTo=margin leader=none ≡ omitted.
+    let src = create_text("t493-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let begin = rewrite_document_xml(&src, "t493-fldchar-begin", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:fldChar w:fldCharType="begin"/><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&begin, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "fldChar begin alone ≡ plain");
+    let ptab = rewrite_document_xml(&src, "t493-ptab", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:ptab w:alignment="left" w:relativeTo="margin" w:leader="none"/><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&ptab, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "ptab left/margin/none ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ptab_indent_dot_empty_field_tcborders_none_exports() {
+    // Official (t495): ptab left+indent+none and left+margin+dot ≡ omitted;
+    // empty fldChar begin…end / begin…sep…end beside Hello ≡ omitted;
+    // tcBorders none sz=0 space=0 color=auto ≡ omitted (inherit tblBorders).
+    let src = create_text("t495-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        (
+            "ptab-indent",
+            r#"<w:ptab w:alignment="left" w:relativeTo="indent" w:leader="none"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "ptab-dot",
+            r#"<w:ptab w:alignment="left" w:relativeTo="margin" w:leader="dot"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "fldChar-begin-end",
+            r#"<w:fldChar w:fldCharType="begin"/><w:fldChar w:fldCharType="end"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "fldChar-begin-sep-end",
+            r#"<w:fldChar w:fldCharType="begin"/><w:fldChar w:fldCharType="separate"/><w:fldChar w:fldCharType="end"/><w:t>Hello</w:t>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t495-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let table = create_table("t495-tbl", vec![vec!["Hello"]]);
+    let (_, _, tbl_rgb) = decode_png(&export(&table, "page:1").unwrap());
+    let none = rewrite_document_xml(&table, "t495-tcBorders-none", |xml| {
+        xml.replacen(
+            r#"<w:tcW w:w="1440" w:type="dxa"/>"#,
+            r#"<w:tcW w:w="1440" w:type="dxa"/><w:tcBorders><w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:tcBorders>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&none, "page:1").unwrap());
+    assert_eq!(got, tbl_rgb, "tcBorders none sz0 ≡ plain table");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ptab_leaders_and_range_marks_exports() {
+    // Official (t496): ptab left+margin with leader hyphen|underscore|middleDot
+    // ≡ omitted; proofErr / bookmark / commentRange / moveFromRange /
+    // customXmlInsRange markers beside Hello ≡ omitted.
+    let src = create_text("t496-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        (
+            "ptab-hyphen",
+            r#"<w:ptab w:alignment="left" w:relativeTo="margin" w:leader="hyphen"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "ptab-underscore",
+            r#"<w:ptab w:alignment="left" w:relativeTo="margin" w:leader="underscore"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "ptab-middleDot",
+            r#"<w:ptab w:alignment="left" w:relativeTo="margin" w:leader="middleDot"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "proofErr",
+            r#"<w:proofErr w:type="spellStart"/><w:t>Hello</w:t><w:proofErr w:type="spellEnd"/>"#,
+        ),
+        (
+            "bookmark",
+            r#"<w:bookmarkStart w:id="0" w:name="_GoBack"/><w:t>Hello</w:t><w:bookmarkEnd w:id="0"/>"#,
+        ),
+        (
+            "commentRange",
+            r#"<w:commentRangeStart w:id="0"/><w:t>Hello</w:t><w:commentRangeEnd w:id="0"/>"#,
+        ),
+        (
+            "moveFromRange",
+            r#"<w:moveFromRangeStart w:id="0" w:name="move1"/><w:t>Hello</w:t><w:moveFromRangeEnd w:id="0"/>"#,
+        ),
+        (
+            "customXmlInsRange",
+            r#"<w:customXmlInsRangeStart w:id="0" w:author="a" w:date="2020-01-01T00:00:00Z"/><w:t>Hello</w:t><w:customXmlInsRangeEnd w:id="0"/>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t496-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_inrun_moveto_customxml_range_marks_exports() {
+    // Official (t497): in-run moveToRange / customXmlDelRange /
+    // customXmlMoveFromRange / customXmlMoveToRange markers beside Hello ≡ omitted.
+    let src = create_text("t497-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        (
+            "moveTo-inrun",
+            r#"<w:moveToRangeStart w:id="0" w:name="move2"/><w:t>Hello</w:t><w:moveToRangeEnd w:id="0"/>"#,
+        ),
+        (
+            "cxDel-inrun",
+            r#"<w:customXmlDelRangeStart w:id="0" w:author="a" w:date="2020-01-01T00:00:00Z"/><w:t>Hello</w:t><w:customXmlDelRangeEnd w:id="0"/>"#,
+        ),
+        (
+            "cxMvFrom-inrun",
+            r#"<w:customXmlMoveFromRangeStart w:id="0" w:author="a" w:date="2020-01-01T00:00:00Z"/><w:t>Hello</w:t><w:customXmlMoveFromRangeEnd w:id="0"/>"#,
+        ),
+        (
+            "cxMvTo-inrun",
+            r#"<w:customXmlMoveToRangeStart w:id="0" w:author="a" w:date="2020-01-01T00:00:00Z"/><w:t>Hello</w:t><w:customXmlMoveToRangeEnd w:id="0"/>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t497-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_empty_rt_ruby_and_subdoc_exports() {
+    // Official (t499): ruby with empty rt + empty rubyPr unwraps to plain
+    // rubyBase Hello; empty subDoc beside Hello ≡ omitted.
+    let src = create_text("t499-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let ruby = rewrite_document_xml(&src, "t499-ruby-empty", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:ruby><w:rubyPr/><w:rt/><w:rubyBase><w:r><w:t>Hello</w:t></w:r></w:rubyBase></w:ruby>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&ruby, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "empty-rt ruby ≡ plain");
+    let sub = rewrite_document_xml(&src, "t499-subdoc-empty", |xml| {
+        xml.replacen("<w:t>Hello</w:t>", "<w:subDoc/><w:t>Hello</w:t>", 1)
+    });
+    let (_, _, got) = decode_png(&export(&sub, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "empty subDoc ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_object_dxa_dya_zero_exports() {
+    // Official (t500): empty object with dxaOrig=0 dyaOrig=0 beside Hello ≡ omitted.
+    let src = create_text("t500-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let doc = rewrite_document_xml(&src, "t500-object-dxa-dya0", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:dxaOrig="0" w:dyaOrig="0"/><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "object dxaOrig/dyaOrig=0 ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_object_attrs_ffdata_hyperlink_history_exports() {
+    // Official (t501): object dxaOrig/dyaOrig (non-neg, either/both) empty;
+    // empty ffData in begin…end; hyperlink history=0|1 wrapping Hello ≡ omitted.
+    let src = create_text("t501-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, from, to) in [
+        (
+            "object-dxa",
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:dxaOrig="0"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "object-dya",
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:dyaOrig="0"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "object-dxa1-dya0",
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:dxaOrig="1" w:dyaOrig="0"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "ffData-empty",
+            "<w:t>Hello</w:t>",
+            r#"<w:fldChar w:fldCharType="begin"/><w:ffData/><w:fldChar w:fldCharType="end"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "hyperlink-history1",
+            "<w:r>",
+            r#"<w:hyperlink w:history="1"><w:r>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t501-{tag}"), |xml| {
+            let mut out = xml.replacen(from, to, 1);
+            if tag.starts_with("hyperlink") {
+                out = out.replacen("</w:r>", "</w:r></w:hyperlink>", 1);
+            }
+            out
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let h0 = rewrite_document_xml(&src, "t501-hyperlink-history0", |xml| {
+        xml.replacen("<w:r>", r#"<w:hyperlink w:history="0"><w:r>"#, 1)
+            .replacen("</w:r>", "</w:r></w:hyperlink>", 1)
+    });
+    let (_, _, got) = decode_png(&export(&h0, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "hyperlink history=0 ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_object_progid_hyperlink_sect_movie_altchunk_omath_exports() {
+    // Official (t502): object empty progId+dxa; hyperlink tgtFrame/docLocation;
+    // sect mirrorMargins/evenAndOddHeaders/noEndnote=0; empty movie/altChunk/oMath ≡ omitted.
+    let src = create_text("t502-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, from, to) in [
+        (
+            "object-progId",
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:dxaOrig="0" w:progId=""/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "movie-empty",
+            "<w:t>Hello</w:t>",
+            r#"<w:movie/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "oMath-empty",
+            "<w:t>Hello</w:t>",
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "altChunk-empty",
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:altChunk/><w:r><w:t>Hello</w:t></w:r>"#,
+        ),
+        (
+            "hyperlink-tgtFrame",
+            "<w:r>",
+            r#"<w:hyperlink w:tgtFrame="_blank"><w:r>"#,
+        ),
+        (
+            "hyperlink-docLocation",
+            "<w:r>",
+            r#"<w:hyperlink w:docLocation="x"><w:r>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t502-{tag}"), |xml| {
+            let mut out = xml.replacen(from, to, 1);
+            if tag.starts_with("hyperlink") {
+                out = out.replacen("</w:r>", "</w:r></w:hyperlink>", 1);
+            }
+            out
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    for (tag, inner) in [
+        ("mirrorMargins0", r#"<w:mirrorMargins w:val="0"/>"#),
+        ("evenAndOdd0", r#"<w:evenAndOddHeaders w:val="0"/>"#),
+        ("noEndnote0", r#"<w:noEndnote w:val="0"/>"#),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t502-{tag}"), |xml| {
+            xml.replacen("<w:sectPr>", &format!("<w:sectPr>{inner}"), 1)
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_object_style_progid_contentpart_ink_fittext_printtwo_exports() {
+    // Official (t503): object empty style/progId-alone; empty hyperlink anchor;
+    // empty contentPart/ink; fitText=0; printTwoOnOne=0 ≡ omitted.
+    let src = create_text("t503-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, from, to) in [
+        (
+            "object-style",
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:dxaOrig="0" w:style=""/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "object-progId-alone",
+            "<w:t>Hello</w:t>",
+            r#"<w:object w:progId=""/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "contentPart-empty",
+            "<w:t>Hello</w:t>",
+            r#"<w:contentPart/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "ink-empty",
+            "<w:t>Hello</w:t>",
+            r#"<w:ink/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "hyperlink-anchor-empty",
+            "<w:r>",
+            r#"<w:hyperlink w:anchor=""><w:r>"#,
+        ),
+        (
+            "fitText-0",
+            "<w:r>",
+            r#"<w:r><w:rPr><w:fitText w:val="0"/></w:rPr>"#,
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t503-{tag}"), |xml| {
+            let mut out = xml.replacen(from, to, 1);
+            if tag.starts_with("hyperlink") {
+                out = out.replacen("</w:r>", "</w:r></w:hyperlink>", 1);
+            }
+            out
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let doc = rewrite_document_xml(&src, "t503-printTwoOnOne0", |xml| {
+        xml.replacen(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:printTwoOnOne w:val="0"/>"#,
+            1,
+        )
+    });
+    let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("printTwoOnOne0: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, plain_rgb, "printTwoOnOne0 ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_framepr_tr_divid_ffdata_name_exports() {
+    // Official (t504): empty framePr; trPr divId=0; ffData name empty val ≡ omitted.
+    let src = create_text("t504-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let frame = rewrite_document_xml(&src, "t504-framePr", |xml| {
+        if let Some(i) = xml.find("<w:p") {
+            let mut out = xml.to_string();
+            if let Some(gt) = out[i..].find('>') {
+                let at = i + gt + 1;
+                out.insert_str(at, "<w:pPr><w:framePr/></w:pPr>");
+                return out;
+            }
+        }
+        xml.to_string()
+    });
+    let png = export(&frame, "page:1").unwrap_or_else(|e| panic!("framePr: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, plain_rgb, "framePr-empty ≡ plain");
+
+    let ff = rewrite_document_xml(&src, "t504-ffData-name", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:name w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+            1,
+        )
+    });
+    let png = export(&ff, "page:1").unwrap_or_else(|e| panic!("ffData-name: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, plain_rgb, "ffData-name-empty ≡ plain");
+
+    let tbl = create_table("t504-tbl", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl, "page:1").unwrap());
+    let tr = rewrite_document_xml(&tbl, "t504-tr-divId", |xml| {
+        if let Some(i) = xml.find("<w:tr") {
+            let mut out = xml.to_string();
+            if let Some(gt) = out[i..].find('>') {
+                let at = i + gt + 1;
+                out.insert_str(at, "<w:trPr><w:divId w:val=\"0\"/></w:trPr>");
+                return out;
+            }
+        }
+        xml.to_string()
+    });
+    let png = export(&tr, "page:1").unwrap_or_else(|e| panic!("tr-divId: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, tbl_plain, "tr-divId0 ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_sect_fittext_ealayout_tc_divid_exports() {
+    // Official (t505): ffData enabled/calcOnExit=0 + empty macros; printTwoOnOne absent;
+    // fitText val=0 id=0; empty eastAsianLayout; tcPr divId=0 ≡ omitted.
+    let src = create_text("t505-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        (
+            "ffData-enabled0",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:enabled w:val=\"0\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+        (
+            "ffData-calcOnExit0",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:calcOnExit w:val=\"0\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+        (
+            "ffData-entryMacro",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:entryMacro w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+        (
+            "ffData-exitMacro",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:exitMacro w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t505-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let sect = rewrite_document_xml(&src, "t505-printTwoOnOne-absent", |xml| {
+        xml.replacen("<w:sectPr>", "<w:sectPr><w:printTwoOnOne/>", 1)
+    });
+    let png = export(&sect, "page:1").unwrap_or_else(|e| panic!("printTwoAbsent: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, plain_rgb, "printTwoOnOne-absent ≡ plain");
+
+    let fit = rewrite_document_xml(&src, "t505-fitText-id", |xml| {
+        xml.replacen(
+            "<w:r>",
+            "<w:r><w:rPr><w:fitText w:val=\"0\" w:id=\"0\"/></w:rPr>",
+            1,
+        )
+    });
+    let png = export(&fit, "page:1").unwrap_or_else(|e| panic!("fitText-id: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, plain_rgb, "fitText-id ≡ plain");
+
+    let eal = rewrite_document_xml(&src, "t505-eal-empty", |xml| {
+        xml.replacen(
+            "<w:r>",
+            "<w:r><w:rPr><w:eastAsianLayout/></w:rPr>",
+            1,
+        )
+    });
+    let png = export(&eal, "page:1").unwrap_or_else(|e| panic!("eal: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, plain_rgb, "eastAsianLayout-empty ≡ plain");
+
+    let tbl = create_table("t505-tbl", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl, "page:1").unwrap());
+    let tc = rewrite_document_xml(&tbl, "t505-tc-divId", |xml| {
+        xml.replacen("</w:tcPr>", "<w:divId w:val=\"0\"/></w:tcPr>", 1)
+    });
+    let png = export(&tc, "page:1").unwrap_or_else(|e| panic!("tc-divId: {e:?}"));
+    let (_, _, got) = decode_png(&png);
+    assert_eq!(got, tbl_plain, "tc-divId0 ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_label_tabindex_checkbox_textinput_eal_partial_exports() {
+    // Official (t506): ffData label/tabIndex=0, empty checkBox/textInput;
+    // eastAsianLayout vert=0 or combine=0 alone ≡ omitted.
+    let src = create_text("t506-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        (
+            "ffData-label0",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:label w:val=\"0\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+        (
+            "ffData-tabIndex0",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:tabIndex w:val=\"0\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+        (
+            "ffData-checkBox",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+        (
+            "ffData-textInput",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t506-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    for (tag, inner) in [
+        ("eal-vert0", "<w:eastAsianLayout w:vert=\"0\"/>"),
+        ("eal-combine0", "<w:eastAsianLayout w:combine=\"0\"/>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t506-{tag}"), |xml| {
+            xml.replacen(
+                "<w:r>",
+                &format!("<w:r><w:rPr>{inner}</w:rPr>"),
+                1,
+            )
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_more_pgborders_firstpage_eal_id_spacing_stylsets_exports() {
+    // Official (t507): ffData enabled/calcOnExit on, label/tabIndex>=0, ddList empty,
+    // checkBox checked=0, textInput type=regular; pgBorders display=firstPage nil;
+    // eal id=0; spacing beforeLines=0; empty stylisticSets ≡ omitted.
+    let src = create_text("t507-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("ff-enabled1", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:enabled w:val=\"1\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ff-ddList", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:ddList/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ff-cb-checked0", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox><w:checked w:val=\"0\"/></w:checkBox></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ff-ti-regular", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:type w:val=\"regular\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t507-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let eal = rewrite_document_xml(&src, "t507-eal-id", |xml| {
+        xml.replacen("<w:r>", "<w:r><w:rPr><w:eastAsianLayout w:id=\"0\"/></w:rPr>", 1)
+    });
+    let png = export(&eal, "page:1").unwrap_or_else(|e| panic!("eal-id: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "eal-id ≡ plain");
+
+    let sty = rewrite_document_xml(&src, "t507-stylisticSets", |xml| {
+        xml.replacen("<w:r>", "<w:r><w:rPr><w:stylisticSets/></w:rPr>", 1)
+    });
+    let png = export(&sty, "page:1").unwrap_or_else(|e| panic!("stylSets: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "stylisticSets ≡ plain");
+
+    let sp = rewrite_document_xml(&src, "t507-beforeLines0", |xml| {
+        let re = "<w:p";
+        if let Some(i) = xml.find(re) {
+            let mut out = xml.to_string();
+            if let Some(gt) = out[i..].find('>') {
+                let at = i + gt + 1;
+                out.insert_str(at, "<w:pPr><w:spacing w:beforeLines=\"0\" w:afterLines=\"0\"/></w:pPr>");
+                return out;
+            }
+        }
+        xml.to_string()
+    });
+    let png = export(&sp, "page:1").unwrap_or_else(|e| panic!("beforeLines: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "beforeLines0 ≡ plain");
+
+    let pg = rewrite_document_xml(&src, "t507-pgBorders-firstPage", |xml| {
+        xml.replacen(
+            "<w:sectPr>",
+            "<w:sectPr><w:pgBorders w:display=\"firstPage\"><w:top w:val=\"nil\"/><w:left w:val=\"nil\"/><w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/></w:pgBorders>",
+            1,
+        )
+    });
+    let png = export(&pg, "page:1").unwrap_or_else(|e| panic!("pgBorders: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "pgBorders-firstPage ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_help_status_checkbox_textinput_ddlist_more_exports() {
+    // Official (t508): helpText/statusText type=text val=""; checkBox sizeAuto/default0/size;
+    // textInput maxLength0/default""/format""; ddList result0/default0 ≡ omitted.
+    let src = create_text("t508-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("help", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:helpText w:type=\"text\" w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("status", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:statusText w:type=\"text\" w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("cb-sizeAuto", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox><w:sizeAuto/></w:checkBox></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("cb-default0", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox><w:default w:val=\"0\"/></w:checkBox></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("cb-size20", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox><w:size w:val=\"20\"/></w:checkBox></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-max0", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:maxLength w:val=\"0\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-def", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:default w:val=\"\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-fmt", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:format w:val=\"\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("dd-result0", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:ddList><w:result w:val=\"0\"/></w:ddList></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("dd-default0", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:ddList><w:default w:val=\"0\"/></w:ddList></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t508-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_perm_start_empty_edgrp_exports() {
+    // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
+    // Non-empty edGrp stays NI (suite_05 perm_range_is_not_implemented).
+    let src = create_text("t509-perm-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let doc = rewrite_document_xml(&src, "t509-perm", |xml| {
+        xml.replacen(
+            "<w:r>",
+            "<w:permStart w:id=\"0\" w:edGrp=\"\"/><w:r>",
+            1,
+        )
+    });
+    let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("perm: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "permStart empty edGrp ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_perm_start_ed_absent_and_col0_exports() {
+    // Official (t510): permStart id alone, or id+edGrp=""+colFirst=0+colLast=0
+    // ≡ omitted. permEnd alone also off=0 but unlocking it with empty-edgrp
+    // start invents a paired no-op on ranges that official paints → leave NI.
+    let src = create_text("t510-perm-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, open) in [
+        ("ed-absent", "<w:permStart w:id=\"0\"/><w:r>"),
+        (
+            "col0",
+            "<w:permStart w:id=\"0\" w:edGrp=\"\" w:colFirst=\"0\" w:colLast=\"0\"/><w:r>",
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t510-perm-{tag}"), |xml| {
+            xml.replacen("<w:r>", open, 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_custom_xml_empty_uri_exports() {
+    // Official (t511): customXml uri="" element=x wrapping Hello ≡ omitted.
+    let src = create_text("t511-cxml-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let doc = rewrite_document_xml(&src, "t511-cxml", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            "<w:customXml w:uri=\"\" w:element=\"x\"><w:r><w:t>Hello</w:t></w:r></w:customXml>",
+            1,
+        )
+    });
+    let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("cxml: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "customXml empty uri ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_tabs_eal_tblstyle_more_exports() {
+    // Official (t512): textInput maxLength>=0; ddList result>=0; help/status any text val;
+    // eal combineBrackets=none with vert0/combine0; tabs clear@0; tblStyle empty|TableGrid.
+    let src = create_text("t512-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("ti-max1", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:maxLength w:val=\"1\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("dd-r1", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:ddList><w:result w:val=\"1\"/></w:ddList></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("help-hi", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:helpText w:type=\"text\" w:val=\"hi\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("status-hi", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:statusText w:type=\"text\" w:val=\"hi\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t512-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let eal = rewrite_document_xml(&src, "t512-eal-cb", |xml| {
+        xml.replacen(
+            "<w:r>",
+            "<w:r><w:rPr><w:eastAsianLayout w:vert=\"0\" w:combine=\"0\" w:combineBrackets=\"none\"/></w:rPr>",
+            1,
+        )
+    });
+    assert_eq!(decode_png(&export(&eal, "page:1").unwrap()).2, plain_rgb);
+    let tabs = rewrite_document_xml(&src, "t512-tabs", |xml| {
+        let re = "<w:p";
+        if let Some(i) = xml.find(re) {
+            let mut out = xml.to_string();
+            if let Some(gt) = out[i..].find('>') {
+                out.insert_str(i + gt + 1, "<w:pPr><w:tabs><w:tab w:val=\"clear\" w:pos=\"0\"/></w:tabs></w:pPr>");
+                return out;
+            }
+        }
+        xml.to_string()
+    });
+    assert_eq!(decode_png(&export(&tabs, "page:1").unwrap()).2, plain_rgb);
+
+    let tbl_src = create_table("t512-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for (tag, inner) in [("empty", "<w:tblStyle w:val=\"\"/>"), ("TableGrid", "<w:tblStyle w:val=\"TableGrid\"/>")] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t512-tblStyle-{tag}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("{inner}</w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{tag} ≡ plain");
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_eal_tabs_docgrid_tblstyle_more_exports() {
+    // Official (t513): ffData name any; textInput default/format any + type number|date;
+    // ddList listEntry; checkBox checked on|off; help/status type=autoText;
+    // eal combineBrackets round|square|angle|curly with vert0/combine0;
+    // tabs clear@any-nonneg / left@0; sect docGrid type=words; tblStyle TableNormal.
+    let src = create_text("t513-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("name-hi", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:name w:val=\"hi\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-def", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:default w:val=\"hi\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-fmt", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:format w:val=\"hi\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-num", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:type w:val=\"number\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-date", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:type w:val=\"date\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("dd-le", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:ddList><w:listEntry w:val=\"a\"/></w:ddList></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("cb-on", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox><w:checked w:val=\"1\"/></w:checkBox></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("help-at", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:helpText w:type=\"autoText\" w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("status-at", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:statusText w:type=\"autoText\" w:val=\"\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t513-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    for (tag, brackets) in [
+        ("round", "round"),
+        ("square", "square"),
+        ("angle", "angle"),
+        ("curly", "curly"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t513-eal-{tag}"), |xml| {
+            xml.replacen(
+                "<w:r>",
+                &format!(
+                    "<w:r><w:rPr><w:eastAsianLayout w:vert=\"0\" w:combine=\"0\" w:combineBrackets=\"{brackets}\"/></w:rPr>"
+                ),
+                1,
+            )
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("eal-{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "eal-{tag} ≡ plain");
+    }
+    for (tag, inner) in [
+        ("clear720", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\"/></w:tabs>"),
+        ("left0", "<w:tabs><w:tab w:val=\"left\" w:pos=\"0\"/></w:tabs>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t513-tabs-{tag}"), |xml| {
+            let re = "<w:p";
+            if let Some(i) = xml.find(re) {
+                let mut out = xml.to_string();
+                if let Some(gt) = out[i..].find('>') {
+                    out.insert_str(i + gt + 1, &format!("<w:pPr>{inner}</w:pPr>"));
+                    return out;
+                }
+            }
+            xml.to_string()
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tabs-{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "tabs-{tag} ≡ plain");
+    }
+    let dg = rewrite_document_xml(&src, "t513-docGrid-words", |xml| {
+        xml.replacen("<w:sectPr>", "<w:sectPr><w:docGrid w:type=\"words\" w:linePitch=\"360\"/>", 1)
+    });
+    assert_eq!(
+        decode_png(&export(&dg, "page:1").unwrap_or_else(|e| panic!("docGrid: {e:?}"))).2,
+        plain_rgb,
+        "docGrid words ≡ plain"
+    );
+
+    let tbl_src = create_table("t513-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    let tn = rewrite_document_xml(&tbl_src, "t513-tblStyle-TableNormal", |xml| {
+        xml.replacen("</w:tblPr>", "<w:tblStyle w:val=\"TableNormal\"/></w:tblPr>", 1)
+    });
+    let png = export(&tn, "page:1").unwrap_or_else(|e| panic!("TableNormal: {e:?}"));
+    assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle TableNormal ≡ plain");
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_eal_tabs_hour_customxml_tblstyle_more_exports() {
+    // Official (t514): textInput type currentDate|currentTime|calculated; checkBox default on;
+    // entry/exitMacro any; eal combineBrackets alone; tabs center|right|decimal@0 / clear+leader=none;
+    // hour/minute/amPm; empty pStyle/rStyle; customXml element-only+empty Pr; tblStyle TableSimple1|LightShading.
+    let src = create_text("t514-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("ti-cd", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:type w:val=\"currentDate\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-ct", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:type w:val=\"currentTime\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-calc", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:type w:val=\"calculated\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("cb-def1", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox><w:default w:val=\"1\"/></w:checkBox></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("em-hi", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:entryMacro w:val=\"hi\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("xm-hi", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:exitMacro w:val=\"hi\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("hour", "<w:hour/><w:t>Hello</w:t>"),
+        ("minute", "<w:minute/><w:t>Hello</w:t>"),
+        ("amPm", "<w:amPm/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t514-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let eal = rewrite_document_xml(&src, "t514-eal-alone", |xml| {
+        xml.replacen("<w:r>", "<w:r><w:rPr><w:eastAsianLayout w:combineBrackets=\"round\"/></w:rPr>", 1)
+    });
+    assert_eq!(decode_png(&export(&eal, "page:1").unwrap()).2, plain_rgb);
+    for (tag, inner) in [
+        ("ctr0", "<w:tabs><w:tab w:val=\"center\" w:pos=\"0\"/></w:tabs>"),
+        ("right0", "<w:tabs><w:tab w:val=\"right\" w:pos=\"0\"/></w:tabs>"),
+        ("dec0", "<w:tabs><w:tab w:val=\"decimal\" w:pos=\"0\"/></w:tabs>"),
+        ("clear-lead", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"none\"/></w:tabs>"),
+        ("pStyle-empty", "<w:pStyle w:val=\"\"/>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t514-{tag}"), |xml| {
+            let re = "<w:p";
+            if let Some(i) = xml.find(re) {
+                let mut out = xml.to_string();
+                if let Some(gt) = out[i..].find('>') {
+                    out.insert_str(i + gt + 1, &format!("<w:pPr>{inner}</w:pPr>"));
+                    return out;
+                }
+            }
+            xml.to_string()
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let rs = rewrite_document_xml(&src, "t514-rStyle-empty", |xml| {
+        xml.replacen("<w:r>", "<w:r><w:rPr><w:rStyle w:val=\"\"/></w:rPr>", 1)
+    });
+    assert_eq!(decode_png(&export(&rs, "page:1").unwrap()).2, plain_rgb);
+    let cxml = rewrite_document_xml(&src, "t514-cxml-pr", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            "<w:customXml w:element=\"x\"><w:customXmlPr/><w:r><w:t>Hello</w:t></w:r></w:customXml>",
+            1,
+        )
+    });
+    assert_eq!(decode_png(&export(&cxml, "page:1").unwrap()).2, plain_rgb);
+
+    let tbl_src = create_table("t514-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for (tag, val) in [("TableSimple1", "TableSimple1"), ("LightShading", "LightShading")] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t514-tblStyle-{tag}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{tag} ≡ plain");
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_tabs_second_tblstyle_more_exports() {
+    // Official (t515): tabs clear+leader=dot; left@0+leader=none; bare second;
+    // tblStyle TableClassic1|Colorful1|Columns1|Contemporary|Elegant|List1|
+    // Professional|Subtle1|NormalTable|TableGridLight ≡ omitted on Hello / one-cell.
+    let src = create_text("t515-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, inner) in [
+        ("clear-dot", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"dot\"/></w:tabs>"),
+        ("left-none", "<w:tabs><w:tab w:val=\"left\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t515-{tag}"), |xml| {
+            let re = "<w:p";
+            if let Some(i) = xml.find(re) {
+                let mut out = xml.to_string();
+                if let Some(gt) = out[i..].find('>') {
+                    out.insert_str(i + gt + 1, &format!("<w:pPr>{inner}</w:pPr>"));
+                    return out;
+                }
+            }
+            xml.to_string()
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let sec = rewrite_document_xml(&src, "t515-second", |xml| {
+        xml.replacen("<w:t>Hello</w:t>", "<w:second/><w:t>Hello</w:t>", 1)
+    });
+    assert_eq!(decode_png(&export(&sec, "page:1").unwrap()).2, plain_rgb);
+
+    let tbl_src = create_table("t515-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "TableClassic1",
+        "TableColorful1",
+        "TableColumns1",
+        "TableContemporary",
+        "TableElegant",
+        "TableList1",
+        "TableProfessional",
+        "TableSubtle1",
+        "NormalTable",
+        "TableGridLight",
+    ] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t515-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_tabs_leaders_ms_tblstyle_grid_exports() {
+    // Official (t516): tabs clear leaders hyphen|underscore|middleDot; center|right|decimal
+    // @0 + leader=none; bare milliseconds; sample tblStyle Grid/List/Medium* / DarkList.
+    let src = create_text("t516-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, inner) in [
+        ("clear-hy", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"hyphen\"/></w:tabs>"),
+        ("clear-us", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"underscore\"/></w:tabs>"),
+        ("clear-md", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"middleDot\"/></w:tabs>"),
+        ("ctr-none", "<w:tabs><w:tab w:val=\"center\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>"),
+        ("right-none", "<w:tabs><w:tab w:val=\"right\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>"),
+        ("dec-none", "<w:tabs><w:tab w:val=\"decimal\" w:pos=\"0\" w:leader=\"none\"/></w:tabs>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t516-{tag}"), |xml| {
+            let re = "<w:p";
+            if let Some(i) = xml.find(re) {
+                let mut out = xml.to_string();
+                if let Some(gt) = out[i..].find('>') {
+                    out.insert_str(i + gt + 1, &format!("<w:pPr>{inner}</w:pPr>"));
+                    return out;
+                }
+            }
+            xml.to_string()
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let ms = rewrite_document_xml(&src, "t516-ms", |xml| {
+        xml.replacen("<w:t>Hello</w:t>", "<w:milliseconds/><w:t>Hello</w:t>", 1)
+    });
+    assert_eq!(decode_png(&export(&ms, "page:1").unwrap()).2, plain_rgb);
+
+    let tbl_src = create_table("t516-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "TableGrid1",
+        "TableList2",
+        "TableColorful2",
+        "TableColumns2",
+        "TableClassic2",
+        "TableWeb2",
+        "LightList",
+        "LightGrid",
+        "MediumShading1",
+        "MediumList1",
+        "MediumGrid1",
+        "DarkList",
+    ] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t516-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_empty_marks_tabs_bookmark_tblstyle_spacing_exports() {
+    // Official (t517): bare absolute/ordinal/ordinalText/cardinalText/hex; tabs left|center
+    // @0 + leader=dot; empty bookmark name; tblStyle Accent/Plain/Grid/List samples;
+    // tblCellSpacing w=0 type=nil.
+    let src = create_text("t517-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("abs", "<w:absolute/><w:t>Hello</w:t>"),
+        ("ord", "<w:ordinal/><w:t>Hello</w:t>"),
+        ("ordT", "<w:ordinalText/><w:t>Hello</w:t>"),
+        ("card", "<w:cardinalText/><w:t>Hello</w:t>"),
+        ("hex", "<w:hex/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t517-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    for (tag, inner) in [
+        ("left-dot", "<w:tabs><w:tab w:val=\"left\" w:pos=\"0\" w:leader=\"dot\"/></w:tabs>"),
+        ("ctr-dot", "<w:tabs><w:tab w:val=\"center\" w:pos=\"0\" w:leader=\"dot\"/></w:tabs>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t517-{tag}"), |xml| {
+            let re = "<w:p";
+            if let Some(i) = xml.find(re) {
+                let mut out = xml.to_string();
+                if let Some(gt) = out[i..].find('>') {
+                    out.insert_str(i + gt + 1, &format!("<w:pPr>{inner}</w:pPr>"));
+                    return out;
+                }
+            }
+            xml.to_string()
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let bm = rewrite_document_xml(&src, "t517-bm-empty", |xml| {
+        xml.replacen("<w:r>", "<w:bookmarkStart w:id=\"0\" w:name=\"\"/><w:r>", 1)
+            .replacen("</w:p>", "<w:bookmarkEnd w:id=\"0\"/></w:p>", 1)
+    });
+    assert_eq!(decode_png(&export(&bm, "page:1").unwrap()).2, plain_rgb);
+
+    let tbl_src = create_table("t517-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "PlainTable1",
+        "GridTable1Light",
+        "ListTable1Light",
+        "ColorfulGrid",
+        "DarkListAccent1",
+        "TableGridAccent1",
+    ] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t517-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
+    }
+    let sp = rewrite_document_xml(&tbl_src, "t517-cellSpacing-nil", |xml| {
+        xml.replacen("</w:tblPr>", "<w:tblCellSpacing w:w=\"0\" w:type=\"nil\"/></w:tblPr>", 1)
+    });
+    assert_eq!(decode_png(&export(&sp, "page:1").unwrap()).2, tbl_plain);
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_tabs_hyphen_font_marks_tblstyle_more_exports() {
+    // Official (t519): tabs left@0 + leader=hyphen; bare ascii/ansi/eastAsia/cs;
+    // more Grid/List/Accent tblStyle ids. permEnd left NI (pair invent risk).
+    let src = create_text("t519-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let tabs = rewrite_document_xml(&src, "t519-tabs-hy", |xml| {
+        let re = "<w:p";
+        if let Some(i) = xml.find(re) {
+            let mut out = xml.to_string();
+            if let Some(gt) = out[i..].find('>') {
+                out.insert_str(
+                    i + gt + 1,
+                    "<w:pPr><w:tabs><w:tab w:val=\"left\" w:pos=\"0\" w:leader=\"hyphen\"/></w:tabs></w:pPr>",
+                );
+                return out;
+            }
+        }
+        xml.to_string()
+    });
+    assert_eq!(decode_png(&export(&tabs, "page:1").unwrap()).2, plain_rgb);
+    for (tag, to) in [
+        ("ascii", "<w:ascii/><w:t>Hello</w:t>"),
+        ("ansi", "<w:ansi/><w:t>Hello</w:t>"),
+        ("ea", "<w:eastAsia/><w:t>Hello</w:t>"),
+        ("cs", "<w:cs/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t519-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let tbl_src = create_table("t519-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "GridTable3",
+        "ListTable3",
+        "GridTable1LightAccent1",
+        "PlainTable1Accent1",
+        "TableGridAccent2",
+        "ColorfulGridAccent1",
+    ] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t519-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_hansi_hint_tblstyle_accent_spacing_exports() {
+    // Official (t520): bare hAnsi/hint; tblStyle Grid/List/Plain Accent samples;
+    // tblCellSpacing w=0 type=auto.
+    let src = create_text("t520-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("hAnsi", "<w:hAnsi/><w:t>Hello</w:t>"),
+        ("hint", "<w:hint/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t520-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let tbl_src = create_table("t520-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "GridTable1Accent1",
+        "ListTable1Accent1",
+        "PlainTable1Accent2",
+        "ColorfulShadingAccent1",
+        "LightGridAccent2",
+        "DarkListAccent3",
+    ] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t520-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
+    }
+    let sp = rewrite_document_xml(&tbl_src, "t520-cellSpacing-auto", |xml| {
+        xml.replacen("</w:tblPr>", "<w:tblCellSpacing w:w=\"0\" w:type=\"auto\"/></w:tblPr>", 1)
+    });
+    assert_eq!(decode_png(&export(&sp, "page:1").unwrap()).2, tbl_plain);
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_month_day_year_rfonts_bidi_heavy_tblstyle_exports() {
+    // Official (t521): empty month/day/year/rFonts; rPr bidi=off; tabs leader=heavy;
+    // tblStyle Accent4-6 samples.
+    let src = create_text("t521-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("month", "<w:month/><w:t>Hello</w:t>"),
+        ("day", "<w:day/><w:t>Hello</w:t>"),
+        ("year", "<w:year/><w:t>Hello</w:t>"),
+        ("rFonts", "<w:rFonts/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t521-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let bidi = rewrite_document_xml(&src, "t521-bidi0", |xml| {
+        xml.replacen("<w:r>", "<w:r><w:rPr><w:bidi w:val=\"0\"/></w:rPr>", 1)
+    });
+    assert_eq!(decode_png(&export(&bidi, "page:1").unwrap()).2, plain_rgb);
+    let tabs = rewrite_document_xml(&src, "t521-heavy", |xml| {
+        let inner = "<w:pPr><w:tabs><w:tab w:val=\"left\" w:pos=\"0\" w:leader=\"heavy\"/></w:tabs></w:pPr>";
+        xml.replacen("<w:p>", &format!("<w:p>{inner}"), 1)
+    });
+    assert_eq!(decode_png(&export(&tabs, "page:1").unwrap()).2, plain_rgb);
+    let tbl_src = create_table("t521-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "GridTable1Accent4",
+        "ListTable1Accent4",
+        "PlainTable1Accent4",
+        "ColorfulShadingAccent2",
+        "MediumGrid3Accent6",
+        "TableGridAccent6",
+    ] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t521-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pgborders_allpages_tblstyle_more_exports() {
+    // Official (t522): pgBorders display=allPages + all-nil; more Accent tblStyles.
+    let src = create_text("t522-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let doc = rewrite_document_xml(&src, "t522-pgBorders-allPages", |xml| {
+        xml.replacen(
+            "<w:sectPr>",
+            "<w:sectPr><w:pgBorders w:display=\"allPages\"><w:top w:val=\"nil\"/><w:left w:val=\"nil\"/><w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/></w:pgBorders>",
+            1,
+        )
+    });
+    assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb);
+    let tbl_src = create_table("t522-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "GridTable6Accent1",
+        "ListTable4Accent1",
+        "PlainTable3Accent1",
+        "TableClassic1Accent1",
+        "TableColorful1Accent3",
+        "TableWeb1Accent6",
+    ] {
+        let d = rewrite_document_xml(&tbl_src, &format!("t522-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&d, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_monthlatin_docgrid_lines_tblstyle_more_exports() {
+    // Official (t523): empty monthLatin/yearLatin; bare docGrid type=lines;
+    // more Table* Accent tblStyles.
+    let src = create_text("t523-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("monthLatin", "<w:monthLatin/><w:t>Hello</w:t>"),
+        ("yearLatin", "<w:yearLatin/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t523-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb, "{tag}");
+    }
+    let grid = rewrite_document_xml(&src, "t523-docGrid-lines", |xml| {
+        xml.replacen("<w:sectPr>", "<w:sectPr><w:docGrid w:type=\"lines\"/>", 1)
+    });
+    assert_eq!(decode_png(&export(&grid, "page:1").unwrap()).2, plain_rgb);
+    let tbl_src = create_table("t523-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "TableElegantAccent1",
+        "TableProfessionalAccent3",
+        "TableGrid1Accent1",
+        "TableList2Accent6",
+        "TableWeb3Accent1",
+        "TableClassic4Accent6",
+    ] {
+        let d = rewrite_document_xml(&tbl_src, &format!("t523-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        assert_eq!(
+            decode_png(&export(&d, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"))).2,
+            tbl_plain,
+            "{val}"
+        );
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_datemarks_hyphen_tblstyle_light_exports() {
+    // Official (t524): empty yearMonth/era/aiueo/iroha/hyphen; more Light Accent tblStyles.
+    // permEnd alone skipped (pair invent).
+    let src = create_text("t524-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("yearMonth", "<w:yearMonth/><w:t>Hello</w:t>"),
+        ("era", "<w:era/><w:t>Hello</w:t>"),
+        ("aiueo", "<w:aiueo/><w:t>Hello</w:t>"),
+        ("iroha", "<w:iroha/><w:t>Hello</w:t>"),
+        ("hyphen", "<w:hyphen/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t524-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb, "{tag}");
+    }
+    let tbl_src = create_table("t524-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "GridTable1LightAccent2",
+        "ListTable1LightAccent3",
+        "TableSimple1Accent1",
+        "LightShadingAccent3",
+        "MediumList1Accent4",
+        "ColorfulGridAccent2",
+    ] {
+        let d = rewrite_document_xml(&tbl_src, &format!("t524-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        assert_eq!(
+            decode_png(&export(&d, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"))).2,
+            tbl_plain,
+            "{val}"
+        );
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_numfmt_marks_tblstyle_more_exports() {
+    // Official (t525): empty numbering-format marks; leftover Accent tblStyles.
+    let src = create_text("t525-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("chineseCounting", "<w:chineseCounting/><w:t>Hello</w:t>"),
+        ("hebrew1", "<w:hebrew1/><w:t>Hello</w:t>"),
+        ("thaiNumbers", "<w:thaiNumbers/><w:t>Hello</w:t>"),
+        ("ideographZodiac", "<w:ideographZodiac/><w:t>Hello</w:t>"),
+        ("japaneseLegal", "<w:japaneseLegal/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t525-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb, "{tag}");
+    }
+    let tbl_src = create_table("t525-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in ["MediumShading2Accent1", "MediumGrid2Accent1", "MediumGrid3Accent1"] {
+        let d = rewrite_document_xml(&tbl_src, &format!("t525-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        assert_eq!(decode_png(&export(&d, "page:1").unwrap()).2, tbl_plain, "{val}");
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_chicago_baht_tblstyle_exports() {
+    // Official (t526): empty chicago/ganada/bahtText/…; leftover Accent tblStyle.
+    let src = create_text("t526-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("chicago", "<w:chicago/><w:t>Hello</w:t>"),
+        ("ganada", "<w:ganada/><w:t>Hello</w:t>"),
+        ("bahtText", "<w:bahtText/><w:t>Hello</w:t>"),
+        ("dollarText", "<w:dollarText/><w:t>Hello</w:t>"),
+        ("decimalEnclosedParen", "<w:decimalEnclosedParen/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t526-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        assert_eq!(decode_png(&export(&doc, "page:1").unwrap()).2, plain_rgb, "{tag}");
+    }
+    let tbl_src = create_table("t526-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in ["MediumList2Accent1"] {
+        let d = rewrite_document_xml(&tbl_src, &format!("t526-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        assert_eq!(decode_png(&export(&d, "page:1").unwrap()).2, tbl_plain, "{val}");
+    }
+}
+

@@ -350,9 +350,14 @@ pub(super) struct TextLine {
     /// Official `w:w/@w:val` percent; 100 is unscaled typo advance.
     pub(super) w_scale_pct: u32,
     pub(super) underline: UnderlineKind,
+    pub(super) underline_color: Option<[u8; 3]>,
     pub(super) strike: StrikeKind,
     /// Official w:outline: 0.14 pt unfilled glyph stroke in the run color.
     pub(super) outline: bool,
+    /// Official emboss: gray @ origin, black @ (-1.92,-1.92) pt, black @ (-0.96,-0.96) pt (filled, not bold).
+    pub(super) emboss: bool,
+    /// Official imprint: black @ (+1.92,+1.92) pt, gray @ origin, black @ (+0.96,+0.96) pt (filled, not bold).
+    pub(super) imprint: bool,
     /// Official jc=both (non-last typo lines) expands inter-word spaces.
     /// jc=distribute expands every inter-character typo gap, including the last line.
     pub(super) justify: JustifyPaint,
@@ -611,8 +616,9 @@ pub(super) fn parse_sect_geom(
     sect: &Element,
     dpi: RenderDpi,
     running_page_no: i64,
+    theme: Option<(&Package, &str)>,
 ) -> Result<SectGeom, Error> {
-    if !sect_is_plain(sect, true) {
+    if !sect_is_plain(sect, true, theme) {
         return Err(unsupported());
     }
     let page_w = page_twip(sect, "w")?;
@@ -642,7 +648,7 @@ pub(super) fn parse_sect_geom(
     let (n_cols, col_space) = parse_sect_cols(sect)?;
     let _ = col_width_twip(body_w, n_cols, col_space)?;
     let page_borders = match sect.child_by_local("pgBorders") {
-        Some(el) => parse_pg_borders(el)?,
+        Some(el) => parse_pg_borders(el, theme)?,
         None => None,
     };
     Ok(SectGeom {
@@ -671,32 +677,60 @@ pub(super) fn parse_sect_cols(sect: &Element) -> Result<(i64, i64), Error> {
 }
 
 pub(super) fn parse_sect_cols_child(el: &Element) -> Result<(i64, i64), Error> {
+    // Official ExportAsFixedFormat (t466u): num=1 with space and/or equalWidth
+    // is zero-px vs omitted single-column Hello. Multi-col equalWidth stays NI.
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
-    if el
-        .attrs
-        .iter()
-        .any(|(name, _)| local_of(name) != "num" && local_of(name) != "space")
-    {
-        return Err(unsupported());
+    // Official ExportAsFixedFormat (t474): @sep 0|1 on num=1 and num=2 is
+    // zero-px vs omitted sep (PDF draws no column rule). Accept as no-op.
+    let mut num = None;
+    let mut space_raw = None;
+    let mut equal_width = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "num" => num = Some(value.as_str()),
+            "space" => space_raw = Some(value.as_str()),
+            "equalWidth" => equal_width = Some(value.as_str()),
+            "sep" => match value.as_str() {
+                "0" | "1" | "false" | "true" | "off" | "on" => {}
+                _ => return Err(unsupported()),
+            },
+            _ => return Err(unsupported()),
+        }
     }
-    let n = match el.attr_local("num").unwrap_or("1") {
+    let n = match num.unwrap_or("1") {
         "1" => 1,
         "2" => 2,
         _ => return Err(unsupported()),
     };
-    let space = match el.attr_local("space") {
-        None if n == 1 => 0,
+    if n == 1 {
+        if let Some(raw) = space_raw {
+            let s = parse_twip(raw)?;
+            if s < 0 {
+                return Err(unsupported());
+            }
+        }
+        if let Some(eq) = equal_width {
+            match eq {
+                "0" | "1" | "false" | "true" | "off" | "on" => {}
+                _ => return Err(unsupported()),
+            }
+        }
+        return Ok((1, 0));
+    }
+    if equal_width.is_some() {
+        return Err(unsupported());
+    }
+    let space = match space_raw {
         None => DEFAULT_TWO_COL_SPACE_TWIP,
-        Some(raw) if n == 2 => {
+        Some(raw) => {
             let s = parse_twip(raw)?;
             if s != DEFAULT_TWO_COL_SPACE_TWIP {
                 return Err(unsupported());
             }
             s
         }
-        _ => return Err(unsupported()),
     };
     Ok((n, space))
 }
@@ -783,7 +817,7 @@ pub(super) fn layout_document_sections(
                 return Err(unsupported());
             }
         }
-        let geom = parse_sect_geom(sect, dpi, running_page_no)?;
+        let geom = parse_sect_geom(sect, dpi, running_page_no, Some((pkg, doc_part)))?;
         let place_endnotes = index + 1 == sections.len();
         let mut sect_pages = layout_body_pages(
             story,
@@ -927,6 +961,21 @@ pub(super) fn sect_page_start_or(sect: &Element, fallback: i64) -> Result<i64, E
                     return Err(unsupported());
                 }
             }
+            // Official (t467u, Hello without PAGE): chapStyle is zero-px vs
+            // omitted; accept non-neg int as no-op. Non-decimal fmt stays NI
+            // (would invent wrong PAGE marks when a PAGE field is present).
+            "chapStyle" => {
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n < 0 {
+                    return Err(unsupported());
+                }
+            }
+            // Official (t475): chapSep hyphen|period|colon|emDash|enDash are
+            // zero-px vs omitted on Hello without PAGE. Accept as no-ops.
+            "chapSep" => match value.as_str() {
+                "hyphen" | "period" | "colon" | "emDash" | "enDash" | "endash" => {}
+                _ => return Err(unsupported()),
+            },
             _ => return Err(unsupported()),
         }
     }

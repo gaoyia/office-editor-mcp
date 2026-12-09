@@ -1,6 +1,6 @@
 //! 幻灯片形状和图片上可稳定落地的 `a:effectLst` 子集（含 `blur` 与 `fillOverlay`），以及只含这些已覆盖效果的 `a:effectDag`（含已命名容器）。
 //!
-//! 外阴影画偏移、模糊、颜色、不透明度和缩放或倾斜。发光画轮廓外的色晕。映像按局部框
+//! 外阴影画偏移、模糊（按官方实测半半径方框核）、颜色、不透明度和缩放或倾斜。发光画轮廓外的色晕。映像按局部框
 //! 对齐点做缩放或倾斜（常见垂直映像是底边翻转），并沿竖直方向淡出。常见柔化边缘按半径在轮廓内羽化（官方不向外扩晕）。常见内阴影叠在填充上，不要缩放或倾斜。
 //! 预设阴影按 ECMA `ST_PresetShadowVal` 把 `shdw1`–`shdw20` 映射到已落地的外阴影
 //! （`dist` / `dir` 取自元素，缺省为 0，`rotWithShape` 恒为 false；带缩放或倾斜的预设
@@ -754,6 +754,25 @@ fn fade_alpha(t: f64, effect: &Reflection) -> f64 {
     effect.st_a * (1.0 - u) + effect.end_a * u
 }
 
+/// Official Slide.Export shadow blur support is tighter than a full-radius double
+/// box blur of the EMU→px `blurRad`. Measured on thick outerShdw (blurRad≈16px):
+/// official dark>5 span past the shape was ~15px vs library ~21px with radius=blur_px;
+/// half radius brings the falloff near official without inventing a kernel. Soft-edge
+/// keeps its own radius mapping.
+/// Pad the outerShdw temp buffer by passes*radius so the cascaded box kernel is
+/// not clipped at the buffer edge (measured: pad=radius cut lib to 0 while
+/// official still had dark 1–14). Keep two passes — three overshoots dark>5 span
+/// past the half-radius mapping already tuned to official.
+const OUTER_SHADOW_BLUR_PASSES: i32 = 2;
+
+fn shadow_blur_radius_px(blur_px: f64) -> i32 {
+    if blur_px > 0.5 {
+        (blur_px * 0.5).round().max(1.0) as i32
+    } else {
+        0
+    }
+}
+
 /// 先把外阴影画在形状或图片下面。画布尺寸不变，超出的部分裁掉。
 /// `shape_rot` 是形状已绕框中心转过的弧度；仅当 `rotWithShape` 为真时加到偏移方向上。
 pub(crate) fn paint_outer_shadow(
@@ -786,21 +805,18 @@ pub(crate) fn paint_outer_shadow(
     let dy = dist_px * theta.sin();
     let ox = dx.round() as i32;
     let oy = dy.round() as i32;
-    let radius = if blur_px > 0.5 {
-        blur_px.round().max(1.0) as i32
-    } else {
-        0
-    };
+    let radius = shadow_blur_radius_px(blur_px);
     if !identity {
         paint_outer_shadow_transformed(
             rgb, width, height, shadow, x0, y0, x1, y1, ox, oy, radius, cover,
         );
         return;
     }
-    let bx0 = x0 + ox - radius;
-    let by0 = y0 + oy - radius;
-    let bx1 = x1 + ox + radius;
-    let by1 = y1 + oy + radius;
+    let pad = radius * OUTER_SHADOW_BLUR_PASSES;
+    let bx0 = x0 + ox - pad;
+    let by0 = y0 + oy - pad;
+    let bx1 = x1 + ox + pad;
+    let by1 = y1 + oy + pad;
     let bw = bx1 - bx0;
     let bh = by1 - by0;
     if bw <= 0 || bh <= 0 {
@@ -829,7 +845,7 @@ pub(crate) fn paint_outer_shadow(
         }
     }
     if radius > 0 {
-        shadow_a = box_blur_approx(bw as u32, bh as u32, &shadow_a, radius);
+        shadow_a = box_blur_approx_passes(bw as u32, bh as u32, &shadow_a, radius, OUTER_SHADOW_BLUR_PASSES as u32);
     }
     let color = [
         f64::from(shadow.color[0]),
@@ -875,6 +891,7 @@ pub(crate) fn paint_inner_shadow(
     }
     let ox = (dist_px * theta.cos()).round() as i32;
     let oy = (dist_px * theta.sin()).round() as i32;
+    // Inner shadow keeps the full EMU→px blur radius; half-radius is outerShdw only.
     let radius = if blur_px > 0.5 {
         blur_px.round().max(1.0) as i32
     } else {
@@ -975,9 +992,13 @@ fn read_soft_edge(node: &Element) -> Result<SoftEdge, Error> {
 }
 
 fn soft_radius_px(dpi: RenderDpi, rad_emu: f64) -> i32 {
+    // Official softEdge erodes the solid fill core further than a 1:1 EMU→px
+    // box radius (measured rad=76200≈8px: lib solid inset ~6px, official ~9px).
+    // Scale 1.4× (integer R=11) matches official solid-core end bbox and fill
+    // count; keep the inward-only silhouette gate (no outward halo).
     let rad_px = dpi.emu_to_px_f(rad_emu).max(0.0).min(64.0);
     if rad_px > 0.5 {
-        rad_px.round().max(1.0) as i32
+        (rad_px * 1.4).round().max(1.0) as i32
     } else {
         0
     }
@@ -1067,9 +1088,19 @@ pub(crate) fn paint_soft_edge(
 }
 
 fn box_blur_approx(w: u32, h: u32, src: &[f32], radius: i32) -> Vec<f32> {
-    // 两次方框模糊近似高斯。接近即可，不是官方核的唯一锁定。
-    let once = box_blur_pass(w, h, src, radius);
-    box_blur_pass(w, h, &once, radius)
+    // Soft-edge keeps two passes (inward silhouette gate already matches official).
+    box_blur_approx_passes(w, h, src, radius, 2)
+}
+
+fn box_blur_approx_passes(w: u32, h: u32, src: &[f32], radius: i32, passes: u32) -> Vec<f32> {
+    // Cascaded axis-aligned box passes. OuterShdw uses two with pad=2*radius so
+    // faint far tails are not clipped by the temp buffer.
+    let mut cur = src.to_vec();
+    let n = passes.max(1);
+    for _ in 0..n {
+        cur = box_blur_pass(w, h, &cur, radius);
+    }
+    cur
 }
 
 fn box_blur_pass(w: u32, h: u32, src: &[f32], radius: i32) -> Vec<f32> {
@@ -1229,6 +1260,8 @@ pub(crate) fn paint_reflection(
     }
     let dist_px = dpi.emu_to_px_f(effect.dist_emu).max(0.0);
     let blur_px = dpi.emu_to_px_f(effect.blur_emu).max(0.0).min(64.0);
+    // Inner shadow keeps the full EMU→px blur radius; half-radius mapping is for
+    // outerShdw only (measured vs Slide.Export).
     let radius = if blur_px > 0.5 {
         blur_px.round().max(1.0) as i32
     } else {
@@ -1653,10 +1686,11 @@ fn paint_outer_shadow_transformed(
         max_x = max_x.max(dx);
         max_y = max_y.max(dy);
     }
-    let bx0 = min_x.floor() as i32 + ox - 1 - radius;
-    let by0 = min_y.floor() as i32 + oy - 1 - radius;
-    let bx1 = max_x.ceil() as i32 + ox + 1 + radius;
-    let by1 = max_y.ceil() as i32 + oy + 1 + radius;
+    let pad = radius * OUTER_SHADOW_BLUR_PASSES;
+    let bx0 = min_x.floor() as i32 + ox - 1 - pad;
+    let by0 = min_y.floor() as i32 + oy - 1 - pad;
+    let bx1 = max_x.ceil() as i32 + ox + 1 + pad;
+    let by1 = max_y.ceil() as i32 + oy + 1 + pad;
     let bw = bx1 - bx0;
     let bh = by1 - by0;
     if bw <= 0 || bh <= 0 {
@@ -1702,7 +1736,7 @@ fn paint_outer_shadow_transformed(
         }
     }
     if radius > 0 {
-        shadow_a = box_blur_approx(bw as u32, bh as u32, &shadow_a, radius);
+        shadow_a = box_blur_approx_passes(bw as u32, bh as u32, &shadow_a, radius, OUTER_SHADOW_BLUR_PASSES as u32);
     }
     let color = [
         f64::from(shadow.color[0]),

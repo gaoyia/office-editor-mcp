@@ -67,9 +67,12 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                     w_scale_pct: 100,
                     highlight: None,
                     underline: UnderlineKind::None,
+                    underline_color: None,
                     strike: StrikeKind::None,
                     em: EmKind::None,
                     outline: false,
+                    emboss: false,
+                    imprint: false,
 
                     run_bdr: None,
                 });
@@ -286,9 +289,12 @@ pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<
                         w_scale_pct: 100,
                         highlight: None,
                         underline: UnderlineKind::None,
+                        underline_color: None,
                         strike: StrikeKind::None,
                         em: EmKind::None,
                         outline: false,
+                        emboss: false,
+                        imprint: false,
 
                         run_bdr: None,
                     });
@@ -579,8 +585,9 @@ pub(super) fn para_bookmarks(p: &Element) -> Result<(Vec<String>, Vec<(String, S
                     .attr_local("name")
                     .ok_or_else(unsupported)?
                     .to_string();
+                // Official (t517): empty bookmark name ≡ omitted (no REF target).
                 if name.is_empty() {
-                    return Err(unsupported());
+                    continue;
                 }
                 names.push(name.clone());
                 open.push((id, name, String::new()));
@@ -656,9 +663,12 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 w_scale_pct,
                 highlight,
                 underline,
+                underline_color,
                 strike,
                 em,
                 outline,
+                emboss,
+                imprint,
                 run_bdr,
                 ..
             },
@@ -682,9 +692,12 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 w_scale_pct: w_scale_pct2,
                 highlight: highlight2,
                 underline: underline2,
+                underline_color: underline_color2,
                 strike: strike2,
                 em: em2,
                 outline: outline2,
+                emboss: emboss2,
+                imprint: imprint2,
                 run_bdr: run_bdr2,
                 ..
             },
@@ -709,9 +722,12 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && w_scale_pct == w_scale_pct2
                 && highlight == highlight2
                 && underline == underline2
+                && underline_color == underline_color2
                 && strike == strike2
                 && em == em2
                 && outline == outline2
+                && emboss == emboss2
+                && imprint == imprint2
                 && run_bdr == run_bdr2
         }
         _ => false,
@@ -761,9 +777,12 @@ pub(super) fn push_resolved_text(
     w_scale_pct: u32,
     highlight: Option<[u8; 3]>,
     underline: UnderlineKind,
+    underline_color: Option<[u8; 3]>,
     strike: StrikeKind,
     em: EmKind,
     outline: bool,
+    emboss: bool,
+    imprint: bool,
     run_bdr: Option<RunBorder>,
 ) -> Result<(), Error> {
     if text
@@ -909,6 +928,8 @@ pub(super) fn push_resolved_text(
     if fonts.cs_on
         && (em != EmKind::None
             || outline
+            || emboss
+            || imprint
             || highlight.is_some()
             || underline != UnderlineKind::None
             || strike != StrikeKind::None
@@ -1005,8 +1026,11 @@ pub(super) fn push_resolved_text(
             fonts_set,
             highlight,
             underline,
+            underline_color,
             strike,
             outline,
+            emboss,
+            imprint,
             run_bdr,
             vert_align,
         );
@@ -1038,10 +1062,12 @@ pub(super) fn push_resolved_text(
         w_scale_pct,
         highlight,
         underline,
+        underline_color,
         strike,
         em,
         outline,
-
+        emboss,
+        imprint,
         run_bdr,
     });
     Ok(())
@@ -1062,8 +1088,11 @@ pub(super) fn push_small_caps_parts(
     fonts_set: bool,
     highlight: Option<[u8; 3]>,
     underline: UnderlineKind,
+    underline_color: Option<[u8; 3]>,
     strike: StrikeKind,
     outline: bool,
+    emboss: bool,
+    imprint: bool,
     run_bdr: Option<RunBorder>,
     vert_align: VertAlign,
 ) -> Result<(), Error> {
@@ -1125,10 +1154,12 @@ pub(super) fn push_small_caps_parts(
             w_scale_pct: 100,
             highlight,
             underline,
+            underline_color,
             strike,
             em: EmKind::None,
             outline,
-
+            emboss,
+            imprint,
             run_bdr,
         });
     };
@@ -1227,8 +1258,11 @@ pub(super) fn emit_field_part(
             100,
             None,
             UnderlineKind::None,
+            None,
             StrikeKind::None,
             EmKind::None,
+            false,
+            false,
             false,
             None,
         )
@@ -1354,28 +1388,52 @@ pub(super) fn push_para_parts_with_fields(
         i += 1;
         match child.local_name() {
             "pPr" => {}
+            // Official (t502): empty altChunk beside Hello ≡ omitted.
+            "altChunk" => accept_empty_mark(child)?,
             "oMath" => {
                 if open.is_some() {
                     return Err(unsupported());
                 }
-                parts.push(InlinePart::Math {
-                    nodes: super::super::math_expr::nodes_of_omath(child),
-                    display: false,
-                    jc: None,
-                    sz: DEFAULT_SZ,
-                });
+                // Official (t492): empty oMath (no math children; xmlns ok) ≡ omitted.
+                if child.element_children().next().is_none() {
+                    // no-op
+                } else {
+                    parts.push(InlinePart::Math {
+                        nodes: super::super::math_expr::nodes_of_omath(child),
+                        display: false,
+                        jc: None,
+                        sz: DEFAULT_SZ,
+                    });
+                }
             }
             "oMathPara" => {
                 if open.is_some() {
                     return Err(unsupported());
                 }
-                parts.push(parse_omath_para(child)?);
+                if let Some(part) = parse_omath_para(child)? {
+                    parts.push(part);
+                }
             }
             "ruby" => {
                 if open.is_some() {
                     return Err(unsupported());
                 }
-                parts.push(ruby_part(child, defaults, [0, 0, 0], false)?);
+                // Official (t499): empty rt + empty rubyPr → plain base runs.
+                if super::super::ruby_paint::ruby_empty_rt_unwrap(child)? {
+                    let base = child
+                        .child_by_local("rubyBase")
+                        .ok_or_else(unsupported)?;
+                    for run in base.element_children() {
+                        if run.local_name() != "r" {
+                            return Err(unsupported());
+                        }
+                        push_run_parts(
+                            pkg, doc_part, run, dpi, defaults, parts, floats,
+                        )?;
+                    }
+                } else {
+                    parts.push(ruby_part(child, defaults, [0, 0, 0], false)?);
+                }
             }
             "commentRangeStart" => {
                 if open.is_some() {
@@ -1414,6 +1472,8 @@ pub(super) fn push_para_parts_with_fields(
                 ignore_custom_xml_range(child)?;
             }
             "proofErr" => ignore_proof_err(child)?,
+            // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
+            "permStart" => accept_perm_start_empty_edgrp(child)?,
             "fldSimple" => {
                 if open.is_some() {
                     return Err(unsupported());
@@ -1456,9 +1516,12 @@ pub(super) fn push_para_parts_with_fields(
                 let mut w_scale_pct = 100u32;
                 let mut highlight = style_run.shd_fill;
                 let mut underline = UnderlineKind::None;
+                let mut underline_color = None;
                 let mut strike = StrikeKind::None;
                 let mut em = EmKind::None;
                 let mut outline = false;
+                let mut emboss = false;
+                let mut imprint = false;
                 let mut run_bdr = None;
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
@@ -1491,9 +1554,12 @@ pub(super) fn push_para_parts_with_fields(
                                     &mut w_scale_pct,
                                     &mut highlight,
                                     &mut underline,
+                                    &mut underline_color,
                                     &mut strike,
                                     &mut em,
                                     &mut outline,
+                                    &mut emboss,
+                                    &mut imprint,
                                     &mut run_bdr,
                                 )?;
                             }
@@ -1517,61 +1583,100 @@ pub(super) fn push_para_parts_with_fields(
                                 &mut w_scale_pct,
                                 &mut highlight,
                                 &mut underline,
+                                &mut underline_color,
                                 &mut strike,
                                 &mut em,
                                 &mut outline,
+                                &mut emboss,
+                                &mut imprint,
                                 &mut run_bdr,
                                 Some((pkg, doc_part)),
                             )?;
                         }
                         "fldChar" => {
-                            handled_field = true;
                             match grandchild.attr_local("fldCharType").unwrap_or("") {
                                 "begin" => {
+                                    handled_field = true;
                                     if open.is_some() {
                                         return Err(unsupported());
                                     }
                                     open = Some((String::new(), false, String::new()));
                                 }
                                 "separate" => {
-                                    let Some((instr, in_result, cached)) = open.as_mut() else {
-                                        return Err(unsupported());
-                                    };
-                                    if *in_result {
-                                        return Err(unsupported());
+                                    // Official (t492): separate with no open field ≡ omitted.
+                                    if open.is_none() {
+                                        accept_fld_char_orphan(grandchild)?;
+                                    } else {
+                                        handled_field = true;
+                                        let Some((instr, in_result, cached)) = open.as_mut() else {
+                                            return Err(unsupported());
+                                        };
+                                        if *in_result {
+                                            return Err(unsupported());
+                                        }
+                                        let _ = (instr, cached);
+                                        *in_result = true;
                                     }
-                                    let _ = (instr, cached);
-                                    *in_result = true;
                                 }
                                 "end" => {
-                                    let Some((instr, _in_result, cached)) = open.take() else {
-                                        return Err(unsupported());
-                                    };
-                                    emit_field_part(
-                                        parts, &instr, &cached, ctx, sz, &fonts, color, color_set,
-                                        bold, bold_set, italic, italic_set, sz_set, fonts_set,
-                                    )?;
+                                    // Official (t492): end with no open field ≡ omitted.
+                                    // Official (t495): begin…end / begin…sep…end with empty
+                                    // instr and empty cached result beside Hello ≡ omitted.
+                                    if open.is_none() {
+                                        accept_fld_char_orphan(grandchild)?;
+                                    } else {
+                                        let Some((instr, _in_result, cached)) = open.take() else {
+                                            return Err(unsupported());
+                                        };
+                                        if instr.is_empty() && cached.is_empty() {
+                                            accept_fld_char_orphan(grandchild)?;
+                                            handled_field = false;
+                                        } else {
+                                            handled_field = true;
+                                            emit_field_part(
+                                                parts, &instr, &cached, ctx, sz, &fonts, color, color_set,
+                                                bold, bold_set, italic, italic_set, sz_set, fonts_set,
+                                            )?;
+                                        }
+                                    }
                                 }
                                 _ => return Err(unsupported()),
                             }
                         }
                         "instrText" => {
-                            handled_field = true;
-                            let Some((instr, in_result, _)) = open.as_mut() else {
-                                return Err(unsupported());
-                            };
-                            if *in_result {
-                                return Err(unsupported());
-                            }
-                            instr.push_str(&element_text(grandchild));
-                        }
-                        "t" => {
-                            if let Some((_, in_result, cached)) = open.as_mut() {
+                            // Official (t491): empty instrText beside Hello with no
+                            // open field is zero-px vs omitted. Non-empty or in-field
+                            // instrText keeps the field path.
+                            if open.is_none() {
+                                accept_empty_instr_like(grandchild)?;
+                            } else {
                                 handled_field = true;
-                                if !*in_result {
+                                let Some((instr, in_result, _)) = open.as_mut() else {
+                                    return Err(unsupported());
+                                };
+                                if *in_result {
                                     return Err(unsupported());
                                 }
-                                cached.push_str(&element_text(grandchild));
+                                instr.push_str(&element_text(grandchild));
+                            }
+                        }
+                        "t" => {
+                            if let Some((instr, in_result, cached)) = open.as_mut() {
+                                if !*in_result {
+                                    // Official (t493): fldChar begin with no instrText
+                                    // before body text is ignored — Hello paints as plain.
+                                    if instr.is_empty() {
+                                        open = None;
+                                        handled_field = false;
+                                        saw_text = true;
+                                        pending_text.push_str(&element_text(grandchild));
+                                    } else {
+                                        return Err(unsupported());
+                                    }
+                                } else {
+                                    handled_field = true;
+                                    cached.push_str(&element_text(grandchild));
+                                }
                             } else {
                                 saw_text = true;
                                 pending_text.push_str(&element_text(grandchild));
@@ -1608,9 +1713,12 @@ pub(super) fn push_para_parts_with_fields(
                                     w_scale_pct,
                                     highlight,
                                     underline,
+                                    underline_color,
                                     strike,
                                     em,
                                     outline,
+                                    emboss,
+                                    imprint,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1662,9 +1770,12 @@ pub(super) fn push_para_parts_with_fields(
                                     w_scale_pct,
                                     highlight,
                                     underline,
+                                    underline_color,
                                     strike,
                                     em,
                                     outline,
+                                    emboss,
+                                    imprint,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1736,9 +1847,12 @@ pub(super) fn push_para_parts_with_fields(
                                     w_scale_pct,
                                     highlight,
                                     underline,
+                                    underline_color,
                                     strike,
                                     em,
                                     outline,
+                                    emboss,
+                                    imprint,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1790,9 +1904,12 @@ pub(super) fn push_para_parts_with_fields(
                                     w_scale_pct,
                                     highlight,
                                     underline,
+                                    underline_color,
                                     strike,
                                     em,
                                     outline,
+                                    emboss,
+                                    imprint,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1827,9 +1944,12 @@ pub(super) fn push_para_parts_with_fields(
                                     w_scale_pct,
                                     highlight,
                                     underline,
+                                    underline_color,
                                     strike,
                                     em,
                                     outline,
+                                    emboss,
+                                    imprint,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1839,6 +1959,12 @@ pub(super) fn push_para_parts_with_fields(
                         "pict" => {
                             if open.is_some() {
                                 return Err(unsupported());
+                            }
+                            // Official (t492): empty pict ≡ omitted beside Hello.
+                            if grandchild.element_children().next().is_none()
+                                && grandchild.attrs.is_empty()
+                            {
+                                continue;
                             }
                             if saw_text {
                                 push_resolved_text(
@@ -1864,9 +1990,12 @@ pub(super) fn push_para_parts_with_fields(
                                     w_scale_pct,
                                     highlight,
                                     underline,
+                                    underline_color,
                                     strike,
                                     em,
                                     outline,
+                                    emboss,
+                                    imprint,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1946,8 +2075,61 @@ pub(super) fn push_para_parts_with_fields(
                             }
                             has_soft_hyphen = true;
                         }
+                        // Official (t514): bare hour/minute/amPm beside Hello ≡ omitted
+                        // (Short|Long date parts paint → stay NI).
+                        "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "month" | "day" | "year" | "rFonts" | "monthLatin" | "yearLatin" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => accept_empty_mark(grandchild)?,
                         "lastRenderedPageBreak" => ignore_last_rendered_page_break(grandchild)?,
-                        "sym" | "object" => return Err(unsupported()),
+                        // Official (t480/t481): empty delText beside Hello is
+                        // zero-px vs omitted (Word rejects non-empty delText
+                        // without a del wrapper). Accept empty only.
+                        "delText" => accept_empty_del_text(grandchild)?,
+                        // Official (t491): empty delInstrText beside Hello ≡ omitted.
+                        "delInstrText" => accept_empty_instr_like(grandchild)?,
+                        // Official (t491): bare annotationRef beside Hello ≡ omitted
+                        // (no comment chrome on a short Latin Hello).
+                        "annotationRef" => accept_empty_mark(grandchild)?,
+                        // Official (t493/t495): ptab left + margin|indent + none|dot ≡ omitted.
+                        "ptab" => accept_ptab_noop(grandchild)?,
+                        // Official (t492): empty object ≡ omitted beside Hello.
+                        "object" => accept_empty_ole_like(grandchild)?,
+                        // Official (t496): proofErr / bookmark / commentRange /
+                        // moveFromRange / customXmlInsRange markers beside Hello
+                        // (no children) are zero-px vs omitted.
+                        "proofErr"
+                        | "bookmarkStart"
+                        | "bookmarkEnd"
+                        | "commentRangeStart"
+                        | "commentRangeEnd"
+                        | "moveFromRangeStart"
+                        | "moveFromRangeEnd"
+                        | "moveToRangeStart"
+                        | "moveToRangeEnd"
+                        | "customXmlInsRangeStart"
+                        | "customXmlInsRangeEnd"
+                        | "customXmlDelRangeStart"
+                        | "customXmlDelRangeEnd"
+                        | "customXmlMoveFromRangeStart"
+                        | "customXmlMoveFromRangeEnd"
+                        | "customXmlMoveToRangeStart"
+                        | "customXmlMoveToRangeEnd" => accept_range_mark_noop(grandchild)?,
+                        // Official (t499): empty subDoc beside Hello ≡ omitted.
+                        "subDoc" => accept_empty_ole_like(grandchild)?,
+                        // Official (t501): empty ffData ≡ omitted.
+                        "ffData" => accept_empty_ff_data(grandchild)?,
+                        // Official (t502): empty movie beside Hello ≡ omitted.
+                        "movie" => accept_empty_mark(grandchild)?,
+                        // Official (t503): empty contentPart / ink ≡ omitted.
+                        "contentPart" | "ink" => accept_empty_mark(grandchild)?,
+                        // Official (t502): empty in-run oMath (xmlns ok) ≡ omitted.
+                        "oMath" => {
+                            if open.is_some() || handled_field {
+                                return Err(unsupported());
+                            }
+                            if grandchild.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                        }
+                        "sym" => return Err(unsupported()),
                         _ => return Err(unsupported()),
                     }
                 }
@@ -1979,6 +2161,8 @@ pub(super) fn push_para_parts_with_fields(
                         || strike != StrikeKind::None
                         || em != EmKind::None
                         || outline
+                        || emboss
+                        || imprint
                         || fonts.cs_on
                     {
                         // Official bdo=rtl was measured on a plain run only.
@@ -2006,6 +2190,8 @@ pub(super) fn push_para_parts_with_fields(
                         || strike != StrikeKind::None
                         || em != EmKind::None
                         || outline
+                        || emboss
+                        || imprint
                         || fonts.cs_on
                     {
                         return Err(unsupported());
@@ -2039,9 +2225,12 @@ pub(super) fn push_para_parts_with_fields(
                         w_scale_pct,
                         highlight,
                         underline,
+                        underline_color,
                         strike,
                         em,
                         outline,
+                        emboss,
+                        imprint,
                         run_bdr,
                     )?;
                 }
@@ -2085,9 +2274,12 @@ pub(super) fn push_run_parts(
     let mut w_scale_pct = 100u32;
     let mut highlight = None;
     let mut underline = UnderlineKind::None;
+    let mut underline_color = None;
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut emboss = false;
+    let mut imprint = false;
                 let mut run_bdr = None;
     let _has_no_break_hyphen = false;
     let _has_soft_hyphen = false;
@@ -2115,9 +2307,12 @@ pub(super) fn push_run_parts(
                 &mut w_scale_pct,
                 &mut highlight,
                 &mut underline,
+                &mut underline_color,
                 &mut strike,
                 &mut em,
                 &mut outline,
+                &mut emboss,
+                &mut imprint,
                 &mut run_bdr,
                 None,
             )?,
@@ -2152,9 +2347,12 @@ pub(super) fn push_run_parts(
                             w_scale_pct: 100,
                             highlight: None,
                             underline: UnderlineKind::None,
+                            underline_color: None,
                             strike: StrikeKind::None,
                             em: EmKind::None,
                             outline: false,
+                            emboss: false,
+                            imprint: false,
 
                             run_bdr: None,
                         });
@@ -2178,8 +2376,48 @@ pub(super) fn push_run_parts(
                     DrawnPic::Float(img) => floats.push(attach_precede(img, parts, dpi)?),
                 }
             }
-            "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" | "object" | "pict"
-            | "fldChar" | "instrText" => return Err(unsupported()),
+            "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" => {
+                return Err(unsupported())
+            }
+            // Official (t514): orphan hour/minute/amPm ≡ omitted.
+            "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "month" | "day" | "year" | "rFonts" | "monthLatin" | "yearLatin" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => accept_empty_mark(child)?,
+            // Official (t492): empty object/pict ≡ omitted.
+            "object" | "pict" | "subDoc" => accept_empty_ole_like(child)?,
+            // Official (t492): orphan fldChar separate|end ≡ omitted.
+            "fldChar" => accept_fld_char_orphan(child)?,
+            // Official (t480/t481): empty delText is a no-op vs omitted.
+            "delText" => accept_empty_del_text(child)?,
+            // Official (t491): empty instrText/delInstrText / bare annotationRef ≡ omitted.
+            "instrText" | "delInstrText" => accept_empty_instr_like(child)?,
+            "annotationRef" => accept_empty_mark(child)?,
+            "ptab" => accept_ptab_noop(child)?,
+            "proofErr"
+            | "bookmarkStart"
+            | "bookmarkEnd"
+            | "commentRangeStart"
+            | "commentRangeEnd"
+            | "moveFromRangeStart"
+            | "moveFromRangeEnd"
+            | "moveToRangeStart"
+            | "moveToRangeEnd"
+            | "customXmlInsRangeStart"
+            | "customXmlInsRangeEnd"
+            | "customXmlDelRangeStart"
+            | "customXmlDelRangeEnd"
+            | "customXmlMoveFromRangeStart"
+            | "customXmlMoveFromRangeEnd"
+            | "customXmlMoveToRangeStart"
+            | "customXmlMoveToRangeEnd" => accept_range_mark_noop(child)?,
+            // Official (t501/t502/t503): empty ffData / movie / contentPart / ink / oMath ≡ omitted.
+            "ffData" | "movie" | "contentPart" | "ink" => accept_empty_mark(child)?,
+            "oMath" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+            }
+            // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
+            // edGrp=everyone paints → stay NI (suite_05).
+            "permStart" => accept_perm_start_empty_edgrp(child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -2209,9 +2447,12 @@ pub(super) fn push_run_parts(
                 w_scale_pct: 100,
                 highlight: None,
                 underline: UnderlineKind::None,
+                underline_color: None,
                 strike: StrikeKind::None,
                 em: EmKind::None,
                 outline: false,
+                emboss: false,
+                imprint: false,
 
                 run_bdr: None,
             });
@@ -2242,7 +2483,7 @@ pub(super) fn ruby_part(
     })
 }
 
-pub(super) fn parse_omath_para(el: &Element) -> Result<InlinePart, Error> {
+pub(super) fn parse_omath_para(el: &Element) -> Result<Option<InlinePart>, Error> {
     let mut jc = Some(AlignPara::Center);
     let mut om = None;
     for child in el.element_children() {
@@ -2267,13 +2508,16 @@ pub(super) fn parse_omath_para(el: &Element) -> Result<InlinePart, Error> {
             _ => return Err(unsupported()),
         }
     }
-    let om = om.ok_or_else(unsupported)?;
-    Ok(InlinePart::Math {
+    // Official (t491): empty oMathPara (no oMath) beside Hello ≡ omitted.
+    let Some(om) = om else {
+        return Ok(None);
+    };
+    Ok(Some(InlinePart::Math {
         nodes: super::super::math_expr::nodes_of_omath(om),
         display: true,
         jc,
         sz: DEFAULT_SZ,
-    })
+    }))
 }
 
 pub(super) fn parse_on_off(el: &Element, default_when_absent_val: bool) -> Result<bool, Error> {
@@ -2606,16 +2850,638 @@ pub(super) fn bdo_rtl_text_allowed(text: &str) -> bool {
 }
 
 pub(super) fn accept_named_wrapper(el: &Element, required: &[&str]) -> Result<(), Error> {
+    // Official (t511): customXml uri="" + element non-empty ≡ omitted on Hello.
+    // Other required attrs (e.g. element) still need a non-empty value.
     let mut seen = vec![false; required.len()];
     for (name, value) in el.attrs.iter() {
         let local = local_of(name);
         match required.iter().position(|item| *item == local) {
-            Some(i) if !value.is_empty() && !seen[i] => seen[i] = true,
+            Some(i) if !seen[i] && (local == "uri" || !value.is_empty()) => seen[i] = true,
             _ => return Err(unsupported()),
         }
     }
     if seen.iter().any(|ok| !*ok) {
         return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// Official (t511/t514): customXml element required; uri may be absent, empty,
+/// or non-empty — all ≡ omitted on short Latin Hello (no invent of paint).
+pub(super) fn accept_named_wrapper_uri_optional(el: &Element) -> Result<(), Error> {
+    let mut saw_element = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "uri" => {
+                let _ = value;
+            }
+            "element" => {
+                if saw_element || value.is_empty() {
+                    return Err(unsupported());
+                }
+                saw_element = true;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if !saw_element {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// Official ExportAsFixedFormat (t481): empty `w:delText` next to visible `w:t`
+/// is typo-identical to omitted. Non-empty delText without a del wrapper is
+/// rejected by Word; do not invent omission of non-empty deleted text here.
+pub(super) fn accept_empty_del_text(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    for (name, _) in el.attrs.iter() {
+        if local_of(name) != "space" {
+            return Err(unsupported());
+        }
+    }
+    if !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// Official ExportAsFixedFormat (t491): empty `instrText` / `delInstrText` next to
+/// visible `w:t` (no open field) is typo-identical to omitted. Non-empty text is
+/// not invented away.
+pub(super) fn accept_empty_instr_like(el: &Element) -> Result<(), Error> {
+    accept_empty_del_text(el)
+}
+
+/// Official ExportAsFixedFormat (t491): bare `annotationRef` with no attrs/children
+/// beside Hello is typo-identical to omitted.
+pub(super) fn accept_empty_mark(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() || !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    if !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// Official ExportAsFixedFormat (t492): empty `object` / `pict` / `subDoc` beside
+/// Hello ≡ omitted. Official (t500/t501): `object` with only dxaOrig/dyaOrig
+/// (non-negative integers, either or both) and no children is also zero-px vs
+/// omitted — Word does not paint an empty OLE frame from size attrs alone.
+pub(super) fn accept_empty_ole_like(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    if el.attrs.is_empty() {
+        return Ok(());
+    }
+    if el.local_name() != "object" {
+        return Err(unsupported());
+    }
+    let mut saw = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "dxaOrig" | "dyaOrig" => {
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                if n < 0 {
+                    return Err(unsupported());
+                }
+                saw = true;
+            }
+            // Official (t502/t503): empty progId / style ≡ omitted (alone or with size).
+            "progId" | "style" if value.is_empty() => {
+                saw = true;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if saw {
+        Ok(())
+    } else {
+        Err(unsupported())
+    }
+}
+
+/// Official ExportAsFixedFormat (t501): empty `ffData` inside a field or beside
+/// Hello is zero-px vs omitted (no form-field chrome on a short Latin Hello).
+pub(super) fn accept_empty_ff_data(el: &Element) -> Result<(), Error> {
+    // Official (t501/t504/t505): empty ffData, or only invent-free empty/off
+    // children (name/@val="", enabled/calcOnExit=0, empty entry/exitMacro)
+    // ≡ omitted on short Latin Hello (no form-field chrome).
+    if !el.attrs.is_empty() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    for kid in el.element_children() {
+        match kid.local_name() {
+            // Official (t513): name any val ≡ omitted on Hello (no chrome).
+            // entryMacro/exitMacro stay empty-val only (non-empty unmeasured).
+            "name" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let _ = value;
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            // Official (t514): entryMacro/exitMacro any val ≡ omitted on Hello.
+            "entryMacro" | "exitMacro" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let _ = value;
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            // Official (t505/t507): enabled/calcOnExit on|off ≡ omitted on Hello.
+            "enabled" | "calcOnExit" => {
+                let _ = parse_on_off(kid, true)?;
+            }
+            // Official (t506/t507): label/tabIndex any non-neg int ≡ omitted.
+            "label" | "tabIndex" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let v: i64 = value.parse().map_err(|_| unsupported())?;
+                    if v < 0 {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            // Official (t506/t507): empty checkBox/textInput, or checkBox checked=0,
+            // or textInput type=regular ≡ omitted (no form chrome on Hello).
+            "checkBox" => accept_ff_checkbox(kid)?,
+            "textInput" => accept_ff_text_input(kid)?,
+            // Official (t507/t508): empty ddList, or only result/default=0 ≡ omitted.
+            "ddList" => accept_ff_dd_list(kid)?,
+            // Official (t508): helpText/statusText type=text val="" ≡ omitted.
+            "helpText" | "statusText" => accept_ff_help_or_status(kid)?,
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
+/// Official ExportAsFixedFormat (t492): orphan `fldChar` separate|end (no open field)
+/// beside Hello ≡ omitted. Begin still opens a field.
+
+fn accept_ff_checkbox(el: &Element) -> Result<(), Error> {
+    // Official (t506/t508): empty; checked=0; default=0; empty sizeAuto; size>=0 ≡ omitted.
+    if !el.attrs.is_empty() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    for kid in el.element_children() {
+        match kid.local_name() {
+            // Official (t513): checked on|off ≡ omitted on Hello (no chrome).
+            // default stays off-only (on unmeasured).
+            "checked" => {
+                let _ = parse_on_off(kid, true)?;
+            }
+            // Official (t514): default on|off ≡ omitted on Hello (no chrome).
+            "default" => {
+                let _ = parse_on_off(kid, true)?;
+            }
+            "sizeAuto" => {
+                if kid.element_children().next().is_some()
+                    || !kid.attrs.is_empty()
+                    || !kid.text_content().is_empty()
+                {
+                    return Err(unsupported());
+                }
+            }
+            "size" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let v: i64 = value.parse().map_err(|_| unsupported())?;
+                    if v < 0 {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
+fn accept_ff_text_input(el: &Element) -> Result<(), Error> {
+    // Official (t506/t508): empty; type=regular; maxLength=0; default=""; format="" ≡ omitted.
+    if !el.attrs.is_empty() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    for kid in el.element_children() {
+        match kid.local_name() {
+            // Official (t513): type=regular|number|date ≡ omitted on Hello.
+            "type" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    // Official (t513/t514): regular|number|date|currentDate|currentTime|calculated.
+                    if !matches!(
+                        value.as_str(),
+                        "regular"
+                            | "number"
+                            | "date"
+                            | "currentDate"
+                            | "currentTime"
+                            | "calculated"
+                    ) {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            // Official (t508/t512): maxLength any non-neg ≡ omitted on Hello.
+            "maxLength" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let v: i64 = value.parse().map_err(|_| unsupported())?;
+                    if v < 0 {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            // Official (t513): default/format any val ≡ omitted on Hello.
+            "default" | "format" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let _ = value;
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
+fn accept_ff_dd_list(el: &Element) -> Result<(), Error> {
+    // Official (t507/t508/t512): empty; result/default any non-neg ≡ omitted.
+    if !el.attrs.is_empty() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    for kid in el.element_children() {
+        match kid.local_name() {
+            "result" | "default" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let v: i64 = value.parse().map_err(|_| unsupported())?;
+                    if v < 0 {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            // Official (t513): listEntry any val ≡ omitted on Hello (no chrome).
+            "listEntry" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let _ = value;
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
+
+fn accept_ff_help_or_status(el: &Element) -> Result<(), Error> {
+    // Official (t508/t512): type=text + any val ≡ omitted on Hello (no chrome).
+    if el.element_children().next().is_some() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    let mut seen_type = false;
+    let mut seen_val = false;
+    for (n, value) in el.attrs.iter() {
+        match local_of(n) {
+            // Official (t513): type=text|autoText ≡ omitted on Hello.
+            "type" => {
+                if seen_type || !matches!(value.as_str(), "text" | "autoText") {
+                    return Err(unsupported());
+                }
+                let _ = value;
+                seen_type = true;
+            }
+            "val" => {
+                if seen_val {
+                    return Err(unsupported());
+                }
+                let _ = value;
+                seen_val = true;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if !(seen_type && seen_val) {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn accept_fld_char_orphan(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut ty = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "fldCharType" => ty = Some(value.as_str()),
+            "dirty" | "fldLock" => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    match ty {
+        Some("separate") | Some("end") => Ok(()),
+        _ => Err(unsupported()),
+    }
+}
+
+/// Official ExportAsFixedFormat (t493/t495): `ptab` alignment=left with
+/// relativeTo=margin|indent and leader=none|dot|hyphen|underscore|middleDot
+/// beside Hello is zero-px vs omitted on a short Latin Hello. center|right paint → NI.
+pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut alignment = None;
+    let mut relative = None;
+    let mut leader = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "alignment" => alignment = Some(value.as_str()),
+            "relativeTo" => relative = Some(value.as_str()),
+            "leader" => leader = Some(value.as_str()),
+            _ => return Err(unsupported()),
+        }
+    }
+    if alignment != Some("left") {
+        return Err(unsupported());
+    }
+    if !matches!(relative, Some("margin") | Some("indent")) {
+        return Err(unsupported());
+    }
+    // Official (t496): hyphen|underscore|middleDot leaders also zero-px vs
+    // omitted on a short Latin Hello (no visible leader advance).
+    if !matches!(
+        leader,
+        Some("none") | Some("dot") | Some("hyphen") | Some("underscore") | Some("middleDot")
+    ) {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// Official ExportAsFixedFormat (t496): proofErr / bookmarkStart|End /
+/// commentRangeStart|End / moveFrom|ToRangeStart|End / customXml Ins|Del|Move* RangeStart|End
+/// with no element children beside Hello are zero-px vs omitted. Attribute
+/// values are accepted but not interpreted (no comment chrome / move paint).
+
+/// Official ExportAsFixedFormat (t509/t510): `permStart` with id, optional
+/// empty `edGrp`, optional colFirst=0+colLast=0 beside Hello is zero-px vs
+/// omitted. Non-empty edGrp paints → stay NI. `permEnd` alone is also zero-px
+/// but unlocking it with empty-edgrp start would invent a paired no-op on
+/// ranges that official paints → leave permEnd NI.
+pub(super) fn accept_perm_start_empty_edgrp(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    let mut saw_id = false;
+    let mut saw_ed = false;
+    let mut saw_col_first = false;
+    let mut saw_col_last = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "id" => {
+                if saw_id || value.is_empty() {
+                    return Err(unsupported());
+                }
+                let _: i64 = value.parse().map_err(|_| unsupported())?;
+                saw_id = true;
+            }
+            "edGrp" => {
+                if saw_ed || !value.is_empty() {
+                    return Err(unsupported());
+                }
+                saw_ed = true;
+            }
+            // Official (t510): colFirst=0 + colLast=0 with empty edGrp ≡ omitted.
+            "colFirst" => {
+                if saw_col_first {
+                    return Err(unsupported());
+                }
+                let v: i64 = value.parse().map_err(|_| unsupported())?;
+                if v != 0 {
+                    return Err(unsupported());
+                }
+                saw_col_first = true;
+            }
+            "colLast" => {
+                if saw_col_last {
+                    return Err(unsupported());
+                }
+                let v: i64 = value.parse().map_err(|_| unsupported())?;
+                if v != 0 {
+                    return Err(unsupported());
+                }
+                saw_col_last = true;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if !saw_id {
+        return Err(unsupported());
+    }
+    // colFirst/colLast must appear together or not at all.
+    if saw_col_first != saw_col_last {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+pub(super) fn accept_range_mark_noop(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut saw_id = false;
+    let mut saw_type = false;
+    let mut saw_name = false;
+    for (name, value) in el.attrs.iter() {
+        let local = local_of(name);
+        match el.local_name() {
+            "proofErr" => {
+                if local != "type"
+                    || !matches!(
+                        value.as_str(),
+                        "spellStart" | "spellEnd" | "gramStart" | "gramEnd"
+                    )
+                {
+                    return Err(unsupported());
+                }
+                saw_type = true;
+            }
+            "bookmarkStart" => {
+                // Official (t517): empty name ≡ omitted; id still required non-empty.
+                if local == "id" {
+                    if value.is_empty() || saw_id {
+                        return Err(unsupported());
+                    }
+                    saw_id = true;
+                } else if local == "name" {
+                    if saw_name {
+                        return Err(unsupported());
+                    }
+                    saw_name = true;
+                } else {
+                    return Err(unsupported());
+                }
+            }
+            "bookmarkEnd"
+            | "commentRangeStart"
+            | "commentRangeEnd"
+            | "moveFromRangeEnd"
+            | "moveToRangeEnd"
+            | "customXmlInsRangeEnd"
+            | "customXmlDelRangeEnd"
+            | "customXmlMoveFromRangeEnd"
+            | "customXmlMoveToRangeEnd" => {
+                if local != "id" || value.is_empty() {
+                    return Err(unsupported());
+                }
+                saw_id = true;
+            }
+            "moveFromRangeStart" | "moveToRangeStart" => {
+                if !matches!(local, "id" | "name") || value.is_empty() {
+                    return Err(unsupported());
+                }
+                if local == "id" {
+                    saw_id = true;
+                }
+                if local == "name" {
+                    saw_name = true;
+                }
+            }
+            "customXmlInsRangeStart"
+            | "customXmlDelRangeStart"
+            | "customXmlMoveFromRangeStart"
+            | "customXmlMoveToRangeStart" => {
+                if !matches!(local, "id" | "author" | "date") || value.is_empty() {
+                    return Err(unsupported());
+                }
+                if local == "id" {
+                    saw_id = true;
+                }
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    match el.local_name() {
+        "proofErr" if !saw_type => return Err(unsupported()),
+        "bookmarkStart" | "moveFromRangeStart" | "moveToRangeStart"
+            if !(saw_id && saw_name) =>
+        {
+            return Err(unsupported())
+        }
+        "bookmarkEnd"
+        | "commentRangeStart"
+        | "commentRangeEnd"
+        | "moveFromRangeEnd"
+        | "moveToRangeEnd"
+        | "customXmlInsRangeEnd"
+        | "customXmlDelRangeEnd"
+        | "customXmlMoveFromRangeEnd"
+        | "customXmlMoveToRangeEnd"
+        | "customXmlInsRangeStart"
+        | "customXmlDelRangeStart"
+        | "customXmlMoveFromRangeStart"
+        | "customXmlMoveToRangeStart"
+            if !saw_id =>
+        {
+            return Err(unsupported())
+        }
+        _ => {}
     }
     Ok(())
 }

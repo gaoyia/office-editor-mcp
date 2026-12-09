@@ -201,7 +201,8 @@ pub(super) fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error>
     if !has_geom {
         match drop_cap {
             Some("none") | Some("drop") | Some("margin") => return Ok(None),
-            None if lines.is_none() => return Err(unsupported()),
+            // Official (t504): empty framePr (no attrs) ≡ omitted on short Hello.
+            None if lines.is_none() => return Ok(None),
             _ => return Err(unsupported()),
         }
     }
@@ -734,6 +735,7 @@ pub(super) enum MixedSeg {
         w_scale_pct: u32,
         highlight: Option<[u8; 3]>,
         underline: UnderlineKind,
+        underline_color: Option<[u8; 3]>,
         strike: StrikeKind,
         outline: bool,
         run_bdr: Option<RunBorder>,
@@ -884,7 +886,9 @@ pub(super) fn paint_run_bdr(
 ) {
     // Official: solid/dash family pad=space+sz; double pad=space+3*sz;
     // triple pad=space+5*sz; thinThick/thickThin SmallGap pad=space+sz+30;
-    // thinThickThin SmallGap pad=space+sz+60 (outer = typo + 2*pad).
+    // thinThickThin SmallGap pad=space+sz+60; MediumGap 2-band pad=space+2*sz;
+    // MediumGap 3-band pad=space+3*sz; LargeGap 2-band pad=space+sz+45;
+    // LargeGap 3-band pad=space+2*sz+60 (outer = typo + 2*pad).
     let sz = bdr.sz_twip.max(1);
     let pad = match bdr.kind {
         RunBorderKind::Double => bdr.space_twip.saturating_add(sz.saturating_mul(3)),
@@ -895,6 +899,20 @@ pub(super) fn paint_run_bdr(
         RunBorderKind::ThinThickThinSmallGap => {
             bdr.space_twip.saturating_add(sz).saturating_add(60)
         }
+        RunBorderKind::ThinThickMediumGap | RunBorderKind::ThickThinMediumGap => {
+            bdr.space_twip.saturating_add(sz.saturating_mul(2))
+        }
+        RunBorderKind::ThinThickThinMediumGap => {
+            bdr.space_twip.saturating_add(sz.saturating_mul(3))
+        }
+        RunBorderKind::ThinThickLargeGap | RunBorderKind::ThickThinLargeGap => {
+            bdr.space_twip.saturating_add(sz).saturating_add(45)
+        }
+        RunBorderKind::ThinThickThinLargeGap => {
+            bdr.space_twip
+                .saturating_add(sz.saturating_mul(2))
+                .saturating_add(60)
+        }
         _ => bdr.space_twip.saturating_add(sz),
     };
     let outer_w = inner_w.saturating_add(pad.saturating_mul(2));
@@ -902,22 +920,26 @@ pub(super) fn paint_run_bdr(
     let th = sz;
     let color = bdr.color;
     // Concentric solid bands: (stroke_twip from outer). Equal-th double/triple
-    // keep gap=th; SmallGap family uses thin=15 gap=15 (measured).
-    let band_strokes: Option<&[i64]> = match bdr.kind {
-        RunBorderKind::Double => Some(&[th, th]),
-        RunBorderKind::Triple => Some(&[th, th, th]),
-        RunBorderKind::ThinThickSmallGap => Some(&[th, 15]),
-        RunBorderKind::ThickThinSmallGap => Some(&[15, th]),
-        RunBorderKind::ThinThickThinSmallGap => Some(&[15, th, 15]),
+    // keep gap=th; SmallGap family uses thin=15 gap=15; MediumGap uses
+    // thin=gap=sz/2; LargeGap uses thick=30 thin=15 gap=sz (w:sz sets gap).
+    let thin_med = (sz / 2).max(1);
+    let band: Option<(Vec<i64>, i64)> = match bdr.kind {
+        RunBorderKind::Double => Some((vec![th, th], th)),
+        RunBorderKind::Triple => Some((vec![th, th, th], th)),
+        RunBorderKind::ThinThickSmallGap => Some((vec![th, 15], 15)),
+        RunBorderKind::ThickThinSmallGap => Some((vec![15, th], 15)),
+        RunBorderKind::ThinThickThinSmallGap => Some((vec![15, th, 15], 15)),
+        RunBorderKind::ThinThickMediumGap => Some((vec![th, thin_med], thin_med)),
+        RunBorderKind::ThickThinMediumGap => Some((vec![thin_med, th], thin_med)),
+        RunBorderKind::ThinThickThinMediumGap => {
+            Some((vec![thin_med, th, thin_med], thin_med))
+        }
+        RunBorderKind::ThinThickLargeGap => Some((vec![30, 15], sz)),
+        RunBorderKind::ThickThinLargeGap => Some((vec![15, 30], sz)),
+        RunBorderKind::ThinThickThinLargeGap => Some((vec![15, 30, 15], sz)),
         _ => None,
     };
-    if let Some(strokes) = band_strokes {
-        let gap = match bdr.kind {
-            RunBorderKind::ThinThickSmallGap
-            | RunBorderKind::ThickThinSmallGap
-            | RunBorderKind::ThinThickThinSmallGap => 15i64,
-            _ => th, // double/triple: gap=sz
-        };
+    if let Some((strokes, gap)) = band {
         let mut inset = 0i64;
         for (i, &stroke) in strokes.iter().enumerate() {
             let iw = outer_w.saturating_sub(inset.saturating_mul(2));
@@ -1009,7 +1031,13 @@ fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i
         | RunBorderKind::Triple
         | RunBorderKind::ThinThickSmallGap
         | RunBorderKind::ThickThinSmallGap
-        | RunBorderKind::ThinThickThinSmallGap => None, // concentric solids above
+        | RunBorderKind::ThinThickThinSmallGap
+        | RunBorderKind::ThinThickMediumGap
+        | RunBorderKind::ThickThinMediumGap
+        | RunBorderKind::ThinThickThinMediumGap
+        | RunBorderKind::ThinThickLargeGap
+        | RunBorderKind::ThickThinLargeGap
+        | RunBorderKind::ThinThickThinLargeGap => None, // concentric solids above
     }
 }
 
@@ -1268,6 +1296,30 @@ pub(super) fn place_text_row(
         // left Hello. frame / list / hyphen stay NI.
         return Err(unsupported());
     }
+    if (line.emboss || line.imprint)
+        && (line.outline
+            || line.frame.is_some()
+            || line.list_marker.is_some()
+            || line.has_no_break_hyphen
+            || line.has_soft_hyphen
+            || line.em != EmKind::None
+            || line.highlight.is_some()
+            || line.underline != UnderlineKind::None
+            || line.strike != StrikeKind::None
+            || line.run_bdr.is_some())
+    {
+        // Official emboss/imprint measured on plain left Hello only.
+        return Err(unsupported());
+    }
+    if line.emboss && line.imprint {
+        return Err(unsupported());
+    }
+    if !line.bar_tabs_twip.is_empty()
+        && (line.frame.is_some() || line.list_marker.is_some())
+    {
+        // Official tabs bar + frame/list was not measured.
+        return Err(unsupported());
+    }
     if line.outline && matches!(line.vert_align, VertAlign::Super | VertAlign::Sub) {
         // Official outline + Super/Sub: same hollow paint at script origin.
         // Body sizes limited to the vertAlign script-shift table.
@@ -1276,6 +1328,29 @@ pub(super) fn place_text_row(
     }
     if first_typo {
         place_list_marker(page, line, typo_left, y, content_w)?;
+    }
+    if !line.bar_tabs_twip.is_empty() {
+        // Official tabs val=bar: 0.14pt black vertical rule at margin+pos.
+        // y spans para box: with before-spacing, top is still para top (y - before).
+        let adv = text_line_advance_twip(line)?;
+        let bar_top = if first_typo {
+            y.saturating_sub(line.before_twip.max(0))
+        } else {
+            y
+        };
+        let bar_bottom = y.saturating_add(adv);
+        let height = bar_bottom.saturating_sub(bar_top).max(1);
+        // 0.14pt ≈ 2.8 twips; RuleBlit .max(1)px solid at 96dpi.
+        const TAB_BAR_STROKE_TWIP: i64 = 3;
+        for &pos in &line.bar_tabs_twip {
+            page.rules.push(RuleBlit {
+                left_twip: origin_left.saturating_add(pos),
+                top_twip: bar_top,
+                width_twip: TAB_BAR_STROKE_TWIP,
+                thickness_twip: height,
+                color: [0, 0, 0],
+            });
+        }
     }
     if let Some(color) = line.shd_fill {
         let width = content_right.saturating_sub(origin_left);
@@ -1369,9 +1444,14 @@ pub(super) fn place_text_row(
                 char_spacing_twip: 0,
                 w_scale_pct: line.w_scale_pct,
                 underline: UnderlineKind::None,
+                underline_color: None,
                 strike: StrikeKind::None,
 
                 outline: false,
+
+                emboss: false,
+
+                imprint: false,
                 justify: JustifyPaint::None,
                 justify_gap_twip: 0,
                 justify_rem: 0,
@@ -1509,8 +1589,11 @@ pub(super) fn place_text_row(
         char_spacing_twip: line.char_spacing_twip,
         w_scale_pct: line.w_scale_pct,
         underline: line.underline,
+        underline_color: line.underline_color,
         strike: line.strike,
         outline: line.outline,
+        emboss: line.emboss,
+        imprint: line.imprint,
         justify,
         justify_gap_twip,
         justify_rem,
@@ -1601,9 +1684,14 @@ pub(super) fn place_em_marks(
                 char_spacing_twip: 0,
                 w_scale_pct: line.w_scale_pct,
                 underline: UnderlineKind::None,
+                underline_color: None,
                 strike: StrikeKind::None,
 
                 outline: false,
+
+                emboss: false,
+
+                imprint: false,
                 justify: JustifyPaint::None,
                 justify_gap_twip: 0,
                 justify_rem: 0,
@@ -2324,6 +2412,21 @@ pub(super) fn wrap_mixed_lines(
         return Err(unsupported());
     }
     if mixed.parts.iter().any(|part| {
+        matches!(
+            part,
+            InlinePart::Text {
+                emboss: true,
+                ..
+            } | InlinePart::Text {
+                imprint: true,
+                ..
+            }
+        )
+    }) {
+        // Official emboss/imprint on Mixed packing was not measured.
+        return Err(unsupported());
+    }
+    if mixed.parts.iter().any(|part| {
         matches!(part, InlinePart::Text { outline, .. } if *outline)
     }) {
         // Official smallCaps + outline packs as Mixed (Baseline + SameBaseline).
@@ -2549,6 +2652,7 @@ pub(super) fn wrap_mixed_lines(
                 w_scale_pct,
                 highlight,
                 underline,
+                underline_color,
                 strike,
                 outline,
                 run_bdr,
@@ -2621,6 +2725,7 @@ pub(super) fn wrap_mixed_lines(
                                 w_scale_pct: *w_scale_pct,
                                 highlight: *highlight,
                                 underline: *underline,
+                                underline_color: *underline_color,
                                 strike: *strike,
                                 outline: *outline,
                                 run_bdr: *run_bdr,
@@ -2695,6 +2800,7 @@ pub(super) fn place_mixed_line(
                 w_scale_pct,
                 highlight,
                 underline,
+                underline_color,
                 strike,
                 outline,
                 run_bdr,
@@ -2784,8 +2890,11 @@ pub(super) fn place_mixed_line(
                     char_spacing_twip: *char_spacing_twip,
                     w_scale_pct: *w_scale_pct,
                     underline: *underline,
+                    underline_color: *underline_color,
                     strike: *strike,
                     outline: *outline,
+                    emboss: false,
+                    imprint: false,
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,
@@ -2868,9 +2977,14 @@ pub(super) fn place_mixed_line(
                             char_spacing_twip: 0,
                             w_scale_pct: 100,
                             underline: UnderlineKind::None,
+                            underline_color: None,
                             strike: StrikeKind::None,
 
                             outline: false,
+
+                            emboss: false,
+
+                            imprint: false,
                             justify: JustifyPaint::None,
                             justify_gap_twip: 0,
                             justify_rem: 0,
@@ -2934,9 +3048,14 @@ pub(super) fn place_mixed_line(
                         char_spacing_twip: 0,
                         w_scale_pct: 100,
                         underline: UnderlineKind::None,
+                        underline_color: None,
                         strike: StrikeKind::None,
 
                         outline: false,
+
+                        emboss: false,
+
+                        imprint: false,
                         justify: JustifyPaint::None,
                         justify_gap_twip: 0,
                         justify_rem: 0,

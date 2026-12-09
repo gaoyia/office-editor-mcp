@@ -706,12 +706,45 @@ fn overlay_round_line(
     round: &Round,
     turned: bool,
 ) -> Result<(), Error> {
-    let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? else {
-        return Ok(());
-    };
     if round.stroke_f <= 0.0 || round.wf <= 0.0 || round.hf <= 0.0 {
         return Ok(());
     }
+    if let Some(ln) = sp_pr.child_by_local("ln") {
+        // Known dash/compound/cap/ends and thick solid algn reuse the polyline
+        // path (same invent-free patterns as ellipse/diamond). Unknown tokens
+        // still fail via parse_line_style_from_ln on connectors; here a parse
+        // miss falls through without inventing.
+        if ln_needs_styled_polyline(ln) || round.stroke_f > 2.0
+        {
+            if let Ok(Some(color)) = stroke_color(sp_pr) {
+                if let Ok(style) = parse_line_style_from_ln(ln, round.stroke_f) {
+                    let mut pts = round_outline_polyline(round, turned);
+                    if pts.len() >= 2 {
+                        let inset = ln_align_inset_px(Some(ln), round.stroke_f);
+                        if inset > 0.0 {
+                            pts = inset_closed_polyline(&pts, inset);
+                        }
+                        paint_styled_polyline(
+                            rgb,
+                            width,
+                            height,
+                            &pts,
+                            round.stroke_f,
+                            &style,
+                            color,
+                        );
+                        return Ok(());
+                    }
+                }
+            }
+            if ln_needs_styled_polyline(ln) {
+                return Ok(());
+            }
+        }
+    }
+    let Some(fill) = parse_shape_line_fill(pkg, part, sp_pr)? else {
+        return Ok(());
+    };
     let mut mask = blank_rgb_mask(width, height);
     paint_round_outline_mask(&mut mask, width, height, round, turned);
     apply_shape_line_fill(
@@ -719,6 +752,62 @@ fn overlay_round_line(
         round.hf,
     )?;
     Ok(())
+}
+
+fn round_outline_polyline(round: &Round, turned: bool) -> Vec<(f64, f64)> {
+    let x = round.xf;
+    let y = round.yf;
+    let w = round.wf;
+    let h = round.hf;
+    let r = round.radius_f.min(w * 0.5).min(h * 0.5).max(0.0);
+    if w <= 0.0 || h <= 0.0 {
+        return Vec::new();
+    }
+    let cx = x + w * 0.5;
+    let cy = y + h * 0.5;
+    let corner_steps = ((r * 0.9).clamp(8.0, 48.0) as usize).max(4);
+    let mut pts = Vec::with_capacity(corner_steps * 4 + 8);
+    let mut push = |px: f64, py: f64| {
+        let mut px = px;
+        let mut py = py;
+        if round.flip_h {
+            px = 2.0 * cx - px;
+        }
+        if round.flip_v {
+            py = 2.0 * cy - py;
+        }
+        if turned && round.ang.abs() > 1e-12 {
+            let (x2, y2) = rotate_about(px, py, cx, cy, round.ang);
+            px = x2;
+            py = y2;
+        }
+        pts.push((px, py));
+    };
+    // Clockwise from top-left arc start (left side of top edge).
+    if r <= 1e-9 {
+        push(x, y);
+        push(x + w, y);
+        push(x + w, y + h);
+        push(x, y + h);
+    } else {
+        let corners = [
+            (x + r, y + r, std::f64::consts::PI, std::f64::consts::PI * 1.5), // TL
+            (x + w - r, y + r, std::f64::consts::PI * 1.5, std::f64::consts::TAU), // TR
+            (x + w - r, y + h - r, 0.0, std::f64::consts::FRAC_PI_2), // BR
+            (x + r, y + h - r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI), // BL
+        ];
+        for (i, (ox, oy, a0, a1)) in corners.into_iter().enumerate() {
+            for s in 0..=corner_steps {
+                let t = a0 + (a1 - a0) * (s as f64) / (corner_steps as f64);
+                push(ox + r * t.cos(), oy + r * t.sin());
+            }
+            let _ = i;
+        }
+    }
+    if let Some(first) = pts.first().copied() {
+        pts.push(first);
+    }
+    pts
 }
 
 fn paint_round_outline_mask(mask: &mut [u8], width: u32, height: u32, round: &Round, turned: bool) {
@@ -1184,9 +1273,19 @@ fn paint_round(
     dpi: RenderDpi,
 ) -> Result<(), Error> {
     let effects = parse_shape_effects(pkg, part, sp_pr)?;
-    let Some(round) = round_box(pkg, part, sp, sp_pr, chain, dpi)? else {
+    let Some(mut round) = round_box(pkg, part, sp, sp_pr, chain, dpi)? else {
         return Ok(());
     };
+    // Fancy/dash/compound and thick solid outlines paint via overlay_round_line
+    // polyline (official algn=ctr expands outside the path). Clear round.stroke
+    // so stroke_round / paint_round_corners do not lay a solid inward ring under it.
+    if sp_pr
+        .child_by_local("ln")
+        .is_some_and(|ln| ln_needs_styled_polyline(ln) || round.stroke_f > 2.0)
+    {
+        round.stroke = None;
+        round.stroke_px = 0;
+    }
     if round_is_turned(&round) {
         return paint_round_turned(
             pkg, part, sp, sp_pr, rgb, bg, width, height, dpi, &round, &effects,
@@ -1940,6 +2039,8 @@ struct Round {
     stroke_px: i32,
     /// 描边宽度，单位是像素，不四舍五入。12700 EMU 是 1.333。
     stroke_f: f64,
+    /// Official `a:ln algn="in"` keeps the outer stroke edge on the path.
+    align_in: bool,
     edge_r: i32,
     edge_b: i32,
     xf: f64,
@@ -2021,6 +2122,10 @@ fn round_box(
         stroke: stroke_color(sp_pr)?,
         stroke_px: stroke_px(sp_pr, dpi),
         stroke_f: stroke_width_f(sp_pr, dpi),
+        align_in: sp_pr
+            .child_by_local("ln")
+            .and_then(|ln| ln.attr("algn"))
+            == Some("in"),
         edge_r: emu_px(ex.saturating_add(ecx), dpi),
         edge_b: emu_px(ey.saturating_add(ecy), dpi),
         xf: emu_f(ex, dpi),

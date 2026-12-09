@@ -656,9 +656,12 @@ pub(super) fn render_text_watermark(
     let mut w_scale_pct = 100u32;
     let mut highlight = None;
     let mut underline = UnderlineKind::None;
+    let mut underline_color = None;
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut emboss = false;
+    let mut imprint = false;
                 let mut run_bdr = None;
     let mut saw_rpr = false;
     for child in content.element_children() {
@@ -694,9 +697,12 @@ pub(super) fn render_text_watermark(
                                             &mut w_scale_pct,
                                             &mut highlight,
                                             &mut underline,
+                                            &mut underline_color,
                                             &mut strike,
                                             &mut em,
                                             &mut outline,
+                                            &mut emboss,
+                                            &mut imprint,
                                             &mut run_bdr,
                                             None,
                                         )?;
@@ -734,9 +740,12 @@ pub(super) fn render_text_watermark(
                                             &mut w_scale_pct,
                                             &mut highlight,
                                             &mut underline,
+                                            &mut underline_color,
                                             &mut strike,
                                             &mut em,
                                             &mut outline,
+                                            &mut emboss,
+                                            &mut imprint,
                                             &mut run_bdr,
                                             None,
                                         )?;
@@ -2536,9 +2545,14 @@ pub(super) fn push_pending_float_text(
         char_spacing_twip: line.char_spacing_twip,
         w_scale_pct: line.w_scale_pct,
         underline: UnderlineKind::None,
+        underline_color: None,
         strike: StrikeKind::None,
 
         outline: false,
+
+        emboss: false,
+
+        imprint: false,
         justify: JustifyPaint::None,
         justify_gap_twip: 0,
         justify_rem: 0,

@@ -33,6 +33,7 @@ pub(super) fn mixed_text_allows_unwrapped_float(mixed: &PendingMixed) -> Result<
                 w_scale_pct,
                 highlight,
                 underline,
+                underline_color,
                 strike,
                 ..
             } => {
@@ -48,6 +49,7 @@ pub(super) fn mixed_text_allows_unwrapped_float(mixed: &PendingMixed) -> Result<
                     || *has_soft_hyphen
                     || *w_scale_pct != 100
                     || *underline != UnderlineKind::None
+                    || underline_color.is_some()
                     || *strike != StrikeKind::None
                     || highlight.is_some()
                 {
@@ -464,9 +466,14 @@ pub(super) fn layout_special_or_tab_with_floats(
                 char_spacing_twip: 0,
                 w_scale_pct: line.w_scale_pct,
                 underline: UnderlineKind::None,
+                underline_color: None,
                 strike: StrikeKind::None,
 
                 outline: false,
+
+                emboss: false,
+
+                imprint: false,
                 justify: JustifyPaint::None,
                 justify_gap_twip: 0,
                 justify_rem: 0,
@@ -1243,8 +1250,11 @@ pub(super) fn place_table_cells(
                             char_spacing_twip: 0,
                             w_scale_pct: line.w_scale_pct,
                             underline: UnderlineKind::None,
+                            underline_color: None,
                             strike: StrikeKind::None,
                             outline: false,
+                            emboss: false,
+                            imprint: false,
                             justify,
                             justify_gap_twip,
                             justify_rem,
@@ -1665,6 +1675,91 @@ pub(super) fn parse_uchar_hex(raw: &str) -> Result<u8, Error> {
     u8::from_str_radix(s, 16).map_err(|_| unsupported())
 }
 
+/// Official ExportAsFixedFormat border themeColor (run bdr / pBdr measured):
+/// accent1..6 (+tint/shade) = scheme_slot_rgb / theme_fill_tint|shade; themeColor
+/// wins over color; dk2/lt1/lt2/hlink/folHlink == auto black; tint/shade without
+/// themeColor stay NI; themeless+themeColor NI.
+/// Official ExportAsFixedFormat `w:u` color/themeColor (measured t460u):
+/// accent1..6 (+tint/shade) paint scheme_slot_rgb / theme_fill_tint|shade;
+/// themeColor wins over color. Long-form dark1/text1→dk1, dark2/text2→dk2,
+/// light1/background1→lt1, light2/background2→lt2, hyperlink→hlink,
+/// followedHyperlink→folHlink paint scheme. Short-form dk1/dk2/lt1/lt2/hlink/
+/// folHlink inherit the run text color (tint/shade ignored). color=auto or
+/// omitted inherits. None means inherit.
+pub(super) fn resolve_underline_color(
+    color: Option<&str>,
+    theme_color: Option<&str>,
+    theme_tint: Option<&str>,
+    theme_shade: Option<&str>,
+    theme: Option<(&Package, &str)>,
+) -> Result<Option<[u8; 3]>, Error> {
+    if let Some(name) = theme_color {
+        if matches!(name, "dk1" | "dk2" | "lt1" | "lt2" | "hlink" | "folHlink") {
+            return Ok(None);
+        }
+        let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
+        let slot = match name {
+            "accent1" | "accent2" | "accent3" | "accent4" | "accent5" | "accent6" => name,
+            "dark1" | "text1" => "dk1",
+            "dark2" | "text2" => "dk2",
+            "light1" | "background1" => "lt1",
+            "light2" | "background2" => "lt2",
+            "hyperlink" => "hlink",
+            "followedHyperlink" => "folHlink",
+            _ => return Err(unsupported()),
+        };
+        let mut rgb =
+            crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported)?;
+        if let Some(raw) = theme_tint {
+            rgb = theme_fill_tint(rgb, parse_uchar_hex(raw)?);
+        } else if let Some(raw) = theme_shade {
+            rgb = theme_fill_shade(rgb, parse_uchar_hex(raw)?);
+        }
+        return Ok(Some(rgb));
+    }
+    if theme_tint.is_some() || theme_shade.is_some() {
+        return Err(unsupported());
+    }
+    match color {
+        None => Ok(None),
+        Some(raw) if raw.eq_ignore_ascii_case("auto") => Ok(None),
+        Some(raw) => Ok(Some(parse_rgb_hex(raw)?)),
+    }
+}
+
+pub(super) fn resolve_border_color(
+    color: Option<&str>,
+    theme_color: Option<&str>,
+    theme_tint: Option<&str>,
+    theme_shade: Option<&str>,
+    theme: Option<(&Package, &str)>,
+) -> Result<[u8; 3], Error> {
+    if let Some(name) = theme_color {
+        let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
+        let slot = theme_fill_slot(name).ok_or_else(unsupported)?;
+        let mut rgb = if matches!(slot, "dk2" | "lt1" | "lt2" | "hlink" | "folHlink") {
+            [0_u8, 0, 0]
+        } else {
+            crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot).ok_or_else(unsupported)?
+        };
+        if let Some(raw) = theme_tint {
+            rgb = theme_fill_tint(rgb, parse_uchar_hex(raw)?);
+        } else if let Some(raw) = theme_shade {
+            rgb = theme_fill_shade(rgb, parse_uchar_hex(raw)?);
+        }
+        return Ok(rgb);
+    }
+    if theme_tint.is_some() || theme_shade.is_some() {
+        return Err(unsupported());
+    }
+    let color_raw = color.unwrap_or("auto");
+    if color_raw.eq_ignore_ascii_case("auto") {
+        Ok([0, 0, 0])
+    } else {
+        parse_rgb_hex(color_raw)
+    }
+}
+
 /// Exact rational a/b in lowest terms, denominator > 0.
 #[derive(Clone, Copy)]
 pub(super) struct Frac {
@@ -1905,42 +2000,88 @@ pub(super) fn parse_style_fill(pkg: &Package, doc_part: &str, shd: &Element) -> 
     }
 }
 
-pub(super) fn parse_border_edge(el: &Element) -> Result<BorderEdge, Error> {
-    if attr_has_theme(el) {
+pub(super) fn parse_border_edge(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<BorderEdge, Error> {
+    // Official ExportAsFixedFormat tblBorders/tcBorders: same themeColor +
+    // thick|outset|inset≡single contract as run bdr / pBdr / pgBorders
+    // (measured t457u zero-pixel theme↔hex / thick↔single).
+    let mut val = None;
+    let mut color = None;
+    let mut theme_color = None;
+    let mut theme_tint = None;
+    let mut theme_shade = None;
+    let mut sz = None;
+    let mut space = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "color" => color = Some(value.as_str()),
+            "themeColor" => theme_color = Some(value.as_str()),
+            "themeTint" => theme_tint = Some(value.as_str()),
+            "themeShade" => theme_shade = Some(value.as_str()),
+            "sz" => sz = Some(value.as_str()),
+            "space" => space = Some(value.as_str()),
+            // Official ExportAsFixedFormat (t461u): shadow=0|false|off ≡ omitted
+            // (zero-px on run bdr / pBdr / pgBorders / tblBorders). shadow=1|true|on
+            // paints a drop shadow → stay NI. frame=0|1|false|true|off|on ≡ omitted
+            // on the same measured Hello fixtures (zero-px); accept all as no-op.
+            "shadow" => match value.as_str() {
+                "0" | "false" | "off" => {}
+                _ => return Err(unsupported()),
+            },
+            "frame" => match value.as_str() {
+                "0" | "1" | "false" | "true" | "off" | "on" => {}
+                _ => return Err(unsupported()),
+            },
+            _ => return Err(unsupported()),
+        }
+    }
+    let val = val.unwrap_or("nil");
+    if val == "nil" || val == "none" {
+        if color.is_some()
+            || theme_color.is_some()
+            || theme_tint.is_some()
+            || theme_shade.is_some()
+            || sz.is_some()
+            || space.is_some()
+        {
+            return Err(unsupported());
+        }
+        return Ok(BorderEdge::off());
+    }
+    if !matches!(val, "single" | "thick" | "outset" | "inset") {
         return Err(unsupported());
     }
-    let val = el.attr_local("val").unwrap_or("nil");
-    match val {
-        "nil" | "none" => Ok(BorderEdge::off()),
-        "single" => {
-            let color = el.attr_local("color").unwrap_or("auto");
-            let rgb = if color.eq_ignore_ascii_case("auto") || color.eq_ignore_ascii_case("000000")
-            {
-                [0, 0, 0]
-            } else {
-                parse_rgb_hex(color)?
-            };
-            let sz = el.attr_local("sz").unwrap_or("4");
-            let sz_eighths: i64 = sz.parse().map_err(|_| unsupported())?;
-            // Official 96 dpi single borders at sz=4 (1/2 pt) and sz=6 (3/4 pt)
-            // are both ~1 px. Thickness beyond the 1 px line is table-line AA
-            // and is not invented.
-            if sz_eighths <= 0 {
-                return Err(unsupported());
-            }
-            Ok(BorderEdge {
-                on: true,
-                color: rgb,
-            })
-        }
-        _ => Err(unsupported()),
+    let sz_raw = sz.unwrap_or("4");
+    let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
+    // Official 96 dpi single/thick/outset/inset at sz=4 (1/2 pt) and sz=6
+    // (3/4 pt) are both ~1 px. Thickness beyond the 1 px line is table-line
+    // AA and is not invented.
+    if sz_eighths <= 0 {
+        return Err(unsupported());
     }
+    if let Some(raw) = space {
+        let space_pt: i64 = raw.parse().map_err(|_| unsupported())?;
+        if space_pt < 0 {
+            return Err(unsupported());
+        }
+    }
+    let rgb = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
+    Ok(BorderEdge {
+        on: true,
+        color: rgb,
+    })
 }
 
-pub(super) fn parse_border_set(el: &Element) -> Result<BorderSet, Error> {
+pub(super) fn parse_border_set(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<BorderSet, Error> {
     let mut set = BorderSet::all_off();
     for b in el.element_children() {
-        let edge = parse_border_edge(b)?;
+        let edge = parse_border_edge(b, theme)?;
         match b.local_name() {
             "top" => set.top = edge,
             "left" | "start" => set.left = edge,
@@ -1978,9 +2119,12 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
     let mut w_scale_pct = 100u32;
     let mut highlight = None;
     let mut underline = UnderlineKind::None;
+    let mut underline_color = None;
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut emboss = false;
+    let mut imprint = false;
                 let mut run_bdr = None;
     parse_plain_rpr(
         rpr,
@@ -2002,9 +2146,12 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         &mut w_scale_pct,
         &mut highlight,
         &mut underline,
+        &mut underline_color,
         &mut strike,
         &mut em,
         &mut outline,
+        &mut emboss,
+        &mut imprint,
         &mut run_bdr,
         None,
     )?;
@@ -2018,6 +2165,10 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         || underline != UnderlineKind::None
         || strike != StrikeKind::None
         || em != EmKind::None
+        || outline
+        || emboss
+        || imprint
+        || run_bdr.is_some()
         || fonts.cs_on
     {
         return Err(unsupported());
@@ -2060,6 +2211,12 @@ pub(super) fn parse_style_ppr_jc(ppr: &Element, bits: &mut CellStyleBits) -> Res
 pub(super) fn parse_jc_val(val: &str) -> Result<AlignPara, Error> {
     match val {
         "left" | "start" => Ok(AlignPara::Left),
+        // Official ExportAsFixedFormat (t466u/t467u): medium/low/highKashida
+        // and thaiDistribute on short Latin Hello are zero-px vs left; map to
+        // Left, no invent.
+        "mediumKashida" | "lowKashida" | "highKashida" | "thaiDistribute" => {
+            Ok(AlignPara::Left)
+        }
         "center" => Ok(AlignPara::Center),
         "right" | "end" => Ok(AlignPara::Right),
         "both" => Ok(AlignPara::Both),
@@ -2082,7 +2239,7 @@ pub(super) fn apply_style_pr(
                 match p.local_name() {
                     "tblBorders" => {
                         if let Some(slot) = borders.as_mut() {
-                            **slot = Some(parse_border_set(p)?);
+                            **slot = Some(parse_border_set(p, Some((pkg, doc_part)))?);
                         }
                     }
                     "shd" => {
@@ -2114,10 +2271,10 @@ pub(super) fn apply_style_pr(
                         }
                     }
                     "tcBorders" => {
-                        // 条件单元格边框本切片不画，避免假称完整；有 theme 时仍 NI。
-                        if p.element_children().any(attr_has_theme) {
-                            return Err(unsupported());
-                        }
+                        // 条件单元格边框本切片不画，避免假称完整。Direct
+                        // tblBorders/tcBorders theme is unlocked via
+                        // parse_border_edge; style tcBorders stay unpainted.
+                        let _ = p;
                     }
                     "tcW" | "tcMar" | "vAlign" | "cnfStyle" | "gridSpan" | "vMerge" | "noWrap"
                     | "textDirection" | "tcFitText" | "hideMark" => {}
@@ -2163,7 +2320,7 @@ pub(super) fn apply_table_style_el(
                             }
                             def.col_band_size = n;
                         }
-                        "tblBorders" => def.borders = Some(parse_border_set(p)?),
+                        "tblBorders" => def.borders = Some(parse_border_set(p, Some((pkg, doc_part)))?),
                         "shd" => def.whole.fill = parse_style_fill(pkg, doc_part, p)?,
                         _ => {}
                     }
@@ -2510,17 +2667,63 @@ pub(super) fn row_span_height(row_heights: &[i64], r0: usize, r1: usize) -> Resu
 
 pub(super) const MAX_TABLE_NEST: u32 = 10;
 
-pub(super) fn parse_cell_borders(el: &Element) -> Result<CellBorderSides, Error> {
+/// Official ExportAsFixedFormat (t495): `tcBorders` edge `val=none` with
+/// `sz=0 space=0 color=auto` is typo-identical to omitted (inherit tblBorders).
+/// Bare `nil`/`none` still mean off (suppress). Other attr mixes stay NI.
+pub(super) fn tc_border_none_sz0_inherit(el: &Element) -> bool {
+    let mut val = None;
+    let mut sz = None;
+    let mut space = None;
+    let mut color = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "val" => val = Some(value.as_str()),
+            "sz" => sz = Some(value.as_str()),
+            "space" => space = Some(value.as_str()),
+            "color" => color = Some(value.as_str()),
+            _ => return false,
+        }
+    }
+    val == Some("none")
+        && sz == Some("0")
+        && space == Some("0")
+        && color == Some("auto")
+}
+
+pub(super) fn parse_cell_borders(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<CellBorderSides, Error> {
     let mut sides = CellBorderSides::default();
     for c in el.element_children() {
         match c.local_name() {
-            "top" => sides.top = Some(parse_border_edge(c)?),
-            "left" | "start" => sides.left = Some(parse_border_edge(c)?),
-            "bottom" => sides.bottom = Some(parse_border_edge(c)?),
-            "right" | "end" => sides.right = Some(parse_border_edge(c)?),
+            "top" => {
+                if !tc_border_none_sz0_inherit(c) {
+                    sides.top = Some(parse_border_edge(c, theme)?);
+                }
+            }
+            "left" | "start" => {
+                if !tc_border_none_sz0_inherit(c) {
+                    sides.left = Some(parse_border_edge(c, theme)?);
+                }
+            }
+            "bottom" => {
+                if !tc_border_none_sz0_inherit(c) {
+                    sides.bottom = Some(parse_border_edge(c, theme)?);
+                }
+            }
+            "right" | "end" => {
+                if !tc_border_none_sz0_inherit(c) {
+                    sides.right = Some(parse_border_edge(c, theme)?);
+                }
+            }
             "insideH" | "insideV" => {
                 // 格内内框不是正交四边；官方未单独测量开边，开则仍 NI，nil/none 忽略。
-                if parse_border_edge(c)?.on {
+                // Official (t495): none sz=0 space=0 color=auto ≡ omitted.
+                if tc_border_none_sz0_inherit(c) {
+                    continue;
+                }
+                if parse_border_edge(c, theme)?.on {
                     return Err(unsupported());
                 }
             }

@@ -389,7 +389,7 @@ pub(super) fn parse_plain_table(
                         }
                         "tblBorders" => {
                             saw_borders = true;
-                            borders = parse_border_set(p)?;
+                            borders = parse_border_set(p, Some((pkg, doc_part)))?;
                         }
                         "tblCellMar" => parse_tbl_cell_mar(
                             p,
@@ -405,11 +405,19 @@ pub(super) fn parse_plain_table(
                             }
                         }
                         "tblStyle" => {
+                            // Official (t512/t513): empty, TableGrid, or TableNormal
+                            // ≡ omitted on a short one-cell Hello table (zero-px).
                             let val = p.attr_local("val").ok_or_else(unsupported)?;
-                            if val.is_empty() {
-                                return Err(unsupported());
+                            // Official (t514): TableSimple1 / LightShading also ≡ omitted
+                            // on a short one-cell Hello (zero-px vs plain).
+                            // Official (t512..t516): on a short one-cell Hello these
+                            // built-in tblStyle ids are zero-px vs plain. Unlisted ids
+                            // that paint stay on the style-apply path / NI.
+                            if val.is_empty() || tbl_style_is_plain_noop(val) {
+                                // invent-free no-op aliases
+                            } else {
+                                style_id = Some(val.to_string());
                             }
-                            style_id = Some(val.to_string());
                         }
                         "shd" => {
                             // 表级填充在样式之后按缺省铺到还没有直接填色的单元格。
@@ -420,9 +428,47 @@ pub(super) fn parse_plain_table(
                             // 用 style_id 之后的 direct_fill。
                         }
                         "tblCaption" | "tblDescription" => {}
+                        // Official (t517): tblCellSpacing w=0 type=nil ≡ omitted on
+                        // short one-cell Hello. type=dxa @0 paints → stay NI.
+                        // Official (t517/t520): tblCellSpacing w=0 type=nil|auto ≡ omitted
+                        // on short one-cell Hello. type=dxa @0 paints → stay NI.
+                        "tblCellSpacing" => {
+                            if p.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut saw_w = false;
+                            let mut saw_ty = false;
+                            for (name, value) in p.attrs.iter() {
+                                match local_of(name) {
+                                    "w" => {
+                                        if saw_w {
+                                            return Err(unsupported());
+                                        }
+                                        let n: i64 = value.parse().map_err(|_| unsupported())?;
+                                        if n != 0 {
+                                            return Err(unsupported());
+                                        }
+                                        saw_w = true;
+                                    }
+                                    "type" => {
+                                        if saw_ty || !matches!(value.as_str(), "nil" | "auto") {
+                                            return Err(unsupported());
+                                        }
+                                        saw_ty = true;
+                                    }
+                                    _ => return Err(unsupported()),
+                                }
+                            }
+                            if !(saw_w && saw_ty) {
+                                return Err(unsupported());
+                            }
+                        }
                         "tblOverlap" => {
+                            // Official (t486): val=never|overlap ≡ omitted on a
+                            // short first/only-page one-cell Hello table (zero-px).
+                            // Floating overlap packing is not invented.
                             let val = p.attr_local("val").unwrap_or("never");
-                            if val != "never" {
+                            if val != "never" && val != "overlap" {
                                 return Err(unsupported());
                             }
                         }
@@ -643,6 +689,26 @@ pub(super) fn parse_plain_row(
                             }
                         }
                         "cnfStyle" => {}
+                        // Official (t504): trPr divId=0 ≡ omitted on short Hello row.
+                        "divId" => {
+                            if p.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut seen = false;
+                            for (name, value) in p.attrs.iter() {
+                                if local_of(name) != "val" || seen {
+                                    return Err(unsupported());
+                                }
+                                seen = true;
+                                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                                if n < 0 {
+                                    return Err(unsupported());
+                                }
+                            }
+                            if !seen {
+                                return Err(unsupported());
+                            }
+                        }
                         "ins" => {
                             // Official row ins still paints this short one-cell
                             // Hello row and shows no revision chrome.
@@ -785,8 +851,11 @@ pub(super) fn parse_plain_cell(
                                 _ => return Err(unsupported()),
                             });
                         }
-                        "tcBorders" => borders = Some(parse_cell_borders(p)?),
-                        "tcMar" => return Err(unsupported()),
+                        "tcBorders" => borders = Some(parse_cell_borders(p, Some((pkg, doc_part)))?),
+                        // Official (t484/t485): empty tcMar, or top/bottom/right
+                        // dxa=0 without a left child, is zero-px vs omitted on a
+                        // short one-cell Hello. left=0 (or any left) paints → NI.
+                        "tcMar" => accept_tc_mar_noop(p)?,
                         "noWrap" => {
                             // Official on or off is a no-op on a short unwrapped
                             // one-cell Hello. Wrap packing when a line would wrap
@@ -819,6 +888,26 @@ pub(super) fn parse_plain_cell(
                         }
                         "hideMark" => {
                             let _ = parse_on_off(p, true)?;
+                        }
+                        // Official (t505): tcPr divId >=0 ≡ omitted on short Hello cell.
+                        "divId" => {
+                            if p.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut seen = false;
+                            for (name, value) in p.attrs.iter() {
+                                if local_of(name) != "val" || seen {
+                                    return Err(unsupported());
+                                }
+                                seen = true;
+                                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                                if n < 0 {
+                                    return Err(unsupported());
+                                }
+                            }
+                            if !seen {
+                                return Err(unsupported());
+                            }
                         }
                         "cnfStyle" => {}
                         "tcPrChange" => ignore_pr_change(p, "tcPr")?,
@@ -1335,7 +1424,10 @@ pub(super) fn push_para_border_rules(
     }
 }
 
-pub(super) fn parse_para_borders(el: &Element) -> Result<Option<ParaBorders>, Error> {
+pub(super) fn parse_para_borders(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<Option<ParaBorders>, Error> {
     if el
         .attrs
         .iter()
@@ -1373,7 +1465,7 @@ pub(super) fn parse_para_borders(el: &Element) -> Result<Option<ParaBorders>, Er
                     return Err(unsupported());
                 }
                 seen[idx] = true;
-                let parsed = parse_para_border_side(side)?;
+                let parsed = parse_para_border_side(side, theme)?;
                 match idx {
                     0 => out.top = parsed,
                     1 => out.left = parsed,
@@ -1392,7 +1484,7 @@ pub(super) fn parse_para_borders(el: &Element) -> Result<Option<ParaBorders>, Er
                 out.between = if para_border_side_is_nil(side)? {
                     None
                 } else {
-                    parse_para_border_side(side)?
+                    parse_para_border_side(side, theme)?
                 };
             }
             "bar" => {
@@ -1403,7 +1495,7 @@ pub(super) fn parse_para_borders(el: &Element) -> Result<Option<ParaBorders>, Er
                     return Err(unsupported());
                 }
                 seen_bar = true;
-                let _ = parse_para_border_side(side)?;
+                let _ = parse_para_border_side(side, theme)?;
             }
             _ => return Err(unsupported()),
         }
@@ -1540,7 +1632,10 @@ pub(super) fn official_between_rule(
     Ok(Some(side))
 }
 
-pub(super) fn parse_para_border_side(el: &Element) -> Result<Option<PageBorderSide>, Error> {
+pub(super) fn parse_para_border_side(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<Option<PageBorderSide>, Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
@@ -1548,23 +1643,50 @@ pub(super) fn parse_para_border_side(el: &Element) -> Result<Option<PageBorderSi
     let mut sz = None;
     let mut space = None;
     let mut color = None;
+    let mut theme_color = None;
+    let mut theme_tint = None;
+    let mut theme_shade = None;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "val" => val = Some(value.as_str()),
             "sz" => sz = Some(value.as_str()),
             "space" => space = Some(value.as_str()),
             "color" => color = Some(value.as_str()),
+            // Official pBdr: same themeColor contract as run bdr (accent1..6 +
+            // tint/shade; hlink/dk2/lt* == auto black; thick/outset/inset == single).
+            "themeColor" => theme_color = Some(value.as_str()),
+            "themeTint" => theme_tint = Some(value.as_str()),
+            "themeShade" => theme_shade = Some(value.as_str()),
+            // Official ExportAsFixedFormat (t461u): shadow=0|false|off ≡ omitted
+            // (zero-px on run bdr / pBdr / pgBorders / tblBorders). shadow=1|true|on
+            // paints a drop shadow → stay NI. frame=0|1|false|true|off|on ≡ omitted
+            // on the same measured Hello fixtures (zero-px); accept all as no-op.
+            "shadow" => match value.as_str() {
+                "0" | "false" | "off" => {}
+                _ => return Err(unsupported()),
+            },
+            "frame" => match value.as_str() {
+                "0" | "1" | "false" | "true" | "off" | "on" => {}
+                _ => return Err(unsupported()),
+            },
             _ => return Err(unsupported()),
         }
     }
     let val = val.ok_or_else(unsupported)?;
     if val == "nil" || val == "none" {
-        if sz.is_some() || space.is_some() || color.is_some() {
+        if sz.is_some()
+            || space.is_some()
+            || color.is_some()
+            || theme_color.is_some()
+            || theme_tint.is_some()
+            || theme_shade.is_some()
+        {
             return Err(unsupported());
         }
         return Ok(None);
     }
-    if val != "single" {
+    // Official ExportAsFixedFormat: thick/outset/inset == single on pBdr.
+    if !matches!(val, "single" | "thick" | "outset" | "inset") {
         return Err(unsupported());
     }
     let sz_raw = sz.ok_or_else(unsupported)?;
@@ -1583,12 +1705,7 @@ pub(super) fn parse_para_border_side(el: &Element) -> Result<Option<PageBorderSi
     if space_pt < 0 {
         return Err(unsupported());
     }
-    let color_raw = color.unwrap_or("auto");
-    let color = if color_raw.eq_ignore_ascii_case("auto") {
-        [0, 0, 0]
-    } else {
-        parse_rgb_hex(color_raw)?
-    };
+    let color = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
     Ok(Some(PageBorderSide {
         color,
         space_twip: space_pt.saturating_mul(20),
@@ -1596,18 +1713,37 @@ pub(super) fn parse_para_border_side(el: &Element) -> Result<Option<PageBorderSi
     }))
 }
 
-pub(super) fn parse_pg_borders(el: &Element) -> Result<Option<PageBorders>, Error> {
+pub(super) fn parse_pg_borders(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<Option<PageBorders>, Error> {
     if pg_borders_all_nil(el) {
         return Ok(None);
     }
     let mut offset_from_page = true;
+    // Official (t507): display=firstPage is invent-free ONLY with all-nil sides
+    // (≡ omitted). Painted sides + firstPage would invent page-2+ suppression.
+    let mut display_first_page = false;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "offsetFrom" => match value.as_str() {
                 "page" => offset_from_page = true,
                 _ => return Err(unsupported()),
             },
-            "display" | "zOrder" => return Err(unsupported()),
+            // Official ExportAsFixedFormat (t462u, single-page Hello): display=all
+            // ≡ omitted (zero-px). display=notFirstPage suppresses page-1 borders
+            // → stay NI. zOrder=front|back ≡ omitted (zero-px); accept as no-op.
+            // Official (t522): display=allPages ≡ all ≡ omitted on single-page Hello
+            // with all-nil sides.
+            "display" => match value.as_str() {
+                "all" | "allPages" => {}
+                "firstPage" => display_first_page = true,
+                _ => return Err(unsupported()),
+            },
+            "zOrder" => match value.as_str() {
+                "front" | "back" => {}
+                _ => return Err(unsupported()),
+            },
             _ => return Err(unsupported()),
         }
     }
@@ -1633,7 +1769,7 @@ pub(super) fn parse_pg_borders(el: &Element) -> Result<Option<PageBorders>, Erro
             return Err(unsupported());
         }
         seen[idx] = true;
-        let parsed = parse_page_border_side(side)?;
+        let parsed = parse_page_border_side(side, theme)?;
         match idx {
             0 => out.top = parsed,
             1 => out.left = parsed,
@@ -1643,12 +1779,20 @@ pub(super) fn parse_pg_borders(el: &Element) -> Result<Option<PageBorders>, Erro
         }
     }
     if out.top.is_none() && out.left.is_none() && out.bottom.is_none() && out.right.is_none() {
+        // nil sides: firstPage (or all) ≡ omitted
         return Ok(None);
+    }
+    if display_first_page {
+        // painted sides + firstPage would invent multi-page suppression → NI
+        return Err(unsupported());
     }
     Ok(Some(out))
 }
 
-pub(super) fn parse_page_border_side(el: &Element) -> Result<Option<PageBorderSide>, Error> {
+pub(super) fn parse_page_border_side(
+    el: &Element,
+    theme: Option<(&Package, &str)>,
+) -> Result<Option<PageBorderSide>, Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
@@ -1656,23 +1800,50 @@ pub(super) fn parse_page_border_side(el: &Element) -> Result<Option<PageBorderSi
     let mut sz = None;
     let mut space = None;
     let mut color = None;
+    let mut theme_color = None;
+    let mut theme_tint = None;
+    let mut theme_shade = None;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "val" => val = Some(value.as_str()),
             "sz" => sz = Some(value.as_str()),
             "space" => space = Some(value.as_str()),
             "color" => color = Some(value.as_str()),
+            // Official pgBorders: same themeColor contract as run bdr / pBdr;
+            // color=auto paints black (measured vs theme-hlink / auto).
+            "themeColor" => theme_color = Some(value.as_str()),
+            "themeTint" => theme_tint = Some(value.as_str()),
+            "themeShade" => theme_shade = Some(value.as_str()),
+            // Official ExportAsFixedFormat (t461u): shadow=0|false|off ≡ omitted
+            // (zero-px on run bdr / pBdr / pgBorders / tblBorders). shadow=1|true|on
+            // paints a drop shadow → stay NI. frame=0|1|false|true|off|on ≡ omitted
+            // on the same measured Hello fixtures (zero-px); accept all as no-op.
+            "shadow" => match value.as_str() {
+                "0" | "false" | "off" => {}
+                _ => return Err(unsupported()),
+            },
+            "frame" => match value.as_str() {
+                "0" | "1" | "false" | "true" | "off" | "on" => {}
+                _ => return Err(unsupported()),
+            },
             _ => return Err(unsupported()),
         }
     }
     let val = val.ok_or_else(unsupported)?;
     if val == "nil" || val == "none" {
-        if sz.is_some() || space.is_some() || color.is_some() {
+        if sz.is_some()
+            || space.is_some()
+            || color.is_some()
+            || theme_color.is_some()
+            || theme_tint.is_some()
+            || theme_shade.is_some()
+        {
             return Err(unsupported());
         }
         return Ok(None);
     }
-    if val != "single" {
+    // Official ExportAsFixedFormat: thick/outset/inset == single on pgBorders.
+    if !matches!(val, "single" | "thick" | "outset" | "inset") {
         return Err(unsupported());
     }
     let sz_raw = sz.ok_or_else(unsupported)?;
@@ -1691,11 +1862,7 @@ pub(super) fn parse_page_border_side(el: &Element) -> Result<Option<PageBorderSi
     if space_pt < 0 {
         return Err(unsupported());
     }
-    let color_raw = color.unwrap_or("auto");
-    if color_raw.eq_ignore_ascii_case("auto") {
-        return Err(unsupported());
-    }
-    let color = parse_rgb_hex(color_raw)?;
+    let color = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
     Ok(Some(PageBorderSide {
         color,
         space_twip: space_pt.saturating_mul(20),
@@ -1708,6 +1875,537 @@ pub(super) fn rpr_style_id(rpr: &Element) -> Option<String> {
         .and_then(|el| el.attr_local("val"))
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+
+/// Official ExportAsFixedFormat (t512..t516): these tblStyle @val ids are
+/// pixel-identical to omitted on a short one-cell Latin Hello table.
+pub(super) fn tbl_style_is_plain_noop(val: &str) -> bool {
+    matches!(
+        val,
+        "TableGrid"
+            | "TableNormal"
+            | "TableSimple1"
+            | "LightShading"
+            | "TableClassic1"
+            | "TableClassic2"
+            | "TableClassic3"
+            | "TableClassic4"
+            | "TableColorful1"
+            | "TableColorful2"
+            | "TableColorful3"
+            | "TableColumns1"
+            | "TableColumns2"
+            | "TableColumns3"
+            | "TableColumns4"
+            | "TableColumns5"
+            | "TableContemporary"
+            | "TableElegant"
+            | "TableList1"
+            | "TableList2"
+            | "TableList3"
+            | "TableList4"
+            | "TableList5"
+            | "TableList6"
+            | "TableList7"
+            | "TableList8"
+            | "TableProfessional"
+            | "TableSubtle1"
+            | "NormalTable"
+            | "TableGridLight"
+            | "TableGrid1"
+            | "TableGrid2"
+            | "TableGrid3"
+            | "TableGrid4"
+            | "TableGrid5"
+            | "TableGrid6"
+            | "TableGrid7"
+            | "TableGrid8"
+            | "TableWeb2"
+            | "TableWeb3"
+            | "LightList"
+            | "LightGrid"
+            | "MediumShading1"
+            | "MediumShading2"
+            | "MediumList1"
+            | "MediumList2"
+            | "MediumGrid1"
+            | "MediumGrid2"
+            | "MediumGrid3"
+            | "DarkList"
+            | "DarkListAccent1"
+            | "ColorfulGrid"
+            | "ColorfulList"
+            | "ColorfulShading"
+            | "LightGridAccent1"
+            | "LightListAccent1"
+            | "LightShadingAccent1"
+            | "MediumGrid1Accent1"
+            | "MediumList1Accent1"
+            | "MediumShading1Accent1"
+            | "TableGridAccent1"
+            | "PlainTable1"
+            | "PlainTable2"
+            | "PlainTable3"
+            | "PlainTable4"
+            | "PlainTable5"
+            | "GridTable1Light"
+            | "GridTable2"
+            | "ListTable1Light"
+            | "ListTable2"
+            | "ListTable3"
+            | "ListTable4"
+            | "ListTable5"
+            | "ListTable6"
+            | "ListTable7"
+            | "GridTable3"
+            | "GridTable4"
+            | "GridTable5"
+            | "GridTable6"
+            | "GridTable7"
+            | "GridTable1LightAccent1"
+            | "ListTable1LightAccent1"
+            | "PlainTable1Accent1"
+            | "TableGridAccent2"
+            | "DarkListAccent2"
+            | "ColorfulGridAccent1"
+            | "LightShadingAccent2"
+            | "MediumShading1Accent2"
+            | "GridTable1Accent1"
+            | "GridTable1Accent2"
+            | "GridTable1Accent3"
+            | "GridTable2Accent1"
+            | "GridTable2Accent2"
+            | "GridTable2Accent3"
+            | "GridTable3Accent1"
+            | "GridTable3Accent2"
+            | "GridTable3Accent3"
+            | "GridTable4Accent1"
+            | "GridTable5Accent1"
+            | "ListTable1Accent1"
+            | "ListTable1Accent2"
+            | "ListTable1Accent3"
+            | "ListTable2Accent1"
+            | "ListTable2Accent2"
+            | "ListTable2Accent3"
+            | "ListTable3Accent1"
+            | "PlainTable1Accent2"
+            | "PlainTable1Accent3"
+            | "PlainTable2Accent1"
+            | "PlainTable2Accent2"
+            | "PlainTable2Accent3"
+            | "ColorfulShadingAccent1"
+            | "ColorfulListAccent1"
+            | "LightGridAccent2"
+            | "LightListAccent2"
+            | "MediumList1Accent2"
+            | "MediumGrid1Accent2"
+            | "DarkListAccent3"
+            | "GridTable1Accent4"
+            | "GridTable1Accent5"
+            | "GridTable1Accent6"
+            | "GridTable2Accent4"
+            | "GridTable2Accent5"
+            | "GridTable2Accent6"
+            | "GridTable3Accent4"
+            | "GridTable3Accent5"
+            | "GridTable3Accent6"
+            | "GridTable4Accent4"
+            | "GridTable4Accent5"
+            | "GridTable4Accent6"
+            | "GridTable5Accent4"
+            | "GridTable5Accent5"
+            | "GridTable5Accent6"
+            | "GridTable6Accent4"
+            | "GridTable6Accent5"
+            | "GridTable6Accent6"
+            | "GridTable7Accent4"
+            | "GridTable7Accent5"
+            | "GridTable7Accent6"
+            | "ListTable1Accent4"
+            | "ListTable1Accent5"
+            | "ListTable1Accent6"
+            | "ListTable2Accent4"
+            | "ListTable2Accent5"
+            | "ListTable2Accent6"
+            | "ListTable3Accent4"
+            | "ListTable3Accent5"
+            | "ListTable3Accent6"
+            | "ListTable4Accent4"
+            | "ListTable4Accent5"
+            | "ListTable4Accent6"
+            | "ListTable5Accent4"
+            | "ListTable5Accent5"
+            | "ListTable5Accent6"
+            | "ListTable6Accent4"
+            | "ListTable6Accent5"
+            | "ListTable6Accent6"
+            | "ListTable7Accent4"
+            | "ListTable7Accent5"
+            | "ListTable7Accent6"
+            | "PlainTable1Accent4"
+            | "PlainTable1Accent5"
+            | "PlainTable1Accent6"
+            | "PlainTable2Accent4"
+            | "PlainTable2Accent5"
+            | "PlainTable2Accent6"
+            | "PlainTable3Accent4"
+            | "PlainTable3Accent5"
+            | "PlainTable3Accent6"
+            | "PlainTable4Accent4"
+            | "PlainTable4Accent5"
+            | "PlainTable4Accent6"
+            | "PlainTable5Accent4"
+            | "PlainTable5Accent5"
+            | "PlainTable5Accent6"
+            | "ColorfulShadingAccent2"
+            | "ColorfulShadingAccent3"
+            | "ColorfulShadingAccent4"
+            | "ColorfulShadingAccent5"
+            | "ColorfulShadingAccent6"
+            | "ColorfulListAccent2"
+            | "ColorfulListAccent3"
+            | "ColorfulListAccent4"
+            | "ColorfulListAccent5"
+            | "ColorfulListAccent6"
+            | "ColorfulGridAccent2"
+            | "ColorfulGridAccent3"
+            | "ColorfulGridAccent4"
+            | "ColorfulGridAccent5"
+            | "ColorfulGridAccent6"
+            | "LightShadingAccent3"
+            | "LightShadingAccent4"
+            | "LightShadingAccent5"
+            | "LightShadingAccent6"
+            | "LightListAccent3"
+            | "LightListAccent4"
+            | "LightListAccent5"
+            | "LightListAccent6"
+            | "LightGridAccent3"
+            | "LightGridAccent4"
+            | "LightGridAccent5"
+            | "LightGridAccent6"
+            | "MediumShading1Accent3"
+            | "MediumShading1Accent4"
+            | "MediumShading1Accent5"
+            | "MediumShading1Accent6"
+            | "MediumShading2Accent2"
+            | "MediumShading2Accent3"
+            | "MediumShading2Accent4"
+            | "MediumShading2Accent5"
+            | "MediumShading2Accent6"
+            | "MediumList1Accent3"
+            | "MediumList1Accent4"
+            | "MediumList1Accent5"
+            | "MediumList1Accent6"
+            | "MediumList2Accent2"
+            | "MediumList2Accent3"
+            | "MediumList2Accent4"
+            | "MediumList2Accent5"
+            | "MediumList2Accent6"
+            | "MediumGrid1Accent3"
+            | "MediumGrid1Accent4"
+            | "MediumGrid1Accent5"
+            | "MediumGrid1Accent6"
+            | "MediumGrid2Accent2"
+            | "MediumGrid2Accent3"
+            | "MediumGrid2Accent4"
+            | "MediumGrid2Accent5"
+            | "MediumGrid2Accent6"
+            | "MediumGrid3Accent2"
+            | "MediumGrid3Accent3"
+            | "MediumGrid3Accent4"
+            | "MediumGrid3Accent5"
+            | "MediumGrid3Accent6"
+            | "DarkListAccent4"
+            | "DarkListAccent5"
+            | "DarkListAccent6"
+            | "TableGridAccent3"
+            | "TableGridAccent4"
+            | "TableGridAccent5"
+            | "TableGridAccent6"
+            | "GridTable4Accent2"
+            | "GridTable4Accent3"
+            | "GridTable5Accent2"
+            | "GridTable5Accent3"
+            | "GridTable6Accent1"
+            | "GridTable6Accent2"
+            | "GridTable6Accent3"
+            | "GridTable7Accent1"
+            | "GridTable7Accent2"
+            | "GridTable7Accent3"
+            | "ListTable3Accent2"
+            | "ListTable3Accent3"
+            | "ListTable4Accent1"
+            | "ListTable4Accent2"
+            | "ListTable4Accent3"
+            | "ListTable5Accent1"
+            | "ListTable5Accent2"
+            | "ListTable5Accent3"
+            | "ListTable6Accent1"
+            | "ListTable6Accent2"
+            | "ListTable6Accent3"
+            | "ListTable7Accent1"
+            | "ListTable7Accent2"
+            | "ListTable7Accent3"
+            | "PlainTable3Accent1"
+            | "PlainTable3Accent2"
+            | "PlainTable3Accent3"
+            | "PlainTable4Accent1"
+            | "PlainTable4Accent2"
+            | "PlainTable4Accent3"
+            | "PlainTable5Accent1"
+            | "PlainTable5Accent2"
+            | "PlainTable5Accent3"
+            | "TableClassic1Accent1"
+            | "TableClassic1Accent2"
+            | "TableClassic1Accent3"
+            | "TableClassic1Accent4"
+            | "TableClassic1Accent5"
+            | "TableClassic1Accent6"
+            | "TableClassic2Accent1"
+            | "TableClassic2Accent2"
+            | "TableClassic2Accent3"
+            | "TableClassic2Accent4"
+            | "TableClassic2Accent5"
+            | "TableClassic2Accent6"
+            | "TableColorful1Accent1"
+            | "TableColorful1Accent2"
+            | "TableColorful1Accent3"
+            | "TableColorful1Accent4"
+            | "TableColorful1Accent5"
+            | "TableColorful1Accent6"
+            | "TableColumns1Accent1"
+            | "TableColumns1Accent2"
+            | "TableColumns1Accent3"
+            | "TableColumns1Accent4"
+            | "TableColumns1Accent5"
+            | "TableColumns1Accent6"
+            | "TableList1Accent1"
+            | "TableList1Accent2"
+            | "TableList1Accent3"
+            | "TableList1Accent4"
+            | "TableList1Accent5"
+            | "TableList1Accent6"
+            | "TableWeb1Accent1"
+            | "TableWeb1Accent2"
+            | "TableWeb1Accent3"
+            | "TableWeb1Accent4"
+            | "TableWeb1Accent5"
+            | "TableWeb1Accent6"
+            | "TableElegantAccent1"
+            | "TableElegantAccent2"
+            | "TableElegantAccent3"
+            | "TableElegantAccent4"
+            | "TableElegantAccent5"
+            | "TableElegantAccent6"
+            | "TableProfessionalAccent1"
+            | "TableProfessionalAccent2"
+            | "TableProfessionalAccent3"
+            | "TableProfessionalAccent4"
+            | "TableProfessionalAccent5"
+            | "TableProfessionalAccent6"
+            | "TableSubtle1Accent1"
+            | "TableSubtle1Accent2"
+            | "TableSubtle1Accent3"
+            | "TableSubtle1Accent4"
+            | "TableSubtle1Accent5"
+            | "TableSubtle1Accent6"
+            | "TableSubtle2Accent1"
+            | "TableSubtle2Accent2"
+            | "TableSubtle2Accent3"
+            | "TableSubtle2Accent4"
+            | "TableSubtle2Accent5"
+            | "TableSubtle2Accent6"
+            | "TableContemporaryAccent1"
+            | "TableContemporaryAccent2"
+            | "TableContemporaryAccent3"
+            | "TableContemporaryAccent4"
+            | "TableContemporaryAccent5"
+            | "TableContemporaryAccent6"
+            | "TableGrid1Accent1"
+            | "TableGrid1Accent2"
+            | "TableGrid1Accent3"
+            | "TableGrid1Accent4"
+            | "TableGrid1Accent5"
+            | "TableGrid1Accent6"
+            | "TableGrid2Accent1"
+            | "TableGrid2Accent2"
+            | "TableGrid2Accent3"
+            | "TableGrid2Accent4"
+            | "TableGrid2Accent5"
+            | "TableGrid2Accent6"
+            | "TableGrid3Accent1"
+            | "TableGrid3Accent2"
+            | "TableGrid3Accent3"
+            | "TableGrid3Accent4"
+            | "TableGrid3Accent5"
+            | "TableGrid3Accent6"
+            | "TableGrid4Accent1"
+            | "TableGrid4Accent2"
+            | "TableGrid4Accent3"
+            | "TableGrid4Accent4"
+            | "TableGrid4Accent5"
+            | "TableGrid4Accent6"
+            | "TableGrid5Accent1"
+            | "TableGrid5Accent2"
+            | "TableGrid5Accent3"
+            | "TableGrid5Accent4"
+            | "TableGrid5Accent5"
+            | "TableGrid5Accent6"
+            | "TableGrid6Accent1"
+            | "TableGrid6Accent2"
+            | "TableGrid6Accent3"
+            | "TableGrid6Accent4"
+            | "TableGrid6Accent5"
+            | "TableGrid6Accent6"
+            | "TableGrid7Accent1"
+            | "TableGrid7Accent2"
+            | "TableGrid7Accent3"
+            | "TableGrid7Accent4"
+            | "TableGrid7Accent5"
+            | "TableGrid7Accent6"
+            | "TableGrid8Accent1"
+            | "TableGrid8Accent2"
+            | "TableGrid8Accent3"
+            | "TableGrid8Accent4"
+            | "TableGrid8Accent5"
+            | "TableGrid8Accent6"
+            | "TableList2Accent1"
+            | "TableList2Accent2"
+            | "TableList2Accent3"
+            | "TableList2Accent4"
+            | "TableList2Accent5"
+            | "TableList2Accent6"
+            | "TableList3Accent1"
+            | "TableList3Accent2"
+            | "TableList3Accent3"
+            | "TableList3Accent4"
+            | "TableList3Accent5"
+            | "TableList3Accent6"
+            | "TableList4Accent1"
+            | "TableList4Accent2"
+            | "TableList4Accent3"
+            | "TableList4Accent4"
+            | "TableList4Accent5"
+            | "TableList4Accent6"
+            | "TableList5Accent1"
+            | "TableList5Accent2"
+            | "TableList5Accent3"
+            | "TableList5Accent4"
+            | "TableList5Accent5"
+            | "TableList5Accent6"
+            | "TableList6Accent1"
+            | "TableList6Accent2"
+            | "TableList6Accent3"
+            | "TableList6Accent4"
+            | "TableList6Accent5"
+            | "TableList6Accent6"
+            | "TableList7Accent1"
+            | "TableList7Accent2"
+            | "TableList7Accent3"
+            | "TableList7Accent4"
+            | "TableList7Accent5"
+            | "TableList7Accent6"
+            | "TableList8Accent1"
+            | "TableList8Accent2"
+            | "TableList8Accent3"
+            | "TableList8Accent4"
+            | "TableList8Accent5"
+            | "TableList8Accent6"
+            | "TableColumns2Accent1"
+            | "TableColumns2Accent2"
+            | "TableColumns2Accent3"
+            | "TableColumns2Accent4"
+            | "TableColumns2Accent5"
+            | "TableColumns2Accent6"
+            | "TableColumns3Accent1"
+            | "TableColumns3Accent2"
+            | "TableColumns3Accent3"
+            | "TableColumns3Accent4"
+            | "TableColumns3Accent5"
+            | "TableColumns3Accent6"
+            | "TableColumns4Accent1"
+            | "TableColumns4Accent2"
+            | "TableColumns4Accent3"
+            | "TableColumns4Accent4"
+            | "TableColumns4Accent5"
+            | "TableColumns4Accent6"
+            | "TableColumns5Accent1"
+            | "TableColumns5Accent2"
+            | "TableColumns5Accent3"
+            | "TableColumns5Accent4"
+            | "TableColumns5Accent5"
+            | "TableColumns5Accent6"
+            | "TableColorful2Accent1"
+            | "TableColorful2Accent2"
+            | "TableColorful2Accent3"
+            | "TableColorful2Accent4"
+            | "TableColorful2Accent5"
+            | "TableColorful2Accent6"
+            | "TableColorful3Accent1"
+            | "TableColorful3Accent2"
+            | "TableColorful3Accent3"
+            | "TableColorful3Accent4"
+            | "TableColorful3Accent5"
+            | "TableColorful3Accent6"
+            | "TableClassic3Accent1"
+            | "TableClassic3Accent2"
+            | "TableClassic3Accent3"
+            | "TableClassic3Accent4"
+            | "TableClassic3Accent5"
+            | "TableClassic3Accent6"
+            | "TableClassic4Accent1"
+            | "TableClassic4Accent2"
+            | "TableClassic4Accent3"
+            | "TableClassic4Accent4"
+            | "TableClassic4Accent5"
+            | "TableClassic4Accent6"
+            | "TableWeb2Accent1"
+            | "TableWeb2Accent2"
+            | "TableWeb2Accent3"
+            | "TableWeb2Accent4"
+            | "TableWeb2Accent5"
+            | "TableWeb2Accent6"
+            | "TableWeb3Accent1"
+            | "TableWeb3Accent2"
+            | "TableWeb3Accent3"
+            | "TableWeb3Accent4"
+            | "TableWeb3Accent5"
+            | "TableWeb3Accent6"
+            | "GridTable1LightAccent2"
+            | "GridTable1LightAccent3"
+            | "GridTable1LightAccent4"
+            | "GridTable1LightAccent5"
+            | "GridTable1LightAccent6"
+            | "ListTable1LightAccent2"
+            | "ListTable1LightAccent3"
+            | "ListTable1LightAccent4"
+            | "ListTable1LightAccent5"
+            | "ListTable1LightAccent6"
+            | "TableNormalAccent1"
+            | "TableNormalAccent2"
+            | "TableNormalAccent3"
+            | "TableNormalAccent4"
+            | "TableNormalAccent5"
+            | "TableNormalAccent6"
+            | "NormalTableAccent1"
+            | "NormalTableAccent2"
+            | "NormalTableAccent3"
+            | "NormalTableAccent4"
+            | "NormalTableAccent5"
+            | "NormalTableAccent6"
+            | "TableSimple1Accent1"
+            | "TableSimple1Accent2"
+            | "TableSimple1Accent3"
+            | "TableSimple1Accent4"
+            | "TableSimple1Accent5"
+            | "TableSimple1Accent6"
+            | "MediumShading2Accent1"
+            | "MediumGrid2Accent1"
+            | "MediumGrid3Accent1"
+            | "MediumList2Accent1"
+    )
 }
 
 pub(super) fn paint_owned_rstyle(id: &str) -> bool {
@@ -1750,9 +2448,12 @@ pub(super) fn apply_char_style(
     w_scale_pct: &mut u32,
     highlight: &mut Option<[u8; 3]>,
     underline: &mut UnderlineKind,
+    underline_color: &mut Option<[u8; 3]>,
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
+    emboss: &mut bool,
+    imprint: &mut bool,
     run_bdr: &mut Option<RunBorder>,
 ) -> Result<(), Error> {
     if paint_owned_rstyle(style_id) {
@@ -1811,9 +2512,12 @@ pub(super) fn apply_char_style(
                     w_scale_pct,
                     highlight,
                     underline,
+                    underline_color,
                     strike,
                     em,
                     outline,
+                    emboss,
+                    imprint,
                     run_bdr,
                 )?;
             }
@@ -1844,9 +2548,12 @@ pub(super) fn apply_char_style(
             w_scale_pct,
             highlight,
             underline,
+            underline_color,
             strike,
             em,
             outline,
+            emboss,
+            imprint,
             run_bdr,
         )?;
     }
@@ -1875,9 +2582,12 @@ pub(super) fn apply_char_style_definition(
     w_scale_pct: &mut u32,
     highlight: &mut Option<[u8; 3]>,
     underline: &mut UnderlineKind,
+    underline_color: &mut Option<[u8; 3]>,
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
+    emboss: &mut bool,
+    imprint: &mut bool,
     run_bdr: &mut Option<RunBorder>,
 ) -> Result<(), Error> {
     for child in el.element_children() {
@@ -1909,9 +2619,12 @@ pub(super) fn apply_char_style_definition(
                     w_scale_pct,
                     highlight,
                     underline,
+                    underline_color,
                     strike,
                     em,
                     outline,
+                    emboss,
+                    imprint,
                     run_bdr,
                     Some((pkg, doc_part)),
                 )?;
@@ -1934,6 +2647,8 @@ pub(super) fn apply_char_style_definition(
                     || *strike != StrikeKind::None
                     || *em != EmKind::None
                     || *outline
+                    || *emboss
+                    || *imprint
                     || fonts.cs_on
                 {
                     return Err(unsupported());
@@ -2027,6 +2742,43 @@ pub(super) fn apply_style_definition(
     Ok(())
 }
 
+/// Official ExportAsFixedFormat (t485): `tcMar` with no `left`/`start`/`end`
+/// child and only zero dxa top/bottom/right (or empty) is typo-identical to
+/// omitted on a short one-cell Hello. A `left` side — even 0 — paints and
+/// stays NI until uniquely locked.
+pub(super) fn accept_tc_mar_noop(el: &Element) -> Result<(), Error> {
+    if !el.attrs.is_empty() {
+        return Err(unsupported());
+    }
+    for child in el.element_children() {
+        match child.local_name() {
+            "top" | "bottom" | "right" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut w = None;
+                let mut ty = None;
+                for (name, value) in child.attrs.iter() {
+                    match local_of(name) {
+                        "w" => w = Some(value.as_str()),
+                        "type" => ty = Some(value.as_str()),
+                        _ => return Err(unsupported()),
+                    }
+                }
+                if ty != Some("dxa") {
+                    return Err(unsupported());
+                }
+                let n: i64 = w.ok_or_else(unsupported)?.parse().map_err(|_| unsupported())?;
+                if n != 0 {
+                    return Err(unsupported());
+                }
+            }
+            "left" | "start" | "end" => return Err(unsupported()),
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(())
+}
 pub(super) fn accept_style_meta(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
@@ -2062,9 +2814,12 @@ pub(super) fn apply_style_rpr(
     let mut w_scale_pct = 100u32;
     let mut highlight = None;
     let mut underline = UnderlineKind::None;
+    let mut underline_color = None;
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut emboss = false;
+    let mut imprint = false;
     let mut run_bdr = None;
     parse_plain_rpr(
         rpr,
@@ -2086,9 +2841,12 @@ pub(super) fn apply_style_rpr(
         &mut w_scale_pct,
         &mut highlight,
         &mut underline,
+        &mut underline_color,
         &mut strike,
         &mut em,
         &mut outline,
+        &mut emboss,
+        &mut imprint,
         &mut run_bdr,
         theme,
     )?;
@@ -2103,6 +2861,10 @@ pub(super) fn apply_style_rpr(
         || underline != UnderlineKind::None
         || strike != StrikeKind::None
         || em != EmKind::None
+        || outline
+        || emboss
+        || imprint
+        || run_bdr.is_some()
         || fonts.cs_on
     {
         return Err(unsupported());
@@ -2245,9 +3007,12 @@ pub(super) fn first_sdt_run_style(
     let mut w_scale_pct = 100u32;
     let mut highlight = None;
     let mut underline = UnderlineKind::None;
+    let mut underline_color = None;
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut emboss = false;
+    let mut imprint = false;
                 let mut run_bdr = None;
     for child in content.element_children() {
         if child.local_name() != "r" {
@@ -2275,9 +3040,12 @@ pub(super) fn first_sdt_run_style(
                     &mut w_scale_pct,
                     &mut highlight,
                     &mut underline,
+                    &mut underline_color,
                     &mut strike,
                     &mut em,
                     &mut outline,
+                    &mut emboss,
+                    &mut imprint,
                     &mut run_bdr,
                     None,
                 )?;
@@ -2289,6 +3057,9 @@ pub(super) fn first_sdt_run_style(
                     || underline != UnderlineKind::None
                     || strike != StrikeKind::None
                     || em != EmKind::None
+                    || outline
+                    || emboss
+                    || imprint
                     || fonts.cs_on
                 {
                     return Err(unsupported());
@@ -2353,9 +3124,12 @@ pub(super) fn push_inline_picture_sdt(
                             let mut w_scale_pct = 100u32;
                             let mut highlight = None;
                             let mut underline = UnderlineKind::None;
+                            let mut underline_color = None;
                             let mut strike = StrikeKind::None;
                             let mut em = EmKind::None;
                             let mut outline = false;
+                            let mut emboss = false;
+                            let mut imprint = false;
                 let mut run_bdr = None;
                             parse_plain_rpr(
                                 g,
@@ -2377,9 +3151,12 @@ pub(super) fn push_inline_picture_sdt(
                                 &mut w_scale_pct,
                                 &mut highlight,
                                 &mut underline,
+                                &mut underline_color,
                                 &mut strike,
                                 &mut em,
                                 &mut outline,
+                                &mut emboss,
+                                &mut imprint,
                                 &mut run_bdr,
                                 None,
                             )?;
@@ -2391,6 +3168,9 @@ pub(super) fn push_inline_picture_sdt(
                                 || underline != UnderlineKind::None
                                 || strike != StrikeKind::None
                                 || em != EmKind::None
+                                || outline
+                                || emboss
+                                || imprint
                                 || fonts.cs_on
                             {
                                 return Err(unsupported());

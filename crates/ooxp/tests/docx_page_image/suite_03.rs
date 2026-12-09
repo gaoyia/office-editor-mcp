@@ -233,17 +233,58 @@ pub(super) fn footnote_settings_only_roman_num_fmt_stays_decimal() {
 
 #[cfg(windows)]
 #[test]
-pub(super) fn footnote_unknown_num_fmt_is_not_implemented() {
-    let src = tmp("fn-bullet-src");
+pub(super) fn footnote_export_alias_num_fmts_match_canonical() {
+    // Official ExportAsFixedFormat (t469/t470): bullet|hex ≡ decimal;
+    // russianLower ≡ lowerLetter; russianUpper ≡ upperLetter.
+    let src = tmp("fn-alias-src");
     run_ok(json!({
         "schemaVersion": 1,
         "action": "create",
         "path": src.to_string_lossy(),
         "document": { "paragraphs": [{"text": "A"}] }
     }));
-    let doc = insert_note_on_first_para(&src, "fn-bullet", "insertFootnote", "Note");
-    let bullet = rewrite_sect_footnote_fmt(&doc, "bullet");
-    let err = export(&bullet, "page:1").unwrap_err();
+    let doc = insert_note_on_first_para(&src, "fn-alias", "insertFootnote", "Note");
+    let decimal = rewrite_sect_footnote_fmt(&doc, "decimal");
+    let lower = rewrite_sect_footnote_fmt(&doc, "lowerLetter");
+    let upper = rewrite_sect_footnote_fmt(&doc, "upperLetter");
+    let decimal_png = export(&decimal, "page:1").unwrap();
+    let lower_png = export(&lower, "page:1").unwrap();
+    let upper_png = export(&upper, "page:1").unwrap();
+    for fmt in ["bullet", "hex"] {
+        let out = rewrite_sect_footnote_fmt(&doc, fmt);
+        assert_eq!(
+            export(&out, "page:1").unwrap(),
+            decimal_png,
+            "{fmt} must match decimal Export paint"
+        );
+    }
+    let rl = rewrite_sect_footnote_fmt(&doc, "russianLower");
+    assert_eq!(
+        export(&rl, "page:1").unwrap(),
+        lower_png,
+        "russianLower must match lowerLetter"
+    );
+    let ru = rewrite_sect_footnote_fmt(&doc, "russianUpper");
+    assert_eq!(
+        export(&ru, "page:1").unwrap(),
+        upper_png,
+        "russianUpper must match upperLetter"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn footnote_unknown_num_fmt_is_not_implemented() {
+    let src = tmp("fn-aiueo-src");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": src.to_string_lossy(),
+        "document": { "paragraphs": [{"text": "A"}] }
+    }));
+    let doc = insert_note_on_first_para(&src, "fn-aiueo", "insertFootnote", "Note");
+    let aiueo = rewrite_sect_footnote_fmt(&doc, "aiueo");
+    let err = export(&aiueo, "page:1").unwrap_err();
     assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
 }
 

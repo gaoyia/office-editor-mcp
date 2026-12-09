@@ -549,9 +549,14 @@ pub(super) fn place_list_marker(
         char_spacing_twip: 0,
         w_scale_pct: 100,
         underline: UnderlineKind::None,
+        underline_color: None,
         strike: StrikeKind::None,
 
         outline: false,
+
+        emboss: false,
+
+        imprint: false,
         justify: JustifyPaint::None,
         justify_gap_twip: 0,
         justify_rem: 0,
@@ -657,6 +662,25 @@ pub(super) enum RunBorderKind {
     /// Official val=thinThickThinSmallGap: pad=space+sz+60; thin=15, gap=15,
     /// thick=sz, gap=15, thin=15 (twip; measured extra_pad=60).
     ThinThickThinSmallGap,
+    /// Official val=thinThickMediumGap: pad=space+2*sz; outer thick=sz, gap=sz/2,
+    /// inner thin=sz/2 (twip; measured extra_pad=sz vs single @96dpi A4 / 288dpi bands).
+    ThinThickMediumGap,
+    /// Official val=thickThinMediumGap: pad=space+2*sz; outer thin=sz/2, gap=sz/2,
+    /// inner thick=sz (twip; measured).
+    ThickThinMediumGap,
+    /// Official val=thinThickThinMediumGap: pad=space+3*sz; thin=sz/2, gap=sz/2,
+    /// thick=sz, gap=sz/2, thin=sz/2 (twip; measured extra_pad=2*sz).
+    ThinThickThinMediumGap,
+    /// Official val=thinThickLargeGap: pad=space+sz+45; outer thick=30, gap=sz,
+    /// inner thin=15 (twip; measured vs single extra_pad=45 and 288dpi bands).
+    /// Unlike Small/Medium, w:sz sets the gap, not the thick stroke.
+    ThinThickLargeGap,
+    /// Official val=thickThinLargeGap: pad=space+sz+45; outer thin=15, gap=sz,
+    /// inner thick=30 (twip; measured).
+    ThickThinLargeGap,
+    /// Official val=thinThickThinLargeGap: pad=space+2*sz+60; thin=15, gap=sz,
+    /// thick=30, gap=sz, thin=15 (twip; measured extra_pad=60+sz).
+    ThinThickThinLargeGap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -709,9 +733,14 @@ pub(super) struct PendingText {
     pub(super) w_scale_pct: u32,
     pub(super) highlight: Option<[u8; 3]>,
     pub(super) underline: UnderlineKind,
+    pub(super) underline_color: Option<[u8; 3]>,
     pub(super) strike: StrikeKind,
     pub(super) em: EmKind,
     pub(super) outline: bool,
+    pub(super) emboss: bool,
+    pub(super) imprint: bool,
+    /// Official w:tabs val=bar positions (twips from left margin).
+    pub(super) bar_tabs_twip: Vec<i64>,
     /// Official w:bdr (non-nil). Outer box = typo box inflated by 2*(space+sz),
     /// top-left anchored at the typo origin (measured).
     pub(super) run_bdr: Option<RunBorder>,
@@ -745,7 +774,7 @@ impl Default for LineSpacing {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ParaFlow {
     pub(super) before: i64,
     pub(super) after: i64,
@@ -785,6 +814,8 @@ pub(super) struct ParaFlow {
     /// numId from numPr; 0 means unbind. None means no numbering.
     pub(super) num_id: Option<u32>,
     pub(super) ilvl: u32,
+    /// Official w:tabs val=bar @pos (twips). Drawn as 0.14pt black vertical rules.
+    pub(super) bar_tabs_twip: Vec<i64>,
 }
 
 impl Default for ParaFlow {
@@ -814,6 +845,7 @@ impl Default for ParaFlow {
             frame: None,
             num_id: None,
             ilvl: 0,
+            bar_tabs_twip: Vec::new(),
         }
     }
 }
@@ -984,9 +1016,12 @@ pub(super) enum InlinePart {
         w_scale_pct: u32,
         highlight: Option<[u8; 3]>,
         underline: UnderlineKind,
+        underline_color: Option<[u8; 3]>,
         strike: StrikeKind,
         em: EmKind,
         outline: bool,
+        emboss: bool,
+        imprint: bool,
         run_bdr: Option<RunBorder>,
     },
     NoteRef {
@@ -1336,10 +1371,36 @@ pub(super) fn paragraph_kind(
             }
             "r" => runs.push(child),
             "fldSimple" => simples.push(child),
-            "oMath" | "oMathPara" => has_math = true,
-            "ruby" => has_ruby = true,
+            // Official (t492): empty oMath ≡ omitted; only element children pack.
+            "oMath" => {
+                if child.element_children().next().is_some() {
+                    has_math = true;
+                }
+            }
+            // Official (t491): empty oMathPara ≡ omitted; only real oMath packs.
+            "oMathPara" => {
+                if child.child_by_local("oMath").is_some() {
+                    has_math = true;
+                }
+            }
+            "ruby" => {
+                // Official (t499): empty rt + empty rubyPr → unwrap rubyBase runs.
+                // i was already advanced past this child; splice at i-1 then rewind.
+                if super::super::ruby_paint::ruby_empty_rt_unwrap(child)? {
+                    let base = child
+                        .child_by_local("rubyBase")
+                        .ok_or_else(unsupported)?;
+                    let kids: Vec<&Element> = base.element_children().collect();
+                    pending.splice(i - 1..=i - 1, kids);
+                    i -= 1;
+                    continue;
+                }
+                has_ruby = true;
+            }
             "commentRangeStart" | "commentRangeEnd" => has_comment = true,
             "sdt" => has_sdt = true,
+            // Official (t502): empty altChunk beside Hello ≡ omitted.
+            "altChunk" => accept_empty_mark(child)?,
             "bookmarkStart" | "bookmarkEnd" => ignore_bookmark(child)?,
             "moveFromRangeStart" | "moveFromRangeEnd" | "moveToRangeStart" | "moveToRangeEnd" => {
                 ignore_move_range(child)?;
@@ -1355,6 +1416,8 @@ pub(super) fn paragraph_kind(
                 ignore_custom_xml_range(child)?;
             }
             "proofErr" => ignore_proof_err(child)?,
+            // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
+            "permStart" => accept_perm_start_empty_edgrp(child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -1561,14 +1624,17 @@ pub(super) fn paragraph_kind(
                 w_scale_pct,
                 highlight,
                 underline,
+                underline_color,
                 strike,
                 em,
                 outline,
+                emboss,
+                imprint,
                 run_bdr,
                 ..
             } => {
-                if (em != EmKind::None || outline || fonts.cs_on) && !floats.is_empty() {
-                    // Official em=dot, outline, or w:cs plus float wrap was not measured.
+                if (em != EmKind::None || outline || emboss || imprint || fonts.cs_on) && !floats.is_empty() {
+                    // Official em=dot, outline, emboss/imprint, or w:cs plus float wrap was not measured.
                     return Err(unsupported());
                 }
                 if fonts.cs_on && flow.frame.is_some() {
@@ -1578,6 +1644,8 @@ pub(super) fn paragraph_kind(
                 if flow.frame.is_some()
                     && (em != EmKind::None
                         || outline
+                        || emboss
+                        || imprint
                         || !floats.is_empty()
                         || highlight.is_some()
                         || underline != UnderlineKind::None
@@ -1605,8 +1673,8 @@ pub(super) fn paragraph_kind(
                         &flow,
                         &fonts,
                     )?);
-                    if em != EmKind::None || outline || fonts.cs_on {
-                        // Official em=dot, outline, or w:cs plus numbering was not measured.
+                    if em != EmKind::None || outline || emboss || imprint || fonts.cs_on {
+                        // Official em=dot, outline, emboss/imprint, or w:cs plus numbering was not measured.
                         return Err(unsupported());
                     }
                 }
@@ -1647,9 +1715,13 @@ pub(super) fn paragraph_kind(
                     w_scale_pct,
                     highlight,
                     underline,
+                    underline_color,
                     strike,
                     em,
                     outline,
+                    emboss,
+                    imprint,
+                    bar_tabs_twip: flow.bar_tabs_twip.clone(),
                     run_bdr,
                     word_wrap_off: flow.word_wrap_off,
                     auto_space: flow.auto_space,
@@ -1741,6 +1813,7 @@ pub(super) fn paragraph_kind(
                 w_scale_pct,
                 highlight,
                 underline,
+                underline_color,
                 strike,
                 ..
             } if *char_spacing_twip != 0
@@ -2153,14 +2226,86 @@ pub(super) fn note_fmt(plan: &NotePlan, kind: super::super::para::NoteKind) -> &
     }
 }
 
+/// Official ExportAsFixedFormat (t469/t470): bullet|hex paint as decimal;
+/// russianLower|russianUpper paint as lowerLetter|upperLetter. Other ST_NumberFormat
+/// values differ on the page when note refs paint and stay NI in the settings loader.
+pub(super) fn note_fmt_canonical(fmt: &str) -> Option<&'static str> {
+    Some(match fmt {
+        "decimal" | "bullet" | "hex" => "decimal",
+        "lowerRoman" => "lowerRoman",
+        "upperRoman" => "upperRoman",
+        "lowerLetter" | "russianLower" => "lowerLetter",
+        "upperLetter" | "russianUpper" => "upperLetter",
+        "chicago" => "chicago",
+        _ => return None,
+    })
+}
+
+/// Official (t489): many ST_NumberFormat vals on footnotePr/endnotePr are zero-px vs
+/// omitted on a short Hello with no note refs. Accept those for the empty-refs
+/// sectPr gate. Paint aliases stay in `note_fmt_canonical`; non-canonical vals with
+/// refs remain NI in `load_note_settings`.
 pub(super) fn note_fmt_is_supported(fmt: &str) -> bool {
+    if note_fmt_canonical(fmt).is_some() {
+        return true;
+    }
     matches!(
         fmt,
-        "decimal" | "lowerRoman" | "upperRoman" | "lowerLetter" | "upperLetter" | "chicago"
+        "none"
+            | "ordinal"
+            | "cardinalText"
+            | "ordinalText"
+            | "numberInDash"
+            | "custom"
+            | "decimalFullWidth"
+            | "decimalHalfWidth"
+            | "decimalFullWidth2"
+            | "decimalEnclosedCircle"
+            | "decimalEnclosedFullstop"
+            | "decimalEnclosedParen"
+            | "decimalEnclosedCircleChinese"
+            | "ideographDigital"
+            | "ideographEnclosedCircle"
+            | "ideographTraditional"
+            | "ideographZodiac"
+            | "ideographZodiacTraditional"
+            | "ideographLegalTraditional"
+            | "japaneseCounting"
+            | "japaneseDigitalTenThousand"
+            | "japaneseLegal"
+            | "taiwaneseCounting"
+            | "taiwaneseCountingThousand"
+            | "taiwaneseDigital"
+            | "chineseCounting"
+            | "chineseLegalSimplified"
+            | "chineseCountingThousand"
+            | "koreanDigital"
+            | "koreanCounting"
+            | "koreanLegal"
+            | "koreanDigital2"
+            | "vietnameseCounting"
+            | "aiueo"
+            | "iroha"
+            | "aiueoFullWidth"
+            | "irohaFullWidth"
+            | "hebrew1"
+            | "hebrew2"
+            | "arabicAlpha"
+            | "arabicAbjad"
+            | "hindiVowels"
+            | "hindiConsonants"
+            | "hindiNumbers"
+            | "hindiCounting"
+            | "thaiLetters"
+            | "thaiNumbers"
+            | "thaiCounting"
+            | "bahtText"
+            | "dollarText"
     )
 }
 
 pub(super) fn format_note_number(n: u32, fmt: &str) -> Result<String, Error> {
+    let fmt = note_fmt_canonical(fmt).ok_or_else(unsupported)?;
     match fmt {
         "decimal" => Ok(n.to_string()),
         "lowerRoman" => to_roman(n, false).ok_or_else(unsupported),
@@ -2252,13 +2397,20 @@ pub(super) fn sect_note_pr_is_plain(pr: &Element) -> bool {
             .attr_local("val")
             .and_then(|s| s.parse::<u32>().ok())
             .is_some(),
+        // Official (t486): numRestart continuous|eachSect|eachPage ≡ omitted on
+        // a short Hello with no note refs (zero-px). Restart packing when notes
+        // exist stays NI in load_note_settings.
         "numRestart" => matches!(
             child.attr_local("val").unwrap_or("continuous"),
-            "continuous"
+            "continuous" | "eachSect" | "eachPage"
         ),
+        // Official (t477): endnote pos=sectEnd ≡ docEnd on a single-section
+        // Hello with an endnote (ExportAsFixedFormat zero-px). Accept.
+        // Official (t486): footnote pos=beneathText ≡ pageBottom/omitted on a
+        // short Hello with no footnote refs. Beneath packing with refs stays NI.
         "pos" => matches!(
             child.attr_local("val"),
-            None | Some("pageBottom") | Some("docEnd")
+            None | Some("pageBottom") | Some("docEnd") | Some("sectEnd") | Some("beneathText")
         ),
         "footnote" | "endnote" => true,
         _ => false,
@@ -2299,6 +2451,11 @@ pub(super) fn load_note_settings(
                 if !sect_note_pr_is_plain(pr) {
                     return Err(unsupported());
                 }
+                if let Some(r) = pr_val(Some(pr), "numRestart") {
+                    if r != "continuous" {
+                        return Err(unsupported());
+                    }
+                }
                 start = pr_u32(Some(pr), "numStart", 1)?;
                 pos = pr_val(Some(pr), "pos").map(str::to_string);
             }
@@ -2308,6 +2465,13 @@ pub(super) fn load_note_settings(
         if !sect_note_pr_is_plain(pr) {
             return Err(unsupported());
         }
+        // Official (t486): eachSect|eachPage are no-ops only with no note refs
+        // (empty-refs path skips this loader). With refs, restart packing stays NI.
+        if let Some(r) = pr_val(Some(pr), "numRestart") {
+            if r != "continuous" {
+                return Err(unsupported());
+            }
+        }
         if let Some(v) = pr_val(Some(pr), "numFmt") {
             fmt = v.to_string();
         }
@@ -2316,18 +2480,19 @@ pub(super) fn load_note_settings(
             pos = Some(v.to_string());
         }
     }
-    if !note_fmt_is_supported(&fmt) {
+    let Some(canon) = note_fmt_canonical(&fmt) else {
         return Err(unsupported());
-    }
+    };
+    fmt = canon.to_string();
     if let Some(restart) = pos.as_deref() {
         let _ = restart;
     }
     if let Some(pos) = pos.as_deref() {
         match (kind, pos) {
             (super::super::para::NoteKind::Footnote, "pageBottom") => {}
-            (super::super::para::NoteKind::Endnote, "docEnd") => {}
-            (super::super::para::NoteKind::Footnote, "beneathText")
-            | (super::super::para::NoteKind::Endnote, "sectEnd") => {
+            // Official (t477): sectEnd ≡ docEnd for endnotes on Export PDF.
+            (super::super::para::NoteKind::Endnote, "docEnd" | "sectEnd") => {}
+            (super::super::para::NoteKind::Footnote, "beneathText") => {
                 return Err(unsupported());
             }
             (_, "pageBottom" | "docEnd") => {}
@@ -2576,8 +2741,15 @@ pub(super) fn place_note_def(
                 *y = y.saturating_add(flow.before.max(0)).saturating_add(adv);
             }
             StoryPara::Text(text) => {
-                if text.em != EmKind::None || text.outline || text.fonts.cs_on || text.bidi {
-                    // Official em=dot, outline, w:cs, or bidi in a footnote/endnote body was not measured.
+                if text.em != EmKind::None
+                    || text.outline
+                    || text.emboss
+                    || text.imprint
+                    || !text.bar_tabs_twip.is_empty()
+                    || text.fonts.cs_on
+                    || text.bidi
+                {
+                    // Official em=dot, outline, emboss/imprint/bar, w:cs, or bidi in a footnote/endnote body was not measured.
                     return Err(unsupported());
                 }
                 *y = y.saturating_add(text.before_twip.max(0));
@@ -2600,9 +2772,14 @@ pub(super) fn place_note_def(
                     char_spacing_twip: 0,
                     w_scale_pct: text.w_scale_pct,
                     underline: UnderlineKind::None,
+                    underline_color: None,
                     strike: StrikeKind::None,
 
                     outline: false,
+
+                    emboss: false,
+
+                    imprint: false,
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,
