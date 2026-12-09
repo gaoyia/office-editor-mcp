@@ -2094,8 +2094,8 @@ pub(super) fn sect_is_plain(
                 match ty.unwrap_or("default") {
                     "default" | "words" => true,
                     // Bare type=lines (no pitch) ≡ omitted. type=lines + linePitch>0
-                    // is the locked first-line sz22 snap (applied after layout).
-                    // charSpace or linesAndChars stay NI.
+                    // paints: sz22/28/56 first-line snap; sz22 multi uses snapped gaps
+                    // (t528/t543). charSpace stays NI.
                     "lines" if !saw_char_space && (!saw_line_pitch || line_pitch.unwrap_or(0) > 0) => true,
                     // Official (t528/t476/t511): Latin Hello linesAndChars+linePitch
                     // ≡ type=lines+same pitch. charSpace=0 ≡ absent on that sample.

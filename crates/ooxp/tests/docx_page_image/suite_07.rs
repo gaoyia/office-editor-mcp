@@ -5210,6 +5210,59 @@ pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
     });
     let (_, _, lac_rgb) = decode_png(&export(&lac, "page:1").unwrap());
     assert_eq!(lac_rgb, grid_rgb, "Latin linesAndChars+linePitch ≡ type=lines+same pitch");
+    // Official (t543): sz28/sz56 single-para type=lines+linePitch paints.
+    for (sz, pitch) in [(28u32, 240i64), (28, 360), (56, 240), (56, 480)] {
+        let sized = inject_run_rpr(
+            &src,
+            &format!("sect-docGrid-sz{sz}-plain"),
+            &format!(r#"<w:sz w:val="{sz}"/>"#),
+            "Hello",
+        );
+        let (_, _, plain_sz) = decode_png(&export(&sized, "page:1").unwrap());
+        let grid_sz = rewrite_document_xml(&sized, &format!("sect-docGrid-sz{sz}-p{pitch}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!(
+                "{}{}{}",
+                &xml[..at],
+                format!(r#"<w:docGrid w:type="lines" w:linePitch="{pitch}"/>"#),
+                &xml[at..]
+            )
+        });
+        let (_, _, got) = decode_png(&export(&grid_sz, "page:1").unwrap());
+        assert_ne!(
+            got, plain_sz,
+            "sz{sz} pitch{pitch} should shift vs plain-sized"
+        );
+    }
+    // Official (t543 multi): three sz22 paragraphs; grid paints with snapped gaps.
+    let multi_plain = tmp("sect-docGrid-multi-plain");
+    run_ok(json!({
+        "schemaVersion": 1,
+        "action": "create",
+        "path": multi_plain.to_string_lossy(),
+        "document": {
+            "paragraphs": [
+                { "text": "Line1" },
+                { "text": "Line2" },
+                { "text": "Line3" }
+            ]
+        }
+    }));
+    let (_, _, multi_plain_rgb) = decode_png(&export(&multi_plain, "page:1").unwrap());
+    let multi_grid = rewrite_document_xml(&multi_plain, "sect-docGrid-multi-p240", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!(
+            "{}{}{}",
+            &xml[..at],
+            r#"<w:docGrid w:type="lines" w:linePitch="240"/>"#,
+            &xml[at..]
+        )
+    });
+    let (_, _, multi_grid_rgb) = decode_png(&export(&multi_grid, "page:1").unwrap());
+    assert_ne!(
+        multi_grid_rgb, multi_plain_rgb,
+        "multi docGrid lines+pitch240 should differ from plain multi"
+    );
 }
 
 #[cfg(windows)]

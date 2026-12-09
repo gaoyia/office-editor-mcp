@@ -628,38 +628,57 @@ fn apply_doc_grid_lines_first_line(
     pitch: i64,
     lines_and_chars: bool,
 ) -> Result<(), Error> {
-    // Locked slice: one body paragraph, one painted text line, Calibri sz=22,
-    // default single spacing. Anything else stays NI (later paragraphs / sizes
-    // have no official PDF).
-    if story.len() != 1 || pages.len() != 1 {
+    // Official (t528/t543): type=lines + linePitch on Calibri body text.
+    // - sz22/28/56 single paragraph: first-line baseline += (snapped-natural)/2
+    // - sz22 multi paragraph (t543 multi Line1/2/3): same first-line shift, then
+    //   each next line is +snapped from the previous (gaps == snapped).
+    // linesAndChars Latin single-para ≡ lines; multi / non-ASCII stay NI.
+    if pages.len() != 1 {
         return Err(unsupported());
     }
-    let item = &story[0];
-    if !item.floats.is_empty() {
+    if story.is_empty() {
         return Err(unsupported());
     }
-    let StoryPara::Text(pending) = &item.para else {
-        return Err(unsupported());
-    };
-    if pending.sz != DEFAULT_SZ
-        || pending.before_twip != 0
-        || pending.after_twip != 0
-        || !pending.fonts.ascii.eq_ignore_ascii_case("Calibri")
-    {
+    let mut sz = None;
+    for item in story {
+        if !item.floats.is_empty() {
+            return Err(unsupported());
+        }
+        let StoryPara::Text(pending) = &item.para else {
+            return Err(unsupported());
+        };
+        if pending.before_twip != 0
+            || pending.after_twip != 0
+            || !pending.fonts.ascii.eq_ignore_ascii_case("Calibri")
+        {
+            return Err(unsupported());
+        }
+        match pending.line {
+            LineSpacing::Auto {
+                two_hundred_fortieths: 240,
+            } => {}
+            _ => return Err(unsupported()),
+        }
+        if lines_and_chars && !pending.text.is_ascii() {
+            return Err(unsupported());
+        }
+        match sz {
+            None => sz = Some(pending.sz),
+            Some(s) if s == pending.sz => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    let sz = sz.ok_or_else(unsupported)?;
+    // Larger sizes locked only on single-para official PDFs (t543 sz28/sz56).
+    if sz != DEFAULT_SZ && story.len() != 1 {
         return Err(unsupported());
     }
-    // linesAndChars matched type=lines only on Latin Hello. Non-ASCII stays NI.
-    if lines_and_chars && !pending.text.is_ascii() {
+    // linesAndChars multi not in the official set.
+    if lines_and_chars && story.len() != 1 {
         return Err(unsupported());
-    }
-    match pending.line {
-        LineSpacing::Auto {
-            two_hundred_fortieths: 240,
-        } => {}
-        _ => return Err(unsupported()),
     }
     let page = &mut pages[0];
-    if page.texts.len() != 1
+    if page.texts.len() != story.len()
         || !page.images.is_empty()
         || !page.tables.is_empty()
         || !page.maths.is_empty()
@@ -667,16 +686,34 @@ fn apply_doc_grid_lines_first_line(
     {
         return Err(unsupported());
     }
-    let line = &mut page.texts[0];
-    if line.sz != DEFAULT_SZ || line.body_sz != DEFAULT_SZ {
+    for line in &page.texts {
+        if line.sz != sz || line.body_sz != sz {
+            return Err(unsupported());
+        }
+    }
+    let (shift, snapped) = doc_grid_shift_and_snapped(pitch, sz)?;
+    // Stable top order: layout emits body lines in story order.
+    let first_top = page.texts[0]
+        .top_twip
+        .checked_add(shift)
+        .ok_or_else(unsupported)?;
+    if first_top < 0 {
         return Err(unsupported());
     }
-    let shift = doc_grid_first_line_shift_twip(pitch, line.sz)?;
-    let top = line.top_twip.checked_add(shift).ok_or_else(unsupported)?;
-    if top < 0 {
-        return Err(unsupported());
+    for (i, line) in page.texts.iter_mut().enumerate() {
+        let i64_i = i64::try_from(i).map_err(|_| unsupported())?;
+        let top = first_top
+            .checked_add(
+                i64_i
+                    .checked_mul(snapped)
+                    .ok_or_else(unsupported)?,
+            )
+            .ok_or_else(unsupported)?;
+        if top < 0 {
+            return Err(unsupported());
+        }
+        line.top_twip = top;
     }
-    line.top_twip = top;
     Ok(())
 }
 
@@ -837,13 +874,18 @@ fn apply_ln_num_one_digit(
     Ok(())
 }
 
-/// Official Export (t528) first body line, Calibri sz=22, one paragraph:
-/// natural line = integer sz*25000/2048 twips (268 at sz=22).
+/// Official Export (t528 sz22; t543 sz28/sz56 + multi sz22):
+/// natural line = integer sz*25000/2048 twips (line_advance_twip).
 /// snapped = ceil(natural / linePitch) * linePitch.
-/// baseline moves down by (snapped - natural) / 2.
-/// Later paragraphs and other sizes are not in the official set → NI.
+/// first baseline moves down by floor((snapped - natural) / 2);
+/// later lines advance by snapped (multi sz22).
 pub(super) fn doc_grid_first_line_shift_twip(pitch: i64, sz: u32) -> Result<i64, Error> {
-    if pitch <= 0 || sz != DEFAULT_SZ {
+    Ok(doc_grid_shift_and_snapped(pitch, sz)?.0)
+}
+
+fn doc_grid_shift_and_snapped(pitch: i64, sz: u32) -> Result<(i64, i64), Error> {
+    // Official sizes only: sz22 (t528/t543), sz28/sz56 (t543 single-para).
+    if pitch <= 0 || !matches!(sz, DEFAULT_SZ | 28 | 56) {
         return Err(unsupported());
     }
     let natural = line_advance_twip(sz)?;
@@ -856,10 +898,10 @@ pub(super) fn doc_grid_first_line_shift_twip(pitch: i64, sz: u32) -> Result<i64,
         / pitch;
     let snapped = slots.checked_mul(pitch).ok_or_else(unsupported)?;
     let extra = snapped.checked_sub(natural).ok_or_else(unsupported)?;
-    if extra < 0 || extra % 2 != 0 {
+    if extra < 0 {
         return Err(unsupported());
     }
-    Ok(extra / 2)
+    Ok((extra / 2, snapped))
 }
 
 pub(super) fn parse_sect_geom(
