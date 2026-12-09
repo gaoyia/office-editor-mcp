@@ -6276,6 +6276,29 @@ pub(super) fn demo_word_perm_start_empty_edgrp_exports() {
     assert_eq!(decode_png(&png).2, plain_rgb, "permStart empty edGrp ≡ plain");
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_perm_start_ed_absent_and_col0_exports() {
+    // Official (t510): permStart id alone, or id+edGrp=""+colFirst=0+colLast=0
+    // ≡ omitted. permEnd alone also off=0 but unlocking it with empty-edgrp
+    // start invents a paired no-op on ranges that official paints → leave NI.
+    let src = create_text("t510-perm-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, open) in [
+        ("ed-absent", "<w:permStart w:id=\"0\"/><w:r>"),
+        (
+            "col0",
+            "<w:permStart w:id=\"0\" w:edGrp=\"\" w:colFirst=\"0\" w:colLast=\"0\"/><w:r>",
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t510-perm-{tag}"), |xml| {
+            xml.replacen("<w:r>", open, 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
 
 
 

@@ -3176,14 +3176,19 @@ pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
 /// with no element children beside Hello are zero-px vs omitted. Attribute
 /// values are accepted but not interpreted (no comment chrome / move paint).
 
-/// Official ExportAsFixedFormat (t509): `permStart` with id + empty `edGrp`
-/// beside Hello is zero-px vs omitted. Non-empty edGrp paints → stay NI.
+/// Official ExportAsFixedFormat (t509/t510): `permStart` with id, optional
+/// empty `edGrp`, optional colFirst=0+colLast=0 beside Hello is zero-px vs
+/// omitted. Non-empty edGrp paints → stay NI. `permEnd` alone is also zero-px
+/// but unlocking it with empty-edgrp start would invent a paired no-op on
+/// ranges that official paints → leave permEnd NI.
 pub(super) fn accept_perm_start_empty_edgrp(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() || !el.text_content().is_empty() {
         return Err(unsupported());
     }
     let mut saw_id = false;
     let mut saw_ed = false;
+    let mut saw_col_first = false;
+    let mut saw_col_last = false;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "id" => {
@@ -3199,10 +3204,35 @@ pub(super) fn accept_perm_start_empty_edgrp(el: &Element) -> Result<(), Error> {
                 }
                 saw_ed = true;
             }
+            // Official (t510): colFirst=0 + colLast=0 with empty edGrp ≡ omitted.
+            "colFirst" => {
+                if saw_col_first {
+                    return Err(unsupported());
+                }
+                let v: i64 = value.parse().map_err(|_| unsupported())?;
+                if v != 0 {
+                    return Err(unsupported());
+                }
+                saw_col_first = true;
+            }
+            "colLast" => {
+                if saw_col_last {
+                    return Err(unsupported());
+                }
+                let v: i64 = value.parse().map_err(|_| unsupported())?;
+                if v != 0 {
+                    return Err(unsupported());
+                }
+                saw_col_last = true;
+            }
             _ => return Err(unsupported()),
         }
     }
-    if !(saw_id && saw_ed) {
+    if !saw_id {
+        return Err(unsupported());
+    }
+    // colFirst/colLast must appear together or not at all.
+    if saw_col_first != saw_col_last {
         return Err(unsupported());
     }
     Ok(())
