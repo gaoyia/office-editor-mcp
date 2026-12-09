@@ -98,8 +98,9 @@ pub(super) fn accept_textbox_tight_wrap(el: &Element) -> Result<(), Error> {
 
 pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     // Official empty tabs on a short Hello is a no-op. Custom tab packing is not invented.
-    // Official (t512/t513/t529): a single clear|left|center|right|decimal|num at any
+    // Official (t512/t513/t529/t530): one or more clear|left|center|right|decimal|num at any
     // non-neg pos (+ clear-style leaders) ≡ omitted when the para has no tab char.
+    // val=bar paints a vertical rule → stay NI.
     if !el.attrs.is_empty() {
         return Err(unsupported());
     }
@@ -107,10 +108,16 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     if kids.is_empty() {
         return Ok(());
     }
-    if kids.len() != 1 || kids[0].local_name() != "tab" {
+    for tab in kids {
+        accept_empty_tab_stop(tab)?;
+    }
+    Ok(())
+}
+
+fn accept_empty_tab_stop(tab: &Element) -> Result<(), Error> {
+    if tab.local_name() != "tab" {
         return Err(unsupported());
     }
-    let tab = kids[0];
     if tab.element_children().next().is_some() || !tab.text_content().is_empty() {
         return Err(unsupported());
     }
@@ -141,8 +148,6 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
                 }
                 saw_pos = Some(v);
             }
-            // Official (t514..t516): clear leaders none|dot|hyphen|underscore|middleDot;
-            // left|center|right|decimal @0 may carry leader=none.
             "leader" => {
                 if saw_leader.is_some()
                     || !matches!(
@@ -160,23 +165,14 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     let (Some(val), Some(_pos)) = (saw_val, saw_pos) else {
         return Err(unsupported());
     };
-    // Official (t529): clear|left|center|right|decimal|num at any non-neg pos
-    // (+ optional leader=none|dot|hyphen|underscore|middleDot|heavy) ≡ omitted on
-    // short Hello with no tab character. val=bar paints a vertical rule → stay NI.
     if let Some(leader) = saw_leader {
-        if !matches!(
-            leader,
-            "none" | "dot" | "hyphen" | "underscore" | "middleDot" | "heavy"
-        ) {
-            return Err(unsupported());
-        }
-        // leaders above ok for clear and for left|center|right|decimal|num
         if !matches!(
             val,
             "clear" | "left" | "center" | "right" | "decimal" | "num"
         ) {
             return Err(unsupported());
         }
+        let _ = leader;
     }
     Ok(())
 }
