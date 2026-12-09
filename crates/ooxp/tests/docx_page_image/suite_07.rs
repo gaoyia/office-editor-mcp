@@ -6175,6 +6175,63 @@ pub(super) fn demo_word_ffdata_label_tabindex_checkbox_textinput_eal_partial_exp
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_more_pgborders_firstpage_eal_id_spacing_stylsets_exports() {
+    // Official (t507): ffData enabled/calcOnExit on, label/tabIndex>=0, ddList empty,
+    // checkBox checked=0, textInput type=regular; pgBorders display=firstPage nil;
+    // eal id=0; spacing beforeLines=0; empty stylisticSets ≡ omitted.
+    let src = create_text("t507-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("ff-enabled1", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:enabled w:val=\"1\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ff-ddList", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:ddList/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ff-cb-checked0", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox><w:checked w:val=\"0\"/></w:checkBox></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ff-ti-regular", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:type w:val=\"regular\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t507-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    let eal = rewrite_document_xml(&src, "t507-eal-id", |xml| {
+        xml.replacen("<w:r>", "<w:r><w:rPr><w:eastAsianLayout w:id=\"0\"/></w:rPr>", 1)
+    });
+    let png = export(&eal, "page:1").unwrap_or_else(|e| panic!("eal-id: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "eal-id ≡ plain");
+
+    let sty = rewrite_document_xml(&src, "t507-stylisticSets", |xml| {
+        xml.replacen("<w:r>", "<w:r><w:rPr><w:stylisticSets/></w:rPr>", 1)
+    });
+    let png = export(&sty, "page:1").unwrap_or_else(|e| panic!("stylSets: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "stylisticSets ≡ plain");
+
+    let sp = rewrite_document_xml(&src, "t507-beforeLines0", |xml| {
+        let re = "<w:p";
+        if let Some(i) = xml.find(re) {
+            let mut out = xml.to_string();
+            if let Some(gt) = out[i..].find('>') {
+                let at = i + gt + 1;
+                out.insert_str(at, "<w:pPr><w:spacing w:beforeLines=\"0\" w:afterLines=\"0\"/></w:pPr>");
+                return out;
+            }
+        }
+        xml.to_string()
+    });
+    let png = export(&sp, "page:1").unwrap_or_else(|e| panic!("beforeLines: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "beforeLines0 ≡ plain");
+
+    let pg = rewrite_document_xml(&src, "t507-pgBorders-firstPage", |xml| {
+        xml.replacen(
+            "<w:sectPr>",
+            "<w:sectPr><w:pgBorders w:display=\"firstPage\"><w:top w:val=\"nil\"/><w:left w:val=\"nil\"/><w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/></w:pgBorders>",
+            1,
+        )
+    });
+    let png = export(&pg, "page:1").unwrap_or_else(|e| panic!("pgBorders: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "pgBorders-firstPage ≡ plain");
+}
+
 
 
 

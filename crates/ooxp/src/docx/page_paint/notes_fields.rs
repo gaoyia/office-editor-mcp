@@ -600,6 +600,13 @@ pub(super) fn parse_plain_ppr(
                                 return Err(unsupported());
                             }
                         }
+                        // Official (t507): beforeLines/afterLines=0 ≡ omitted.
+                        "beforeLines" | "afterLines" => {
+                            let n: i64 = value.parse().map_err(|_| unsupported())?;
+                            if n != 0 {
+                                return Err(unsupported());
+                            }
+                        }
                         "line" => {
                             let n = parse_twip(value)?;
                             if n <= 0 {
@@ -979,11 +986,23 @@ pub(super) fn parse_plain_rpr(
                                 }
                                 seen_combine = true;
                             }
+                            // Official (t507): id alone (or with vert/combine=0) ≡ omitted.
+                            "id" => {
+                                let _: i64 = value.parse().map_err(|_| unsupported())?;
+                            }
                             _ => return Err(unsupported()),
                         }
                     }
-                    // Official (t506): vert=0 alone or combine=0 alone ≡ omitted.
-                    if !(seen_vert || seen_combine) {
+                    // Official (t506/t507): vert=0 and/or combine=0 and/or id ≡ omitted.
+                    // Reject only when unknown attrs already failed above and none of
+                    // the invent-free keys were seen — id-only is allowed via loop.
+                    let mut saw_id = false;
+                    for (name, _) in child.attrs.iter() {
+                        if local_of(name) == "id" {
+                            saw_id = true;
+                        }
+                    }
+                    if !(seen_vert || seen_combine || saw_id) {
                         return Err(unsupported());
                     }
                 }
@@ -1391,6 +1410,12 @@ pub(super) fn parse_plain_rpr(
                     }
                 }
                 if !seen_val {
+                    return Err(unsupported());
+                }
+            }
+            // Official (t507): empty stylisticSets ≡ omitted on Latin Hello.
+            "stylisticSets" => {
+                if child.element_children().next().is_some() || !child.attrs.is_empty() {
                     return Err(unsupported());
                 }
             }

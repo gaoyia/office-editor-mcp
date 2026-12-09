@@ -1678,6 +1678,9 @@ pub(super) fn parse_pg_borders(
         return Ok(None);
     }
     let mut offset_from_page = true;
+    // Official (t507): display=firstPage is invent-free ONLY with all-nil sides
+    // (≡ omitted). Painted sides + firstPage would invent page-2+ suppression.
+    let mut display_first_page = false;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "offsetFrom" => match value.as_str() {
@@ -1685,12 +1688,11 @@ pub(super) fn parse_pg_borders(
                 _ => return Err(unsupported()),
             },
             // Official ExportAsFixedFormat (t462u, single-page Hello): display=all
-            // ≡ omitted (zero-px). display=firstPage also ≡ omitted on 1-page but
-            // would differ on page 2+ → stay NI. display=notFirstPage suppresses
-            // page-1 borders (16020 px) → stay NI. zOrder=front|back ≡ omitted
-            // (zero-px on measured Hello); accept as no-op.
+            // ≡ omitted (zero-px). display=notFirstPage suppresses page-1 borders
+            // → stay NI. zOrder=front|back ≡ omitted (zero-px); accept as no-op.
             "display" => match value.as_str() {
                 "all" => {}
+                "firstPage" => display_first_page = true,
                 _ => return Err(unsupported()),
             },
             "zOrder" => match value.as_str() {
@@ -1732,7 +1734,12 @@ pub(super) fn parse_pg_borders(
         }
     }
     if out.top.is_none() && out.left.is_none() && out.bottom.is_none() && out.right.is_none() {
+        // nil sides: firstPage (or all) ≡ omitted
         return Ok(None);
+    }
+    if display_first_page {
+        // painted sides + firstPage would invent multi-page suppression → NI
+        return Err(unsupported());
     }
     Ok(Some(out))
 }

@@ -2900,12 +2900,11 @@ pub(super) fn accept_empty_ff_data(el: &Element) -> Result<(), Error> {
                     return Err(unsupported());
                 }
             }
+            // Official (t505/t507): enabled/calcOnExit on|off ≡ omitted on Hello.
             "enabled" | "calcOnExit" => {
-                if parse_on_off(kid, true)? {
-                    return Err(unsupported());
-                }
+                let _ = parse_on_off(kid, true)?;
             }
-            // Official (t506): label/@val="0" and tabIndex/@val="0" ≡ omitted.
+            // Official (t506/t507): label/tabIndex any non-neg int ≡ omitted.
             "label" | "tabIndex" => {
                 if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
                     return Err(unsupported());
@@ -2916,7 +2915,7 @@ pub(super) fn accept_empty_ff_data(el: &Element) -> Result<(), Error> {
                         return Err(unsupported());
                     }
                     let v: i64 = value.parse().map_err(|_| unsupported())?;
-                    if v != 0 {
+                    if v < 0 {
                         return Err(unsupported());
                     }
                     seen = true;
@@ -2925,8 +2924,12 @@ pub(super) fn accept_empty_ff_data(el: &Element) -> Result<(), Error> {
                     return Err(unsupported());
                 }
             }
-            // Official (t506): empty checkBox / textInput ≡ omitted (no chrome).
-            "checkBox" | "textInput" => {
+            // Official (t506/t507): empty checkBox/textInput, or checkBox checked=0,
+            // or textInput type=regular ≡ omitted (no form chrome on Hello).
+            "checkBox" => accept_ff_checkbox(kid)?,
+            "textInput" => accept_ff_text_input(kid)?,
+            // Official (t507): empty ddList ≡ omitted.
+            "ddList" => {
                 if kid.element_children().next().is_some()
                     || !kid.attrs.is_empty()
                     || !kid.text_content().is_empty()
@@ -2942,6 +2945,55 @@ pub(super) fn accept_empty_ff_data(el: &Element) -> Result<(), Error> {
 
 /// Official ExportAsFixedFormat (t492): orphan `fldChar` separate|end (no open field)
 /// beside Hello ≡ omitted. Begin still opens a field.
+
+fn accept_ff_checkbox(el: &Element) -> Result<(), Error> {
+    if !el.attrs.is_empty() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    let kids: Vec<&Element> = el.element_children().collect();
+    if kids.is_empty() {
+        return Ok(());
+    }
+    if kids.len() != 1 || kids[0].local_name() != "checked" {
+        return Err(unsupported());
+    }
+    if parse_on_off(kids[0], true)? {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+fn accept_ff_text_input(el: &Element) -> Result<(), Error> {
+    if !el.attrs.is_empty() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    let kids: Vec<&Element> = el.element_children().collect();
+    if kids.is_empty() {
+        return Ok(());
+    }
+    if kids.len() != 1 || kids[0].local_name() != "type" {
+        return Err(unsupported());
+    }
+    let ty = kids[0];
+    if ty.element_children().next().is_some() || !ty.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    let mut seen = false;
+    for (n, value) in ty.attrs.iter() {
+        if local_of(n) != "val" || seen {
+            return Err(unsupported());
+        }
+        if value != "regular" {
+            return Err(unsupported());
+        }
+        seen = true;
+    }
+    if !seen {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 pub(super) fn accept_fld_char_orphan(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
