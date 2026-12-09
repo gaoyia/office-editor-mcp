@@ -1502,6 +1502,71 @@ fn paint_styled_polyline(
     }
 }
 
+/// Official Slide.Export @96 (t556u): closed hollow 1|2px strokes on preset
+/// polylines (round1Rect) paint solid device columns/rows that include the path
+/// pixel and extend toward -inf by (sw-1). AA centerline half=0.5 made 1px look
+/// like two 127-gray columns vs official one solid column.
+fn stroke_closed_polyline_device_neg(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    pts: &[(f64, f64)],
+    sw: i32,
+    color: [u8; 3],
+) {
+    if pts.len() < 2 || sw <= 0 {
+        return;
+    }
+    let put = |rgb: &mut [u8], px: i32, py: i32| {
+        blend(rgb, width, height, px, py, color, 255);
+    };
+    for w in pts.windows(2) {
+        let (x0, y0) = w[0];
+        let (x1, y1) = w[1];
+        let dx = (x1 - x0).abs();
+        let dy = (y1 - y0).abs();
+        if dx <= 0.51 && dy > 0.51 {
+            // Vertical: paint columns [round(x)-(sw-1), round(x)].
+            let x = x0.round() as i32;
+            let mut ya = y0.round() as i32;
+            let mut yb = y1.round() as i32;
+            if ya > yb {
+                std::mem::swap(&mut ya, &mut yb);
+            }
+            for py in ya..=yb {
+                for k in 0..sw {
+                    put(rgb, x - (sw - 1) + k, py);
+                }
+            }
+        } else if dy <= 0.51 && dx > 0.51 {
+            // Horizontal: paint rows [round(y)-(sw-1), round(y)].
+            let y = y0.round() as i32;
+            let mut xa = x0.round() as i32;
+            let mut xb = x1.round() as i32;
+            if xa > xb {
+                std::mem::swap(&mut xa, &mut xb);
+            }
+            for px in xa..=xb {
+                for k in 0..sw {
+                    put(rgb, px, y - (sw - 1) + k);
+                }
+            }
+        } else {
+            // Arc / diagonal segments keep AA centerline stroke.
+            stroke_segment(
+                rgb,
+                width,
+                height,
+                w[0],
+                w[1],
+                f64::from(sw),
+                LineCapKind::Flat,
+                color,
+            );
+        }
+    }
+}
+
 fn stroke_open_polyline(
     rgb: &mut [u8],
     width: u32,

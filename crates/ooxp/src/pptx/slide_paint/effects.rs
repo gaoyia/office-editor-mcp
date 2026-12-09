@@ -750,15 +750,23 @@ fn paint_geom_layers(
                 stroke_lines.clone()
             };
             for line in lines_to_paint {
-                stroke_open_polyline(
-                    rgb,
-                    width,
-                    height,
-                    line,
-                    stroke_f,
-                    LineCapKind::Round,
-                    color,
-                );
+                let sw = stroke_f.round() as i32;
+                if (sw == 1 || sw == 2) && polyline_closed(line) {
+                    // Official (t556u): round1Rect 1|2px solid device rings.
+                    stroke_closed_polyline_device_neg(
+                        rgb, width, height, line, sw, color,
+                    );
+                } else {
+                    stroke_open_polyline(
+                        rgb,
+                        width,
+                        height,
+                        line,
+                        stroke_f,
+                        LineCapKind::Round,
+                        color,
+                    );
+                }
             }
         } else {
             overlay_geom_lines(

@@ -821,9 +821,10 @@ fn ellipse_device_box(oval: &Oval, grow: bool) -> Option<(i32, i32, i32, i32)> {
     // Official a:ln algn=ctr centers the stroke on the path (±half width).
     // algn=in keeps the outer edge on the path (grow 0) and shrinks fill by the
     // full stroke width so the ring stays inside. Measured vs Slide.Export.
-    // Official (t556): for ctr, outer uses ceil(s/2) and inner floor(s/2) so a
-    // 1px stroke is a 1px ring and 2px is a 2px ring. round(s/2) for both made
-    // 1px and 2px identical (both 2px) vs official ellipse/round1Rect golds.
+    // Official Slide.Export @96 (t556u): ctr 1px ring sits on the path pixel
+    // (xmin=path), 2px ring is path-1..path. That is outer=floor(s/2) and
+    // inner=ceil(s/2). ceil/floor swapped made 1px land one device px outside.
+    // round(s/2) for both still collapses 1px and 2px to the same 2px ring.
     let (outset, inset) = if oval.stroke.is_none() {
         (0, 0)
     } else if oval.align_in {
@@ -835,7 +836,7 @@ fn ellipse_device_box(oval: &Oval, grow: bool) -> Option<(i32, i32, i32, i32)> {
         }
     } else {
         let s = oval.stroke_f.max(0.0);
-        ((s * 0.5).ceil() as i32, (s * 0.5).floor() as i32)
+        ((s * 0.5).floor() as i32, (s * 0.5).ceil() as i32)
     };
     let half = if grow { outset } else { inset };
     let left = oval.x.round() as i32;
