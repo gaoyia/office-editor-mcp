@@ -469,7 +469,13 @@ pub(super) struct SectGeom {
     pub(super) page_start: i64,
     pub(super) page_borders: Option<PageBorders>,
     /// Official docGrid type=lines + linePitch (twips). None = no line-grid snap.
+    /// linesAndChars with the same pitch uses this snap on ASCII Calibri sz=22.
     pub(super) doc_grid_lines_pitch: Option<i64>,
+    /// True when the pitch came from type=linesAndChars (Latin only).
+    pub(super) doc_grid_lines_and_chars: bool,
+    /// Official lnNumType countBy=1 distance (twips). None = no line number.
+    /// Default distance when the attribute is omitted is 360 twips.
+    pub(super) ln_num_distance_twip: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -620,6 +626,7 @@ fn apply_doc_grid_lines_first_line(
     story: &[StoryItem],
     pages: &mut [Page],
     pitch: i64,
+    lines_and_chars: bool,
 ) -> Result<(), Error> {
     // Locked slice: one body paragraph, one painted text line, Calibri sz=22,
     // default single spacing. Anything else stays NI (later paragraphs / sizes
@@ -639,6 +646,10 @@ fn apply_doc_grid_lines_first_line(
         || pending.after_twip != 0
         || !pending.fonts.ascii.eq_ignore_ascii_case("Calibri")
     {
+        return Err(unsupported());
+    }
+    // linesAndChars matched type=lines only on Latin Hello. Non-ASCII stays NI.
+    if lines_and_chars && !pending.text.is_ascii() {
         return Err(unsupported());
     }
     match pending.line {
@@ -691,10 +702,22 @@ pub(super) fn doc_grid_lines_pitch(sect: &Element) -> Result<Option<i64>, Error>
             _ => {}
         }
     }
-    if saw_char_space {
+    let char_space_zero_or_absent = if !saw_char_space {
+        true
+    } else {
+        el.attr_local("charSpace") == Some("0")
+    };
+    if !char_space_zero_or_absent {
         return Ok(None);
     }
-    if ty == Some("lines") {
+    // Official (t528/t476/t511): type=linesAndChars + linePitch on Latin Hello
+    // matches type=lines + the same linePitch (same x, same first-line y).
+    // charSpace=0 on that linesAndChars sample is also identical. Nonzero
+    // charSpace and snapToChars are not this snap.
+    if matches!(ty, Some("lines") | Some("linesAndChars")) {
+        if saw_char_space && ty == Some("lines") {
+            return Ok(None);
+        }
         if let Some(n) = pitch {
             if n > 0 {
                 return Ok(Some(n));
@@ -702,6 +725,116 @@ pub(super) fn doc_grid_lines_pitch(sect: &Element) -> Result<Option<i64>, Error>
         }
     }
     Ok(None)
+}
+
+fn doc_grid_is_lines_and_chars(sect: &Element) -> bool {
+    let Some(el) = sect.child_by_local("docGrid") else {
+        return false;
+    };
+    el.attr_local("type") == Some("linesAndChars")
+}
+
+/// Official (t476): lnNumType countBy=1 paints a one-digit "1" in the left
+/// margin on the same baseline as Hello. The origin of the trailing space
+/// after that digit is leftMargin - distance. Omitted distance behaves as
+/// 360 twips; distance=720 moves that space left by another 360 twips.
+/// start other than 1, countBy>1, and multi-digit numbers are not locked.
+fn ln_num_count_by_one_distance(sect: &Element) -> Option<i64> {
+    let el = sect.child_by_local("lnNumType")?;
+    if el.element_children().next().is_some() {
+        return None;
+    }
+    let mut count_by = None;
+    let mut distance = None;
+    let mut start = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "countBy" => count_by = value.parse::<i64>().ok(),
+            "distance" => distance = value.parse::<i64>().ok(),
+            "start" => start = value.parse::<i64>().ok(),
+            "restart" => match value.as_str() {
+                "newPage" | "newSection" | "continuous" => {}
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    if count_by != Some(1) {
+        return None;
+    }
+    if let Some(s) = start {
+        if s != 1 {
+            return None;
+        }
+    }
+    let dist = distance.unwrap_or(360);
+    if dist < 0 {
+        return None;
+    }
+    Some(dist)
+}
+
+/// Calibri '1' advance 1038/2048 em. em twips = sz(half-points) * 10.
+fn calibri_digit_one_advance_twip(sz: u32) -> i64 {
+    let num = 1038i64 * i64::from(sz) * 10;
+    (num + 1024) / 2048
+}
+
+fn apply_ln_num_one_digit(
+    story: &[StoryItem],
+    pages: &mut [Page],
+    margin_left: i64,
+    distance: i64,
+) -> Result<(), Error> {
+    // Locked slice: one body paragraph, one painted line, Calibri sz=22,
+    // number "1" on that baseline. Multi-line / multi-digit stay NI.
+    if story.len() != 1 || pages.len() != 1 {
+        return Err(unsupported());
+    }
+    let item = &story[0];
+    if !item.floats.is_empty() {
+        return Err(unsupported());
+    }
+    let StoryPara::Text(pending) = &item.para else {
+        return Err(unsupported());
+    };
+    if pending.sz != DEFAULT_SZ
+        || pending.indent_twip != 0
+        || pending.before_twip != 0
+        || pending.after_twip != 0
+        || pending.bold
+        || pending.italic
+        || !pending.fonts.ascii.eq_ignore_ascii_case("Calibri")
+        || !pending.text.is_ascii()
+    {
+        return Err(unsupported());
+    }
+    let page = &mut pages[0];
+    if page.texts.len() != 1
+        || !page.images.is_empty()
+        || !page.tables.is_empty()
+        || !page.maths.is_empty()
+        || !page.rotated_texts.is_empty()
+    {
+        return Err(unsupported());
+    }
+    let line = &page.texts[0];
+    if line.sz != DEFAULT_SZ || line.body_sz != DEFAULT_SZ || line.bold || line.italic {
+        return Err(unsupported());
+    }
+    let space_origin = margin_left
+        .checked_sub(distance)
+        .ok_or_else(unsupported)?;
+    let adv = calibri_digit_one_advance_twip(line.sz);
+    let left = space_origin.checked_sub(adv).ok_or_else(unsupported)?;
+    if left < 0 {
+        return Err(unsupported());
+    }
+    let mut num = line.clone();
+    num.text = "1".to_string();
+    num.left_twip = left;
+    page.texts.push(num);
+    Ok(())
 }
 
 /// Official Export (t528) first body line, Calibri sz=22, one paragraph:
@@ -782,6 +915,8 @@ pub(super) fn parse_sect_geom(
         page_start,
         page_borders,
         doc_grid_lines_pitch: doc_grid_lines_pitch(sect)?,
+        doc_grid_lines_and_chars: doc_grid_is_lines_and_chars(sect),
+        ln_num_distance_twip: ln_num_count_by_one_distance(sect),
     })
 }
 
@@ -965,7 +1100,15 @@ pub(super) fn layout_document_sections(
             sect_pages = vec![Page::default()];
         }
         if let Some(pitch) = geom.doc_grid_lines_pitch {
-            apply_doc_grid_lines_first_line(story, &mut sect_pages, pitch)?;
+            apply_doc_grid_lines_first_line(
+                story,
+                &mut sect_pages,
+                pitch,
+                geom.doc_grid_lines_and_chars,
+            )?;
+        }
+        if let Some(distance) = geom.ln_num_distance_twip {
+            apply_ln_num_one_digit(story, &mut sect_pages, geom.left, distance)?;
         }
         place_comment_balloons(
             &mut sect_pages,

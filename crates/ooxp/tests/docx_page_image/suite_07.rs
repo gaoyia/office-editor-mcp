@@ -5199,6 +5199,17 @@ pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
     });
     let (_, _, grid_rgb) = decode_png(&export(&grid, "page:1").unwrap());
     assert_ne!(grid_rgb, plain_rgb, "docGrid type=lines+linePitch shifts the first line");
+    let lac = rewrite_document_xml(&src, "sect-docGrid-linesAndChars", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!(
+            "{}{}{}",
+            &xml[..at],
+            r#"<w:docGrid w:type="linesAndChars" w:linePitch="360"/>"#,
+            &xml[at..]
+        )
+    });
+    let (_, _, lac_rgb) = decode_png(&export(&lac, "page:1").unwrap());
+    assert_eq!(lac_rgb, grid_rgb, "Latin linesAndChars+linePitch ≡ type=lines+same pitch");
 }
 
 #[cfg(windows)]
@@ -5395,11 +5406,8 @@ pub(super) fn demo_word_lnnum0_and_endnote_sectend_exports() {
             &xml[at..]
         )
     });
-    assert_eq!(
-        export(&painted, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "lnNumType countBy=1 stays NI"
-    );
+    let (_, _, num_rgb) = decode_png(&export(&painted, "page:1").unwrap());
+    assert_ne!(num_rgb, plain_rgb, "lnNumType countBy=1 paints a left-margin line number");
 }
 
 #[cfg(windows)]

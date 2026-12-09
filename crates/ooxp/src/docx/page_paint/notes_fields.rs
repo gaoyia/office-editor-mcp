@@ -1989,6 +1989,7 @@ pub(super) fn sect_ln_num_type_is_plain(el: &Element) -> bool {
         return false;
     }
     let mut count_by: Option<i64> = None;
+    let mut start: Option<i64> = None;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "countBy" => {
@@ -2010,14 +2011,19 @@ pub(super) fn sect_ln_num_type_is_plain(el: &Element) -> bool {
                 }
             }
             "start" => {
-                if value.parse::<i64>().ok().filter(|&n| n >= 0).is_none() {
+                let Some(n) = value.parse::<i64>().ok().filter(|&n| n >= 0) else {
                     return false;
-                }
+                };
+                start = Some(n);
             }
             _ => return false,
         }
     }
-    matches!(count_by.unwrap_or(0), 0)
+    if matches!(count_by.unwrap_or(0), 0) {
+        return true;
+    }
+    // Official (t476): countBy=1 paints one-digit "1" when start is omitted or 1.
+    count_by == Some(1) && matches!(start, None | Some(1))
 }
 pub(super) fn sect_is_plain(
     sect: &Element,
@@ -2091,6 +2097,15 @@ pub(super) fn sect_is_plain(
                     // is the locked first-line sz22 snap (applied after layout).
                     // charSpace or linesAndChars stay NI.
                     "lines" if !saw_char_space && (!saw_line_pitch || line_pitch.unwrap_or(0) > 0) => true,
+                    // Official (t528/t476/t511): Latin Hello linesAndChars+linePitch
+                    // ≡ type=lines+same pitch. charSpace=0 ≡ absent on that sample.
+                    "linesAndChars"
+                        if saw_line_pitch
+                            && line_pitch.unwrap_or(0) > 0
+                            && (!saw_char_space || child.attr_local("charSpace") == Some("0")) =>
+                    {
+                        true
+                    }
                     _ => false,
                 }
             }
