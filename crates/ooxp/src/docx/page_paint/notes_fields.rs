@@ -98,7 +98,8 @@ pub(super) fn accept_textbox_tight_wrap(el: &Element) -> Result<(), Error> {
 
 pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     // Official empty tabs on a short Hello is a no-op. Custom tab packing is not invented.
-    // Official (t512/t513): a single clear@any-nonneg-pos, or left@pos=0 ≡ omitted.
+    // Official (t512/t513/t529): a single clear|left|center|right|decimal|num at any
+    // non-neg pos (+ clear-style leaders) ≡ omitted when the para has no tab char.
     if !el.attrs.is_empty() {
         return Err(unsupported());
     }
@@ -124,7 +125,7 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
                 }
                 if !matches!(
                     value.as_str(),
-                    "clear" | "left" | "center" | "right" | "decimal"
+                    "clear" | "left" | "center" | "right" | "decimal" | "num"
                 ) {
                     return Err(unsupported());
                 }
@@ -156,25 +157,24 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
             _ => return Err(unsupported()),
         }
     }
-    let (Some(val), Some(pos)) = (saw_val, saw_pos) else {
+    let (Some(val), Some(_pos)) = (saw_val, saw_pos) else {
         return Err(unsupported());
     };
-    // clear: any non-neg (+ optional leader=none|dot).
-    // left|center|right|decimal: pos=0 only; left may carry leader=none.
-    if val != "clear" && pos != 0 {
-        return Err(unsupported());
-    }
+    // Official (t529): clear|left|center|right|decimal|num at any non-neg pos
+    // (+ optional leader=none|dot|hyphen|underscore|middleDot|heavy) ≡ omitted on
+    // short Hello with no tab character. val=bar paints a vertical rule → stay NI.
     if let Some(leader) = saw_leader {
-        if val == "clear" {
-            // none|dot|hyphen|underscore|middleDot ok
-        } else if matches!(val, "left" | "center" | "right" | "decimal")
-            && matches!(
-                leader,
-                "none" | "dot" | "hyphen" | "underscore" | "middleDot" | "heavy"
-            )
-        {
-            // Official (t516..t521): @0 + clear-style leaders (+ heavy) ≡ omitted on Hello.
-        } else {
+        if !matches!(
+            leader,
+            "none" | "dot" | "hyphen" | "underscore" | "middleDot" | "heavy"
+        ) {
+            return Err(unsupported());
+        }
+        // leaders above ok for clear and for left|center|right|decimal|num
+        if !matches!(
+            val,
+            "clear" | "left" | "center" | "right" | "decimal" | "num"
+        ) {
             return Err(unsupported());
         }
     }
