@@ -2883,8 +2883,16 @@ pub(super) fn paint_text(
             justify_extra_twip_before(line, i, &chars),
             dpi,
         )?);
-        let kern_prefix = if line.pair_kern {
-            ascii.kern_adjust_px(&prefix)
+        // Official pair-kern (t547u): apply GetKerningPairs for each
+        // (prev, current) before painting current — not only pairs inside
+        // the already-painted prefix (that lagged one glyph and kerned the
+        // following advance instead of "To").
+        let kern_before = if line.pair_kern {
+            let mut k = ascii.kern_adjust_px(&prefix);
+            if let Some(prev) = prefix.chars().last() {
+                k += ascii.kern_pair_px(prev, *ch);
+            }
+            k
         } else {
             0.0
         };
@@ -2892,7 +2900,7 @@ pub(super) fn paint_text(
             + typo_width_mixed(&prefix, &ascii, east.as_ref()) * scale_x
             + autospace_extra_px(&prefix, line.sz, dpi, line.auto_space)
             + spacing_px * (i as f64)
-            + kern_prefix * scale_x
+            + kern_before * scale_x
             + extra_px;
         if let Some(prev) = prefix.chars().last() {
             if autospace_gap_between(prev, *ch, line.auto_space) {
@@ -2964,9 +2972,15 @@ pub(super) fn paint_wave_underline(
         )?)
     };
     let n_chars = line.text.chars().count() as f64;
+    let kern_px = if line.pair_kern {
+        ascii.kern_adjust_px(&line.text)
+    } else {
+        0.0
+    };
     let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x
         + autospace_extra_px(&line.text, line.sz, dpi, line.auto_space)
-        + spacing_px * n_chars;
+        + spacing_px * n_chars
+        + kern_px * scale_x;
     if tw <= 0.0 {
         return Ok(());
     }
@@ -3074,9 +3088,15 @@ pub(super) fn paint_run_bars(
         )?)
     };
     let n_chars = line.text.chars().count() as f64;
+    let kern_px = if line.pair_kern {
+        ascii.kern_adjust_px(&line.text)
+    } else {
+        0.0
+    };
     let tw = typo_width_mixed(&line.text, ascii, east.as_ref()) * scale_x
         + autospace_extra_px(&line.text, line.sz, dpi, line.auto_space)
-        + spacing_px * n_chars;
+        + spacing_px * n_chars
+        + kern_px * scale_x;
     if tw <= 0.0 {
         return Ok(());
     }
