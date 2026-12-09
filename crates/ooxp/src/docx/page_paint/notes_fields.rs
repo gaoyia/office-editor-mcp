@@ -168,9 +168,12 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
         if val == "clear" {
             // none|dot|hyphen|underscore|middleDot ok
         } else if matches!(val, "left" | "center" | "right" | "decimal")
-            && (leader == "none" || leader == "dot")
+            && matches!(
+                leader,
+                "none" | "dot" | "hyphen" | "underscore" | "middleDot"
+            )
         {
-            // Official (t516/t517): @0 + leader=none|dot ≡ omitted on Hello.
+            // Official (t516..t519): @0 + clear-style leaders ≡ omitted on Hello.
         } else {
             return Err(unsupported());
         }
