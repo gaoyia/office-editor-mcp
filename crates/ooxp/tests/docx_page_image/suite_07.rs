@@ -6299,6 +6299,23 @@ pub(super) fn demo_word_perm_start_ed_absent_and_col0_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_custom_xml_empty_uri_exports() {
+    // Official (t511): customXml uri="" element=x wrapping Hello ≡ omitted.
+    let src = create_text("t511-cxml-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let doc = rewrite_document_xml(&src, "t511-cxml", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            "<w:customXml w:uri=\"\" w:element=\"x\"><w:r><w:t>Hello</w:t></w:r></w:customXml>",
+            1,
+        )
+    });
+    let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("cxml: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "customXml empty uri ≡ plain");
+}
+
 
 
 

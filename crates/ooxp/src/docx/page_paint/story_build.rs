@@ -2790,11 +2790,13 @@ pub(super) fn bdo_rtl_text_allowed(text: &str) -> bool {
 }
 
 pub(super) fn accept_named_wrapper(el: &Element, required: &[&str]) -> Result<(), Error> {
+    // Official (t511): customXml uri="" + element non-empty ≡ omitted on Hello.
+    // Other required attrs (e.g. element) still need a non-empty value.
     let mut seen = vec![false; required.len()];
     for (name, value) in el.attrs.iter() {
         let local = local_of(name);
         match required.iter().position(|item| *item == local) {
-            Some(i) if !value.is_empty() && !seen[i] => seen[i] = true,
+            Some(i) if !seen[i] && (local == "uri" || !value.is_empty()) => seen[i] = true,
             _ => return Err(unsupported()),
         }
     }
