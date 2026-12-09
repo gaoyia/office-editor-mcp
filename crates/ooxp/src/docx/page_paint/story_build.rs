@@ -71,6 +71,8 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                     strike: StrikeKind::None,
                     em: EmKind::None,
                     outline: false,
+                    emboss: false,
+                    imprint: false,
 
                     run_bdr: None,
                 });
@@ -291,6 +293,8 @@ pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<
                         strike: StrikeKind::None,
                         em: EmKind::None,
                         outline: false,
+                        emboss: false,
+                        imprint: false,
 
                         run_bdr: None,
                     });
@@ -663,6 +667,8 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 strike,
                 em,
                 outline,
+                emboss,
+                imprint,
                 run_bdr,
                 ..
             },
@@ -690,6 +696,8 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 strike: strike2,
                 em: em2,
                 outline: outline2,
+                emboss: emboss2,
+                imprint: imprint2,
                 run_bdr: run_bdr2,
                 ..
             },
@@ -718,6 +726,8 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && strike == strike2
                 && em == em2
                 && outline == outline2
+                && emboss == emboss2
+                && imprint == imprint2
                 && run_bdr == run_bdr2
         }
         _ => false,
@@ -771,6 +781,8 @@ pub(super) fn push_resolved_text(
     strike: StrikeKind,
     em: EmKind,
     outline: bool,
+    emboss: bool,
+    imprint: bool,
     run_bdr: Option<RunBorder>,
 ) -> Result<(), Error> {
     if text
@@ -916,6 +928,8 @@ pub(super) fn push_resolved_text(
     if fonts.cs_on
         && (em != EmKind::None
             || outline
+            || emboss
+            || imprint
             || highlight.is_some()
             || underline != UnderlineKind::None
             || strike != StrikeKind::None
@@ -1015,6 +1029,8 @@ pub(super) fn push_resolved_text(
             underline_color,
             strike,
             outline,
+            emboss,
+            imprint,
             run_bdr,
             vert_align,
         );
@@ -1050,7 +1066,8 @@ pub(super) fn push_resolved_text(
         strike,
         em,
         outline,
-
+        emboss,
+        imprint,
         run_bdr,
     });
     Ok(())
@@ -1074,6 +1091,8 @@ pub(super) fn push_small_caps_parts(
     underline_color: Option<[u8; 3]>,
     strike: StrikeKind,
     outline: bool,
+    emboss: bool,
+    imprint: bool,
     run_bdr: Option<RunBorder>,
     vert_align: VertAlign,
 ) -> Result<(), Error> {
@@ -1139,7 +1158,8 @@ pub(super) fn push_small_caps_parts(
             strike,
             em: EmKind::None,
             outline,
-
+            emboss,
+            imprint,
             run_bdr,
         });
     };
@@ -1241,6 +1261,8 @@ pub(super) fn emit_field_part(
             None,
             StrikeKind::None,
             EmKind::None,
+            false,
+            false,
             false,
             None,
         )
@@ -1498,6 +1520,8 @@ pub(super) fn push_para_parts_with_fields(
                 let mut strike = StrikeKind::None;
                 let mut em = EmKind::None;
                 let mut outline = false;
+                let mut emboss = false;
+                let mut imprint = false;
                 let mut run_bdr = None;
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
@@ -1534,6 +1558,8 @@ pub(super) fn push_para_parts_with_fields(
                                     &mut strike,
                                     &mut em,
                                     &mut outline,
+                                    &mut emboss,
+                                    &mut imprint,
                                     &mut run_bdr,
                                 )?;
                             }
@@ -1561,6 +1587,8 @@ pub(super) fn push_para_parts_with_fields(
                                 &mut strike,
                                 &mut em,
                                 &mut outline,
+                                &mut emboss,
+                                &mut imprint,
                                 &mut run_bdr,
                                 Some((pkg, doc_part)),
                             )?;
@@ -1689,6 +1717,8 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    emboss,
+                                    imprint,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1744,6 +1774,8 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    emboss,
+                                    imprint,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1819,6 +1851,8 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    emboss,
+                                    imprint,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1874,6 +1908,8 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    emboss,
+                                    imprint,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1912,6 +1948,8 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    emboss,
+                                    imprint,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1956,6 +1994,8 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    emboss,
+                                    imprint,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -2121,6 +2161,8 @@ pub(super) fn push_para_parts_with_fields(
                         || strike != StrikeKind::None
                         || em != EmKind::None
                         || outline
+                        || emboss
+                        || imprint
                         || fonts.cs_on
                     {
                         // Official bdo=rtl was measured on a plain run only.
@@ -2148,6 +2190,8 @@ pub(super) fn push_para_parts_with_fields(
                         || strike != StrikeKind::None
                         || em != EmKind::None
                         || outline
+                        || emboss
+                        || imprint
                         || fonts.cs_on
                     {
                         return Err(unsupported());
@@ -2185,6 +2229,8 @@ pub(super) fn push_para_parts_with_fields(
                         strike,
                         em,
                         outline,
+                        emboss,
+                        imprint,
                         run_bdr,
                     )?;
                 }
@@ -2232,6 +2278,8 @@ pub(super) fn push_run_parts(
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut emboss = false;
+    let mut imprint = false;
                 let mut run_bdr = None;
     let _has_no_break_hyphen = false;
     let _has_soft_hyphen = false;
@@ -2263,6 +2311,8 @@ pub(super) fn push_run_parts(
                 &mut strike,
                 &mut em,
                 &mut outline,
+                &mut emboss,
+                &mut imprint,
                 &mut run_bdr,
                 None,
             )?,
@@ -2301,6 +2351,8 @@ pub(super) fn push_run_parts(
                             strike: StrikeKind::None,
                             em: EmKind::None,
                             outline: false,
+                            emboss: false,
+                            imprint: false,
 
                             run_bdr: None,
                         });
@@ -2399,6 +2451,8 @@ pub(super) fn push_run_parts(
                 strike: StrikeKind::None,
                 em: EmKind::None,
                 outline: false,
+                emboss: false,
+                imprint: false,
 
                 run_bdr: None,
             });

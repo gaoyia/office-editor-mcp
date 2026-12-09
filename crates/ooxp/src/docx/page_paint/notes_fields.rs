@@ -97,10 +97,12 @@ pub(super) fn accept_textbox_tight_wrap(el: &Element) -> Result<(), Error> {
 }
 
 pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
-    // Official empty tabs on a short Hello is a no-op. Custom tab packing is not invented.
-    // Official (t512/t513/t529/t530): one or more clear|left|center|right|decimal|num at any
-    // non-neg pos (+ clear-style leaders) ≡ omitted when the para has no tab char.
-    // val=bar paints a vertical rule → stay NI.
+    accept_tabs(el, &mut Vec::new())
+}
+
+/// Official empty / clear|left|center|right|decimal|num tabs ≡ omitted when the para has no tab char.
+/// Official val=bar @pos: record pos (twips from left margin) for 0.14pt black vertical rules.
+pub(super) fn accept_tabs(el: &Element, bar_tabs_twip: &mut Vec<i64>) -> Result<(), Error> {
     if !el.attrs.is_empty() {
         return Err(unsupported());
     }
@@ -109,12 +111,14 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
         return Ok(());
     }
     for tab in kids {
-        accept_empty_tab_stop(tab)?;
+        if let Some(pos) = accept_tab_stop(tab)? {
+            bar_tabs_twip.push(pos);
+        }
     }
     Ok(())
 }
 
-fn accept_empty_tab_stop(tab: &Element) -> Result<(), Error> {
+fn accept_tab_stop(tab: &Element) -> Result<Option<i64>, Error> {
     if tab.local_name() != "tab" {
         return Err(unsupported());
     }
@@ -132,7 +136,7 @@ fn accept_empty_tab_stop(tab: &Element) -> Result<(), Error> {
                 }
                 if !matches!(
                     value.as_str(),
-                    "clear" | "left" | "center" | "right" | "decimal" | "num"
+                    "clear" | "left" | "center" | "right" | "decimal" | "num" | "bar"
                 ) {
                     return Err(unsupported());
                 }
@@ -162,20 +166,28 @@ fn accept_empty_tab_stop(tab: &Element) -> Result<(), Error> {
             _ => return Err(unsupported()),
         }
     }
-    let (Some(val), Some(_pos)) = (saw_val, saw_pos) else {
+    let (Some(val), Some(pos)) = (saw_val, saw_pos) else {
         return Err(unsupported());
     };
     if let Some(leader) = saw_leader {
         if !matches!(
-            val,
-            "clear" | "left" | "center" | "right" | "decimal" | "num"
+            leader,
+            "none" | "dot" | "hyphen" | "underscore" | "middleDot" | "heavy"
         ) {
             return Err(unsupported());
         }
-        let _ = leader;
+        // Leaders on bar were not official-exported as paint locks; keep clear-style only.
+        if val == "bar" {
+            return Err(unsupported());
+        }
     }
-    Ok(())
+    if val == "bar" {
+        return Ok(Some(pos));
+    }
+    Ok(None)
 }
+
+
 
 pub(super) fn accept_num_pr(el: &Element, flow: &mut ParaFlow) -> Result<(), Error> {
     // Official Export of numPr without a numId on a short Latin Hello is a no-op.
@@ -927,7 +939,7 @@ pub(super) fn parse_plain_ppr(
             "numPr" => accept_num_pr(child, flow)?,
             "textboxTightWrap" => accept_textbox_tight_wrap(child)?,
             "shd" => flow.shd_fill = parse_para_shd(child, theme)?,
-            "tabs" => accept_empty_tabs(child)?,
+            "tabs" => accept_tabs(child, &mut flow.bar_tabs_twip)?,
             "pPrChange" => {
                 // Official Export ignores historic pPr; property-change packing is not invented.
                 accept_track_change(child)?;
@@ -973,6 +985,8 @@ pub(super) fn parse_plain_rpr(
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
+    emboss: &mut bool,
+    imprint: &mut bool,
     run_bdr: &mut Option<RunBorder>,
     theme: Option<(&Package, &str)>,
 ) -> Result<(), Error> {
@@ -1038,7 +1052,13 @@ pub(super) fn parse_plain_rpr(
             "outline" => {
                 *outline = parse_on_off(child, true)?;
             }
-            "shadow" | "emboss" | "imprint" => {
+            "emboss" => {
+                *emboss = parse_on_off(child, true)?;
+            }
+            "imprint" => {
+                *imprint = parse_on_off(child, true)?;
+            }
+            "shadow" => {
                 if parse_on_off(child, true)? {
                     return Err(unsupported());
                 }
@@ -2352,6 +2372,10 @@ pub(super) fn place_comment_balloons(
                     strike: StrikeKind::None,
 
                     outline: false,
+
+                    emboss: false,
+
+                    imprint: false,
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,
@@ -2383,6 +2407,10 @@ pub(super) fn place_comment_balloons(
                     strike: StrikeKind::None,
 
                     outline: false,
+
+                    emboss: false,
+
+                    imprint: false,
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,
@@ -2571,6 +2599,38 @@ pub(super) fn paint_image(
     Ok(())
 }
 
+/// Official emboss: gray #999999 at origin + black at (-1.92,-1.92) pt (fixed).
+/// Official imprint: gray #999999 at origin + black at (+1.92,+1.92) pt (fixed).
+/// Intermediate ±0.96 pt layer is extract-unstable — omitted.
+fn paint_run_effect<F>(
+    face: &Face,
+    text: &str,
+    x: f64,
+    y: f64,
+    scale_x: f64,
+    color: [u8; 3],
+    emboss: bool,
+    imprint: bool,
+    dpi: RenderDpi,
+    mut blend_px: F,
+) where
+    F: FnMut(i32, i32, [u8; 3], u8),
+{
+    let pt = dpi.get() / 72.0;
+    let off = 1.92 * pt;
+    if emboss {
+        face.draw_hscaled(text, x - off, y - off, scale_x, [0, 0, 0], &mut blend_px);
+        face.draw_hscaled(text, x, y, scale_x, [0x99, 0x99, 0x99], &mut blend_px);
+        return;
+    }
+    if imprint {
+        face.draw_hscaled(text, x + off, y + off, scale_x, [0, 0, 0], &mut blend_px);
+        face.draw_hscaled(text, x, y, scale_x, [0x99, 0x99, 0x99], &mut blend_px);
+        return;
+    }
+    face.draw_hscaled(text, x, y, scale_x, color, &mut blend_px);
+}
+
 pub(super) fn paint_text(
     rgb: &mut [u8],
     width: u32,
@@ -2610,6 +2670,17 @@ pub(super) fn paint_text(
         // Official outline+w:w measured; justify stacks stay NI.
         return Err(unsupported());
     }
+    if (line.emboss || line.imprint) && line.outline {
+        // Official emboss/imprint + outline stack was not measured.
+        return Err(unsupported());
+    }
+    if line.emboss && line.imprint {
+        // Official emboss+imprint together was not measured.
+        return Err(unsupported());
+    }
+    if (line.emboss || line.imprint) && line.justify != JustifyPaint::None {
+        return Err(unsupported());
+    }
     if line.outline
         && (line.underline != UnderlineKind::None || line.strike != StrikeKind::None)
         && !matches!(line.body_sz, DEFAULT_SZ | 28 | 32 | 36 | 40 | 44 | 48 | 56)
@@ -2647,9 +2718,20 @@ pub(super) fn paint_text(
                         blend(rgb, width, height, sx, py, color, cov);
                     });
                 } else {
-                    face.draw_hscaled(&buf, x, y, scale_x, line.color, |px, py, color, cov| {
-                        blend(rgb, width, height, px, py, color, cov);
-                    });
+                    paint_run_effect(
+                        face,
+                        &buf,
+                        x,
+                        y,
+                        scale_x,
+                        line.color,
+                        line.emboss,
+                        line.imprint,
+                        dpi,
+                        |px, py, color, cov| {
+                            blend(rgb, width, height, px, py, color, cov);
+                        },
+                    );
                 }
                 x += adv;
                 if let Some(prev) = buf.chars().last() {
@@ -2678,9 +2760,20 @@ pub(super) fn paint_text(
                     blend(rgb, width, height, sx, py, color, cov);
                 });
             } else {
-                face.draw_hscaled(&buf, x, y, scale_x, line.color, |px, py, color, cov| {
-                    blend(rgb, width, height, px, py, color, cov);
-                });
+                paint_run_effect(
+                    face,
+                    &buf,
+                    x,
+                    y,
+                    scale_x,
+                    line.color,
+                    line.emboss,
+                    line.imprint,
+                    dpi,
+                    |px, py, color, cov| {
+                        blend(rgb, width, height, px, py, color, cov);
+                    },
+                );
             }
         }
         paint_wave_underline(rgb, width, height, line, &ascii, dpi)?;
@@ -2722,14 +2815,21 @@ pub(super) fn paint_text(
                 };
                 blend(rgb, width, height, sx, py, color, cov);
             });
-        } else if line.w_scale_pct != 100 {
-            face.draw_hscaled(&s, xch, y, scale_x, line.color, |px, py, color, cov| {
-                blend(rgb, width, height, px, py, color, cov);
-            });
         } else {
-            face.draw(&s, xch, y, line.color, |px, py, color, cov| {
-                blend(rgb, width, height, px, py, color, cov);
-            });
+            paint_run_effect(
+                face,
+                &s,
+                xch,
+                y,
+                scale_x,
+                line.color,
+                line.emboss,
+                line.imprint,
+                dpi,
+                |px, py, color, cov| {
+                    blend(rgb, width, height, px, py, color, cov);
+                },
+            );
         }
         prefix.push(*ch);
     }

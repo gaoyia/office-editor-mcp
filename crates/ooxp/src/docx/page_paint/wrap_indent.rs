@@ -553,6 +553,10 @@ pub(super) fn place_list_marker(
         strike: StrikeKind::None,
 
         outline: false,
+
+        emboss: false,
+
+        imprint: false,
         justify: JustifyPaint::None,
         justify_gap_twip: 0,
         justify_rem: 0,
@@ -733,6 +737,10 @@ pub(super) struct PendingText {
     pub(super) strike: StrikeKind,
     pub(super) em: EmKind,
     pub(super) outline: bool,
+    pub(super) emboss: bool,
+    pub(super) imprint: bool,
+    /// Official w:tabs val=bar positions (twips from left margin).
+    pub(super) bar_tabs_twip: Vec<i64>,
     /// Official w:bdr (non-nil). Outer box = typo box inflated by 2*(space+sz),
     /// top-left anchored at the typo origin (measured).
     pub(super) run_bdr: Option<RunBorder>,
@@ -766,7 +774,7 @@ impl Default for LineSpacing {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ParaFlow {
     pub(super) before: i64,
     pub(super) after: i64,
@@ -806,6 +814,8 @@ pub(super) struct ParaFlow {
     /// numId from numPr; 0 means unbind. None means no numbering.
     pub(super) num_id: Option<u32>,
     pub(super) ilvl: u32,
+    /// Official w:tabs val=bar @pos (twips). Drawn as 0.14pt black vertical rules.
+    pub(super) bar_tabs_twip: Vec<i64>,
 }
 
 impl Default for ParaFlow {
@@ -835,6 +845,7 @@ impl Default for ParaFlow {
             frame: None,
             num_id: None,
             ilvl: 0,
+            bar_tabs_twip: Vec::new(),
         }
     }
 }
@@ -1009,6 +1020,8 @@ pub(super) enum InlinePart {
         strike: StrikeKind,
         em: EmKind,
         outline: bool,
+        emboss: bool,
+        imprint: bool,
         run_bdr: Option<RunBorder>,
     },
     NoteRef {
@@ -1615,11 +1628,13 @@ pub(super) fn paragraph_kind(
                 strike,
                 em,
                 outline,
+                emboss,
+                imprint,
                 run_bdr,
                 ..
             } => {
-                if (em != EmKind::None || outline || fonts.cs_on) && !floats.is_empty() {
-                    // Official em=dot, outline, or w:cs plus float wrap was not measured.
+                if (em != EmKind::None || outline || emboss || imprint || fonts.cs_on) && !floats.is_empty() {
+                    // Official em=dot, outline, emboss/imprint, or w:cs plus float wrap was not measured.
                     return Err(unsupported());
                 }
                 if fonts.cs_on && flow.frame.is_some() {
@@ -1629,6 +1644,8 @@ pub(super) fn paragraph_kind(
                 if flow.frame.is_some()
                     && (em != EmKind::None
                         || outline
+                        || emboss
+                        || imprint
                         || !floats.is_empty()
                         || highlight.is_some()
                         || underline != UnderlineKind::None
@@ -1656,8 +1673,8 @@ pub(super) fn paragraph_kind(
                         &flow,
                         &fonts,
                     )?);
-                    if em != EmKind::None || outline || fonts.cs_on {
-                        // Official em=dot, outline, or w:cs plus numbering was not measured.
+                    if em != EmKind::None || outline || emboss || imprint || fonts.cs_on {
+                        // Official em=dot, outline, emboss/imprint, or w:cs plus numbering was not measured.
                         return Err(unsupported());
                     }
                 }
@@ -1702,6 +1719,9 @@ pub(super) fn paragraph_kind(
                     strike,
                     em,
                     outline,
+                    emboss,
+                    imprint,
+                    bar_tabs_twip: flow.bar_tabs_twip.clone(),
                     run_bdr,
                     word_wrap_off: flow.word_wrap_off,
                     auto_space: flow.auto_space,
@@ -2721,8 +2741,15 @@ pub(super) fn place_note_def(
                 *y = y.saturating_add(flow.before.max(0)).saturating_add(adv);
             }
             StoryPara::Text(text) => {
-                if text.em != EmKind::None || text.outline || text.fonts.cs_on || text.bidi {
-                    // Official em=dot, outline, w:cs, or bidi in a footnote/endnote body was not measured.
+                if text.em != EmKind::None
+                    || text.outline
+                    || text.emboss
+                    || text.imprint
+                    || !text.bar_tabs_twip.is_empty()
+                    || text.fonts.cs_on
+                    || text.bidi
+                {
+                    // Official em=dot, outline, emboss/imprint/bar, w:cs, or bidi in a footnote/endnote body was not measured.
                     return Err(unsupported());
                 }
                 *y = y.saturating_add(text.before_twip.max(0));
@@ -2749,6 +2776,10 @@ pub(super) fn place_note_def(
                     strike: StrikeKind::None,
 
                     outline: false,
+
+                    emboss: false,
+
+                    imprint: false,
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,

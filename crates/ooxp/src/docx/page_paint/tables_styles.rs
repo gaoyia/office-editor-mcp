@@ -470,6 +470,10 @@ pub(super) fn layout_special_or_tab_with_floats(
                 strike: StrikeKind::None,
 
                 outline: false,
+
+                emboss: false,
+
+                imprint: false,
                 justify: JustifyPaint::None,
                 justify_gap_twip: 0,
                 justify_rem: 0,
@@ -1249,6 +1253,8 @@ pub(super) fn place_table_cells(
                             underline_color: None,
                             strike: StrikeKind::None,
                             outline: false,
+                            emboss: false,
+                            imprint: false,
                             justify,
                             justify_gap_twip,
                             justify_rem,
@@ -2117,6 +2123,8 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut emboss = false;
+    let mut imprint = false;
                 let mut run_bdr = None;
     parse_plain_rpr(
         rpr,
@@ -2142,6 +2150,8 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         &mut strike,
         &mut em,
         &mut outline,
+        &mut emboss,
+        &mut imprint,
         &mut run_bdr,
         None,
     )?;
@@ -2155,6 +2165,10 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         || underline != UnderlineKind::None
         || strike != StrikeKind::None
         || em != EmKind::None
+        || outline
+        || emboss
+        || imprint
+        || run_bdr.is_some()
         || fonts.cs_on
     {
         return Err(unsupported());

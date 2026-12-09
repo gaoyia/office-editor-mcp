@@ -660,6 +660,8 @@ pub(super) fn render_text_watermark(
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut emboss = false;
+    let mut imprint = false;
                 let mut run_bdr = None;
     let mut saw_rpr = false;
     for child in content.element_children() {
@@ -699,6 +701,8 @@ pub(super) fn render_text_watermark(
                                             &mut strike,
                                             &mut em,
                                             &mut outline,
+                                            &mut emboss,
+                                            &mut imprint,
                                             &mut run_bdr,
                                             None,
                                         )?;
@@ -740,6 +744,8 @@ pub(super) fn render_text_watermark(
                                             &mut strike,
                                             &mut em,
                                             &mut outline,
+                                            &mut emboss,
+                                            &mut imprint,
                                             &mut run_bdr,
                                             None,
                                         )?;
@@ -2543,6 +2549,10 @@ pub(super) fn push_pending_float_text(
         strike: StrikeKind::None,
 
         outline: false,
+
+        emboss: false,
+
+        imprint: false,
         justify: JustifyPaint::None,
         justify_gap_twip: 0,
         justify_rem: 0,

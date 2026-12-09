@@ -354,6 +354,10 @@ pub(super) struct TextLine {
     pub(super) strike: StrikeKind,
     /// Official w:outline: 0.14 pt unfilled glyph stroke in the run color.
     pub(super) outline: bool,
+    /// Official emboss: gray #999999 at origin + black at (-1.92,-1.92) pt.
+    pub(super) emboss: bool,
+    /// Official imprint: gray #999999 at origin + black at (+1.92,+1.92) pt.
+    pub(super) imprint: bool,
     /// Official jc=both (non-last typo lines) expands inter-word spaces.
     /// jc=distribute expands every inter-character typo gap, including the last line.
     pub(super) justify: JustifyPaint,

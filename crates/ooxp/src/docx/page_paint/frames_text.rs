@@ -1296,6 +1296,30 @@ pub(super) fn place_text_row(
         // left Hello. frame / list / hyphen stay NI.
         return Err(unsupported());
     }
+    if (line.emboss || line.imprint)
+        && (line.outline
+            || line.frame.is_some()
+            || line.list_marker.is_some()
+            || line.has_no_break_hyphen
+            || line.has_soft_hyphen
+            || line.em != EmKind::None
+            || line.highlight.is_some()
+            || line.underline != UnderlineKind::None
+            || line.strike != StrikeKind::None
+            || line.run_bdr.is_some())
+    {
+        // Official emboss/imprint measured on plain left Hello only.
+        return Err(unsupported());
+    }
+    if line.emboss && line.imprint {
+        return Err(unsupported());
+    }
+    if !line.bar_tabs_twip.is_empty()
+        && (line.frame.is_some() || line.list_marker.is_some())
+    {
+        // Official tabs bar + frame/list was not measured.
+        return Err(unsupported());
+    }
     if line.outline && matches!(line.vert_align, VertAlign::Super | VertAlign::Sub) {
         // Official outline + Super/Sub: same hollow paint at script origin.
         // Body sizes limited to the vertAlign script-shift table.
@@ -1304,6 +1328,29 @@ pub(super) fn place_text_row(
     }
     if first_typo {
         place_list_marker(page, line, typo_left, y, content_w)?;
+    }
+    if !line.bar_tabs_twip.is_empty() {
+        // Official tabs val=bar: 0.14pt black vertical rule at margin+pos.
+        // y spans para box: with before-spacing, top is still para top (y - before).
+        let adv = text_line_advance_twip(line)?;
+        let bar_top = if first_typo {
+            y.saturating_sub(line.before_twip.max(0))
+        } else {
+            y
+        };
+        let bar_bottom = y.saturating_add(adv);
+        let height = bar_bottom.saturating_sub(bar_top).max(1);
+        // 0.14pt ≈ 2.8 twips; RuleBlit .max(1)px solid at 96dpi.
+        const TAB_BAR_STROKE_TWIP: i64 = 3;
+        for &pos in &line.bar_tabs_twip {
+            page.rules.push(RuleBlit {
+                left_twip: origin_left.saturating_add(pos),
+                top_twip: bar_top,
+                width_twip: TAB_BAR_STROKE_TWIP,
+                thickness_twip: height,
+                color: [0, 0, 0],
+            });
+        }
     }
     if let Some(color) = line.shd_fill {
         let width = content_right.saturating_sub(origin_left);
@@ -1401,6 +1448,10 @@ pub(super) fn place_text_row(
                 strike: StrikeKind::None,
 
                 outline: false,
+
+                emboss: false,
+
+                imprint: false,
                 justify: JustifyPaint::None,
                 justify_gap_twip: 0,
                 justify_rem: 0,
@@ -1541,6 +1592,8 @@ pub(super) fn place_text_row(
         underline_color: line.underline_color,
         strike: line.strike,
         outline: line.outline,
+        emboss: line.emboss,
+        imprint: line.imprint,
         justify,
         justify_gap_twip,
         justify_rem,
@@ -1635,6 +1688,10 @@ pub(super) fn place_em_marks(
                 strike: StrikeKind::None,
 
                 outline: false,
+
+                emboss: false,
+
+                imprint: false,
                 justify: JustifyPaint::None,
                 justify_gap_twip: 0,
                 justify_rem: 0,
@@ -2355,6 +2412,21 @@ pub(super) fn wrap_mixed_lines(
         return Err(unsupported());
     }
     if mixed.parts.iter().any(|part| {
+        matches!(
+            part,
+            InlinePart::Text {
+                emboss: true,
+                ..
+            } | InlinePart::Text {
+                imprint: true,
+                ..
+            }
+        )
+    }) {
+        // Official emboss/imprint on Mixed packing was not measured.
+        return Err(unsupported());
+    }
+    if mixed.parts.iter().any(|part| {
         matches!(part, InlinePart::Text { outline, .. } if *outline)
     }) {
         // Official smallCaps + outline packs as Mixed (Baseline + SameBaseline).
@@ -2821,6 +2893,8 @@ pub(super) fn place_mixed_line(
                     underline_color: *underline_color,
                     strike: *strike,
                     outline: *outline,
+                    emboss: false,
+                    imprint: false,
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,
@@ -2907,6 +2981,10 @@ pub(super) fn place_mixed_line(
                             strike: StrikeKind::None,
 
                             outline: false,
+
+                            emboss: false,
+
+                            imprint: false,
                             justify: JustifyPaint::None,
                             justify_gap_twip: 0,
                             justify_rem: 0,
@@ -2974,6 +3052,10 @@ pub(super) fn place_mixed_line(
                         strike: StrikeKind::None,
 
                         outline: false,
+
+                        emboss: false,
+
+                        imprint: false,
                         justify: JustifyPaint::None,
                         justify_gap_twip: 0,
                         justify_rem: 0,

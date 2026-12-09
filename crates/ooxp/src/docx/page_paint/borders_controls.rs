@@ -2452,6 +2452,8 @@ pub(super) fn apply_char_style(
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
+    emboss: &mut bool,
+    imprint: &mut bool,
     run_bdr: &mut Option<RunBorder>,
 ) -> Result<(), Error> {
     if paint_owned_rstyle(style_id) {
@@ -2514,6 +2516,8 @@ pub(super) fn apply_char_style(
                     strike,
                     em,
                     outline,
+                    emboss,
+                    imprint,
                     run_bdr,
                 )?;
             }
@@ -2548,6 +2552,8 @@ pub(super) fn apply_char_style(
             strike,
             em,
             outline,
+            emboss,
+            imprint,
             run_bdr,
         )?;
     }
@@ -2580,6 +2586,8 @@ pub(super) fn apply_char_style_definition(
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
+    emboss: &mut bool,
+    imprint: &mut bool,
     run_bdr: &mut Option<RunBorder>,
 ) -> Result<(), Error> {
     for child in el.element_children() {
@@ -2615,6 +2623,8 @@ pub(super) fn apply_char_style_definition(
                     strike,
                     em,
                     outline,
+                    emboss,
+                    imprint,
                     run_bdr,
                     Some((pkg, doc_part)),
                 )?;
@@ -2637,6 +2647,8 @@ pub(super) fn apply_char_style_definition(
                     || *strike != StrikeKind::None
                     || *em != EmKind::None
                     || *outline
+                    || *emboss
+                    || *imprint
                     || fonts.cs_on
                 {
                     return Err(unsupported());
@@ -2806,6 +2818,8 @@ pub(super) fn apply_style_rpr(
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut emboss = false;
+    let mut imprint = false;
     let mut run_bdr = None;
     parse_plain_rpr(
         rpr,
@@ -2831,6 +2845,8 @@ pub(super) fn apply_style_rpr(
         &mut strike,
         &mut em,
         &mut outline,
+        &mut emboss,
+        &mut imprint,
         &mut run_bdr,
         theme,
     )?;
@@ -2845,6 +2861,10 @@ pub(super) fn apply_style_rpr(
         || underline != UnderlineKind::None
         || strike != StrikeKind::None
         || em != EmKind::None
+        || outline
+        || emboss
+        || imprint
+        || run_bdr.is_some()
         || fonts.cs_on
     {
         return Err(unsupported());
@@ -2991,6 +3011,8 @@ pub(super) fn first_sdt_run_style(
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut emboss = false;
+    let mut imprint = false;
                 let mut run_bdr = None;
     for child in content.element_children() {
         if child.local_name() != "r" {
@@ -3022,6 +3044,8 @@ pub(super) fn first_sdt_run_style(
                     &mut strike,
                     &mut em,
                     &mut outline,
+                    &mut emboss,
+                    &mut imprint,
                     &mut run_bdr,
                     None,
                 )?;
@@ -3033,6 +3057,9 @@ pub(super) fn first_sdt_run_style(
                     || underline != UnderlineKind::None
                     || strike != StrikeKind::None
                     || em != EmKind::None
+                    || outline
+                    || emboss
+                    || imprint
                     || fonts.cs_on
                 {
                     return Err(unsupported());
@@ -3101,6 +3128,8 @@ pub(super) fn push_inline_picture_sdt(
                             let mut strike = StrikeKind::None;
                             let mut em = EmKind::None;
                             let mut outline = false;
+                            let mut emboss = false;
+                            let mut imprint = false;
                 let mut run_bdr = None;
                             parse_plain_rpr(
                                 g,
@@ -3126,6 +3155,8 @@ pub(super) fn push_inline_picture_sdt(
                                 &mut strike,
                                 &mut em,
                                 &mut outline,
+                                &mut emboss,
+                                &mut imprint,
                                 &mut run_bdr,
                                 None,
                             )?;
@@ -3137,6 +3168,9 @@ pub(super) fn push_inline_picture_sdt(
                                 || underline != UnderlineKind::None
                                 || strike != StrikeKind::None
                                 || em != EmKind::None
+                                || outline
+                                || emboss
+                                || imprint
                                 || fonts.cs_on
                             {
                                 return Err(unsupported());
