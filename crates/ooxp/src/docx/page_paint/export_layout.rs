@@ -468,6 +468,8 @@ pub(super) struct SectGeom {
     pub(super) height_px: u32,
     pub(super) page_start: i64,
     pub(super) page_borders: Option<PageBorders>,
+    /// Official docGrid type=lines + linePitch (twips). None = no line-grid snap.
+    pub(super) doc_grid_lines_pitch: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -614,6 +616,119 @@ pub(super) struct StyleRunDefaults {
     pub(super) shd_fill: Option<[u8; 3]>,
 }
 
+fn apply_doc_grid_lines_first_line(
+    story: &[StoryItem],
+    pages: &mut [Page],
+    pitch: i64,
+) -> Result<(), Error> {
+    // Locked slice: one body paragraph, one painted text line, Calibri sz=22,
+    // default single spacing. Anything else stays NI (later paragraphs / sizes
+    // have no official PDF).
+    if story.len() != 1 || pages.len() != 1 {
+        return Err(unsupported());
+    }
+    let item = &story[0];
+    if !item.floats.is_empty() {
+        return Err(unsupported());
+    }
+    let StoryPara::Text(pending) = &item.para else {
+        return Err(unsupported());
+    };
+    if pending.sz != DEFAULT_SZ
+        || pending.before_twip != 0
+        || pending.after_twip != 0
+        || !pending.fonts.ascii.eq_ignore_ascii_case("Calibri")
+    {
+        return Err(unsupported());
+    }
+    match pending.line {
+        LineSpacing::Auto {
+            two_hundred_fortieths: 240,
+        } => {}
+        _ => return Err(unsupported()),
+    }
+    let page = &mut pages[0];
+    if page.texts.len() != 1
+        || !page.images.is_empty()
+        || !page.tables.is_empty()
+        || !page.maths.is_empty()
+        || !page.rotated_texts.is_empty()
+    {
+        return Err(unsupported());
+    }
+    let line = &mut page.texts[0];
+    if line.sz != DEFAULT_SZ || line.body_sz != DEFAULT_SZ {
+        return Err(unsupported());
+    }
+    let shift = doc_grid_first_line_shift_twip(pitch, line.sz)?;
+    let top = line.top_twip.checked_add(shift).ok_or_else(unsupported)?;
+    if top < 0 {
+        return Err(unsupported());
+    }
+    line.top_twip = top;
+    Ok(())
+}
+
+/// Official docGrid type=lines + linePitch>0. charSpace and other types are not this snap.
+pub(super) fn doc_grid_lines_pitch(sect: &Element) -> Result<Option<i64>, Error> {
+    let Some(el) = sect.child_by_local("docGrid") else {
+        return Ok(None);
+    };
+    if el.element_children().next().is_some() {
+        return Ok(None);
+    }
+    let mut ty = None;
+    let mut pitch = None;
+    let mut saw_char_space = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "type" => ty = Some(value.as_str()),
+            "linePitch" => {
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                pitch = Some(n);
+            }
+            "charSpace" => saw_char_space = true,
+            _ => {}
+        }
+    }
+    if saw_char_space {
+        return Ok(None);
+    }
+    if ty == Some("lines") {
+        if let Some(n) = pitch {
+            if n > 0 {
+                return Ok(Some(n));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Official Export (t528) first body line, Calibri sz=22, one paragraph:
+/// natural line = integer sz*25000/2048 twips (268 at sz=22).
+/// snapped = ceil(natural / linePitch) * linePitch.
+/// baseline moves down by (snapped - natural) / 2.
+/// Later paragraphs and other sizes are not in the official set → NI.
+pub(super) fn doc_grid_first_line_shift_twip(pitch: i64, sz: u32) -> Result<i64, Error> {
+    if pitch <= 0 || sz != DEFAULT_SZ {
+        return Err(unsupported());
+    }
+    let natural = line_advance_twip(sz)?;
+    if natural <= 0 {
+        return Err(unsupported());
+    }
+    let slots = natural
+        .checked_add(pitch - 1)
+        .ok_or_else(unsupported)?
+        / pitch;
+    let snapped = slots.checked_mul(pitch).ok_or_else(unsupported)?;
+    let extra = snapped.checked_sub(natural).ok_or_else(unsupported)?;
+    if extra < 0 || extra % 2 != 0 {
+        return Err(unsupported());
+    }
+    Ok(extra / 2)
+}
+
 pub(super) fn parse_sect_geom(
     sect: &Element,
     dpi: RenderDpi,
@@ -666,6 +781,7 @@ pub(super) fn parse_sect_geom(
         height_px,
         page_start,
         page_borders,
+        doc_grid_lines_pitch: doc_grid_lines_pitch(sect)?,
     })
 }
 
@@ -847,6 +963,9 @@ pub(super) fn layout_document_sections(
         )?;
         if sect_pages.is_empty() {
             sect_pages = vec![Page::default()];
+        }
+        if let Some(pitch) = geom.doc_grid_lines_pitch {
+            apply_doc_grid_lines_first_line(story, &mut sect_pages, pitch)?;
         }
         place_comment_balloons(
             &mut sect_pages,

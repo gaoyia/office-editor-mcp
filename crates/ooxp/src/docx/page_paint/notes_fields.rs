@@ -2063,22 +2063,34 @@ pub(super) fn sect_is_plain(
                     return false;
                 }
                 let mut ty = None;
-                let mut saw_pitch = false;
+                let mut saw_line_pitch = false;
+                let mut saw_char_space = false;
+                let mut line_pitch = None;
                 for (name, value) in child.attrs.iter() {
                     match local_of(name) {
                         "type" => ty = Some(value.as_str()),
-                        "linePitch" | "charSpace" => {
+                        "linePitch" => {
+                            let Some(n) = value.parse::<i64>().ok().filter(|&n| n >= 0) else {
+                                return false;
+                            };
+                            saw_line_pitch = true;
+                            line_pitch = Some(n);
+                        }
+                        "charSpace" => {
                             if value.parse::<i64>().ok().filter(|&n| n >= 0).is_none() {
                                 return false;
                             }
-                            saw_pitch = true;
+                            saw_char_space = true;
                         }
                         _ => return false,
                     }
                 }
                 match ty.unwrap_or("default") {
                     "default" | "words" => true,
-                    "lines" if !saw_pitch => true,
+                    // Bare type=lines (no pitch) ≡ omitted. type=lines + linePitch>0
+                    // is the locked first-line sz22 snap (applied after layout).
+                    // charSpace or linesAndChars stay NI.
+                    "lines" if !saw_char_space && (!saw_line_pitch || line_pitch.unwrap_or(0) > 0) => true,
                     _ => false,
                 }
             }

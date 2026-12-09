@@ -5179,20 +5179,26 @@ pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
     let (_, _, a) = decode_png(&export(&kashida, "page:1").unwrap());
     let (_, _, b) = decode_png(&export(&left, "page:1").unwrap());
     assert_eq!(a, b, "mediumKashida typo-identical to left");
-    for (tag, inject) in [
-        ("vAlign-center", r#"<w:vAlign w:val="center"/>"#),
-        ("docGrid-lines", r#"<w:docGrid w:type="lines" w:linePitch="360"/>"#),
-    ] {
-        let doc = rewrite_document_xml(&src, &format!("sect-noop-ni-{tag}"), |xml| {
-            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
-            format!("{}{}{}", &xml[..at], inject, &xml[at..])
-        });
-        assert_eq!(
-            export(&doc, "page:1").unwrap_err().code(),
-            ErrorCode::NotImplemented,
-            "{tag} stays NI"
-        );
-    }
+    let valign = rewrite_document_xml(&src, "sect-noop-ni-vAlign-center", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!("{}{}{}", &xml[..at], r#"<w:vAlign w:val="center"/>"#, &xml[at..])
+    });
+    assert_eq!(
+        export(&valign, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "vAlign-center stays NI"
+    );
+    let grid = rewrite_document_xml(&src, "sect-noop-docGrid-lines", |xml| {
+        let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+        format!(
+            "{}{}{}",
+            &xml[..at],
+            r#"<w:docGrid w:type="lines" w:linePitch="360"/>"#,
+            &xml[at..]
+        )
+    });
+    let (_, _, grid_rgb) = decode_png(&export(&grid, "page:1").unwrap());
+    assert_ne!(grid_rgb, plain_rgb, "docGrid type=lines+linePitch shifts the first line");
 }
 
 #[cfg(windows)]
