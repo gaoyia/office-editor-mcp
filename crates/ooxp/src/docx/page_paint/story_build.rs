@@ -2905,6 +2905,35 @@ pub(super) fn accept_empty_ff_data(el: &Element) -> Result<(), Error> {
                     return Err(unsupported());
                 }
             }
+            // Official (t506): label/@val="0" and tabIndex/@val="0" ≡ omitted.
+            "label" | "tabIndex" => {
+                if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
+                    return Err(unsupported());
+                }
+                let mut seen = false;
+                for (n, value) in kid.attrs.iter() {
+                    if local_of(n) != "val" || seen {
+                        return Err(unsupported());
+                    }
+                    let v: i64 = value.parse().map_err(|_| unsupported())?;
+                    if v != 0 {
+                        return Err(unsupported());
+                    }
+                    seen = true;
+                }
+                if !seen {
+                    return Err(unsupported());
+                }
+            }
+            // Official (t506): empty checkBox / textInput ≡ omitted (no chrome).
+            "checkBox" | "textInput" => {
+                if kid.element_children().next().is_some()
+                    || !kid.attrs.is_empty()
+                    || !kid.text_content().is_empty()
+                {
+                    return Err(unsupported());
+                }
+            }
             _ => return Err(unsupported()),
         }
     }

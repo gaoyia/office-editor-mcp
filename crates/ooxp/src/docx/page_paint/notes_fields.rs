@@ -982,7 +982,8 @@ pub(super) fn parse_plain_rpr(
                             _ => return Err(unsupported()),
                         }
                     }
-                    if !seen_vert || !seen_combine {
+                    // Official (t506): vert=0 alone or combine=0 alone ≡ omitted.
+                    if !(seen_vert || seen_combine) {
                         return Err(unsupported());
                     }
                 }

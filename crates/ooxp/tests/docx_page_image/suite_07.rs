@@ -6126,6 +6126,55 @@ pub(super) fn demo_word_ffdata_sect_fittext_ealayout_tc_divid_exports() {
     assert_eq!(got, tbl_plain, "tc-divId0 ≡ plain");
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_label_tabindex_checkbox_textinput_eal_partial_exports() {
+    // Official (t506): ffData label/tabIndex=0, empty checkBox/textInput;
+    // eastAsianLayout vert=0 or combine=0 alone ≡ omitted.
+    let src = create_text("t506-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        (
+            "ffData-label0",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:label w:val=\"0\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+        (
+            "ffData-tabIndex0",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:tabIndex w:val=\"0\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+        (
+            "ffData-checkBox",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+        (
+            "ffData-textInput",
+            "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>",
+        ),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t506-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+    for (tag, inner) in [
+        ("eal-vert0", "<w:eastAsianLayout w:vert=\"0\"/>"),
+        ("eal-combine0", "<w:eastAsianLayout w:combine=\"0\"/>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t506-{tag}"), |xml| {
+            xml.replacen(
+                "<w:r>",
+                &format!("<w:r><w:rPr>{inner}</w:rPr>"),
+                1,
+            )
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let (_, _, got) = decode_png(&png);
+        assert_eq!(got, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
 
 
 
