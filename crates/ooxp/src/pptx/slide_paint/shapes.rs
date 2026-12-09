@@ -714,7 +714,7 @@ fn overlay_round_line(
         // path (same invent-free patterns as ellipse/diamond). Unknown tokens
         // still fail via parse_line_style_from_ln on connectors; here a parse
         // miss falls through without inventing.
-        if ln_needs_styled_polyline(ln) || round.stroke_f > 2.0
+        if ln_needs_styled_polyline(ln) || round.stroke_f >= 2.0
         {
             if let Ok(Some(color)) = stroke_color(sp_pr) {
                 if let Ok(style) = parse_line_style_from_ln(ln, round.stroke_f) {
@@ -1281,7 +1281,7 @@ fn paint_round(
     // so stroke_round / paint_round_corners do not lay a solid inward ring under it.
     if sp_pr
         .child_by_local("ln")
-        .is_some_and(|ln| ln_needs_styled_polyline(ln) || round.stroke_f > 2.0)
+        .is_some_and(|ln| ln_needs_styled_polyline(ln) || round.stroke_f >= 2.0)
     {
         round.stroke = None;
         round.stroke_px = 0;
