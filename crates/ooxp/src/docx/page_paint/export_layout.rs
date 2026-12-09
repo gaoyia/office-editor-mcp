@@ -213,6 +213,8 @@ pub(super) struct Page {
     pub(super) note_refs: Vec<(super::super::para::NoteKind, String)>,
     pub(super) fills: Vec<RuleBlit>,
     pub(super) comment_anchors: Vec<(String, i64)>,
+    /// Layout cursor after this page's body (empty line boxes included).
+    pub(super) laid_bottom_twip: i64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1046,8 +1048,11 @@ fn shift_page_y(page: &mut Page, dy: i64) {
     }
 }
 
-/// Official (t551): one-page short Hello with vAlign=center|bottom shifts the
-/// body content band inside body_h. Multi-page stays NI.
+/// Official (t551/t553): each page's body band shifts for vAlign=center|bottom.
+/// Short one-page Hello ink y matches. Multi-page: a page whose first ink is
+/// below the body top (leading empty lines) uses margin_top as band top
+/// (t553 page-break / two-page Hello). Full pages (content_h >= body_h) keep
+/// layout. Content above the body top stays NI.
 pub(super) fn apply_sect_v_align(
     pages: &mut [Page],
     v_align: VAlign,
@@ -1057,20 +1062,39 @@ pub(super) fn apply_sect_v_align(
     if matches!(v_align, VAlign::Top) {
         return Ok(());
     }
-    if pages.len() != 1 {
-        return Err(unsupported());
+    for page in pages.iter_mut() {
+        apply_page_v_align(page, v_align, margin_top, body_h)?;
     }
-    let page = &mut pages[0];
-    let Some((content_top, content_bottom)) = page_content_y_span(page) else {
+    Ok(())
+}
+
+fn apply_page_v_align(
+    page: &mut Page,
+    v_align: VAlign,
+    margin_top: i64,
+    body_h: i64,
+) -> Result<(), Error> {
+    let Some((span_top, span_bottom)) = page_content_y_span(page) else {
         return Ok(());
     };
-    // Content must start at the body top (no prior shift / header collision).
-    if content_top < margin_top.saturating_sub(20) {
+    if span_top < margin_top.saturating_sub(20) {
         return Err(unsupported());
     }
-    let content_h = content_bottom.saturating_sub(content_top);
-    if content_h <= 0 || content_h >= body_h {
-        return Err(unsupported());
+    // Band uses layout cursor when empty line boxes extend past ink (t553).
+    let band_bottom = span_bottom.max(page.laid_bottom_twip);
+    let line = line_advance_twip(DEFAULT_SZ).unwrap_or(240);
+    let band_top = if span_top > margin_top.saturating_add(line / 2) {
+        margin_top
+    } else {
+        span_top
+    };
+    let content_h = band_bottom.saturating_sub(band_top);
+    if content_h <= 0 {
+        return Ok(());
+    }
+    if content_h >= body_h {
+        // Official filled page keeps the laid origin (t553 two-page p1).
+        return Ok(());
     }
     let room = body_h.saturating_sub(content_h);
     let dy = match v_align {
@@ -1078,9 +1102,8 @@ pub(super) fn apply_sect_v_align(
         VAlign::Bottom => room,
         VAlign::Top => 0,
     };
-    // Keep the band origin relative: shift so content_top lands at margin_top+dy.
     let target_top = margin_top.saturating_add(dy);
-    let shift = target_top.saturating_sub(content_top);
+    let shift = target_top.saturating_sub(band_top);
     shift_page_y(page, shift);
     Ok(())
 }
@@ -1854,6 +1877,14 @@ pub(super) fn hf_story(
     Ok(story)
 }
 
+fn seal_laid_bottom(pages: &mut [Page], y: i64) {
+    if let Some(page) = pages.last_mut() {
+        if y > page.laid_bottom_twip {
+            page.laid_bottom_twip = y;
+        }
+    }
+}
+
 pub(super) fn ensure_space(
     pages: &mut Vec<Page>,
     y: &mut i64,
@@ -1871,6 +1902,7 @@ pub(super) fn ensure_space(
     if *at_page_top {
         return Err(unsupported());
     }
+    seal_laid_bottom(pages, *y);
     pages.push(Page::default());
     *y = margin_top;
     *at_page_top = true;
@@ -1884,6 +1916,7 @@ pub(super) fn start_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &m
     if *at_page_top {
         return;
     }
+    seal_laid_bottom(pages, *y);
     pages.push(Page::default());
     *y = margin_top;
     *at_page_top = true;
@@ -1893,6 +1926,7 @@ pub(super) fn start_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &m
 /// pending type=column at the top of an empty page, still emit the
 /// new page (the current page may be blank of typo and ink).
 pub(super) fn force_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &mut bool, margin_top: i64) {
+    seal_laid_bottom(pages, *y);
     pages.push(Page::default());
     *y = margin_top;
     *at_page_top = true;
@@ -3125,6 +3159,7 @@ pub(super) fn layout_story(
         force_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
     }
     paint_stashed_frames(&mut pages, &frame_paints, dpi)?;
+    seal_laid_bottom(&mut pages, y);
     Ok(pages)
 }
 
