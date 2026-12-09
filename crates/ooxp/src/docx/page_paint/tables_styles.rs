@@ -474,6 +474,7 @@ pub(super) fn layout_special_or_tab_with_floats(
                 emboss: false,
 
                 imprint: false,
+                shadow: false,
                 justify: JustifyPaint::None,
                 justify_gap_twip: 0,
                 justify_rem: 0,
@@ -1255,6 +1256,7 @@ pub(super) fn place_table_cells(
                             outline: false,
                             emboss: false,
                             imprint: false,
+                            shadow: false,
                             justify,
                             justify_gap_twip,
                             justify_rem,
@@ -2125,6 +2127,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
     let mut outline = false;
     let mut emboss = false;
     let mut imprint = false;
+    let mut shadow = false;
                 let mut run_bdr = None;
     parse_plain_rpr(
         rpr,
@@ -2152,6 +2155,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         &mut outline,
         &mut emboss,
         &mut imprint,
+        &mut shadow,
         &mut run_bdr,
         None,
     )?;
@@ -2168,6 +2172,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         || outline
         || emboss
         || imprint
+        || shadow
         || run_bdr.is_some()
         || fonts.cs_on
     {

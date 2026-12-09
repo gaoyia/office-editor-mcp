@@ -2454,6 +2454,7 @@ pub(super) fn apply_char_style(
     outline: &mut bool,
     emboss: &mut bool,
     imprint: &mut bool,
+    shadow: &mut bool,
     run_bdr: &mut Option<RunBorder>,
 ) -> Result<(), Error> {
     if paint_owned_rstyle(style_id) {
@@ -2518,6 +2519,7 @@ pub(super) fn apply_char_style(
                     outline,
                     emboss,
                     imprint,
+                    shadow,
                     run_bdr,
                 )?;
             }
@@ -2554,6 +2556,7 @@ pub(super) fn apply_char_style(
             outline,
             emboss,
             imprint,
+            shadow,
             run_bdr,
         )?;
     }
@@ -2588,6 +2591,7 @@ pub(super) fn apply_char_style_definition(
     outline: &mut bool,
     emboss: &mut bool,
     imprint: &mut bool,
+    shadow: &mut bool,
     run_bdr: &mut Option<RunBorder>,
 ) -> Result<(), Error> {
     for child in el.element_children() {
@@ -2625,6 +2629,7 @@ pub(super) fn apply_char_style_definition(
                     outline,
                     emboss,
                     imprint,
+                    shadow,
                     run_bdr,
                     Some((pkg, doc_part)),
                 )?;
@@ -2649,6 +2654,7 @@ pub(super) fn apply_char_style_definition(
                     || *outline
                     || *emboss
                     || *imprint
+                    || *shadow
                     || fonts.cs_on
                 {
                     return Err(unsupported());
@@ -2820,6 +2826,7 @@ pub(super) fn apply_style_rpr(
     let mut outline = false;
     let mut emboss = false;
     let mut imprint = false;
+    let mut shadow = false;
     let mut run_bdr = None;
     parse_plain_rpr(
         rpr,
@@ -2847,6 +2854,7 @@ pub(super) fn apply_style_rpr(
         &mut outline,
         &mut emboss,
         &mut imprint,
+        &mut shadow,
         &mut run_bdr,
         theme,
     )?;
@@ -2864,6 +2872,7 @@ pub(super) fn apply_style_rpr(
         || outline
         || emboss
         || imprint
+        || shadow
         || run_bdr.is_some()
         || fonts.cs_on
     {
@@ -3013,6 +3022,7 @@ pub(super) fn first_sdt_run_style(
     let mut outline = false;
     let mut emboss = false;
     let mut imprint = false;
+    let mut shadow = false;
                 let mut run_bdr = None;
     for child in content.element_children() {
         if child.local_name() != "r" {
@@ -3046,6 +3056,7 @@ pub(super) fn first_sdt_run_style(
                     &mut outline,
                     &mut emboss,
                     &mut imprint,
+                    &mut shadow,
                     &mut run_bdr,
                     None,
                 )?;
@@ -3060,6 +3071,7 @@ pub(super) fn first_sdt_run_style(
                     || outline
                     || emboss
                     || imprint
+                    || shadow
                     || fonts.cs_on
                 {
                     return Err(unsupported());
@@ -3130,6 +3142,7 @@ pub(super) fn push_inline_picture_sdt(
                             let mut outline = false;
                             let mut emboss = false;
                             let mut imprint = false;
+                            let mut shadow = false;
                 let mut run_bdr = None;
                             parse_plain_rpr(
                                 g,
@@ -3157,6 +3170,7 @@ pub(super) fn push_inline_picture_sdt(
                                 &mut outline,
                                 &mut emboss,
                                 &mut imprint,
+                                &mut shadow,
                                 &mut run_bdr,
                                 None,
                             )?;
@@ -3171,6 +3185,7 @@ pub(super) fn push_inline_picture_sdt(
                                 || outline
                                 || emboss
                                 || imprint
+                                || shadow
                                 || fonts.cs_on
                             {
                                 return Err(unsupported());

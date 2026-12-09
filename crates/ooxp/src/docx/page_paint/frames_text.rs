@@ -1296,7 +1296,7 @@ pub(super) fn place_text_row(
         // left Hello. frame / list / hyphen stay NI.
         return Err(unsupported());
     }
-    if (line.emboss || line.imprint)
+    if (line.emboss || line.imprint || line.shadow)
         && (line.outline
             || line.frame.is_some()
             || line.list_marker.is_some()
@@ -1308,10 +1308,13 @@ pub(super) fn place_text_row(
             || line.strike != StrikeKind::None
             || line.run_bdr.is_some())
     {
-        // Official emboss/imprint measured on plain left Hello only.
+        // Official emboss/imprint/shadow measured on plain left Hello only.
         return Err(unsupported());
     }
     if line.emboss && line.imprint {
+        return Err(unsupported());
+    }
+    if (line.emboss || line.imprint) && line.shadow {
         return Err(unsupported());
     }
     if !line.bar_tabs_twip.is_empty()
@@ -1452,6 +1455,7 @@ pub(super) fn place_text_row(
                 emboss: false,
 
                 imprint: false,
+                shadow: false,
                 justify: JustifyPaint::None,
                 justify_gap_twip: 0,
                 justify_rem: 0,
@@ -1594,6 +1598,7 @@ pub(super) fn place_text_row(
         outline: line.outline,
         emboss: line.emboss,
         imprint: line.imprint,
+        shadow: line.shadow,
         justify,
         justify_gap_twip,
         justify_rem,
@@ -1692,6 +1697,7 @@ pub(super) fn place_em_marks(
                 emboss: false,
 
                 imprint: false,
+                shadow: false,
                 justify: JustifyPaint::None,
                 justify_gap_twip: 0,
                 justify_rem: 0,
@@ -2420,10 +2426,13 @@ pub(super) fn wrap_mixed_lines(
             } | InlinePart::Text {
                 imprint: true,
                 ..
+            } | InlinePart::Text {
+                shadow: true,
+                ..
             }
         )
     }) {
-        // Official emboss/imprint on Mixed packing was not measured.
+        // Official emboss/imprint/shadow on Mixed packing was not measured.
         return Err(unsupported());
     }
     if mixed.parts.iter().any(|part| {
@@ -2895,6 +2904,7 @@ pub(super) fn place_mixed_line(
                     outline: *outline,
                     emboss: false,
                     imprint: false,
+                    shadow: false,
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,
@@ -2985,6 +2995,7 @@ pub(super) fn place_mixed_line(
                             emboss: false,
 
                             imprint: false,
+                            shadow: false,
                             justify: JustifyPaint::None,
                             justify_gap_twip: 0,
                             justify_rem: 0,
@@ -3056,6 +3067,7 @@ pub(super) fn place_mixed_line(
                         emboss: false,
 
                         imprint: false,
+                        shadow: false,
                         justify: JustifyPaint::None,
                         justify_gap_twip: 0,
                         justify_rem: 0,

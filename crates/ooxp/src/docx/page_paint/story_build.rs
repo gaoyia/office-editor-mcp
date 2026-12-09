@@ -73,6 +73,7 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                     outline: false,
                     emboss: false,
                     imprint: false,
+                    shadow: false,
 
                     run_bdr: None,
                 });
@@ -295,6 +296,7 @@ pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<
                         outline: false,
                         emboss: false,
                         imprint: false,
+                        shadow: false,
 
                         run_bdr: None,
                     });
@@ -669,6 +671,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 outline,
                 emboss,
                 imprint,
+                shadow,
                 run_bdr,
                 ..
             },
@@ -698,6 +701,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 outline: outline2,
                 emboss: emboss2,
                 imprint: imprint2,
+                shadow: shadow2,
                 run_bdr: run_bdr2,
                 ..
             },
@@ -728,6 +732,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && outline == outline2
                 && emboss == emboss2
                 && imprint == imprint2
+                && shadow == shadow2
                 && run_bdr == run_bdr2
         }
         _ => false,
@@ -783,6 +788,7 @@ pub(super) fn push_resolved_text(
     outline: bool,
     emboss: bool,
     imprint: bool,
+    shadow: bool,
     run_bdr: Option<RunBorder>,
 ) -> Result<(), Error> {
     if text
@@ -930,6 +936,7 @@ pub(super) fn push_resolved_text(
             || outline
             || emboss
             || imprint
+            || shadow
             || highlight.is_some()
             || underline != UnderlineKind::None
             || strike != StrikeKind::None
@@ -1031,6 +1038,7 @@ pub(super) fn push_resolved_text(
             outline,
             emboss,
             imprint,
+            shadow,
             run_bdr,
             vert_align,
         );
@@ -1068,6 +1076,7 @@ pub(super) fn push_resolved_text(
         outline,
         emboss,
         imprint,
+        shadow,
         run_bdr,
     });
     Ok(())
@@ -1093,6 +1102,7 @@ pub(super) fn push_small_caps_parts(
     outline: bool,
     emboss: bool,
     imprint: bool,
+    shadow: bool,
     run_bdr: Option<RunBorder>,
     vert_align: VertAlign,
 ) -> Result<(), Error> {
@@ -1160,6 +1170,7 @@ pub(super) fn push_small_caps_parts(
             outline,
             emboss,
             imprint,
+            shadow,
             run_bdr,
         });
     };
@@ -1261,6 +1272,7 @@ pub(super) fn emit_field_part(
             None,
             StrikeKind::None,
             EmKind::None,
+            false,
             false,
             false,
             false,
@@ -1522,6 +1534,7 @@ pub(super) fn push_para_parts_with_fields(
                 let mut outline = false;
                 let mut emboss = false;
                 let mut imprint = false;
+                let mut shadow = false;
                 let mut run_bdr = None;
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
@@ -1560,6 +1573,7 @@ pub(super) fn push_para_parts_with_fields(
                                     &mut outline,
                                     &mut emboss,
                                     &mut imprint,
+                                    &mut shadow,
                                     &mut run_bdr,
                                 )?;
                             }
@@ -1589,6 +1603,7 @@ pub(super) fn push_para_parts_with_fields(
                                 &mut outline,
                                 &mut emboss,
                                 &mut imprint,
+                                &mut shadow,
                                 &mut run_bdr,
                                 Some((pkg, doc_part)),
                             )?;
@@ -1719,6 +1734,7 @@ pub(super) fn push_para_parts_with_fields(
                                     outline,
                                     emboss,
                                     imprint,
+                                    shadow,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1776,6 +1792,7 @@ pub(super) fn push_para_parts_with_fields(
                                     outline,
                                     emboss,
                                     imprint,
+                                    shadow,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1853,6 +1870,7 @@ pub(super) fn push_para_parts_with_fields(
                                     outline,
                                     emboss,
                                     imprint,
+                                    shadow,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1910,6 +1928,7 @@ pub(super) fn push_para_parts_with_fields(
                                     outline,
                                     emboss,
                                     imprint,
+                                    shadow,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1950,6 +1969,7 @@ pub(super) fn push_para_parts_with_fields(
                                     outline,
                                     emboss,
                                     imprint,
+                                    shadow,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1996,6 +2016,7 @@ pub(super) fn push_para_parts_with_fields(
                                     outline,
                                     emboss,
                                     imprint,
+                                    shadow,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -2163,6 +2184,7 @@ pub(super) fn push_para_parts_with_fields(
                         || outline
                         || emboss
                         || imprint
+                        || shadow
                         || fonts.cs_on
                     {
                         // Official bdo=rtl was measured on a plain run only.
@@ -2192,6 +2214,7 @@ pub(super) fn push_para_parts_with_fields(
                         || outline
                         || emboss
                         || imprint
+                        || shadow
                         || fonts.cs_on
                     {
                         return Err(unsupported());
@@ -2231,6 +2254,7 @@ pub(super) fn push_para_parts_with_fields(
                         outline,
                         emboss,
                         imprint,
+                        shadow,
                         run_bdr,
                     )?;
                 }
@@ -2280,6 +2304,7 @@ pub(super) fn push_run_parts(
     let mut outline = false;
     let mut emboss = false;
     let mut imprint = false;
+    let mut shadow = false;
                 let mut run_bdr = None;
     let _has_no_break_hyphen = false;
     let _has_soft_hyphen = false;
@@ -2313,6 +2338,7 @@ pub(super) fn push_run_parts(
                 &mut outline,
                 &mut emboss,
                 &mut imprint,
+                &mut shadow,
                 &mut run_bdr,
                 None,
             )?,
@@ -2353,6 +2379,7 @@ pub(super) fn push_run_parts(
                             outline: false,
                             emboss: false,
                             imprint: false,
+                            shadow: false,
 
                             run_bdr: None,
                         });
@@ -2453,6 +2480,7 @@ pub(super) fn push_run_parts(
                 outline: false,
                 emboss: false,
                 imprint: false,
+                shadow: false,
 
                 run_bdr: None,
             });

@@ -6996,3 +6996,32 @@ pub(super) fn demo_word_chicago_baht_tblstyle_exports() {
     }
 }
 
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_rpr_shadow_paint_exports() {
+    // Official ExportAsFixedFormat PDF streams (t534/t539): rPr shadow is two filled
+    // draws — gray #C0C0C0 at +(off,off) pt, black at origin; off =
+    // round_half_even(sz*25/144)*0.12 pt. Must export (residuals vs official remain).
+    let plain = create_text("t539-plain", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, rpr) in [
+        ("shadow11", r#"<w:shadow/>"#),
+        ("shadow-sz16", r#"<w:sz w:val="16"/><w:szCs w:val="16"/><w:shadow/>"#),
+        ("shadow-sz28", r#"<w:sz w:val="28"/><w:szCs w:val="28"/><w:shadow/>"#),
+        ("shadow-sz56", r#"<w:sz w:val="56"/><w:szCs w:val="56"/><w:shadow/>"#),
+    ] {
+        let doc = rewrite_document_xml(&plain, &format!("t539-{tag}"), |xml| {
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                &format!("<w:rPr>{rpr}</w:rPr><w:t>Hello</w:t>"),
+                1,
+            )
+        });
+        let (_, _, rgb) = decode_png(
+            &export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}")),
+        );
+        assert_ne!(rgb, plain_rgb, "{tag} should paint differently from plain");
+    }
+}

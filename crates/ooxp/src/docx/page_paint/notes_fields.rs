@@ -987,6 +987,7 @@ pub(super) fn parse_plain_rpr(
     outline: &mut bool,
     emboss: &mut bool,
     imprint: &mut bool,
+    shadow: &mut bool,
     run_bdr: &mut Option<RunBorder>,
     theme: Option<(&Package, &str)>,
 ) -> Result<(), Error> {
@@ -1059,9 +1060,7 @@ pub(super) fn parse_plain_rpr(
                 *imprint = parse_on_off(child, true)?;
             }
             "shadow" => {
-                if parse_on_off(child, true)? {
-                    return Err(unsupported());
-                }
+                *shadow = parse_on_off(child, true)?;
             }
             "eastAsianLayout" => {
                 // Official vert=0 combine=0 is a no-op on a short Latin Hello.
@@ -2376,6 +2375,7 @@ pub(super) fn place_comment_balloons(
                     emboss: false,
 
                     imprint: false,
+                    shadow: false,
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,
@@ -2411,6 +2411,7 @@ pub(super) fn place_comment_balloons(
                     emboss: false,
 
                     imprint: false,
+                    shadow: false,
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,
@@ -2599,10 +2600,11 @@ pub(super) fn paint_image(
     Ok(())
 }
 
-/// Official emboss/imprint: three filled Calibri draws (not bold, Tr=fill).
+/// Official emboss/imprint/shadow: filled Calibri draws (not bold, Tr=fill).
 /// Emboss: gray #999999 @ origin, then black @ (-1.92,-1.92) pt, then black @ (-0.96,-0.96) pt.
 /// Imprint: black @ (+1.92,+1.92) pt, then gray @ origin, then black @ (+0.96,+0.96) pt.
-/// Offsets fixed across sizes; half-offset confirmed from official PDF content streams.
+/// Shadow: gray #C0C0C0 @ +(off,off) pt screen, then black @ origin; off from sz (see body).
+/// Emboss/imprint offsets fixed across sizes; shadow offset scales with sz.
 fn paint_run_effect<F>(
     face: &Face,
     text: &str,
@@ -2612,18 +2614,20 @@ fn paint_run_effect<F>(
     color: [u8; 3],
     emboss: bool,
     imprint: bool,
+    shadow: bool,
+    sz: u32,
     dpi: RenderDpi,
     mut blend_px: F,
 ) where
     F: FnMut(i32, i32, [u8; 3], u8),
 {
-    // Official ExportAsFixedFormat (t534 PDF streams, sizes 11..56): three filled
+    // Official ExportAsFixedFormat (t534/t539 PDF streams, sizes 8..28 pt): filled
     // text draws per glyph, same Tf size, Tr omitted (=fill), not bold.
     // Emboss order: gray #999999 @ origin, black @ (-1.92,-1.92) pt, black @ (-0.96,-0.96) pt.
     // Imprint order: black @ (+1.92,+1.92) pt, gray @ origin, black @ (+0.96,+0.96) pt.
-    // Offsets are fixed in points (not size-scaled). The half-offset black layer was
-    // re-confirmed from content streams (second extract); without it large sizes show
-    // two separated thin strokes instead of a thicker black stem with a gray edge.
+    // Shadow order: gray #C0C0C0 @ (+off,+off) pt screen (PDF Tm +off x, -off y), then
+    // black @ origin. off_pt = round_half_even(sz * 25 / 144) * 0.12
+    // (1/600 inch units; measured sz=16,22,28,36,44,56 → 0.36..1.20 pt).
     let pt = dpi.get() / 72.0;
     let full = 1.92 * pt;
     let half = 0.96 * pt;
@@ -2637,6 +2641,26 @@ fn paint_run_effect<F>(
         face.draw_hscaled(text, x + full, y + full, scale_x, [0, 0, 0], &mut blend_px);
         face.draw_hscaled(text, x, y, scale_x, [0x99, 0x99, 0x99], &mut blend_px);
         face.draw_hscaled(text, x + half, y + half, scale_x, [0, 0, 0], &mut blend_px);
+        return;
+    }
+    if shadow {
+        // Integer banker's round of (sz*25)/144 → units of 1/600 inch (=0.12 pt).
+        let numer = u64::from(sz) * 25;
+        let denom = 144u64;
+        let q = numer / denom;
+        let r = numer % denom;
+        let units = if r * 2 < denom {
+            q
+        } else if r * 2 > denom {
+            q + 1
+        } else if q % 2 == 0 {
+            q
+        } else {
+            q + 1
+        };
+        let off = (units as f64) * 0.12 * pt;
+        face.draw_hscaled(text, x + off, y + off, scale_x, [0xC0, 0xC0, 0xC0], &mut blend_px);
+        face.draw_hscaled(text, x, y, scale_x, color, &mut blend_px);
         return;
     }
     face.draw_hscaled(text, x, y, scale_x, color, &mut blend_px);
@@ -2682,15 +2706,19 @@ pub(super) fn paint_text(
         // Official outline+w:w measured; justify stacks stay NI.
         return Err(unsupported());
     }
-    if (line.emboss || line.imprint) && line.outline {
-        // Official emboss/imprint + outline stack was not measured.
+    if (line.emboss || line.imprint || line.shadow) && line.outline {
+        // Official emboss/imprint/shadow + outline stack was not measured.
         return Err(unsupported());
     }
     if line.emboss && line.imprint {
         // Official emboss+imprint together was not measured.
         return Err(unsupported());
     }
-    if (line.emboss || line.imprint) && line.justify != JustifyPaint::None {
+    if (line.emboss || line.imprint) && line.shadow {
+        // Official emboss/imprint + shadow stack was not measured.
+        return Err(unsupported());
+    }
+    if (line.emboss || line.imprint || line.shadow) && line.justify != JustifyPaint::None {
         return Err(unsupported());
     }
     if line.outline
@@ -2739,6 +2767,8 @@ pub(super) fn paint_text(
                         line.color,
                         line.emboss,
                         line.imprint,
+                        line.shadow,
+                        line.sz,
                         dpi,
                         |px, py, color, cov| {
                             blend(rgb, width, height, px, py, color, cov);
@@ -2781,6 +2811,8 @@ pub(super) fn paint_text(
                     line.color,
                     line.emboss,
                     line.imprint,
+                    line.shadow,
+                    line.sz,
                     dpi,
                     |px, py, color, cov| {
                         blend(rgb, width, height, px, py, color, cov);
@@ -2837,6 +2869,8 @@ pub(super) fn paint_text(
                 line.color,
                 line.emboss,
                 line.imprint,
+                line.shadow,
+                line.sz,
                 dpi,
                 |px, py, color, cov| {
                     blend(rgb, width, height, px, py, color, cov);

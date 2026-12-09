@@ -58,14 +58,15 @@ pub(super) fn export_page_err(
 }
 
 pub(super) fn unsupported_hello_doc(tag: &str) -> PathBuf {
-    // 开启的 w:shadow 在各平台都还不画。用它测错误文案，不再把已经能画的正文当成未实现。
-    with_run_shadow(create_text(tag, "Hello"))
+    // Non-zero w:fitText still invent-blocked. Use it for NI error-copy tests now that
+    // rPr shadow paints from official PDF streams.
+    with_run_fit_text_ni(create_text(tag, "Hello"))
 }
 
-pub(super) fn with_run_shadow(src: PathBuf) -> PathBuf {
+pub(super) fn with_run_fit_text_ni(src: PathBuf) -> PathBuf {
     use std::io::{Read, Write};
     let out = src.with_file_name(format!(
-        "{}-shadow.docx",
+        "{}-fittext-ni.docx",
         src.file_stem().unwrap().to_string_lossy()
     ));
     if out.exists() {
@@ -83,8 +84,12 @@ pub(super) fn with_run_shadow(src: PathBuf) -> PathBuf {
         file.read_to_end(&mut data).unwrap();
         if name == "word/document.xml" {
             let xml = String::from_utf8(data).unwrap();
-            let injected = xml.replacen("<w:r>", "<w:r><w:rPr><w:shadow/></w:rPr>", 1);
-            assert_ne!(injected, xml, "document.xml 里没有可插入阴影的 run");
+            let injected = xml.replacen(
+                "<w:r>",
+                r#"<w:r><w:rPr><w:fitText w:val="1440"/></w:rPr>"#,
+                1,
+            );
+            assert_ne!(injected, xml, "document.xml 里没有可插入 fitText 的 run");
             zout.start_file(name, opts).unwrap();
             zout.write_all(injected.as_bytes()).unwrap();
         } else {

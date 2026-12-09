@@ -557,6 +557,7 @@ pub(super) fn place_list_marker(
         emboss: false,
 
         imprint: false,
+        shadow: false,
         justify: JustifyPaint::None,
         justify_gap_twip: 0,
         justify_rem: 0,
@@ -739,6 +740,7 @@ pub(super) struct PendingText {
     pub(super) outline: bool,
     pub(super) emboss: bool,
     pub(super) imprint: bool,
+    pub(super) shadow: bool,
     /// Official w:tabs val=bar positions (twips from left margin).
     pub(super) bar_tabs_twip: Vec<i64>,
     /// Official w:bdr (non-nil). Outer box = typo box inflated by 2*(space+sz),
@@ -1022,6 +1024,7 @@ pub(super) enum InlinePart {
         outline: bool,
         emboss: bool,
         imprint: bool,
+        shadow: bool,
         run_bdr: Option<RunBorder>,
     },
     NoteRef {
@@ -1630,10 +1633,11 @@ pub(super) fn paragraph_kind(
                 outline,
                 emboss,
                 imprint,
+                shadow,
                 run_bdr,
                 ..
             } => {
-                if (em != EmKind::None || outline || emboss || imprint || fonts.cs_on) && !floats.is_empty() {
+                if (em != EmKind::None || outline || emboss || imprint || shadow || fonts.cs_on) && !floats.is_empty() {
                     // Official em=dot, outline, emboss/imprint, or w:cs plus float wrap was not measured.
                     return Err(unsupported());
                 }
@@ -1646,6 +1650,7 @@ pub(super) fn paragraph_kind(
                         || outline
                         || emboss
                         || imprint
+                        || shadow
                         || !floats.is_empty()
                         || highlight.is_some()
                         || underline != UnderlineKind::None
@@ -1673,7 +1678,7 @@ pub(super) fn paragraph_kind(
                         &flow,
                         &fonts,
                     )?);
-                    if em != EmKind::None || outline || emboss || imprint || fonts.cs_on {
+                    if em != EmKind::None || outline || emboss || imprint || shadow || fonts.cs_on {
                         // Official em=dot, outline, emboss/imprint, or w:cs plus numbering was not measured.
                         return Err(unsupported());
                     }
@@ -1721,6 +1726,7 @@ pub(super) fn paragraph_kind(
                     outline,
                     emboss,
                     imprint,
+                    shadow,
                     bar_tabs_twip: flow.bar_tabs_twip.clone(),
                     run_bdr,
                     word_wrap_off: flow.word_wrap_off,
@@ -2745,11 +2751,12 @@ pub(super) fn place_note_def(
                     || text.outline
                     || text.emboss
                     || text.imprint
+                    || text.shadow
                     || !text.bar_tabs_twip.is_empty()
                     || text.fonts.cs_on
                     || text.bidi
                 {
-                    // Official em=dot, outline, emboss/imprint/bar, w:cs, or bidi in a footnote/endnote body was not measured.
+                    // Official em=dot, outline, emboss/imprint/shadow/bar, w:cs, or bidi in a footnote/endnote body was not measured.
                     return Err(unsupported());
                 }
                 *y = y.saturating_add(text.before_twip.max(0));
@@ -2780,6 +2787,7 @@ pub(super) fn place_note_def(
                     emboss: false,
 
                     imprint: false,
+                    shadow: false,
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,

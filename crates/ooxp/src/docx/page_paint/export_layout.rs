@@ -358,6 +358,8 @@ pub(super) struct TextLine {
     pub(super) emboss: bool,
     /// Official imprint: black @ (+1.92,+1.92) pt, gray @ origin, black @ (+0.96,+0.96) pt (filled, not bold).
     pub(super) imprint: bool,
+    /// Official shadow: gray #C0C0C0 @ +(off,off) pt, black @ origin; off=round_half_even(sz*25/144)*0.12 pt.
+    pub(super) shadow: bool,
     /// Official jc=both (non-last typo lines) expands inter-word spaces.
     /// jc=distribute expands every inter-character typo gap, including the last line.
     pub(super) justify: JustifyPaint,
