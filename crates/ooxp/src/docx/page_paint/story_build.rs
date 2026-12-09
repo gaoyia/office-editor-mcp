@@ -2034,6 +2034,9 @@ pub(super) fn push_para_parts_with_fields(
                             }
                             has_soft_hyphen = true;
                         }
+                        // Official (t514): bare hour/minute/amPm beside Hello ≡ omitted
+                        // (Short|Long date parts paint → stay NI).
+                        "hour" | "minute" | "amPm" => accept_empty_mark(grandchild)?,
                         "lastRenderedPageBreak" => ignore_last_rendered_page_break(grandchild)?,
                         // Official (t480/t481): empty delText beside Hello is
                         // zero-px vs omitted (Word rejects non-empty delText
@@ -2323,6 +2326,8 @@ pub(super) fn push_run_parts(
             "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" => {
                 return Err(unsupported())
             }
+            // Official (t514): orphan hour/minute/amPm ≡ omitted.
+            "hour" | "minute" | "amPm" => accept_empty_mark(child)?,
             // Official (t492): empty object/pict ≡ omitted.
             "object" | "pict" | "subDoc" => accept_empty_ole_like(child)?,
             // Official (t492): orphan fldChar separate|end ≡ omitted.
@@ -2806,6 +2811,30 @@ pub(super) fn accept_named_wrapper(el: &Element, required: &[&str]) -> Result<()
     Ok(())
 }
 
+/// Official (t511/t514): customXml element required; uri may be absent, empty,
+/// or non-empty — all ≡ omitted on short Latin Hello (no invent of paint).
+pub(super) fn accept_named_wrapper_uri_optional(el: &Element) -> Result<(), Error> {
+    let mut saw_element = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "uri" => {
+                let _ = value;
+            }
+            "element" => {
+                if saw_element || value.is_empty() {
+                    return Err(unsupported());
+                }
+                saw_element = true;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if !saw_element {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 /// Official ExportAsFixedFormat (t481): empty `w:delText` next to visible `w:t`
 /// is typo-identical to omitted. Non-empty delText without a del wrapper is
 /// rejected by Word; do not invent omission of non-empty deleted text here.
@@ -2910,15 +2939,17 @@ pub(super) fn accept_empty_ff_data(el: &Element) -> Result<(), Error> {
                     return Err(unsupported());
                 }
             }
+            // Official (t514): entryMacro/exitMacro any val ≡ omitted on Hello.
             "entryMacro" | "exitMacro" => {
                 if kid.element_children().next().is_some() || !kid.text_content().is_empty() {
                     return Err(unsupported());
                 }
                 let mut seen = false;
                 for (n, value) in kid.attrs.iter() {
-                    if local_of(n) != "val" || seen || !value.is_empty() {
+                    if local_of(n) != "val" || seen {
                         return Err(unsupported());
                     }
+                    let _ = value;
                     seen = true;
                 }
                 if !seen {
@@ -2978,10 +3009,9 @@ fn accept_ff_checkbox(el: &Element) -> Result<(), Error> {
             "checked" => {
                 let _ = parse_on_off(kid, true)?;
             }
+            // Official (t514): default on|off ≡ omitted on Hello (no chrome).
             "default" => {
-                if parse_on_off(kid, true)? {
-                    return Err(unsupported());
-                }
+                let _ = parse_on_off(kid, true)?;
             }
             "sizeAuto" => {
                 if kid.element_children().next().is_some()
@@ -3033,7 +3063,16 @@ fn accept_ff_text_input(el: &Element) -> Result<(), Error> {
                     if local_of(n) != "val" || seen {
                         return Err(unsupported());
                     }
-                    if !matches!(value.as_str(), "regular" | "number" | "date") {
+                    // Official (t513/t514): regular|number|date|currentDate|currentTime|calculated.
+                    if !matches!(
+                        value.as_str(),
+                        "regular"
+                            | "number"
+                            | "date"
+                            | "currentDate"
+                            | "currentTime"
+                            | "calculated"
+                    ) {
                         return Err(unsupported());
                     }
                     seen = true;

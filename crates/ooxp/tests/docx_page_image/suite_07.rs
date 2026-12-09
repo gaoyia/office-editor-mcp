@@ -6444,3 +6444,76 @@ pub(super) fn demo_word_ffdata_eal_tabs_docgrid_tblstyle_more_exports() {
     assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle TableNormal ≡ plain");
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ffdata_eal_tabs_hour_customxml_tblstyle_more_exports() {
+    // Official (t514): textInput type currentDate|currentTime|calculated; checkBox default on;
+    // entry/exitMacro any; eal combineBrackets alone; tabs center|right|decimal@0 / clear+leader=none;
+    // hour/minute/amPm; empty pStyle/rStyle; customXml element-only+empty Pr; tblStyle TableSimple1|LightShading.
+    let src = create_text("t514-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("ti-cd", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:type w:val=\"currentDate\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-ct", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:type w:val=\"currentTime\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("ti-calc", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:textInput><w:type w:val=\"calculated\"/></w:textInput></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("cb-def1", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:checkBox><w:default w:val=\"1\"/></w:checkBox></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("em-hi", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:entryMacro w:val=\"hi\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("xm-hi", "<w:fldChar w:fldCharType=\"begin\"/><w:ffData><w:exitMacro w:val=\"hi\"/></w:ffData><w:fldChar w:fldCharType=\"end\"/><w:t>Hello</w:t>"),
+        ("hour", "<w:hour/><w:t>Hello</w:t>"),
+        ("minute", "<w:minute/><w:t>Hello</w:t>"),
+        ("amPm", "<w:amPm/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t514-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let eal = rewrite_document_xml(&src, "t514-eal-alone", |xml| {
+        xml.replacen("<w:r>", "<w:r><w:rPr><w:eastAsianLayout w:combineBrackets=\"round\"/></w:rPr>", 1)
+    });
+    assert_eq!(decode_png(&export(&eal, "page:1").unwrap()).2, plain_rgb);
+    for (tag, inner) in [
+        ("ctr0", "<w:tabs><w:tab w:val=\"center\" w:pos=\"0\"/></w:tabs>"),
+        ("right0", "<w:tabs><w:tab w:val=\"right\" w:pos=\"0\"/></w:tabs>"),
+        ("dec0", "<w:tabs><w:tab w:val=\"decimal\" w:pos=\"0\"/></w:tabs>"),
+        ("clear-lead", "<w:tabs><w:tab w:val=\"clear\" w:pos=\"720\" w:leader=\"none\"/></w:tabs>"),
+        ("pStyle-empty", "<w:pStyle w:val=\"\"/>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t514-{tag}"), |xml| {
+            let re = "<w:p";
+            if let Some(i) = xml.find(re) {
+                let mut out = xml.to_string();
+                if let Some(gt) = out[i..].find('>') {
+                    out.insert_str(i + gt + 1, &format!("<w:pPr>{inner}</w:pPr>"));
+                    return out;
+                }
+            }
+            xml.to_string()
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let rs = rewrite_document_xml(&src, "t514-rStyle-empty", |xml| {
+        xml.replacen("<w:r>", "<w:r><w:rPr><w:rStyle w:val=\"\"/></w:rPr>", 1)
+    });
+    assert_eq!(decode_png(&export(&rs, "page:1").unwrap()).2, plain_rgb);
+    let cxml = rewrite_document_xml(&src, "t514-cxml-pr", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            "<w:customXml w:element=\"x\"><w:customXmlPr/><w:r><w:t>Hello</w:t></w:r></w:customXml>",
+            1,
+        )
+    });
+    assert_eq!(decode_png(&export(&cxml, "page:1").unwrap()).2, plain_rgb);
+
+    let tbl_src = create_table("t514-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for (tag, val) in [("TableSimple1", "TableSimple1"), ("LightShading", "LightShading")] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t514-tblStyle-{tag}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{tag} ≡ plain");
+    }
+}
+

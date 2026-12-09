@@ -408,7 +408,14 @@ pub(super) fn parse_plain_table(
                             // Official (t512/t513): empty, TableGrid, or TableNormal
                             // ≡ omitted on a short one-cell Hello table (zero-px).
                             let val = p.attr_local("val").ok_or_else(unsupported)?;
-                            if val.is_empty() || val == "TableGrid" || val == "TableNormal" {
+                            // Official (t514): TableSimple1 / LightShading also ≡ omitted
+                            // on a short one-cell Hello (zero-px vs plain).
+                            if val.is_empty()
+                                || matches!(
+                                    val,
+                                    "TableGrid" | "TableNormal" | "TableSimple1" | "LightShading"
+                                )
+                            {
                                 // invent-free no-op aliases
                             } else {
                                 style_id = Some(val.to_string());

@@ -115,13 +115,17 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
     }
     let mut saw_val = None;
     let mut saw_pos = None;
+    let mut saw_leader = None;
     for (n, value) in tab.attrs.iter() {
         match local_of(n) {
             "val" => {
                 if saw_val.is_some() {
                     return Err(unsupported());
                 }
-                if !matches!(value.as_str(), "clear" | "left") {
+                if !matches!(
+                    value.as_str(),
+                    "clear" | "left" | "center" | "right" | "decimal"
+                ) {
                     return Err(unsupported());
                 }
                 saw_val = Some(value.as_str());
@@ -136,14 +140,24 @@ pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
                 }
                 saw_pos = Some(v);
             }
+            // Official (t514): leader=none on clear ≡ omitted.
+            "leader" => {
+                if saw_leader.is_some() || value != "none" {
+                    return Err(unsupported());
+                }
+                saw_leader = Some(value.as_str());
+            }
             _ => return Err(unsupported()),
         }
     }
     let (Some(val), Some(pos)) = (saw_val, saw_pos) else {
         return Err(unsupported());
     };
-    // left only invent-free at pos=0; clear any non-neg.
-    if val == "left" && pos != 0 {
+    // clear: any non-neg (+ optional leader=none). left|center|right|decimal: pos=0 only.
+    if val != "clear" && pos != 0 {
+        return Err(unsupported());
+    }
+    if saw_leader.is_some() && val != "clear" {
         return Err(unsupported());
     }
     Ok(())
@@ -266,16 +280,25 @@ pub(super) fn unwrap_inline_markup(el: &Element) -> Result<Option<Vec<&Element>>
             let _ = accept_bdo(el)?;
             el.element_children().collect()
         }
-        "smartTag" | "customXml" => {
+        "smartTag" => {
             accept_named_wrapper(el, &["uri", "element"])?;
-            let pr_name = if el.local_name() == "smartTag" {
-                "smartTagPr"
-            } else {
-                "customXmlPr"
-            };
             let mut out = Vec::new();
             for child in el.element_children() {
-                if child.local_name() == pr_name {
+                if child.local_name() == "smartTagPr" {
+                    accept_wrapper_pr(child)?;
+                } else {
+                    out.push(child);
+                }
+            }
+            out
+        }
+        // Official (t514): customXml with element only (uri absent) + empty
+        // customXmlPr ≡ omitted on Hello. uri="" still invent-free (t511).
+        "customXml" => {
+            accept_named_wrapper_uri_optional(el)?;
+            let mut out = Vec::new();
+            for child in el.element_children() {
+                if child.local_name() == "customXmlPr" {
                     accept_wrapper_pr(child)?;
                 } else {
                     out.push(child);
@@ -799,9 +822,8 @@ pub(super) fn parse_plain_ppr(
                         return Err(unsupported());
                     }
                     seen_val = true;
-                    if value.is_empty() {
-                        return Err(unsupported());
-                    }
+                    // Official (t514): empty pStyle val ≡ omitted on Hello.
+                    let _ = value;
                 }
                 if !seen_val {
                     return Err(unsupported());
@@ -1062,7 +1084,8 @@ pub(super) fn parse_plain_rpr(
                             saw_id = true;
                         }
                     }
-                    if !(seen_vert || seen_combine || saw_id) {
+                    // Official (t514): combineBrackets alone (no vert/combine) ≡ omitted.
+                    if !(seen_vert || seen_combine || saw_id || saw_combine_brackets) {
                         return Err(unsupported());
                     }
                 }
@@ -1288,9 +1311,11 @@ pub(super) fn parse_plain_rpr(
                 }
                 let mut seen = false;
                 for (name, value) in child.attrs.iter() {
-                    if local_of(name) != "val" || seen || value.is_empty() {
+                    // Official (t514): empty rStyle val ≡ omitted on Hello.
+                    if local_of(name) != "val" || seen {
                         return Err(unsupported());
                     }
+                    let _ = value;
                     seen = true;
                 }
                 if !seen {
