@@ -6258,6 +6258,24 @@ pub(super) fn demo_word_ffdata_help_status_checkbox_textinput_ddlist_more_export
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_perm_start_empty_edgrp_exports() {
+    // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
+    // Non-empty edGrp stays NI (suite_05 perm_range_is_not_implemented).
+    let src = create_text("t509-perm-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let doc = rewrite_document_xml(&src, "t509-perm", |xml| {
+        xml.replacen(
+            "<w:r>",
+            "<w:permStart w:id=\"0\" w:edGrp=\"\"/><w:r>",
+            1,
+        )
+    });
+    let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("perm: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "permStart empty edGrp ≡ plain");
+}
+
 
 
 

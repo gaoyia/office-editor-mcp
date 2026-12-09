@@ -1403,6 +1403,8 @@ pub(super) fn paragraph_kind(
                 ignore_custom_xml_range(child)?;
             }
             "proofErr" => ignore_proof_err(child)?,
+            // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
+            "permStart" => accept_perm_start_empty_edgrp(child)?,
             _ => return Err(unsupported()),
         }
     }

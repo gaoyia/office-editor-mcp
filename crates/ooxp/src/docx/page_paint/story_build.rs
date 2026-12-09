@@ -1449,6 +1449,8 @@ pub(super) fn push_para_parts_with_fields(
                 ignore_custom_xml_range(child)?;
             }
             "proofErr" => ignore_proof_err(child)?,
+            // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
+            "permStart" => accept_perm_start_empty_edgrp(child)?,
             "fldSimple" => {
                 if open.is_some() {
                     return Err(unsupported());
@@ -2355,6 +2357,9 @@ pub(super) fn push_run_parts(
                     return Err(unsupported());
                 }
             }
+            // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
+            // edGrp=everyone paints → stay NI (suite_05).
+            "permStart" => accept_perm_start_empty_edgrp(child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -3170,6 +3175,39 @@ pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
 /// commentRangeStart|End / moveFrom|ToRangeStart|End / customXml Ins|Del|Move* RangeStart|End
 /// with no element children beside Hello are zero-px vs omitted. Attribute
 /// values are accepted but not interpreted (no comment chrome / move paint).
+
+/// Official ExportAsFixedFormat (t509): `permStart` with id + empty `edGrp`
+/// beside Hello is zero-px vs omitted. Non-empty edGrp paints → stay NI.
+pub(super) fn accept_perm_start_empty_edgrp(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    let mut saw_id = false;
+    let mut saw_ed = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "id" => {
+                if saw_id || value.is_empty() {
+                    return Err(unsupported());
+                }
+                let _: i64 = value.parse().map_err(|_| unsupported())?;
+                saw_id = true;
+            }
+            "edGrp" => {
+                if saw_ed || !value.is_empty() {
+                    return Err(unsupported());
+                }
+                saw_ed = true;
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    if !(saw_id && saw_ed) {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 pub(super) fn accept_range_mark_noop(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
