@@ -430,6 +430,8 @@ pub(super) fn parse_plain_table(
                         "tblCaption" | "tblDescription" => {}
                         // Official (t517): tblCellSpacing w=0 type=nil ≡ omitted on
                         // short one-cell Hello. type=dxa @0 paints → stay NI.
+                        // Official (t517/t520): tblCellSpacing w=0 type=nil|auto ≡ omitted
+                        // on short one-cell Hello. type=dxa @0 paints → stay NI.
                         "tblCellSpacing" => {
                             if p.element_children().next().is_some() {
                                 return Err(unsupported());
@@ -449,7 +451,7 @@ pub(super) fn parse_plain_table(
                                         saw_w = true;
                                     }
                                     "type" => {
-                                        if saw_ty || value != "nil" {
+                                        if saw_ty || !matches!(value.as_str(), "nil" | "auto") {
                                             return Err(unsupported());
                                         }
                                         saw_ty = true;
@@ -1967,6 +1969,36 @@ pub(super) fn tbl_style_is_plain_noop(val: &str) -> bool {
             | "ColorfulGridAccent1"
             | "LightShadingAccent2"
             | "MediumShading1Accent2"
+            | "GridTable1Accent1"
+            | "GridTable1Accent2"
+            | "GridTable1Accent3"
+            | "GridTable2Accent1"
+            | "GridTable2Accent2"
+            | "GridTable2Accent3"
+            | "GridTable3Accent1"
+            | "GridTable3Accent2"
+            | "GridTable3Accent3"
+            | "GridTable4Accent1"
+            | "GridTable5Accent1"
+            | "ListTable1Accent1"
+            | "ListTable1Accent2"
+            | "ListTable1Accent3"
+            | "ListTable2Accent1"
+            | "ListTable2Accent2"
+            | "ListTable2Accent3"
+            | "ListTable3Accent1"
+            | "PlainTable1Accent2"
+            | "PlainTable1Accent3"
+            | "PlainTable2Accent1"
+            | "PlainTable2Accent2"
+            | "PlainTable2Accent3"
+            | "ColorfulShadingAccent1"
+            | "ColorfulListAccent1"
+            | "LightGridAccent2"
+            | "LightListAccent2"
+            | "MediumList1Accent2"
+            | "MediumGrid1Accent2"
+            | "DarkListAccent3"
     )
 }
 

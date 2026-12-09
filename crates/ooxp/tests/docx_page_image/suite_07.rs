@@ -6747,3 +6747,41 @@ pub(super) fn demo_word_tabs_hyphen_font_marks_tblstyle_more_exports() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_hansi_hint_tblstyle_accent_spacing_exports() {
+    // Official (t520): bare hAnsi/hint; tblStyle Grid/List/Plain Accent samples;
+    // tblCellSpacing w=0 type=auto.
+    let src = create_text("t520-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("hAnsi", "<w:hAnsi/><w:t>Hello</w:t>"),
+        ("hint", "<w:hint/><w:t>Hello</w:t>"),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t520-{tag}"), |xml| xml.replacen("<w:t>Hello</w:t>", to, 1));
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let tbl_src = create_table("t520-tbl-src", vec![vec!["Hello"]]);
+    let (_, _, tbl_plain) = decode_png(&export(&tbl_src, "page:1").unwrap());
+    for val in [
+        "GridTable1Accent1",
+        "ListTable1Accent1",
+        "PlainTable1Accent2",
+        "ColorfulShadingAccent1",
+        "LightGridAccent2",
+        "DarkListAccent3",
+    ] {
+        let doc = rewrite_document_xml(&tbl_src, &format!("t520-tblStyle-{val}"), |xml| {
+            xml.replacen("</w:tblPr>", &format!("<w:tblStyle w:val=\"{val}\"/></w:tblPr>"), 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("tblStyle-{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, tbl_plain, "tblStyle-{val} ≡ plain");
+    }
+    let sp = rewrite_document_xml(&tbl_src, "t520-cellSpacing-auto", |xml| {
+        xml.replacen("</w:tblPr>", "<w:tblCellSpacing w:w=\"0\" w:type=\"auto\"/></w:tblPr>", 1)
+    });
+    assert_eq!(decode_png(&export(&sp, "page:1").unwrap()).2, tbl_plain);
+}
+
