@@ -803,12 +803,17 @@ pub(super) fn parse_plain_cell(
                             let w = p.attr_local("w").ok_or_else(unsupported)?;
                             let ty = p.attr_local("type").unwrap_or("dxa");
                             match ty {
+                                // Official ExportAsFixedFormat (t545): dxa=0 is
+                                // zero-px vs omitted tcW on a one-cell Hello
+                                // (content-sized cell). Positive dxa still sets width.
                                 "dxa" => {
                                     let n = parse_twip(w)?;
-                                    if n <= 0 {
+                                    if n < 0 {
                                         return Err(unsupported());
                                     }
-                                    tc_w = Some(n);
+                                    if n > 0 {
+                                        tc_w = Some(n);
+                                    }
                                 }
                                 "auto" | "nil" => {}
                                 _ => return Err(unsupported()),
