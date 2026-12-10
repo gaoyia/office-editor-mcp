@@ -732,8 +732,10 @@ pub(super) struct PendingText {
     pub(super) shd_fill: Option<[u8; 3]>,
     pub(super) pbdr: Option<ParaBorders>,
     pub(super) tab_stop_twip: i64,
-    /// Official mid-run ptab center|right + leader=none (t554).
+    /// Official mid-run ptab center|right (t554). Leader fill uses ptab_leader.
     pub(super) mid_ptab_jc: Option<AlignPara>,
+    /// Official ptab leader (t573): none skips fill; else natural-advance glyphs.
+    pub(super) ptab_leader: super::story_build::PtabLeader,
     pub(super) char_spacing_twip: i64,
     /// Official w:kern in 1..=sz: GetKerningPairs pair advances.
     pub(super) pair_kern: bool,
@@ -1461,7 +1463,9 @@ pub(super) fn paragraph_kind(
     let mut parts: Vec<InlinePart> = Vec::new();
     let mut floats: Vec<PendingFloat> = Vec::new();
     let mut leading_ptab_jc: Option<AlignPara> = None;
+    let mut leading_ptab_leader = super::story_build::PtabLeader::None;
     let mut mid_ptab_jc: Option<AlignPara> = None;
+    let mut mid_ptab_leader = super::story_build::PtabLeader::None;
     push_para_parts_with_fields(
         pkg,
         doc_part,
@@ -1473,7 +1477,9 @@ pub(super) fn paragraph_kind(
         &mut parts,
         &mut floats,
         &mut leading_ptab_jc,
+        &mut leading_ptab_leader,
         &mut mid_ptab_jc,
+        &mut mid_ptab_leader,
     )?;
     if let Some(jc) = leading_ptab_jc {
         // Official (t552): leading ptab center|right ≡ paragraph jc on Hello.
@@ -1760,6 +1766,11 @@ pub(super) fn paragraph_kind(
                     frame: flow.frame,
                     tab_stop_twip: parse_default_tab_stop(pkg, doc_part)?,
                     mid_ptab_jc,
+                    ptab_leader: if mid_ptab_jc.is_some() {
+                        mid_ptab_leader
+                    } else {
+                        leading_ptab_leader
+                    },
                     super_script: false,
                     char_spacing_twip,
                     pair_kern,

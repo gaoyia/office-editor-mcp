@@ -1454,6 +1454,8 @@ pub(super) fn place_text_row(
         if bits.next().is_some() || prefix.is_empty() || suffix.is_empty() {
             return Err(unsupported());
         }
+        let mut prefix_left = typo_left;
+        let mut suffix_left = typo_left;
         for (seg, seg_jc) in [
             (prefix, None),
             (suffix, Some(jc)),
@@ -1469,6 +1471,11 @@ pub(super) fn place_text_row(
                 line.italic,
                 seg_jc,
             )?;
+            if seg_jc.is_none() {
+                prefix_left = left_twip;
+            } else {
+                suffix_left = left_twip;
+            }
             page.texts.push(TextLine {
                 text: seg.to_string(),
                 sz: line.sz,
@@ -1498,6 +1505,25 @@ pub(super) fn place_text_row(
                 auto_space: line.auto_space,
             });
         }
+        let prefix_w = typo_width_run(
+            prefix,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+            line.w_scale_pct,
+            0,
+        )?;
+        push_ptab_leader_fill(
+            page,
+            line,
+            y,
+            content_w,
+            dpi,
+            prefix_left.saturating_add(prefix_w),
+            suffix_left,
+        )?;
         return Ok(());
     }
     if row.contains('\t') {
@@ -1709,9 +1735,102 @@ pub(super) fn place_text_row(
         justify_rem,
         auto_space: line.auto_space,
     });
+    // Official leading ptab center|right + leader (t573): fill [body, text).
+    push_ptab_leader_fill(page, line, y, content_w, dpi, typo_left, left_twip)?;
     if line.em != EmKind::None {
         place_em_marks(page, line, row, left_twip, y, content_w, dpi)?;
     }
+    Ok(())
+}
+
+
+fn ptab_leader_char(leader: super::story_build::PtabLeader) -> Option<char> {
+    use super::story_build::PtabLeader;
+    match leader {
+        PtabLeader::None => None,
+        PtabLeader::Dot => Some('.'),
+        PtabLeader::Hyphen => Some('-'),
+        PtabLeader::Underscore => Some('_'),
+        PtabLeader::MiddleDot => Some('\u{00b7}'),
+    }
+}
+
+/// Official (t573): pack leader glyphs at natural typo advances into [start, end).
+fn push_ptab_leader_fill(
+    page: &mut Page,
+    line: &PendingText,
+    y: i64,
+    content_w: i64,
+    dpi: RenderDpi,
+    start_twip: i64,
+    end_twip: i64,
+) -> Result<(), Error> {
+    let Some(ch) = ptab_leader_char(line.ptab_leader) else {
+        return Ok(());
+    };
+    if end_twip <= start_twip {
+        return Ok(());
+    }
+    if line.outline
+        || line.frame.is_some()
+        || line.list_marker.is_some()
+        || line.char_spacing_twip != 0
+        || line.vert_align != VertAlign::Baseline
+        || line.w_scale_pct != 100
+        || line.em != EmKind::None
+        || line.pair_kern
+    {
+        return Err(unsupported());
+    }
+    let one = ch.to_string();
+    let step = typo_width_run(
+        &one,
+        line.sz,
+        &line.fonts,
+        dpi,
+        line.bold,
+        line.italic,
+        100,
+        0,
+    )?;
+    if step <= 0 {
+        return Ok(());
+    }
+    let gap = end_twip.saturating_sub(start_twip);
+    let n = gap / step;
+    if n <= 0 {
+        return Ok(());
+    }
+    let n = usize::try_from(n).map_err(|_| unsupported())?;
+    let text: String = std::iter::repeat(ch).take(n).collect();
+    page.texts.push(TextLine {
+        text,
+        sz: line.sz,
+        left_twip: start_twip,
+        top_twip: y,
+        body_w_twip: content_w,
+        fonts: line.fonts.clone(),
+        color: line.color,
+        bold: line.bold,
+        italic: line.italic,
+        super_script: false,
+        vert_align: VertAlign::Baseline,
+        body_sz: line.sz,
+        char_spacing_twip: 0,
+        pair_kern: false,
+        w_scale_pct: 100,
+        underline: UnderlineKind::None,
+        underline_color: None,
+        strike: StrikeKind::None,
+        outline: false,
+        emboss: false,
+        imprint: false,
+        shadow: false,
+        justify: JustifyPaint::None,
+        justify_gap_twip: 0,
+        justify_rem: 0,
+        auto_space: line.auto_space,
+    });
     Ok(())
 }
 

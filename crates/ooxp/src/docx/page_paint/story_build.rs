@@ -1364,7 +1364,9 @@ pub(super) fn push_para_parts_with_fields(
     parts: &mut Vec<InlinePart>,
     floats: &mut Vec<PendingFloat>,
     leading_ptab_jc: &mut Option<AlignPara>,
+    leading_ptab_leader: &mut PtabLeader,
     mid_ptab_jc: &mut Option<AlignPara>,
+    mid_ptab_leader: &mut PtabLeader,
 ) -> Result<(), Error> {
     let mut open: Option<(String, bool, String)> = None;
     let mut pending: Vec<&Element> = p.element_children().collect();
@@ -2157,7 +2159,7 @@ pub(super) fn push_para_parts_with_fields(
                         // inserts PTAB_MID_MARK and records mid_ptab_jc.
                         "ptab" => match parse_ptab(grandchild)? {
                             PtabAction::LeftNoop => {}
-                            PtabAction::Align(jc) => {
+                            PtabAction::Align { jc, leader } => {
                                 if leading_ptab_jc.is_some() || mid_ptab_jc.is_some() {
                                     return Err(unsupported());
                                 }
@@ -2166,12 +2168,14 @@ pub(super) fn push_para_parts_with_fields(
                                     && parts.is_empty();
                                 if leading {
                                     *leading_ptab_jc = Some(jc);
+                                    *leading_ptab_leader = leader;
                                 } else if !pending_text.is_empty() {
                                     if pending_text.contains(super::wrap_indent::PTAB_MID_MARK) {
                                         return Err(unsupported());
                                     }
                                     pending_text.push(super::wrap_indent::PTAB_MID_MARK);
                                     *mid_ptab_jc = Some(jc);
+                                    *mid_ptab_leader = leader;
                                 } else if parts.len() == 1 {
                                     let InlinePart::Text { text, .. } = &mut parts[0] else {
                                         return Err(unsupported());
@@ -2183,6 +2187,7 @@ pub(super) fn push_para_parts_with_fields(
                                     }
                                     text.push(super::wrap_indent::PTAB_MID_MARK);
                                     *mid_ptab_jc = Some(jc);
+                                    *mid_ptab_leader = leader;
                                 } else {
                                     return Err(unsupported());
                                 }
@@ -3391,14 +3396,27 @@ pub(super) fn accept_fld_char_orphan(el: &Element) -> Result<(), Error> {
     }
 }
 
-/// Official ExportAsFixedFormat (t493/t495/t552/t554): `ptab` left + margin|indent +
+/// Official ExportAsFixedFormat (t493/t495/t552/t554/t573): `ptab` left + margin|indent +
 /// none|dot|hyphen|underscore|middleDot ≡ omitted. center|right + margin|indent
 /// + leader=none: leading promotes paragraph jc; mid-run places the suffix at
-/// center|right of the body (prefix stays left). Non-none leaders stay NI.
+/// center|right of the body (prefix stays left). Non-none leaders fill the
+/// gap with the leader glyph at natural typo advances (t573 official locks).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PtabLeader {
+    None,
+    Dot,
+    Hyphen,
+    Underscore,
+    MiddleDot,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PtabAction {
     LeftNoop,
-    Align(AlignPara),
+    Align {
+        jc: AlignPara,
+        leader: PtabLeader,
+    },
 }
 
 pub(super) fn parse_ptab(el: &Element) -> Result<PtabAction, Error> {
@@ -3433,17 +3451,21 @@ pub(super) fn parse_ptab(el: &Element) -> Result<PtabAction, Error> {
             }
             Ok(PtabAction::LeftNoop)
         }
-        Some("center") => {
-            if leader != Some("none") {
-                return Err(unsupported());
-            }
-            Ok(PtabAction::Align(AlignPara::Center))
-        }
-        Some("right") => {
-            if leader != Some("none") {
-                return Err(unsupported());
-            }
-            Ok(PtabAction::Align(AlignPara::Right))
+        Some("center") | Some("right") => {
+            let jc = if alignment == Some("center") {
+                AlignPara::Center
+            } else {
+                AlignPara::Right
+            };
+            let leader = match leader {
+                Some("none") | None => PtabLeader::None,
+                Some("dot") => PtabLeader::Dot,
+                Some("hyphen") => PtabLeader::Hyphen,
+                Some("underscore") => PtabLeader::Underscore,
+                Some("middleDot") => PtabLeader::MiddleDot,
+                _ => return Err(unsupported()),
+            };
+            Ok(PtabAction::Align { jc, leader })
         }
         _ => Err(unsupported()),
     }
@@ -3453,7 +3475,7 @@ pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
     // Left-only no-op path (callers that cannot promote jc).
     match parse_ptab(el)? {
         PtabAction::LeftNoop => Ok(()),
-        PtabAction::Align(_) => Err(unsupported()),
+        PtabAction::Align { .. } => Err(unsupported()),
     }
 }
 
