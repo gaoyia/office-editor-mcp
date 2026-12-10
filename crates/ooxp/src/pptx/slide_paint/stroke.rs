@@ -1927,6 +1927,11 @@ fn axis_minor_band_cover(px: i32, py: i32, a: (f64, f64), b: (f64, f64), steep: 
 /// AA). Three non-collinear points always define a circle — hexagon's two
 /// straight diagonals were wrongly annuli'd into a capsule (t559u). Require
 /// append_arc-dense samples (len>=5) and every point on the fitted circle.
+///
+/// Official hollow round1Rect / snipRoundRect 1px (t560u/t561u): analytic
+/// disk_aa with r_outer=R missed the +x/+y path pixel (lib at 479, official
+/// at 480). Reuse the same GDI FillEllipse device-box + edge_pad as
+/// ellipse_device_box, then clip to the arc span — not a fitted radius constant.
 fn stroke_arc_run_annulus(
     rgb: &mut [u8],
     width: u32,
@@ -1958,39 +1963,58 @@ fn stroke_arc_run_annulus(
             return false;
         }
     }
-    // Same ctr bias as ellipse_device_box: outer=floor(s/2), inner=ceil(s/2).
-    // Do not add ellipse edge_pad on radius (that pushed TR ymin to 95).
+    // Same ctr device-box as ellipse_device_box (t556u): outer=floor(s/2),
+    // inner=ceil(s/2), and +1 edge_pad on w/h when outset==0 so 1px outer ink
+    // reaches the path pixel on +x/+y. Do not add pad to the continuous radius
+    // (that pushed TR ymin to 95).
     let s = f64::from(sw);
-    let outset = (s * 0.5).floor();
-    let inset = (s * 0.5).ceil();
-    let r_outer = radius + outset;
-    let r_inner = (radius - inset).max(0.0);
+    let outset = (s * 0.5).floor() as i32;
+    let inset = (s * 0.5).ceil() as i32;
+    let left = (cx - radius).round() as i32;
+    let top = (cy - radius).round() as i32;
+    let right = (cx + radius).round() as i32;
+    let bottom = (cy + radius).round() as i32;
+    let edge_pad = if outset == 0 && inset > 0 { 1 } else { 0 };
+    let ox = left - outset;
+    let oy = top - outset;
+    let ow = right + outset - ox + edge_pad;
+    let oh = bottom + outset - oy + edge_pad;
+    if ow <= 0 || oh <= 0 {
+        return false;
+    }
+    let Some(outer) = ellipse_coverage(ox, oy, ow, oh) else {
+        return false;
+    };
+    let ix = left + inset;
+    let iy = top + inset;
+    let iw = right - inset - ix + edge_pad;
+    let ih = bottom - inset - iy + edge_pad;
+    let inner = if iw > 0 && ih > 0 {
+        ellipse_coverage(ix, iy, iw, ih)
+    } else {
+        None
+    };
     // Angular span from first to last, via midpoint (short arc).
     let a0 = (p0.1 - cy).atan2(p0.0 - cx);
     let a2 = (p2.1 - cy).atan2(p2.0 - cx);
     let a1 = (p1.1 - cy).atan2(p1.0 - cx);
     let (lo, hi) = arc_span(a0, a1, a2);
-    let pad = r_outer + 2.0;
-    let min_x = (cx - pad).floor() as i32;
-    let min_y = (cy - pad).floor() as i32;
-    let max_x = (cx + pad).ceil() as i32;
-    let max_y = (cy + pad).ceil() as i32;
-    for py in min_y..=max_y {
-        for px in min_x..=max_x {
-            let fx = px as f64 + 0.5;
-            let fy = py as f64 + 0.5;
+    for ly in 0..outer.h {
+        for lx in 0..outer.w {
+            let px = outer.x + lx;
+            let py = outer.y + ly;
+            let fx = f64::from(px) + 0.5;
+            let fy = f64::from(py) + 0.5;
             let ang = (fy - cy).atan2(fx - cx);
             if !angle_in_span(ang, lo, hi) {
                 continue;
             }
-            let r = (fx - cx).hypot(fy - cy);
-            let outer = disk_aa_cover(r_outer, r);
-            let inner = if r_inner > 0.0 {
-                disk_aa_cover(r_inner, r)
-            } else {
-                0
+            let grown = outer.cov[ly as usize * outer.w as usize + lx as usize];
+            let hole = match &inner {
+                Some(map) => cover_at(map, px, py),
+                None => 0,
             };
-            let cov = outer.saturating_sub(inner);
+            let cov = grown.saturating_sub(hole);
             if cov > 0 {
                 blend(rgb, width, height, px, py, color, cov);
             }
@@ -2073,17 +2097,6 @@ fn angle_in_span(ang: f64, lo: f64, hi: f64) -> bool {
         a -= std::f64::consts::TAU;
     }
     false
-}
-
-fn disk_aa_cover(radius: f64, dist: f64) -> u8 {
-    // Filled-disk coverage with a 1px AA skirt at the rim (matches aa_cover half=0.5).
-    if dist <= radius - 0.5 {
-        255
-    } else if dist >= radius + 0.5 {
-        0
-    } else {
-        ((radius + 0.5 - dist) * 255.0).round().clamp(0.0, 255.0) as u8
-    }
 }
 
 fn stroke_open_polyline(
