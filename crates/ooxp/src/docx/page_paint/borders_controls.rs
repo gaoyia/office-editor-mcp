@@ -1264,7 +1264,54 @@ pub(super) fn paint_table(
             )?;
         }
     }
+    // Official ExportAsFixedFormat (t575u): tcBorders tl2br|tr2bl solid paint as
+    // 1px strokes from inner grid corners (same 1px table-stroke contract as
+    // orthogonal edges). tblBorders diagonals are zero-px and never stored.
+    // Merged spans with diagonals stay NI (unmeasured).
+    for r in 0..n_rows {
+        for c in 0..n_cols {
+            let Some(Some(sides)) = tbl.cell_borders.get(r).and_then(|row| row.get(c)) else {
+                continue;
+            };
+            let tl = sides.tl2br.filter(|e| e.on);
+            let tr = sides.tr2bl.filter(|e| e.on);
+            if tl.is_none() && tr.is_none() {
+                continue;
+            }
+            let (r0, c0, r1, c1) = cell_diag_span(&tbl.merges, r, c);
+            if r1.saturating_sub(r0) != 1 || c1.saturating_sub(c0) != 1 {
+                return Err(unsupported());
+            }
+            if c1 >= xs.len() || r1 >= ys.len() {
+                return Err(unsupported());
+            }
+            // Inner corners: one pixel inside the grid lines that carry the
+            // orthogonal 1px strokes (official sz=4/12 Hello endpoints).
+            let x0 = xs[c0].saturating_add(1);
+            let x1 = xs[c1].saturating_sub(1);
+            let y0 = ys[r0].saturating_add(1);
+            let y1 = ys[r1].saturating_sub(1);
+            if x1 <= x0 || y1 <= y0 {
+                return Err(unsupported());
+            }
+            if let Some(edge) = tl {
+                dline_rgb(rgb, page_w, page_h, x0, y0, x1, y1, edge.color)?;
+            }
+            if let Some(edge) = tr {
+                dline_rgb(rgb, page_w, page_h, x1, y0, x0, y1, edge.color)?;
+            }
+        }
+    }
     Ok(())
+}
+
+fn cell_diag_span(merges: &[MergeRect], r: usize, c: usize) -> (usize, usize, usize, usize) {
+    for m in merges {
+        if m.r0 == r && m.c0 == c {
+            return (m.r0, m.c0, m.r1, m.c1);
+        }
+    }
+    (r, c, r + 1, c + 1)
 }
 
 
@@ -1418,6 +1465,46 @@ pub(super) fn vline_rgb(
         rgb[i] = color[0];
         rgb[i + 1] = color[1];
         rgb[i + 2] = color[2];
+    }
+    Ok(())
+}
+
+/// Official tcBorders diagonal: 1px solid stroke (Bresenham), same contract as
+/// orthogonal table strokes that stay 1px regardless of w:sz.
+fn dline_rgb(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    mut x0: i32,
+    mut y0: i32,
+    x1: i32,
+    y1: i32,
+    color: [u8; 3],
+) -> Result<(), Error> {
+    let dx = (x1 - x0).abs();
+    let sx = if x0 < x1 { 1 } else { -1 };
+    let dy = -(y1 - y0).abs();
+    let sy = if y0 < y1 { 1 } else { -1 };
+    let mut err = dx + dy;
+    loop {
+        if x0 >= 0 && y0 >= 0 && x0 < page_w as i32 && y0 < page_h as i32 {
+            let i = (y0 as usize * page_w as usize + x0 as usize) * 3;
+            rgb[i] = color[0];
+            rgb[i + 1] = color[1];
+            rgb[i + 2] = color[2];
+        }
+        if x0 == x1 && y0 == y1 {
+            break;
+        }
+        let e2 = err * 2;
+        if e2 >= dy {
+            err += dy;
+            x0 += sx;
+        }
+        if e2 <= dx {
+            err += dx;
+            y0 += sy;
+        }
     }
     Ok(())
 }

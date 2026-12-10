@@ -2219,11 +2219,10 @@ pub(super) fn parse_border_set(
             "right" | "end" => set.right = edge,
             "insideH" => set.inside_h = edge,
             "insideV" => set.inside_v = edge,
-            "tl2br" | "tr2bl" => {
-                if edge.on {
-                    return Err(unsupported());
-                }
-            }
+            // Official ExportAsFixedFormat (t575u): tblBorders tl2br|tr2bl on
+            // ≡ omitted (zero-px) on 1-cell and 2x2 Hello tables. Do not invent
+            // table-level diagonal paint; tcBorders diagonals paint separately.
+            "tl2br" | "tr2bl" => {}
             _ => return Err(unsupported()),
         }
     }
@@ -2862,7 +2861,25 @@ pub(super) fn parse_cell_borders(
                     return Err(unsupported());
                 }
             }
-            "tl2br" | "tr2bl" => return Err(unsupported()),
+            "tl2br" => {
+                if !tc_border_none_sz0_inherit(c) {
+                    let edge = parse_border_edge(c, theme)?;
+                    if edge.on && edge.kind != RunBorderKind::Solid {
+                        // Only solid 1px table-stroke diagonals measured (t575u).
+                        return Err(unsupported());
+                    }
+                    sides.tl2br = Some(edge);
+                }
+            }
+            "tr2bl" => {
+                if !tc_border_none_sz0_inherit(c) {
+                    let edge = parse_border_edge(c, theme)?;
+                    if edge.on && edge.kind != RunBorderKind::Solid {
+                        return Err(unsupported());
+                    }
+                    sides.tr2bl = Some(edge);
+                }
+            }
             _ => return Err(unsupported()),
         }
     }

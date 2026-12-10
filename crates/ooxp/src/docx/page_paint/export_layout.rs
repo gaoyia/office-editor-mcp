@@ -294,13 +294,17 @@ impl BorderSet {
     }
 }
 
-/// 格级 tcBorders 的正交四边。None 表示未点名，继承表级对应边。
+/// 格级 tcBorders 的正交四边与对角线。None 表示未点名，正交边继承表级对应边。
+/// Official ExportAsFixedFormat (t575u): tcBorders tl2br|tr2bl paint; tblBorders
+/// diagonals are zero-px ≡ omitted on measured Hello tables.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct CellBorderSides {
     pub(super) top: Option<BorderEdge>,
     pub(super) left: Option<BorderEdge>,
     pub(super) bottom: Option<BorderEdge>,
     pub(super) right: Option<BorderEdge>,
+    pub(super) tl2br: Option<BorderEdge>,
+    pub(super) tr2bl: Option<BorderEdge>,
 }
 
 /// 合并区 [r0, r1) × [c0, c1)，origin 为左上 restart / 未合并格。
