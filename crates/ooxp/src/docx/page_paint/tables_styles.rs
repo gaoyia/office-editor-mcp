@@ -1035,6 +1035,12 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
     let n_cols = table.col_widths.len();
     let n_rows = table.rows.len();
     let merges = &table.merges;
+    // Official (t576): compound tblBorders pad matches run-bdr; extra=pad-sz.
+    // Top/insideH extras inset into the row below the grid line; bottom outer
+    // extra grows the last row. Measured 1-cell and 2-row Hello matrices.
+    let top_ex = super::borders_controls::border_edge_extra(table.borders.top);
+    let bot_ex = super::borders_controls::border_edge_extra(table.borders.bottom);
+    let inside_h_ex = super::borders_controls::border_edge_extra(table.borders.inside_h);
     let mut heights = Vec::with_capacity(n_rows);
     for (ri, row) in table.rows.iter().enumerate() {
         let mut content = 0i64;
@@ -1049,9 +1055,17 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
             if cell.v_merge.is_none() {
                 saw_unmerged = true;
                 let w = col_span_width(&table.col_widths, c0, c1)?;
-                let h = cell_paras_height(&cell.paras, w, table, cell, dpi)?
+                let mut h = cell_paras_height(&cell.paras, w, table, cell, dpi)?
                     .saturating_add(cell_mar_top(table, cell))
                     .saturating_add(cell_mar_bottom(table, cell));
+                if ri == 0 {
+                    h = h.saturating_add(top_ex);
+                } else {
+                    h = h.saturating_add(inside_h_ex);
+                }
+                if ri + 1 == n_rows {
+                    h = h.saturating_add(bot_ex);
+                }
                 content = content.max(h);
             }
             ci = c1;
@@ -1063,6 +1077,14 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
             content = cell_line_box_spaced(DEFAULT_SZ, LineSpacing::default())?
                 .saturating_add(table.margin_top.max(0))
                 .saturating_add(table.margin_bottom.max(0));
+            if ri == 0 {
+                content = content.saturating_add(top_ex);
+            } else {
+                content = content.saturating_add(inside_h_ex);
+            }
+            if ri + 1 == n_rows {
+                content = content.saturating_add(bot_ex);
+            }
         }
         let height = match row.height {
             RowHeight::Auto => content,
@@ -1195,9 +1217,27 @@ pub(super) fn place_table_cells(
         );
         let cell_bottom = cell_top.saturating_add(span_h);
         let content_h = cell_paras_height(&origin.paras, col_w, table, origin, dpi)?;
-        let mar_t = cell_mar_top(table, origin);
-        let mar_b = cell_mar_bottom(table, origin);
-        let mar_l = cell_mar_left(table, origin);
+        // Official (t576): compound extras inset content on the side where the
+        // band grows into the cell (top/left/inside → +extra; bottom outer also
+        // reserves extra inside the last row).
+        let top_ex = if m.r0 == 0 {
+            super::borders_controls::border_edge_extra(table.borders.top)
+        } else {
+            super::borders_controls::border_edge_extra(table.borders.inside_h)
+        };
+        let bot_ex = if m.r1 == table.rows.len() {
+            super::borders_controls::border_edge_extra(table.borders.bottom)
+        } else {
+            0
+        };
+        let left_ex = if m.c0 == 0 {
+            super::borders_controls::border_edge_extra(table.borders.left)
+        } else {
+            super::borders_controls::border_edge_extra(table.borders.inside_v)
+        };
+        let mar_t = cell_mar_top(table, origin).saturating_add(top_ex);
+        let mar_b = cell_mar_bottom(table, origin).saturating_add(bot_ex);
+        let mar_l = cell_mar_left(table, origin).saturating_add(left_ex);
         let inner_h = span_h.saturating_sub(mar_t).saturating_sub(mar_b);
         let extra = (inner_h.saturating_sub(content_h)).max(0);
         let shift = match origin.v_align {
@@ -1462,10 +1502,18 @@ pub(super) fn place_table_cells(
                         let left_twip = cell_left
                             .saturating_add(mar_l)
                             .saturating_add(inner.indent_twip.max(0));
+                        let mut nest_cols = inner.col_widths.clone();
+                        let right_ex =
+                            super::borders_controls::border_edge_extra(inner.borders.right);
+                        if right_ex > 0 {
+                            if let Some(last) = nest_cols.last_mut() {
+                                *last = last.saturating_add(right_ex);
+                            }
+                        }
                         page.tables.push(TableBlit {
                             left_twip,
                             top_twip: y,
-                            col_widths: inner.col_widths.clone(),
+                            col_widths: nest_cols,
                             row_heights: row_h.clone(),
                             fills: inner.fills.clone(),
                             borders: inner.borders,
@@ -2165,10 +2213,10 @@ pub(super) fn parse_border_edge(
         }
         return Ok(BorderEdge::off());
     }
-    // Official ExportAsFixedFormat (t574): dashed/dotted/dotDash/dotDotDash/
-    // dashSmallGap reuse invent-free run-bdr dash cycles on 1px table strokes.
-    // double/triple/thinThick*/wave/threeD*/dashDotStroked stay NI (bbox/band
-    // paint not locked on tbl grid lines).
+    // Official ExportAsFixedFormat (t574/t576): dashed/* reuse run-bdr dash
+    // cycles on 1px strokes; double/triple/thinThick* reuse invent-free run-bdr
+    // band pads and concentric strokes (pad=space+N*sz; extra=pad-sz grows
+    // layout). wave/doubleWave/threeD*/dashDotStroked stay NI.
     let kind = match val {
         "single" | "thick" | "outset" | "inset" => RunBorderKind::Solid,
         "dashed" => RunBorderKind::Dashed,
@@ -2176,6 +2224,17 @@ pub(super) fn parse_border_edge(
         "dotDash" => RunBorderKind::DotDash,
         "dotDotDash" => RunBorderKind::DotDotDash,
         "dashSmallGap" => RunBorderKind::DashSmallGap,
+        "double" => RunBorderKind::Double,
+        "triple" => RunBorderKind::Triple,
+        "thinThickSmallGap" => RunBorderKind::ThinThickSmallGap,
+        "thickThinSmallGap" => RunBorderKind::ThickThinSmallGap,
+        "thinThickThinSmallGap" => RunBorderKind::ThinThickThinSmallGap,
+        "thinThickMediumGap" => RunBorderKind::ThinThickMediumGap,
+        "thickThinMediumGap" => RunBorderKind::ThickThinMediumGap,
+        "thinThickThinMediumGap" => RunBorderKind::ThinThickThinMediumGap,
+        "thinThickLargeGap" => RunBorderKind::ThinThickLargeGap,
+        "thickThinLargeGap" => RunBorderKind::ThickThinLargeGap,
+        "thinThickThinLargeGap" => RunBorderKind::ThinThickThinLargeGap,
         _ => return Err(unsupported()),
     };
     let sz_raw = sz.unwrap_or("4");

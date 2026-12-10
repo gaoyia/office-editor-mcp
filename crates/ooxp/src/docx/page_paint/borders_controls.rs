@@ -300,7 +300,15 @@ pub(super) fn laid_out_table(
     margin_left: i64,
     body_w: i64,
 ) -> Result<(i64, PendingTable), Error> {
-    let (left, cols) = table_cols_and_left(table, margin_left, body_w)?;
+    let (left, mut cols) = table_cols_and_left(table, margin_left, body_w)?;
+    // Official (t576): right outer compound extends past gridCol by extra so
+    // content width stays invent-free after left inset.
+    let right_ex = border_edge_extra(table.borders.right);
+    if right_ex > 0 {
+        if let Some(last) = cols.last_mut() {
+            *last = last.saturating_add(right_ex);
+        }
+    }
     let mut laid = table.clone();
     laid.col_widths = cols;
     Ok((left, laid))
@@ -1232,6 +1240,21 @@ pub(super) fn paint_table(
 
     let n_rows = tbl.row_heights.len();
     let n_cols = tbl.col_widths.len();
+    // Twip grid anchors for compound bands (same cumulative row/col widths).
+    // Official (t576): right outer compound extends past gridCol by extra; that
+    // extra is already folded into tbl.col_widths[last] at layout.
+    let mut x_twips = vec![tbl.left_twip];
+    let mut acc_tw = tbl.left_twip;
+    for w in &tbl.col_widths {
+        acc_tw = acc_tw.saturating_add(*w);
+        x_twips.push(acc_tw);
+    }
+    let mut y_twips = vec![tbl.top_twip];
+    acc_tw = tbl.top_twip;
+    for h in &tbl.row_heights {
+        acc_tw = acc_tw.saturating_add(*h);
+        y_twips.push(acc_tw);
+    }
     // 横线：按列分段，穿过纵向合并内部的段不画。格级 tcBorders 覆盖或继承表边，共享边任一侧为开则画。
     for i in 0..ys.len() {
         for c in 0..n_cols {
@@ -1242,11 +1265,28 @@ pub(super) fn paint_table(
             if !edge.on {
                 continue;
             }
-            // Official (t574): dash cycles reuse run-bdr units × sz_twip on the
-            // same 1px table stroke path as solid (no thickness invent).
-            paint_table_hline(
-                rgb, page_w, page_h, xs[c], xs[c + 1], ys[i], edge, dpi,
-            )?;
+            if table_band_strokes(edge.kind, edge.sz_twip).is_some() {
+                // Official (t576): top/insideH bands grow +y from the grid line;
+                // bottom outer grows -y (inward from the outer edge).
+                let dir: i32 = if i == n_rows { -1 } else { 1 };
+                paint_table_h_compound(
+                    rgb,
+                    page_w,
+                    page_h,
+                    x_twips[c],
+                    x_twips[c + 1],
+                    y_twips[i],
+                    edge,
+                    dir,
+                    dpi,
+                )?;
+            } else {
+                // Official (t574): dash cycles reuse run-bdr units × sz_twip on
+                // the same 1px table stroke path as solid (no thickness invent).
+                paint_table_hline(
+                    rgb, page_w, page_h, xs[c], xs[c + 1], ys[i], edge, dpi,
+                )?;
+            }
         }
     }
     // 竖线：按行分段，穿过横向合并内部的段不画。
@@ -1259,9 +1299,26 @@ pub(super) fn paint_table(
             if !edge.on {
                 continue;
             }
-            paint_table_vline(
-                rgb, page_w, page_h, ys[r], ys[r + 1], xs[i], edge, dpi,
-            )?;
+            if table_band_strokes(edge.kind, edge.sz_twip).is_some() {
+                // Official (t576): left/insideV bands grow +x; right outer -x
+                // from the (possibly expanded) last grid line.
+                let dir: i32 = if i == n_cols { -1 } else { 1 };
+                paint_table_v_compound(
+                    rgb,
+                    page_w,
+                    page_h,
+                    y_twips[r],
+                    y_twips[r + 1],
+                    x_twips[i],
+                    edge,
+                    dir,
+                    dpi,
+                )?;
+            } else {
+                paint_table_vline(
+                    rgb, page_w, page_h, ys[r], ys[r + 1], xs[i], edge, dpi,
+                )?;
+            }
         }
     }
     // Official ExportAsFixedFormat (t575u): tcBorders tl2br|tr2bl solid paint as
@@ -1348,6 +1405,89 @@ fn paint_table_hline(
         }
         x = x.saturating_add(step);
         i = i.saturating_add(1);
+    }
+    Ok(())
+}
+
+
+fn paint_table_h_compound(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    x1_twip: i64,
+    x2_twip: i64,
+    y_twip: i64,
+    edge: BorderEdge,
+    dir: i32,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let th = edge.sz_twip.max(1);
+    let Some((strokes, gap)) = table_band_strokes(edge.kind, th) else {
+        return Ok(());
+    };
+    let (xa, xb) = if x1_twip <= x2_twip {
+        (x1_twip, x2_twip)
+    } else {
+        (x2_twip, x1_twip)
+    };
+    let mut inset = 0i64;
+    for (i, &stroke) in strokes.iter().enumerate() {
+        let top = if dir >= 0 {
+            y_twip.saturating_add(inset)
+        } else {
+            y_twip.saturating_sub(inset).saturating_sub(stroke)
+        };
+        let x0 = twip_px_unclamped(xa, dpi)? as i32;
+        let x1 = twip_px_unclamped(xb, dpi)? as i32;
+        let y0 = twip_px_unclamped(top, dpi)? as i32;
+        let y1 = twip_px_unclamped(top.saturating_add(stroke.max(1)), dpi)? as i32;
+        let (x0, x1) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
+        let (y0, y1) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+        fill_rect_rgb(rgb, page_w, page_h, x0, y0, x1.max(x0 + 1), y1.max(y0 + 1), edge.color)?;
+        if i + 1 < strokes.len() {
+            inset = inset.saturating_add(stroke).saturating_add(gap);
+        }
+    }
+    Ok(())
+}
+
+fn paint_table_v_compound(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    y1_twip: i64,
+    y2_twip: i64,
+    x_twip: i64,
+    edge: BorderEdge,
+    dir: i32,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let th = edge.sz_twip.max(1);
+    let Some((strokes, gap)) = table_band_strokes(edge.kind, th) else {
+        return Ok(());
+    };
+    let (ya, yb) = if y1_twip <= y2_twip {
+        (y1_twip, y2_twip)
+    } else {
+        (y2_twip, y1_twip)
+    };
+    let mut inset = 0i64;
+    for (i, &stroke) in strokes.iter().enumerate() {
+        let left = if dir >= 0 {
+            x_twip.saturating_add(inset)
+        } else {
+            x_twip.saturating_sub(inset).saturating_sub(stroke)
+        };
+        let x0 = twip_px_unclamped(left, dpi)? as i32;
+        let x1 = twip_px_unclamped(left.saturating_add(stroke.max(1)), dpi)? as i32;
+        let y0 = twip_px_unclamped(ya, dpi)? as i32;
+        let y1 = twip_px_unclamped(yb, dpi)? as i32;
+        let (x0, x1) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
+        let (y0, y1) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+        fill_rect_rgb(rgb, page_w, page_h, x0, y0, x1.max(x0 + 1), y1.max(y0 + 1), edge.color)?;
+        if i + 1 < strokes.len() {
+            inset = inset.saturating_add(stroke).saturating_add(gap);
+        }
     }
     Ok(())
 }
@@ -1589,6 +1729,62 @@ fn page_bdr_band_strokes(side: PageBorderSide) -> Option<(Vec<i64>, i64)> {
         RunBorderKind::ThinThickThinLargeGap => Some((vec![15, 30, 15], sz)),
         _ => None,
     }
+}
+
+/// Official (t576) tblBorders/tcBorders compound strokes: same invent-free
+/// run-bdr band list as page_bdr_band_strokes / w:bdr.
+pub(super) fn table_band_strokes(kind: RunBorderKind, sz_twip: i64) -> Option<(Vec<i64>, i64)> {
+    let sz = sz_twip.max(1);
+    let th = sz;
+    let thin_med = (sz / 2).max(1);
+    match kind {
+        RunBorderKind::Double => Some((vec![th, th], th)),
+        RunBorderKind::Triple => Some((vec![th, th, th], th)),
+        RunBorderKind::ThinThickSmallGap => Some((vec![th, 15], 15)),
+        RunBorderKind::ThickThinSmallGap => Some((vec![15, th], 15)),
+        RunBorderKind::ThinThickThinSmallGap => Some((vec![15, th, 15], 15)),
+        RunBorderKind::ThinThickMediumGap => Some((vec![th, thin_med], thin_med)),
+        RunBorderKind::ThickThinMediumGap => Some((vec![thin_med, th], thin_med)),
+        RunBorderKind::ThinThickThinMediumGap => Some((vec![thin_med, th, thin_med], thin_med)),
+        RunBorderKind::ThinThickLargeGap => Some((vec![30, 15], sz)),
+        RunBorderKind::ThickThinLargeGap => Some((vec![15, 30], sz)),
+        RunBorderKind::ThinThickThinLargeGap => Some((vec![15, 30, 15], sz)),
+        _ => None,
+    }
+}
+
+/// Official (t576) compound pad (space=0 on tblBorders): same as run-bdr /
+/// page_border_side_pad without space.
+pub(super) fn border_edge_pad(edge: BorderEdge) -> i64 {
+    if !edge.on {
+        return 0;
+    }
+    let sz = edge.sz_twip.max(1);
+    match edge.kind {
+        RunBorderKind::Double => sz.saturating_mul(3),
+        RunBorderKind::Triple => sz.saturating_mul(5),
+        RunBorderKind::ThinThickSmallGap | RunBorderKind::ThickThinSmallGap => {
+            sz.saturating_add(30)
+        }
+        RunBorderKind::ThinThickThinSmallGap => sz.saturating_add(60),
+        RunBorderKind::ThinThickMediumGap | RunBorderKind::ThickThinMediumGap => {
+            sz.saturating_mul(2)
+        }
+        RunBorderKind::ThinThickThinMediumGap => sz.saturating_mul(3),
+        RunBorderKind::ThinThickLargeGap | RunBorderKind::ThickThinLargeGap => {
+            sz.saturating_add(45)
+        }
+        RunBorderKind::ThinThickThinLargeGap => sz.saturating_mul(2).saturating_add(60),
+        _ => sz,
+    }
+}
+
+/// Official (t576): layout growth beyond solid = pad - sz (0 for solid/dash).
+pub(super) fn border_edge_extra(edge: BorderEdge) -> i64 {
+    if !edge.on {
+        return 0;
+    }
+    border_edge_pad(edge).saturating_sub(edge.sz_twip.max(1))
 }
 
 fn push_border_h(
