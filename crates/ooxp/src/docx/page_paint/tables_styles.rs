@@ -2150,24 +2150,54 @@ pub(super) fn parse_theme_fill(
 }
 
 pub(super) fn parse_style_fill(pkg: &Package, doc_part: &str, shd: &Element) -> Result<FillSpec, Error> {
+    // Official ExportAsFixedFormat (t580): clear uses fill; solid uses color
+    // (auto/omit=black); pct* blend fill(auto/omit=white) with color via locked
+    // ink weights. Prior solid≡fill mismatched official solid=color.
     if let Some(rgb) = parse_theme_fill(pkg, doc_part, shd)? {
         return Ok(FillSpec::Solid(rgb));
     }
     if attr_has_theme(shd) {
         return Err(unsupported());
     }
-    let val = shd.attr_local("val").unwrap_or("clear");
-    let fill = shd.attr_local("fill").unwrap_or("auto");
+    if shd.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut val = None;
+    let mut color = None;
+    let mut fill = None;
+    for (name, value) in shd.attrs.iter() {
+        match local_of(name) {
+            "val" => {
+                if val.is_some() {
+                    return Err(unsupported());
+                }
+                val = Some(value.as_str());
+            }
+            "color" => color = Some(value.as_str()),
+            "fill" => fill = Some(value.as_str()),
+            // theme* handled above; unexpected attrs stay NI.
+            _ => return Err(unsupported()),
+        }
+    }
+    let val = val.unwrap_or("clear");
     match val {
         "nil" | "none" => Ok(FillSpec::Auto),
-        "clear" | "solid" => {
-            if fill.eq_ignore_ascii_case("auto") {
-                Ok(FillSpec::Auto)
+        "clear" => match shd_resolve_fill_attr(fill)? {
+            None => Ok(FillSpec::Auto),
+            Some(rgb) => Ok(FillSpec::Solid(rgb)),
+        },
+        _ => {
+            let Some(ink) = shd_pattern_ink(val) else {
+                return Err(unsupported());
+            };
+            let fg = shd_resolve_color_attr(color)?;
+            let bg = if val == "solid" {
+                [255, 255, 255]
             } else {
-                Ok(FillSpec::Solid(parse_rgb_hex(fill)?))
-            }
+                shd_resolve_fill_attr(fill)?.unwrap_or([255, 255, 255])
+            };
+            Ok(FillSpec::Solid(shd_blend_rgb(bg, fg, ink)))
         }
-        _ => Err(unsupported()),
     }
 }
 

@@ -4389,47 +4389,135 @@ pub(super) fn apply_style_rpr(
     Ok(())
 }
 
+
+/// Official ExportAsFixedFormat @96 (t580): ST_Shd pct*/solid flatten to a
+/// solid blend. Ink weights locked from official black-on-white PDF fills
+/// (255 - gray). Stripe/cross patterns stay NI (tiled, not a flat fill).
+pub(super) fn shd_pattern_ink(val: &str) -> Option<u8> {
+    Some(match val {
+        "solid" => 255,
+        "pct5" => 13,
+        "pct10" => 26,
+        "pct12" => 32,
+        "pct15" => 38,
+        "pct20" => 51,
+        "pct25" => 64,
+        "pct30" => 77,
+        "pct35" => 89,
+        "pct37" => 96,
+        "pct40" => 102,
+        "pct45" => 115,
+        "pct50" => 128,
+        "pct55" => 140,
+        "pct60" => 153,
+        "pct62" => 159,
+        "pct65" => 166,
+        "pct70" => 179,
+        "pct75" => 191,
+        "pct80" => 204,
+        "pct85" => 217,
+        "pct87" => 223,
+        "pct90" => 230,
+        "pct95" => 242,
+        _ => return None,
+    })
+}
+
+pub(super) fn shd_blend_channel(fill: u8, color: u8, ink: u8) -> u8 {
+    // Official colored pct20 cases match (fill*(255-ink) + color*ink + 127)/255.
+    let v = u32::from(fill) * u32::from(255 - ink) + u32::from(color) * u32::from(ink) + 127;
+    (v / 255) as u8
+}
+
+pub(super) fn shd_blend_rgb(fill: [u8; 3], color: [u8; 3], ink: u8) -> [u8; 3] {
+    [
+        shd_blend_channel(fill[0], color[0], ink),
+        shd_blend_channel(fill[1], color[1], ink),
+        shd_blend_channel(fill[2], color[2], ink),
+    ]
+}
+
+pub(super) fn shd_resolve_color_attr(raw: Option<&str>) -> Result<[u8; 3], Error> {
+    // Official: omitted or auto ⇒ black for solid/pct pattern color.
+    match raw {
+        None => Ok([0, 0, 0]),
+        Some(s) if s.eq_ignore_ascii_case("auto") => Ok([0, 0, 0]),
+        Some(s) => parse_rgb_hex(s),
+    }
+}
+
+pub(super) fn shd_resolve_fill_attr(raw: Option<&str>) -> Result<Option<[u8; 3]>, Error> {
+    // Official clear: omitted/auto ⇒ no paint. pct: omitted/auto ⇒ white.
+    match raw {
+        None => Ok(None),
+        Some(s) if s.eq_ignore_ascii_case("auto") => Ok(None),
+        Some(s) => Ok(Some(parse_rgb_hex(s)?)),
+    }
+}
+
 pub(super) fn parse_para_shd(el: &Element, theme: Option<(&Package, &str)>) -> Result<Option<[u8; 3]>, Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
     let mut seen_val = false;
+    let mut val = None;
+    let mut color = None;
     let mut fill = None;
     let mut has_theme = false;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "val" => {
-                if seen_val || (value != "clear" && value != "nil") {
+                if seen_val {
                     return Err(unsupported());
                 }
+                val = Some(value.as_str());
                 seen_val = true;
             }
-            "color" => {
-                if value != "auto" {
-                    return Err(unsupported());
-                }
-            }
+            // Official clear ignores color. solid/pct use color (auto/omit=black).
+            "color" => color = Some(value.as_str()),
             "fill" => fill = Some(value.as_str()),
             "themeFill" | "themeFillTint" | "themeFillShade" => has_theme = true,
             _ => return Err(unsupported()),
         }
     }
-    if !seen_val {
-        return Err(unsupported());
-    }
+    let val = val.ok_or_else(unsupported)?;
     if has_theme {
         // Official typo: themeFill (+ shade/tint) wins over a stale fill,
         // typo-identical to the same color written as an explicit fill.
         // themeFillTint/themeFillShade without themeFill stay NI.
+        // Pattern vals with themeFill were not measured → NI.
+        if val != "clear" && val != "nil" {
+            return Err(unsupported());
+        }
         if el.attr_local("themeFill").is_none() {
             return Err(unsupported());
         }
         let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
         return parse_theme_fill(pkg, doc_part, el);
     }
-    match fill {
-        None | Some("auto") => Ok(None),
-        Some(raw) => Ok(Some(parse_rgb_hex(raw)?)),
+    match val {
+        "nil" => Ok(None),
+        "clear" => {
+            // Official: fill only; color ignored. auto/omit ⇒ no paint.
+            match shd_resolve_fill_attr(fill)? {
+                None => Ok(None),
+                Some(rgb) => Ok(Some(rgb)),
+            }
+        }
+        _ => {
+            let Some(ink) = shd_pattern_ink(val) else {
+                // Stripe/cross and unknown ST_Shd stay NI.
+                return Err(unsupported());
+            };
+            let fg = shd_resolve_color_attr(color)?;
+            // Official pct: fill auto/omit ⇒ white. solid ignores fill.
+            let bg = if val == "solid" {
+                [255, 255, 255]
+            } else {
+                shd_resolve_fill_attr(fill)?.unwrap_or([255, 255, 255])
+            };
+            Ok(Some(shd_blend_rgb(bg, fg, ink)))
+        }
     }
 }
 
