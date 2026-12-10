@@ -2232,7 +2232,88 @@ pub(super) fn push_para_parts_with_fields(
                                 return Err(unsupported());
                             }
                         }
-                        "sym" => return Err(unsupported()),
+                        // Official (t574): w:sym font+char → that font glyph;
+                        // flush prior text so Hello keeps Calibri.
+                        "sym" => {
+                            if open.is_some() || handled_field {
+                                return Err(unsupported());
+                            }
+                            if saw_text {
+                                push_resolved_text(
+                                    parts,
+                                    std::mem::take(&mut pending_text),
+                                    sz,
+                                    &fonts,
+                                    color,
+                                    color_set,
+                                    bold,
+                                    bold_set,
+                                    italic,
+                                    italic_set,
+                                    sz_set,
+                                    fonts_set,
+                                    caps,
+                                    spacing_twip,
+                                    pair_kern,
+                                    has_no_break_hyphen,
+                                    has_soft_hyphen,
+                                    vert_align,
+                                    vanish,
+                                    small_caps,
+                                    w_scale_pct,
+                                    highlight,
+                                    underline,
+                                    underline_color,
+                                    strike,
+                                    em,
+                                    outline,
+                                    emboss,
+                                    imprint,
+                                    shadow,
+                                    run_bdr,
+                                )?;
+                                saw_text = false;
+                            }
+                            let (sym_font, ch) = parse_sym(grandchild)?;
+                            let mut sym_fonts = fonts.clone();
+                            sym_fonts.ascii = sym_font.clone();
+                            sym_fonts.east_asia = sym_font.clone();
+                            sym_fonts.cs = sym_font;
+                            sym_fonts.cs_on = false;
+                            push_resolved_text(
+                                parts,
+                                ch.to_string(),
+                                sz,
+                                &sym_fonts,
+                                color,
+                                color_set,
+                                bold,
+                                bold_set,
+                                italic,
+                                italic_set,
+                                sz_set,
+                                true,
+                                false,
+                                0,
+                                false,
+                                false,
+                                false,
+                                VertAlign::Baseline,
+                                false,
+                                false,
+                                100,
+                                None,
+                                UnderlineKind::None,
+                                None,
+                                StrikeKind::None,
+                                EmKind::None,
+                                false,
+                                false,
+                                false,
+                                false,
+                                None,
+                            )?;
+                        }
                         _ => return Err(unsupported()),
                     }
                 }
@@ -2489,8 +2570,87 @@ pub(super) fn push_run_parts(
                     DrawnPic::Float(img) => floats.push(attach_precede(img, parts, dpi)?),
                 }
             }
-            "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" => {
+            "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" => {
                 return Err(unsupported())
+            }
+            // Official (t574): w:sym font+char → that font glyph (00XX≡F0XX).
+            "sym" => {
+                if saw_text {
+                    if pending_text.chars().any(|ch| ch.is_control() || ch == '\t') {
+                        return Err(unsupported());
+                    }
+                    if !pending_text.is_empty() {
+                        parts.push(InlinePart::Text {
+                            text: std::mem::take(&mut pending_text),
+                            sz,
+                            fonts: fonts.clone(),
+                            color,
+                            color_set,
+                            bold,
+                            bold_set,
+                            italic,
+                            italic_set,
+                            sz_set,
+                            fonts_set,
+                            super_script: false,
+                            line_sz: sz,
+                            char_spacing_twip: spacing_twip,
+                            pair_kern,
+                            has_no_break_hyphen: false,
+                            has_soft_hyphen: false,
+                            vert_align,
+                            w_scale_pct,
+                            highlight: None,
+                            underline: UnderlineKind::None,
+                            underline_color: None,
+                            strike: StrikeKind::None,
+                            em: EmKind::None,
+                            outline: false,
+                            emboss: false,
+                            imprint: false,
+                            shadow: false,
+                            run_bdr: None,
+                        });
+                    }
+                    saw_text = false;
+                }
+                let (sym_font, ch) = parse_sym(child)?;
+                let mut sym_fonts = fonts.clone();
+                sym_fonts.ascii = sym_font.clone();
+                sym_fonts.east_asia = sym_font.clone();
+                sym_fonts.cs = sym_font;
+                sym_fonts.cs_on = false;
+                parts.push(InlinePart::Text {
+                    text: ch.to_string(),
+                    sz,
+                    fonts: sym_fonts,
+                    color,
+                    color_set,
+                    bold,
+                    bold_set,
+                    italic,
+                    italic_set,
+                    sz_set,
+                    fonts_set: true,
+                    super_script: false,
+                    line_sz: sz,
+                    char_spacing_twip: 0,
+                    pair_kern: false,
+                    has_no_break_hyphen: false,
+                    has_soft_hyphen: false,
+                    vert_align: VertAlign::Baseline,
+                    w_scale_pct: 100,
+                    highlight: None,
+                    underline: UnderlineKind::None,
+                    underline_color: None,
+                    strike: StrikeKind::None,
+                    em: EmKind::None,
+                    outline: false,
+                    emboss: false,
+                    imprint: false,
+                    shadow: false,
+                    run_bdr: None,
+                });
             }
             // Official (t514): orphan hour/minute/amPm ≡ omitted.
             "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "month" | "day" | "year" | "rFonts" | "monthLatin" | "yearLatin" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => accept_empty_mark(child)?,
@@ -3394,6 +3554,48 @@ pub(super) fn accept_fld_char_orphan(el: &Element) -> Result<(), Error> {
         Some("separate") | Some("end") => Ok(()),
         _ => Err(unsupported()),
     }
+}
+
+/// Official ExportAsFixedFormat (t574): `w:sym` @font+@char paints that font's
+/// glyph. char 00XX ≡ F0XX (zero-px on Wingdings/Symbol). Map codes with a
+/// zero high byte to U+F0XX (same invent-free PUA slot numbering uses for
+/// Symbol bullets). Other four-digit hex codes paint as that Unicode scalar.
+pub(super) fn parse_sym(el: &Element) -> Result<(String, char), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut font = None;
+    let mut raw_char = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "font" => {
+                if font.is_some() {
+                    return Err(unsupported());
+                }
+                font = Some(value.as_str());
+            }
+            "char" => {
+                if raw_char.is_some() {
+                    return Err(unsupported());
+                }
+                raw_char = Some(value.as_str());
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    let font = font.filter(|s| !s.is_empty()).ok_or_else(unsupported)?;
+    let hex = raw_char.ok_or_else(unsupported)?;
+    if hex.len() != 4 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(unsupported());
+    }
+    let code = u32::from_str_radix(hex, 16).map_err(|_| unsupported())?;
+    let code = if code & 0xff00 == 0 {
+        0xf000 | code
+    } else {
+        code
+    };
+    let ch = char::from_u32(code).ok_or_else(unsupported)?;
+    Ok((font.to_string(), ch))
 }
 
 /// Official ExportAsFixedFormat (t493/t495/t552/t554/t573/t574): `ptab` left + margin|indent +
