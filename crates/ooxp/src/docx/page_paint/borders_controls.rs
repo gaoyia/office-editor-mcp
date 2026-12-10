@@ -1358,6 +1358,7 @@ pub(super) fn side_space(side: Option<PageBorderSide>, fallback: i64) -> i64 {
     side.map(|s| s.space_twip).unwrap_or(fallback)
 }
 
+
 pub(super) fn push_border_rule(
     page: &mut Page,
     left: i64,
@@ -1378,61 +1379,242 @@ pub(super) fn push_border_rule(
     });
 }
 
+/// Official run-bdr dash cycles vs line width `th` (= sz_twip), reused for pBdr/pgBorders.
+fn page_bdr_dash_cycle(kind: RunBorderKind) -> Option<&'static [(i64, i64)]> {
+    match kind {
+        RunBorderKind::Solid => None,
+        RunBorderKind::Dashed => Some(&[(3, 1)]),
+        RunBorderKind::Dotted => Some(&[(1, 1)]),
+        RunBorderKind::DotDash => Some(&[(3, 1), (1, 1)]),
+        RunBorderKind::DotDotDash => Some(&[(3, 1), (1, 1), (1, 1)]),
+        RunBorderKind::DashSmallGap => Some(&[(4, 1)]),
+        _ => None,
+    }
+}
+
+fn page_bdr_band_strokes(side: PageBorderSide) -> Option<(Vec<i64>, i64)> {
+    let sz = side.sz_twip.max(1);
+    let th = sz;
+    let thin_med = (sz / 2).max(1);
+    match side.kind {
+        RunBorderKind::Double => Some((vec![th, th], th)),
+        RunBorderKind::Triple => Some((vec![th, th, th], th)),
+        RunBorderKind::ThinThickSmallGap => Some((vec![th, 15], 15)),
+        RunBorderKind::ThickThinSmallGap => Some((vec![15, th], 15)),
+        RunBorderKind::ThinThickThinSmallGap => Some((vec![15, th, 15], 15)),
+        RunBorderKind::ThinThickMediumGap => Some((vec![th, thin_med], thin_med)),
+        RunBorderKind::ThickThinMediumGap => Some((vec![thin_med, th], thin_med)),
+        RunBorderKind::ThinThickThinMediumGap => Some((vec![thin_med, th, thin_med], thin_med)),
+        RunBorderKind::ThinThickLargeGap => Some((vec![30, 15], sz)),
+        RunBorderKind::ThickThinLargeGap => Some((vec![15, 30], sz)),
+        RunBorderKind::ThinThickThinLargeGap => Some((vec![15, 30, 15], sz)),
+        _ => None,
+    }
+}
+
+fn push_border_h(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    length: i64,
+    th: i64,
+    color: [u8; 3],
+    cycle: Option<&[(i64, i64)]>,
+) {
+    if length <= 0 || th <= 0 {
+        return;
+    }
+    let Some(cycle) = cycle else {
+        push_border_rule(page, left, top, length, th, color);
+        return;
+    };
+    let mut x = left;
+    let end = left.saturating_add(length);
+    let mut i = 0usize;
+    while x < end {
+        let (on_u, off_u) = cycle[i % cycle.len()];
+        let on = on_u.saturating_mul(th).max(1);
+        let off = off_u.saturating_mul(th);
+        let seg = on.min(end.saturating_sub(x));
+        if seg > 0 {
+            push_border_rule(page, x, top, seg, th, color);
+        }
+        x = x.saturating_add(on.saturating_add(off));
+        i = i.saturating_add(1);
+        if on.saturating_add(off) <= 0 {
+            break;
+        }
+    }
+}
+
+fn push_border_v(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    th: i64,
+    length: i64,
+    color: [u8; 3],
+    cycle: Option<&[(i64, i64)]>,
+) {
+    if length <= 0 || th <= 0 {
+        return;
+    }
+    let Some(cycle) = cycle else {
+        push_border_rule(page, left, top, th, length, color);
+        return;
+    };
+    let mut y = top;
+    let end = top.saturating_add(length);
+    let mut i = 0usize;
+    while y < end {
+        let (on_u, off_u) = cycle[i % cycle.len()];
+        let on = on_u.saturating_mul(th).max(1);
+        let off = off_u.saturating_mul(th);
+        let seg = on.min(end.saturating_sub(y));
+        if seg > 0 {
+            push_border_rule(page, left, y, th, seg, color);
+        }
+        y = y.saturating_add(on.saturating_add(off));
+        i = i.saturating_add(1);
+        if on.saturating_add(off) <= 0 {
+            break;
+        }
+    }
+}
+
+/// Paint one axis-aligned border rectangle with invent-free dash/concentric styles.
+fn push_styled_border_box(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    right: i64,
+    bottom: i64,
+    side: PageBorderSide,
+) {
+    let outer_w = right.saturating_sub(left);
+    let outer_h = bottom.saturating_sub(top);
+    if outer_w <= 0 || outer_h <= 0 {
+        return;
+    }
+    let color = side.color;
+    let th = side.sz_twip.max(1);
+    if let Some((strokes, gap)) = page_bdr_band_strokes(side) {
+        let mut inset = 0i64;
+        for (i, &stroke) in strokes.iter().enumerate() {
+            let iw = outer_w.saturating_sub(inset.saturating_mul(2));
+            let ih = outer_h.saturating_sub(inset.saturating_mul(2));
+            if iw > 0 && ih > 0 && stroke > 0 {
+                push_border_h(page, left.saturating_add(inset), top.saturating_add(inset), iw, stroke, color, None);
+                push_border_h(
+                    page,
+                    left.saturating_add(inset),
+                    top.saturating_add(inset).saturating_add(ih.saturating_sub(stroke)),
+                    iw,
+                    stroke,
+                    color,
+                    None,
+                );
+                push_border_v(page, left.saturating_add(inset), top.saturating_add(inset), stroke, ih, color, None);
+                push_border_v(
+                    page,
+                    left.saturating_add(inset).saturating_add(iw.saturating_sub(stroke)),
+                    top.saturating_add(inset),
+                    stroke,
+                    ih,
+                    color,
+                    None,
+                );
+            }
+            if i + 1 < strokes.len() {
+                inset = inset.saturating_add(stroke).saturating_add(gap);
+            }
+        }
+        return;
+    }
+    let cycle = page_bdr_dash_cycle(side.kind);
+    push_border_h(page, left, top, outer_w, th, color, cycle);
+    push_border_h(page, left, bottom.saturating_sub(th), outer_w, th, color, cycle);
+    push_border_v(page, left, top, th, outer_h, color, cycle);
+    push_border_v(page, right.saturating_sub(th), top, th, outer_h, color, cycle);
+}
+
+
 pub(super) fn push_page_border_rules(page: &mut Page, page_w: i64, page_h: i64, borders: PageBorders) {
     let left_space = side_space(borders.left, side_space(borders.top, 0));
     let right_space = side_space(borders.right, side_space(borders.top, 0));
     let top_space = side_space(borders.top, side_space(borders.left, 0));
     let bottom_space = side_space(borders.bottom, side_space(borders.left, 0));
+    let left = left_space;
+    let top = top_space;
+    let right = page_w.saturating_sub(right_space);
+    let bottom = page_h.saturating_sub(bottom_space);
+    if borders.top.is_some()
+        && borders.left.is_some()
+        && borders.bottom.is_some()
+        && borders.right.is_some()
+    {
+        let sides = [
+            borders.top.unwrap(),
+            borders.left.unwrap(),
+            borders.bottom.unwrap(),
+            borders.right.unwrap(),
+        ];
+        if sides.windows(2).all(|w| {
+            w[0].kind == w[1].kind
+                && w[0].sz_twip == w[1].sz_twip
+                && w[0].color == w[1].color
+                && w[0].space_twip == w[1].space_twip
+        }) {
+            push_styled_border_box(page, left, top, right, bottom, sides[0]);
+            return;
+        }
+    }
     if let Some(side) = borders.top {
-        push_border_rule(
+        let cycle = page_bdr_dash_cycle(side.kind);
+        push_border_h(
             page,
-            left_space,
-            top_space,
-            page_w
-                .saturating_sub(left_space)
-                .saturating_sub(right_space),
+            left,
+            top,
+            right.saturating_sub(left),
             side.sz_twip,
             side.color,
+            cycle,
         );
     }
     if let Some(side) = borders.bottom {
-        push_border_rule(
+        let cycle = page_bdr_dash_cycle(side.kind);
+        push_border_h(
             page,
-            left_space,
-            page_h
-                .saturating_sub(bottom_space)
-                .saturating_sub(side.sz_twip),
-            page_w
-                .saturating_sub(left_space)
-                .saturating_sub(right_space),
+            left,
+            bottom.saturating_sub(side.sz_twip),
+            right.saturating_sub(left),
             side.sz_twip,
             side.color,
+            cycle,
         );
     }
     if let Some(side) = borders.left {
-        push_border_rule(
+        let cycle = page_bdr_dash_cycle(side.kind);
+        push_border_v(
             page,
-            left_space,
-            top_space,
+            left,
+            top,
             side.sz_twip,
-            page_h
-                .saturating_sub(top_space)
-                .saturating_sub(bottom_space),
+            bottom.saturating_sub(top),
             side.color,
+            cycle,
         );
     }
     if let Some(side) = borders.right {
-        push_border_rule(
+        let cycle = page_bdr_dash_cycle(side.kind);
+        push_border_v(
             page,
-            page_w
-                .saturating_sub(right_space)
-                .saturating_sub(side.sz_twip),
-            top_space,
+            right.saturating_sub(side.sz_twip),
+            top,
             side.sz_twip,
-            page_h
-                .saturating_sub(top_space)
-                .saturating_sub(bottom_space),
+            bottom.saturating_sub(top),
             side.color,
+            cycle,
         );
     }
 }
@@ -1483,58 +1665,131 @@ pub(super) fn push_para_border_rules(
     let y1 = typo_box_bottom.saturating_add(borders.bottom_pad());
     let left_outer = borders.left.map(|side| {
         box_left
-            .saturating_sub(side.space_twip)
             .saturating_sub(PBDR_LR_INSET_TWIP)
-            .saturating_sub(side.sz_twip)
+            .saturating_sub(page_border_side_pad(side))
     });
     let right_outer = borders.right.map(|side| {
         box_right
-            .saturating_add(side.space_twip)
             .saturating_add(PBDR_LR_INSET_TWIP)
-            .saturating_add(side.sz_twip)
+            .saturating_add(page_border_side_pad(side))
     });
+    // Prefer a shared outer box when any side is present so dash/double
+    // strokes stay invent-free with the same run-bdr cycles.
+    let has_box = borders.top.is_some()
+        || borders.left.is_some()
+        || borders.bottom.is_some()
+        || borders.right.is_some();
+    if has_box {
+        let sample = borders
+            .top
+            .or(borders.left)
+            .or(borders.bottom)
+            .or(borders.right)
+            .expect("has_box");
+        let left = left_outer.unwrap_or_else(|| {
+            box_left.saturating_sub(page_border_side_pad(sample))
+        });
+        let right = right_outer.unwrap_or_else(|| {
+            box_right.saturating_add(page_border_side_pad(sample))
+        });
+        let top = if draw_top {
+            y0
+        } else {
+            y0
+        };
+        let bot = if draw_bottom && borders.bottom.is_some() {
+            y1
+        } else {
+            typo_box_bottom.saturating_add(v_extend_after_typo)
+        };
+        // Paint only requested sides by masking via temporary sides.
+        // Top/bottom/left/right may differ in kind; fall back to per-side.
+        let kinds_equal = [
+            borders.top.map(|s| s.kind),
+            borders.left.map(|s| s.kind),
+            borders.bottom.map(|s| s.kind),
+            borders.right.map(|s| s.kind),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+        let same_kind = kinds_equal.windows(2).all(|w| w[0] == w[1]);
+        let same_sz_color = {
+            let sides = [borders.top, borders.left, borders.bottom, borders.right];
+            let present: Vec<_> = sides.into_iter().flatten().collect();
+            present.windows(2).all(|w| {
+                w[0].sz_twip == w[1].sz_twip
+                    && w[0].color == w[1].color
+                    && w[0].space_twip == w[1].space_twip
+            })
+        };
+        if same_kind
+            && same_sz_color
+            && draw_top
+            && draw_bottom
+            && borders.top.is_some()
+            && borders.left.is_some()
+            && borders.bottom.is_some()
+            && borders.right.is_some()
+        {
+            push_styled_border_box(page, left, top, right, bot, sample);
+            return;
+        }
+    }
     if draw_top {
         if let Some(side) = borders.top {
             let left = left_outer.unwrap_or_else(|| {
-                box_left
-                    .saturating_sub(side.space_twip)
-                    .saturating_sub(side.sz_twip)
+                box_left.saturating_sub(page_border_side_pad(side))
             });
             let right = right_outer.unwrap_or_else(|| {
-                box_right
-                    .saturating_add(side.space_twip)
-                    .saturating_add(side.sz_twip)
+                box_right.saturating_add(page_border_side_pad(side))
             });
-            push_border_rule(
-                page,
-                left,
-                y0,
-                right.saturating_sub(left),
-                side.sz_twip,
-                side.color,
-            );
+            let cycle = page_bdr_dash_cycle(side.kind);
+            if page_bdr_band_strokes(side).is_some() {
+                // Concentric top segment: paint full box slice via styled box clipped to top band.
+                push_styled_border_box(page, left, y0, right, y0.saturating_add(page_border_side_pad(side)), side);
+            } else {
+                push_border_h(
+                    page,
+                    left,
+                    y0,
+                    right.saturating_sub(left),
+                    side.sz_twip,
+                    side.color,
+                    cycle,
+                );
+            }
         }
     }
     if draw_bottom {
         if let Some(side) = borders.bottom {
             let left = left_outer.unwrap_or_else(|| {
-                box_left
-                    .saturating_sub(side.space_twip)
-                    .saturating_sub(side.sz_twip)
+                box_left.saturating_sub(page_border_side_pad(side))
             });
             let right = right_outer.unwrap_or_else(|| {
-                box_right
-                    .saturating_add(side.space_twip)
-                    .saturating_add(side.sz_twip)
+                box_right.saturating_add(page_border_side_pad(side))
             });
-            push_border_rule(
-                page,
-                left,
-                y1.saturating_sub(side.sz_twip),
-                right.saturating_sub(left),
-                side.sz_twip,
-                side.color,
-            );
+            let cycle = page_bdr_dash_cycle(side.kind);
+            if page_bdr_band_strokes(side).is_some() {
+                push_styled_border_box(
+                    page,
+                    left,
+                    y1.saturating_sub(page_border_side_pad(side)),
+                    right,
+                    y1,
+                    side,
+                );
+            } else {
+                push_border_h(
+                    page,
+                    left,
+                    y1.saturating_sub(side.sz_twip),
+                    right.saturating_sub(left),
+                    side.sz_twip,
+                    side.color,
+                    cycle,
+                );
+            }
         }
     }
     let v_bot = if draw_bottom && borders.bottom.is_some() {
@@ -1544,27 +1799,51 @@ pub(super) fn push_para_border_rules(
     };
     if let Some(side) = borders.left {
         let outer = left_outer.unwrap_or(box_left);
-        push_border_rule(
-            page,
-            outer,
-            y0,
-            side.sz_twip,
-            v_bot.saturating_sub(y0),
-            side.color,
-        );
+        let cycle = page_bdr_dash_cycle(side.kind);
+        if page_bdr_band_strokes(side).is_some() {
+            push_styled_border_box(
+                page,
+                outer,
+                y0,
+                outer.saturating_add(page_border_side_pad(side)),
+                v_bot,
+                side,
+            );
+        } else {
+            push_border_v(
+                page,
+                outer,
+                y0,
+                side.sz_twip,
+                v_bot.saturating_sub(y0),
+                side.color,
+                cycle,
+            );
+        }
     }
     if let Some(side) = borders.right {
-        let outer = right_outer
-            .map(|r| r.saturating_sub(side.sz_twip))
-            .unwrap_or(box_right);
-        push_border_rule(
-            page,
-            outer,
-            y0,
-            side.sz_twip,
-            v_bot.saturating_sub(y0),
-            side.color,
-        );
+        let outer_right = right_outer.unwrap_or(box_right);
+        let cycle = page_bdr_dash_cycle(side.kind);
+        if page_bdr_band_strokes(side).is_some() {
+            push_styled_border_box(
+                page,
+                outer_right.saturating_sub(page_border_side_pad(side)),
+                y0,
+                outer_right,
+                v_bot,
+                side,
+            );
+        } else {
+            push_border_v(
+                page,
+                outer_right.saturating_sub(side.sz_twip),
+                y0,
+                side.sz_twip,
+                v_bot.saturating_sub(y0),
+                side.color,
+                cycle,
+            );
+        }
     }
 }
 
@@ -1829,10 +2108,30 @@ pub(super) fn parse_para_border_side(
         }
         return Ok(None);
     }
-    // Official ExportAsFixedFormat: thick/outset/inset == single on pBdr.
-    if !matches!(val, "single" | "thick" | "outset" | "inset") {
-        return Err(unsupported());
-    }
+    // Official ExportAsFixedFormat (t463): thick/outset/inset == single;
+    // dashed/dotted/dotDash/dotDotDash/dashSmallGap and double/triple/
+    // thinThick* reuse the invent-free run w:bdr cycles and pads.
+    // wave/doubleWave/threeD*/dashDotStroked stay NI.
+    let kind = match val {
+        "single" | "thick" | "outset" | "inset" => RunBorderKind::Solid,
+        "dashed" => RunBorderKind::Dashed,
+        "dotted" => RunBorderKind::Dotted,
+        "dotDash" => RunBorderKind::DotDash,
+        "dotDotDash" => RunBorderKind::DotDotDash,
+        "dashSmallGap" => RunBorderKind::DashSmallGap,
+        "double" => RunBorderKind::Double,
+        "triple" => RunBorderKind::Triple,
+        "thinThickSmallGap" => RunBorderKind::ThinThickSmallGap,
+        "thickThinSmallGap" => RunBorderKind::ThickThinSmallGap,
+        "thinThickThinSmallGap" => RunBorderKind::ThinThickThinSmallGap,
+        "thinThickMediumGap" => RunBorderKind::ThinThickMediumGap,
+        "thickThinMediumGap" => RunBorderKind::ThickThinMediumGap,
+        "thinThickThinMediumGap" => RunBorderKind::ThinThickThinMediumGap,
+        "thinThickLargeGap" => RunBorderKind::ThinThickLargeGap,
+        "thickThinLargeGap" => RunBorderKind::ThickThinLargeGap,
+        "thinThickThinLargeGap" => RunBorderKind::ThinThickThinLargeGap,
+        _ => return Err(unsupported()),
+    };
     let sz_raw = sz.ok_or_else(unsupported)?;
     let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
     if sz_eighths <= 0 {
@@ -1854,8 +2153,10 @@ pub(super) fn parse_para_border_side(
         color,
         space_twip: space_pt.saturating_mul(20),
         sz_twip,
+        kind,
     }))
 }
+
 
 pub(super) fn parse_pg_borders(
     el: &Element,
@@ -1987,9 +2288,11 @@ pub(super) fn parse_page_border_side(
         return Ok(None);
     }
     // Official ExportAsFixedFormat: thick/outset/inset == single on pgBorders.
+    // Dashed/double/wave pgBorders remain NI this slice (pBdr unlocked separately).
     if !matches!(val, "single" | "thick" | "outset" | "inset") {
         return Err(unsupported());
     }
+    let kind = RunBorderKind::Solid;
     let sz_raw = sz.ok_or_else(unsupported)?;
     let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
     if sz_eighths <= 0 {
@@ -2011,8 +2314,11 @@ pub(super) fn parse_page_border_side(
         color,
         space_twip: space_pt.saturating_mul(20),
         sz_twip,
+        kind,
     }))
 }
+
+
 
 pub(super) fn rpr_style_id(rpr: &Element) -> Option<String> {
     rpr.child_by_local("rStyle")

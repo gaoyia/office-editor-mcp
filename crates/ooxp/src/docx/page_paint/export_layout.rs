@@ -504,6 +504,8 @@ pub(super) struct PageBorderSide {
     pub(super) color: [u8; 3],
     pub(super) space_twip: i64,
     pub(super) sz_twip: i64,
+    /// Official border val family (same invent-free set as run w:bdr).
+    pub(super) kind: super::wrap_indent::RunBorderKind,
 }
 
 #[derive(Clone, Copy)]
@@ -533,15 +535,41 @@ pub(super) struct ParaBorders {
 
 impl ParaBorders {
     pub(super) fn top_pad(self) -> i64 {
-        self.top
-            .map(|s| s.space_twip.saturating_add(s.sz_twip))
-            .unwrap_or(0)
+        self.top.map(page_border_side_pad).unwrap_or(0)
     }
 
     pub(super) fn bottom_pad(self) -> i64 {
-        self.bottom
-            .map(|s| s.space_twip.saturating_add(s.sz_twip))
-            .unwrap_or(0)
+        self.bottom.map(page_border_side_pad).unwrap_or(0)
+    }
+}
+
+/// Official pad outside content for one border side (matches run w:bdr).
+pub(super) fn page_border_side_pad(side: PageBorderSide) -> i64 {
+    use super::wrap_indent::RunBorderKind;
+    let sz = side.sz_twip.max(1);
+    match side.kind {
+        RunBorderKind::Double => side.space_twip.saturating_add(sz.saturating_mul(3)),
+        RunBorderKind::Triple => side.space_twip.saturating_add(sz.saturating_mul(5)),
+        RunBorderKind::ThinThickSmallGap | RunBorderKind::ThickThinSmallGap => {
+            side.space_twip.saturating_add(sz).saturating_add(30)
+        }
+        RunBorderKind::ThinThickThinSmallGap => {
+            side.space_twip.saturating_add(sz).saturating_add(60)
+        }
+        RunBorderKind::ThinThickMediumGap | RunBorderKind::ThickThinMediumGap => {
+            side.space_twip.saturating_add(sz.saturating_mul(2))
+        }
+        RunBorderKind::ThinThickThinMediumGap => {
+            side.space_twip.saturating_add(sz.saturating_mul(3))
+        }
+        RunBorderKind::ThinThickLargeGap | RunBorderKind::ThickThinLargeGap => {
+            side.space_twip.saturating_add(sz).saturating_add(45)
+        }
+        RunBorderKind::ThinThickThinLargeGap => side
+            .space_twip
+            .saturating_add(sz.saturating_mul(2))
+            .saturating_add(60),
+        _ => side.space_twip.saturating_add(sz),
     }
 }
 
@@ -3083,9 +3111,7 @@ pub(super) fn layout_story(
                     let v_extend = if merge_next {
                         official_between_rule(line, story, idx, n)?
                             .map(|side| {
-                                side.space_twip
-                                    .saturating_add(side.sz_twip)
-                                    .saturating_add(side.space_twip)
+                                page_border_side_pad(side).saturating_add(side.space_twip)
                             })
                             .unwrap_or(0)
                     } else {
