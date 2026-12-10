@@ -395,7 +395,9 @@ pub(super) fn reject_unmeasured_bidi(line: &PendingText) -> Result<(), Error> {
         || line.frame.is_some()
         || line.pbdr.is_some()
         || line.list_marker.is_some()
-        || line.fonts.cs_on
+        // Official (t580): bidi + rtl (cs_on Times) on short Latin Hello packs
+        // to the RTL start edge in the cs face — same as bidi alone but Times.
+        // || line.fonts.cs_on  // unlocked when driven by rPr rtl
         || line.word_wrap_off
         || line.shd_fill.is_some()
         || line.highlight.is_some()
