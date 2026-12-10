@@ -6822,6 +6822,34 @@ pub(super) fn demo_word_track_change_optional_id_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_run_bdr_nil_with_attrs_exports() {
+    // Official (t585): run bdr val=nil with sz/space/color ≡ plain. none+attrs
+    // paints (~238 @96) stays NI. Bare nil/none already unlocked.
+    let src = create_text("t585-bdr-nil-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, bdr) in [
+        ("nil-24", r#"<w:bdr w:val="nil" w:sz="24" w:space="1" w:color="000000"/>"#),
+        ("nil-red", r#"<w:bdr w:val="nil" w:sz="12" w:space="4" w:color="FF0000"/>"#),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("t585-bdr-{tag}"), bdr, "Hello");
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+    let none_attrs = inject_run_rpr(
+        &src,
+        "t585-bdr-none-attrs",
+        r#"<w:bdr w:val="none" w:sz="24" w:space="1" w:color="000000"/>"#,
+        "Hello",
+    );
+    assert_eq!(
+        export(&none_attrs, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "none+attrs stays NI"
+    );
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_underline_export_noops_exports() {
     // Official (t585): u val doubleWave|dashDotStroked|dashHeavy|dotDashHeavy|
     // dotDotDashHeavy|threeDEmboss|threeDEngrave ≡ plain Hello (PDF paints no

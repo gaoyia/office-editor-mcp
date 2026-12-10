@@ -2123,7 +2123,16 @@ pub(super) fn parse_run_bdr(
         }
     }
     let val = val.ok_or_else(unsupported)?;
-    if val == "nil" || val == "none" {
+    // Official (t585): run bdr val=nil with sz/space/color (black or red)
+    // ≡ omitted Hello (0-px). theme* on nil unmeasured → stay NI.
+    // val=none bare ≡ omitted; none+sz/space/color paints (~238 @96) → stay NI.
+    if val == "nil" {
+        if theme_color.is_some() || theme_tint.is_some() || theme_shade.is_some() {
+            return Err(unsupported());
+        }
+        return Ok(None);
+    }
+    if val == "none" {
         if sz.is_some()
             || space.is_some()
             || color.is_some()
