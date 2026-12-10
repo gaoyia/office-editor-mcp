@@ -1635,7 +1635,8 @@ fn stroke_closed_polyline_device_center(
     // Official 3|4px mid-edge fringe: H≈0.75 (191), V≈0.87 (222) on white→theme blue.
     const OUTER_AA_COV_H: u8 = 191;
     const OUTER_AA_COV_V: u8 = 222;
-    let end_inset = (sw + 2).max(4);
+    // Official 3|4px fringe runs into the arc join; (sw+2).max(4) left a gap (t567u).
+    let end_inset = 0;
     let put = |rgb: &mut [u8], px: i32, py: i32, cov: u8| {
         blend(rgb, width, height, px, py, color, cov);
     };
