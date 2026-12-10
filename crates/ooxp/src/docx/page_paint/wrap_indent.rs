@@ -683,6 +683,13 @@ pub(super) enum RunBorderKind {
     /// Official val=thinThickThinLargeGap: pad=space+2*sz+60; thin=15, gap=sz,
     /// thick=30, gap=sz, thin=15 (twip; measured extra_pad=60+sz).
     ThinThickThinLargeGap,
+    /// Official val=threeDEmboss (t576): pad=space+sz+2*max(15,sz/2); three
+    /// bands outer/mid/inner with mid=sz, outer=max(15,sz/2). Black/auto shades
+    /// 192/96/0; highlight on top+left outer, shadow on bottom+right outer.
+    ThreeDEmboss,
+    /// Official val=threeDEngrave (t576): same pad/bands as emboss with highlight
+    /// and shadow swapped.
+    ThreeDEngrave,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

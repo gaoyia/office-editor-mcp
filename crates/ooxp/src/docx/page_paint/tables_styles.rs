@@ -2235,6 +2235,8 @@ pub(super) fn parse_border_edge(
         "thinThickLargeGap" => RunBorderKind::ThinThickLargeGap,
         "thickThinLargeGap" => RunBorderKind::ThickThinLargeGap,
         "thinThickThinLargeGap" => RunBorderKind::ThinThickThinLargeGap,
+        "threeDEmboss" => RunBorderKind::ThreeDEmboss,
+        "threeDEngrave" => RunBorderKind::ThreeDEngrave,
         _ => return Err(unsupported()),
     };
     let sz_raw = sz.unwrap_or("4");
@@ -2256,6 +2258,13 @@ pub(super) fn parse_border_edge(
         return Err(unsupported());
     }
     let rgb = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
+    // Official (t576): threeD* shade table locked for black/auto only; other
+    // colors use a different lighten/darken curve not yet invent-free.
+    if matches!(kind, RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave)
+        && rgb != [0, 0, 0]
+    {
+        return Err(unsupported());
+    }
     Ok(BorderEdge {
         on: true,
         color: rgb,

@@ -1837,7 +1837,7 @@ pub(super) fn parse_run_bdr(
     // Official: val=thick ≡ single (solid). val=dashed|dotted reuse the same
     // outer=typo+2*(space+sz) box; stroke cycles measured vs line width
     // (dashed 3w/1w, dotted 1w/1w). triple / thinThick*SmallGap|MediumGap|LargeGap concentric.
-    // outset/inset == single officially. wave/doubleWave/threeD*/dashDotStroked stay NI.
+    // outset/inset == single officially. wave/doubleWave/dashDotStroked stay NI; threeD* black/auto (t576).
     let kind = match val {
         // Official ExportAsFixedFormat: outset/inset paint byte-identical to single
         // across sz/space/color (auto/FF0000/0000FF); map to Solid, no invent.
@@ -1858,6 +1858,8 @@ pub(super) fn parse_run_bdr(
         "thinThickLargeGap" => RunBorderKind::ThinThickLargeGap,
         "thickThinLargeGap" => RunBorderKind::ThickThinLargeGap,
         "thinThickThinLargeGap" => RunBorderKind::ThinThickThinLargeGap,
+        "threeDEmboss" => RunBorderKind::ThreeDEmboss,
+        "threeDEngrave" => RunBorderKind::ThreeDEngrave,
         _ => return Err(unsupported()),
     };
     let sz_raw = sz.ok_or_else(unsupported)?;
@@ -1879,6 +1881,12 @@ pub(super) fn parse_run_bdr(
         return Err(unsupported());
     }
     let color = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
+    // Official (t576): threeD* shade table locked for black/auto only.
+    if matches!(kind, RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave)
+        && color != [0, 0, 0]
+    {
+        return Err(unsupported());
+    }
     Ok(Some(RunBorder {
         color,
         space_twip: space_pt.saturating_mul(20),

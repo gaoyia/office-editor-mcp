@@ -914,6 +914,12 @@ pub(super) fn paint_run_bdr(
                 .saturating_add(sz.saturating_mul(2))
                 .saturating_add(60)
         }
+        RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave => {
+            let outer = (sz / 2).max(15);
+            bdr.space_twip
+                .saturating_add(sz)
+                .saturating_add(outer.saturating_mul(2))
+        }
         _ => bdr.space_twip.saturating_add(sz),
     };
     let outer_w = inner_w.saturating_add(pad.saturating_mul(2));
@@ -923,6 +929,17 @@ pub(super) fn paint_run_bdr(
     // Concentric solid bands: (stroke_twip from outer). Equal-th double/triple
     // keep gap=th; SmallGap family uses thin=15 gap=15; MediumGap uses
     // thin=gap=sz/2; LargeGap uses thick=30 thin=15 gap=sz (w:sz sets gap).
+    // Official (t576): threeD* black/auto — per-side highlight/shadow (not a
+    // uniform concentric stroke color). Top+left outer get highlight for
+    // emboss; bottom+right outer get shadow. Engrave swaps.
+    if matches!(
+        bdr.kind,
+        RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave
+    ) {
+        let emboss = matches!(bdr.kind, RunBorderKind::ThreeDEmboss);
+        paint_threed_bdr_box(page, left, top, outer_w, outer_h, sz, emboss);
+        return;
+    }
     let thin_med = (sz / 2).max(1);
     let band: Option<(Vec<i64>, i64)> = match bdr.kind {
         RunBorderKind::Double => Some((vec![th, th], th)),
@@ -1038,7 +1055,59 @@ fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i
         | RunBorderKind::ThinThickThinMediumGap
         | RunBorderKind::ThinThickLargeGap
         | RunBorderKind::ThickThinLargeGap
-        | RunBorderKind::ThinThickThinLargeGap => None, // concentric solids above
+        | RunBorderKind::ThinThickThinLargeGap
+        | RunBorderKind::ThreeDEmboss
+        | RunBorderKind::ThreeDEngrave => None, // concentric / threeD above
+    }
+}
+
+
+/// Official (t576) threeDEmboss/Engrave on black/auto: outer band =
+/// max(15, sz/2), mid = sz; shades 192/96/0. Emboss: top/left outer highlight,
+/// bottom/right outer shadow; engrave swaps.
+fn paint_threed_bdr_box(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    outer_w: i64,
+    outer_h: i64,
+    sz: i64,
+    emboss: bool,
+) {
+    let outer = (sz / 2).max(15);
+    let mid_th = sz.max(1);
+    let light = [192u8, 192, 192];
+    let mid_c = [96u8, 96, 96];
+    let dark = [0u8, 0, 0];
+    let (top_cols, bot_cols) = if emboss {
+        ([light, mid_c, dark], [dark, mid_c, light])
+    } else {
+        ([dark, mid_c, light], [light, mid_c, dark])
+    };
+    let thicknesses = [outer, mid_th, outer];
+    // Top: grow +y from outer edge.
+    let mut y = top;
+    for i in 0..3 {
+        paint_run_bdr_h(page, left, y, outer_w, thicknesses[i], top_cols[i], None);
+        y = y.saturating_add(thicknesses[i]);
+    }
+    // Bottom: grow -y from outer bottom (paint outer band first at bottom).
+    let mut yb = top.saturating_add(outer_h);
+    for i in 0..3 {
+        yb = yb.saturating_sub(thicknesses[i]);
+        paint_run_bdr_h(page, left, yb, outer_w, thicknesses[i], bot_cols[i], None);
+    }
+    // Left: grow +x; same colors as top.
+    let mut x = left;
+    for i in 0..3 {
+        paint_run_bdr_v(page, x, top, thicknesses[i], outer_h, top_cols[i], None);
+        x = x.saturating_add(thicknesses[i]);
+    }
+    // Right: grow -x; same colors as bottom.
+    let mut xr = left.saturating_add(outer_w);
+    for i in 0..3 {
+        xr = xr.saturating_sub(thicknesses[i]);
+        paint_run_bdr_v(page, xr, top, thicknesses[i], outer_h, bot_cols[i], None);
     }
 }
 

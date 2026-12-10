@@ -581,6 +581,13 @@ pub(super) fn page_border_side_pad(side: PageBorderSide) -> i64 {
             .space_twip
             .saturating_add(sz.saturating_mul(2))
             .saturating_add(60),
+        // Official (t576): threeD* pad = space + sz + 2*max(15, sz/2).
+        RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave => {
+            let outer = (sz / 2).max(15);
+            side.space_twip
+                .saturating_add(sz)
+                .saturating_add(outer.saturating_mul(2))
+        }
         _ => side.space_twip.saturating_add(sz),
     }
 }

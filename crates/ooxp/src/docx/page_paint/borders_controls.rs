@@ -1265,7 +1265,27 @@ pub(super) fn paint_table(
             if !edge.on {
                 continue;
             }
-            if table_band_strokes(edge.kind, edge.sz_twip).is_some() {
+            if matches!(
+                edge.kind,
+                RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave
+            ) {
+                let emboss = matches!(edge.kind, RunBorderKind::ThreeDEmboss);
+                // Top/inside grow +y; bottom outer grows inward (-y) with
+                // swapped highlight order (t576).
+                let dir: i32 = if i == n_rows { -1 } else { 1 };
+                paint_table_h_threed(
+                    rgb,
+                    page_w,
+                    page_h,
+                    x_twips[c],
+                    x_twips[c + 1],
+                    y_twips[i],
+                    edge.sz_twip,
+                    emboss,
+                    dir,
+                    dpi,
+                )?;
+            } else if table_band_strokes(edge.kind, edge.sz_twip).is_some() {
                 // Official (t576): top/insideH bands grow +y from the grid line;
                 // bottom outer grows -y (inward from the outer edge).
                 let dir: i32 = if i == n_rows { -1 } else { 1 };
@@ -1299,7 +1319,25 @@ pub(super) fn paint_table(
             if !edge.on {
                 continue;
             }
-            if table_band_strokes(edge.kind, edge.sz_twip).is_some() {
+            if matches!(
+                edge.kind,
+                RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave
+            ) {
+                let emboss = matches!(edge.kind, RunBorderKind::ThreeDEmboss);
+                let dir: i32 = if i == n_cols { -1 } else { 1 };
+                paint_table_v_threed(
+                    rgb,
+                    page_w,
+                    page_h,
+                    y_twips[r],
+                    y_twips[r + 1],
+                    x_twips[i],
+                    edge.sz_twip,
+                    emboss,
+                    dir,
+                    dpi,
+                )?;
+            } else if table_band_strokes(edge.kind, edge.sz_twip).is_some() {
                 // Official (t576): left/insideV bands grow +x; right outer -x
                 // from the (possibly expanded) last grid line.
                 let dir: i32 = if i == n_cols { -1 } else { 1 };
@@ -1409,6 +1447,103 @@ fn paint_table_hline(
     Ok(())
 }
 
+
+
+fn threed_band_plan(sz: i64, emboss: bool, outward_is_highlight: bool) -> ([i64; 3], [[u8; 3]; 3]) {
+    let outer = (sz / 2).max(15);
+    let mid_th = sz.max(1);
+    let light = [192u8, 192, 192];
+    let mid_c = [96u8, 96, 96];
+    let dark = [0u8, 0, 0];
+    let thicknesses = [outer, mid_th, outer];
+    // outward_is_highlight: top/left for emboss, bottom/right for engrave.
+    let cols = if outward_is_highlight {
+        [light, mid_c, dark]
+    } else {
+        [dark, mid_c, light]
+    };
+    let _ = emboss;
+    (thicknesses, cols)
+}
+
+fn paint_table_h_threed(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    x1_twip: i64,
+    x2_twip: i64,
+    y_twip: i64,
+    sz: i64,
+    emboss: bool,
+    dir: i32,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    // dir>+0 top/inside: emboss highlight outward; dir<0 bottom: emboss shadow outward.
+    let outward_hi = if dir >= 0 { emboss } else { !emboss };
+    let (thicknesses, cols) = threed_band_plan(sz, emboss, outward_hi);
+    let (xa, xb) = if x1_twip <= x2_twip {
+        (x1_twip, x2_twip)
+    } else {
+        (x2_twip, x1_twip)
+    };
+    let mut inset = 0i64;
+    for i in 0..3 {
+        let stroke = thicknesses[i];
+        let top = if dir >= 0 {
+            y_twip.saturating_add(inset)
+        } else {
+            y_twip.saturating_sub(inset).saturating_sub(stroke)
+        };
+        let x0 = twip_px_unclamped(xa, dpi)? as i32;
+        let x1 = twip_px_unclamped(xb, dpi)? as i32;
+        let y0 = twip_px_unclamped(top, dpi)? as i32;
+        let y1 = twip_px_unclamped(top.saturating_add(stroke.max(1)), dpi)? as i32;
+        let (x0, x1) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
+        let (y0, y1) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+        fill_rect_rgb(rgb, page_w, page_h, x0, y0, x1.max(x0 + 1), y1.max(y0 + 1), cols[i])?;
+        inset = inset.saturating_add(stroke);
+    }
+    Ok(())
+}
+
+fn paint_table_v_threed(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    y1_twip: i64,
+    y2_twip: i64,
+    x_twip: i64,
+    sz: i64,
+    emboss: bool,
+    dir: i32,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let outward_hi = if dir >= 0 { emboss } else { !emboss };
+    let (thicknesses, cols) = threed_band_plan(sz, emboss, outward_hi);
+    let (ya, yb) = if y1_twip <= y2_twip {
+        (y1_twip, y2_twip)
+    } else {
+        (y2_twip, y1_twip)
+    };
+    let mut inset = 0i64;
+    for i in 0..3 {
+        let stroke = thicknesses[i];
+        let left = if dir >= 0 {
+            x_twip.saturating_add(inset)
+        } else {
+            x_twip.saturating_sub(inset).saturating_sub(stroke)
+        };
+        let x0 = twip_px_unclamped(left, dpi)? as i32;
+        let x1 = twip_px_unclamped(left.saturating_add(stroke.max(1)), dpi)? as i32;
+        let y0 = twip_px_unclamped(ya, dpi)? as i32;
+        let y1 = twip_px_unclamped(yb, dpi)? as i32;
+        let (x0, x1) = if x0 <= x1 { (x0, x1) } else { (x1, x0) };
+        let (y0, y1) = if y0 <= y1 { (y0, y1) } else { (y1, y0) };
+        fill_rect_rgb(rgb, page_w, page_h, x0, y0, x1.max(x0 + 1), y1.max(y0 + 1), cols[i])?;
+        inset = inset.saturating_add(stroke);
+    }
+    Ok(())
+}
 
 fn paint_table_h_compound(
     rgb: &mut [u8],
@@ -1707,6 +1842,7 @@ pub(super) fn page_bdr_dash_cycle(kind: RunBorderKind) -> Option<&'static [(i64,
         RunBorderKind::DotDash => Some(&[(3, 1), (1, 1)]),
         RunBorderKind::DotDotDash => Some(&[(3, 1), (1, 1), (1, 1)]),
         RunBorderKind::DashSmallGap => Some(&[(4, 1)]),
+        RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave => None,
         _ => None,
     }
 }
@@ -1775,6 +1911,10 @@ pub(super) fn border_edge_pad(edge: BorderEdge) -> i64 {
             sz.saturating_add(45)
         }
         RunBorderKind::ThinThickThinLargeGap => sz.saturating_mul(2).saturating_add(60),
+        RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave => {
+            let outer = (sz / 2).max(15);
+            sz.saturating_add(outer.saturating_mul(2))
+        }
         _ => sz,
     }
 }
@@ -1857,6 +1997,55 @@ fn push_border_v(
     }
 }
 
+
+/// Official (t576) threeD page/para border box for black/auto.
+fn paint_threed_page_box(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    right: i64,
+    bottom: i64,
+    sz: i64,
+    emboss: bool,
+) {
+    let outer_w = right.saturating_sub(left);
+    let outer_h = bottom.saturating_sub(top);
+    if outer_w <= 0 || outer_h <= 0 {
+        return;
+    }
+    let outer = (sz / 2).max(15);
+    let mid_th = sz.max(1);
+    let light = [192u8, 192, 192];
+    let mid_c = [96u8, 96, 96];
+    let dark = [0u8, 0, 0];
+    let (top_cols, bot_cols) = if emboss {
+        ([light, mid_c, dark], [dark, mid_c, light])
+    } else {
+        ([dark, mid_c, light], [light, mid_c, dark])
+    };
+    let thicknesses = [outer, mid_th, outer];
+    let mut y = top;
+    for i in 0..3 {
+        push_border_h(page, left, y, outer_w, thicknesses[i], top_cols[i], None);
+        y = y.saturating_add(thicknesses[i]);
+    }
+    let mut yb = bottom;
+    for i in 0..3 {
+        yb = yb.saturating_sub(thicknesses[i]);
+        push_border_h(page, left, yb, outer_w, thicknesses[i], bot_cols[i], None);
+    }
+    let mut x = left;
+    for i in 0..3 {
+        push_border_v(page, x, top, thicknesses[i], outer_h, top_cols[i], None);
+        x = x.saturating_add(thicknesses[i]);
+    }
+    let mut xr = right;
+    for i in 0..3 {
+        xr = xr.saturating_sub(thicknesses[i]);
+        push_border_v(page, xr, top, thicknesses[i], outer_h, bot_cols[i], None);
+    }
+}
+
 /// Paint one axis-aligned border rectangle with invent-free dash/concentric styles.
 fn push_styled_border_box(
     page: &mut Page,
@@ -1873,6 +2062,14 @@ fn push_styled_border_box(
     }
     let color = side.color;
     let th = side.sz_twip.max(1);
+    if matches!(
+        side.kind,
+        RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave
+    ) {
+        let emboss = matches!(side.kind, RunBorderKind::ThreeDEmboss);
+        paint_threed_page_box(page, left, top, right, bottom, th, emboss);
+        return;
+    }
     if let Some((strokes, gap)) = page_bdr_band_strokes(side) {
         let mut inset = 0i64;
         for (i, &stroke) in strokes.iter().enumerate() {
@@ -2525,7 +2722,7 @@ pub(super) fn parse_para_border_side(
     // Official ExportAsFixedFormat (t463): thick/outset/inset == single;
     // dashed/dotted/dotDash/dotDotDash/dashSmallGap and double/triple/
     // thinThick* reuse the invent-free run w:bdr cycles and pads.
-    // wave/doubleWave/threeD*/dashDotStroked stay NI.
+    // wave/doubleWave/dashDotStroked stay NI. threeD* black/auto locked (t576).
     let kind = match val {
         "single" | "thick" | "outset" | "inset" => RunBorderKind::Solid,
         "dashed" => RunBorderKind::Dashed,
@@ -2544,6 +2741,8 @@ pub(super) fn parse_para_border_side(
         "thinThickLargeGap" => RunBorderKind::ThinThickLargeGap,
         "thickThinLargeGap" => RunBorderKind::ThickThinLargeGap,
         "thinThickThinLargeGap" => RunBorderKind::ThinThickThinLargeGap,
+        "threeDEmboss" => RunBorderKind::ThreeDEmboss,
+        "threeDEngrave" => RunBorderKind::ThreeDEngrave,
         _ => return Err(unsupported()),
     };
     let sz_raw = sz.ok_or_else(unsupported)?;
@@ -2563,6 +2762,11 @@ pub(super) fn parse_para_border_side(
         return Err(unsupported());
     }
     let color = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
+    if matches!(kind, RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave)
+        && color != [0, 0, 0]
+    {
+        return Err(unsupported());
+    }
     Ok(Some(PageBorderSide {
         color,
         space_twip: space_pt.saturating_mul(20),
@@ -2705,7 +2909,7 @@ pub(super) fn parse_page_border_side(
     // Official ExportAsFixedFormat: thick/outset/inset == single on pgBorders.
     // dashed/dotted/dotDash/dotDotDash/dashSmallGap and double/triple/thinThick*
     // reuse the invent-free run w:bdr / pBdr cycles and pads (t572/t573).
-    // wave/doubleWave/threeD*/dashDotStroked stay NI.
+    // wave/doubleWave/dashDotStroked stay NI. threeD* black/auto locked (t576).
     let kind = match val {
         "single" | "thick" | "outset" | "inset" => RunBorderKind::Solid,
         "dashed" => RunBorderKind::Dashed,
@@ -2724,6 +2928,8 @@ pub(super) fn parse_page_border_side(
         "thinThickLargeGap" => RunBorderKind::ThinThickLargeGap,
         "thickThinLargeGap" => RunBorderKind::ThickThinLargeGap,
         "thinThickThinLargeGap" => RunBorderKind::ThinThickThinLargeGap,
+        "threeDEmboss" => RunBorderKind::ThreeDEmboss,
+        "threeDEngrave" => RunBorderKind::ThreeDEngrave,
         _ => return Err(unsupported()),
     };
     let sz_raw = sz.ok_or_else(unsupported)?;
@@ -2743,6 +2949,11 @@ pub(super) fn parse_page_border_side(
         return Err(unsupported());
     }
     let color = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
+    if matches!(kind, RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave)
+        && color != [0, 0, 0]
+    {
+        return Err(unsupported());
+    }
     Ok(Some(PageBorderSide {
         color,
         space_twip: space_pt.saturating_mul(20),
