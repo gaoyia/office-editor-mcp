@@ -1792,6 +1792,7 @@ pub(super) fn parse_run_bdr(
     let mut theme_color = None;
     let mut theme_tint = None;
     let mut theme_shade = None;
+    let mut shadow = false;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "val" => val = Some(value.as_str()),
@@ -1806,12 +1807,13 @@ pub(super) fn parse_run_bdr(
             "themeColor" => theme_color = Some(value.as_str()),
             "themeTint" => theme_tint = Some(value.as_str()),
             "themeShade" => theme_shade = Some(value.as_str()),
-            // Official ExportAsFixedFormat (t461u): shadow=0|false|off ≡ omitted
-            // (zero-px on run bdr / pBdr / pgBorders / tblBorders). shadow=1|true|on
-            // paints a drop shadow → stay NI. frame=0|1|false|true|off|on ≡ omitted
-            // on the same measured Hello fixtures (zero-px); accept all as no-op.
+            // Official ExportAsFixedFormat (t461u/t577): shadow=0|false|off ≡ omitted
+            // (zero-px). shadow=1|true|on on solid/thick/outset/inset: main box +
+            // typo shift +(sz,sz); black L of thickness sz on right+bottom (PDF
+            // rects @sz 4..48). Dash/compound/threeD+shadow stay NI. frame noop.
             "shadow" => match value.as_str() {
                 "0" | "false" | "off" => {}
+                "1" | "true" | "on" => shadow = true,
                 _ => return Err(unsupported()),
             },
             "frame" => match value.as_str() {
@@ -1887,11 +1889,16 @@ pub(super) fn parse_run_bdr(
     {
         return Err(unsupported());
     }
+    // Official (t577): shadow locked on solid family only (PDF rect sweep).
+    if shadow && !matches!(kind, RunBorderKind::Solid) {
+        return Err(unsupported());
+    }
     Ok(Some(RunBorder {
         color,
         space_twip: space_pt.saturating_mul(20),
         sz_twip,
         kind,
+        shadow,
     }))
 }
 

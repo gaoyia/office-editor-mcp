@@ -1002,6 +1002,41 @@ pub(super) fn paint_run_bdr(
         color,
         cycle,
     );
+    // Official (t577): after the shifted main box, black L of thickness sz on
+    // the outer right and bottom (PDF filled rects; not text-shadow gray).
+    if bdr.shadow {
+        paint_run_bdr_shadow_l(page, left, top, outer_w, outer_h, th, color);
+    }
+}
+
+/// Official (t577) run-bdr shadow L: thickness=sz outside the main box on the
+/// right and bottom, including the bottom-right corner.
+fn paint_run_bdr_shadow_l(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    outer_w: i64,
+    outer_h: i64,
+    th: i64,
+    color: [u8; 3],
+) {
+    if th <= 0 || outer_w <= 0 || outer_h <= 0 {
+        return;
+    }
+    let right = left.saturating_add(outer_w);
+    let bottom = top.saturating_add(outer_h);
+    // Right strip: from main top to main bottom+th (covers corner height).
+    paint_run_bdr_v(
+        page,
+        right,
+        top,
+        th,
+        outer_h.saturating_add(th),
+        color,
+        None,
+    );
+    // Bottom strip: from main left to main right (corner already in right strip).
+    paint_run_bdr_h(page, left, bottom, outer_w, th, color, None);
 }
 
 fn paint_run_bdr_rect(
@@ -1463,12 +1498,17 @@ pub(super) fn place_text_row(
         )?;
         push_shd_fill(page, typo_left, y, tw.max(0), height, color);
     }
+    let bdr_shadow_shift = line
+        .run_bdr
+        .map(|b| if b.shadow { b.sz_twip.max(1) } else { 0 })
+        .unwrap_or(0);
     if let Some(bdr) = line.run_bdr {
         // Official: outer box = typo box inflated by 2*(space+sz), top-left at typo origin.
         // Height is the plain line advance (not em_dot_extra); em/ul marks may
         // ink slightly past the bottom like official Export.
         // Super/Sub + bdr: same body-origin height/y; width uses super_sz typo
         // (script shrink), not body typo width.
+        // Official (t577) shadow: main+typo origin shift +(sz,sz); L painted in paint_run_bdr.
         let height = line_advance_spaced(line.sz, line.line)?;
         let bdr_sz = if matches!(line.vert_align, VertAlign::Super | VertAlign::Sub) {
             let _ = vert_align_script_shift_twip(line.sz, line.vert_align)?;
@@ -1486,7 +1526,14 @@ pub(super) fn place_text_row(
             line.w_scale_pct,
             line.char_spacing_twip,
         )?;
-        paint_run_bdr(page, typo_left, y, tw.max(0), height, bdr);
+        paint_run_bdr(
+            page,
+            typo_left.saturating_add(bdr_shadow_shift),
+            y.saturating_add(bdr_shadow_shift),
+            tw.max(0),
+            height,
+            bdr,
+        );
     }
     if let Some(jc) = line.mid_ptab_jc {
         // Official (t554): prefix at left; suffix center|right on the body box.
@@ -1747,9 +1794,10 @@ pub(super) fn place_text_row(
         line.bold,
         line.italic,
         resolve_bidi_jc(line.jc, line.bidi),
-    )?;
+    )?
+    .saturating_add(bdr_shadow_shift);
     let (paint_sz, top_twip) = if line.vert_align == VertAlign::Baseline {
-        (line.sz, y)
+        (line.sz, y.saturating_add(bdr_shadow_shift))
     } else {
         let paint_sz = super_sz(line.sz);
         (
@@ -1763,7 +1811,8 @@ pub(super) fn place_text_row(
                 dpi,
                 line.bold,
                 line.italic,
-            )?,
+            )?
+            .saturating_add(bdr_shadow_shift),
         )
     };
     let measured = row.trim_end_matches(' ');
@@ -3130,10 +3179,14 @@ pub(super) fn place_mixed_line(
                 run_bdr,
                 ..
             } => {
+                let bdr_shadow_shift = run_bdr
+                    .map(|b| if b.shadow { b.sz_twip.max(1) } else { 0 })
+                    .unwrap_or(0);
                 if let Some(bdr) = run_bdr {
                     // Official per-run bdr on mixed packing (e.g. Hi + bdr(Hello)):
                     // one box around that seg only; height = mixed line box
                     // (body advance on a short non-wrap line).
+                    // Official (t577) shadow: shift main+text by +(sz,sz); L in paint.
                     let tw = typo_width_run(
                         text,
                         *sz,
@@ -3144,7 +3197,14 @@ pub(super) fn place_mixed_line(
                         *w_scale_pct,
                         *char_spacing_twip,
                     )?;
-                    paint_run_bdr(page, *left_twip, top_twip, tw.max(0), line.height_twip, *bdr);
+                    paint_run_bdr(
+                        page,
+                        left_twip.saturating_add(bdr_shadow_shift),
+                        top_twip.saturating_add(bdr_shadow_shift),
+                        tw.max(0),
+                        line.height_twip,
+                        *bdr,
+                    );
                 }
                 if let Some(fill) = highlight {
                     let tw = typo_width_run(
@@ -3201,8 +3261,8 @@ pub(super) fn place_mixed_line(
                 page.texts.push(TextLine {
                     text: text.clone(),
                     sz: *sz,
-                    left_twip: *left_twip,
-                    top_twip: top,
+                    left_twip: left_twip.saturating_add(bdr_shadow_shift),
+                    top_twip: top.saturating_add(bdr_shadow_shift),
                     body_w_twip: *body_w_twip,
                     fonts: fonts.clone(),
                     color: *color,

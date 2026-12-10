@@ -702,6 +702,9 @@ pub(super) struct RunBorder {
     pub(super) sz_twip: i64,
     /// Official w:bdr val family (solid / dashed / dotted).
     pub(super) kind: RunBorderKind,
+    /// Official w:bdr shadow=1|true|on (t577): solid family only. Main box and
+    /// typo shift +(sz,sz); black L-strip of thickness sz on right+bottom.
+    pub(super) shadow: bool,
 }
 
 /// Official mid-run ptab (t554): splits prefix|suffix inside PendingText.text.
