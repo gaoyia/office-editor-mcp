@@ -1097,7 +1097,9 @@ pub(super) fn parse_plain_rpr(
             "eastAsianLayout" => {
                 // Official vert=0 combine=0 is a no-op on a short Latin Hello.
                 // Official (t505): empty eastAsianLayout ≡ omitted too.
-                // Combined or vertical packing is not invented.
+                // Official (t580): vertCompress=0|1 on short CJK 你好 / 你好世界
+                // is 0-px vs omitted (ExportAsFixedFormat @96). Accept as noop.
+                // combine=1 / vert=1 pack combined glyphs / vertical runs → stay NI.
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
@@ -1106,12 +1108,15 @@ pub(super) fn parse_plain_rpr(
                 } else {
                     let mut seen_vert = false;
                     let mut seen_combine = false;
+                    let mut seen_vert_compress = false;
                     let mut saw_combine_brackets = false;
+                    let mut saw_id = false;
                     for (name, value) in child.attrs.iter() {
                         match local_of(name) {
                             // Official (t507): id alone (or with vert/combine=0) ≡ omitted.
                             "id" => {
                                 let _: i64 = value.parse().map_err(|_| unsupported())?;
+                                saw_id = true;
                             }
                             // Official (t512/t513): combineBrackets=none|round|square|angle|curly
                             // with vert/combine=0 ≡ omitted on short Latin Hello.
@@ -1125,6 +1130,17 @@ pub(super) fn parse_plain_rpr(
                                     return Err(unsupported());
                                 }
                                 saw_combine_brackets = true;
+                            }
+                            "vertCompress" => {
+                                // Official (t580): on or off ≡ omitted on short CJK.
+                                if seen_vert_compress {
+                                    return Err(unsupported());
+                                }
+                                match value.as_str() {
+                                    "1" | "true" | "on" | "0" | "false" | "off" => {}
+                                    _ => return Err(unsupported()),
+                                }
+                                seen_vert_compress = true;
                             }
                             "vert" | "combine" => {
                                 let off = match value.as_str() {
@@ -1147,17 +1163,14 @@ pub(super) fn parse_plain_rpr(
                             _ => return Err(unsupported()),
                         }
                     }
-                    // Official (t506/t507): vert=0 and/or combine=0 and/or id ≡ omitted.
-                    // Reject only when unknown attrs already failed above and none of
-                    // the invent-free keys were seen — id-only is allowed via loop.
-                    let mut saw_id = false;
-                    for (name, _) in child.attrs.iter() {
-                        if local_of(name) == "id" {
-                            saw_id = true;
-                        }
-                    }
                     // Official (t514): combineBrackets alone (no vert/combine) ≡ omitted.
-                    if !(seen_vert || seen_combine || saw_id || saw_combine_brackets) {
+                    // Official (t580): vertCompress alone ≡ omitted.
+                    if !(seen_vert
+                        || seen_combine
+                        || seen_vert_compress
+                        || saw_id
+                        || saw_combine_brackets)
+                    {
                         return Err(unsupported());
                     }
                 }
