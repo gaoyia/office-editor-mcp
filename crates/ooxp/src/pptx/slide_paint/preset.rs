@@ -1146,19 +1146,35 @@ fn preset_polygon(prst: &str, w: f64, h: f64, geom: Option<&Element>) -> Option<
             let a = snip_len(ss, av_val(geom, "adj", 16_667), w, h);
             vec![(0.0, 0.0), (w - a, 0.0), (w, a), (w, h), (0.0, h)]
         }
+        // ECMA-376 Annex D presetShapeDefinitions: adj1 default 16667 (top),
+        // adj2 default 0 (bottom). Empty avLst ≡ top snips only.
         "snip2SameRect" => {
-            let a = snip_len(ss, av_val(geom, "adj", 16_667), w, h);
-            vec![(a, 0.0), (w - a, 0.0), (w, a), (w, h), (0.0, h), (0.0, a)]
-        }
-        "snip2DiagRect" => {
             let a1 = snip_len(ss, av_val(geom, "adj1", 16_667), w, h);
+            let a2 = snip_len(ss, av_val(geom, "adj2", 0), w, h);
+            vec![
+                (a1, 0.0),
+                (w - a1, 0.0),
+                (w, a1),
+                (w, h - a2),
+                (w - a2, h),
+                (a2, h),
+                (0.0, h - a2),
+                (0.0, a1),
+            ]
+        }
+        // Annex D: adj1 default 0 (TL/BR size), adj2 default 16667 (TR/BL).
+        // Path snips top-right + bottom-left (not TL+BR).
+        "snip2DiagRect" => {
+            let a1 = snip_len(ss, av_val(geom, "adj1", 0), w, h);
             let a2 = snip_len(ss, av_val(geom, "adj2", 16_667), w, h);
             vec![
                 (a1, 0.0),
-                (w, 0.0),
-                (w, h - a2),
-                (w - a2, h),
-                (0.0, h),
+                (w - a2, 0.0),
+                (w, a2),
+                (w, h - a1),
+                (w - a1, h),
+                (a2, h),
+                (0.0, h - a2),
                 (0.0, a1),
             ]
         }
