@@ -2263,8 +2263,10 @@ pub(super) fn push_para_parts_with_fields(
                         }
                         // Official (t514/t581): bare hour/minute/amPm beside Hello ≡ omitted.
                         // Official (t581): month/day/year bare|long|short beside Hello ≡ omitted.
-                        "month" | "day" | "year" => accept_date_form_mark(grandchild)?,
-            "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "rFonts" | "monthLatin" | "yearLatin" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => accept_empty_mark(grandchild)?,
+                        "month" | "day" | "year" | "monthLatin" | "yearLatin" => {
+                            accept_date_form_mark(grandchild)?
+                        }
+            "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "rFonts" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => accept_empty_mark(grandchild)?,
                         "lastRenderedPageBreak" => ignore_last_rendered_page_break(grandchild)?,
                         // Official (t480/t481): empty delText beside Hello is
                         // zero-px vs omitted (Word rejects non-empty delText
@@ -2782,9 +2784,9 @@ pub(super) fn push_run_parts(
                 });
             }
             // Official (t581): orphan month/day/year bare|long|short ≡ omitted.
-            "month" | "day" | "year" => accept_date_form_mark(child)?,
+            "month" | "day" | "year" | "monthLatin" | "yearLatin" => accept_date_form_mark(child)?,
             // Official (t514): orphan hour/minute/amPm ≡ omitted.
-            "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "rFonts" | "monthLatin" | "yearLatin" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => accept_empty_mark(child)?,
+            "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "rFonts" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => accept_empty_mark(child)?,
             // Official (t492): empty object/pict ≡ omitted.
             "object" | "pict" | "subDoc" => accept_empty_ole_like(child)?,
             // Official (t492): orphan fldChar separate|end ≡ omitted.
@@ -3336,8 +3338,9 @@ pub(super) fn accept_empty_mark(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-/// Official ExportAsFixedFormat (t581): bare month/day/year and val=long|short
-/// beside Hello are zero-px vs omitted (do not paint "today"). Other vals stay NI.
+/// Official ExportAsFixedFormat (t581): bare month/day/year/monthLatin/yearLatin
+/// and val=long|short beside Hello are zero-px vs omitted (do not paint "today").
+/// Other vals stay NI.
 pub(super) fn accept_date_form_mark(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() || !el.text_content().is_empty() {
         return Err(unsupported());

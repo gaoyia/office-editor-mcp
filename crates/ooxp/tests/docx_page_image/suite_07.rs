@@ -5435,7 +5435,7 @@ pub(super) fn demo_word_pgnumtype_fmt_page_field_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_month_day_year_long_short_exports() {
-    // Official (t581): month/day/year val=long|short beside Hello ≡ omitted
+    // Official (t581): month/day/year/monthLatin/yearLatin val=long|short beside Hello ≡ omitted
     // (same as bare; do not invent "today").
     let src = create_text("t581-date-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
@@ -5446,6 +5446,10 @@ pub(super) fn demo_word_month_day_year_long_short_exports() {
         ("day-short", r#"<w:day w:val="short"/><w:t>Hello</w:t>"#),
         ("year-long", r#"<w:year w:val="long"/><w:t>Hello</w:t>"#),
         ("year-short", r#"<w:year w:val="short"/><w:t>Hello</w:t>"#),
+        ("monthLatin-long", r#"<w:monthLatin w:val="long"/><w:t>Hello</w:t>"#),
+        ("monthLatin-short", r#"<w:monthLatin w:val="short"/><w:t>Hello</w:t>"#),
+        ("yearLatin-long", r#"<w:yearLatin w:val="long"/><w:t>Hello</w:t>"#),
+        ("yearLatin-short", r#"<w:yearLatin w:val="short"/><w:t>Hello</w:t>"#),
     ] {
         let doc = rewrite_document_xml(&src, &format!("t581-{tag}"), |xml| {
             xml.replacen("<w:t>Hello</w:t>", to, 1)
