@@ -5434,6 +5434,30 @@ pub(super) fn demo_word_pgnumtype_fmt_page_field_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_month_day_year_long_short_exports() {
+    // Official (t581): month/day/year val=long|short beside Hello ≡ omitted
+    // (same as bare; do not invent "today").
+    let src = create_text("t581-date-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("month-long", r#"<w:month w:val="long"/><w:t>Hello</w:t>"#),
+        ("month-short", r#"<w:month w:val="short"/><w:t>Hello</w:t>"#),
+        ("day-long", r#"<w:day w:val="long"/><w:t>Hello</w:t>"#),
+        ("day-short", r#"<w:day w:val="short"/><w:t>Hello</w:t>"#),
+        ("year-long", r#"<w:year w:val="long"/><w:t>Hello</w:t>"#),
+        ("year-short", r#"<w:year w:val="short"/><w:t>Hello</w:t>"#),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t581-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain Hello");
+    }
+}
+
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_footnote_numfmt_export_aliases() {
     // Official (t468u/t469/t470): sect footnotePr numFmt bullet|hex ≡ decimal
     // paint; russianLower|russianUpper ≡ lowerLetter|upperLetter. Without
