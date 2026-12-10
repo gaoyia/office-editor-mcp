@@ -1053,14 +1053,18 @@ pub(super) fn parse_plain_cell(
                             fit_text = parse_on_off(p, true)?;
                         }
                         "textDirection" => {
-                            // Official lrTb in a short one-cell Hello is a no-op.
-                            // Other values are not invented.
+                            // Official (t580): lrTb and lrTbV on a short one-cell
+                            // Hello with exact row height are typo-identical (0-px).
+                            // tbRl/btLr/tbRlV/tbLrV paint vertical runs → stay NI.
                             if p.element_children().next().is_some() {
                                 return Err(unsupported());
                             }
                             let mut seen = false;
                             for (name, value) in p.attrs.iter() {
-                                if local_of(name) != "val" || seen || value != "lrTb" {
+                                if local_of(name) != "val"
+                                    || seen
+                                    || !matches!(value.as_str(), "lrTb" | "lrTbV")
+                                {
                                     return Err(unsupported());
                                 }
                                 seen = true;
