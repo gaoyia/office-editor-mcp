@@ -260,7 +260,7 @@ pub(super) struct BorderEdge {
     pub(super) kind: super::wrap_indent::RunBorderKind,
     /// Official tblBorders shadow=1|true|on (t577): solid family only. Main
     /// inset left/top by sz; right/bottom grow by sz (L); extra left strip at
-    /// the original left. tcBorders shadow stay NI.
+    /// the original left. 1-cell tcBorders solid shadow ≡ tbl (t579).
     pub(super) shadow: bool,
 }
 

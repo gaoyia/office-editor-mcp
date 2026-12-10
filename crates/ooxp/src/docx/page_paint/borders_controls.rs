@@ -624,6 +624,59 @@ pub(super) fn parse_plain_table(
         cell_borders[m.r0][m.c0] = cell.borders;
     }
     let jc = resolve_table_jc(tbl_jc, &rows)?;
+    // Official (t579): 1-cell tcBorders solid shadow on all four sides with
+    // matching sz/color ≡ tblBorders solid shadow (t577 L + left strip).
+    // Partial / multi-cell / tbl+tc mixed shadow stay NI.
+    {
+        let mut any_tc_shadow = false;
+        for row in &cell_borders {
+            for cell in row {
+                if let Some(sides) = cell {
+                    for edge in [sides.top, sides.left, sides.bottom, sides.right] {
+                        if edge.map(|e| e.shadow).unwrap_or(false) {
+                            any_tc_shadow = true;
+                        }
+                    }
+                    if sides.tl2br.map(|e| e.shadow).unwrap_or(false)
+                        || sides.tr2bl.map(|e| e.shadow).unwrap_or(false)
+                    {
+                        return Err(unsupported());
+                    }
+                }
+            }
+        }
+        if any_tc_shadow {
+            let tbl_outer_on = borders.top.on
+                || borders.left.on
+                || borders.bottom.on
+                || borders.right.on;
+            if tbl_outer_on || n_rows != 1 || n_cols != 1 {
+                return Err(unsupported());
+            }
+            let Some(Some(sides)) = cell_borders.first().and_then(|r| r.first()).copied() else {
+                return Err(unsupported());
+            };
+            let (Some(t), Some(l), Some(b), Some(r)) =
+                (sides.top, sides.left, sides.bottom, sides.right)
+            else {
+                return Err(unsupported());
+            };
+            let outer = [t, l, b, r];
+            if !outer.iter().all(|e| {
+                e.on
+                    && e.shadow
+                    && matches!(e.kind, RunBorderKind::Solid)
+                    && e.sz_twip == t.sz_twip
+                    && e.color == t.color
+            }) {
+                return Err(unsupported());
+            }
+            borders.top = t;
+            borders.left = l;
+            borders.bottom = b;
+            borders.right = r;
+        }
+    }
     // Official (t578/t579): dxa cell spacing on uniform-sz outer borders.
     // 1..3 col × 1..3 row Hello matrices: width +2w*(n_cols+1); height
     // +(n_rows+1)*(2w+sz) with per-cell top gap on every row and bottom on last.
