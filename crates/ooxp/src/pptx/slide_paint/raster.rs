@@ -401,6 +401,17 @@ fn emu_px(emu: i64, dpi: RenderDpi) -> i32 {
     px.round().clamp(-100_000.0, 100_000.0) as i32
 }
 
+/// Device box from EMU origin+extent with independent edge rounding.
+/// Official Slide.Export master full-bleed pic (ff45 @96): off=3175 ext=12185015
+/// → round(x)=0, round(x+cx)=1280, span=1280; round(cx) alone was 1279 and left x=1279.
+fn emu_box_px(x: i64, y: i64, cx: i64, cy: i64, dpi: RenderDpi) -> (i32, i32, i32, i32) {
+    let x0 = emu_px(x, dpi);
+    let y0 = emu_px(y, dpi);
+    let x1 = emu_px(x.saturating_add(cx), dpi);
+    let y1 = emu_px(y.saturating_add(cy), dpi);
+    (x0, y0, x1 - x0, y1 - y0)
+}
+
 fn parse_rgb(raw: &str) -> Option<[u8; 3]> {
     if raw.len() != 6 {
         return None;
