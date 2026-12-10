@@ -2046,6 +2046,78 @@ fn paint_threed_page_box(
     }
 }
 
+
+/// Official (t577) pgBorders shadow L: thickness=th along the *original* outer
+/// right and bottom edges (main was inset by th). Right strip covers top+th..bottom;
+/// bottom strip covers left+th..right (corner shared with right strip end).
+
+/// Official (t577) pBdr/run-style shadow L on a page/para box: thickness th
+/// outside main right and bottom (main already shifted).
+fn paint_run_bdr_shadow_l_page(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    outer_w: i64,
+    outer_h: i64,
+    th: i64,
+    color: [u8; 3],
+) {
+    if th <= 0 || outer_w <= 0 || outer_h <= 0 {
+        return;
+    }
+    let right = left.saturating_add(outer_w);
+    let bottom = top.saturating_add(outer_h);
+    push_border_v(
+        page,
+        right,
+        top,
+        th,
+        outer_h.saturating_add(th),
+        color,
+        None,
+    );
+    push_border_h(page, left, bottom, outer_w, th, color, None);
+}
+
+fn paint_page_shadow_l(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    right: i64,
+    bottom: i64,
+    th: i64,
+    color: [u8; 3],
+) {
+    if th <= 0 {
+        return;
+    }
+    let outer_w = right.saturating_sub(left);
+    let outer_h = bottom.saturating_sub(top);
+    if outer_w <= 0 || outer_h <= 0 {
+        return;
+    }
+    // Right: x in [right-th, right], y from top+th to bottom.
+    push_border_v(
+        page,
+        right.saturating_sub(th),
+        top.saturating_add(th),
+        th,
+        outer_h.saturating_sub(th),
+        color,
+        None,
+    );
+    // Bottom: y in [bottom-th, bottom], x from left+th to right.
+    push_border_h(
+        page,
+        left.saturating_add(th),
+        bottom.saturating_sub(th),
+        outer_w.saturating_sub(th),
+        th,
+        color,
+        None,
+    );
+}
+
 /// Paint one axis-aligned border rectangle with invent-free dash/concentric styles.
 fn push_styled_border_box(
     page: &mut Page,
@@ -2174,8 +2246,26 @@ pub(super) fn push_page_border_rules(
                 && w[0].sz_twip == w[1].sz_twip
                 && w[0].color == w[1].color
                 && w[0].space_twip == w[1].space_twip
+                && w[0].shadow == w[1].shadow
         }) {
-            push_styled_border_box(page, left, top, right, bottom, sides[0]);
+            // Official (t577) pgBorders shadow: outer R/B fixed; main inset by sz
+            // on all sides; black L fills the vacated right+bottom bands.
+            if sides[0].shadow {
+                let th = sides[0].sz_twip.max(1);
+                let mut main = sides[0];
+                main.shadow = false;
+                push_styled_border_box(
+                    page,
+                    left.saturating_add(th),
+                    top.saturating_add(th),
+                    right.saturating_sub(th),
+                    bottom.saturating_sub(th),
+                    main,
+                );
+                paint_page_shadow_l(page, left, top, right, bottom, th, sides[0].color);
+            } else {
+                push_styled_border_box(page, left, top, right, bottom, sides[0]);
+            }
             return Ok(());
         }
     }
@@ -2332,6 +2422,7 @@ pub(super) fn push_para_border_rules(
                 w[0].sz_twip == w[1].sz_twip
                     && w[0].color == w[1].color
                     && w[0].space_twip == w[1].space_twip
+                    && w[0].shadow == w[1].shadow
             })
         };
         if same_kind
@@ -2343,7 +2434,28 @@ pub(super) fn push_para_border_rules(
             && borders.bottom.is_some()
             && borders.right.is_some()
         {
-            push_styled_border_box(page, left, top, right, bot, sample);
+            // Official (t577) pBdr shadow: left fixed; top+sz; right+sz; bottom+2*sz.
+            // top_pad/bottom_pad already +sz, so y0 stays and bot(=y1) is the
+            // outer bottom including the L. Main = (left, y0+sz, right, bot-sz).
+            if sample.shadow {
+                let th = sample.sz_twip.max(1);
+                let mut main = sample;
+                main.shadow = false;
+                let main_top = top.saturating_add(th);
+                let main_bot = bot.saturating_sub(th);
+                push_styled_border_box(page, left, main_top, right, main_bot, main);
+                paint_run_bdr_shadow_l_page(
+                    page,
+                    left,
+                    main_top,
+                    right.saturating_sub(left),
+                    main_bot.saturating_sub(main_top),
+                    th,
+                    sample.color,
+                );
+            } else {
+                push_styled_border_box(page, left, top, right, bot, sample);
+            }
             return;
         }
     }
@@ -2680,6 +2792,7 @@ pub(super) fn parse_para_border_side(
     let mut theme_color = None;
     let mut theme_tint = None;
     let mut theme_shade = None;
+    let mut shadow = false;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "val" => val = Some(value.as_str()),
@@ -2691,12 +2804,12 @@ pub(super) fn parse_para_border_side(
             "themeColor" => theme_color = Some(value.as_str()),
             "themeTint" => theme_tint = Some(value.as_str()),
             "themeShade" => theme_shade = Some(value.as_str()),
-            // Official ExportAsFixedFormat (t461u): shadow=0|false|off ≡ omitted
-            // (zero-px on run bdr / pBdr / pgBorders / tblBorders). shadow=1|true|on
-            // paints a drop shadow → stay NI. frame=0|1|false|true|off|on ≡ omitted
-            // on the same measured Hello fixtures (zero-px); accept all as no-op.
+            // Official (t461u/t577): shadow=0|false|off ≡ omitted. shadow=1|true|on
+            // on solid family: pgBorders inset-main+L (outer R/B fixed); pBdr
+            // top+sz/right+sz/bottom+2sz (left fixed). dash/compound/threeD stay NI.
             "shadow" => match value.as_str() {
                 "0" | "false" | "off" => {}
+                "1" | "true" | "on" => shadow = true,
                 _ => return Err(unsupported()),
             },
             "frame" => match value.as_str() {
@@ -2767,11 +2880,15 @@ pub(super) fn parse_para_border_side(
     {
         return Err(unsupported());
     }
+    if shadow && !matches!(kind, RunBorderKind::Solid) {
+        return Err(unsupported());
+    }
     Ok(Some(PageBorderSide {
         color,
         space_twip: space_pt.saturating_mul(20),
         sz_twip,
         kind,
+        shadow,
     }))
 }
 
@@ -2867,6 +2984,7 @@ pub(super) fn parse_page_border_side(
     let mut theme_color = None;
     let mut theme_tint = None;
     let mut theme_shade = None;
+    let mut shadow = false;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "val" => val = Some(value.as_str()),
@@ -2878,12 +2996,12 @@ pub(super) fn parse_page_border_side(
             "themeColor" => theme_color = Some(value.as_str()),
             "themeTint" => theme_tint = Some(value.as_str()),
             "themeShade" => theme_shade = Some(value.as_str()),
-            // Official ExportAsFixedFormat (t461u): shadow=0|false|off ≡ omitted
-            // (zero-px on run bdr / pBdr / pgBorders / tblBorders). shadow=1|true|on
-            // paints a drop shadow → stay NI. frame=0|1|false|true|off|on ≡ omitted
-            // on the same measured Hello fixtures (zero-px); accept all as no-op.
+            // Official (t461u/t577): shadow=0|false|off ≡ omitted. shadow=1|true|on
+            // on solid family: pgBorders inset-main+L (outer R/B fixed); pBdr
+            // top+sz/right+sz/bottom+2sz (left fixed). dash/compound/threeD stay NI.
             "shadow" => match value.as_str() {
                 "0" | "false" | "off" => {}
+                "1" | "true" | "on" => shadow = true,
                 _ => return Err(unsupported()),
             },
             "frame" => match value.as_str() {
@@ -2954,11 +3072,15 @@ pub(super) fn parse_page_border_side(
     {
         return Err(unsupported());
     }
+    if shadow && !matches!(kind, RunBorderKind::Solid) {
+        return Err(unsupported());
+    }
     Ok(Some(PageBorderSide {
         color,
         space_twip: space_pt.saturating_mul(20),
         sz_twip,
         kind,
+        shadow,
     }))
 }
 

@@ -514,6 +514,9 @@ pub(super) struct PageBorderSide {
     pub(super) sz_twip: i64,
     /// Official border val family (same invent-free set as run w:bdr).
     pub(super) kind: super::wrap_indent::RunBorderKind,
+    /// Official shadow=1|true|on (t577). pgBorders: inset main by sz on all
+    /// sides (outer R/B fixed); pBdr: top+sz, right+sz, bottom+2*sz, left fixed.
+    pub(super) shadow: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -547,11 +550,33 @@ pub(super) struct ParaBorders {
 
 impl ParaBorders {
     pub(super) fn top_pad(self) -> i64 {
-        self.top.map(page_border_side_pad).unwrap_or(0)
+        // Official (t577) pBdr shadow: top_pad grows by sz so typo shifts +sz
+        // while border_y0 stays; paint then places main at y0+sz.
+        self.top
+            .map(|s| {
+                let pad = page_border_side_pad(s);
+                if s.shadow {
+                    pad.saturating_add(s.sz_twip.max(1))
+                } else {
+                    pad
+                }
+            })
+            .unwrap_or(0)
     }
 
     pub(super) fn bottom_pad(self) -> i64 {
-        self.bottom.map(page_border_side_pad).unwrap_or(0)
+        // Official (t577): with top already shifting typo by sz, bottom_pad +sz
+        // makes the outer bottom grow by 2*sz (main + L).
+        self.bottom
+            .map(|s| {
+                let pad = page_border_side_pad(s);
+                if s.shadow {
+                    pad.saturating_add(s.sz_twip.max(1))
+                } else {
+                    pad
+                }
+            })
+            .unwrap_or(0)
     }
 }
 
