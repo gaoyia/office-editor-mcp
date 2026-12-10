@@ -1617,7 +1617,9 @@ fn stroke_closed_polyline_device_neg(
 /// (path.round() - sw/2 .. path.round() + sw/2 - 1), not AA-centered fringe
 /// and not hollow device-neg (path-(sw-1)..path) which undershoots 3|4px.
 /// Arc corners reuse the same annulus as hollow (floor/ceil half).
-/// Official 3|4px: min-x/min-y mid-edge ~3/4 cover; max-x/max-y solid (t566u).
+/// Official 3|4px mid-edge: AA cov≈191 on the min side of each H/V band
+/// (left/top outer, right/bottom inner). Outward-only max-side AA (t566u)
+/// missed bottom/right inner fringe.
 /// Whole-band or max-side AA worsens joins — mid-span k==0 only when outward.
 fn stroke_closed_polyline_device_center(
     rgb: &mut [u8],
@@ -1631,16 +1633,6 @@ fn stroke_closed_polyline_device_center(
         return;
     }
     const OUTER_AA_COV: u8 = 191; // official 3|4px mid-edge a≈0.75
-    let (mut cx, mut cy, mut n) = (0.0, 0.0, 0.0);
-    for &(x, y) in pts {
-        cx += x;
-        cy += y;
-        n += 1.0;
-    }
-    if n > 0.0 {
-        cx /= n;
-        cy /= n;
-    }
     let end_inset = (sw + 2).max(4);
     let put = |rgb: &mut [u8], px: i32, py: i32, cov: u8| {
         blend(rgb, width, height, px, py, color, cov);
@@ -1659,13 +1651,12 @@ fn stroke_closed_polyline_device_center(
             if ya > yb {
                 std::mem::swap(&mut ya, &mut yb);
             }
-            let outward_left = (x as f64) + 0.5 < cx;
             for py in ya..=yb {
                 let mid = sw >= 3 && (py - ya) >= end_inset && (yb - py) >= end_inset;
                 for k in 0..sw {
                     let px = x - half + k;
-                    // Official: only min-x band side gets outer AA; max-x stays solid.
-                    let cov = if mid && outward_left && k == 0 {
+                    // Official: min-x side of band (left outer / right inner).
+                    let cov = if mid && k == 0 {
                         OUTER_AA_COV
                     } else {
                         255
@@ -1681,13 +1672,12 @@ fn stroke_closed_polyline_device_center(
             if xa > xb {
                 std::mem::swap(&mut xa, &mut xb);
             }
-            let outward_up = (y as f64) + 0.5 < cy;
             for px in xa..=xb {
                 let mid = sw >= 3 && (px - xa) >= end_inset && (xb - px) >= end_inset;
                 for k in 0..sw {
                     let py = y - half + k;
-                    // Official: only min-y band side gets outer AA; max-y stays solid.
-                    let cov = if mid && outward_up && k == 0 {
+                    // Official: min-y side of band (top outer / bottom inner).
+                    let cov = if mid && k == 0 {
                         OUTER_AA_COV
                     } else {
                         255
