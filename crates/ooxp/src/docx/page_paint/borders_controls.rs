@@ -2288,11 +2288,29 @@ pub(super) fn parse_page_border_side(
         return Ok(None);
     }
     // Official ExportAsFixedFormat: thick/outset/inset == single on pgBorders.
-    // Dashed/double/wave pgBorders remain NI this slice (pBdr unlocked separately).
-    if !matches!(val, "single" | "thick" | "outset" | "inset") {
-        return Err(unsupported());
-    }
-    let kind = RunBorderKind::Solid;
+    // dashed/dotted/dotDash/dotDotDash/dashSmallGap and double/triple/thinThick*
+    // reuse the invent-free run w:bdr / pBdr cycles and pads (t572/t573).
+    // wave/doubleWave/threeD*/dashDotStroked stay NI.
+    let kind = match val {
+        "single" | "thick" | "outset" | "inset" => RunBorderKind::Solid,
+        "dashed" => RunBorderKind::Dashed,
+        "dotted" => RunBorderKind::Dotted,
+        "dotDash" => RunBorderKind::DotDash,
+        "dotDotDash" => RunBorderKind::DotDotDash,
+        "dashSmallGap" => RunBorderKind::DashSmallGap,
+        "double" => RunBorderKind::Double,
+        "triple" => RunBorderKind::Triple,
+        "thinThickSmallGap" => RunBorderKind::ThinThickSmallGap,
+        "thickThinSmallGap" => RunBorderKind::ThickThinSmallGap,
+        "thinThickThinSmallGap" => RunBorderKind::ThinThickThinSmallGap,
+        "thinThickMediumGap" => RunBorderKind::ThinThickMediumGap,
+        "thickThinMediumGap" => RunBorderKind::ThickThinMediumGap,
+        "thinThickThinMediumGap" => RunBorderKind::ThinThickThinMediumGap,
+        "thinThickLargeGap" => RunBorderKind::ThinThickLargeGap,
+        "thickThinLargeGap" => RunBorderKind::ThickThinLargeGap,
+        "thinThickThinLargeGap" => RunBorderKind::ThinThickThinLargeGap,
+        _ => return Err(unsupported()),
+    };
     let sz_raw = sz.ok_or_else(unsupported)?;
     let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
     if sz_eighths <= 0 {
