@@ -450,11 +450,11 @@ pub(super) fn parse_plain_table(
                             // 用 style_id 之后的 direct_fill。
                         }
                         "tblCaption" | "tblDescription" => {}
-                        // Official (t517/t520/t546/t578): tblCellSpacing w=0
-                        // type=nil|auto ≡ omitted. type=dxa w>=0 on 1-cell Hello
-                        // (t578 matrix sz 4/8/12/24 × w 0/20/40/80): width+4w,
-                        // height+4w+2*outer_sz; content top+2w+sz, left+2w+sz/2.
-                        // Multi-cell dxa unmeasured → NI.
+                        // Official (t517/t520/t546/t578/t579): tblCellSpacing w=0
+                        // type=nil|auto ≡ omitted. type=dxa w>=0: width
+                        // +2w*(n_cols+1) (first col +4w, other cols +2w);
+                        // height +(n_rows+1)*(2w+sz) via per-cell top on every
+                        // row and bottom on last; content left +2w+sz/2.
                         "tblCellSpacing" => {
                             if p.element_children().next().is_some() {
                                 return Err(unsupported());
@@ -624,11 +624,10 @@ pub(super) fn parse_plain_table(
         cell_borders[m.r0][m.c0] = cell.borders;
     }
     let jc = resolve_table_jc(tbl_jc, &rows)?;
-    // Official (t578): dxa cell spacing locked on 1-cell only.
+    // Official (t578/t579): dxa cell spacing on uniform-sz outer borders.
+    // 1..3 col × 1..3 row Hello matrices: width +2w*(n_cols+1); height
+    // +(n_rows+1)*(2w+sz) with per-cell top gap on every row and bottom on last.
     if cell_spacing_dxa.is_some() {
-        if n_rows != 1 || n_cols != 1 || rows[0].cells.len() != 1 {
-            return Err(unsupported());
-        }
         let outer = [borders.top, borders.left, borders.bottom, borders.right];
         if !outer.iter().all(|e| e.on) {
             return Err(unsupported());
@@ -638,20 +637,30 @@ pub(super) fn parse_plain_table(
             return Err(unsupported());
         }
         let w = cell_spacing_dxa.unwrap_or(0);
-        // width +4w; height via margins +4w+2*sz; left +2w+sz/2; top +2w+sz.
         if let Some(c0) = col_widths.get_mut(0) {
             *c0 = c0.saturating_add(w.saturating_mul(4));
         }
-        margin_top = margin_top
-            .saturating_add(w.saturating_mul(2))
-            .saturating_add(sz);
-        margin_bottom = margin_bottom
-            .saturating_add(w.saturating_mul(2))
-            .saturating_add(sz);
+        for c in col_widths.iter_mut().skip(1) {
+            *c = c.saturating_add(w.saturating_mul(2));
+        }
         margin_left = margin_left
             .saturating_add(w.saturating_mul(2))
             .saturating_add(sz / 2);
         margin_right = margin_right.saturating_add(w.saturating_mul(2));
+        let gap = w.saturating_mul(2).saturating_add(sz);
+        for (ri, row) in rows.iter_mut().enumerate() {
+            for cell in row.cells.iter_mut() {
+                let top = cell.margin_top.unwrap_or(margin_top).saturating_add(gap);
+                cell.margin_top = Some(top);
+                if ri + 1 == n_rows {
+                    let bot = cell
+                        .margin_bottom
+                        .unwrap_or(margin_bottom)
+                        .saturating_add(gap);
+                    cell.margin_bottom = Some(bot);
+                }
+            }
+        }
     }
     Ok(PendingTable {
         indent_twip: indent,

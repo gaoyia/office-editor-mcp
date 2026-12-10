@@ -1145,8 +1145,8 @@ pub(super) struct PendingTable {
     pub(super) margin_left: i64,
     pub(super) margin_bottom: i64,
     pub(super) margin_right: i64,
-    /// Official (t578) tblCellSpacing type=dxa w (twip). None = omitted/nil/auto.
-    /// 1-cell: width +4w; height +4w+2*outer_sz; content top +2w+sz, left +2w+sz/2.
+    /// Official (t578/t579) tblCellSpacing type=dxa w (twip). None = omitted/nil/auto.
+    /// width +2w*(n_cols+1); height +(n_rows+1)*(2w+sz); content left +2w+sz/2.
     pub(super) cell_spacing_dxa: Option<i64>,
     pub(super) rows: Vec<PendingRowBuild>,
     pub(super) fills: Vec<(usize, usize, usize, usize, [u8; 3])>,
