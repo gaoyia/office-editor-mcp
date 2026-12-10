@@ -1477,6 +1477,8 @@ pub(super) fn paragraph_kind(
             "proofErr" => ignore_proof_err(child)?,
             // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
             "permStart" => accept_perm_start_empty_edgrp(child)?,
+            // Official (t585): permEnd id ≡ omitted on Hello.
+            "permEnd" => accept_perm_end(child)?,
             _ => return Err(unsupported()),
         }
     }

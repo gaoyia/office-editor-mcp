@@ -6370,7 +6370,7 @@ pub(super) fn demo_word_object_progid_hyperlink_sect_movie_altchunk_omath_export
 #[test]
 pub(super) fn demo_word_object_style_progid_contentpart_ink_fittext_printtwo_exports() {
     // Official (t503): object empty style/progId-alone; empty hyperlink anchor;
-    // empty contentPart/ink; fitText=0; printTwoOnOne=0 ≡ omitted.
+    // empty contentPart/ink (and contentPart r:id); fitText=0; printTwoOnOne=0 ≡ omitted.
     let src = create_text("t503-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     for (tag, from, to) in [
@@ -6388,6 +6388,11 @@ pub(super) fn demo_word_object_style_progid_contentpart_ink_fittext_printtwo_exp
             "contentPart-empty",
             "<w:t>Hello</w:t>",
             r#"<w:contentPart/><w:t>Hello</w:t>"#,
+        ),
+        (
+            "contentPart-rid",
+            "<w:t>Hello</w:t>",
+            r#"<w:contentPart r:id="rId1"/><w:t>Hello</w:t>"#,
         ),
         (
             "ink-empty",
@@ -6817,6 +6822,52 @@ pub(super) fn demo_word_track_change_optional_id_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_conflict_ins_and_perm_end_exports() {
+    // Official (t585): block conflictIns wrapping p, and in-run conflictIns
+    // wrapping t, ≡ plain Hello. Bare permEnd id before/after Hello ≡ plain.
+    // Paired empty-edgrp start+end exports (residual vs official ok).
+    let src = create_text("t585-plain", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let with_body = |tag: &str, body: &str| {
+        let base = create_text(tag, "x");
+        rewrite_document_xml(&base, &format!("{tag}-doc"), move |xml| {
+            let body_start = xml.find("<w:body>").expect("body") + "<w:body>".len();
+            let sect_open = xml.rfind("<w:sectPr").expect("sect open");
+            format!("{}{}{}", &xml[..body_start], body, &xml[sect_open..])
+        })
+    };
+    let block = with_body(
+        "t585-cins-para",
+        r#"<w:conflictIns w:id="0" w:author="a" w:date="2020-01-01T00:00:00Z"><w:p><w:r><w:t>Hello</w:t></w:r></w:p></w:conflictIns>"#,
+    );
+    assert_eq!(decode_png(&export(&block, "page:1").unwrap()).2, plain_rgb);
+    let inline = with_body(
+        "t585-cins-inline",
+        r#"<w:p><w:r><w:conflictIns w:id="0" w:author="a" w:date="2020-01-01T00:00:00Z"><w:t>Hello</w:t></w:conflictIns></w:r></w:p>"#,
+    );
+    assert_eq!(decode_png(&export(&inline, "page:1").unwrap()).2, plain_rgb);
+    let pend = rewrite_document_xml(&src, "t585-perm-end", |xml| {
+        xml.replacen("</w:r>", "</w:r><w:permEnd w:id=\"0\"/>", 1)
+    });
+    assert_eq!(decode_png(&export(&pend, "page:1").unwrap()).2, plain_rgb);
+    let pbef = rewrite_document_xml(&src, "t585-perm-end-before", |xml| {
+        xml.replacen("<w:r>", "<w:permEnd w:id=\"0\"/><w:r>", 1)
+    });
+    assert_eq!(decode_png(&export(&pbef, "page:1").unwrap()).2, plain_rgb);
+    let pair = rewrite_document_xml(&src, "t585-perm-pair", |xml| {
+        xml.replacen(
+            "<w:r>",
+            "<w:permStart w:id=\"0\" w:edGrp=\"\"/><w:r>",
+            1,
+        )
+        .replacen("</w:r>", "</w:r><w:permEnd w:id=\"0\"/>", 1)
+    });
+    // Must export; not claimed typo-identical to plain (official ~37 @96).
+    let _ = export(&pair, "page:1").unwrap_or_else(|e| panic!("perm-pair: {e:?}"));
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_body_separator_exports() {
     // Official (t584): body w:separator = 2880-twip rule; continuationSeparator
     // = full content width. Must export (AA residuals vs official remain).
@@ -6914,8 +6965,7 @@ pub(super) fn demo_word_perm_start_empty_edgrp_exports() {
 #[test]
 pub(super) fn demo_word_perm_start_ed_absent_and_col0_exports() {
     // Official (t510): permStart id alone, or id+edGrp=""+colFirst=0+colLast=0
-    // ≡ omitted. permEnd alone also off=0 but unlocking it with empty-edgrp
-    // start invents a paired no-op on ranges that official paints → leave NI.
+    // ≡ omitted. permEnd alone unlocked in demo_word_perm_end_exports (t585).
     let src = create_text("t510-perm-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     for (tag, open) in [
@@ -7335,7 +7385,7 @@ pub(super) fn demo_word_empty_marks_tabs_bookmark_tblstyle_spacing_exports() {
 #[test]
 pub(super) fn demo_word_tabs_hyphen_font_marks_tblstyle_more_exports() {
     // Official (t519): tabs left@0 + leader=hyphen; bare ascii/ansi/eastAsia/cs;
-    // more Grid/List/Accent tblStyle ids. permEnd left NI (pair invent risk).
+    // more Grid/List/Accent tblStyle ids.
     let src = create_text("t519-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     let tabs = rewrite_document_xml(&src, "t519-tabs-hy", |xml| {
@@ -7542,7 +7592,7 @@ pub(super) fn demo_word_monthlatin_docgrid_lines_tblstyle_more_exports() {
 #[test]
 pub(super) fn demo_word_datemarks_hyphen_tblstyle_light_exports() {
     // Official (t524): empty yearMonth/era/aiueo/iroha/hyphen; more Light Accent tblStyles.
-    // permEnd alone skipped (pair invent).
+    // permEnd alone covered by demo_word_perm_end_exports.
     let src = create_text("t524-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     for (tag, to) in [

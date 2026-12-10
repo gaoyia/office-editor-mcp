@@ -436,7 +436,9 @@ pub(super) fn accept_hyperlink_paint(el: &Element) -> Result<(), Error> {
 
 pub(super) fn unwrap_block_markup(el: &Element) -> Result<Option<Vec<&Element>>, Error> {
     Ok(Some(match el.local_name() {
-        "ins" | "moveTo" => {
+        // Official (t585): block conflictIns wrapping p ≡ omitted Hello (0-px),
+        // same unwrap as ins/moveTo. conflictDel still unmeasured → stay NI.
+        "ins" | "moveTo" | "conflictIns" => {
             accept_track_change(el)?;
             block_track_paragraphs(el)?
         }

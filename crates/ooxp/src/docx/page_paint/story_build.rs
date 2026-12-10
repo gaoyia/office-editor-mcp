@@ -1574,6 +1574,8 @@ pub(super) fn push_para_parts_with_fields(
             "proofErr" => ignore_proof_err(child)?,
             // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
             "permStart" => accept_perm_start_empty_edgrp(child)?,
+            // Official (t585): permEnd id ≡ omitted on Hello.
+            "permEnd" => accept_perm_end(child)?,
             "fldSimple" => {
                 if open.is_some() {
                     return Err(unsupported());
@@ -1631,7 +1633,28 @@ pub(super) fn push_para_parts_with_fields(
                 let mut pending_text = String::new();
                 let mut saw_text = false;
                 let mut handled_field = false;
-                for grandchild in child.element_children() {
+                // Official (t585): in-run conflictIns/ins/moveTo wrapping t ≡
+                // unwrap to inner marks (0-px vs plain). Flatten before match.
+                let mut run_kids: Vec<&Element> = child.element_children().collect();
+                let mut gix = 0usize;
+                while gix < run_kids.len() {
+                    if matches!(
+                        run_kids[gix].local_name(),
+                        "conflictIns" | "ins" | "moveTo"
+                    ) {
+                        if let Some(inners) = unwrap_inline_markup(run_kids[gix])? {
+                            run_kids.splice(gix..=gix, inners);
+                            continue;
+                        }
+                    }
+                    if matches!(run_kids[gix].local_name(), "del" | "moveFrom") {
+                        // Official omits deleted text; drop the wrapper.
+                        let _ = unwrap_inline_markup(run_kids[gix])?;
+                        run_kids.remove(gix);
+                        continue;
+                    }
+                    let grandchild = run_kids[gix];
+                    gix += 1;
                     match grandchild.local_name() {
                         "rPr" => {
                             if let Some(id) = rpr_style_id(grandchild) {
@@ -2409,7 +2432,7 @@ pub(super) fn push_para_parts_with_fields(
                         // Official (t502): empty movie beside Hello ≡ omitted.
                         "movie" => accept_empty_mark(grandchild)?,
                         // Official (t503): empty contentPart / ink ≡ omitted.
-                        "contentPart" | "ink" => accept_empty_mark(grandchild)?,
+                        "contentPart" | "ink" => accept_content_part_or_ink(grandchild)?,
                         // Official (t502): empty in-run oMath (xmlns ok) ≡ omitted.
                         "oMath" => {
                             if open.is_some() || handled_field {
@@ -2925,7 +2948,8 @@ pub(super) fn push_run_parts(
             | "customXmlMoveToRangeStart"
             | "customXmlMoveToRangeEnd" => accept_range_mark_noop(child)?,
             // Official (t501/t502/t503): empty ffData / movie / contentPart / ink / oMath ≡ omitted.
-            "ffData" | "movie" | "contentPart" | "ink" => accept_empty_mark(child)?,
+            "ffData" | "movie" => accept_empty_mark(child)?,
+            "contentPart" | "ink" => accept_content_part_or_ink(child)?,
             "oMath" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
@@ -2934,6 +2958,8 @@ pub(super) fn push_run_parts(
             // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
             // edGrp=everyone paints → stay NI (suite_05).
             "permStart" => accept_perm_start_empty_edgrp(child)?,
+            // Official (t585): permEnd id ≡ omitted on Hello.
+            "permEnd" => accept_perm_end(child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -3443,6 +3469,32 @@ pub(super) fn accept_empty_mark(el: &Element) -> Result<(), Error> {
         return Err(unsupported());
     }
     if !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// Official ExportAsFixedFormat (t503/t585): empty `contentPart` / `ink`, or
+/// contentPart with only r:id (target unresolved ok), beside Hello ≡ omitted.
+pub(super) fn accept_content_part_or_ink(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    if el.attrs.is_empty() {
+        return Ok(());
+    }
+    if el.local_name() != "contentPart" {
+        return Err(unsupported());
+    }
+    let mut saw_id = false;
+    for (name, value) in el.attrs.iter() {
+        // r:id local name is "id"
+        if local_of(name) != "id" || saw_id || value.is_empty() {
+            return Err(unsupported());
+        }
+        saw_id = true;
+    }
+    if !saw_id {
         return Err(unsupported());
     }
     Ok(())
@@ -3961,9 +4013,10 @@ pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
 
 /// Official ExportAsFixedFormat (t509/t510): `permStart` with id, optional
 /// empty `edGrp`, optional colFirst=0+colLast=0 beside Hello is zero-px vs
-/// omitted. Non-empty edGrp paints → stay NI. `permEnd` alone is also zero-px
-/// but unlocking it with empty-edgrp start would invent a paired no-op on
-/// ranges that official paints → leave permEnd NI.
+/// omitted. Non-empty edGrp paints → stay NI.
+/// Official (t585): bare `permEnd` id (before or after Hello) is zero-px vs
+/// omitted. Paired empty-edgrp start+end may residual (~37 @96) — not claimed
+/// 0-px; still unlocks export (no chrome invented).
 pub(super) fn accept_perm_start_empty_edgrp(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() || !el.text_content().is_empty() {
         return Err(unsupported());
@@ -4016,6 +4069,26 @@ pub(super) fn accept_perm_start_empty_edgrp(el: &Element) -> Result<(), Error> {
     }
     // colFirst/colLast must appear together or not at all.
     if saw_col_first != saw_col_last {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// Official ExportAsFixedFormat (t585): `permEnd` with non-empty id and no
+/// children beside Hello is zero-px vs omitted (before or after text).
+pub(super) fn accept_perm_end(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    let mut saw_id = false;
+    for (name, value) in el.attrs.iter() {
+        if local_of(name) != "id" || saw_id || value.is_empty() {
+            return Err(unsupported());
+        }
+        let _: i64 = value.parse().map_err(|_| unsupported())?;
+        saw_id = true;
+    }
+    if !saw_id {
         return Err(unsupported());
     }
     Ok(())
