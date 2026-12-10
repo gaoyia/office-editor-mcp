@@ -1038,8 +1038,12 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
     // Official (t576): compound tblBorders pad matches run-bdr; extra=pad-sz.
     // Top/insideH extras inset into the row below the grid line; bottom outer
     // extra grows the last row. Measured 1-cell and 2-row Hello matrices.
-    let top_ex = super::borders_controls::border_edge_extra(table.borders.top);
-    let bot_ex = super::borders_controls::border_edge_extra(table.borders.bottom);
+    // Official (t577): solid shadow adds sz to first-row top and last-row bottom
+    // (content +(sz,sz); bottom L another sz).
+    let top_ex = super::borders_controls::border_edge_extra(table.borders.top)
+        .saturating_add(super::borders_controls::border_shadow_inset(table.borders.top));
+    let bot_ex = super::borders_controls::border_edge_extra(table.borders.bottom)
+        .saturating_add(super::borders_controls::border_shadow_inset(table.borders.bottom));
     let inside_h_ex = super::borders_controls::border_edge_extra(table.borders.inside_h);
     let mut heights = Vec::with_capacity(n_rows);
     for (ri, row) in table.rows.iter().enumerate() {
@@ -1220,18 +1224,23 @@ pub(super) fn place_table_cells(
         // Official (t576): compound extras inset content on the side where the
         // band grows into the cell (top/left/inside → +extra; bottom outer also
         // reserves extra inside the last row).
+        // Official (t577): solid shadow insets content by sz on left/top and
+        // reserves sz on bottom (L) / right (grown col).
         let top_ex = if m.r0 == 0 {
             super::borders_controls::border_edge_extra(table.borders.top)
+                .saturating_add(super::borders_controls::border_shadow_inset(table.borders.top))
         } else {
             super::borders_controls::border_edge_extra(table.borders.inside_h)
         };
         let bot_ex = if m.r1 == table.rows.len() {
             super::borders_controls::border_edge_extra(table.borders.bottom)
+                .saturating_add(super::borders_controls::border_shadow_inset(table.borders.bottom))
         } else {
             0
         };
         let left_ex = if m.c0 == 0 {
             super::borders_controls::border_edge_extra(table.borders.left)
+                .saturating_add(super::borders_controls::border_shadow_inset(table.borders.left))
         } else {
             super::borders_controls::border_edge_extra(table.borders.inside_v)
         };
@@ -2176,6 +2185,7 @@ pub(super) fn parse_border_edge(
     let mut theme_shade = None;
     let mut sz = None;
     let mut space = None;
+    let mut shadow = false;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "val" => val = Some(value.as_str()),
@@ -2185,12 +2195,14 @@ pub(super) fn parse_border_edge(
             "themeShade" => theme_shade = Some(value.as_str()),
             "sz" => sz = Some(value.as_str()),
             "space" => space = Some(value.as_str()),
-            // Official ExportAsFixedFormat (t461u): shadow=0|false|off ≡ omitted
-            // (zero-px on run bdr / pBdr / pgBorders / tblBorders). shadow=1|true|on
-            // paints a drop shadow → stay NI. frame=0|1|false|true|off|on ≡ omitted
-            // on the same measured Hello fixtures (zero-px); accept all as no-op.
+            // Official ExportAsFixedFormat (t461u/t577): shadow=0|false|off ≡ omitted
+            // (zero-px). shadow=1|true|on on solid tblBorders: main left/top +sz,
+            // right/bottom +sz L, plus extra left strip at original left (t577).
+            // dash/compound/threeD+shadow and tcBorders shadow stay NI.
+            // frame=0|1|false|true|off|on ≡ omitted (zero-px); accept as no-op.
             "shadow" => match value.as_str() {
                 "0" | "false" | "off" => {}
+                "1" | "true" | "on" => shadow = true,
                 _ => return Err(unsupported()),
             },
             "frame" => match value.as_str() {
@@ -2265,11 +2277,17 @@ pub(super) fn parse_border_edge(
     {
         return Err(unsupported());
     }
+    // Official (t577): tblBorders shadow unlocked for solid/thick/outset/inset
+    // only. Other styles with shadow stay NI.
+    if shadow && !matches!(kind, RunBorderKind::Solid) {
+        return Err(unsupported());
+    }
     Ok(BorderEdge {
         on: true,
         color: rgb,
         sz_twip,
         kind,
+        shadow,
     })
 }
 
@@ -2292,6 +2310,27 @@ pub(super) fn parse_border_set(
             // table-level diagonal paint; tcBorders diagonals paint separately.
             "tl2br" | "tr2bl" => {}
             _ => return Err(unsupported()),
+        }
+    }
+    // Official (t577): tblBorders shadow requires all four outer solid edges
+    // on with matching sz/color/shadow; insideH/V shadow unmeasured → NI.
+    let outer = [set.top, set.left, set.bottom, set.right];
+    let any_shadow = outer.iter().any(|e| e.shadow) || set.inside_h.shadow || set.inside_v.shadow;
+    if any_shadow {
+        if set.inside_h.shadow || set.inside_v.shadow {
+            return Err(unsupported());
+        }
+        if !outer.iter().all(|e| e.on && e.shadow) {
+            return Err(unsupported());
+        }
+        let sample = set.top;
+        if !outer.iter().all(|e| {
+            e.kind == sample.kind
+                && e.sz_twip == sample.sz_twip
+                && e.color == sample.color
+                && matches!(e.kind, RunBorderKind::Solid)
+        }) {
+            return Err(unsupported());
         }
     }
     Ok(set)
@@ -2901,22 +2940,39 @@ pub(super) fn parse_cell_borders(
         match c.local_name() {
             "top" => {
                 if !tc_border_none_sz0_inherit(c) {
-                    sides.top = Some(parse_border_edge(c, theme)?);
+                    let edge = parse_border_edge(c, theme)?;
+                    // Official (t577): tcBorders shadow unmeasured → NI.
+                    if edge.shadow {
+                        return Err(unsupported());
+                    }
+                    sides.top = Some(edge);
                 }
             }
             "left" | "start" => {
                 if !tc_border_none_sz0_inherit(c) {
-                    sides.left = Some(parse_border_edge(c, theme)?);
+                    let edge = parse_border_edge(c, theme)?;
+                    if edge.shadow {
+                        return Err(unsupported());
+                    }
+                    sides.left = Some(edge);
                 }
             }
             "bottom" => {
                 if !tc_border_none_sz0_inherit(c) {
-                    sides.bottom = Some(parse_border_edge(c, theme)?);
+                    let edge = parse_border_edge(c, theme)?;
+                    if edge.shadow {
+                        return Err(unsupported());
+                    }
+                    sides.bottom = Some(edge);
                 }
             }
             "right" | "end" => {
                 if !tc_border_none_sz0_inherit(c) {
-                    sides.right = Some(parse_border_edge(c, theme)?);
+                    let edge = parse_border_edge(c, theme)?;
+                    if edge.shadow {
+                        return Err(unsupported());
+                    }
+                    sides.right = Some(edge);
                 }
             }
             "insideH" | "insideV" => {
@@ -2932,8 +2988,9 @@ pub(super) fn parse_cell_borders(
             "tl2br" => {
                 if !tc_border_none_sz0_inherit(c) {
                     let edge = parse_border_edge(c, theme)?;
-                    if edge.on && edge.kind != RunBorderKind::Solid {
+                    if edge.shadow || (edge.on && edge.kind != RunBorderKind::Solid) {
                         // Only solid 1px table-stroke diagonals measured (t575u).
+                        // shadow on diagonals unmeasured → NI.
                         return Err(unsupported());
                     }
                     sides.tl2br = Some(edge);
@@ -2942,7 +2999,7 @@ pub(super) fn parse_cell_borders(
             "tr2bl" => {
                 if !tc_border_none_sz0_inherit(c) {
                     let edge = parse_border_edge(c, theme)?;
-                    if edge.on && edge.kind != RunBorderKind::Solid {
+                    if edge.shadow || (edge.on && edge.kind != RunBorderKind::Solid) {
                         return Err(unsupported());
                     }
                     sides.tr2bl = Some(edge);

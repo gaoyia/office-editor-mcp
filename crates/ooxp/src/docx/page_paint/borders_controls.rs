@@ -303,7 +303,10 @@ pub(super) fn laid_out_table(
     let (left, mut cols) = table_cols_and_left(table, margin_left, body_w)?;
     // Official (t576): right outer compound extends past gridCol by extra so
     // content width stays invent-free after left inset.
-    let right_ex = border_edge_extra(table.borders.right);
+    // Official (t577): solid shadow also grows the last column by sz for the
+    // right L strip (outer right beyond the main stroke).
+    let right_ex = border_edge_extra(table.borders.right)
+        .saturating_add(border_shadow_inset(table.borders.right));
     if right_ex > 0 {
         if let Some(last) = cols.last_mut() {
             *last = last.saturating_add(right_ex);
@@ -1255,6 +1258,14 @@ pub(super) fn paint_table(
         acc_tw = acc_tw.saturating_add(*h);
         y_twips.push(acc_tw);
     }
+    // Official (t577) tblBorders solid shadow: main strokes inset left/top by
+    // sz and bottom by sz inside the grown grid; right main at outer-sz.
+    let sh = border_shadow_inset(tbl.borders.top);
+    let sh_px = if sh > 0 {
+        i64::from(twip_px_unclamped(sh, dpi)?) as i32
+    } else {
+        0
+    };
     // 横线：按列分段，穿过纵向合并内部的段不画。格级 tcBorders 覆盖或继承表边，共享边任一侧为开则画。
     for i in 0..ys.len() {
         for c in 0..n_cols {
@@ -1303,8 +1314,22 @@ pub(super) fn paint_table(
             } else {
                 // Official (t574): dash cycles reuse run-bdr units × sz_twip on
                 // the same 1px table stroke path as solid (no thickness invent).
+                // Official (t577): outer top/bottom with shadow shift by ±sh_px.
+                let mut y = ys[i];
+                let mut x_a = xs[c];
+                let mut x_b = xs[c + 1];
+                if sh_px > 0 && edge.shadow {
+                    if i == 0 {
+                        y = y.saturating_add(sh_px);
+                        x_a = x_a.saturating_add(sh_px);
+                    } else if i == n_rows {
+                        y = y.saturating_sub(sh_px);
+                        x_a = x_a.saturating_add(sh_px);
+                        x_b = x_b.saturating_sub(sh_px);
+                    }
+                }
                 paint_table_hline(
-                    rgb, page_w, page_h, xs[c], xs[c + 1], ys[i], edge, dpi,
+                    rgb, page_w, page_h, x_a, x_b, y, edge, dpi,
                 )?;
             }
         }
@@ -1353,12 +1378,70 @@ pub(super) fn paint_table(
                     dpi,
                 )?;
             } else {
+                // Official (t577): outer left/right with shadow shift by ±sh_px.
+                let mut x = xs[i];
+                let mut y_a = ys[r];
+                let mut y_b = ys[r + 1];
+                if sh_px > 0 && edge.shadow {
+                    if i == 0 {
+                        x = x.saturating_add(sh_px);
+                        y_a = y_a.saturating_add(sh_px);
+                    } else if i == n_cols {
+                        x = x.saturating_sub(sh_px);
+                        y_a = y_a.saturating_add(sh_px);
+                        y_b = y_b.saturating_sub(sh_px);
+                    }
+                }
                 paint_table_vline(
-                    rgb, page_w, page_h, ys[r], ys[r + 1], xs[i], edge, dpi,
+                    rgb, page_w, page_h, y_a, y_b, x, edge, dpi,
                 )?;
             }
         }
     }
+    // Official (t577) tblBorders solid shadow L + extra left strip.
+    // Main box already shifted above; L fills vacated/grown right+bottom bands;
+    // extra left vertical strip stays at the original left (PDF rects).
+    if sh_px > 0 && tbl.borders.top.shadow {
+        let color = tbl.borders.top.color;
+        let left = xs[0];
+        let top = ys[0];
+        let right = *xs.last().unwrap();
+        let bottom = *ys.last().unwrap();
+        // Extra left strip: x in [left, left+sh), y in [top+sh, bottom-sh).
+        fill_rect_rgb(
+            rgb,
+            page_w,
+            page_h,
+            left,
+            top.saturating_add(sh_px),
+            left.saturating_add(sh_px),
+            bottom.saturating_sub(sh_px),
+            color,
+        )?;
+        // Right L: x in [right-sh, right), y in [top+sh, bottom).
+        fill_rect_rgb(
+            rgb,
+            page_w,
+            page_h,
+            right.saturating_sub(sh_px),
+            top.saturating_add(sh_px),
+            right,
+            bottom,
+            color,
+        )?;
+        // Bottom L: y in [bottom-sh, bottom), x in [left+sh, right-sh).
+        fill_rect_rgb(
+            rgb,
+            page_w,
+            page_h,
+            left.saturating_add(sh_px),
+            bottom.saturating_sub(sh_px),
+            right.saturating_sub(sh_px),
+            bottom,
+            color,
+        )?;
+    }
+
     // Official ExportAsFixedFormat (t575u): tcBorders tl2br|tr2bl solid paint as
     // 1px strokes from inner grid corners (same 1px table-stroke contract as
     // orthogonal edges). tblBorders diagonals are zero-px and never stored.
@@ -1925,6 +2008,15 @@ pub(super) fn border_edge_extra(edge: BorderEdge) -> i64 {
         return 0;
     }
     border_edge_pad(edge).saturating_sub(edge.sz_twip.max(1))
+}
+
+/// Official (t577) tblBorders solid shadow inset/L thickness (= sz_twip).
+pub(super) fn border_shadow_inset(edge: BorderEdge) -> i64 {
+    if edge.on && edge.shadow {
+        edge.sz_twip.max(1)
+    } else {
+        0
+    }
 }
 
 fn push_border_h(

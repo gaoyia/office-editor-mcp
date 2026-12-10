@@ -258,6 +258,10 @@ pub(super) struct BorderEdge {
     /// Official tblBorders/tcBorders: dash cycles on 1px (t574); compound
     /// double/triple/thinThick* use run-bdr band pads (t576). wave stay NI.
     pub(super) kind: super::wrap_indent::RunBorderKind,
+    /// Official tblBorders shadow=1|true|on (t577): solid family only. Main
+    /// inset left/top by sz; right/bottom grow by sz (L); extra left strip at
+    /// the original left. tcBorders shadow stay NI.
+    pub(super) shadow: bool,
 }
 
 impl BorderEdge {
@@ -267,6 +271,7 @@ impl BorderEdge {
             color: [0, 0, 0],
             sz_twip: 0,
             kind: super::wrap_indent::RunBorderKind::Solid,
+            shadow: false,
         }
     }
 }
