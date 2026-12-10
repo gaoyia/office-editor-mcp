@@ -267,7 +267,9 @@ pub(super) fn table_cols_and_left(
     }
     // Official (t552): tblPr/trPr jc=center|right|end shift the short auto
     // Hello table by (body_w-table_w)/2 or body_w-table_w. tblInd+center/right
-    // unmeasured → NI. both|distribute stay NI.
+    // unmeasured → NI.
+    // Official ExportAsFixedFormat @96 (t563u matrix): tblJc/trPr both|distribute
+    // ≡ left on short Hello across Letter/A4 × tblW auto|dxa (zero-px vs left).
     let indent = match table.jc {
         Some(AlignPara::Center) | Some(AlignPara::Right) => {
             if table.indent_twip != 0 {
@@ -283,8 +285,9 @@ pub(super) fn table_cols_and_left(
                 rest / 2
             }
         }
-        Some(AlignPara::Both) | Some(AlignPara::Distribute) => return Err(unsupported()),
-        None | Some(AlignPara::Left) => table.indent_twip,
+        None | Some(AlignPara::Left) | Some(AlignPara::Both) | Some(AlignPara::Distribute) => {
+            table.indent_twip
+        }
     };
     if table_w > body_w.saturating_sub(indent.max(0)) {
         return Err(unsupported());
@@ -351,10 +354,12 @@ pub(super) fn parse_plain_table(
                                 }
                                 seen = true;
                                 let jc = parse_jc_val(value)?;
-                                // Official (t552): center|right|end pack; both|distribute NI.
-                                if matches!(jc, AlignPara::Both | AlignPara::Distribute) {
-                                    return Err(unsupported());
-                                }
+                                // Official (t552/t563u): center|right|end pack;
+                                // both|distribute ≡ left (no shift).
+                                let jc = match jc {
+                                    AlignPara::Both | AlignPara::Distribute => AlignPara::Left,
+                                    other => other,
+                                };
                                 tbl_jc = Some(jc);
                             }
                             if !seen {
@@ -610,8 +615,9 @@ pub(super) fn parse_plain_table(
     })
 }
 
-/// Official (t552): trPr jc center|right ≡ tblPr jc on a short one-row Hello
-/// table (zero-px). Conflicting tblPr vs trPr, or mixed row jc, stay NI.
+/// Official (t552/t563u): trPr jc center|right ≡ tblPr jc on a short one-row
+/// Hello table (zero-px). both|distribute map to left at parse. Conflicting
+/// tblPr vs trPr, or mixed row jc, stay NI.
 pub(super) fn resolve_table_jc(
     tbl_jc: Option<AlignPara>,
     rows: &[PendingRowBuild],
@@ -638,7 +644,7 @@ pub(super) fn resolve_table_jc(
 #[derive(Clone)]
 pub(super) struct PendingRowBuild {
     pub(super) height: RowHeight,
-    /// Official trPr jc. left|start no-op; center|right ≡ tblPr jc (t552).
+    /// Official trPr jc. left|start|both|distribute no-op; center|right ≡ tblPr jc (t552/t563u).
     pub(super) jc: Option<AlignPara>,
     pub(super) cells: Vec<PendingCellBuild>,
 }
@@ -727,9 +733,11 @@ pub(super) fn parse_plain_row(
                                 }
                                 seen = true;
                                 let jc = parse_jc_val(value)?;
-                                if matches!(jc, AlignPara::Both | AlignPara::Distribute) {
-                                    return Err(unsupported());
-                                }
+                                // Official (t563u): trPr both|distribute ≡ left.
+                                let jc = match jc {
+                                    AlignPara::Both | AlignPara::Distribute => AlignPara::Left,
+                                    other => other,
+                                };
                                 if !matches!(jc, AlignPara::Left) {
                                     row_jc = Some(jc);
                                 }
