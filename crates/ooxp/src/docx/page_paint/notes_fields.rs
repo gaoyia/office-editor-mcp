@@ -1551,9 +1551,10 @@ pub(super) fn parse_plain_rpr(
                 }
             }
             "ligatures" => {
-                // Official ExportAsFixedFormat (t465u): none|standard|all ≡
-                // omitted on Latin (Hello / "office traffic") @96 — fixed PDF
-                // does not apply OpenType ligatures. Accept as no-ops.
+                // Official ExportAsFixedFormat (t465u/t582): none|standard|all|
+                // historical|contextual|discretional|historicalDiscretional ≡
+                // omitted on Latin ("office") @96 — fixed PDF does not apply
+                // OpenType ligatures. standardContextual paints (~104px) → stay NI.
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
@@ -1563,7 +1564,13 @@ pub(super) fn parse_plain_rpr(
                         return Err(unsupported());
                     }
                     match value.as_str() {
-                        "none" | "standard" | "all" => {}
+                        "none"
+                        | "standard"
+                        | "all"
+                        | "historical"
+                        | "contextual"
+                        | "discretional"
+                        | "historicalDiscretional" => {}
                         _ => return Err(unsupported()),
                     }
                     seen = true;

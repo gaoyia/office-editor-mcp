@@ -5092,10 +5092,11 @@ pub(super) fn demo_word_effect_position_kern0_noop_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_opentype_noop_and_kern_above_sz_exports() {
-    // Official ExportAsFixedFormat (t465u): ligatures none|standard|all,
-    // numForm default|lining|old, numSpacing default|tabular|proportional,
-    // cntxtAlts on/off are zero-px vs omitted. kern>sz (45|100 @ sz=44) ≡
-    // omitted; kern<=sz paints (GetKerningPairs).
+    // Official ExportAsFixedFormat (t465u/t582): ligatures none|standard|all|
+    // historical|contextual|discretional|historicalDiscretional ≡ omitted on
+    // Latin @96 (standardContextual paints → stay NI). numForm default|lining|old,
+    // numSpacing default|tabular|proportional, cntxtAlts on/off are zero-px vs
+    // omitted. kern>sz (45|100 @ sz=44) ≡ omitted; kern<=sz paints (GetKerningPairs).
     let src = create_text("ot-src", "Hello");
     let plain = inject_run_rpr(&src, "ot-plain", r#"<w:sz w:val="22"/>"#, "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
@@ -5103,6 +5104,10 @@ pub(super) fn demo_word_opentype_noop_and_kern_above_sz_exports() {
         ("lig-none", r#"<w:sz w:val="22"/><w:ligatures w:val="none"/>"#),
         ("lig-standard", r#"<w:sz w:val="22"/><w:ligatures w:val="standard"/>"#),
         ("lig-all", r#"<w:sz w:val="22"/><w:ligatures w:val="all"/>"#),
+        ("lig-historical", r#"<w:sz w:val="22"/><w:ligatures w:val="historical"/>"#),
+        ("lig-contextual", r#"<w:sz w:val="22"/><w:ligatures w:val="contextual"/>"#),
+        ("lig-discretional", r#"<w:sz w:val="22"/><w:ligatures w:val="discretional"/>"#),
+        ("lig-historicalDiscretional", r#"<w:sz w:val="22"/><w:ligatures w:val="historicalDiscretional"/>"#),
         ("numForm-lining", r#"<w:sz w:val="22"/><w:numForm w:val="lining"/>"#),
         ("numForm-old", r#"<w:sz w:val="22"/><w:numForm w:val="old"/>"#),
         ("numSpacing-tabular", r#"<w:sz w:val="22"/><w:numSpacing w:val="tabular"/>"#),
@@ -5435,11 +5440,13 @@ pub(super) fn demo_word_pgnumtype_fmt_page_field_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_month_day_year_long_short_exports() {
-    // Official (t581): month/day/year/monthLatin/yearLatin val=long|short beside Hello ≡ omitted
-    // (same as bare; do not invent "today").
+    // Official (t581/t582): month/day/year/monthLatin/yearLatin/dayOfWeek(+Latin/
+    // EastAsia/CS)/hour/minute/amPm/second/milliseconds/absolute/ordinal(+Text)/
+    // cardinalText/hex/ascii/ansi/eastAsia/cs bare|long|short beside Hello ≡ omitted
+    // (do not invent "today"/time/weekday).
     let src = create_text("t581-date-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
-    for (tag, to) in [
+    let cases = [
         ("month-long", r#"<w:month w:val="long"/><w:t>Hello</w:t>"#),
         ("month-short", r#"<w:month w:val="short"/><w:t>Hello</w:t>"#),
         ("day-long", r#"<w:day w:val="long"/><w:t>Hello</w:t>"#),
@@ -5450,8 +5457,29 @@ pub(super) fn demo_word_month_day_year_long_short_exports() {
         ("monthLatin-short", r#"<w:monthLatin w:val="short"/><w:t>Hello</w:t>"#),
         ("yearLatin-long", r#"<w:yearLatin w:val="long"/><w:t>Hello</w:t>"#),
         ("yearLatin-short", r#"<w:yearLatin w:val="short"/><w:t>Hello</w:t>"#),
-    ] {
-        let doc = rewrite_document_xml(&src, &format!("t581-{tag}"), |xml| {
+        ("dayOfWeek-bare", r#"<w:dayOfWeek/><w:t>Hello</w:t>"#),
+        ("dayOfWeek-long", r#"<w:dayOfWeek w:val="long"/><w:t>Hello</w:t>"#),
+        ("dayOfWeek-short", r#"<w:dayOfWeek w:val="short"/><w:t>Hello</w:t>"#),
+        ("dayOfWeekLatin-long", r#"<w:dayOfWeekLatin w:val="long"/><w:t>Hello</w:t>"#),
+        ("dayOfWeekEastAsia-short", r#"<w:dayOfWeekEastAsia w:val="short"/><w:t>Hello</w:t>"#),
+        ("dayOfWeekCS-bare", r#"<w:dayOfWeekCS/><w:t>Hello</w:t>"#),
+        ("hour-long", r#"<w:hour w:val="long"/><w:t>Hello</w:t>"#),
+        ("minute-short", r#"<w:minute w:val="short"/><w:t>Hello</w:t>"#),
+        ("amPm-long", r#"<w:amPm w:val="long"/><w:t>Hello</w:t>"#),
+        ("second-short", r#"<w:second w:val="short"/><w:t>Hello</w:t>"#),
+        ("milliseconds-long", r#"<w:milliseconds w:val="long"/><w:t>Hello</w:t>"#),
+        ("absolute-short", r#"<w:absolute w:val="short"/><w:t>Hello</w:t>"#),
+        ("ordinal-long", r#"<w:ordinal w:val="long"/><w:t>Hello</w:t>"#),
+        ("ordinalText-short", r#"<w:ordinalText w:val="short"/><w:t>Hello</w:t>"#),
+        ("cardinalText-long", r#"<w:cardinalText w:val="long"/><w:t>Hello</w:t>"#),
+        ("hex-short", r#"<w:hex w:val="short"/><w:t>Hello</w:t>"#),
+        ("ascii-long", r#"<w:ascii w:val="long"/><w:t>Hello</w:t>"#),
+        ("ansi-short", r#"<w:ansi w:val="short"/><w:t>Hello</w:t>"#),
+        ("eastAsia-long", r#"<w:eastAsia w:val="long"/><w:t>Hello</w:t>"#),
+        ("cs-short", r#"<w:cs w:val="short"/><w:t>Hello</w:t>"#),
+    ];
+    for (tag, to) in cases {
+        let doc = rewrite_document_xml(&src, &format!("t582-{tag}"), |xml| {
             xml.replacen("<w:t>Hello</w:t>", to, 1)
         });
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
