@@ -1707,6 +1707,24 @@ pub(super) fn parse_plain_rpr(
                     *fit_text_twip = Some(n_val);
                 }
             }
+            // Official (t581): textFill with sole noFill child ≡ white text
+            // (0-px vs w:color FFFFFF on the default white page; keeps advance).
+            // solidFill / gradFill / other children stay NI.
+            "textFill" => {
+                if !child.attrs.is_empty() {
+                    return Err(unsupported());
+                }
+                let mut kids = child.element_children();
+                let fill = kids.next().ok_or_else(unsupported)?;
+                if kids.next().is_some() || fill.local_name() != "noFill" {
+                    return Err(unsupported());
+                }
+                if fill.element_children().next().is_some() || !fill.attrs.is_empty() {
+                    return Err(unsupported());
+                }
+                *color = [255, 255, 255];
+                *color_set = true;
+            }
             // Official (t507): empty stylisticSets ≡ omitted on Latin Hello.
             // Official (t580): styleSet id (+ optional val 0|1) children also
             // ≡ omitted on Latin Hello @96 ExportAsFixedFormat (0-px).

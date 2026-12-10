@@ -5455,6 +5455,91 @@ pub(super) fn demo_word_month_day_year_long_short_exports() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_w14_textfill_nofill_exports() {
+    // Official (t581): w14:textFill/noFill ≡ w:color FFFFFF (keeps advance;
+    // not vanish). Alone ≡ empty. solidFill stays NI.
+    let src = create_text("t581-tf-src", "Hello");
+    let with_w14 = |tag: &str, edit: fn(&str) -> String| {
+        rewrite_document_xml(&src, tag, |xml| {
+            let xml = if xml.contains("xmlns:w14=") {
+                xml.to_string()
+            } else {
+                xml.replacen(
+                    "<w:document ",
+                    r#"<w:document xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" "#,
+                    1,
+                )
+            };
+            edit(&xml)
+        })
+    };
+    let white = inject_run_rpr(&src, "t581-tf-white", r#"<w:color w:val="FFFFFF"/>"#, "Hello");
+    let (_, _, white_rgb) = decode_png(&export(&white, "page:1").unwrap());
+    let empty = create_text("t581-tf-empty", "");
+    let (_, _, empty_rgb) = decode_png(&export(&empty, "page:1").unwrap());
+
+    let nofill = with_w14("t581-tf-nofill", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w14:textFill><w14:noFill/></w14:textFill></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&nofill, "page:1").unwrap());
+    assert_eq!(got, empty_rgb, "textFill noFill alone ≡ empty");
+    assert_eq!(got, white_rgb, "textFill noFill alone ≡ white Hello");
+
+    let white_hw = with_w14("t581-tf-white-hw", |xml| {
+        let body_start = xml.find("<w:body>").unwrap() + "<w:body>".len();
+        let sect_open = xml.rfind("<w:sectPr").unwrap();
+        format!(
+            "{}{}{}",
+            &xml[..body_start],
+            concat!(
+                r#"<w:p><w:r><w:rPr><w:color w:val="FFFFFF"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+                r#"<w:r><w:t>World</w:t></w:r></w:p>"#,
+            ),
+            &xml[sect_open..]
+        )
+    });
+    let nofill_hw = with_w14("t581-tf-nofill-hw", |xml| {
+        let body_start = xml.find("<w:body>").unwrap() + "<w:body>".len();
+        let sect_open = xml.rfind("<w:sectPr").unwrap();
+        format!(
+            "{}{}{}",
+            &xml[..body_start],
+            concat!(
+                r#"<w:p><w:r><w:rPr><w14:textFill><w14:noFill/></w14:textFill></w:rPr><w:t>Hello</w:t></w:r>"#,
+                r#"<w:r><w:t>World</w:t></w:r></w:p>"#,
+            ),
+            &xml[sect_open..]
+        )
+    });
+    let (_, _, white_hw_rgb) = decode_png(&export(&white_hw, "page:1").unwrap());
+    let (_, _, nofill_hw_rgb) = decode_png(&export(&nofill_hw, "page:1").unwrap());
+    assert_eq!(nofill_hw_rgb, white_hw_rgb, "noFill+World ≡ white+World");
+
+    let solid = with_w14("t581-tf-solid-ni", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            concat!(
+                r#"<w:rPr><w14:textFill>"#,
+                r#"<w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill>"#,
+                r#"</w14:textFill></w:rPr><w:t>Hello</w:t>"#,
+            ),
+            1,
+        )
+    });
+    assert_eq!(
+        export(&solid, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "textFill solidFill stays NI"
+    );
+}
+
+
 
 #[cfg(windows)]
 #[test]
