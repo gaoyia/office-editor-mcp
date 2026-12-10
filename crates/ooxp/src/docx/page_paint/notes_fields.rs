@@ -1616,9 +1616,43 @@ pub(super) fn parse_plain_rpr(
                 }
             }
             // Official (t507): empty stylisticSets ≡ omitted on Latin Hello.
+            // Official (t580): styleSet id (+ optional val 0|1) children also
+            // ≡ omitted on Latin Hello @96 ExportAsFixedFormat (0-px).
             "stylisticSets" => {
-                if child.element_children().next().is_some() || !child.attrs.is_empty() {
+                if !child.attrs.is_empty() {
                     return Err(unsupported());
+                }
+                for set in child.element_children() {
+                    if set.local_name() != "styleSet" || set.element_children().next().is_some() {
+                        return Err(unsupported());
+                    }
+                    let mut saw_id = false;
+                    let mut saw_val = false;
+                    for (name, value) in set.attrs.iter() {
+                        match local_of(name) {
+                            "id" => {
+                                if saw_id {
+                                    return Err(unsupported());
+                                }
+                                let _: u32 = value.parse().map_err(|_| unsupported())?;
+                                saw_id = true;
+                            }
+                            "val" => {
+                                if saw_val {
+                                    return Err(unsupported());
+                                }
+                                match value.as_str() {
+                                    "0" | "1" | "false" | "true" | "off" | "on" => {}
+                                    _ => return Err(unsupported()),
+                                }
+                                saw_val = true;
+                            }
+                            _ => return Err(unsupported()),
+                        }
+                    }
+                    if !saw_id {
+                        return Err(unsupported());
+                    }
                 }
             }
             "rPrChange" => {
