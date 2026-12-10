@@ -2061,11 +2061,11 @@ pub(super) fn field_ctx_at(
     })
 }
 
-/// Official ExportAsFixedFormat (t581): PAGE / w:pgNum follow pgNumType/@fmt for
-/// decimal|bullet|hex|lowerRoman|upperRoman|lowerLetter|upperLetter|chicago.
-/// bullet|hex ≡ decimal. russianLower|Upper paint Cyrillic on PAGE → stay NI.
-/// NUMPAGES ignores fmt (always decimal). ordinal|cardinalText|… stay NI when
-/// a PAGE/pgNum is present; without PAGE they are zero-px parse no-ops.
+/// Official ExportAsFixedFormat (t581/t583): PAGE / w:pgNum follow pgNumType/@fmt
+/// for decimal|bullet|hex|lowerRoman|upperRoman|lowerLetter|upperLetter|chicago
+/// plus ordinal|cardinalText|ordinalText|numberInDash|russianLower|russianUpper.
+/// bullet|hex ≡ decimal. NUMPAGES ignores fmt (always decimal). Without PAGE/pgNum
+/// every measured fmt is a zero-px parse no-op.
 pub(super) fn page_num_fmt_canonical(fmt: &str) -> Option<&'static str> {
     Some(match fmt {
         "decimal" | "bullet" | "hex" => "decimal",
@@ -2074,6 +2074,12 @@ pub(super) fn page_num_fmt_canonical(fmt: &str) -> Option<&'static str> {
         "lowerLetter" => "lowerLetter",
         "upperLetter" => "upperLetter",
         "chicago" => "chicago",
+        "ordinal" => "ordinal",
+        "cardinalText" => "cardinalText",
+        "ordinalText" => "ordinalText",
+        "numberInDash" => "numberInDash",
+        "russianLower" => "russianLower",
+        "russianUpper" => "russianUpper",
         _ => return None,
     })
 }
@@ -2084,7 +2090,215 @@ pub(super) fn format_page_number(n: i64, fmt: &str) -> Result<String, Error> {
     }
     let n = u32::try_from(n).map_err(|_| unsupported())?;
     let fmt = page_num_fmt_canonical(fmt).ok_or_else(unsupported)?;
-    format_note_number(n, fmt)
+    match fmt {
+        "ordinal" => Ok(format_english_ordinal_suffix(n)),
+        "cardinalText" => to_english_cardinal(n).ok_or_else(unsupported),
+        "ordinalText" => to_english_ordinal_text(n).ok_or_else(unsupported),
+        "numberInDash" => Ok(format!("- {n} -")),
+        "russianLower" => to_russian_letters(n, false).ok_or_else(unsupported),
+        "russianUpper" => to_russian_letters(n, true).ok_or_else(unsupported),
+        other => format_note_number(n, other),
+    }
+}
+
+/// Official (t583): 1st/2nd/3rd/4th; 11/12/13 → th; 21st/22nd/23rd.
+pub(super) fn format_english_ordinal_suffix(n: u32) -> String {
+    let mod100 = n % 100;
+    let suffix = if matches!(mod100, 11 | 12 | 13) {
+        "th"
+    } else {
+        match n % 10 {
+            1 => "st",
+            2 => "nd",
+            3 => "rd",
+            _ => "th",
+        }
+    };
+    format!("{n}{suffix}")
+}
+
+/// Official PAGE russian* alphabet: 29 letters, no ё/й/ъ/ь. Same width stacking
+/// as Latin letters (а..я, then аа..яя, …).
+const RUSSIAN_LETTERS: &str = "абвгдежзиклмнопрстуфхцчшщыэюя";
+
+pub(super) fn to_russian_letters(n: u32, upper: bool) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    let alphabet: Vec<char> = RUSSIAN_LETTERS.chars().collect();
+    let base = alphabet.len() as u64;
+    let remaining = u64::from(n);
+    let mut width = 1u32;
+    let mut first = 1u64;
+    loop {
+        let last = first + base - 1;
+        if remaining <= last {
+            let idx = (remaining - first) as usize;
+            let ch = alphabet[idx];
+            let out: String = std::iter::repeat_n(ch, width as usize).collect();
+            return Some(if upper {
+                out.to_uppercase()
+            } else {
+                out
+            });
+        }
+        first = last + 1;
+        width = width.saturating_add(1);
+    }
+}
+
+const EN_ONES: [&str; 10] = [
+    "", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+];
+const EN_TEENS: [&str; 10] = [
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+];
+const EN_TENS: [&str; 10] = [
+    "",
+    "",
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
+];
+const EN_ORD_ONES: [&str; 10] = [
+    "",
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+];
+const EN_ORD_TEENS: [&str; 10] = [
+    "tenth",
+    "eleventh",
+    "twelfth",
+    "thirteenth",
+    "fourteenth",
+    "fifteenth",
+    "sixteenth",
+    "seventeenth",
+    "eighteenth",
+    "nineteenth",
+];
+const EN_ORD_TENS: [&str; 10] = [
+    "",
+    "",
+    "twentieth",
+    "thirtieth",
+    "fortieth",
+    "fiftieth",
+    "sixtieth",
+    "seventieth",
+    "eightieth",
+    "ninetieth",
+];
+
+fn english_under_100(n: u32, ordinal: bool) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    if n < 10 {
+        return Some(if ordinal {
+            EN_ORD_ONES[n as usize].to_string()
+        } else {
+            EN_ONES[n as usize].to_string()
+        });
+    }
+    if n < 20 {
+        return Some(if ordinal {
+            EN_ORD_TEENS[(n - 10) as usize].to_string()
+        } else {
+            EN_TEENS[(n - 10) as usize].to_string()
+        });
+    }
+    let tens = (n / 10) as usize;
+    let ones = (n % 10) as usize;
+    if ones == 0 {
+        return Some(if ordinal {
+            EN_ORD_TENS[tens].to_string()
+        } else {
+            EN_TENS[tens].to_string()
+        });
+    }
+    let head = EN_TENS[tens];
+    let tail = if ordinal {
+        EN_ORD_ONES[ones]
+    } else {
+        EN_ONES[ones]
+    };
+    Some(format!("{head}-{tail}"))
+}
+
+fn english_under_1000(n: u32, ordinal: bool) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    if n < 100 {
+        return english_under_100(n, ordinal);
+    }
+    let hundreds = n / 100;
+    let rem = n % 100;
+    let head = format!("{} hundred", EN_ONES[hundreds as usize]);
+    if rem == 0 {
+        return Some(if ordinal {
+            format!("{head}th")
+        } else {
+            head
+        });
+    }
+    let tail = english_under_100(rem, ordinal)?;
+    // Official (t583): no "and" between hundred and remainder.
+    Some(format!("{head} {tail}"))
+}
+
+/// Official (t583) cardinalText: American words, no "and" (101 → one hundred one).
+pub(super) fn to_english_cardinal(n: u32) -> Option<String> {
+    english_cardinal_or_ordinal(n, false)
+}
+
+/// Official (t583) ordinalText: last unit ordinalized; exact hundred/thousand → …th.
+pub(super) fn to_english_ordinal_text(n: u32) -> Option<String> {
+    english_cardinal_or_ordinal(n, true)
+}
+
+fn english_cardinal_or_ordinal(n: u32, ordinal: bool) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    if n < 1000 {
+        return english_under_1000(n, ordinal);
+    }
+    // Measured through 10000; keep the same thousand grouping beyond that.
+    let thousands = n / 1000;
+    let rem = n % 1000;
+    let head = english_under_1000(thousands, false)?;
+    if rem == 0 {
+        return Some(if ordinal {
+            format!("{head} thousandth")
+        } else {
+            format!("{head} thousand")
+        });
+    }
+    let tail = english_under_1000(rem, ordinal)?;
+    Some(format!("{head} thousand {tail}"))
 }
 
 pub(super) fn parts_have_fields(parts: &[InlinePart]) -> bool {
@@ -2968,3 +3182,59 @@ pub(super) fn place_note_def(
     Ok(())
 }
 
+
+
+#[cfg(test)]
+mod page_num_fmt_tests {
+    use super::*;
+
+    #[test]
+    fn english_ordinal_suffix_matches_official() {
+        assert_eq!(format_english_ordinal_suffix(1), "1st");
+        assert_eq!(format_english_ordinal_suffix(2), "2nd");
+        assert_eq!(format_english_ordinal_suffix(3), "3rd");
+        assert_eq!(format_english_ordinal_suffix(4), "4th");
+        assert_eq!(format_english_ordinal_suffix(11), "11th");
+        assert_eq!(format_english_ordinal_suffix(12), "12th");
+        assert_eq!(format_english_ordinal_suffix(13), "13th");
+        assert_eq!(format_english_ordinal_suffix(21), "21st");
+        assert_eq!(format_english_ordinal_suffix(22), "22nd");
+        assert_eq!(format_english_ordinal_suffix(23), "23rd");
+        assert_eq!(format_english_ordinal_suffix(111), "111th");
+        assert_eq!(format_english_ordinal_suffix(112), "112th");
+        assert_eq!(format_english_ordinal_suffix(113), "113th");
+    }
+
+    #[test]
+    fn english_cardinal_and_ordinal_text_match_official() {
+        assert_eq!(to_english_cardinal(1).unwrap(), "one");
+        assert_eq!(to_english_cardinal(21).unwrap(), "twenty-one");
+        assert_eq!(to_english_cardinal(40).unwrap(), "forty");
+        assert_eq!(to_english_cardinal(101).unwrap(), "one hundred one");
+        assert_eq!(to_english_cardinal(1100).unwrap(), "one thousand one hundred");
+        assert_eq!(to_english_cardinal(10000).unwrap(), "ten thousand");
+        assert_eq!(to_english_ordinal_text(1).unwrap(), "first");
+        assert_eq!(to_english_ordinal_text(21).unwrap(), "twenty-first");
+        assert_eq!(to_english_ordinal_text(30).unwrap(), "thirtieth");
+        assert_eq!(to_english_ordinal_text(100).unwrap(), "one hundredth");
+        assert_eq!(to_english_ordinal_text(101).unwrap(), "one hundred first");
+        assert_eq!(to_english_ordinal_text(200).unwrap(), "two hundredth");
+        assert_eq!(to_english_ordinal_text(1100).unwrap(), "one thousand one hundredth");
+        assert_eq!(to_english_ordinal_text(1000).unwrap(), "one thousandth");
+    }
+
+    #[test]
+    fn russian_page_letters_skip_yo_short_i_hard_soft() {
+        assert_eq!(to_russian_letters(1, false).unwrap(), "а");
+        assert_eq!(to_russian_letters(10, false).unwrap(), "к");
+        assert_eq!(to_russian_letters(29, false).unwrap(), "я");
+        assert_eq!(to_russian_letters(30, false).unwrap(), "аа");
+        assert_eq!(to_russian_letters(100, false).unwrap(), "нннн");
+        assert_eq!(to_russian_letters(1, true).unwrap(), "А");
+        assert_eq!(to_russian_letters(26, true).unwrap(), "Ы");
+        assert_eq!(format_page_number(1, "numberInDash").unwrap(), "- 1 -");
+        assert_eq!(format_page_number(21, "numberInDash").unwrap(), "- 21 -");
+        assert_eq!(format_page_number(1, "ordinal").unwrap(), "1st");
+        assert_eq!(format_page_number(1, "russianLower").unwrap(), "а");
+    }
+}

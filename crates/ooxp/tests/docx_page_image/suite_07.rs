@@ -5332,10 +5332,10 @@ pub(super) fn demo_word_kashida_nolinebreaks_outline9_szcs_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_pgnumtype_fmt_page_field_exports() {
-    // Official (t581): PAGE / w:pgNum follow pgNumType/@fmt for
+    // Official (t581/t583): PAGE / w:pgNum follow pgNumType/@fmt for
     // lowerRoman|upperRoman|lowerLetter|upperLetter|chicago; bullet|hex ≡ decimal.
     // NUMPAGES ignores fmt. start=5 + lowerRoman paints "v".
-    // ordinal|cardinalText|numberInDash|russian* with PAGE stay NI.
+    // ordinal|cardinalText|ordinalText|numberInDash|russian* paint invent-free forms.
     let src = create_text("t581-src", "Hello");
     let plain_i = create_text("t581-plain-lower-i", "i");
     let plain_upper_i = create_text("t581-plain-upper-I", "I");
@@ -5420,21 +5420,89 @@ pub(super) fn demo_word_pgnumtype_fmt_page_field_exports() {
     assert_eq!(got, v_rgb, "PAGE lowerRoman start=5 ≡ v");
 
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
-    for fmt in ["ordinal", "cardinalText", "numberInDash", "russianLower", "russianUpper"] {
+    // Official (t583): with PAGE these fmts paint English/Cyrillic/dash forms.
+    // Without PAGE they remain zero-px vs plain Hello.
+    let expect_pairs = [
+        ("ordinal", "1st"),
+        ("cardinalText", "one"),
+        ("ordinalText", "first"),
+        ("numberInDash", "- 1 -"),
+        ("russianLower", "а"),
+        ("russianUpper", "А"),
+    ];
+    for (fmt, label) in expect_pairs {
+        let plain = create_text(&format!("t583-plain-{fmt}"), label);
+        let (_, _, expect_rgb) = decode_png(&export(&plain, "page:1").unwrap());
         let fmt_xml = format!(r#"<w:pgNumType w:fmt="{fmt}"/>"#);
-        let doc = with_fmt_body(&format!("t581-ni-{fmt}"), &fmt_xml, page_field);
-        assert_eq!(
-            export(&doc, "page:1").unwrap_err().code(),
-            ErrorCode::NotImplemented,
-            "{fmt} with PAGE stays NI"
-        );
-        let hello = rewrite_document_xml(&src, &format!("t581-hello-{fmt}"), |xml| {
+        let doc = with_fmt_body(&format!("t583-page-{fmt}"), &fmt_xml, page_field);
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(&got, &expect_rgb, "PAGE + {fmt} ≡ plain {label}");
+        let doc = with_fmt_body(&format!("t583-pgnum-{fmt}"), &fmt_xml, pg_num);
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(&got, &expect_rgb, "pgNum + {fmt} ≡ plain {label}");
+        let hello = rewrite_document_xml(&src, &format!("t583-hello-{fmt}"), |xml| {
             let at = xml.rfind("</w:sectPr>").expect("body sectPr");
-            format!("{}{}{}", &xml[..at], format!(r#"<w:pgNumType w:fmt="{fmt}"/>"#), &xml[at..])
+            format!(
+                "{}{}{}",
+                &xml[..at],
+                format!(r#"<w:pgNumType w:fmt="{fmt}"/>"#),
+                &xml[at..]
+            )
         });
         let (_, _, got) = decode_png(&export(&hello, "page:1").unwrap());
         assert_eq!(got, plain_rgb, "{fmt} without PAGE ≡ plain Hello");
     }
+
+    // Official (t583): start=N drives PAGE value for ordinal/russian/dash/text.
+    let plain_21st = create_text("t583-plain-21st", "21st");
+    let (_, _, rgb_21st) = decode_png(&export(&plain_21st, "page:1").unwrap());
+    let doc = with_fmt_body(
+        "t583-page-ord-s21",
+        r#"<w:pgNumType w:fmt="ordinal" w:start="21"/>"#,
+        page_field,
+    );
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, rgb_21st, "PAGE ordinal start=21 ≡ 21st");
+
+    let plain_dash21 = create_text("t583-plain-dash21", "- 21 -");
+    let (_, _, rgb_dash21) = decode_png(&export(&plain_dash21, "page:1").unwrap());
+    let doc = with_fmt_body(
+        "t583-page-dash-s21",
+        r#"<w:pgNumType w:fmt="numberInDash" w:start="21"/>"#,
+        page_field,
+    );
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, rgb_dash21, "PAGE numberInDash start=21 ≡ - 21 -");
+
+    let plain_ya = create_text("t583-plain-ya", "я");
+    let (_, _, rgb_ya) = decode_png(&export(&plain_ya, "page:1").unwrap());
+    let doc = with_fmt_body(
+        "t583-page-rl-s29",
+        r#"<w:pgNumType w:fmt="russianLower" w:start="29"/>"#,
+        page_field,
+    );
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, rgb_ya, "PAGE russianLower start=29 ≡ я");
+
+    let plain_tw1 = create_text("t583-plain-twenty-one", "twenty-one");
+    let (_, _, rgb_tw1) = decode_png(&export(&plain_tw1, "page:1").unwrap());
+    let doc = with_fmt_body(
+        "t583-page-card-s21",
+        r#"<w:pgNumType w:fmt="cardinalText" w:start="21"/>"#,
+        page_field,
+    );
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, rgb_tw1, "PAGE cardinalText start=21 ≡ twenty-one");
+
+    let plain_t1st = create_text("t583-plain-twenty-first", "twenty-first");
+    let (_, _, rgb_t1st) = decode_png(&export(&plain_t1st, "page:1").unwrap());
+    let doc = with_fmt_body(
+        "t583-page-otxt-s21",
+        r#"<w:pgNumType w:fmt="ordinalText" w:start="21"/>"#,
+        page_field,
+    );
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, rgb_t1st, "PAGE ordinalText start=21 ≡ twenty-first");
 }
 
 #[cfg(windows)]

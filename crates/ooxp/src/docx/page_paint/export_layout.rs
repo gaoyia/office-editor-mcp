@@ -1542,10 +1542,10 @@ pub(super) fn sect_page_start_or(sect: &Element, fallback: i64) -> Result<i64, E
     Ok(sect_page_start_and_fmt(sect, fallback)?.0)
 }
 
-/// Parse pgNumType start + fmt. Official (t581): without PAGE/pgNum every
+/// Parse pgNumType start + fmt. Official (t581/t583): without PAGE/pgNum every
 /// measured fmt (incl. ordinal/cardinalText/russian*) is zero-px vs omitted.
 /// With PAGE/pgNum, paint uses `page_num_fmt_canonical` (roman/letter/chicago/
-/// decimal aliases); other fmts stay NI at field resolve.
+/// decimal aliases plus ordinal/cardinalText/ordinalText/numberInDash/russian*).
 pub(super) fn sect_page_start_and_fmt(
     sect: &Element,
     fallback: i64,
