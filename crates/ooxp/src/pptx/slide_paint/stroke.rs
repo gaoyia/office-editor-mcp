@@ -1502,10 +1502,12 @@ fn paint_styled_polyline(
     }
 }
 
-/// Official Slide.Export @96 (t556u): closed hollow 1|2px strokes on preset
-/// polylines (round1Rect) paint solid device columns/rows that include the path
-/// pixel and extend toward -inf by (sw-1). AA centerline half=0.5 made 1px look
-/// like two 127-gray columns vs official one solid column.
+/// Official Slide.Export @96 (t556u/t557u): closed hollow 1|2px strokes on
+/// preset polylines (round1Rect). Straight edges: solid device columns/rows
+/// that include the path pixel and extend toward -inf by (sw-1). Arc corners:
+/// circular annulus with the same outset/inset as ellipse_device_box (no
+/// ellipse edge_pad — that pushed TR above the path). Axis-aligned edges stay
+/// on the device-neg path.
 fn stroke_closed_polyline_device_neg(
     rgb: &mut [u8],
     width: u32,
@@ -1520,13 +1522,13 @@ fn stroke_closed_polyline_device_neg(
     let put = |rgb: &mut [u8], px: i32, py: i32| {
         blend(rgb, width, height, px, py, color, 255);
     };
-    for w in pts.windows(2) {
-        let (x0, y0) = w[0];
-        let (x1, y1) = w[1];
+    let mut i = 0;
+    while i + 1 < pts.len() {
+        let (x0, y0) = pts[i];
+        let (x1, y1) = pts[i + 1];
         let dx = (x1 - x0).abs();
         let dy = (y1 - y0).abs();
-        if dx <= 0.51 && dy > 0.51 {
-            // Vertical: paint columns [round(x)-(sw-1), round(x)].
+        if dx <= 1e-6 && dy > 1e-6 {
             let x = x0.round() as i32;
             let mut ya = y0.round() as i32;
             let mut yb = y1.round() as i32;
@@ -1538,8 +1540,8 @@ fn stroke_closed_polyline_device_neg(
                     put(rgb, x - (sw - 1) + k, py);
                 }
             }
-        } else if dy <= 0.51 && dx > 0.51 {
-            // Horizontal: paint rows [round(y)-(sw-1), round(y)].
+            i += 1;
+        } else if dy <= 1e-6 && dx > 1e-6 {
             let y = y0.round() as i32;
             let mut xa = x0.round() as i32;
             let mut xb = x1.round() as i32;
@@ -1551,19 +1553,188 @@ fn stroke_closed_polyline_device_neg(
                     put(rgb, px, y - (sw - 1) + k);
                 }
             }
+            i += 1;
         } else {
-            // Arc / diagonal segments keep AA centerline stroke.
-            stroke_segment(
-                rgb,
-                width,
-                height,
-                w[0],
-                w[1],
-                f64::from(sw),
-                LineCapKind::Flat,
-                color,
-            );
+            // Collect a run of diagonal / arc segments.
+            let run_start = i;
+            i += 1;
+            while i + 1 < pts.len() {
+                let (ax, ay) = pts[i];
+                let (bx, by) = pts[i + 1];
+                let adx = (bx - ax).abs();
+                let ady = (by - ay).abs();
+                if (adx <= 1e-6 && ady > 1e-6) || (ady <= 1e-6 && adx > 1e-6) {
+                    break;
+                }
+                i += 1;
+            }
+            let run = &pts[run_start..=i];
+            if !stroke_arc_run_annulus(rgb, width, height, run, sw, color) {
+                for w in run.windows(2) {
+                    stroke_segment(
+                        rgb,
+                        width,
+                        height,
+                        w[0],
+                        w[1],
+                        f64::from(sw),
+                        LineCapKind::Round,
+                        color,
+                    );
+                }
+            }
         }
+    }
+}
+
+/// Paint a polyline arc run as a circular annulus (outer−inner coverage).
+/// Returns false if the run is not a circular arc (fallback to segment AA).
+fn stroke_arc_run_annulus(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    run: &[(f64, f64)],
+    sw: i32,
+    color: [u8; 3],
+) -> bool {
+    if run.len() < 3 || sw <= 0 {
+        return false;
+    }
+    let p0 = run[0];
+    let p1 = run[run.len() / 2];
+    let p2 = run[run.len() - 1];
+    let Some((cx, cy)) = circle_center(p0, p1, p2) else {
+        return false;
+    };
+    let radius = (p0.0 - cx).hypot(p0.1 - cy);
+    if !(radius.is_finite() && radius > 0.5) {
+        return false;
+    }
+    // Same ctr bias as ellipse_device_box: outer=floor(s/2), inner=ceil(s/2).
+    // Do not add ellipse edge_pad on radius (that pushed TR ymin to 95).
+    let s = f64::from(sw);
+    let outset = (s * 0.5).floor();
+    let inset = (s * 0.5).ceil();
+    let r_outer = radius + outset;
+    let r_inner = (radius - inset).max(0.0);
+    // Angular span from first to last, via midpoint (short arc).
+    let a0 = (p0.1 - cy).atan2(p0.0 - cx);
+    let a2 = (p2.1 - cy).atan2(p2.0 - cx);
+    let a1 = (p1.1 - cy).atan2(p1.0 - cx);
+    let (lo, hi) = arc_span(a0, a1, a2);
+    let pad = r_outer + 2.0;
+    let min_x = (cx - pad).floor() as i32;
+    let min_y = (cy - pad).floor() as i32;
+    let max_x = (cx + pad).ceil() as i32;
+    let max_y = (cy + pad).ceil() as i32;
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            let fx = px as f64 + 0.5;
+            let fy = py as f64 + 0.5;
+            let ang = (fy - cy).atan2(fx - cx);
+            if !angle_in_span(ang, lo, hi) {
+                continue;
+            }
+            let r = (fx - cx).hypot(fy - cy);
+            let outer = disk_aa_cover(r_outer, r);
+            let inner = if r_inner > 0.0 {
+                disk_aa_cover(r_inner, r)
+            } else {
+                0
+            };
+            let cov = outer.saturating_sub(inner);
+            if cov > 0 {
+                blend(rgb, width, height, px, py, color, cov);
+            }
+        }
+    }
+    true
+}
+
+fn circle_center(p0: (f64, f64), p1: (f64, f64), p2: (f64, f64)) -> Option<(f64, f64)> {
+    let (x1, y1) = (p0.0, p0.1);
+    let (x2, y2) = (p1.0, p1.1);
+    let (x3, y3) = (p2.0, p2.1);
+    let d = 2.0 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2));
+    if d.abs() < 1e-6 {
+        return None;
+    }
+    let ux = ((x1 * x1 + y1 * y1) * (y2 - y3)
+        + (x2 * x2 + y2 * y2) * (y3 - y1)
+        + (x3 * x3 + y3 * y3) * (y1 - y2))
+        / d;
+    let uy = ((x1 * x1 + y1 * y1) * (x3 - x2)
+        + (x2 * x2 + y2 * y2) * (x1 - x3)
+        + (x3 * x3 + y3 * y3) * (x2 - x1))
+        / d;
+    Some((ux, uy))
+}
+
+fn arc_span(a0: f64, a_mid: f64, a2: f64) -> (f64, f64) {
+    // Build the short arc from a0 to a2 that contains a_mid.
+    let mut hi = a2;
+    if (a2 - a0).abs() > std::f64::consts::PI {
+        if hi < a0 {
+            hi += std::f64::consts::TAU;
+        } else {
+            hi = a2;
+        }
+    }
+    let mut lo = a0;
+    if hi < lo {
+        std::mem::swap(&mut lo, &mut hi);
+    }
+    let mut mid = a_mid;
+    while mid < lo {
+        mid += std::f64::consts::TAU;
+    }
+    while mid > hi {
+        mid -= std::f64::consts::TAU;
+    }
+    if mid >= lo && mid <= hi {
+        (lo, hi)
+    } else {
+        // Opposite short-arc direction.
+        let mut h2 = a2;
+        if h2 > a0 {
+            h2 -= std::f64::consts::TAU;
+        }
+        (h2.min(a0), h2.max(a0))
+    }
+}
+
+fn angle_in_span(ang: f64, lo: f64, hi: f64) -> bool {
+    let mut a = ang;
+    let mut l = lo;
+    let mut h = hi;
+    if h < l {
+        std::mem::swap(&mut l, &mut h);
+    }
+    // Test a, a±TAU against [l,h] and [l+TAU,h+TAU] etc.
+    for _ in 0..3 {
+        if a >= l - 1e-9 && a <= h + 1e-9 {
+            return true;
+        }
+        a += std::f64::consts::TAU;
+    }
+    a = ang;
+    for _ in 0..3 {
+        if a >= l - 1e-9 && a <= h + 1e-9 {
+            return true;
+        }
+        a -= std::f64::consts::TAU;
+    }
+    false
+}
+
+fn disk_aa_cover(radius: f64, dist: f64) -> u8 {
+    // Filled-disk coverage with a 1px AA skirt at the rim (matches aa_cover half=0.5).
+    if dist <= radius - 0.5 {
+        255
+    } else if dist >= radius + 0.5 {
+        0
+    } else {
+        ((radius + 0.5 - dist) * 255.0).round().clamp(0.0, 255.0) as u8
     }
 }
 

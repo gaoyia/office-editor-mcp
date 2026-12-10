@@ -850,8 +850,19 @@ fn ellipse_device_box(oval: &Oval, grow: bool) -> Option<(i32, i32, i32, i32)> {
     } else {
         (left + half, top + half, right - half, bottom - half)
     };
-    let w = right - left;
-    let h = bottom - top;
+    // Official 96dpi hollow 1px (t556u/t557u): outer ink reaches path right/bottom
+    // (480/336 when path is 96+384). Coverage FillEllipse with w=right-left paints
+    // only to right-1. For ctr 1px outset=0 that undershoots by 1 on +x/+y while
+    // left/top already match. 2px outset>=1 already lands xmax=path via right+outset
+    // exclusive math — do not add another +1 there. Inner hole needs the same +1
+    // so the ring stays 1px (outer 480 / inner 479), not 2px.
+    let edge_pad = if oval.stroke.is_some() && !oval.align_in && outset == 0 && inset > 0 {
+        1
+    } else {
+        0
+    };
+    let w = right - left + edge_pad;
+    let h = bottom - top + edge_pad;
     (w > 0 && h > 0).then_some((left, top, w, h))
 }
 
