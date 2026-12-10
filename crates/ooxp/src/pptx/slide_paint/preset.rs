@@ -1071,8 +1071,11 @@ fn preset_polygon(prst: &str, w: f64, h: f64, geom: Option<&Element>) -> Option<
         "flowChartMerge" => vec![(0.0, 0.0), (w, 0.0), (w / 2.0, h)],
         "pentagon" => regular_poly(5, w, h),
         "hexagon" => {
+            // Official Slide.Export @96 (t559u): adj is a fraction of ss (min
+            // side), not w. w*adj made the top edge 191..384 vs official
+            // 156..420 on a 384x240 box (ss*0.25=60).
             let adj = pin(av_val(geom, "adj", 25_000), 0, 50_000) as f64 / 100_000.0;
-            let x = (w * adj).min(w / 2.0);
+            let x = (ss * adj).min(w / 2.0);
             vec![
                 (x, 0.0),
                 (w - x, 0.0),

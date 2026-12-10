@@ -1554,7 +1554,9 @@ fn stroke_closed_polyline_device_neg(
             }
             i += 1;
         } else {
-            // Collect a run of diagonal / arc segments.
+            // Collect a run of diagonal / arc samples. Stop at H/V edges and at
+            // sharp corners (hexagon tip): two long diagonals must not merge into
+            // one false arc. Dense append_arc steps turn gently.
             let run_start = i;
             i += 1;
             while i + 1 < pts.len() {
@@ -1564,6 +1566,20 @@ fn stroke_closed_polyline_device_neg(
                 let ady = (by - ay).abs();
                 if (adx <= 1e-6 && ady > 1e-6) || (ady <= 1e-6 && adx > 1e-6) {
                     break;
+                }
+                let (px, py) = pts[i - 1];
+                let ux = ax - px;
+                let uy = ay - py;
+                let vx = bx - ax;
+                let vy = by - ay;
+                let ul = (ux * ux + uy * uy).sqrt();
+                let vl = (vx * vx + vy * vy).sqrt();
+                if ul > 1e-9 && vl > 1e-9 {
+                    let cos = (ux * vx + uy * vy) / (ul * vl);
+                    // ~25deg turn: polygon vertices, not append_arc steps.
+                    if cos < 0.9 {
+                        break;
+                    }
                 }
                 i += 1;
             }
@@ -1726,8 +1742,11 @@ fn stroke_diagonal_device_neg(
     }
 }
 
-/// Paint a polyline arc run as a circular annulus (outer−inner coverage).
-/// Returns false if the run is not a circular arc (fallback to segment AA).
+/// Paint a polyline arc run as a circular annulus (outer-inner coverage).
+/// Returns false if the run is not a sampled circular arc (fallback to segment
+/// AA). Three non-collinear points always define a circle — hexagon's two
+/// straight diagonals were wrongly annuli'd into a capsule (t559u). Require
+/// append_arc-dense samples (len>=5) and every point on the fitted circle.
 fn stroke_arc_run_annulus(
     rgb: &mut [u8],
     width: u32,
@@ -1736,7 +1755,8 @@ fn stroke_arc_run_annulus(
     sw: i32,
     color: [u8; 3],
 ) -> bool {
-    if run.len() < 3 || sw <= 0 {
+    // append_arc uses >=8 steps per quarter; two polygon edges are only 3 pts.
+    if run.len() < 5 || sw <= 0 {
         return false;
     }
     let p0 = run[0];
@@ -1748,6 +1768,15 @@ fn stroke_arc_run_annulus(
     let radius = (p0.0 - cx).hypot(p0.1 - cy);
     if !(radius.is_finite() && radius > 0.5) {
         return false;
+    }
+    // Reject polygon chords / elliptical polylines: every sample must sit on
+    // the fitted circle (first/mid/last do by construction when len==3).
+    const ON_CIRCLE_TOL: f64 = 0.75;
+    for &(x, y) in run {
+        let d = (x - cx).hypot(y - cy);
+        if (d - radius).abs() > ON_CIRCLE_TOL {
+            return false;
+        }
     }
     // Same ctr bias as ellipse_device_box: outer=floor(s/2), inner=ceil(s/2).
     // Do not add ellipse edge_pad on radius (that pushed TR ymin to 95).
