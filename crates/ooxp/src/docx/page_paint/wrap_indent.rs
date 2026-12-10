@@ -2031,6 +2031,9 @@ pub(super) struct FieldCtx {
     pub(super) page_no: i64,
     pub(super) num_pages: i64,
     pub(super) section_pages: i64,
+    /// Official sectPr pgNumType/@fmt for PAGE / w:pgNum only.
+    /// NUMPAGES / SECTIONPAGES / PAGEREF stay decimal (t581).
+    pub(super) page_num_fmt: String,
     pub(super) bookmark_pages: std::collections::HashMap<String, i64>,
     pub(super) bookmark_texts: std::collections::HashMap<String, String>,
     pub(super) bookmarks_ready: bool,
@@ -2041,6 +2044,7 @@ pub(super) fn field_ctx_at(
     page_start: i64,
     num_pages: i64,
     section_pages: i64,
+    page_num_fmt: &str,
     bookmark_pages: &std::collections::HashMap<String, i64>,
     bookmark_texts: &std::collections::HashMap<String, String>,
     bookmarks_ready: bool,
@@ -2050,10 +2054,37 @@ pub(super) fn field_ctx_at(
         page_no: page_start.saturating_add(index),
         num_pages,
         section_pages,
+        page_num_fmt: page_num_fmt.to_string(),
         bookmark_pages: bookmark_pages.clone(),
         bookmark_texts: bookmark_texts.clone(),
         bookmarks_ready,
     })
+}
+
+/// Official ExportAsFixedFormat (t581): PAGE / w:pgNum follow pgNumType/@fmt for
+/// decimal|bullet|hex|lowerRoman|upperRoman|lowerLetter|upperLetter|chicago.
+/// bullet|hex ≡ decimal. russianLower|Upper paint Cyrillic on PAGE → stay NI.
+/// NUMPAGES ignores fmt (always decimal). ordinal|cardinalText|… stay NI when
+/// a PAGE/pgNum is present; without PAGE they are zero-px parse no-ops.
+pub(super) fn page_num_fmt_canonical(fmt: &str) -> Option<&'static str> {
+    Some(match fmt {
+        "decimal" | "bullet" | "hex" => "decimal",
+        "lowerRoman" => "lowerRoman",
+        "upperRoman" => "upperRoman",
+        "lowerLetter" => "lowerLetter",
+        "upperLetter" => "upperLetter",
+        "chicago" => "chicago",
+        _ => return None,
+    })
+}
+
+pub(super) fn format_page_number(n: i64, fmt: &str) -> Result<String, Error> {
+    if n < 1 {
+        return Err(unsupported());
+    }
+    let n = u32::try_from(n).map_err(|_| unsupported())?;
+    let fmt = page_num_fmt_canonical(fmt).ok_or_else(unsupported)?;
+    format_note_number(n, fmt)
 }
 
 pub(super) fn parts_have_fields(parts: &[InlinePart]) -> bool {

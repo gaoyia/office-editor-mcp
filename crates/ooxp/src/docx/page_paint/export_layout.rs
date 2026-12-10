@@ -488,6 +488,8 @@ pub(super) struct SectGeom {
     pub(super) width_px: u32,
     pub(super) height_px: u32,
     pub(super) page_start: i64,
+    /// Official pgNumType/@fmt for PAGE / w:pgNum (default decimal).
+    pub(super) page_num_fmt: String,
     pub(super) page_borders: Option<PageBorders>,
     /// Official docGrid type=lines + linePitch (twips). None = no line-grid snap.
     /// linesAndChars with the same pitch uses this snap on ASCII Calibri sz=22.
@@ -1208,10 +1210,8 @@ pub(super) fn parse_sect_geom(
     }
     let width_px = twip_px(page_w, dpi)?;
     let height_px = twip_px(page_h, dpi)?;
-    let page_start = adjust_page_start_for_break(
-        sect_page_start_or(sect, running_page_no)?,
-        sect_break_type(sect)?,
-    )?;
+    let (page_start_raw, page_num_fmt) = sect_page_start_and_fmt(sect, running_page_no)?;
+    let page_start = adjust_page_start_for_break(page_start_raw, sect_break_type(sect)?)?;
     let (n_cols, col_space) = parse_sect_cols(sect)?;
     let _ = col_width_twip(body_w, n_cols, col_space)?;
     let page_borders = match sect.child_by_local("pgBorders") {
@@ -1230,6 +1230,7 @@ pub(super) fn parse_sect_geom(
         width_px,
         height_px,
         page_start,
+        page_num_fmt,
         page_borders,
         doc_grid_lines_pitch: doc_grid_lines_pitch(sect)?,
         doc_grid_lines_and_chars: doc_grid_is_lines_and_chars(sect),
@@ -1403,6 +1404,7 @@ pub(super) fn layout_document_sections(
             dpi,
             geom.page_start,
             num_pages,
+            &geom.page_num_fmt,
             bookmark_texts,
             bookmark_pages,
             bookmarks_ready,
@@ -1451,6 +1453,7 @@ pub(super) fn layout_document_sections(
             sect_pages.len(),
             geom.page_start,
             num_pages,
+            &geom.page_num_fmt,
         )?;
         let sect_footers = layout_footers_for_pages(
             pkg,
@@ -1464,6 +1467,7 @@ pub(super) fn layout_document_sections(
             sect_pages.len(),
             geom.page_start,
             num_pages,
+            &geom.page_num_fmt,
         )?;
         if sect_headers.len() != sect_pages.len() || sect_footers.len() != sect_pages.len() {
             return Err(unsupported());
@@ -1535,10 +1539,22 @@ pub(super) fn sect_title_page(sect: &Element) -> bool {
 }
 
 pub(super) fn sect_page_start_or(sect: &Element, fallback: i64) -> Result<i64, Error> {
+    Ok(sect_page_start_and_fmt(sect, fallback)?.0)
+}
+
+/// Parse pgNumType start + fmt. Official (t581): without PAGE/pgNum every
+/// measured fmt (incl. ordinal/cardinalText/russian*) is zero-px vs omitted.
+/// With PAGE/pgNum, paint uses `page_num_fmt_canonical` (roman/letter/chicago/
+/// decimal aliases); other fmts stay NI at field resolve.
+pub(super) fn sect_page_start_and_fmt(
+    sect: &Element,
+    fallback: i64,
+) -> Result<(i64, String), Error> {
     let Some(el) = sect.child_by_local("pgNumType") else {
-        return Ok(fallback);
+        return Ok((fallback, "decimal".into()));
     };
     let mut start: Option<i64> = None;
+    let mut fmt = "decimal".to_string();
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "start" => {
@@ -1549,13 +1565,18 @@ pub(super) fn sect_page_start_or(sect: &Element, fallback: i64) -> Result<i64, E
                 start = Some(n);
             }
             "fmt" => {
-                if !value.is_empty() && !value.eq_ignore_ascii_case("decimal") {
+                if value.is_empty() {
+                    // omit → decimal
+                } else if note_fmt_is_supported(value) {
+                    // Accept the same ST_NumberFormat set as empty-refs note
+                    // numFmt. Paint subset is gated in format_page_number.
+                    fmt = value.to_string();
+                } else {
                     return Err(unsupported());
                 }
             }
             // Official (t467u, Hello without PAGE): chapStyle is zero-px vs
-            // omitted; accept non-neg int as no-op. Non-decimal fmt stays NI
-            // (would invent wrong PAGE marks when a PAGE field is present).
+            // omitted; accept non-neg int as no-op.
             "chapStyle" => {
                 let n: i64 = value.parse().map_err(|_| unsupported())?;
                 if n < 0 {
@@ -1574,7 +1595,7 @@ pub(super) fn sect_page_start_or(sect: &Element, fallback: i64) -> Result<i64, E
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
-    Ok(start.unwrap_or(fallback))
+    Ok((start.unwrap_or(fallback), fmt))
 }
 
 pub(super) fn hf_type_for_page(
@@ -1606,6 +1627,7 @@ pub(super) fn layout_headers_for_pages(
     page_count: usize,
     page_start: i64,
     num_pages: i64,
+    page_num_fmt: &str,
 ) -> Result<Vec<Page>, Error> {
     layout_hf_for_pages(
         pkg,
@@ -1620,6 +1642,7 @@ pub(super) fn layout_headers_for_pages(
         page_count,
         page_start,
         num_pages,
+        page_num_fmt,
         layout_header_part,
     )
 }
@@ -1636,6 +1659,7 @@ pub(super) fn layout_footers_for_pages(
     page_count: usize,
     page_start: i64,
     num_pages: i64,
+    page_num_fmt: &str,
 ) -> Result<Vec<Page>, Error> {
     layout_hf_for_pages(
         pkg,
@@ -1650,6 +1674,7 @@ pub(super) fn layout_footers_for_pages(
         page_count,
         page_start,
         num_pages,
+        page_num_fmt,
         layout_footer_part,
     )
 }
@@ -1667,6 +1692,7 @@ pub(super) fn layout_hf_for_pages(
     page_count: usize,
     page_start: i64,
     num_pages: i64,
+    page_num_fmt: &str,
     layout_part: fn(
         &Package,
         &str,
@@ -1698,6 +1724,7 @@ pub(super) fn layout_hf_for_pages(
                     page_no: page_start.saturating_add(i as i64),
                     num_pages,
                     section_pages: num_section_pages,
+                    page_num_fmt: page_num_fmt.to_string(),
                     bookmark_pages: std::collections::HashMap::new(),
                     bookmark_texts: std::collections::HashMap::new(),
                     bookmarks_ready: false,
@@ -1762,6 +1789,7 @@ pub(super) fn layout_header_part(
         dpi,
         field_ctx.page_no,
         field_ctx.num_pages,
+        &field_ctx.page_num_fmt,
         field_ctx.section_pages,
         &[],
         &NotePlan::default(),
@@ -1816,6 +1844,7 @@ pub(super) fn layout_footer_part(
         dpi,
         field_ctx.page_no,
         field_ctx.num_pages,
+        &field_ctx.page_num_fmt,
         field_ctx.section_pages,
         &[],
         &NotePlan::default(),
@@ -2229,6 +2258,7 @@ pub(super) fn layout_body_pages(
     dpi: RenderDpi,
     page_start: i64,
     num_pages: i64,
+    page_num_fmt: &str,
     bookmark_texts: &std::collections::HashMap<String, String>,
     bookmark_pages: &mut std::collections::HashMap<String, i64>,
     bookmarks_ready: bool,
@@ -2263,6 +2293,7 @@ pub(super) fn layout_body_pages(
             dpi,
             page_start,
             num_pages,
+            page_num_fmt,
             1,
             &[],
             plan,
@@ -2291,6 +2322,7 @@ pub(super) fn layout_body_pages(
             dpi,
             page_start,
             num_pages,
+            page_num_fmt,
             section_pages,
             &reserves,
             plan,
@@ -2352,6 +2384,7 @@ pub(super) fn layout_story(
     dpi: RenderDpi,
     page_start: i64,
     num_pages: i64,
+    page_num_fmt: &str,
     section_pages: i64,
     fn_reserves: &[i64],
     plan: &NotePlan,
@@ -2418,6 +2451,7 @@ pub(super) fn layout_story(
                 page_start,
                 num_pages,
                 section_pages,
+                page_num_fmt,
                 bookmark_pages,
                 bookmark_texts,
                 bookmarks_ready,
@@ -2488,6 +2522,7 @@ pub(super) fn layout_story(
                 page_start,
                 num_pages,
                 section_pages,
+                page_num_fmt,
                 bookmark_pages,
                 bookmark_texts,
                 bookmarks_ready,

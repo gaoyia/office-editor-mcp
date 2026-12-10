@@ -415,7 +415,9 @@ pub(super) fn resolve_para(para: &StoryPara, ctx: &FieldCtx) -> Result<Option<St
 pub(super) fn resolve_field_instr(instr: &str, cached: &str, ctx: &FieldCtx) -> Result<String, Error> {
     let name = field_instr_name(instr)?;
     match name.as_str() {
-        "PAGE" => Ok(ctx.page_no.to_string()),
+        // Official (t581): PAGE / bare w:pgNum follow sectPr pgNumType/@fmt.
+        "PAGE" => format_page_number(ctx.page_no, &ctx.page_num_fmt),
+        // Official (t581): NUMPAGES / SECTIONPAGES ignore pgNumType fmt (decimal).
         "NUMPAGES" => Ok(ctx.num_pages.to_string()),
         "SECTIONPAGES" => Ok(ctx.section_pages.to_string()),
         "DATE" | "TIME" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TITLE" | "AUTHOR"
@@ -1351,6 +1353,7 @@ pub(super) fn emit_field_part(
                 page_no: 1,
                 num_pages: 1,
                 section_pages: 1,
+                page_num_fmt: "decimal".into(),
                 bookmark_pages: std::collections::HashMap::new(),
                 bookmark_texts: std::collections::HashMap::new(),
                 bookmarks_ready: false,

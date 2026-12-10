@@ -5268,7 +5268,8 @@ pub(super) fn demo_word_sect_cols1_docgrid_valign_both_kashida_exports() {
 pub(super) fn demo_word_kashida_nolinebreaks_outline9_szcs_exports() {
     // Official (t467u): low/highKashida + thaiDistribute ≡ left; noLineBreaks*
     // on/off ≡ omitted; outlineLvl 9 ≡ omitted; szCs≠sz with cs off ≡ omitted;
-    // pgNumType chapStyle with decimal ≡ omitted. Non-decimal fmt stays NI.
+    // pgNumType chapStyle with decimal ≡ omitted.
+    // Official (t581): non-decimal pgNumType fmt without PAGE ≡ omitted.
     let src = create_text("t467-src", "Hello");
     let plain = inject_run_rpr(&src, "t467-plain", r#"<w:sz w:val="22"/>"#, "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
@@ -5310,7 +5311,7 @@ pub(super) fn demo_word_kashida_nolinebreaks_outline9_szcs_exports() {
     });
     let (_, _, got) = decode_png(&export(&chap, "page:1").unwrap());
     assert_eq!(got, plain_rgb, "chapStyle ≡ plain");
-    let roman = rewrite_document_xml(&src, "t467-ni-roman", |xml| {
+    let roman = rewrite_document_xml(&src, "t467-roman-noop", |xml| {
         let at = xml.rfind("</w:sectPr>").expect("body sectPr");
         format!(
             "{}{}{}",
@@ -5319,11 +5320,116 @@ pub(super) fn demo_word_kashida_nolinebreaks_outline9_szcs_exports() {
             &xml[at..]
         )
     });
-    assert_eq!(
-        export(&roman, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "non-decimal pgNumType fmt stays NI"
+    let (_, _, got) = decode_png(&export(&roman, "page:1").unwrap());
+    assert_eq!(got, plain_rgb, "lowerRoman fmt without PAGE ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pgnumtype_fmt_page_field_exports() {
+    // Official (t581): PAGE / w:pgNum follow pgNumType/@fmt for
+    // lowerRoman|upperRoman|lowerLetter|upperLetter|chicago; bullet|hex ≡ decimal.
+    // NUMPAGES ignores fmt. start=5 + lowerRoman paints "v".
+    // ordinal|cardinalText|numberInDash|russian* with PAGE stay NI.
+    let src = create_text("t581-src", "Hello");
+    let plain_i = create_text("t581-plain-lower-i", "i");
+    let plain_upper_i = create_text("t581-plain-upper-I", "I");
+    let plain_a = create_text("t581-plain-lower-a", "a");
+    let plain_upper_a = create_text("t581-plain-upper-A", "A");
+    let plain_star = create_text("t581-plain-star", "*");
+    let plain_1 = create_text("t581-plain-one", "1");
+    let plain_v = create_text("t581-plain-letter-v", "v");
+    let (_, _, i_rgb) = decode_png(&export(&plain_i, "page:1").unwrap());
+    let (_, _, upper_i_rgb) = decode_png(&export(&plain_upper_i, "page:1").unwrap());
+    let (_, _, a_rgb) = decode_png(&export(&plain_a, "page:1").unwrap());
+    let (_, _, upper_a_rgb) = decode_png(&export(&plain_upper_a, "page:1").unwrap());
+    let (_, _, star_rgb) = decode_png(&export(&plain_star, "page:1").unwrap());
+    let (_, _, one_rgb) = decode_png(&export(&plain_1, "page:1").unwrap());
+    let (_, _, v_rgb) = decode_png(&export(&plain_v, "page:1").unwrap());
+
+    let page_field = concat!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+        r#"<w:r><w:t>1</w:t></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
     );
+    let pg_num = r#"<w:p><w:r><w:pgNum/></w:r></w:p>"#;
+    let numpages = concat!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+        r#"<w:r><w:t>1</w:t></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    );
+
+    let with_fmt_body = |tag: &str, fmt_xml: &str, body: &str| {
+        let base = create_text(tag, "x");
+        rewrite_document_xml(&base, &format!("{tag}-doc"), move |xml| {
+            let body_start = xml.find("<w:body>").expect("body") + "<w:body>".len();
+            let sect_at = xml.rfind("</w:sectPr>").expect("sect");
+            let sect_open = xml.rfind("<w:sectPr").expect("sect open");
+            format!(
+                "{}{}{}{}{}",
+                &xml[..body_start],
+                body,
+                &xml[sect_open..sect_at],
+                fmt_xml,
+                &xml[sect_at..]
+            )
+        })
+    };
+
+    for (fmt, expect_rgb, label) in [
+        ("lowerRoman", &i_rgb, "i"),
+        ("upperRoman", &upper_i_rgb, "I"),
+        ("lowerLetter", &a_rgb, "a"),
+        ("upperLetter", &upper_a_rgb, "A"),
+        ("chicago", &star_rgb, "*"),
+        ("bullet", &one_rgb, "1"),
+        ("hex", &one_rgb, "1"),
+    ] {
+        let fmt_xml = format!(r#"<w:pgNumType w:fmt="{fmt}"/>"#);
+        let doc = with_fmt_body(&format!("t581-page-{fmt}"), &fmt_xml, page_field);
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(&got, expect_rgb, "PAGE + {fmt} ≡ plain {label}");
+        let doc = with_fmt_body(&format!("t581-pgnum-{fmt}"), &fmt_xml, pg_num);
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(&got, expect_rgb, "pgNum + {fmt} ≡ plain {label}");
+    }
+
+    let doc = with_fmt_body(
+        "t581-numpages-lr",
+        r#"<w:pgNumType w:fmt="lowerRoman"/>"#,
+        numpages,
+    );
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, one_rgb, "NUMPAGES ignores lowerRoman fmt");
+
+    let doc = with_fmt_body(
+        "t581-page-lr-s5",
+        r#"<w:pgNumType w:fmt="lowerRoman" w:start="5"/>"#,
+        page_field,
+    );
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, v_rgb, "PAGE lowerRoman start=5 ≡ v");
+
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for fmt in ["ordinal", "cardinalText", "numberInDash", "russianLower", "russianUpper"] {
+        let fmt_xml = format!(r#"<w:pgNumType w:fmt="{fmt}"/>"#);
+        let doc = with_fmt_body(&format!("t581-ni-{fmt}"), &fmt_xml, page_field);
+        assert_eq!(
+            export(&doc, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "{fmt} with PAGE stays NI"
+        );
+        let hello = rewrite_document_xml(&src, &format!("t581-hello-{fmt}"), |xml| {
+            let at = xml.rfind("</w:sectPr>").expect("body sectPr");
+            format!("{}{}{}", &xml[..at], format!(r#"<w:pgNumType w:fmt="{fmt}"/>"#), &xml[at..])
+        });
+        let (_, _, got) = decode_png(&export(&hello, "page:1").unwrap());
+        assert_eq!(got, plain_rgb, "{fmt} without PAGE ≡ plain Hello");
+    }
 }
 
 #[cfg(windows)]
