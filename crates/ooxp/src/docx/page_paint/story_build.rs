@@ -2205,6 +2205,59 @@ pub(super) fn push_para_parts_with_fields(
                             }
                             has_soft_hyphen = true;
                         }
+                        // Official (t580): bare w:pgNum on page:1 paints the
+                        // PAGE number ("1"), same as a PAGE field. Reuse emit.
+                        "pgNum" => {
+                            if open.is_some() || handled_field {
+                                return Err(unsupported());
+                            }
+                            if grandchild.element_children().next().is_some()
+                                || !grandchild.attrs.is_empty()
+                            {
+                                return Err(unsupported());
+                            }
+                            if saw_text {
+                                push_resolved_text(
+                                    parts,
+                                    std::mem::take(&mut pending_text),
+                                    sz,
+                                    &fonts,
+                                    color,
+                                    color_set,
+                                    bold,
+                                    bold_set,
+                                    italic,
+                                    italic_set,
+                                    sz_set,
+                                    fonts_set,
+                                    caps,
+                                    spacing_twip,
+                                    pair_kern,
+                                    fit_text_twip,
+                                    has_no_break_hyphen,
+                                    has_soft_hyphen,
+                                    vert_align,
+                                    vanish,
+                                    small_caps,
+                                    w_scale_pct,
+                                    highlight,
+                                    underline,
+                                    underline_color,
+                                    strike,
+                                    em,
+                                    outline,
+                                    emboss,
+                                    imprint,
+                                    shadow,
+                                    run_bdr,
+                                )?;
+                                saw_text = false;
+                            }
+                            emit_field_part(
+                                parts, "PAGE", "", ctx, sz, &fonts, color, color_set,
+                                bold, bold_set, italic, italic_set, sz_set, fonts_set,
+                            )?;
+                        }
                         // Official (t514): bare hour/minute/amPm beside Hello ≡ omitted
                         // (Short|Long date parts paint → stay NI).
                         "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "month" | "day" | "year" | "rFonts" | "monthLatin" | "yearLatin" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => accept_empty_mark(grandchild)?,
