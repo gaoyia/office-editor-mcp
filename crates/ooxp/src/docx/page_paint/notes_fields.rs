@@ -13,6 +13,9 @@ use super::*;
 
 
 pub(super) fn accept_track_change(el: &Element) -> Result<(), Error> {
+    // Official (t584): id may be omitted on ins/del/moveFrom/moveTo. When present
+    // it must be non-empty. Missing id is typo-identical to id present on short
+    // Latin Hello (ins/moveTo ≡ plain; del/moveFrom ≡ empty).
     let mut seen_id = false;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
@@ -26,9 +29,7 @@ pub(super) fn accept_track_change(el: &Element) -> Result<(), Error> {
             _ => return Err(unsupported()),
         }
     }
-    if !seen_id {
-        return Err(unsupported());
-    }
+    let _ = seen_id;
     Ok(())
 }
 

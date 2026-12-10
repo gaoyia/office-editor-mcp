@@ -6728,6 +6728,47 @@ pub(super) fn demo_word_footnote_ref_orphan_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_track_change_optional_id_exports() {
+    // Official (t584): ins/moveTo without id ≡ plain Hello; del/moveFrom without
+    // id ≡ empty. id when present stays required non-empty.
+    let plain = create_text("t584-tc-plain", "Hello");
+    let empty = create_text("t584-tc-empty", "");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let (_, _, empty_rgb) = decode_png(&export(&empty, "page:1").unwrap());
+    let with_body = |tag: &str, body: &str| {
+        let base = create_text(tag, "x");
+        rewrite_document_xml(&base, &format!("{tag}-doc"), move |xml| {
+            let body_start = xml.find("<w:body>").expect("body") + "<w:body>".len();
+            let sect_open = xml.rfind("<w:sectPr").expect("sect open");
+            format!("{}{}{}", &xml[..body_start], body, &xml[sect_open..])
+        })
+    };
+    let ins = with_body(
+        "t584-ins-noid",
+        r#"<w:p><w:ins w:author="a" w:date="2020-01-01T00:00:00Z"><w:r><w:t>Hello</w:t></w:r></w:ins></w:p>"#,
+    );
+    assert_eq!(decode_png(&export(&ins, "page:1").unwrap()).2, plain_rgb);
+    let ins_bare = with_body("t584-ins-bare", r#"<w:p><w:ins><w:r><w:t>Hello</w:t></w:r></w:ins></w:p>"#);
+    assert_eq!(decode_png(&export(&ins_bare, "page:1").unwrap()).2, plain_rgb);
+    let del = with_body(
+        "t584-del-noid",
+        r#"<w:p><w:del w:author="a" w:date="2020-01-01T00:00:00Z"><w:r><w:delText>Hello</w:delText></w:r></w:del></w:p>"#,
+    );
+    assert_eq!(decode_png(&export(&del, "page:1").unwrap()).2, empty_rgb);
+    let mf = with_body(
+        "t584-mf-noid",
+        r#"<w:p><w:moveFrom w:author="a" w:date="2020-01-01T00:00:00Z"><w:r><w:t>Hello</w:t></w:r></w:moveFrom></w:p>"#,
+    );
+    assert_eq!(decode_png(&export(&mf, "page:1").unwrap()).2, empty_rgb);
+    let mt = with_body(
+        "t584-mt-noid",
+        r#"<w:p><w:moveTo w:author="a" w:date="2020-01-01T00:00:00Z"><w:r><w:t>Hello</w:t></w:r></w:moveTo></w:p>"#,
+    );
+    assert_eq!(decode_png(&export(&mt, "page:1").unwrap()).2, plain_rgb);
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_body_separator_exports() {
     // Official (t584): body w:separator = 2880-twip rule; continuationSeparator
     // = full content width. Must export (AA residuals vs official remain).
