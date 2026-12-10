@@ -1112,7 +1112,57 @@ pub(super) fn parse_plain_rpr(
                 *imprint = parse_on_off(child, true)?;
             }
             "shadow" => {
-                *shadow = parse_on_off(child, true)?;
+                // Classic w:shadow is on/off. Official (t580): w14:shadow with
+                // blur/dist/dir/sx/sy all 0 + srgbClr ≡ omitted on Hello.
+                if child.element_children().next().is_some()
+                    || child.attrs.iter().any(|(n, _)| {
+                        matches!(local_of(n), "blurRad" | "dist" | "dir" | "sx" | "sy")
+                    })
+                {
+                    let mut seen = std::collections::BTreeMap::<&str, i64>::new();
+                    for (name, value) in child.attrs.iter() {
+                        let local = local_of(name);
+                        if seen.contains_key(local) {
+                            return Err(unsupported());
+                        }
+                        match local {
+                            "blurRad" | "dist" | "dir" | "sx" | "sy" => {
+                                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                                if n != 0 {
+                                    return Err(unsupported());
+                                }
+                                seen.insert(local, n);
+                            }
+                            _ => return Err(unsupported()),
+                        }
+                    }
+                    for key in ["blurRad", "dist", "dir", "sx", "sy"] {
+                        if !seen.contains_key(key) {
+                            return Err(unsupported());
+                        }
+                    }
+                    let mut kids = child.element_children();
+                    let clr = kids.next().ok_or_else(unsupported)?;
+                    if kids.next().is_some() || clr.local_name() != "srgbClr" {
+                        return Err(unsupported());
+                    }
+                    if clr.element_children().next().is_some() {
+                        return Err(unsupported());
+                    }
+                    let mut saw_val = false;
+                    for (name, value) in clr.attrs.iter() {
+                        if local_of(name) != "val" || saw_val || value.len() != 6 {
+                            return Err(unsupported());
+                        }
+                        let _ = u32::from_str_radix(value, 16).map_err(|_| unsupported())?;
+                        saw_val = true;
+                    }
+                    if !saw_val {
+                        return Err(unsupported());
+                    }
+                } else {
+                    *shadow = parse_on_off(child, true)?;
+                }
             }
             "eastAsianLayout" => {
                 // Official vert=0 combine=0 is a no-op on a short Latin Hello.
@@ -1565,6 +1615,48 @@ pub(super) fn parse_plain_rpr(
             "cntxtAlts" => {
                 // Official (t465u): on|off|0|1 ≡ omitted on Latin Hello @96.
                 let _ = parse_on_off(child, true)?;
+            }
+            // Official (t580): empty scene3d / reflection ≡ omitted on Latin Hello.
+            "scene3d" | "reflection" => {
+                if child.element_children().next().is_some() || !child.attrs.is_empty() {
+                    return Err(unsupported());
+                }
+            }
+            // Official (t580): glow rad=0 + srgbClr child ≡ omitted on Hello.
+            "glow" => {
+                let mut rad = None;
+                for (name, value) in child.attrs.iter() {
+                    if local_of(name) != "rad" || rad.is_some() {
+                        return Err(unsupported());
+                    }
+                    let n: i64 = value.parse().map_err(|_| unsupported())?;
+                    if n != 0 {
+                        return Err(unsupported());
+                    }
+                    rad = Some(n);
+                }
+                if rad != Some(0) {
+                    return Err(unsupported());
+                }
+                let mut kids = child.element_children();
+                let clr = kids.next().ok_or_else(unsupported)?;
+                if kids.next().is_some() || clr.local_name() != "srgbClr" {
+                    return Err(unsupported());
+                }
+                if clr.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut saw_val = false;
+                for (name, value) in clr.attrs.iter() {
+                    if local_of(name) != "val" || saw_val || value.len() != 6 {
+                        return Err(unsupported());
+                    }
+                    let _ = u32::from_str_radix(value, 16).map_err(|_| unsupported())?;
+                    saw_val = true;
+                }
+                if !saw_val {
+                    return Err(unsupported());
+                }
             }
             "oMath" => {
                 // Official oMath val=0 on a short Latin Hello is pixel-identical to omitted.
@@ -2160,15 +2252,18 @@ pub(super) fn sect_is_plain(
         .all(|child| match child.local_name() {
             "pgSz" | "pgMar" | "type" | "formProt" | "paperSrc" | "textDirection" | "bidi"
             | "rtlGutter" | "pgNumType" | "titlePg" => true,
-            // Official (t502): mirrorMargins / evenAndOddHeaders / noEndnote val=0
+            // Official (t502): mirrorMargins / evenAndOddHeaders val=0
             // ≡ omitted on short Hello (on packing is not invented).
-            "mirrorMargins" | "evenAndOddHeaders" | "noEndnote" => {
+            "mirrorMargins" | "evenAndOddHeaders" => {
                 // Official (t502/t503): val=0 ≡ omitted on short Hello.
                 match parse_on_off(child, true) {
                     Ok(v) => !v,
                     Err(_) => false,
                 }
             }
+            // Official (t580): noEndnote on|off|bare ≡ omitted on short Hello
+            // with no endnotes (0-px).
+            "noEndnote" => parse_on_off(child, true).is_ok(),
             // Official (t503/t505): printTwoOnOne val=0|false|off|absent ≡ omitted.
             // On packing is not invented (unmeasured).
             "printTwoOnOne" => match parse_on_off(child, false) {
@@ -2219,6 +2314,9 @@ pub(super) fn sect_is_plain(
                 }
                 match ty.unwrap_or("default") {
                     "default" | "words" => true,
+                    // Official (t580): type=chars (+ linePitch/charSpace) ≡ omitted
+                    // on short Latin Hello @96 (0-px), including charSpace=4096.
+                    "chars" => true,
                     // Bare type=lines (no pitch) ≡ omitted. type=lines + linePitch>0
                     // paints: sz22/28/56 first-line snap; sz22 multi uses snapped gaps
                     // (t528/t543). charSpace stays NI.
