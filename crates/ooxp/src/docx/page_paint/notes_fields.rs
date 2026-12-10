@@ -1721,7 +1721,11 @@ pub(super) fn parse_plain_rpr(
             }
             // Official (t581/t582): textFill sole noFill ≡ white (keeps advance).
             // Official (t582): sole solidFill/srgbClr @val=RRGGBB ≡ w:color same
-            // hex (0-px). textFill wins over w:color either order. schemeClr /
+            // hex (0-px). textFill wins over w:color either order.
+            // Official (t584): solidFill/schemeClr short slots (dk1/lt1/dk2/lt2/
+            // accent1..6/hlink/folHlink) paint scheme_slot_rgb (lt1 is white —
+            // NOT the w:color themeColor lt1→black special case). Long-form
+            // dark1/text1/hyperlink rejected by Word. Children (lumMod…) stay NI.
             // gradFill / transforms stay NI.
             "textFill" => {
                 if !child.attrs.is_empty() {
@@ -1747,30 +1751,63 @@ pub(super) fn parse_plain_rpr(
                         }
                         let mut fkids = fill.element_children();
                         let clr = fkids.next().ok_or_else(unsupported)?;
-                        if fkids.next().is_some() || clr.local_name() != "srgbClr" {
+                        if fkids.next().is_some() {
                             return Err(unsupported());
                         }
-                        if clr.element_children().next().is_some() {
-                            return Err(unsupported());
-                        }
-                        let mut saw_val = false;
-                        let mut rgb = [0u8; 3];
-                        for (name, value) in clr.attrs.iter() {
-                            if local_of(name) != "val" || saw_val || value.len() != 6 {
-                                return Err(unsupported());
+                        match clr.local_name() {
+                            "srgbClr" => {
+                                if clr.element_children().next().is_some() {
+                                    return Err(unsupported());
+                                }
+                                let mut saw_val = false;
+                                let mut rgb = [0u8; 3];
+                                for (name, value) in clr.attrs.iter() {
+                                    if local_of(name) != "val" || saw_val || value.len() != 6 {
+                                        return Err(unsupported());
+                                    }
+                                    let n = u32::from_str_radix(value, 16)
+                                        .map_err(|_| unsupported())?;
+                                    rgb = [
+                                        ((n >> 16) & 0xff) as u8,
+                                        ((n >> 8) & 0xff) as u8,
+                                        (n & 0xff) as u8,
+                                    ];
+                                    saw_val = true;
+                                }
+                                if !saw_val {
+                                    return Err(unsupported());
+                                }
+                                *color = rgb;
                             }
-                            let n = u32::from_str_radix(value, 16).map_err(|_| unsupported())?;
-                            rgb = [
-                                ((n >> 16) & 0xff) as u8,
-                                ((n >> 8) & 0xff) as u8,
-                                (n & 0xff) as u8,
-                            ];
-                            saw_val = true;
+                            "schemeClr" => {
+                                if clr.element_children().next().is_some() {
+                                    // lumMod/lumOff/… unmeasured → stay NI.
+                                    return Err(unsupported());
+                                }
+                                let mut saw_val = false;
+                                let mut slot = "";
+                                for (name, value) in clr.attrs.iter() {
+                                    if local_of(name) != "val" || saw_val || value.is_empty() {
+                                        return Err(unsupported());
+                                    }
+                                    // Short slots only (Word rejects dark1/text1/hyperlink…).
+                                    slot = match value.as_str() {
+                                        "dk1" | "lt1" | "dk2" | "lt2" | "accent1" | "accent2"
+                                        | "accent3" | "accent4" | "accent5" | "accent6"
+                                        | "hlink" | "folHlink" => value.as_str(),
+                                        _ => return Err(unsupported()),
+                                    };
+                                    saw_val = true;
+                                }
+                                if !saw_val {
+                                    return Err(unsupported());
+                                }
+                                let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
+                                *color = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot)
+                                    .ok_or_else(unsupported)?;
+                            }
+                            _ => return Err(unsupported()),
                         }
-                        if !saw_val {
-                            return Err(unsupported());
-                        }
-                        *color = rgb;
                         *color_set = true;
                         text_fill_locks_color = true;
                     }

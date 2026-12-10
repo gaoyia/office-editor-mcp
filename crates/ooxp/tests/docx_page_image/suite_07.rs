@@ -5673,21 +5673,23 @@ pub(super) fn demo_word_w14_textfill_nofill_exports() {
     assert_eq!(ctf, red_rgb, "color then textFill → red");
     assert_eq!(tfc, red_rgb, "textFill then color → red");
 
-    let scheme = with_w14("t582-tf-scheme-ni", |xml| {
+    // schemeClr short slots: covered by demo_word_textfill_schemeclr_exports
+    // (needs theme). Children (lumMod) stay NI.
+    let lum = with_w14("t582-tf-scheme-lum-ni", |xml| {
         xml.replacen(
             "<w:t>Hello</w:t>",
             concat!(
-                r#"<w:rPr><w14:textFill>"#,
-                r#"<w14:solidFill><w14:schemeClr w14:val="accent1"/></w14:solidFill>"#,
-                r#"</w14:textFill></w:rPr><w:t>Hello</w:t>"#,
+                r#"<w:rPr><w14:textFill><w14:solidFill>"#,
+                r#"<w14:schemeClr w14:val="accent1"><w14:lumMod w14:val="50000"/></w14:schemeClr>"#,
+                r#"</w14:solidFill></w14:textFill></w:rPr><w:t>Hello</w:t>"#,
             ),
             1,
         )
     });
     assert_eq!(
-        export(&scheme, "page:1").unwrap_err().code(),
+        export(&lum, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented,
-        "textFill schemeClr stays NI"
+        "textFill schemeClr+lumMod stays NI"
     );
 }
 
@@ -6724,6 +6726,52 @@ pub(super) fn demo_word_footnote_ref_orphan_exports() {
         r#"<w:p><w:r><w:t>Hello</w:t><w:footnoteRef/></w:r></w:p>"#,
     );
     export(&doc, "page:1").unwrap_or_else(|e| panic!("fnref-after: {e:?}"));
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_textfill_schemeclr_exports() {
+    // Official (t584): textFill solidFill/schemeClr short slots ≡ scheme_slot_rgb
+    // (accent1 matches w:color themeColor=accent1; lt1 is white, not themeColor
+    // lt1→black). textFill wins over w:color. Children stay NI.
+    // Needs a theme part (themed_hello); bare create_text has none.
+    let src = themed_hello("t584-tf-src");
+    let accent = inject_run_rpr(
+        &src,
+        "t584-tf-c-accent1",
+        r#"<w:color w:themeColor="accent1"/>"#,
+        "Hello",
+    );
+    let (_, _, accent_rgb) = decode_png(&export(&accent, "page:1").unwrap());
+    let tf = inject_run_rpr(
+        &src,
+        "t584-tf-scheme-accent1",
+        r#"<w14:textFill><w14:solidFill><w14:schemeClr w14:val="accent1"/></w14:solidFill></w14:textFill>"#,
+        "Hello",
+    );
+    assert_eq!(decode_png(&export(&tf, "page:1").unwrap()).2, accent_rgb);
+    let both = inject_run_rpr(
+        &src,
+        "t584-tf-wins",
+        r#"<w:color w:val="FF0000"/><w14:textFill><w14:solidFill><w14:schemeClr w14:val="accent1"/></w14:solidFill></w14:textFill>"#,
+        "Hello",
+    );
+    assert_eq!(decode_png(&export(&both, "page:1").unwrap()).2, accent_rgb);
+    let lt1 = inject_run_rpr(
+        &src,
+        "t584-tf-lt1",
+        r#"<w14:textFill><w14:solidFill><w14:schemeClr w14:val="lt1"/></w14:solidFill></w14:textFill>"#,
+        "Hello",
+    );
+    let (w, h, rgb) = decode_png(&export(&lt1, "page:1").unwrap());
+    // lt1 white keeps advance but no dark ink on white page.
+    let mut dark = 0usize;
+    for i in (0..rgb.len()).step_by(3) {
+        if rgb[i] < 240 || rgb[i + 1] < 240 || rgb[i + 2] < 240 {
+            dark += 1;
+        }
+    }
+    assert_eq!(dark, 0, "schemeClr lt1 should be white ink, dark={dark} wh={w}x{h}");
 }
 
 #[cfg(windows)]
