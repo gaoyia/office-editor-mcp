@@ -1617,6 +1617,8 @@ fn stroke_closed_polyline_device_neg(
 /// (path.round() - sw/2 .. path.round() + sw/2 - 1), not AA-centered fringe
 /// and not hollow device-neg (path-(sw-1)..path) which undershoots 3|4px.
 /// Arc corners reuse the same annulus as hollow (floor/ceil half).
+/// Official 3|4px: min-x/min-y mid-edge ~3/4 cover; max-x/max-y solid (t566u).
+/// Whole-band or max-side AA worsens joins — mid-span k==0 only when outward.
 fn stroke_closed_polyline_device_center(
     rgb: &mut [u8],
     width: u32,
@@ -1628,8 +1630,20 @@ fn stroke_closed_polyline_device_center(
     if pts.len() < 2 || sw <= 0 {
         return;
     }
-    let put = |rgb: &mut [u8], px: i32, py: i32| {
-        blend(rgb, width, height, px, py, color, 255);
+    const OUTER_AA_COV: u8 = 191; // official 3|4px mid-edge a≈0.75
+    let (mut cx, mut cy, mut n) = (0.0, 0.0, 0.0);
+    for &(x, y) in pts {
+        cx += x;
+        cy += y;
+        n += 1.0;
+    }
+    if n > 0.0 {
+        cx /= n;
+        cy /= n;
+    }
+    let end_inset = (sw + 2).max(4);
+    let put = |rgb: &mut [u8], px: i32, py: i32, cov: u8| {
+        blend(rgb, width, height, px, py, color, cov);
     };
     let half = sw / 2;
     let mut i = 0;
@@ -1645,9 +1659,18 @@ fn stroke_closed_polyline_device_center(
             if ya > yb {
                 std::mem::swap(&mut ya, &mut yb);
             }
+            let outward_left = (x as f64) + 0.5 < cx;
             for py in ya..=yb {
+                let mid = sw >= 3 && (py - ya) >= end_inset && (yb - py) >= end_inset;
                 for k in 0..sw {
-                    put(rgb, x - half + k, py);
+                    let px = x - half + k;
+                    // Official: only min-x band side gets outer AA; max-x stays solid.
+                    let cov = if mid && outward_left && k == 0 {
+                        OUTER_AA_COV
+                    } else {
+                        255
+                    };
+                    put(rgb, px, py, cov);
                 }
             }
             i += 1;
@@ -1658,9 +1681,18 @@ fn stroke_closed_polyline_device_center(
             if xa > xb {
                 std::mem::swap(&mut xa, &mut xb);
             }
+            let outward_up = (y as f64) + 0.5 < cy;
             for px in xa..=xb {
+                let mid = sw >= 3 && (px - xa) >= end_inset && (xb - px) >= end_inset;
                 for k in 0..sw {
-                    put(rgb, px, y - half + k);
+                    let py = y - half + k;
+                    // Official: only min-y band side gets outer AA; max-y stays solid.
+                    let cov = if mid && outward_up && k == 0 {
+                        OUTER_AA_COV
+                    } else {
+                        255
+                    };
+                    put(rgb, px, py, cov);
                 }
             }
             i += 1;
