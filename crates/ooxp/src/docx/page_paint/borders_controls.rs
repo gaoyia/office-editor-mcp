@@ -1439,6 +1439,17 @@ pub(super) fn side_space(side: Option<PageBorderSide>, fallback: i64) -> i64 {
     side.map(|s| s.space_twip).unwrap_or(fallback)
 }
 
+/// Official ExportAsFixedFormat (t575u): pgBorders space keeps the low 5 bits
+/// of the point value (32≡0, 36≡4, 48≡16, 60≡28). Same mask for page and text.
+pub(super) fn page_border_space_eff_twip(space_twip: i64) -> i64 {
+    let pt = space_twip / 20;
+    (pt & 31) * 20
+}
+
+fn side_sz(side: Option<PageBorderSide>, fallback: i64) -> i64 {
+    side.map(|s| s.sz_twip).unwrap_or(fallback)
+}
+
 
 pub(super) fn push_border_rule(
     page: &mut Page,
@@ -1620,15 +1631,53 @@ fn push_styled_border_box(
 }
 
 
-pub(super) fn push_page_border_rules(page: &mut Page, page_w: i64, page_h: i64, borders: PageBorders) {
-    let left_space = side_space(borders.left, side_space(borders.top, 0));
-    let right_space = side_space(borders.right, side_space(borders.top, 0));
-    let top_space = side_space(borders.top, side_space(borders.left, 0));
-    let bottom_space = side_space(borders.bottom, side_space(borders.left, 0));
-    let left = left_space;
-    let top = top_space;
-    let right = page_w.saturating_sub(right_space);
-    let bottom = page_h.saturating_sub(bottom_space);
+pub(super) fn push_page_border_rules(
+    page: &mut Page,
+    page_w: i64,
+    page_h: i64,
+    margin_top: i64,
+    margin_left: i64,
+    body_w: i64,
+    body_h: i64,
+    borders: PageBorders,
+) -> Result<(), Error> {
+    let left_space = page_border_space_eff_twip(side_space(borders.left, side_space(borders.top, 0)));
+    let right_space =
+        page_border_space_eff_twip(side_space(borders.right, side_space(borders.top, 0)));
+    let top_space = page_border_space_eff_twip(side_space(borders.top, side_space(borders.left, 0)));
+    let bottom_space =
+        page_border_space_eff_twip(side_space(borders.bottom, side_space(borders.left, 0)));
+    let left_sz = side_sz(borders.left, side_sz(borders.top, 0));
+    let right_sz = side_sz(borders.right, side_sz(borders.top, 0));
+    let top_sz = side_sz(borders.top, side_sz(borders.left, 0));
+    let bottom_sz = side_sz(borders.bottom, side_sz(borders.left, 0));
+    // Official (t575u): offsetFrom=page outer = space_eff from page edge;
+    // offsetFrom=text outer = margin - space_eff - sz (inner faces text at
+    // space_eff). Negative / past-page outers were not a single official rule
+    // (sometimes omitted, sometimes clamped) → stay NI.
+    let (left, top, right, bottom) = if borders.offset_from_text {
+        let left = margin_left.saturating_sub(left_space).saturating_sub(left_sz);
+        let top = margin_top.saturating_sub(top_space).saturating_sub(top_sz);
+        let right = margin_left
+            .saturating_add(body_w)
+            .saturating_add(right_space)
+            .saturating_add(right_sz);
+        let bottom = margin_top
+            .saturating_add(body_h)
+            .saturating_add(bottom_space)
+            .saturating_add(bottom_sz);
+        if left < 0 || top < 0 || right > page_w || bottom > page_h {
+            return Err(unsupported());
+        }
+        (left, top, right, bottom)
+    } else {
+        (
+            left_space,
+            top_space,
+            page_w.saturating_sub(right_space),
+            page_h.saturating_sub(bottom_space),
+        )
+    };
     if borders.top.is_some()
         && borders.left.is_some()
         && borders.bottom.is_some()
@@ -1647,7 +1696,7 @@ pub(super) fn push_page_border_rules(page: &mut Page, page_w: i64, page_h: i64, 
                 && w[0].space_twip == w[1].space_twip
         }) {
             push_styled_border_box(page, left, top, right, bottom, sides[0]);
-            return;
+            return Ok(());
         }
     }
     if let Some(side) = borders.top {
@@ -1698,6 +1747,7 @@ pub(super) fn push_page_border_rules(page: &mut Page, page_w: i64, page_h: i64, 
             cycle,
         );
     }
+    Ok(())
 }
 
 pub(super) fn reject_unmeasured_pbdr_stacks(line: &PendingText) -> Result<(), Error> {
@@ -2246,14 +2296,17 @@ pub(super) fn parse_pg_borders(
     if pg_borders_all_nil(el) {
         return Ok(None);
     }
-    let mut offset_from_page = true;
+    let mut offset_from_text = false;
     // Official (t507): display=firstPage is invent-free ONLY with all-nil sides
     // (≡ omitted). Painted sides + firstPage would invent page-2+ suppression.
     let mut display_first_page = false;
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "offsetFrom" => match value.as_str() {
-                "page" => offset_from_page = true,
+                // Official ExportAsFixedFormat (t575u): page|text both paint.
+                // Omitted offsetFrom ≡ page on measured Hello fixtures.
+                "page" => offset_from_text = false,
+                "text" => offset_from_text = true,
                 _ => return Err(unsupported()),
             },
             // Official ExportAsFixedFormat (t462u, single-page Hello): display=all
@@ -2273,14 +2326,12 @@ pub(super) fn parse_pg_borders(
             _ => return Err(unsupported()),
         }
     }
-    if !offset_from_page {
-        return Err(unsupported());
-    }
     let mut out = PageBorders {
         top: None,
         left: None,
         bottom: None,
         right: None,
+        offset_from_text,
     };
     let mut seen = [false; 4];
     for side in el.element_children() {

@@ -518,6 +518,10 @@ pub(super) struct PageBorders {
     pub(super) left: Option<PageBorderSide>,
     pub(super) bottom: Option<PageBorderSide>,
     pub(super) right: Option<PageBorderSide>,
+    /// Official ExportAsFixedFormat (t575u): offsetFrom=text places the outer
+    /// edge at margin - space_eff - sz (space_eff = space_pt & 31). page keeps
+    /// outer at space_eff from the page edge.
+    pub(super) offset_from_text: bool,
 }
 
 /// Official inner left/right inset besides `space` when a left or right
@@ -1431,7 +1435,16 @@ pub(super) fn layout_document_sections(
         }
         if let Some(borders) = geom.page_borders {
             for page in &mut sect_pages {
-                push_page_border_rules(page, geom.page_w, geom.page_h, borders);
+                push_page_border_rules(
+                    page,
+                    geom.page_w,
+                    geom.page_h,
+                    geom.top,
+                    geom.left,
+                    geom.body_w,
+                    geom.body_h,
+                    borders,
+                )?;
             }
         }
         running_page_no = geom
