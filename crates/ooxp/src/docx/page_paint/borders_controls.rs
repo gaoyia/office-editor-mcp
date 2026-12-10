@@ -1487,10 +1487,11 @@ pub(super) fn paint_table(
         )?;
     }
 
-    // Official ExportAsFixedFormat (t575u): tcBorders tl2br|tr2bl solid paint as
-    // 1px strokes from inner grid corners (same 1px table-stroke contract as
-    // orthogonal edges). tblBorders diagonals are zero-px and never stored.
-    // Merged spans with diagonals stay NI (unmeasured).
+    // Official ExportAsFixedFormat (t575u/t578): tcBorders tl2br|tr2bl paint as
+    // 1px strokes from inner grid corners of the cell/merge span (solid and
+    // dash cycles). tblBorders diagonals are zero-px and never stored.
+    // Official (t578): vMerge/gridSpan diagonals use the full merge outer
+    // corners (merge-v/merge-h Hello PDFs).
     for r in 0..n_rows {
         for c in 0..n_cols {
             let Some(Some(sides)) = tbl.cell_borders.get(r).and_then(|row| row.get(c)) else {
@@ -1502,10 +1503,11 @@ pub(super) fn paint_table(
                 continue;
             }
             let (r0, c0, r1, c1) = cell_diag_span(&tbl.merges, r, c);
-            if r1.saturating_sub(r0) != 1 || c1.saturating_sub(c0) != 1 {
-                return Err(unsupported());
+            // Only the merge origin cell stores diagonals; skip continue cells.
+            if r0 != r || c0 != c {
+                continue;
             }
-            if c1 >= xs.len() || r1 >= ys.len() {
+            if c1 >= xs.len() || r1 >= ys.len() || r1 <= r0 || c1 <= c0 {
                 return Err(unsupported());
             }
             // Inner corners: one pixel inside the grid lines that carry the
@@ -1518,11 +1520,80 @@ pub(super) fn paint_table(
                 return Err(unsupported());
             }
             if let Some(edge) = tl {
-                dline_rgb(rgb, page_w, page_h, x0, y0, x1, y1, edge.color)?;
+                paint_table_diag(rgb, page_w, page_h, x0, y0, x1, y1, edge, dpi)?;
             }
             if let Some(edge) = tr {
-                dline_rgb(rgb, page_w, page_h, x1, y0, x0, y1, edge.color)?;
+                paint_table_diag(rgb, page_w, page_h, x1, y0, x0, y1, edge, dpi)?;
             }
+        }
+    }
+    Ok(())
+}
+
+
+fn paint_table_diag(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    edge: BorderEdge,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let Some(cycle) = page_bdr_dash_cycle(edge.kind) else {
+        return dline_rgb(rgb, page_w, page_h, x0, y0, x1, y1, edge.color);
+    };
+    // Official (t578): dashed/dotted diagonals share solid endpoints. Keep the
+    // 1px table-stroke contract; walk Bresenham with run-bdr dash × sz_twip.
+    let th = edge.sz_twip.max(1);
+    let dx = (x1 - x0).abs();
+    let dy = (y1 - y0).abs();
+    let sx = if x0 < x1 { 1 } else if x0 > x1 { -1 } else { 0 };
+    let sy = if y0 < y1 { 1 } else if y0 > y1 { -1 } else { 0 };
+    let mut x = x0;
+    let mut y = y0;
+    let mut err = dx - dy;
+    let mut phase = 0usize;
+    let mut remain = 0i32;
+    let mut on = true;
+    let mut first = true;
+    loop {
+        if remain <= 0 {
+            let (on_u, off_u) = cycle[phase % cycle.len()];
+            if first || !on {
+                // start or resume with an ON segment
+                let on_twip = on_u.saturating_mul(th).max(1);
+                remain = i64::from(twip_px_unclamped(on_twip, dpi)?).max(1) as i32;
+                on = true;
+                first = false;
+            } else {
+                // finished ON → OFF, then advance phase
+                let off_twip = off_u.saturating_mul(th);
+                remain = i64::from(twip_px_unclamped(off_twip, dpi)?) as i32;
+                on = false;
+                phase = phase.saturating_add(1);
+                if remain <= 0 {
+                    continue;
+                }
+            }
+        }
+        if on {
+            dline_rgb(rgb, page_w, page_h, x, y, x, y, edge.color)?;
+        }
+        remain -= 1;
+        if x == x1 && y == y1 {
+            break;
+        }
+        let e2 = err * 2;
+        if e2 > -dy {
+            err -= dy;
+            x += sx;
+        }
+        if e2 < dx {
+            err += dx;
+            y += sy;
         }
     }
     Ok(())

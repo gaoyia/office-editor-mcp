@@ -2988,9 +2988,13 @@ pub(super) fn parse_cell_borders(
             "tl2br" => {
                 if !tc_border_none_sz0_inherit(c) {
                     let edge = parse_border_edge(c, theme)?;
-                    if edge.shadow || (edge.on && edge.kind != RunBorderKind::Solid) {
-                        // Only solid 1px table-stroke diagonals measured (t575u).
-                        // shadow on diagonals unmeasured → NI.
+                    // Official (t575u/t578): solid + dash-family diagonals paint;
+                    // compound/threeD/shadow on diagonals stay NI.
+                    if edge.shadow
+                        || (edge.on
+                            && super::borders_controls::page_bdr_dash_cycle(edge.kind).is_none()
+                            && edge.kind != RunBorderKind::Solid)
+                    {
                         return Err(unsupported());
                     }
                     sides.tl2br = Some(edge);
@@ -2999,7 +3003,11 @@ pub(super) fn parse_cell_borders(
             "tr2bl" => {
                 if !tc_border_none_sz0_inherit(c) {
                     let edge = parse_border_edge(c, theme)?;
-                    if edge.shadow || (edge.on && edge.kind != RunBorderKind::Solid) {
+                    if edge.shadow
+                        || (edge.on
+                            && super::borders_controls::page_bdr_dash_cycle(edge.kind).is_none()
+                            && edge.kind != RunBorderKind::Solid)
+                    {
                         return Err(unsupported());
                     }
                     sides.tr2bl = Some(edge);
