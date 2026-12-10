@@ -347,6 +347,7 @@ pub(super) fn parse_plain_table(
     let mut style_id: Option<String> = None;
     let mut look = TableLook::word_default();
     let mut saw_look = false;
+    let mut cell_spacing_dxa: Option<i64> = None;
     let mut rows: Vec<PendingRowBuild> = Vec::new();
 
     for child in tbl.element_children() {
@@ -449,31 +450,36 @@ pub(super) fn parse_plain_table(
                             // 用 style_id 之后的 direct_fill。
                         }
                         "tblCaption" | "tblDescription" => {}
-                        // Official (t517/t520/t546): tblCellSpacing w=0 type=nil|auto
-                        // ≡ omitted on short one-cell Hello. type=dxa @0 paints a
-                        // taller cell (h 41 vs 37 @96) → stay NI; do not invent.
+                        // Official (t517/t520/t546/t578): tblCellSpacing w=0
+                        // type=nil|auto ≡ omitted. type=dxa w>=0 on 1-cell Hello
+                        // (t578 matrix sz 4/8/12/24 × w 0/20/40/80): width+4w,
+                        // height+4w+2*outer_sz; content top+2w+sz, left+2w+sz/2.
+                        // Multi-cell dxa unmeasured → NI.
                         "tblCellSpacing" => {
                             if p.element_children().next().is_some() {
                                 return Err(unsupported());
                             }
                             let mut saw_w = false;
                             let mut saw_ty = false;
+                            let mut w_val = 0i64;
+                            let mut ty = String::new();
                             for (name, value) in p.attrs.iter() {
                                 match local_of(name) {
                                     "w" => {
                                         if saw_w {
                                             return Err(unsupported());
                                         }
-                                        let n: i64 = value.parse().map_err(|_| unsupported())?;
-                                        if n != 0 {
+                                        w_val = value.parse().map_err(|_| unsupported())?;
+                                        if w_val < 0 {
                                             return Err(unsupported());
                                         }
                                         saw_w = true;
                                     }
                                     "type" => {
-                                        if saw_ty || !matches!(value.as_str(), "nil" | "auto") {
+                                        if saw_ty {
                                             return Err(unsupported());
                                         }
+                                        ty = value.to_string();
                                         saw_ty = true;
                                     }
                                     _ => return Err(unsupported()),
@@ -481,6 +487,15 @@ pub(super) fn parse_plain_table(
                             }
                             if !(saw_w && saw_ty) {
                                 return Err(unsupported());
+                            }
+                            match ty.as_str() {
+                                "nil" | "auto" => {
+                                    if w_val != 0 {
+                                        return Err(unsupported());
+                                    }
+                                }
+                                "dxa" => cell_spacing_dxa = Some(w_val),
+                                _ => return Err(unsupported()),
                             }
                         }
                         "tblOverlap" => {
@@ -609,6 +624,35 @@ pub(super) fn parse_plain_table(
         cell_borders[m.r0][m.c0] = cell.borders;
     }
     let jc = resolve_table_jc(tbl_jc, &rows)?;
+    // Official (t578): dxa cell spacing locked on 1-cell only.
+    if cell_spacing_dxa.is_some() {
+        if n_rows != 1 || n_cols != 1 || rows[0].cells.len() != 1 {
+            return Err(unsupported());
+        }
+        let outer = [borders.top, borders.left, borders.bottom, borders.right];
+        if !outer.iter().all(|e| e.on) {
+            return Err(unsupported());
+        }
+        let sz = borders.top.sz_twip.max(1);
+        if !outer.iter().all(|e| e.sz_twip == borders.top.sz_twip) {
+            return Err(unsupported());
+        }
+        let w = cell_spacing_dxa.unwrap_or(0);
+        // width +4w; height via margins +4w+2*sz; left +2w+sz/2; top +2w+sz.
+        if let Some(c0) = col_widths.get_mut(0) {
+            *c0 = c0.saturating_add(w.saturating_mul(4));
+        }
+        margin_top = margin_top
+            .saturating_add(w.saturating_mul(2))
+            .saturating_add(sz);
+        margin_bottom = margin_bottom
+            .saturating_add(w.saturating_mul(2))
+            .saturating_add(sz);
+        margin_left = margin_left
+            .saturating_add(w.saturating_mul(2))
+            .saturating_add(sz / 2);
+        margin_right = margin_right.saturating_add(w.saturating_mul(2));
+    }
     Ok(PendingTable {
         indent_twip: indent,
         width_pct,
@@ -618,6 +662,7 @@ pub(super) fn parse_plain_table(
         margin_left,
         margin_bottom,
         margin_right,
+        cell_spacing_dxa,
         rows,
         fills,
         borders,

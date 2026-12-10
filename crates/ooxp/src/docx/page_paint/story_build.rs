@@ -386,6 +386,7 @@ pub(super) fn resolve_table(table: &PendingTable, ctx: &FieldCtx) -> Result<Pend
         margin_left: table.margin_left,
         margin_bottom: table.margin_bottom,
         margin_right: table.margin_right,
+        cell_spacing_dxa: table.cell_spacing_dxa,
         rows,
         fills: table.fills.clone(),
         borders: table.borders,
