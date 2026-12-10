@@ -1992,13 +1992,23 @@ fn stroke_arc_run_annulus(
     // inner=ceil(s/2), and +1 edge_pad on w/h when outset==0 so 1px outer ink
     // reaches the path pixel on +x/+y. Do not add pad to the continuous radius
     // (that pushed TR ymin to 95).
+    // Official filled roundRect 3px (t569u): H/V mid-span is a centered sw band
+    // (path +/- floor(sw/2)), but floor/ceil on the bare path radius centers the arc
+    // ring at R-0.5 for odd sw. Keep floor/ceil (1px/2px/hollow locks); bump the
+    // fitted radius by +0.5 only for odd sw>=3 so outer/inner land at R +/- sw/2.
+    // Distinct from rejected floor/floor, outset=2/inset=1, and sw==3 soften.
     let s = f64::from(sw);
     let outset = (s * 0.5).floor() as i32;
     let inset = (s * 0.5).ceil() as i32;
-    let left = (cx - radius).round() as i32;
-    let top = (cy - radius).round() as i32;
-    let right = (cx + radius).round() as i32;
-    let bottom = (cy + radius).round() as i32;
+    let radius_box = if sw >= 3 && (sw & 1) == 1 {
+        radius + 0.5
+    } else {
+        radius
+    };
+    let left = (cx - radius_box).round() as i32;
+    let top = (cy - radius_box).round() as i32;
+    let right = (cx + radius_box).round() as i32;
+    let bottom = (cy + radius_box).round() as i32;
     let edge_pad = if outset == 0 && inset > 0 { 1 } else { 0 };
     let ox = left - outset;
     let oy = top - outset;
