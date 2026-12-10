@@ -2014,7 +2014,12 @@ fn stroke_arc_run_annulus(
                 Some(map) => cover_at(map, px, py),
                 None => 0,
             };
-            let cov = grown.saturating_sub(hole);
+            let mut cov = grown.saturating_sub(hole);
+            // Official 96dpi hollow 1px arcs (t562u): same diagonal soften as
+            // hollow ellipse rings — GDI FillEllipse is dark on diagonal normals.
+            if sw == 1 && cov > 0 {
+                cov = soften_ellipse_diag_cov(cov, px, py, cx, cy, radius, radius);
+            }
             if cov > 0 {
                 blend(rgb, width, height, px, py, color, cov);
             }
