@@ -446,6 +446,23 @@ pub(super) fn unwrap_block_markup(el: &Element) -> Result<Option<Vec<&Element>>,
             let _ = block_track_paragraphs(el)?;
             Vec::new()
         }
+        // Official (t580): block customXml uri+element wrapping p ≡ omitted
+        // Hello @96 (0-px). Reuse inline uri-optional accept; skip empty pr.
+        "customXml" => {
+            accept_named_wrapper_uri_optional(el)?;
+            let mut out = Vec::new();
+            for child in el.element_children() {
+                if child.local_name() == "customXmlPr" {
+                    accept_wrapper_pr(child)?;
+                } else {
+                    out.push(child);
+                }
+            }
+            if out.is_empty() {
+                return Err(unsupported());
+            }
+            out
+        }
         _ => return Ok(None),
     }))
 }
