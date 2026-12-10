@@ -1731,10 +1731,14 @@ fn stroke_diagonal_device_neg(
     // sim of a 1px stroke shifted (+0.5,+0.5) matches official; diamond edges
     // follow sx - m*sy with sx~0.54, sy~0.63). H/V device rows are unchanged.
     let (q0, q1) = if sw == 1 {
-        ((p0.0 + 0.5, p0.1 + 0.5), (p1.0 + 0.5, p1.1 + 0.5))
+        (
+            (p0.0 + DIAG_SHIFT_X_1PX, p0.1 + DIAG_SHIFT_Y_1PX),
+            (p1.0 + DIAG_SHIFT_X_1PX, p1.1 + DIAG_SHIFT_Y_1PX),
+        )
     } else {
         (p0, p1)
     };
+    let steep = dy.abs() >= dx.abs();
     for py in min_y..=max_y {
         if py < outer_y {
             continue;
@@ -1743,12 +1747,81 @@ fn stroke_diagonal_device_neg(
             if px < outer_x {
                 continue;
             }
-            let cov = segment_cover(px, py, q0, q1, len, half, LineCapKind::Flat);
+            let cov = if sw == 1 {
+                // Axis-minor band: unit thickness measured along the minor axis
+                // (x for steep edges, y for shallow edges), clipped to the
+                // segment extent along the major axis. Coverage = exact pixel
+                // area inside the band.
+                let c = axis_minor_band_cover(px, py, q0, q1, steep);
+                (c * 255.0).round().clamp(0.0, 255.0) as u8
+            } else {
+                segment_cover(px, py, q0, q1, len, half, LineCapKind::Flat)
+            };
             if cov > 0 {
                 blend(rgb, width, height, px, py, color, cov);
             }
         }
     }
+}
+
+/// Official 96dpi polygon diagonals (t560u): each scanline crossing a 1px
+/// diagonal carries ~1.00px of ink when summed along the minor axis (x for
+/// steep, y for shallow), on parallelogram / trapezoid / hexagon / diamond /
+/// triangle / octagon / chevron and the snipRoundRect TR snip. Centroid fits
+/// offset_x = sx - (dx/dy)*sy give sx~0.53..0.55, sy~0.62..0.63.
+const DIAG_SHIFT_X_1PX: f64 = 0.53;
+const DIAG_SHIFT_Y_1PX: f64 = 0.625;
+
+fn ovl_1d(a: f64, b: f64, c: f64, d: f64) -> f64 {
+    (b.min(d) - a.max(c)).max(0.0)
+}
+
+fn axis_minor_band_cover(px: i32, py: i32, a: (f64, f64), b: (f64, f64), steep: bool) -> f64 {
+    let (maj_a, min_a, maj_b, min_b, pix_maj, pix_min) = if steep {
+        (a.1, a.0, b.1, b.0, py as f64, px as f64)
+    } else {
+        (a.0, a.1, b.0, b.1, px as f64, py as f64)
+    };
+    let dmaj = maj_b - maj_a;
+    if dmaj.abs() < 1e-12 {
+        return 0.0;
+    }
+    let m = (min_b - min_a) / dmaj;
+    let s0 = maj_a.min(maj_b);
+    let s1 = maj_a.max(maj_b);
+    let lo = pix_maj.max(s0);
+    let hi = (pix_maj + 1.0).min(s1);
+    if hi <= lo {
+        return 0.0;
+    }
+    let c_at = |s: f64| min_a + m * (s - maj_a);
+    let plo = pix_min;
+    let phi = pix_min + 1.0;
+    let mut bps = [0.0f64; 6];
+    let mut n = 0usize;
+    bps[n] = lo;
+    n += 1;
+    bps[n] = hi;
+    n += 1;
+    if m.abs() > 1e-12 {
+        for edge in [plo, phi] {
+            for off in [-0.5f64, 0.5f64] {
+                let s = (edge - off - (min_a - m * maj_a)) / m;
+                if s > lo && s < hi {
+                    bps[n] = s;
+                    n += 1;
+                }
+            }
+        }
+    }
+    let bps = &mut bps[..n];
+    bps.sort_by(|x, y| x.partial_cmp(y).unwrap());
+    let mut tot = 0.0;
+    for w in bps.windows(2) {
+        let c = c_at(0.5 * (w[0] + w[1]));
+        tot += ovl_1d(plo, phi, c - 0.5, c + 0.5) * (w[1] - w[0]);
+    }
+    tot.min(1.0)
 }
 
 /// Paint a polyline arc run as a circular annulus (outer-inner coverage).
