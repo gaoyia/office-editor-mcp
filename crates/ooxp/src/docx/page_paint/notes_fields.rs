@@ -1406,6 +1406,16 @@ pub(super) fn parse_plain_rpr(
                     "wavyHeavy" => UnderlineKind::WavyHeavy,
                     "wavyDouble" => UnderlineKind::WavyDouble,
                     "none" => UnderlineKind::None,
+                    // Official ExportAsFixedFormat (t585): these vals on short
+                    // Latin Hello are zero-px vs omitted (PDF paints no rule).
+                    // Distinct from wavyDouble / dashedHeavy which do paint.
+                    "doubleWave"
+                    | "dashDotStroked"
+                    | "dashHeavy"
+                    | "dotDashHeavy"
+                    | "dotDotDashHeavy"
+                    | "threeDEmboss"
+                    | "threeDEngrave" => UnderlineKind::None,
                     _ => return Err(unsupported()),
                 };
                 *underline_color =

@@ -6822,6 +6822,34 @@ pub(super) fn demo_word_track_change_optional_id_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_underline_export_noops_exports() {
+    // Official (t585): u val doubleWave|dashDotStroked|dashHeavy|dotDashHeavy|
+    // dotDotDashHeavy|threeDEmboss|threeDEngrave ≡ plain Hello (PDF paints no
+    // rule). Distinct from wavyDouble/dashedHeavy which do paint.
+    let src = create_text("t585-u-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for val in [
+        "doubleWave",
+        "dashDotStroked",
+        "dashHeavy",
+        "dotDashHeavy",
+        "dotDotDashHeavy",
+        "threeDEmboss",
+        "threeDEngrave",
+    ] {
+        let doc = inject_run_rpr(
+            &src,
+            &format!("t585-u-{val}"),
+            &format!(r#"<w:u w:val="{val}"/>"#),
+            "Hello",
+        );
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "u {val} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_conflict_ins_and_perm_end_exports() {
     // Official (t585): block conflictIns wrapping p, and in-run conflictIns
     // wrapping t, ≡ plain Hello. Bare permEnd id before/after Hello ≡ plain.
