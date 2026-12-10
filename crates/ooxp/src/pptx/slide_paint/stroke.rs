@@ -1586,8 +1586,102 @@ fn stroke_closed_polyline_device_neg(
             }
         }
     }
+    // Official diamond/hexagon 1px (t558u): Flat diagonals leave the +x/+y tip
+    // short (xmax 479 vs 480) because t>1 rejects the path vertex pixel.
+    // Round caps would refill snip y=95. Paint small vertex discs clipped to
+    // the closed path's device-neg outer box instead.
+    stroke_closed_vertex_discs(rgb, width, height, pts, sw, color);
 }
 
+
+
+/// Vertex discs for closed hollow strokes: cover the path tip pixel that Flat
+/// diagonals miss on +x/+y, without painting above/left of device-neg outer.
+/// Only diagonal–diagonal joints (diamond/hexagon tips). H/V or arc joints stay
+/// on their own paths — discs there thickened round1Rect corner AA (t558u).
+fn stroke_closed_vertex_discs(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    pts: &[(f64, f64)],
+    sw: i32,
+    color: [u8; 3],
+) {
+    if pts.len() < 3 || sw <= 0 {
+        return;
+    }
+    let half = f64::from(sw) * 0.5;
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for &(x, y) in pts {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    let outer_min_x = min_x.round() as i32 - (sw - 1);
+    let outer_min_y = min_y.round() as i32 - (sw - 1);
+    let outer_max_x = max_x.round() as i32;
+    let outer_max_y = max_y.round() as i32;
+    let pad = half + 1.0;
+    let n = if pts.first() == pts.last() {
+        pts.len() - 1
+    } else {
+        pts.len()
+    };
+    if n < 3 {
+        return;
+    }
+    let is_diag = |a: (f64, f64), b: (f64, f64)| {
+        let dx = (b.0 - a.0).abs();
+        let dy = (b.1 - a.1).abs();
+        dx > 1e-6 && dy > 1e-6
+    };
+    let mut seen: Vec<(i32, i32)> = Vec::new();
+    for i in 0..n {
+        let prev = pts[(i + n - 1) % n];
+        let cur = pts[i];
+        let next = pts[(i + 1) % n];
+        if !is_diag(prev, cur) || !is_diag(cur, next) {
+            continue;
+        }
+        // Skip arc samples / edge joins; only path AABB tips (diamond right, etc.).
+        let on_extreme = (cur.0 - max_x).abs() <= 1e-6
+            || (cur.0 - min_x).abs() <= 1e-6
+            || (cur.1 - max_y).abs() <= 1e-6
+            || (cur.1 - min_y).abs() <= 1e-6;
+        if !on_extreme {
+            continue;
+        }
+        let (x, y) = cur;
+        let key = (x.round() as i32, y.round() as i32);
+        if seen.iter().any(|k| *k == key) {
+            continue;
+        }
+        seen.push(key);
+        let min_px = (x - pad).floor() as i32;
+        let min_py = (y - pad).floor() as i32;
+        let max_px = (x + pad).ceil() as i32;
+        let max_py = (y + pad).ceil() as i32;
+        for py in min_py..=max_py {
+            if py < outer_min_y || py > outer_max_y {
+                continue;
+            }
+            for px in min_px..=max_px {
+                if px < outer_min_x || px > outer_max_x {
+                    continue;
+                }
+                let dist = (px as f64 + 0.5 - x).hypot(py as f64 + 0.5 - y);
+                let cov = aa_cover(half, dist);
+                if cov > 0 {
+                    blend(rgb, width, height, px, py, color, cov);
+                }
+            }
+        }
+    }
+}
 
 /// Straight diagonal for closed hollow strokes: Flat caps, outer extent matches
 /// H/V device-neg (not above/left of path_min-(sw-1)). Official snipRoundRect
