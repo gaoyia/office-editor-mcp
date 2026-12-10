@@ -1726,6 +1726,15 @@ fn stroke_diagonal_device_neg(
     let max_y = (p0.1.max(p1.1) + pad).ceil() as i32;
     let outer_x = p0.0.min(p1.0).round() as i32 - (sw - 1);
     let outer_y = p0.1.min(p1.1).round() as i32 - (sw - 1);
+    // Official 96dpi polygon diagonals (t560u): centroid of the official 1px
+    // diagonal sits +0.5px in x and y from the path (parallelogram/trapezoid
+    // sim of a 1px stroke shifted (+0.5,+0.5) matches official; diamond edges
+    // follow sx - m*sy with sx~0.54, sy~0.63). H/V device rows are unchanged.
+    let (q0, q1) = if sw == 1 {
+        ((p0.0 + 0.5, p0.1 + 0.5), (p1.0 + 0.5, p1.1 + 0.5))
+    } else {
+        (p0, p1)
+    };
     for py in min_y..=max_y {
         if py < outer_y {
             continue;
@@ -1734,7 +1743,7 @@ fn stroke_diagonal_device_neg(
             if px < outer_x {
                 continue;
             }
-            let cov = segment_cover(px, py, p0, p1, len, half, LineCapKind::Flat);
+            let cov = segment_cover(px, py, q0, q1, len, half, LineCapKind::Flat);
             if cov > 0 {
                 blend(rgb, width, height, px, py, color, cov);
             }
