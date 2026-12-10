@@ -671,36 +671,26 @@ pub(super) fn parse_plain_table(
     })
 }
 
-/// Official (t552/t563u): trPr jc center|right ≡ tblPr jc on a short one-row
-/// Hello table (zero-px). both|distribute map to left at parse. Conflicting
-/// tblPr vs trPr, or mixed row jc, stay NI.
+/// Official (t552/t563u/t579): first-row trPr jc packs the whole table.
+/// center|right|left|end apply; both|distribute map to left at parse.
+/// First-row trPr overrides tblPr on conflict (incl. explicit left).
+/// Later-row jc alone does not move the table (t579 row2-only center ≡ left).
 pub(super) fn resolve_table_jc(
     tbl_jc: Option<AlignPara>,
     rows: &[PendingRowBuild],
 ) -> Result<Option<AlignPara>, Error> {
-    let mut row_jc: Option<AlignPara> = None;
-    for row in rows {
-        let Some(jc) = row.jc else {
-            continue;
-        };
-        match row_jc {
-            None => row_jc = Some(jc),
-            Some(prev) if prev == jc => {}
-            Some(_) => return Err(unsupported()),
-        }
-    }
-    match (tbl_jc, row_jc) {
-        (None, r) => Ok(r),
+    let first_row_jc = rows.first().and_then(|r| r.jc);
+    match (tbl_jc, first_row_jc) {
+        (_, Some(r)) => Ok(Some(r)),
         (t, None) => Ok(t),
-        (Some(a), Some(b)) if a == b => Ok(Some(a)),
-        _ => Err(unsupported()),
     }
 }
 
 #[derive(Clone)]
 pub(super) struct PendingRowBuild {
     pub(super) height: RowHeight,
-    /// Official trPr jc. left|start|both|distribute no-op; center|right ≡ tblPr jc (t552/t563u).
+    /// Official first-row trPr jc (t552/t563u/t579). left|center|right pack;
+    /// both|distribute ≡ left. Overrides tblPr when present on row 0.
     pub(super) jc: Option<AlignPara>,
     pub(super) cells: Vec<PendingCellBuild>,
 }
@@ -794,9 +784,8 @@ pub(super) fn parse_plain_row(
                                     AlignPara::Both | AlignPara::Distribute => AlignPara::Left,
                                     other => other,
                                 };
-                                if !matches!(jc, AlignPara::Left) {
-                                    row_jc = Some(jc);
-                                }
+                                // Official (t579): explicit left overrides tblPr right.
+                                row_jc = Some(jc);
                             }
                             if !seen {
                                 return Err(unsupported());
