@@ -2398,6 +2398,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
     let mut shadow = false;
                 let mut run_bdr = None;
     let mut pair_kern = false;
+    let mut fit_text_twip = None;
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -2427,6 +2428,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         &mut shadow,
         &mut run_bdr,
         &mut pair_kern,
+        &mut fit_text_twip,
         None,
     )?;
     if caps

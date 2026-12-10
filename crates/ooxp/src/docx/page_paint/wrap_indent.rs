@@ -751,6 +751,9 @@ pub(super) struct PendingText {
     pub(super) char_spacing_twip: i64,
     /// Official w:kern in 1..=sz: GetKerningPairs pair advances.
     pub(super) pair_kern: bool,
+    /// Official w:fitText val>0 twips: equal inter-char gaps fill this width.
+    /// None / Some(0) ≡ omitted. Compress (natural > val) stays NI at place.
+    pub(super) fit_text_twip: Option<i64>,
     pub(super) has_no_break_hyphen: bool,
     pub(super) has_soft_hyphen: bool,
     pub(super) vert_align: VertAlign,
@@ -1042,6 +1045,8 @@ pub(super) enum InlinePart {
         char_spacing_twip: i64,
         /// Official w:kern in 1..=sz: GetKerningPairs pair advances.
         pair_kern: bool,
+        /// Official w:fitText val>0 twips; None ≡ omitted.
+        fit_text_twip: Option<i64>,
         has_no_break_hyphen: bool,
         has_soft_hyphen: bool,
         vert_align: VertAlign,
@@ -1636,6 +1641,7 @@ pub(super) fn paragraph_kind(
         if let Some(InlinePart::Text {
             char_spacing_twip,
             pair_kern,
+            fit_text_twip,
             has_no_break_hyphen,
             has_soft_hyphen,
             vert_align,
@@ -1646,6 +1652,7 @@ pub(super) fn paragraph_kind(
         {
             if *char_spacing_twip != 0
                 || *pair_kern
+                || fit_text_twip.is_some()
                 || *has_no_break_hyphen
                 || *has_soft_hyphen
                 || *vert_align != VertAlign::Baseline
@@ -1693,6 +1700,7 @@ pub(super) fn paragraph_kind(
                 fonts_set,
                 char_spacing_twip,
                 pair_kern,
+                fit_text_twip,
                 has_no_break_hyphen,
                 has_soft_hyphen,
                 line_sz,
@@ -1794,6 +1802,7 @@ pub(super) fn paragraph_kind(
                     super_script: false,
                     char_spacing_twip,
                     pair_kern,
+                    fit_text_twip,
                     has_no_break_hyphen,
                     has_soft_hyphen,
                     vert_align,
@@ -1898,6 +1907,7 @@ pub(super) fn paragraph_kind(
             InlinePart::Text {
                 char_spacing_twip,
                 pair_kern,
+                fit_text_twip: None,
                 w_scale_pct,
                 highlight,
                 underline,
@@ -1950,6 +1960,7 @@ pub(super) fn paragraph_kind(
                 w_scale_pct,
                 char_spacing_twip,
                 pair_kern,
+                fit_text_twip: None,
                 ..
             } if *w_scale_pct != 100 && *char_spacing_twip != 0
         )

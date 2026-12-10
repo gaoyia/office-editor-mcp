@@ -62,6 +62,7 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                     line_sz: *sz,
                     char_spacing_twip: 0,
                     pair_kern: false,
+                    fit_text_twip: None,
                     has_no_break_hyphen: false,
                     has_soft_hyphen: false,
                     vert_align: VertAlign::Baseline,
@@ -286,6 +287,7 @@ pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<
                         line_sz: *sz,
                         char_spacing_twip: 0,
                         pair_kern: false,
+                    fit_text_twip: None,
                         has_no_break_hyphen: false,
                         has_soft_hyphen: false,
                         vert_align: VertAlign::Baseline,
@@ -669,6 +671,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 line_sz,
                 char_spacing_twip,
                 pair_kern,
+                fit_text_twip,
                 has_no_break_hyphen,
                 has_soft_hyphen,
                 vert_align,
@@ -700,6 +703,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 line_sz: line_sz2,
                 char_spacing_twip: spacing2,
                 pair_kern: pair_kern2,
+                fit_text_twip: fit_text_twip2,
                 has_no_break_hyphen: nobr2,
                 has_soft_hyphen: soft2,
                 vert_align: vert_align2,
@@ -732,6 +736,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && line_sz == line_sz2
                 && char_spacing_twip == spacing2
                 && pair_kern == pair_kern2
+                && fit_text_twip == fit_text_twip2
                 && has_no_break_hyphen == nobr2
                 && has_soft_hyphen == soft2
                 && vert_align == vert_align2
@@ -787,6 +792,7 @@ pub(super) fn push_resolved_text(
     caps: bool,
     char_spacing_twip: i64,
     pair_kern: bool,
+    fit_text_twip: Option<i64>,
     has_no_break_hyphen: bool,
     has_soft_hyphen: bool,
     vert_align: VertAlign,
@@ -849,6 +855,29 @@ pub(super) fn push_resolved_text(
         // Official kern stacks with spacing/caps/scale/script/effects were not measured.
         return Err(unsupported());
     }
+    if fit_text_twip.is_some()
+        && (caps
+            || char_spacing_twip != 0
+            || pair_kern
+            || small_caps
+            || w_scale_pct != 100
+            || vert_align != VertAlign::Baseline
+            || has_no_break_hyphen
+            || has_soft_hyphen
+            || outline
+            || emboss
+            || imprint
+            || shadow
+            || run_bdr.is_some()
+            || highlight.is_some()
+            || underline != UnderlineKind::None
+            || strike != StrikeKind::None
+            || em != EmKind::None)
+    {
+        // Official fitText expand measured on plain single-run Latin only.
+        return Err(unsupported());
+    }
+
     if vert_align != VertAlign::Baseline && (caps || char_spacing_twip != 0) {
         // Official caps / spacing + Super/Sub measured at body sizes with
         // vertAlign script shift table. Unlisted body sizes stay NI.
@@ -1095,6 +1124,7 @@ pub(super) fn push_resolved_text(
         line_sz,
         char_spacing_twip,
         pair_kern,
+        fit_text_twip,
         has_no_break_hyphen,
         has_soft_hyphen,
         vert_align,
@@ -1190,6 +1220,7 @@ pub(super) fn push_small_caps_parts(
             line_sz: sz,
             char_spacing_twip: 0,
             pair_kern: false,
+                    fit_text_twip: None,
             has_no_break_hyphen: false,
             has_soft_hyphen: false,
             vert_align: part_align,
@@ -1294,6 +1325,7 @@ pub(super) fn emit_field_part(
             false,
             0,
             false,
+            None,
             false,
             false,
             VertAlign::Baseline,
@@ -1574,6 +1606,7 @@ pub(super) fn push_para_parts_with_fields(
                 let mut shadow = false;
                 let mut run_bdr = None;
     let mut pair_kern = false;
+    let mut fit_text_twip = None;
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
                 let mut pending_text = String::new();
@@ -1614,6 +1647,7 @@ pub(super) fn push_para_parts_with_fields(
                                     &mut shadow,
                                     &mut run_bdr,
                                     &mut pair_kern,
+                                    &mut fit_text_twip,
                                 )?;
                             }
                             parse_plain_rpr(
@@ -1645,6 +1679,7 @@ pub(super) fn push_para_parts_with_fields(
                                 &mut shadow,
                                 &mut run_bdr,
                                 &mut pair_kern,
+                                &mut fit_text_twip,
                                 Some((pkg, doc_part)),
                             )?;
                         }
@@ -1761,6 +1796,7 @@ pub(super) fn push_para_parts_with_fields(
                                     caps,
                                     spacing_twip,
                                     pair_kern,
+                                    fit_text_twip,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -1820,6 +1856,7 @@ pub(super) fn push_para_parts_with_fields(
                                     caps,
                                     spacing_twip,
                                     pair_kern,
+                                    fit_text_twip,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -1899,6 +1936,7 @@ pub(super) fn push_para_parts_with_fields(
                                     caps,
                                     spacing_twip,
                                     pair_kern,
+                                    fit_text_twip,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -1958,6 +1996,7 @@ pub(super) fn push_para_parts_with_fields(
                                     caps,
                                     spacing_twip,
                                     pair_kern,
+                                    fit_text_twip,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -2000,6 +2039,7 @@ pub(super) fn push_para_parts_with_fields(
                                     caps,
                                     spacing_twip,
                                     pair_kern,
+                                    fit_text_twip,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -2048,6 +2088,7 @@ pub(super) fn push_para_parts_with_fields(
                                     caps,
                                     spacing_twip,
                                     pair_kern,
+                                    fit_text_twip,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -2278,6 +2319,7 @@ pub(super) fn push_para_parts_with_fields(
                                     caps,
                                     spacing_twip,
                                     pair_kern,
+                                    fit_text_twip,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -2319,6 +2361,7 @@ pub(super) fn push_para_parts_with_fields(
                                 false,
                                 0,
                                 false,
+                                None,
                                 false,
                                 false,
                                 VertAlign::Baseline,
@@ -2427,6 +2470,7 @@ pub(super) fn push_para_parts_with_fields(
                         caps,
                         spacing_twip,
                         pair_kern,
+                        fit_text_twip,
                         has_no_break_hyphen,
                         has_soft_hyphen,
                         vert_align,
@@ -2494,6 +2538,7 @@ pub(super) fn push_run_parts(
     let mut shadow = false;
                 let mut run_bdr = None;
     let mut pair_kern = false;
+    let mut fit_text_twip = None;
     let _has_no_break_hyphen = false;
     let _has_soft_hyphen = false;
     let mut pending_text = String::new();
@@ -2529,6 +2574,7 @@ pub(super) fn push_run_parts(
                 &mut shadow,
                 &mut run_bdr,
                 &mut pair_kern,
+                &mut fit_text_twip,
                 None,
             )?,
             "t" => {
@@ -2557,6 +2603,7 @@ pub(super) fn push_run_parts(
                             line_sz: sz,
                             char_spacing_twip: spacing_twip,
                             pair_kern,
+                            fit_text_twip,
                             has_no_break_hyphen: false,
                             has_soft_hyphen: false,
                             vert_align,
@@ -2619,6 +2666,7 @@ pub(super) fn push_run_parts(
                             line_sz: sz,
                             char_spacing_twip: spacing_twip,
                             pair_kern,
+                            fit_text_twip,
                             has_no_break_hyphen: false,
                             has_soft_hyphen: false,
                             vert_align,
@@ -2659,6 +2707,7 @@ pub(super) fn push_run_parts(
                     line_sz: sz,
                     char_spacing_twip: 0,
                     pair_kern: false,
+                    fit_text_twip: None,
                     has_no_break_hyphen: false,
                     has_soft_hyphen: false,
                     vert_align: VertAlign::Baseline,
@@ -2738,6 +2787,7 @@ pub(super) fn push_run_parts(
                 line_sz: sz,
                 char_spacing_twip: spacing_twip,
                 pair_kern,
+                fit_text_twip,
                 has_no_break_hyphen: false,
                 has_soft_hyphen: false,
                 vert_align,

@@ -3936,6 +3936,7 @@ pub(super) fn apply_char_style(
     shadow: &mut bool,
     run_bdr: &mut Option<RunBorder>,
     pair_kern: &mut bool,
+    fit_text_twip: &mut Option<i64>,
 ) -> Result<(), Error> {
     if paint_owned_rstyle(style_id) {
         return Ok(());
@@ -4002,6 +4003,7 @@ pub(super) fn apply_char_style(
                     shadow,
                     run_bdr,
                     pair_kern,
+                    fit_text_twip,
                 )?;
             }
             cur = None;
@@ -4040,6 +4042,7 @@ pub(super) fn apply_char_style(
             shadow,
             run_bdr,
             pair_kern,
+            fit_text_twip,
         )?;
     }
     Ok(())
@@ -4076,6 +4079,7 @@ pub(super) fn apply_char_style_definition(
     shadow: &mut bool,
     run_bdr: &mut Option<RunBorder>,
     pair_kern: &mut bool,
+    fit_text_twip: &mut Option<i64>,
 ) -> Result<(), Error> {
     for child in el.element_children() {
         match child.local_name() {
@@ -4115,6 +4119,7 @@ pub(super) fn apply_char_style_definition(
                     shadow,
                     run_bdr,
                     pair_kern,
+                    fit_text_twip,
                     Some((pkg, doc_part)),
                 )?;
                 // Official typo: character style highlight is a no-op
@@ -4320,6 +4325,7 @@ pub(super) fn apply_style_rpr(
     let mut shadow = false;
     let mut run_bdr = None;
     let mut pair_kern = false;
+    let mut fit_text_twip = None;
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -4349,6 +4355,7 @@ pub(super) fn apply_style_rpr(
         &mut shadow,
         &mut run_bdr,
         &mut pair_kern,
+        &mut fit_text_twip,
         theme,
     )?;
     // Official typo: paragraph style rPr highlight typo-identical to a body
@@ -4607,6 +4614,7 @@ pub(super) fn first_sdt_run_style(
     let mut shadow = false;
                 let mut run_bdr = None;
     let mut pair_kern = false;
+    let mut fit_text_twip = None;
     for child in content.element_children() {
         if child.local_name() != "r" {
             continue;
@@ -4642,6 +4650,7 @@ pub(super) fn first_sdt_run_style(
                     &mut shadow,
                     &mut run_bdr,
                     &mut pair_kern,
+                    &mut fit_text_twip,
                     None,
                 )?;
                 if vert_align != VertAlign::Baseline
@@ -4729,6 +4738,7 @@ pub(super) fn push_inline_picture_sdt(
                             let mut shadow = false;
                 let mut run_bdr = None;
     let mut pair_kern = false;
+    let mut fit_text_twip = None;
                             parse_plain_rpr(
                                 g,
                                 &mut sz,
@@ -4758,6 +4768,7 @@ pub(super) fn push_inline_picture_sdt(
                                 &mut shadow,
                                 &mut run_bdr,
                                 &mut pair_kern,
+                                &mut fit_text_twip,
                                 None,
                             )?;
                             if vert_align != VertAlign::Baseline

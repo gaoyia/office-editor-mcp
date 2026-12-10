@@ -1021,6 +1021,7 @@ pub(super) fn parse_plain_rpr(
     shadow: &mut bool,
     run_bdr: &mut Option<RunBorder>,
     pair_kern: &mut bool,
+    fit_text_twip: &mut Option<i64>,
     theme: Option<(&Package, &str)>,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
@@ -1554,25 +1555,30 @@ pub(super) fn parse_plain_rpr(
                 }
             }
             // Official (t503/t505): fitText val=0 (+ optional id) ≡ omitted.
-            // Non-zero / on packing is invent-blocked (stay NI).
+            // Official (t580): val>0 on a short single-run Latin line expands
+            // equal inter-char gaps to fill val twips (Distribute). Natural
+            // width > val compresses via font scale → stay NI. Single-char
+            // (no gaps) ≡ omitted. id groups unmeasured → one run only later.
             "fitText" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
                 let mut seen_val = false;
+                let mut n_val: i64 = 0;
                 for (name, value) in child.attrs.iter() {
                     match local_of(name) {
                         "val" => {
                             if seen_val {
                                 return Err(unsupported());
                             }
-                            let n: i64 = value.parse().map_err(|_| unsupported())?;
-                            if n != 0 {
+                            n_val = value.parse().map_err(|_| unsupported())?;
+                            if n_val < 0 {
                                 return Err(unsupported());
                             }
                             seen_val = true;
                         }
-                        // Official (t505): id present with val=0 ≡ omitted.
+                        // Official (t505/t580): id with val accepted; multi-run
+                        // same-id grouping stays NI at merge time.
                         "id" => {
                             let _: i64 = value.parse().map_err(|_| unsupported())?;
                         }
@@ -1581,6 +1587,13 @@ pub(super) fn parse_plain_rpr(
                 }
                 if !seen_val {
                     return Err(unsupported());
+                }
+                if n_val == 0 {
+                    // ≡ omitted
+                } else if fit_text_twip.is_some() && *fit_text_twip != Some(n_val) {
+                    return Err(unsupported());
+                } else {
+                    *fit_text_twip = Some(n_val);
                 }
             }
             // Official (t507): empty stylisticSets ≡ omitted on Latin Hello.
