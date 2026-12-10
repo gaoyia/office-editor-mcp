@@ -1049,6 +1049,8 @@ pub(super) fn parse_plain_rpr(
     let mut bold_cs: Option<bool> = None;
     let mut italic_cs: Option<bool> = None;
     let mut kern_thresh: Option<i64> = None;
+    // Official (t582): w14:textFill solidFill|noFill wins over w:color either order.
+    let mut text_fill_locks_color = false;
     for child in rpr.element_children() {
         match child.local_name() {
             "sz" => {
@@ -1064,8 +1066,10 @@ pub(super) fn parse_plain_rpr(
                 *fonts_set = true;
             }
             "color" => {
-                *color = parse_run_color(child, theme)?;
-                *color_set = true;
+                if !text_fill_locks_color {
+                    *color = parse_run_color(child, theme)?;
+                    *color_set = true;
+                }
             }
             "b" => {
                 *bold = parse_on_off(child, true)?;
@@ -1714,23 +1718,63 @@ pub(super) fn parse_plain_rpr(
                     *fit_text_twip = Some(n_val);
                 }
             }
-            // Official (t581): textFill with sole noFill child ≡ white text
-            // (0-px vs w:color FFFFFF on the default white page; keeps advance).
-            // solidFill / gradFill / other children stay NI.
+            // Official (t581/t582): textFill sole noFill ≡ white (keeps advance).
+            // Official (t582): sole solidFill/srgbClr @val=RRGGBB ≡ w:color same
+            // hex (0-px). textFill wins over w:color either order. schemeClr /
+            // gradFill / transforms stay NI.
             "textFill" => {
                 if !child.attrs.is_empty() {
                     return Err(unsupported());
                 }
                 let mut kids = child.element_children();
                 let fill = kids.next().ok_or_else(unsupported)?;
-                if kids.next().is_some() || fill.local_name() != "noFill" {
+                if kids.next().is_some() {
                     return Err(unsupported());
                 }
-                if fill.element_children().next().is_some() || !fill.attrs.is_empty() {
-                    return Err(unsupported());
+                match fill.local_name() {
+                    "noFill" => {
+                        if fill.element_children().next().is_some() || !fill.attrs.is_empty() {
+                            return Err(unsupported());
+                        }
+                        *color = [255, 255, 255];
+                        *color_set = true;
+                        text_fill_locks_color = true;
+                    }
+                    "solidFill" => {
+                        if !fill.attrs.is_empty() {
+                            return Err(unsupported());
+                        }
+                        let mut fkids = fill.element_children();
+                        let clr = fkids.next().ok_or_else(unsupported)?;
+                        if fkids.next().is_some() || clr.local_name() != "srgbClr" {
+                            return Err(unsupported());
+                        }
+                        if clr.element_children().next().is_some() {
+                            return Err(unsupported());
+                        }
+                        let mut saw_val = false;
+                        let mut rgb = [0u8; 3];
+                        for (name, value) in clr.attrs.iter() {
+                            if local_of(name) != "val" || saw_val || value.len() != 6 {
+                                return Err(unsupported());
+                            }
+                            let n = u32::from_str_radix(value, 16).map_err(|_| unsupported())?;
+                            rgb = [
+                                ((n >> 16) & 0xff) as u8,
+                                ((n >> 8) & 0xff) as u8,
+                                (n & 0xff) as u8,
+                            ];
+                            saw_val = true;
+                        }
+                        if !saw_val {
+                            return Err(unsupported());
+                        }
+                        *color = rgb;
+                        *color_set = true;
+                        text_fill_locks_color = true;
+                    }
+                    _ => return Err(unsupported()),
                 }
-                *color = [255, 255, 255];
-                *color_set = true;
             }
             // Official (t507): empty stylisticSets ≡ omitted on Latin Hello.
             // Official (t580): styleSet id (+ optional val 0|1) children also

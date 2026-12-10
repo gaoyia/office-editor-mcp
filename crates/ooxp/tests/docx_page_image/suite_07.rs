@@ -5499,8 +5499,9 @@ pub(super) fn demo_word_month_day_year_long_short_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_w14_textfill_nofill_exports() {
-    // Official (t581): w14:textFill/noFill ≡ w:color FFFFFF (keeps advance;
-    // not vanish). Alone ≡ empty. solidFill stays NI.
+    // Official (t581/t582): w14:textFill/noFill ≡ w:color FFFFFF (keeps advance;
+    // not vanish). Alone ≡ empty. solidFill/srgbClr ≡ w:color same hex; wins over
+    // w:color either order. schemeClr stays NI.
     let src = create_text("t581-tf-src", "Hello");
     let with_w14 = |tag: &str, edit: fn(&str) -> String| {
         rewrite_document_xml(&src, tag, |xml| {
@@ -5562,7 +5563,7 @@ pub(super) fn demo_word_w14_textfill_nofill_exports() {
     let (_, _, nofill_hw_rgb) = decode_png(&export(&nofill_hw, "page:1").unwrap());
     assert_eq!(nofill_hw_rgb, white_hw_rgb, "noFill+World ≡ white+World");
 
-    let solid = with_w14("t581-tf-solid-ni", |xml| {
+    let solid = with_w14("t582-tf-solid-red", |xml| {
         xml.replacen(
             "<w:t>Hello</w:t>",
             concat!(
@@ -5573,10 +5574,52 @@ pub(super) fn demo_word_w14_textfill_nofill_exports() {
             1,
         )
     });
+    let red = inject_run_rpr(&src, "t582-tf-color-red", r#"<w:color w:val="FF0000"/>"#, "Hello");
+    let (_, _, solid_rgb) = decode_png(&export(&solid, "page:1").unwrap());
+    let (_, _, red_rgb) = decode_png(&export(&red, "page:1").unwrap());
+    assert_eq!(solid_rgb, red_rgb, "textFill solidFill ≡ w:color");
+
+    let color_then_tf = with_w14("t582-tf-color-then", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            concat!(
+                r#"<w:rPr><w:color w:val="0000FF"/>"#,
+                r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textFill>"#,
+                r#"</w:rPr><w:t>Hello</w:t>"#,
+            ),
+            1,
+        )
+    });
+    let tf_then_color = with_w14("t582-tf-then-color", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            concat!(
+                r#"<w:rPr><w14:textFill><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textFill>"#,
+                r#"<w:color w:val="0000FF"/></w:rPr><w:t>Hello</w:t>"#,
+            ),
+            1,
+        )
+    });
+    let (_, _, ctf) = decode_png(&export(&color_then_tf, "page:1").unwrap());
+    let (_, _, tfc) = decode_png(&export(&tf_then_color, "page:1").unwrap());
+    assert_eq!(ctf, red_rgb, "color then textFill → red");
+    assert_eq!(tfc, red_rgb, "textFill then color → red");
+
+    let scheme = with_w14("t582-tf-scheme-ni", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            concat!(
+                r#"<w:rPr><w14:textFill>"#,
+                r#"<w14:solidFill><w14:schemeClr w14:val="accent1"/></w14:solidFill>"#,
+                r#"</w14:textFill></w:rPr><w:t>Hello</w:t>"#,
+            ),
+            1,
+        )
+    });
     assert_eq!(
-        export(&solid, "page:1").unwrap_err().code(),
+        export(&scheme, "page:1").unwrap_err().code(),
         ErrorCode::NotImplemented,
-        "textFill solidFill stays NI"
+        "textFill schemeClr stays NI"
     );
 }
 
