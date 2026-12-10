@@ -1507,6 +1507,7 @@ fn paint_styled_polyline(
 /// columns/rows that include the path pixel and extend toward -inf by (sw-1).
 /// Arc corners: circular annulus (no ellipse edge_pad). Non-arc diagonals
 /// (snip): Flat + same outer clip — Round caps painted above the top path.
+
 fn stroke_closed_polyline_device_neg(
     rgb: &mut [u8],
     width: u32,
@@ -1610,6 +1611,103 @@ fn stroke_closed_polyline_device_neg(
 }
 
 
+
+/// Official Slide.Export @96 filled roundRect solid 2|3|4px (OOX-9 / t561u):
+/// H/V edges are a centered device band on the rounded path pixel
+/// (path.round() - sw/2 .. path.round() + sw/2 - 1), not AA-centered fringe
+/// and not hollow device-neg (path-(sw-1)..path) which undershoots 3|4px.
+/// Arc corners reuse the same annulus as hollow (floor/ceil half).
+fn stroke_closed_polyline_device_center(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    pts: &[(f64, f64)],
+    sw: i32,
+    color: [u8; 3],
+) {
+    if pts.len() < 2 || sw <= 0 {
+        return;
+    }
+    let put = |rgb: &mut [u8], px: i32, py: i32| {
+        blend(rgb, width, height, px, py, color, 255);
+    };
+    let half = sw / 2;
+    let mut i = 0;
+    while i + 1 < pts.len() {
+        let (x0, y0) = pts[i];
+        let (x1, y1) = pts[i + 1];
+        let dx = (x1 - x0).abs();
+        let dy = (y1 - y0).abs();
+        if dx <= 1e-6 && dy > 1e-6 {
+            let x = x0.round() as i32;
+            let mut ya = y0.round() as i32;
+            let mut yb = y1.round() as i32;
+            if ya > yb {
+                std::mem::swap(&mut ya, &mut yb);
+            }
+            for py in ya..=yb {
+                for k in 0..sw {
+                    put(rgb, x - half + k, py);
+                }
+            }
+            i += 1;
+        } else if dy <= 1e-6 && dx > 1e-6 {
+            let y = y0.round() as i32;
+            let mut xa = x0.round() as i32;
+            let mut xb = x1.round() as i32;
+            if xa > xb {
+                std::mem::swap(&mut xa, &mut xb);
+            }
+            for px in xa..=xb {
+                for k in 0..sw {
+                    put(rgb, px, y - half + k);
+                }
+            }
+            i += 1;
+        } else {
+            let run_start = i;
+            i += 1;
+            while i + 1 < pts.len() {
+                let (ax, ay) = pts[i];
+                let (bx, by) = pts[i + 1];
+                let adx = (bx - ax).abs();
+                let ady = (by - ay).abs();
+                if (adx <= 1e-6 && ady > 1e-6) || (ady <= 1e-6 && adx > 1e-6) {
+                    break;
+                }
+                let (px, py) = pts[i - 1];
+                let ux = ax - px;
+                let uy = ay - py;
+                let vx = bx - ax;
+                let vy = by - ay;
+                let ul = (ux * ux + uy * uy).sqrt();
+                let vl = (vx * vx + vy * vy).sqrt();
+                if ul > 1e-9 && vl > 1e-9 {
+                    let cos = (ux * vx + uy * vy) / (ul * vl);
+                    if cos < 0.9 {
+                        break;
+                    }
+                }
+                i += 1;
+            }
+            let run = &pts[run_start..=i];
+            if !stroke_arc_run_annulus(rgb, width, height, run, sw, color) {
+                for w in run.windows(2) {
+                    // Fall back: keep diagonal AA; filled roundRect corners are arcs.
+                    stroke_diagonal_device_neg(
+                        rgb,
+                        width,
+                        height,
+                        w[0],
+                        w[1],
+                        sw,
+                        color,
+                    );
+                }
+            }
+        }
+    }
+}
 
 /// Vertex discs for closed hollow strokes: cover the path tip pixel that Flat
 /// diagonals miss on +x/+y, without painting above/left of device-neg outer.

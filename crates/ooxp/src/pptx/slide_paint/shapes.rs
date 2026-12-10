@@ -724,6 +724,19 @@ fn overlay_round_line(
                         if inset > 0.0 {
                             pts = inset_closed_polyline(&pts, inset);
                         }
+                        // Filled roundRect solid integer 2+px (OOX-9): official
+                        // H/V band is device-centered on path.round(), not AA
+                        // fringe from stroke_open_polyline.
+                        let sw_i = round.stroke_f.round() as i32;
+                        if style.exact_solid()
+                            && sw_i >= 2
+                            && (round.stroke_f - f64::from(sw_i)).abs() < 1e-6
+                        {
+                            stroke_closed_polyline_device_center(
+                                rgb, width, height, &pts, sw_i, color,
+                            );
+                            return Ok(());
+                        }
                         paint_styled_polyline(
                             rgb,
                             width,
