@@ -1119,8 +1119,11 @@ fn preset_polygon(prst: &str, w: f64, h: f64, geom: Option<&Element>) -> Option<
             vec![(0.0, 0.0), (x, 0.0), (w, h / 2.0), (x, h), (0.0, h)]
         }
         "chevron" => {
+            // Official @96 (t559u): top runs to w-ss*adj (xmax~360), not w*adj (~288).
+            // Same tip length as homePlate on ss.
             let adj = pin(av_val(geom, "adj", 50_000), 0, 100_000) as f64 / 100_000.0;
-            let x = (w * adj).min(w);
+            let tip = (ss * adj).min(w);
+            let x = w - tip;
             vec![
                 (0.0, 0.0),
                 (x, 0.0),
