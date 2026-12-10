@@ -2078,14 +2078,36 @@ pub(super) fn push_para_parts_with_fields(
                             if grandchild.element_children().next().is_some() {
                                 return Err(unsupported());
                             }
-                            if grandchild
-                                .attrs
-                                .iter()
-                                .any(|(name, _)| local_of(name) != "type")
-                            {
-                                return Err(unsupported());
+                            // Official (t580): w:clear none|left|right|all on a short
+                            // Latin Hello without floats is 0-px vs omitted clear
+                            // (ExportAsFixedFormat). Accept as no-op; float-clear
+                            // geometry stays unmeasured → not invented here.
+                            let mut typ = "";
+                            let mut saw_type = false;
+                            let mut saw_clear = false;
+                            for (name, value) in grandchild.attrs.iter() {
+                                match local_of(name) {
+                                    "type" => {
+                                        if saw_type {
+                                            return Err(unsupported());
+                                        }
+                                        saw_type = true;
+                                        typ = value.as_str();
+                                    }
+                                    "clear" => {
+                                        if saw_clear
+                                            || !matches!(
+                                                value.as_str(),
+                                                "none" | "left" | "right" | "all"
+                                            )
+                                        {
+                                            return Err(unsupported());
+                                        }
+                                        saw_clear = true;
+                                    }
+                                    _ => return Err(unsupported()),
+                                }
                             }
-                            let typ = grandchild.attr_local("type").unwrap_or("");
                             match typ {
                                 "" | "textWrapping" => pending_text.push('\n'),
                                 "page" => pending_text.push('\u{0c}'),
