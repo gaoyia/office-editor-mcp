@@ -3396,11 +3396,13 @@ pub(super) fn accept_fld_char_orphan(el: &Element) -> Result<(), Error> {
     }
 }
 
-/// Official ExportAsFixedFormat (t493/t495/t552/t554/t573): `ptab` left + margin|indent +
-/// none|dot|hyphen|underscore|middleDot ≡ omitted. center|right + margin|indent
-/// + leader=none: leading promotes paragraph jc; mid-run places the suffix at
-/// center|right of the body (prefix stays left). Non-none leaders fill the
-/// gap with the leader glyph at natural typo advances (t573 official locks).
+/// Official ExportAsFixedFormat (t493/t495/t552/t554/t573/t574): `ptab` left + margin|indent +
+/// none|dot|hyphen|underscore|middleDot|heavy ≡ omitted. center|right + margin|indent
+/// + leader=none|heavy: leading promotes paragraph jc; mid-run places the suffix at
+/// center|right of the body (prefix stays left). heavy ≡ none on official
+/// ExportAsFixedFormat (zero-px vs none @11/14/24 center|right|mid|left, t574).
+/// Other non-none leaders fill the gap with the leader glyph at natural typo
+/// advances (t573 official locks).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PtabLeader {
     None,
@@ -3446,6 +3448,7 @@ pub(super) fn parse_ptab(el: &Element) -> Result<PtabAction, Error> {
                     | Some("hyphen")
                     | Some("underscore")
                     | Some("middleDot")
+                    | Some("heavy")
             ) {
                 return Err(unsupported());
             }
@@ -3458,7 +3461,8 @@ pub(super) fn parse_ptab(el: &Element) -> Result<PtabAction, Error> {
                 AlignPara::Right
             };
             let leader = match leader {
-                Some("none") | None => PtabLeader::None,
+                // Official (t574): heavy ≡ none (zero-px vs none on ExportAsFixedFormat).
+                Some("none") | Some("heavy") | None => PtabLeader::None,
                 Some("dot") => PtabLeader::Dot,
                 Some("hyphen") => PtabLeader::Hyphen,
                 Some("underscore") => PtabLeader::Underscore,
