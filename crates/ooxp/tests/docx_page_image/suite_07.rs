@@ -5440,10 +5440,9 @@ pub(super) fn demo_word_pgnumtype_fmt_page_field_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_month_day_year_long_short_exports() {
-    // Official (t581/t582): month/day/year/monthLatin/yearLatin/dayOfWeek(+Latin/
-    // EastAsia/CS)/hour/minute/amPm/second/milliseconds/absolute/ordinal(+Text)/
-    // cardinalText/hex/ascii/ansi/eastAsia/cs bare|long|short beside Hello ≡ omitted
-    // (do not invent "today"/time/weekday).
+    // Official (t581/t582): date/time/dayOfWeek/number-form/script marks
+    // bare|long|short beside Hello ≡ omitted (do not invent today/time/numerals).
+    // Measured set includes yearMonth…dollarText and hAnsi/hint/rFonts.
     let src = create_text("t581-date-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     let cases = [
@@ -5477,6 +5476,16 @@ pub(super) fn demo_word_month_day_year_long_short_exports() {
         ("ansi-short", r#"<w:ansi w:val="short"/><w:t>Hello</w:t>"#),
         ("eastAsia-long", r#"<w:eastAsia w:val="long"/><w:t>Hello</w:t>"#),
         ("cs-short", r#"<w:cs w:val="short"/><w:t>Hello</w:t>"#),
+        ("yearMonth-long", r#"<w:yearMonth w:val="long"/><w:t>Hello</w:t>"#),
+        ("era-short", r#"<w:era w:val="short"/><w:t>Hello</w:t>"#),
+        ("chineseCounting-long", r#"<w:chineseCounting w:val="long"/><w:t>Hello</w:t>"#),
+        ("russianLower-short", r#"<w:russianLower w:val="short"/><w:t>Hello</w:t>"#),
+        ("numberInDash-long", r#"<w:numberInDash w:val="long"/><w:t>Hello</w:t>"#),
+        ("ideographZodiac-short", r#"<w:ideographZodiac w:val="short"/><w:t>Hello</w:t>"#),
+        ("bahtText-long", r#"<w:bahtText w:val="long"/><w:t>Hello</w:t>"#),
+        ("dollarText-short", r#"<w:dollarText w:val="short"/><w:t>Hello</w:t>"#),
+        ("hAnsi-long", r#"<w:hAnsi w:val="long"/><w:t>Hello</w:t>"#),
+        ("rFonts-short", r#"<w:rFonts w:val="short"/><w:t>Hello</w:t>"#),
     ];
     for (tag, to) in cases {
         let doc = rewrite_document_xml(&src, &format!("t582-{tag}"), |xml| {
