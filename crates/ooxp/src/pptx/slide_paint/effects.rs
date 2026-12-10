@@ -643,6 +643,24 @@ fn paint_geom_layers(
                     layers_cover(px, py, &fill_parts)
                 });
             }
+        } else if let Some(fill) = sp_pr.child_by_local("solidFill") {
+            // 半透明 solidFill 与渐变/图案一样走 rgba 混合，不再整页 NI。
+            let Some((color, alpha)) = solid_fill_rgba(pkg, part, fill) else {
+                return Err(unsupported());
+            };
+            for layer in layers {
+                if layer.fill == super::geom_path::FillShade::None {
+                    continue;
+                }
+                fill_rings_rgba(
+                    rgb,
+                    width,
+                    height,
+                    &layer.rings,
+                    super::geom_path::shade_rgb(color, layer.fill),
+                    alpha,
+                );
+            }
         } else if let Some(color) = preset_fill_color(pkg, part, sp, sp_pr)? {
             for layer in layers {
                 if layer.fill == super::geom_path::FillShade::None {

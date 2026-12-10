@@ -134,10 +134,10 @@ fn preset_fill_color(
             return Ok(Some(color));
         }
         if let Some(clr) = only_child(fill) {
-            if let Some((color, alpha)) = color_rgba(pkg, part, clr) {
-                if alpha == 255 {
-                    return Ok(Some(color));
-                }
+            if let Some((color, _alpha)) = color_rgba(pkg, part, clr) {
+                // 半透明由 paint_geom_layers 的 fill_rings_rgba 处理；
+                // 这里仍返回底色，供 3D 面/轮廓取样，不再整页 NI。
+                return Ok(Some(color));
             }
         }
         return Err(unsupported());
