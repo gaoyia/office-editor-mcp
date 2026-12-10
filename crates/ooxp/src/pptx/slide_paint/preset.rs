@@ -1057,13 +1057,15 @@ fn preset_polygon(prst: &str, w: f64, h: f64, geom: Option<&Element>) -> Option<
             vec![(w / 2.0, 0.0), (w, h / 2.0), (w / 2.0, h), (0.0, h / 2.0)]
         }
         "parallelogram" | "flowChartInputOutput" => {
+            // Official @96 (t559u): adj fraction of ss, not w (top xmin 156 not 191).
             let adj = pin(av_val(geom, "adj", 25_000), 0, 100_000) as f64 / 100_000.0;
-            let x = (w * adj).min(w);
+            let x = (ss * adj).min(w);
             vec![(x, 0.0), (w, 0.0), (w - x, h), (0.0, h)]
         }
         "trapezoid" => {
+            // Official @96 (t559u): adj fraction of ss, not w (top 156..420 not 191..384).
             let adj = pin(av_val(geom, "adj", 25_000), 0, 50_000) as f64 / 100_000.0;
-            let x = (w * adj).min(w / 2.0);
+            let x = (ss * adj).min(w / 2.0);
             vec![(x, 0.0), (w - x, 0.0), (w, h), (0.0, h)]
         }
         "flowChartProcess" => vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)],
