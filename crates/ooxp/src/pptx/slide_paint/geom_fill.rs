@@ -960,6 +960,19 @@ fn paint_translucent_stroked_ellipse(
     let Some(inner) = ellipse_coverage(ix, iy, iw, ih) else {
         return false;
     };
+    // Official 96dpi hollow 1px (t560u): GDI FillEllipse AA matches cardinals
+    // but is too dark on diagonal normals. Soften by diag^2 of the ellipse
+    // gradient; 2px+ and algn=in unchanged.
+    let soften_diag = !oval.align_in
+        && oval.stroke.is_some()
+        && oval.stroke_f > 0.5
+        && oval.stroke_f < 1.5;
+    let (ecx, ecy, erx, ery) = (
+        oval.x + oval.w * 0.5,
+        oval.y + oval.h * 0.5,
+        oval.w * 0.5,
+        oval.h * 0.5,
+    );
     for ly in 0..outer.h {
         for lx in 0..outer.w {
             let px = outer.x + lx;
@@ -970,13 +983,43 @@ fn paint_translucent_stroked_ellipse(
                 let cov = ((u16::from(fill_cov) * u16::from(oval.fill.alpha) + 127) / 255) as u8;
                 blend(rgb, width, height, px, py, oval.fill.color, cov);
             }
-            let stroke_cov = grown.saturating_sub(fill_cov);
+            let mut stroke_cov = grown.saturating_sub(fill_cov);
+            if soften_diag && stroke_cov > 0 && erx > 0.0 && ery > 0.0 {
+                stroke_cov = soften_ellipse_diag_cov(stroke_cov, px, py, ecx, ecy, erx, ery);
+            }
             if stroke_cov > 0 {
                 blend(rgb, width, height, px, py, stroke, stroke_cov);
             }
         }
     }
     true
+}
+
+/// Scale 1px ellipse stroke coverage down on diagonal normals (t560u).
+/// diag=0 at cardinals (unchanged), 1 at 45°; factor K=0.8 with diag^2.
+fn soften_ellipse_diag_cov(
+    cov: u8,
+    px: i32,
+    py: i32,
+    cx: f64,
+    cy: f64,
+    rx: f64,
+    ry: f64,
+) -> u8 {
+    const K: f64 = 0.8;
+    let dx = f64::from(px) + 0.5 - cx;
+    let dy = f64::from(py) + 0.5 - cy;
+    let gx = dx / (rx * rx);
+    let gy = dy / (ry * ry);
+    let mut a = gy.atan2(gx).abs() % std::f64::consts::PI;
+    if a > std::f64::consts::FRAC_PI_2 {
+        a = std::f64::consts::PI - a;
+    }
+    let diag = (1.0 - (a - std::f64::consts::FRAC_PI_4).abs() / std::f64::consts::FRAC_PI_4)
+        .clamp(0.0, 1.0);
+    let diag2 = diag * diag;
+    let scale = (1.0 - diag2) + diag2 * K;
+    (f64::from(cov) * scale).round().clamp(0.0, 255.0) as u8
 }
 
 struct EllipseCover {
