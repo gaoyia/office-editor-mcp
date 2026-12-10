@@ -6681,6 +6681,34 @@ pub(super) fn demo_word_ffdata_help_status_checkbox_textinput_ddlist_more_export
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_stylistic_set_bare_exports() {
+    // Official (t583): bare w14:stylisticSet id (+ optional val 0|1) ≡ omitted
+    // on Latin Hello. Container stylisticSets/styleSet already unlocked (t507/t580).
+    let src = create_text("t583-styset-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, open) in [
+        ("id1", r#"<w:r><w:rPr><w14:stylisticSet w14:id="1"/></w:rPr>"#),
+        ("id1-on", r#"<w:r><w:rPr><w14:stylisticSet w14:id="1" w14:val="1"/></w:rPr>"#),
+        ("id1-off", r#"<w:r><w:rPr><w14:stylisticSet w14:id="1" w14:val="0"/></w:rPr>"#),
+        ("id20", r#"<w:r><w:rPr><w14:stylisticSet w14:id="20"/></w:rPr>"#),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t583-styset-{tag}"), |xml| {
+            let xml = if xml.contains("xmlns:w14=") {
+                xml.to_string()
+            } else {
+                xml.replacen(
+                    "<w:document ",
+                    r#"<w:document xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" "#,
+                    1,
+                )
+            };
+            xml.replacen("<w:r>", open, 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
 pub(super) fn demo_word_perm_start_empty_edgrp_exports() {
     // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
     // Non-empty edGrp stays NI (suite_05 perm_range_is_not_implemented).
