@@ -714,7 +714,12 @@ fn overlay_round_line(
         // path (same invent-free patterns as ellipse/diamond). Unknown tokens
         // still fail via parse_line_style_from_ln on connectors; here a parse
         // miss falls through without inventing.
-        if ln_needs_styled_polyline(ln) || round.stroke_f >= 2.0
+        // Exact solid integer 1px joins the same polyline/GDI-arc path as 2+px
+        // (hollow roundRect-1px / filled 1px corners). Keep >=2.0 for non-integer
+        // thick strokes that still use paint_styled_polyline.
+        let sw_i = round.stroke_f.round() as i32;
+        let exact_int = (round.stroke_f - f64::from(sw_i)).abs() < 1e-6 && sw_i >= 1;
+        if ln_needs_styled_polyline(ln) || round.stroke_f >= 2.0 || exact_int
         {
             if let Ok(Some(color)) = stroke_color(sp_pr) {
                 if let Ok(style) = parse_line_style_from_ln(ln, round.stroke_f) {
@@ -724,17 +729,19 @@ fn overlay_round_line(
                         if inset > 0.0 {
                             pts = inset_closed_polyline(&pts, inset);
                         }
-                        // Filled roundRect solid integer 2+px (OOX-9): official
-                        // H/V band is device-centered on path.round(), not AA
-                        // fringe from stroke_open_polyline.
-                        let sw_i = round.stroke_f.round() as i32;
-                        if style.exact_solid()
-                            && sw_i >= 2
-                            && (round.stroke_f - f64::from(sw_i)).abs() < 1e-6
-                        {
-                            stroke_closed_polyline_device_center(
-                                rgb, width, height, &pts, sw_i, color,
-                            );
+                        // Official solid integer 1|2|3|4px (OOX-9 / t562u): H/V
+                        // device band on path.round(); arcs use GDI device-box
+                        // annulus. sw=1 device_neg ≡ device_center (half=0).
+                        if style.exact_solid() && exact_int {
+                            if sw_i >= 2 {
+                                stroke_closed_polyline_device_center(
+                                    rgb, width, height, &pts, sw_i, color,
+                                );
+                            } else {
+                                stroke_closed_polyline_device_neg(
+                                    rgb, width, height, &pts, sw_i, color,
+                                );
+                            }
                             return Ok(());
                         }
                         paint_styled_polyline(
@@ -1292,10 +1299,13 @@ fn paint_round(
     // Fancy/dash/compound and thick solid outlines paint via overlay_round_line
     // polyline (official algn=ctr expands outside the path). Clear round.stroke
     // so stroke_round / paint_round_corners do not lay a solid inward ring under it.
-    if sp_pr
-        .child_by_local("ln")
-        .is_some_and(|ln| ln_needs_styled_polyline(ln) || round.stroke_f >= 2.0)
-    {
+    // Clear inward corner_cover/stroke_round when the outline will paint via
+    // overlay_round_line polyline (styled, thick, or exact solid integer 1px).
+    if sp_pr.child_by_local("ln").is_some_and(|ln| {
+        let sw_i = round.stroke_f.round() as i32;
+        let exact_int = (round.stroke_f - f64::from(sw_i)).abs() < 1e-6 && sw_i >= 1;
+        ln_needs_styled_polyline(ln) || round.stroke_f >= 2.0 || exact_int
+    }) {
         round.stroke = None;
         round.stroke_px = 0;
     }
