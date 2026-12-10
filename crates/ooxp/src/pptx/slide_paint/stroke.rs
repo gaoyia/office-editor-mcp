@@ -1502,12 +1502,11 @@ fn paint_styled_polyline(
     }
 }
 
-/// Official Slide.Export @96 (t556u/t557u): closed hollow 1|2px strokes on
-/// preset polylines (round1Rect). Straight edges: solid device columns/rows
-/// that include the path pixel and extend toward -inf by (sw-1). Arc corners:
-/// circular annulus with the same outset/inset as ellipse_device_box (no
-/// ellipse edge_pad — that pushed TR above the path). Axis-aligned edges stay
-/// on the device-neg path.
+/// Official Slide.Export @96 (t556u/t557u/t558u): closed hollow 1|2px strokes on
+/// preset polylines (round1Rect / snipRoundRect). Straight edges: solid device
+/// columns/rows that include the path pixel and extend toward -inf by (sw-1).
+/// Arc corners: circular annulus (no ellipse edge_pad). Non-arc diagonals
+/// (snip): Flat + same outer clip — Round caps painted above the top path.
 fn stroke_closed_polyline_device_neg(
     rgb: &mut [u8],
     width: u32,
@@ -1570,18 +1569,64 @@ fn stroke_closed_polyline_device_neg(
             }
             let run = &pts[run_start..=i];
             if !stroke_arc_run_annulus(rgb, width, height, run, sw, color) {
+                // Official snipRoundRect diagonal (t558u): Round caps put gray
+                // above the top path (y=95 @1px). Flat + device-neg outer clip
+                // keeps the stroke on/below the axis-aligned path mins.
                 for w in run.windows(2) {
-                    stroke_segment(
+                    stroke_diagonal_device_neg(
                         rgb,
                         width,
                         height,
                         w[0],
                         w[1],
-                        f64::from(sw),
-                        LineCapKind::Round,
+                        sw,
                         color,
                     );
                 }
+            }
+        }
+    }
+}
+
+
+/// Straight diagonal for closed hollow strokes: Flat caps, outer extent matches
+/// H/V device-neg (not above/left of path_min-(sw-1)). Official snipRoundRect
+/// 1px has no ink at y=95; Round-cap AA did.
+fn stroke_diagonal_device_neg(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    p0: (f64, f64),
+    p1: (f64, f64),
+    sw: i32,
+    color: [u8; 3],
+) {
+    if sw <= 0 {
+        return;
+    }
+    let stroke_f = f64::from(sw);
+    let half = stroke_f * 0.5;
+    let dx = p1.0 - p0.0;
+    let dy = p1.1 - p0.1;
+    let len = (dx * dx + dy * dy).sqrt();
+    let pad = half + 1.0;
+    let min_x = (p0.0.min(p1.0) - pad).floor() as i32;
+    let min_y = (p0.1.min(p1.1) - pad).floor() as i32;
+    let max_x = (p0.0.max(p1.0) + pad).ceil() as i32;
+    let max_y = (p0.1.max(p1.1) + pad).ceil() as i32;
+    let outer_x = p0.0.min(p1.0).round() as i32 - (sw - 1);
+    let outer_y = p0.1.min(p1.1).round() as i32 - (sw - 1);
+    for py in min_y..=max_y {
+        if py < outer_y {
+            continue;
+        }
+        for px in min_x..=max_x {
+            if px < outer_x {
+                continue;
+            }
+            let cov = segment_cover(px, py, p0, p1, len, half, LineCapKind::Flat);
+            if cov > 0 {
+                blend(rgb, width, height, px, py, color, cov);
             }
         }
     }
