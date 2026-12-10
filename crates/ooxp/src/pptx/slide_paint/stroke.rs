@@ -1989,14 +1989,18 @@ fn stroke_arc_run_annulus(
         }
     }
     // Same ctr device-box as ellipse_device_box (t556u): outer=floor(s/2),
-    // inner=ceil(s/2), and +1 edge_pad on w/h when outset==0 so 1px outer ink
-    // reaches the path pixel on +x/+y. Do not add pad to the continuous radius
-    // (that pushed TR ymin to 95).
+    // inner=ceil(s/2). Do not add pad to the continuous radius (that pushed TR
+    // ymin to 95).
     // Official filled roundRect 3px (t569u): H/V mid-span is a centered sw band
     // (path +/- floor(sw/2)), but floor/ceil on the bare path radius centers the arc
     // ring at R-0.5 for odd sw. Keep floor/ceil (1px/2px/hollow locks); bump the
     // fitted radius by +0.5 only for odd sw>=3 so outer/inner land at R +/- sw/2.
     // Distinct from rejected floor/floor, outset=2/inset=1, and sw==3 soften.
+    // Official 3px TR (t570u): outer ink xmax=919 while GDI box without pad
+    // stopped at 918. When floor(sw/2) < ceil(sw/2), pad width only so +x reaches
+    // path+outset. Do not pad height for odd sw>=3: official BR/BL ymax stays 557,
+    // and +1 oh overshot to 558 (worse bottom corners). sw==1 keeps w/h pad via
+    // outset==0 (same as ellipse_device_box).
     let s = f64::from(sw);
     let outset = (s * 0.5).floor() as i32;
     let inset = (s * 0.5).ceil() as i32;
@@ -2009,11 +2013,12 @@ fn stroke_arc_run_annulus(
     let top = (cy - radius_box).round() as i32;
     let right = (cx + radius_box).round() as i32;
     let bottom = (cy + radius_box).round() as i32;
-    let edge_pad = if outset == 0 && inset > 0 { 1 } else { 0 };
+    let pad_w = if outset < inset { 1 } else { 0 };
+    let pad_h = if outset == 0 && inset > 0 { 1 } else { 0 };
     let ox = left - outset;
     let oy = top - outset;
-    let ow = right + outset - ox + edge_pad;
-    let oh = bottom + outset - oy + edge_pad;
+    let ow = right + outset - ox + pad_w;
+    let oh = bottom + outset - oy + pad_h;
     if ow <= 0 || oh <= 0 {
         return false;
     }
@@ -2022,8 +2027,8 @@ fn stroke_arc_run_annulus(
     };
     let ix = left + inset;
     let iy = top + inset;
-    let iw = right - inset - ix + edge_pad;
-    let ih = bottom - inset - iy + edge_pad;
+    let iw = right - inset - ix + pad_w;
+    let ih = bottom - inset - iy + pad_h;
     let inner = if iw > 0 && ih > 0 {
         ellipse_coverage(ix, iy, iw, ih)
     } else {
