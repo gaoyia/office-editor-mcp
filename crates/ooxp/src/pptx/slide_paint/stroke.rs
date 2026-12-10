@@ -1632,7 +1632,9 @@ fn stroke_closed_polyline_device_center(
     if pts.len() < 2 || sw <= 0 {
         return;
     }
-    const OUTER_AA_COV: u8 = 191; // official 3|4px mid-edge a≈0.75
+    // Official 3|4px mid-edge fringe: H≈0.75 (191), V≈0.87 (222) on white→theme blue.
+    const OUTER_AA_COV_H: u8 = 191;
+    const OUTER_AA_COV_V: u8 = 222;
     let end_inset = (sw + 2).max(4);
     let put = |rgb: &mut [u8], px: i32, py: i32, cov: u8| {
         blend(rgb, width, height, px, py, color, cov);
@@ -1657,7 +1659,7 @@ fn stroke_closed_polyline_device_center(
                     let px = x - half + k;
                     // Official: min-x side of band (left outer / right inner).
                     let cov = if mid && k == 0 {
-                        OUTER_AA_COV
+                        OUTER_AA_COV_V
                     } else {
                         255
                     };
@@ -1678,7 +1680,7 @@ fn stroke_closed_polyline_device_center(
                     let py = y - half + k;
                     // Official: min-y side of band (top outer / bottom inner).
                     let cov = if mid && k == 0 {
-                        OUTER_AA_COV
+                        OUTER_AA_COV_H
                     } else {
                         255
                     };
