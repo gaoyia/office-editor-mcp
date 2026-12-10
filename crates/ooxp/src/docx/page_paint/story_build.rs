@@ -2293,6 +2293,54 @@ pub(super) fn push_para_parts_with_fields(
                         // Official (t491): bare annotationRef beside Hello ≡ omitted
                         // (no comment chrome on a short Latin Hello).
                         "annotationRef" => accept_empty_mark(grandchild)?,
+                        // Official (t584): body w:separator / continuationSeparator
+                        // paint an inline black rule (2880 twip / remaining content).
+                        "separator" | "continuationSeparator" => {
+                            accept_empty_mark(grandchild)?;
+                            if open.is_some() || handled_field {
+                                return Err(unsupported());
+                            }
+                            if saw_text {
+                                push_resolved_text(
+                                    parts,
+                                    std::mem::take(&mut pending_text),
+                                    sz,
+                                    &fonts,
+                                    color,
+                                    color_set,
+                                    bold,
+                                    bold_set,
+                                    italic,
+                                    italic_set,
+                                    sz_set,
+                                    fonts_set,
+                                    caps,
+                                    spacing_twip,
+                                    pair_kern,
+                                    fit_text_twip,
+                                    has_no_break_hyphen,
+                                    has_soft_hyphen,
+                                    vert_align,
+                                    vanish,
+                                    small_caps,
+                                    w_scale_pct,
+                                    highlight,
+                                    underline,
+                                    underline_color,
+                                    strike,
+                                    em,
+                                    outline,
+                                    emboss,
+                                    imprint,
+                                    shadow,
+                                    run_bdr,
+                                )?;
+                                saw_text = false;
+                            }
+                            parts.push(InlinePart::SepRule {
+                                continuation: grandchild.local_name() == "continuationSeparator",
+                            });
+                        }
                         // Official (t493/t552/t554): left ptab ≡ omitted; leading
                         // center|right+leader=none promotes paragraph jc; mid-run
                         // inserts PTAB_MID_MARK and records mid_ptab_jc.
@@ -2811,6 +2859,53 @@ pub(super) fn push_run_parts(
             // Official (t491): empty instrText/delInstrText / bare annotationRef ≡ omitted.
             "instrText" | "delInstrText" => accept_empty_instr_like(child)?,
             "annotationRef" => accept_empty_mark(child)?,
+            // Official (t584): orphan body separator / continuationSeparator.
+            "separator" | "continuationSeparator" => {
+                accept_empty_mark(child)?;
+                if saw_text {
+                    if pending_text.chars().any(|ch| ch.is_control() || ch == '\t') {
+                        return Err(unsupported());
+                    }
+                    if !pending_text.is_empty() {
+                        parts.push(InlinePart::Text {
+                            text: std::mem::take(&mut pending_text),
+                            sz,
+                            fonts: fonts.clone(),
+                            color,
+                            color_set,
+                            bold,
+                            bold_set,
+                            italic,
+                            italic_set,
+                            sz_set,
+                            fonts_set,
+                            super_script: false,
+                            line_sz: sz,
+                            char_spacing_twip: spacing_twip,
+                            pair_kern,
+                            fit_text_twip,
+                            has_no_break_hyphen: false,
+                            has_soft_hyphen: false,
+                            vert_align,
+                            w_scale_pct,
+                            highlight,
+                            underline,
+                            underline_color,
+                            strike,
+                            em,
+                            outline,
+                            emboss,
+                            imprint,
+                            shadow,
+                            run_bdr,
+                        });
+                    }
+                    saw_text = false;
+                }
+                parts.push(InlinePart::SepRule {
+                    continuation: child.local_name() == "continuationSeparator",
+                });
+            }
             "ptab" => accept_ptab_noop(child)?,
             "proofErr"
             | "bookmarkStart"

@@ -6728,6 +6728,55 @@ pub(super) fn demo_word_footnote_ref_orphan_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_body_separator_exports() {
+    // Official (t584): body w:separator = 2880-twip rule; continuationSeparator
+    // = full content width. Must export (AA residuals vs official remain).
+    let with_body = |tag: &str, body: &str| {
+        let base = create_text(tag, "x");
+        rewrite_document_xml(&base, &format!("{tag}-doc"), move |xml| {
+            let body_start = xml.find("<w:body>").expect("body") + "<w:body>".len();
+            let sect_open = xml.rfind("<w:sectPr").expect("sect open");
+            format!("{}{}{}", &xml[..body_start], body, &xml[sect_open..])
+        })
+    };
+
+    let sep = with_body("t584-sep-alone", r#"<w:p><w:r><w:separator/></w:r></w:p>"#);
+    let (w, h, rgb) = decode_png(&export(&sep, "page:1").unwrap());
+    let (x0, y0, bw, bh) = ink_box(&rgb, w, h);
+    assert_eq!(bw, 192, "separator width 2880 twip @96 = 192px, got {bw}");
+    assert_eq!(x0, 96, "separator starts at left margin, got {x0}");
+    assert_eq!(y0, 106, "separator top @ BODY_SEP_TOP_TWIP, got {y0}");
+    assert_eq!(bh, 1, "solid 1px rule (official AA is 2 rows), got {bh}");
+
+    let csep = with_body(
+        "t584-csep-alone",
+        r#"<w:p><w:r><w:continuationSeparator/></w:r></w:p>"#,
+    );
+    let (w, h, rgb) = decode_png(&export(&csep, "page:1").unwrap());
+    let (x0, y0, bw, bh) = ink_box(&rgb, w, h);
+    assert_eq!(x0, 96, "continuationSeparator left margin, got {x0}");
+    assert_eq!(y0, 106, "continuationSeparator top, got {y0}");
+    assert_eq!(bh, 1, "solid 1px rule, got {bh}");
+    // Letter content width @96 with 1" margins: 794-192=602.
+    assert_eq!(bw, 602, "continuationSeparator full content width, got {bw}");
+
+    let sep_h = with_body(
+        "t584-sep-hello",
+        r#"<w:p><w:r><w:separator/><w:t>Hello</w:t></w:r></w:p>"#,
+    );
+    let (w, h, rgb) = decode_png(&export(&sep_h, "page:1").unwrap());
+    let (x0, y0, bw, _) = ink_box(&rgb, w, h);
+    assert_eq!(x0, 96, "sep+Hello starts at margin");
+    assert!(bw > 192, "sep+Hello wider than rule alone, got {bw}");
+    assert!(y0 <= 106, "sep+Hello ink includes rule/text, y0={y0}");
+
+    let plain = create_text("t584-plain", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    assert_ne!(rgb, plain_rgb, "separator+Hello differs from plain Hello");
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_stylistic_set_bare_exports() {
     // Official (t583): bare w14:stylisticSet id (+ optional val 0|1) ≡ omitted
     // on Latin Hello. Container stylisticSets/styleSet already unlocked (t507/t580).

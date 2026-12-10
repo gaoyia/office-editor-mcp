@@ -784,6 +784,11 @@ pub(super) enum MixedSeg {
         bold: bool,
         italic: bool,
     },
+    /// Official body separator / continuationSeparator rule (t584).
+    SepRule {
+        left_twip: i64,
+        width_twip: i64,
+    },
 }
 
 pub(super) const OMITTED_DEFAULT_TAB_TWIP: i64 = 420;
@@ -3133,6 +3138,40 @@ pub(super) fn wrap_mixed_lines(
                 x = x.saturating_add(w);
                 height = height.max(h);
             }
+            InlinePart::SepRule { continuation } => {
+                // Official (t584): separator = SEP_WIDTH_TWIP; continuation =
+                // remaining content width (full body_w at line start).
+                let w = if *continuation {
+                    content_w.saturating_sub(x)
+                } else {
+                    SEP_WIDTH_TWIP
+                };
+                if w <= 0 {
+                    return Err(unsupported());
+                }
+                if !*continuation && w > content_w {
+                    return Err(unsupported());
+                }
+                if !*continuation && x > 0 && x.saturating_add(w) > content_w {
+                    flush(&mut lines, &mut segs, &mut x, &mut height);
+                }
+                let use_w = if *continuation {
+                    content_w.saturating_sub(x)
+                } else {
+                    w
+                };
+                if use_w <= 0 {
+                    return Err(unsupported());
+                }
+                segs.push(MixedSeg::SepRule {
+                    left_twip: left_base.saturating_add(x),
+                    width_twip: use_w,
+                });
+                x = x.saturating_add(use_w);
+                if let Ok(adv) = line_advance_twip(DEFAULT_SZ) {
+                    height = height.max(adv);
+                }
+            }
             InlinePart::NoteRef { .. } => return Err(unsupported()),
             InlinePart::Text {
                 text,
@@ -3578,6 +3617,26 @@ pub(super) fn place_mixed_line(
                         auto_space: line.auto_space,
                     });
                 }
+            }
+            MixedSeg::SepRule {
+                left_twip,
+                width_twip,
+            } => {
+                // Official (t584): BODY_SEP_TOP_TWIP below the line box top.
+                let adv = line_advance_twip(DEFAULT_SZ)?;
+                let line_top = top_twip
+                    .saturating_add(line.height_twip.saturating_sub(adv).max(0));
+                let rule_top = line_top.saturating_add(BODY_SEP_TOP_TWIP);
+                if rule_top < 0 {
+                    return Err(unsupported());
+                }
+                page.rules.push(RuleBlit {
+                    left_twip: *left_twip,
+                    top_twip: rule_top,
+                    width_twip: *width_twip,
+                    thickness_twip: SEP_THICKNESS_TWIP,
+                    color: [0, 0, 0],
+                });
             }
         }
     }

@@ -1776,7 +1776,8 @@ pub(super) fn precede_of_parts(
             | InlinePart::Ruby { .. }
             | InlinePart::NoteRef { .. }
             | InlinePart::Field { .. }
-            | InlinePart::Control { .. } => return Ok((FloatPrecede::Complex, None)),
+            | InlinePart::Control { .. }
+            | InlinePart::SepRule { .. } => return Ok((FloatPrecede::Complex, None)),
         }
     }
     if texts.is_empty() {

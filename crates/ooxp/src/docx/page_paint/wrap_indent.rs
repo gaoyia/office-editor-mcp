@@ -75,6 +75,12 @@ pub(super) fn mixed_segs_ascent(segs: &[MixedSeg]) -> i64 {
                 }
             }
             MixedSeg::Control { height_twip, .. } => ascent = ascent.max(*height_twip),
+            // Official (t584): separator-only lines keep default Calibri line box.
+            MixedSeg::SepRule { .. } => {
+                if let Ok(adv) = line_advance_twip(DEFAULT_SZ) {
+                    ascent = ascent.max((adv * 4) / 5);
+                }
+            }
         }
     }
     ascent
@@ -120,6 +126,12 @@ pub(super) fn mixed_segs_below(segs: &[MixedSeg]) -> i64 {
                 }
             }
             MixedSeg::Control { .. } => {}
+            MixedSeg::SepRule { .. } => {
+                if let Ok(adv) = line_advance_twip(DEFAULT_SZ) {
+                    let a = (adv * 4) / 5;
+                    below = below.max(adv.saturating_sub(a));
+                }
+            }
         }
     }
     below
@@ -1127,6 +1139,12 @@ pub(super) enum InlinePart {
         bold: bool,
         italic: bool,
     },
+    /// Official body `w:separator` / `w:continuationSeparator` (t584):
+    /// inline black rule. separator width = SEP_WIDTH_TWIP (2880);
+    /// continuationSeparator width = remaining content width on the line.
+    SepRule {
+        continuation: bool,
+    },
 }
 
 #[derive(Clone)]
@@ -1569,7 +1587,8 @@ pub(super) fn paragraph_kind(
         | InlinePart::CommentStart { .. }
         | InlinePart::CommentEnd { .. }
         | InlinePart::CommentRef { .. }
-        | InlinePart::Control { .. } => true,
+        | InlinePart::Control { .. }
+        | InlinePart::SepRule { .. } => true,
     });
     reject_unmeasured_ppr_noops(&flow, &parts, indent)?;
     if parts.is_empty() {
@@ -1601,6 +1620,7 @@ pub(super) fn paragraph_kind(
                     | InlinePart::CommentEnd { .. }
                     | InlinePart::CommentRef { .. }
                     | InlinePart::Control { .. }
+                    | InlinePart::SepRule { .. }
             )
         })
         && !matches!(
@@ -1859,7 +1879,8 @@ pub(super) fn paragraph_kind(
             | InlinePart::CommentStart { .. }
             | InlinePart::CommentEnd { .. }
             | InlinePart::CommentRef { .. }
-            | InlinePart::Control { .. } => return Err(unsupported()),
+            | InlinePart::Control { .. }
+            | InlinePart::SepRule { .. } => return Err(unsupported()),
         };
         return attach_para_bookmarks(
             StoryItem {
@@ -2352,6 +2373,11 @@ pub(super) const SEP_WIDTH_TWIP: i64 = 2880;
 pub(super) const SEP_THICKNESS_TWIP: i64 = 15;
 pub(super) const SEP_GAP_BEFORE_TWIP: i64 = 120;
 pub(super) const SEP_GAP_AFTER_TWIP: i64 = 60;
+/// Official body `w:separator` / `w:continuationSeparator` (t584): rule top
+/// offset below the line box top on a default Calibri 11 pt body line.
+/// Locked @96 ExportAsFixedFormat: sep-alone rule at y=106 with margin-top
+/// y=96 → 10 px = 150 twip. Footnote `place_separator` keeps SEP_GAP_BEFORE.
+pub(super) const BODY_SEP_TOP_TWIP: i64 = 150;
 
 pub(super) fn super_sz(sz: u32) -> u32 {
     // Official typo: script size is floor(body_sz * 66 / 100) half-points, not
