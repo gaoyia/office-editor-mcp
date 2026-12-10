@@ -6681,6 +6681,53 @@ pub(super) fn demo_word_ffdata_help_status_checkbox_textinput_ddlist_more_export
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_footnote_ref_orphan_exports() {
+    // Official (t583): body footnoteRef/endnoteRef paint as baseline "1"
+    // (fnref+Hello ≡ plain "1Hello"; alone ≡ plain "1"). Not footnote hosts.
+    let plain_1 = create_text("t583-fnref-plain-1", "1");
+    let plain_1h = create_text("t583-fnref-plain-1h", "1Hello");
+    let (_, _, rgb_1) = decode_png(&export(&plain_1, "page:1").unwrap());
+    let (_, _, rgb_1h) = decode_png(&export(&plain_1h, "page:1").unwrap());
+
+    let with_ref = |tag: &str, body: &str| {
+        let base = create_text(tag, "x");
+        rewrite_document_xml(&base, &format!("{tag}-doc"), move |xml| {
+            let body_start = xml.find("<w:body>").expect("body") + "<w:body>".len();
+            let sect_open = xml.rfind("<w:sectPr").expect("sect open");
+            format!("{}{}{}", &xml[..body_start], body, &xml[sect_open..])
+        })
+    };
+
+    let doc = with_ref(
+        "t583-fnref-before",
+        r#"<w:p><w:r><w:footnoteRef/><w:t>Hello</w:t></w:r></w:p>"#,
+    );
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, rgb_1h, "footnoteRef+Hello ≡ 1Hello");
+
+    let doc = with_ref(
+        "t583-enref-before",
+        r#"<w:p><w:r><w:endnoteRef/><w:t>Hello</w:t></w:r></w:p>"#,
+    );
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, rgb_1h, "endnoteRef+Hello ≡ 1Hello");
+
+    let doc = with_ref("t583-fnref-alone", r#"<w:p><w:r><w:footnoteRef/></w:r></w:p>"#);
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, rgb_1, "footnoteRef alone ≡ 1");
+
+    // Hello+footnoteRef exports (official text Hello1); two Text parts may
+    // leave a small inter-run residual vs a single "Hello1" run — covered by
+    // desk review, not pixel-eq here.
+    let doc = with_ref(
+        "t583-fnref-after",
+        r#"<w:p><w:r><w:t>Hello</w:t><w:footnoteRef/></w:r></w:p>"#,
+    );
+    export(&doc, "page:1").unwrap_or_else(|e| panic!("fnref-after: {e:?}"));
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_stylistic_set_bare_exports() {
     // Official (t583): bare w14:stylisticSet id (+ optional val 0|1) ≡ omitted
     // on Latin Hello. Container stylisticSets/styleSet already unlocked (t507/t580).

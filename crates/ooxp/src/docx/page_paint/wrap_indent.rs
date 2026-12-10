@@ -2501,7 +2501,9 @@ pub(super) fn parts_note_refs(parts: &[InlinePart]) -> Vec<(super::super::para::
     parts
         .iter()
         .filter_map(|part| match part {
-            InlinePart::NoteRef { kind, id, .. } => Some((*kind, id.clone())),
+            // Official (t583): empty-id footnoteRef/endnoteRef orphans are body
+            // marks (paint as "1"), not footnote/endnote hosts to place.
+            InlinePart::NoteRef { kind, id, .. } if !id.is_empty() => Some((*kind, id.clone())),
             _ => None,
         })
         .collect()

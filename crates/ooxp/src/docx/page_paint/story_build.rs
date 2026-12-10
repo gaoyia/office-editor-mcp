@@ -44,11 +44,27 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                 sz_set,
                 fonts_set,
             } => {
-                let n = note_number(plan, *kind, id).ok_or_else(unsupported)?;
-                let text = format_note_number(n, note_fmt(plan, *kind))?;
+                // Official (t583): orphan body footnoteRef/endnoteRef (empty id,
+                // never bound) paint as baseline decimal "1" — pixel-identical to
+                // plain text "1" / "1Hello". Bound ids (footnoteReference or
+                // note-body footnoteRef after bind_self_note_refs) keep superscript.
+                let orphan = id.is_empty();
+                let n = if orphan {
+                    1
+                } else {
+                    note_number(plan, *kind, id).ok_or_else(unsupported)?
+                };
+                let text = format_note_number(
+                    n,
+                    if orphan {
+                        "decimal"
+                    } else {
+                        note_fmt(plan, *kind)
+                    },
+                )?;
                 out.push(InlinePart::Text {
                     text,
-                    sz: super_sz(*sz),
+                    sz: if orphan { *sz } else { super_sz(*sz) },
                     fonts: fonts.clone(),
                     color: *color,
                     color_set: *color_set,
@@ -58,7 +74,7 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                     italic_set: *italic_set,
                     sz_set: *sz_set,
                     fonts_set: *fonts_set,
-                    super_script: true,
+                    super_script: !orphan,
                     line_sz: *sz,
                     char_spacing_twip: 0,
                     pair_kern: false,
