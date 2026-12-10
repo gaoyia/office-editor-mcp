@@ -492,7 +492,7 @@ pub(super) struct SectGeom {
     /// Official docGrid type=lines + linePitch (twips). None = no line-grid snap.
     /// linesAndChars with the same pitch uses this snap on ASCII Calibri sz=22.
     pub(super) doc_grid_lines_pitch: Option<i64>,
-    /// True when the pitch came from type=linesAndChars (Latin only).
+    /// True when the pitch came from type=linesAndChars (≡ lines snap, t579).
     pub(super) doc_grid_lines_and_chars: bool,
     /// Official lnNumType countBy=1. None = no line numbers.
     pub(super) ln_num: Option<LnNumSpec>,
@@ -726,11 +726,11 @@ fn apply_doc_grid_lines_first_line(
     pitch: i64,
     lines_and_chars: bool,
 ) -> Result<(), Error> {
-    // Official (t528/t543): type=lines + linePitch on Calibri body text.
+    // Official (t528/t543/t579): type=lines + linePitch on Calibri body text.
     // - sz22/28/56 single paragraph: first-line baseline += (snapped-natural)/2
     // - sz22 multi paragraph (t543 multi Line1/2/3): same first-line shift, then
     //   each next line is +snapped from the previous (gaps == snapped).
-    // linesAndChars Latin single-para ≡ lines; multi / non-ASCII stay NI.
+    // linesAndChars ≡ lines on Latin/CJK single+multi Hello/Line samples (t579).
     if pages.len() != 1 {
         return Err(unsupported());
     }
@@ -757,9 +757,7 @@ fn apply_doc_grid_lines_first_line(
             } => {}
             _ => return Err(unsupported()),
         }
-        if lines_and_chars && !pending.text.is_ascii() {
-            return Err(unsupported());
-        }
+        let _ = lines_and_chars;
         match sz {
             None => sz = Some(pending.sz),
             Some(s) if s == pending.sz => {}
@@ -769,10 +767,6 @@ fn apply_doc_grid_lines_first_line(
     let sz = sz.ok_or_else(unsupported)?;
     // Larger sizes locked only on single-para official PDFs (t543 sz28/sz56).
     if sz != DEFAULT_SZ && story.len() != 1 {
-        return Err(unsupported());
-    }
-    // linesAndChars multi not in the official set.
-    if lines_and_chars && story.len() != 1 {
         return Err(unsupported());
     }
     let page = &mut pages[0];
