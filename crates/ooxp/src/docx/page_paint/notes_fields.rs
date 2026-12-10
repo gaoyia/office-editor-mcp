@@ -791,9 +791,11 @@ pub(super) fn parse_plain_ppr(
             "wordWrap" => {
                 flow.word_wrap_off = !parse_on_off(child, true)?;
             }
+            // Official (t580): overflowPunct / kinsoku / topLinePunct on/off
+            // on short and wrapping CJK (with punctuation) ≡ omitted @96
+            // ExportAsFixedFormat (0-px). Do not invent EA line-break paint.
             "overflowPunct" | "kinsoku" | "topLinePunct" => {
                 let _ = parse_on_off(child, true)?;
-                flow.ea_punct_present = true;
             }
             "contextualSpacing" => {
                 flow.contextual_spacing = parse_on_off(child, true)?;
