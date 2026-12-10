@@ -2165,9 +2165,19 @@ pub(super) fn parse_border_edge(
         }
         return Ok(BorderEdge::off());
     }
-    if !matches!(val, "single" | "thick" | "outset" | "inset") {
-        return Err(unsupported());
-    }
+    // Official ExportAsFixedFormat (t574): dashed/dotted/dotDash/dotDotDash/
+    // dashSmallGap reuse invent-free run-bdr dash cycles on 1px table strokes.
+    // double/triple/thinThick*/wave/threeD*/dashDotStroked stay NI (bbox/band
+    // paint not locked on tbl grid lines).
+    let kind = match val {
+        "single" | "thick" | "outset" | "inset" => RunBorderKind::Solid,
+        "dashed" => RunBorderKind::Dashed,
+        "dotted" => RunBorderKind::Dotted,
+        "dotDash" => RunBorderKind::DotDash,
+        "dotDotDash" => RunBorderKind::DotDotDash,
+        "dashSmallGap" => RunBorderKind::DashSmallGap,
+        _ => return Err(unsupported()),
+    };
     let sz_raw = sz.unwrap_or("4");
     let sz_eighths: i64 = sz_raw.parse().map_err(|_| unsupported())?;
     // Official 96 dpi single/thick/outset/inset at sz=4 (1/2 pt) and sz=6
@@ -2191,6 +2201,7 @@ pub(super) fn parse_border_edge(
         on: true,
         color: rgb,
         sz_twip,
+        kind,
     })
 }
 

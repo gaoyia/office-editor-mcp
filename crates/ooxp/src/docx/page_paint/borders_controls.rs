@@ -1242,7 +1242,11 @@ pub(super) fn paint_table(
             if !edge.on {
                 continue;
             }
-            hline_rgb(rgb, page_w, page_h, xs[c], xs[c + 1], ys[i], edge.color)?;
+            // Official (t574): dash cycles reuse run-bdr units × sz_twip on the
+            // same 1px table stroke path as solid (no thickness invent).
+            paint_table_hline(
+                rgb, page_w, page_h, xs[c], xs[c + 1], ys[i], edge, dpi,
+            )?;
         }
     }
     // 竖线：按行分段，穿过横向合并内部的段不画。
@@ -1255,8 +1259,85 @@ pub(super) fn paint_table(
             if !edge.on {
                 continue;
             }
-            vline_rgb(rgb, page_w, page_h, ys[r], ys[r + 1], xs[i], edge.color)?;
+            paint_table_vline(
+                rgb, page_w, page_h, ys[r], ys[r + 1], xs[i], edge, dpi,
+            )?;
         }
+    }
+    Ok(())
+}
+
+
+fn paint_table_hline(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    x1: i32,
+    x2: i32,
+    y: i32,
+    edge: BorderEdge,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let Some(cycle) = page_bdr_dash_cycle(edge.kind) else {
+        return hline_rgb(rgb, page_w, page_h, x1, x2, y, edge.color);
+    };
+    let th = edge.sz_twip.max(1);
+    let (a, b) = if x1 <= x2 { (x1, x2) } else { (x2, x1) };
+    let mut x = a;
+    let mut i = 0usize;
+    while x <= b {
+        let (on_u, off_u) = cycle[i % cycle.len()];
+        let on_twip = on_u.saturating_mul(th).max(1);
+        let off_twip = off_u.saturating_mul(th);
+        let on_px = i64::from(twip_px_unclamped(on_twip, dpi)?).max(1) as i32;
+        let off_px = i64::from(twip_px_unclamped(off_twip, dpi)?) as i32;
+        let seg_end = (x.saturating_add(on_px).saturating_sub(1)).min(b);
+        if seg_end >= x {
+            hline_rgb(rgb, page_w, page_h, x, seg_end, y, edge.color)?;
+        }
+        let step = on_px.saturating_add(off_px);
+        if step <= 0 {
+            break;
+        }
+        x = x.saturating_add(step);
+        i = i.saturating_add(1);
+    }
+    Ok(())
+}
+
+fn paint_table_vline(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    y1: i32,
+    y2: i32,
+    x: i32,
+    edge: BorderEdge,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let Some(cycle) = page_bdr_dash_cycle(edge.kind) else {
+        return vline_rgb(rgb, page_w, page_h, y1, y2, x, edge.color);
+    };
+    let th = edge.sz_twip.max(1);
+    let (a, b) = if y1 <= y2 { (y1, y2) } else { (y2, y1) };
+    let mut y = a;
+    let mut i = 0usize;
+    while y <= b {
+        let (on_u, off_u) = cycle[i % cycle.len()];
+        let on_twip = on_u.saturating_mul(th).max(1);
+        let off_twip = off_u.saturating_mul(th);
+        let on_px = i64::from(twip_px_unclamped(on_twip, dpi)?).max(1) as i32;
+        let off_px = i64::from(twip_px_unclamped(off_twip, dpi)?) as i32;
+        let seg_end = (y.saturating_add(on_px).saturating_sub(1)).min(b);
+        if seg_end >= y {
+            vline_rgb(rgb, page_w, page_h, y, seg_end, x, edge.color)?;
+        }
+        let step = on_px.saturating_add(off_px);
+        if step <= 0 {
+            break;
+        }
+        y = y.saturating_add(step);
+        i = i.saturating_add(1);
     }
     Ok(())
 }
@@ -1380,7 +1461,7 @@ pub(super) fn push_border_rule(
 }
 
 /// Official run-bdr dash cycles vs line width `th` (= sz_twip), reused for pBdr/pgBorders.
-fn page_bdr_dash_cycle(kind: RunBorderKind) -> Option<&'static [(i64, i64)]> {
+pub(super) fn page_bdr_dash_cycle(kind: RunBorderKind) -> Option<&'static [(i64, i64)]> {
     match kind {
         RunBorderKind::Solid => None,
         RunBorderKind::Dashed => Some(&[(3, 1)]),

@@ -255,6 +255,9 @@ pub(super) struct BorderEdge {
     /// Logical w:sz in twip (eighths-of-a-point * 20 / 8). Painted table
     /// strokes stay 1px; tcFitText uses this for the inner fit width.
     pub(super) sz_twip: i64,
+    /// Official tblBorders/tcBorders dash cycles reuse run-bdr units (t574).
+    /// Solid|thick|outset|inset stay 1px; double/compound/wave stay NI at parse.
+    pub(super) kind: super::wrap_indent::RunBorderKind,
 }
 
 impl BorderEdge {
@@ -263,6 +266,7 @@ impl BorderEdge {
             on: false,
             color: [0, 0, 0],
             sz_twip: 0,
+            kind: super::wrap_indent::RunBorderKind::Solid,
         }
     }
 }
