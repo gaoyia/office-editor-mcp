@@ -438,7 +438,7 @@ pub(super) fn layout_special_or_tab_with_floats(
         }
         let typo_left = origin.max(gx);
         let content_right = gx.saturating_add(gw);
-        let segs = tab_segments(
+        let (segs, leader_fills) = tab_segments(
             seg,
             typo_left,
             origin,
@@ -484,6 +484,9 @@ pub(super) fn layout_special_or_tab_with_floats(
                 justify_rem: 0,
                 auto_space: line.auto_space,
             });
+        }
+        for (start, end, leader) in leader_fills {
+            push_ptab_leader_fill(page, line, *y, gw, dpi, start, end, leader)?;
         }
     }
     *first_typo = false;

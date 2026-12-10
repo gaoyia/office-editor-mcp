@@ -822,6 +822,9 @@ pub(super) enum TabAlign {
 pub(super) struct CustomTab {
     pub(super) pos_twip: i64,
     pub(super) align: TabAlign,
+    /// Official (t580 custom w:tabs): none|omit = no fill; heavy ≡ underscore;
+    /// dot|hyphen|underscore|middleDot pack glyphs like ptab (t573).
+    pub(super) leader: super::story_build::PtabLeader,
 }
 
 pub(super) fn next_tab_stop_twip(pos: i64, origin: i64, stop: i64) -> Result<i64, Error> {
@@ -871,29 +874,34 @@ fn next_tab_x(
     seg: &str,
     seg_w: i64,
     prefix_w: i64,
-) -> Result<i64, Error> {
-    let mut best: Option<(i64, i64)> = None; // (stop_abs, aligned_x)
+) -> Result<(i64, super::story_build::PtabLeader), Error> {
+    let mut best: Option<(i64, i64, super::story_build::PtabLeader)> = None;
     for tab in custom {
         let abs = origin.saturating_add(tab.pos_twip);
         let aligned = tab_align_left_twip(abs, tab.align, seg, seg_w, prefix_w);
         if aligned >= pos {
             best = Some(match best {
-                None => (abs, aligned),
-                Some((babs, _)) if abs < babs => (abs, aligned),
+                None => (abs, aligned, tab.leader),
+                Some((babs, _, _)) if abs < babs => (abs, aligned, tab.leader),
                 Some(prev) => prev,
             });
         }
     }
-    if let Some((_, aligned)) = best {
-        return Ok(aligned);
+    if let Some((_, aligned, leader)) = best {
+        return Ok((aligned, leader));
     }
-    next_tab_stop_twip(pos, origin, default_stop)
+    Ok((
+        next_tab_stop_twip(pos, origin, default_stop)?,
+        super::story_build::PtabLeader::None,
+    ))
 }
 
 /// Official ExportAsFixedFormat (t580): custom w:tabs left|center|right|decimal
 /// @pos from left margin; else defaultTabStop grid. Leading tabs OK;
 /// trailing/consecutive empty stay NI. center mid==stop; right edge==stop;
 /// left edge==stop; decimal '.' at stop (else right).
+/// Leader fill (t580): same glyph packing as ptab (t573) into [prev_end, seg_x);
+/// custom heavy ≡ underscore (not ptab heavy≡none).
 pub(super) fn tab_segments(
     text: &str,
     typo_left: i64,
@@ -906,7 +914,7 @@ pub(super) fn tab_segments(
     dpi: RenderDpi,
     bold: bool,
     italic: bool,
-) -> Result<Vec<(i64, String)>, Error> {
+) -> Result<(Vec<(i64, String)>, Vec<(i64, i64, super::story_build::PtabLeader)>), Error> {
     if text.ends_with('\t')
         || text.contains('\n')
         || text.contains('\u{0c}')
@@ -916,6 +924,7 @@ pub(super) fn tab_segments(
     }
     let parts: Vec<&str> = text.split('\t').collect();
     let mut out = Vec::new();
+    let mut fills = Vec::new();
     let mut x = typo_left;
     for (i, seg) in parts.iter().enumerate() {
         if i > 0 {
@@ -925,12 +934,17 @@ pub(super) fn tab_segments(
             }
             let w = typo_width_twip(seg, sz, fonts, dpi, bold, italic)?;
             let prefix_w = decimal_prefix_twip(seg, sz, fonts, dpi, bold, italic, w)?;
-            x = next_tab_x(x, origin_left, stop, custom, seg, w, prefix_w)?;
+            let gap_start = x;
+            let (nx, leader) = next_tab_x(x, origin_left, stop, custom, seg, w, prefix_w)?;
+            x = nx;
             if x >= content_right {
                 return Err(unsupported());
             }
             if x.saturating_add(w) > content_right {
                 return Err(unsupported());
+            }
+            if leader != super::story_build::PtabLeader::None && x > gap_start {
+                fills.push((gap_start, x, leader));
             }
             out.push((x, (*seg).to_string()));
             x = x.saturating_add(w);
@@ -950,7 +964,7 @@ pub(super) fn tab_segments(
     if out.is_empty() {
         return Err(unsupported());
     }
-    Ok(out)
+    Ok((out, fills))
 }
 
 /// Official typo line advance for measured em marks grows by 4/13 of the
@@ -1728,6 +1742,7 @@ pub(super) fn place_text_row(
             dpi,
             prefix_left.saturating_add(prefix_w),
             suffix_left,
+            line.ptab_leader,
         )?;
         return Ok(());
     }
@@ -1750,7 +1765,7 @@ pub(super) fn place_text_row(
         {
             return Err(unsupported());
         }
-        let segs = tab_segments(
+        let (segs, leader_fills) = tab_segments(
             row,
             typo_left,
             origin_left,
@@ -1795,6 +1810,9 @@ pub(super) fn place_text_row(
                 justify_rem: 0,
                 auto_space: line.auto_space,
             });
+        }
+        for (start, end, leader) in leader_fills {
+            push_ptab_leader_fill(page, line, y, content_w, dpi, start, end, leader)?;
         }
         return Ok(());
     }
@@ -1944,7 +1962,7 @@ pub(super) fn place_text_row(
         auto_space: line.auto_space,
     });
     // Official leading ptab center|right + leader (t573): fill [body, text).
-    push_ptab_leader_fill(page, line, y, content_w, dpi, typo_left, left_twip)?;
+    push_ptab_leader_fill(page, line, y, content_w, dpi, typo_left, left_twip, line.ptab_leader)?;
     if line.em != EmKind::None {
         place_em_marks(page, line, row, left_twip, y, content_w, dpi)?;
     }
@@ -1964,7 +1982,7 @@ fn ptab_leader_char(leader: super::story_build::PtabLeader) -> Option<char> {
 }
 
 /// Official (t573): pack leader glyphs at natural typo advances into [start, end).
-fn push_ptab_leader_fill(
+pub(super) fn push_ptab_leader_fill(
     page: &mut Page,
     line: &PendingText,
     y: i64,
@@ -1972,8 +1990,9 @@ fn push_ptab_leader_fill(
     dpi: RenderDpi,
     start_twip: i64,
     end_twip: i64,
+    leader: super::story_build::PtabLeader,
 ) -> Result<(), Error> {
-    let Some(ch) = ptab_leader_char(line.ptab_leader) else {
+    let Some(ch) = ptab_leader_char(leader) else {
         return Ok(());
     };
     if end_twip <= start_twip {

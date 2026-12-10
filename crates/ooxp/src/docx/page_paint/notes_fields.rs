@@ -175,40 +175,43 @@ fn accept_tab_stop(
     let (Some(val), Some(pos)) = (saw_val, saw_pos) else {
         return Err(unsupported());
     };
-    if let Some(leader) = saw_leader {
-        if !matches!(
-            leader,
-            "none" | "dot" | "hyphen" | "underscore" | "middleDot" | "heavy"
-        ) {
-            return Err(unsupported());
-        }
-        // Leaders on bar were not official-exported as paint locks; keep clear-style only.
-        if val == "bar" {
-            return Err(unsupported());
-        }
-        // Leader fill on left/center/right/decimal custom stops stays NI (measured t573 on ptab only).
-        if leader != "none" && leader != "heavy" {
-            return Err(unsupported());
-        }
+    // Official (t580): custom tab leaders paint like ptab glyph packing (t573).
+    // heavy ≡ underscore on custom w:tabs (zero-px; unlike ptab heavy≡none).
+    // Leaders on bar stay NI (no official lock).
+    if saw_leader.is_some() && val == "bar" {
+        return Err(unsupported());
     }
+    let leader = match saw_leader {
+        None | Some("none") => super::story_build::PtabLeader::None,
+        // Official (t580): custom heavy ≡ underscore.
+        Some("heavy") | Some("underscore") => super::story_build::PtabLeader::Underscore,
+        Some("dot") => super::story_build::PtabLeader::Dot,
+        Some("hyphen") => super::story_build::PtabLeader::Hyphen,
+        Some("middleDot") => super::story_build::PtabLeader::MiddleDot,
+        Some(_) => return Err(unsupported()),
+    };
     match val {
         "bar" => bar_tabs_twip.push(pos),
         "clear" => {}
         "left" | "num" => custom_tabs.push(CustomTab {
             pos_twip: pos,
             align: TabAlign::Left,
+            leader,
         }),
         "center" => custom_tabs.push(CustomTab {
             pos_twip: pos,
             align: TabAlign::Center,
+            leader,
         }),
         "right" => custom_tabs.push(CustomTab {
             pos_twip: pos,
             align: TabAlign::Right,
+            leader,
         }),
         "decimal" => custom_tabs.push(CustomTab {
             pos_twip: pos,
             align: TabAlign::Decimal,
+            leader,
         }),
         _ => return Err(unsupported()),
     }
