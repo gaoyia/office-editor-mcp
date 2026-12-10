@@ -810,6 +810,20 @@ pub(super) fn parse_default_tab_stop(pkg: &Package, doc_part: &str) -> Result<i6
     Ok(n)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TabAlign {
+    Left,
+    Center,
+    Right,
+    Decimal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CustomTab {
+    pub(super) pos_twip: i64,
+    pub(super) align: TabAlign,
+}
+
 pub(super) fn next_tab_stop_twip(pos: i64, origin: i64, stop: i64) -> Result<i64, Error> {
     if stop <= 0 || pos < origin {
         return Err(unsupported());
@@ -818,44 +832,119 @@ pub(super) fn next_tab_stop_twip(pos: i64, origin: i64, stop: i64) -> Result<i64
     Ok(origin.saturating_add((rel / stop + 1).saturating_mul(stop)))
 }
 
+fn tab_align_left_twip(
+    stop_abs: i64,
+    align: TabAlign,
+    _seg: &str,
+    seg_w: i64,
+    prefix_w: i64,
+) -> i64 {
+    match align {
+        TabAlign::Left => stop_abs,
+        TabAlign::Center => stop_abs.saturating_sub(seg_w / 2),
+        TabAlign::Right => stop_abs.saturating_sub(seg_w),
+        // Official (t580): '.' left edge at stop; no '.' ⇒ right-align.
+        TabAlign::Decimal => stop_abs.saturating_sub(prefix_w),
+    }
+}
+
+fn decimal_prefix_twip(
+    seg: &str,
+    sz: u32,
+    fonts: &RunFonts,
+    dpi: RenderDpi,
+    bold: bool,
+    italic: bool,
+    seg_w: i64,
+) -> Result<i64, Error> {
+    match seg.find('.') {
+        Some(i) => typo_width_twip(&seg[..i], sz, fonts, dpi, bold, italic),
+        None => Ok(seg_w),
+    }
+}
+
+fn next_tab_x(
+    pos: i64,
+    origin: i64,
+    default_stop: i64,
+    custom: &[CustomTab],
+    seg: &str,
+    seg_w: i64,
+    prefix_w: i64,
+) -> Result<i64, Error> {
+    let mut best: Option<(i64, i64)> = None; // (stop_abs, aligned_x)
+    for tab in custom {
+        let abs = origin.saturating_add(tab.pos_twip);
+        let aligned = tab_align_left_twip(abs, tab.align, seg, seg_w, prefix_w);
+        if aligned >= pos {
+            best = Some(match best {
+                None => (abs, aligned),
+                Some((babs, _)) if abs < babs => (abs, aligned),
+                Some(prev) => prev,
+            });
+        }
+    }
+    if let Some((_, aligned)) = best {
+        return Ok(aligned);
+    }
+    next_tab_stop_twip(pos, origin, default_stop)
+}
+
+/// Official ExportAsFixedFormat (t580): custom w:tabs left|center|right|decimal
+/// @pos from left margin; else defaultTabStop grid. Leading tabs OK;
+/// trailing/consecutive empty stay NI. center mid==stop; right edge==stop;
+/// left edge==stop; decimal '.' at stop (else right).
 pub(super) fn tab_segments(
     text: &str,
     typo_left: i64,
     origin_left: i64,
     content_right: i64,
     stop: i64,
+    custom: &[CustomTab],
     sz: u32,
     fonts: &RunFonts,
     dpi: RenderDpi,
     bold: bool,
     italic: bool,
 ) -> Result<Vec<(i64, String)>, Error> {
-    if text.starts_with('\t')
-        || text.ends_with('\t')
+    if text.ends_with('\t')
         || text.contains('\n')
         || text.contains('\u{0c}')
         || text.contains('\u{0e}')
     {
         return Err(unsupported());
     }
+    let parts: Vec<&str> = text.split('\t').collect();
     let mut out = Vec::new();
     let mut x = typo_left;
-    for (i, seg) in text.split('\t').enumerate() {
+    for (i, seg) in parts.iter().enumerate() {
         if i > 0 {
-            x = next_tab_stop_twip(x, origin_left, stop)?;
+            if seg.is_empty() {
+                // Consecutive tabs were not official-exported.
+                return Err(unsupported());
+            }
+            let w = typo_width_twip(seg, sz, fonts, dpi, bold, italic)?;
+            let prefix_w = decimal_prefix_twip(seg, sz, fonts, dpi, bold, italic, w)?;
+            x = next_tab_x(x, origin_left, stop, custom, seg, w, prefix_w)?;
             if x >= content_right {
                 return Err(unsupported());
             }
+            if x.saturating_add(w) > content_right {
+                return Err(unsupported());
+            }
+            out.push((x, (*seg).to_string()));
+            x = x.saturating_add(w);
+            continue;
         }
+        // First segment: may be empty when the run starts with a tab.
         if seg.is_empty() {
-            // Consecutive / leading / trailing tabs were not official-exported.
-            return Err(unsupported());
+            continue;
         }
         let w = typo_width_twip(seg, sz, fonts, dpi, bold, italic)?;
         if x.saturating_add(w) > content_right {
             return Err(unsupported());
         }
-        out.push((x, seg.to_string()));
+        out.push((x, (*seg).to_string()));
         x = x.saturating_add(w);
     }
     if out.is_empty() {
@@ -1667,6 +1756,7 @@ pub(super) fn place_text_row(
             origin_left,
             content_right,
             line.tab_stop_twip,
+            &line.custom_tabs,
             line.sz,
             &line.fonts,
             dpi,

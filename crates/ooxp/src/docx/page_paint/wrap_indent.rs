@@ -764,6 +764,8 @@ pub(super) struct PendingText {
     pub(super) shadow: bool,
     /// Official w:tabs val=bar positions (twips from left margin).
     pub(super) bar_tabs_twip: Vec<i64>,
+    /// Official w:tabs left|center|right|decimal|num @pos (t580).
+    pub(super) custom_tabs: Vec<CustomTab>,
     /// Official w:bdr (non-nil). Outer box = typo box inflated by 2*(space+sz),
     /// top-left anchored at the typo origin (measured).
     pub(super) run_bdr: Option<RunBorder>,
@@ -839,6 +841,8 @@ pub(super) struct ParaFlow {
     pub(super) ilvl: u32,
     /// Official w:tabs val=bar @pos (twips). Drawn as 0.14pt black vertical rules.
     pub(super) bar_tabs_twip: Vec<i64>,
+    /// Official w:tabs left|center|right|decimal|num @pos (t580).
+    pub(super) custom_tabs: Vec<CustomTab>,
 }
 
 impl Default for ParaFlow {
@@ -869,6 +873,7 @@ impl Default for ParaFlow {
             num_id: None,
             ilvl: 0,
             bar_tabs_twip: Vec::new(),
+            custom_tabs: Vec::new(),
         }
     }
 }
@@ -1801,6 +1806,7 @@ pub(super) fn paragraph_kind(
                     imprint,
                     shadow,
                     bar_tabs_twip: flow.bar_tabs_twip.clone(),
+                    custom_tabs: flow.custom_tabs.clone(),
                     run_bdr,
                     word_wrap_off: flow.word_wrap_off,
                     auto_space: flow.auto_space,

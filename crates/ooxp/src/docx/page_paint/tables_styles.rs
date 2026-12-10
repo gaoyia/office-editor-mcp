@@ -444,6 +444,7 @@ pub(super) fn layout_special_or_tab_with_floats(
             origin,
             content_right,
             line.tab_stop_twip,
+            &line.custom_tabs,
             line.sz,
             &line.fonts,
             dpi,

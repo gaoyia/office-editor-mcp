@@ -97,12 +97,16 @@ pub(super) fn accept_textbox_tight_wrap(el: &Element) -> Result<(), Error> {
 }
 
 pub(super) fn accept_empty_tabs(el: &Element) -> Result<(), Error> {
-    accept_tabs(el, &mut Vec::new())
+    accept_tabs(el, &mut Vec::new(), &mut Vec::new())
 }
 
-/// Official empty / clear|left|center|right|decimal|num tabs ≡ omitted when the para has no tab char.
-/// Official val=bar @pos: record pos (twips from left margin) for 0.14pt black vertical rules.
-pub(super) fn accept_tabs(el: &Element, bar_tabs_twip: &mut Vec<i64>) -> Result<(), Error> {
+/// Official empty / clear tabs ≡ omitted. val=bar @pos → bar rules.
+/// left|center|right|decimal|num @pos → custom stops used when a tab char paints (t580).
+pub(super) fn accept_tabs(
+    el: &Element,
+    bar_tabs_twip: &mut Vec<i64>,
+    custom_tabs: &mut Vec<CustomTab>,
+) -> Result<(), Error> {
     if !el.attrs.is_empty() {
         return Err(unsupported());
     }
@@ -111,14 +115,16 @@ pub(super) fn accept_tabs(el: &Element, bar_tabs_twip: &mut Vec<i64>) -> Result<
         return Ok(());
     }
     for tab in kids {
-        if let Some(pos) = accept_tab_stop(tab)? {
-            bar_tabs_twip.push(pos);
-        }
+        accept_tab_stop(tab, bar_tabs_twip, custom_tabs)?;
     }
     Ok(())
 }
 
-fn accept_tab_stop(tab: &Element) -> Result<Option<i64>, Error> {
+fn accept_tab_stop(
+    tab: &Element,
+    bar_tabs_twip: &mut Vec<i64>,
+    custom_tabs: &mut Vec<CustomTab>,
+) -> Result<(), Error> {
     if tab.local_name() != "tab" {
         return Err(unsupported());
     }
@@ -180,11 +186,33 @@ fn accept_tab_stop(tab: &Element) -> Result<Option<i64>, Error> {
         if val == "bar" {
             return Err(unsupported());
         }
+        // Leader fill on left/center/right/decimal custom stops stays NI (measured t573 on ptab only).
+        if leader != "none" && leader != "heavy" {
+            return Err(unsupported());
+        }
     }
-    if val == "bar" {
-        return Ok(Some(pos));
+    match val {
+        "bar" => bar_tabs_twip.push(pos),
+        "clear" => {}
+        "left" | "num" => custom_tabs.push(CustomTab {
+            pos_twip: pos,
+            align: TabAlign::Left,
+        }),
+        "center" => custom_tabs.push(CustomTab {
+            pos_twip: pos,
+            align: TabAlign::Center,
+        }),
+        "right" => custom_tabs.push(CustomTab {
+            pos_twip: pos,
+            align: TabAlign::Right,
+        }),
+        "decimal" => custom_tabs.push(CustomTab {
+            pos_twip: pos,
+            align: TabAlign::Decimal,
+        }),
+        _ => return Err(unsupported()),
     }
-    Ok(None)
+    Ok(())
 }
 
 
@@ -939,7 +967,7 @@ pub(super) fn parse_plain_ppr(
             "numPr" => accept_num_pr(child, flow)?,
             "textboxTightWrap" => accept_textbox_tight_wrap(child)?,
             "shd" => flow.shd_fill = parse_para_shd(child, theme)?,
-            "tabs" => accept_tabs(child, &mut flow.bar_tabs_twip)?,
+            "tabs" => accept_tabs(child, &mut flow.bar_tabs_twip, &mut flow.custom_tabs)?,
             "pPrChange" => {
                 // Official Export ignores historic pPr; property-change packing is not invented.
                 accept_track_change(child)?;
