@@ -2355,13 +2355,41 @@ pub(super) fn push_para_parts_with_fields(
                         // Official (t604/t605 XPS@96): element attrs fmt (any
                         // measured value incl. canonical + ideographDigital)
                         // and start are ignored by Word (0-px vs plain-1).
-                        // Children stay NI.
+                        // Official (t605 XPS@96): children — w:t paints PAGE then
+                        // the text (≡ plain "1"+t); empty w:rPr and bare w:br
+                        // under pgNum are 0-px vs bare. Other child kinds stay NI.
                         "pgNum" => {
                             if open.is_some() || handled_field {
                                 return Err(unsupported());
                             }
-                            if grandchild.element_children().next().is_some() {
-                                return Err(unsupported());
+                            let mut trailing = String::new();
+                            for ch in grandchild.element_children() {
+                                match ch.local_name() {
+                                    "t" => {
+                                        if ch.element_children().next().is_some() {
+                                            return Err(unsupported());
+                                        }
+                                        trailing.push_str(&element_text(ch));
+                                    }
+                                    "rPr" => {
+                                        // Official: empty rPr under pgNum ≡ omitted.
+                                        if ch.element_children().next().is_some()
+                                            || !ch.attrs.is_empty()
+                                        {
+                                            return Err(unsupported());
+                                        }
+                                    }
+                                    "br" => {
+                                        // Official: bare br under pgNum ≡ omitted
+                                        // (not a line break).
+                                        if ch.element_children().next().is_some()
+                                            || !ch.attrs.is_empty()
+                                        {
+                                            return Err(unsupported());
+                                        }
+                                    }
+                                    _ => return Err(unsupported()),
+                                }
                             }
                             for (name, value) in grandchild.attrs.iter() {
                                 match local_of(name) {
@@ -2418,6 +2446,10 @@ pub(super) fn push_para_parts_with_fields(
                                 parts, "PAGE", "", ctx, sz, &fonts, color, color_set,
                                 bold, bold_set, italic, italic_set, sz_set, fonts_set,
                             )?;
+                            if !trailing.is_empty() {
+                                pending_text.push_str(&trailing);
+                                saw_text = true;
+                            }
                         }
                         // Official (t603): empty monthLong/dayLong/yearLong + Short
                         // paint local English calendar text (not omitted).
