@@ -318,7 +318,7 @@ pub(super) fn laid_out_table(
         for row in &table.cell_borders {
             for (ci, cell) in row.iter().enumerate() {
                 if let Some(sides) = cell {
-                    if let Some(edges) = full_tc_solid_shadow(sides) {
+                    if let Some(edges) = tc_solid_shadow_box(sides, false) {
                         let grow = border_shadow_inset(edges[3]);
                         if let Some(g) = col_grow.get_mut(ci) {
                             *g = (*g).max(grow);
@@ -710,12 +710,14 @@ pub(super) fn parse_plain_table(
                         let outer = [t, l, b, r];
                         if !outer.iter().all(|e| {
                             e.on
-                                && e.shadow
                                 && matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Dashed)
                                 && e.kind == t.kind
                                 && e.sz_twip == t.sz_twip
                                 && e.color == t.color
                         }) {
+                            return Err(unsupported());
+                        }
+                        if !outer.iter().any(|e| e.shadow) {
                             return Err(unsupported());
                         }
                         shadowed = shadowed.saturating_add(1);
@@ -737,14 +739,17 @@ pub(super) fn parse_plain_table(
                     return Err(unsupported());
                 }
                 if empty == 0 {
-                    // All cells shadowed identically → table-outer promote.
+                    // All cells identical → table-outer promote only when every
+                    // side carries shadow (c12-all). Partial stays per-cell path.
                     let Some([t, l, b, r]) = first else {
                         return Err(unsupported());
                     };
-                    borders.top = t;
-                    borders.left = l;
-                    borders.bottom = b;
-                    borders.right = r;
+                    if [t, l, b, r].iter().all(|e| e.shadow) {
+                        borders.top = t;
+                        borders.left = l;
+                        borders.bottom = b;
+                        borders.right = r;
+                    }
                 }
                 // else: subset leftcell/rightcell — keep cell_borders, no promote.
             } else {
@@ -1736,6 +1741,16 @@ fn paint_cell_solid_shadow_box(
 }
 
 pub(super) fn full_tc_solid_shadow(sides: &CellBorderSides) -> Option<[BorderEdge; 4]> {
+    // All four sides shadowed (uniform full shadow box).
+    tc_solid_shadow_box(sides, true)
+}
+
+/// Four-side solid|dashed box; require_all_shadow selects full vs partial
+/// (1-cell t604: any side may carry shadow).
+pub(super) fn tc_solid_shadow_box(
+    sides: &CellBorderSides,
+    require_all_shadow: bool,
+) -> Option<[BorderEdge; 4]> {
     if sides.tl2br.is_some() || sides.tr2bl.is_some() {
         return None;
     }
@@ -1746,12 +1761,18 @@ pub(super) fn full_tc_solid_shadow(sides: &CellBorderSides) -> Option<[BorderEdg
     let outer = [t, l, b, r];
     if !outer.iter().all(|e| {
         e.on
-            && e.shadow
             && matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Dashed)
             && e.kind == t.kind
             && e.sz_twip == t.sz_twip
             && e.color == t.color
     }) {
+        return None;
+    }
+    if require_all_shadow {
+        if !outer.iter().all(|e| e.shadow) {
+            return None;
+        }
+    } else if !outer.iter().any(|e| e.shadow) {
         return None;
     }
     Some(outer)
@@ -1818,7 +1839,7 @@ pub(super) fn paint_table(
                     match cell {
                         None => {}
                         Some(sides) => {
-                            if let Some(edges) = full_tc_solid_shadow(sides) {
+                            if let Some(edges) = tc_solid_shadow_box(sides, false) {
                                 boxes.push((ri, ci, edges));
                             } else {
                                 other = true;

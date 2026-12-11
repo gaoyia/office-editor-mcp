@@ -1080,7 +1080,7 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
         for (ri, row) in table.cell_borders.iter().enumerate() {
             for cell in row {
                 if let Some(sides) = cell {
-                    if let Some(edges) = super::borders_controls::full_tc_solid_shadow(sides) {
+                    if let Some(edges) = super::borders_controls::tc_solid_shadow_box(sides, false) {
                         if ri == 0 {
                             cell_top = cell_top.max(super::borders_controls::border_shadow_inset(edges[0]));
                         }
@@ -1389,7 +1389,7 @@ pub(super) fn place_table_cells(
             .get(m.r0)
             .and_then(|row| row.get(m.c0))
         {
-            if let Some(edges) = super::borders_controls::full_tc_solid_shadow(sides) {
+            if let Some(edges) = super::borders_controls::tc_solid_shadow_box(sides, false) {
                 if top_ex == 0 {
                     top_ex = top_ex.saturating_add(
                         super::borders_controls::border_shadow_inset(edges[0]),
