@@ -7060,6 +7060,16 @@ pub(super) fn demo_word_bdr_none_space_exports() {
     let ra = decode_png(&export(&a, "page:1").unwrap()).2;
     let rb = decode_png(&export(&b, "page:1").unwrap()).2;
     assert_eq!(ra, rb, "none+space ignores sz/color");
+
+    // Official (t599): val=wavy (not ST_Border) ≡ none+space — no stroke, same pad.
+    let wavy = inject_run_rpr(
+        &src,
+        "t599-wavy-sp1",
+        r#"<w:bdr w:val="wavy" w:sz="4" w:space="1" w:color="000000"/>"#,
+        "Hello",
+    );
+    let rw = decode_png(&export(&wavy, "page:1").unwrap()).2;
+    assert_eq!(rw, ra, "wavy+space ≡ none+space");
 }
 
 #[cfg(windows)]

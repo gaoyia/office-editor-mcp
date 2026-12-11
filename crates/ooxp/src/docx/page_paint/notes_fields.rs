@@ -2348,14 +2348,17 @@ pub(super) fn parse_run_bdr(
         }
         return Ok(None);
     }
-    if val == "none" {
+    // Official (t599): run bdr val=wavy is not ST_Border; ExportAsFixedFormat
+    // paints no stroke and matches none+space (NonePad when space>0). Distinct
+    // from val=wave which draws a wave box. Same theme*/shadow gates as none.
+    if val == "none" || val == "wavy" {
         if theme_color.is_some() || theme_tint.is_some() || theme_shade.is_some() {
             return Err(unsupported());
         }
         // Official (t591/t594): none bare / none+sz / none+color / none+space=0
         // ≡ omitted (0-px). none+space>0 shifts typo +(space,space) twip with
         // no stroke (sz/color ignored); plain shifted by space is 0-px at
-        // 96dpi for space 3/6/12/15.
+        // 96dpi for space 3/6/12/15. wavy follows the same space rule (t599).
         let space_pt: i64 = match space {
             Some(raw) => raw.parse().map_err(|_| unsupported())?,
             None => 0,
