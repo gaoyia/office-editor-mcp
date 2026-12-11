@@ -809,6 +809,10 @@ pub(super) struct PendingText {
     /// break run's typo size (default 11 pt when the run has no rPr),
     /// not the preceding run's size, for the reserved typo line.
     pub(super) trailing_column_empty_adv: Option<i64>,
+    /// Official eastAsianLayout vert=1: +90 escapement (t601).
+    pub(super) ea_vert: bool,
+    /// Official eastAsianLayout combine=1: paint at sz/2 (t601).
+    pub(super) ea_combine: bool,
 }
 
 /// OOXML `w:spacing/@w:line` + `@w:lineRule`。缺省 `auto/240` 与历史单倍行距相同。
@@ -1084,6 +1088,8 @@ pub(super) enum InlinePart {
         imprint: bool,
         shadow: bool,
         run_bdr: Option<RunBorder>,
+        ea_vert: bool,
+        ea_combine: bool,
     },
     NoteRef {
         kind: super::super::para::NoteKind,
@@ -1749,6 +1755,8 @@ pub(super) fn paragraph_kind(
                 imprint,
                 shadow,
                 run_bdr,
+                ea_vert,
+                ea_combine,
                 ..
             } => {
                 if (em != EmKind::None || outline || emboss || imprint || shadow || fonts.cs_on) && !floats.is_empty() {
@@ -1859,6 +1867,8 @@ pub(super) fn paragraph_kind(
                     para_style,
                     list_marker,
                     trailing_column_empty_adv,
+                    ea_vert,
+                    ea_combine,
                 })
             }
             InlinePart::Image {
@@ -2422,6 +2432,13 @@ pub(super) fn small_caps_reduced_sz(run_sz: u32) -> Result<u32, Error> {
         return Err(unsupported());
     }
     Ok(reduced)
+}
+
+/// Official w:eastAsianLayout vert/combine on a short run (t601).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct EaLayout {
+    pub(super) vert: bool,
+    pub(super) combine: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

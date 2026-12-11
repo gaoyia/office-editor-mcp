@@ -94,6 +94,8 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                     shadow: false,
 
                     run_bdr: None,
+                    ea_vert: false,
+                    ea_combine: false,
                 });
             }
             other => out.push(other.clone()),
@@ -387,6 +389,8 @@ pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<
                         shadow: false,
 
                         run_bdr: None,
+                        ea_vert: false,
+                        ea_combine: false,
                     });
                 }
             }
@@ -744,6 +748,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
     match (a, b) {
         (
             InlinePart::Text {
+                text: _,
                 sz,
                 fonts,
                 color,
@@ -773,9 +778,11 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 imprint,
                 shadow,
                 run_bdr,
-                ..
+                ea_vert: false,
+                ea_combine: false,
             },
             InlinePart::Text {
+                text: _,
                 sz: sz2,
                 fonts: fonts2,
                 color: color2,
@@ -805,7 +812,8 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 imprint: imprint2,
                 shadow: shadow2,
                 run_bdr: run_bdr2,
-                ..
+                ea_vert: false,
+                ea_combine: false,
             },
         ) => {
             sz == sz2
@@ -896,6 +904,8 @@ pub(super) fn push_resolved_text(
     imprint: bool,
     shadow: bool,
     run_bdr: Option<RunBorder>,
+    ea_vert: bool,
+    ea_combine: bool,
 ) -> Result<(), Error> {
     if text
         .chars()
@@ -1226,6 +1236,8 @@ pub(super) fn push_resolved_text(
         imprint,
         shadow,
         run_bdr,
+        ea_vert,
+        ea_combine,
     });
     Ok(())
 }
@@ -1322,6 +1334,8 @@ pub(super) fn push_small_caps_parts(
             imprint,
             shadow,
             run_bdr,
+            ea_vert: false,
+            ea_combine: false,
         });
     };
     for ch in text.chars() {
@@ -1429,6 +1443,8 @@ pub(super) fn emit_field_part(
             false,
             false,
             None,
+            false,
+            false,
         )
     } else {
         let text = resolve_field_instr(
@@ -1697,6 +1713,7 @@ pub(super) fn push_para_parts_with_fields(
                 let mut run_bdr = None;
     let mut pair_kern = false;
     let mut fit_text_twip = None;
+    let mut ea_layout = EaLayout::default();
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
                 let mut pending_text = String::new();
@@ -1759,6 +1776,7 @@ pub(super) fn push_para_parts_with_fields(
                                     &mut run_bdr,
                                     &mut pair_kern,
                                     &mut fit_text_twip,
+                                &mut ea_layout,
                                 )?;
                             }
                             parse_plain_rpr(
@@ -1791,6 +1809,7 @@ pub(super) fn push_para_parts_with_fields(
                                 &mut run_bdr,
                                 &mut pair_kern,
                                 &mut fit_text_twip,
+                                &mut ea_layout,
                                 Some((pkg, doc_part)),
                             )?;
                         }
@@ -1924,6 +1943,8 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
+                                ea_layout.vert,
+                                ea_layout.combine,
                                 )?;
                                 saw_text = false;
                             }
@@ -1984,6 +2005,8 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
+                                ea_layout.vert,
+                                ea_layout.combine,
                                 )?;
                                 saw_text = false;
                             }
@@ -2064,6 +2087,8 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
+                                ea_layout.vert,
+                                ea_layout.combine,
                                 )?;
                                 saw_text = false;
                             }
@@ -2124,6 +2149,8 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
+                                ea_layout.vert,
+                                ea_layout.combine,
                                 )?;
                                 saw_text = false;
                             }
@@ -2167,6 +2194,8 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
+                                ea_layout.vert,
+                                ea_layout.combine,
                                 )?;
                                 saw_text = false;
                             }
@@ -2216,6 +2245,8 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
+                                ea_layout.vert,
+                                ea_layout.combine,
                                 )?;
                                 saw_text = false;
                             }
@@ -2361,6 +2392,8 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
+                                ea_layout.vert,
+                                ea_layout.combine,
                                 )?;
                                 saw_text = false;
                             }
@@ -2426,6 +2459,8 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
+                                ea_layout.vert,
+                                ea_layout.combine,
                                 )?;
                                 saw_text = false;
                             }
@@ -2552,6 +2587,8 @@ pub(super) fn push_para_parts_with_fields(
                                     imprint,
                                     shadow,
                                     run_bdr,
+                                ea_layout.vert,
+                                ea_layout.combine,
                                 )?;
                                 saw_text = false;
                             }
@@ -2594,6 +2631,8 @@ pub(super) fn push_para_parts_with_fields(
                                 false,
                                 false,
                                 None,
+                            false,
+                            false,
                             )?;
                         }
                         _ => return Err(unsupported()),
@@ -2703,6 +2742,8 @@ pub(super) fn push_para_parts_with_fields(
                         imprint,
                         shadow,
                         run_bdr,
+                    ea_layout.vert,
+                    ea_layout.combine,
                     )?;
                 }
             }
@@ -2755,6 +2796,7 @@ pub(super) fn push_run_parts(
                 let mut run_bdr = None;
     let mut pair_kern = false;
     let mut fit_text_twip = None;
+    let mut ea_layout = EaLayout::default();
     let _has_no_break_hyphen = false;
     let _has_soft_hyphen = false;
     let mut pending_text = String::new();
@@ -2791,6 +2833,7 @@ pub(super) fn push_run_parts(
                 &mut run_bdr,
                 &mut pair_kern,
                 &mut fit_text_twip,
+                &mut ea_layout,
                 None,
             )?,
             "t" => {
@@ -2835,6 +2878,8 @@ pub(super) fn push_run_parts(
                             shadow: false,
 
                             run_bdr: None,
+                            ea_vert: ea_layout.vert,
+                            ea_combine: ea_layout.combine,
                         });
                     }
                     saw_text = false;
@@ -2897,6 +2942,8 @@ pub(super) fn push_run_parts(
                             imprint: false,
                             shadow: false,
                             run_bdr: None,
+                            ea_vert: ea_layout.vert,
+                            ea_combine: ea_layout.combine,
                         });
                     }
                     saw_text = false;
@@ -2938,6 +2985,8 @@ pub(super) fn push_run_parts(
                     imprint: false,
                     shadow: false,
                     run_bdr: None,
+                    ea_vert: ea_layout.vert,
+                    ea_combine: ea_layout.combine,
                 });
             }
             // Official (t581/t582): orphan date/time/dayOfWeek/number-form/script
@@ -2991,6 +3040,8 @@ pub(super) fn push_run_parts(
                             imprint,
                             shadow,
                             run_bdr,
+                            ea_vert: ea_layout.vert,
+                            ea_combine: ea_layout.combine,
                         });
                     }
                     saw_text = false;
@@ -3071,6 +3122,8 @@ pub(super) fn push_run_parts(
                 shadow: false,
 
                 run_bdr: None,
+                ea_vert: ea_layout.vert,
+                ea_combine: ea_layout.combine,
             });
         }
     }

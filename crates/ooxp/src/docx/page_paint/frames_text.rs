@@ -1643,6 +1643,129 @@ pub(super) fn text_align_dy_twip(line: &PendingText) -> Result<i64, Error> {
     }
 }
 
+
+/// Official (t601): eastAsianLayout vert=1 on short CJK — GDI +90, advance up.
+fn place_ea_vert_row(
+    page: &mut Page,
+    line: &PendingText,
+    row: &str,
+    typo_left: i64,
+    y: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    use super::export_layout::RotatedTextLine;
+    if line.ea_combine
+        || line.indent_twip != 0
+        || line.indent_first_delta != 0
+        || line.indent_right != 0
+        || line.char_spacing_twip != 0
+        || line.w_scale_pct != 100
+        || line.list_marker.is_some()
+        || line.outline
+        || line.underline != UnderlineKind::None
+        || line.strike != StrikeKind::None
+        || line.run_bdr.is_some()
+        || line.highlight.is_some()
+        || line.shd_fill.is_some()
+        || line.pbdr.is_some()
+        || line.frame.is_some()
+        || line.emboss
+        || line.imprint
+        || line.shadow
+        || line.bidi
+        || !matches!(line.jc.unwrap_or(AlignPara::Left), AlignPara::Left)
+        || row.chars().count() > 4
+    {
+        return Err(unsupported());
+    }
+    let text_w = typo_width_twip(row, line.sz, &line.fonts, dpi, line.bold, line.italic)?;
+    // +90: typo top-left at bottom of glyph column (= y + text_w for advance-up).
+    let origin_top = y.saturating_add(text_w);
+    page.rotated_texts.push(RotatedTextLine {
+        text: row.to_string(),
+        sz: line.sz,
+        origin_left_twip: typo_left,
+        origin_top_twip: origin_top,
+        body_w_twip: text_w.saturating_add(40),
+        fonts: line.fonts.clone(),
+        color: line.color,
+        bold: line.bold,
+        italic: line.italic,
+        escapement_deg: 90.0,
+    });
+    Ok(())
+}
+
+/// Official (t601): combine=1 paints half-sz glyphs; line box keeps body sz.
+fn place_ea_combine_row(
+    page: &mut Page,
+    line: &PendingText,
+    row: &str,
+    typo_left: i64,
+    content_w: i64,
+    origin_left: i64,
+    content_right: i64,
+    y: i64,
+    dpi: RenderDpi,
+    first_typo: bool,
+    last_typo: bool,
+) -> Result<(), Error> {
+    if line.ea_vert
+        || line.char_spacing_twip != 0
+        || line.w_scale_pct != 100
+        || line.list_marker.is_some()
+        || line.outline
+        || line.underline != UnderlineKind::None
+        || line.strike != StrikeKind::None
+        || line.run_bdr.is_some()
+        || line.highlight.is_some()
+        || line.emboss
+        || line.imprint
+        || line.shadow
+        || line.bidi
+        || !matches!(line.jc.unwrap_or(AlignPara::Left), AlignPara::Left)
+        || row.chars().count() > 8
+        || line.sz < 2
+    {
+        return Err(unsupported());
+    }
+    let paint_sz = line.sz / 2;
+    // Vertically center half-size glyphs in the body line box (official PDF).
+    let body_adv = text_line_advance_twip(line)?;
+    let half_adv = line_advance_spaced(paint_sz, line.line)?;
+    let dy = ((body_adv.saturating_sub(half_adv)) / 2).max(0);
+    let _ = (first_typo, last_typo, origin_left, content_right);
+    page.texts.push(TextLine {
+        text: row.to_string(),
+        sz: paint_sz,
+        left_twip: typo_left,
+        top_twip: y.saturating_add(dy),
+        body_w_twip: content_w,
+        fonts: line.fonts.clone(),
+        color: line.color,
+        bold: line.bold,
+        italic: line.italic,
+        super_script: false,
+        vert_align: VertAlign::Baseline,
+        body_sz: line.sz,
+        char_spacing_twip: 0,
+        pair_kern: false,
+        w_scale_pct: 100,
+        underline: UnderlineKind::None,
+        underline_color: None,
+        strike: StrikeKind::None,
+        outline: false,
+        emboss: false,
+        imprint: false,
+        shadow: false,
+        justify: JustifyPaint::None,
+        justify_gap_twip: 0,
+        justify_rem: 0,
+        auto_space: line.auto_space,
+    });
+    Ok(())
+}
+
 pub(super) fn place_text_row(
     page: &mut Page,
     line: &PendingText,
@@ -1657,6 +1780,16 @@ pub(super) fn place_text_row(
     last_typo: bool,
 ) -> Result<(), Error> {
     let y = y.saturating_add(text_align_dy_twip(line)?);
+    // Official (t601): eastAsianLayout vert=1 → +90 escapement on short run.
+    if line.ea_vert {
+        return place_ea_vert_row(page, line, row, typo_left, y, dpi);
+    }
+    // Official (t601): combine=1 → paint glyphs at half sz; line metrics stay body sz.
+    if line.ea_combine {
+        return place_ea_combine_row(
+            page, line, row, typo_left, content_w, origin_left, content_right, y, dpi, first_typo, last_typo,
+        );
+    }
     if line.outline
         && (line.frame.is_some()
             || line.list_marker.is_some()

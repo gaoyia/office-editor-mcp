@@ -8345,3 +8345,34 @@ pub(super) fn demo_word_tc_text_direction_vertical_exports() {
         assert_ne!(rgb, horiz, "{val} should paint differently from horizontal Hi");
     }
 }
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_east_asian_layout_vert_combine_exports() {
+    // Official (t601): eastAsianLayout vert=1 rotates short CJK (+90);
+    // combine=1 paints half-sz Latin. Residuals vs official remain (not auto-pass).
+    let plain_cjk = create_text("t601-eal-cjk", "汉");
+    let (_, _, cjk) = decode_png(&export(&plain_cjk, "page:1").unwrap());
+    let vert = rewrite_document_xml(&plain_cjk, "t601-eal-vert", |xml| {
+        xml.replacen(
+            "<w:t>汉</w:t>",
+            r#"<w:rPr><w:eastAsianLayout w:id="1" w:vert="1"/></w:rPr><w:t>汉</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, v) = decode_png(&export(&vert, "page:1").unwrap_or_else(|e| panic!("vert: {e:?}")));
+    assert_ne!(v, cjk, "vert=1 should paint differently from upright 汉");
+
+    let plain_ab = create_text("t601-eal-ab", "AB");
+    let (_, _, ab) = decode_png(&export(&plain_ab, "page:1").unwrap());
+    let comb = rewrite_document_xml(&plain_ab, "t601-eal-combine", |xml| {
+        xml.replacen(
+            "<w:t>AB</w:t>",
+            r#"<w:rPr><w:eastAsianLayout w:id="1" w:combine="1"/></w:rPr><w:t>AB</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, c) = decode_png(&export(&comb, "page:1").unwrap_or_else(|e| panic!("combine: {e:?}")));
+    assert_ne!(c, ab, "combine=1 should paint differently from full-size AB");
+}

@@ -2562,6 +2562,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
                 let mut run_bdr = None;
     let mut pair_kern = false;
     let mut fit_text_twip = None;
+    let mut ea_layout = EaLayout::default();
     parse_plain_rpr(
         rpr,
         &mut sz,
@@ -2592,6 +2593,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         &mut run_bdr,
         &mut pair_kern,
         &mut fit_text_twip,
+        &mut ea_layout,
         None,
     )?;
     if caps

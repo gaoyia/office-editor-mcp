@@ -666,6 +666,7 @@ pub(super) fn render_text_watermark(
                 let mut run_bdr = None;
     let mut pair_kern = false;
     let mut fit_text_twip = None;
+    let mut ea_layout = EaLayout::default();
     let mut saw_rpr = false;
     for child in content.element_children() {
         match child.local_name() {
@@ -710,6 +711,7 @@ pub(super) fn render_text_watermark(
                                             &mut run_bdr,
                                             &mut pair_kern,
                                             &mut fit_text_twip,
+                                            &mut ea_layout,
                                             None,
                                         )?;
                                         if em != EmKind::None || fonts.cs_on {
@@ -756,6 +758,7 @@ pub(super) fn render_text_watermark(
                                             &mut run_bdr,
                                             &mut pair_kern,
                                             &mut fit_text_twip,
+                                            &mut ea_layout,
                                             None,
                                         )?;
                                         if em != EmKind::None || fonts.cs_on {

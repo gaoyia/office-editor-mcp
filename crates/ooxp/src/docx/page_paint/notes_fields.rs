@@ -1044,6 +1044,7 @@ pub(super) fn parse_plain_rpr(
     run_bdr: &mut Option<RunBorder>,
     pair_kern: &mut bool,
     fit_text_twip: &mut Option<i64>,
+    ea_layout: &mut EaLayout,
     theme: Option<(&Package, &str)>,
 ) -> Result<(), Error> {
     let mut sz_cs: Option<u32> = None;
@@ -1193,7 +1194,7 @@ pub(super) fn parse_plain_rpr(
                 // Official (t505): empty eastAsianLayout ≡ omitted too.
                 // Official (t580): vertCompress=0|1 on short CJK 你好 / 你好世界
                 // is 0-px vs omitted (ExportAsFixedFormat @96). Accept as noop.
-                // combine=1 / vert=1 pack combined glyphs / vertical runs → stay NI.
+                // Official (t601): combine=1 / vert=1 on short runs export (rotated / half-sz).
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
@@ -1237,20 +1238,24 @@ pub(super) fn parse_plain_rpr(
                                 seen_vert_compress = true;
                             }
                             "vert" | "combine" => {
-                                let off = match value.as_str() {
-                                    "1" | "true" | "on" => false,
-                                    "0" | "false" | "off" => true,
+                                let on = match value.as_str() {
+                                    "1" | "true" | "on" => true,
+                                    "0" | "false" | "off" => false,
                                     _ => return Err(unsupported()),
                                 };
                                 if local_of(name) == "vert" {
-                                    if seen_vert || !off {
+                                    if seen_vert {
                                         return Err(unsupported());
                                     }
+                                    // Official (t601): vert=1 rotates short CJK +90.
+                                    ea_layout.vert = on;
                                     seen_vert = true;
                                 } else {
-                                    if seen_combine || !off {
+                                    if seen_combine {
                                         return Err(unsupported());
                                     }
+                                    // Official (t601): combine=1 paints at half sz.
+                                    ea_layout.combine = on;
                                     seen_combine = true;
                                 }
                             }
