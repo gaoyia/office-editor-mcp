@@ -2385,6 +2385,9 @@ pub(super) fn push_para_parts_with_fields(
                                 return Err(unsupported());
                             }
                             let mut trailing = String::new();
+                            // Official (t605 XPS@96): separator after PAGE paints
+                            // the same SepRule as body separator marks.
+                            let mut sep_after: Option<bool> = None;
                             for ch in grandchild.element_children() {
                                 match ch.local_name() {
                                     "t" => {
@@ -2474,6 +2477,76 @@ pub(super) fn push_para_parts_with_fields(
                                         accept_empty_date_part(ch)?;
                                         trailing.push_str(&date_part_text(ch.local_name())?);
                                     }
+                                    "annotationRef" => {
+                                        // Official (t605 XPS@96): empty annotationRef
+                                        // under pgNum ≡ bare PAGE (0-px).
+                                        if ch.element_children().next().is_some()
+                                            || !ch.attrs.is_empty()
+                                        {
+                                            return Err(unsupported());
+                                        }
+                                    }
+                                    "fldChar" => {
+                                        // Official (t605 XPS@96): fldChar under pgNum
+                                        // (begin measured) ≡ bare PAGE (0-px).
+                                        if ch.element_children().next().is_some() {
+                                            return Err(unsupported());
+                                        }
+                                        let mut saw_ty = false;
+                                        for (name, value) in ch.attrs.iter() {
+                                            match local_of(name) {
+                                                "fldCharType" => {
+                                                    if saw_ty
+                                                        || !matches!(
+                                                            value.as_str(),
+                                                            "begin" | "separate" | "end"
+                                                        )
+                                                    {
+                                                        return Err(unsupported());
+                                                    }
+                                                    saw_ty = true;
+                                                }
+                                                _ => return Err(unsupported()),
+                                            }
+                                        }
+                                        if !saw_ty {
+                                            return Err(unsupported());
+                                        }
+                                    }
+                                    "instrText" => {
+                                        // Official (t605 XPS@96): instrText under
+                                        // pgNum paints PAGE then the instr text
+                                        // (e.g. " PAGE " → "1PAGE").
+                                        if let Some(text) = instr_text_orphan_content(ch)? {
+                                            trailing.push_str(&text);
+                                        }
+                                    }
+                                    "footnoteRef" | "endnoteRef" => {
+                                        // Official (t605 XPS@96): empty footnoteRef/
+                                        // endnoteRef under pgNum ≡ PAGE then "1"
+                                        // (same run size; not superscript here).
+                                        if ch.element_children().next().is_some()
+                                            || !ch.attrs.is_empty()
+                                        {
+                                            return Err(unsupported());
+                                        }
+                                        trailing.push('1');
+                                    }
+                                    "separator" | "continuationSeparator" => {
+                                        // Official (t605 XPS@96): PAGE then same
+                                        // body SepRule (2880 twip / remaining).
+                                        if ch.element_children().next().is_some()
+                                            || !ch.attrs.is_empty()
+                                        {
+                                            return Err(unsupported());
+                                        }
+                                        if sep_after.is_some() {
+                                            return Err(unsupported());
+                                        }
+                                        sep_after = Some(
+                                            ch.local_name() == "continuationSeparator",
+                                        );
+                                    }
                                     _ => return Err(unsupported()),
                                 }
                             }
@@ -2536,6 +2609,49 @@ pub(super) fn push_para_parts_with_fields(
                             if !trailing.is_empty() {
                                 pending_text.push_str(&trailing);
                                 saw_text = true;
+                            }
+                            if let Some(continuation) = sep_after {
+                                if saw_text {
+                                    push_resolved_text(
+                                        parts,
+                                        std::mem::take(&mut pending_text),
+                                        sz,
+                                        &fonts,
+                                        color,
+                                        color_set,
+                                        bold,
+                                        bold_set,
+                                        italic,
+                                        italic_set,
+                                        sz_set,
+                                        fonts_set,
+                                        caps,
+                                        spacing_twip,
+                                        pair_kern,
+                                        fit_text_twip,
+                                        has_no_break_hyphen,
+                                        has_soft_hyphen,
+                                        vert_align,
+                                        vanish,
+                                        small_caps,
+                                        w_scale_pct,
+                                        highlight,
+                                        underline,
+                                        underline_color,
+                                        strike,
+                                        em,
+                                        outline,
+                                        outline_width_pt,
+                                        emboss,
+                                        imprint,
+                                        shadow,
+                                        run_bdr,
+                                        ea_layout.vert,
+                                        ea_layout.combine,
+                                    )?;
+                                    saw_text = false;
+                                }
+                                parts.push(InlinePart::SepRule { continuation });
                             }
                         }
                         // Official (t603): empty monthLong/dayLong/yearLong + Short

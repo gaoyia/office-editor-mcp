@@ -7069,6 +7069,54 @@ pub(super) fn demo_word_textoutline_solidfill_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_pgnum_note_sep_children_exports() {
+    // Official (t605 XPS@96): pgNum children footnoteRef/endnoteRef → PAGE+"1";
+    // annotationRef/fldChar begin ≡ bare; instrText appends text; separator /
+    // continuationSeparator → PAGE then body SepRule.
+    let src = create_text("t605-pgnum-src", "Hello");
+    // Rebuild as pgNum-only docs via zip replace of first run.
+    use std::io::{Read, Write};
+    let mk = |tag: &str, inner: &str| {
+        let out = src.with_file_name(format!("t605-pgnum-{tag}.docx"));
+        let mut zin = zip::ZipArchive::new(std::fs::File::open(&src).unwrap()).unwrap();
+        let mut zout = zip::ZipWriter::new(std::fs::File::create(&out).unwrap());
+        for i in 0..zin.len() {
+            let mut f = zin.by_index(i).unwrap();
+            let name = f.name().to_string();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            let opts = zip::write::SimpleFileOptions::default();
+            zout.start_file(name.clone(), opts).unwrap();
+            if name == "word/document.xml" {
+                let xml = String::from_utf8(data).unwrap();
+                let injected = xml.replacen(
+                    "<w:r><w:t>Hello</w:t></w:r>",
+                    &format!("<w:r><w:pgNum>{inner}</w:pgNum></w:r>"),
+                    1,
+                );
+                zout.write_all(injected.as_bytes()).unwrap();
+            } else {
+                zout.write_all(&data).unwrap();
+            }
+        }
+        zout.finish().unwrap();
+        out
+    };
+    for (tag, inner) in [
+        ("bare", ""),
+        ("fnRef", r#"<w:footnoteRef/>"#),
+        ("enRef", r#"<w:endnoteRef/>"#),
+        ("ann", r#"<w:annotationRef/>"#),
+        ("fld", r#"<w:fldChar w:fldCharType="begin"/>"#),
+        ("instr", r#"<w:instrText> PAGE </w:instrText>"#),
+        ("sep", r#"<w:separator/>"#),
+        ("csep", r#"<w:continuationSeparator/>"#),
+    ] {
+        let doc = mk(tag, inner);
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+    }
+}
+
 pub(super) fn demo_word_threed_pure_color_exports() {
     // Official (t595): threeDEmboss/Engrave on pure 0|255-channel colors
     // paint (FF0000/00FF00/0000FF/…); white and black also.
