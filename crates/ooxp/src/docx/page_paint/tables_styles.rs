@@ -1067,11 +1067,37 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
     // extra grows the last row. Measured 1-cell and 2-row Hello matrices.
     // Official (t577): solid shadow adds sz to first-row top and last-row bottom
     // (content +(sz,sz); bottom L another sz).
-    let top_ex = super::borders_controls::border_edge_extra(table.borders.top)
+    let mut top_ex = super::borders_controls::border_edge_extra(table.borders.top)
         .saturating_add(super::borders_controls::border_shadow_inset(table.borders.top));
-    let bot_ex = super::borders_controls::border_edge_extra(table.borders.bottom)
+    let mut bot_ex = super::borders_controls::border_edge_extra(table.borders.bottom)
         .saturating_add(super::borders_controls::border_shadow_inset(table.borders.bottom));
     let inside_h_ex = super::borders_controls::border_edge_extra(table.borders.inside_h);
+    // Official (t613): leftcell/rightcell per-cell shadow grows first/last row
+    // when tblBorders are off (same sz extras as promoted 1-cell shadow).
+    if top_ex == 0 || bot_ex == 0 {
+        let mut cell_top = 0i64;
+        let mut cell_bot = 0i64;
+        for (ri, row) in table.cell_borders.iter().enumerate() {
+            for cell in row {
+                if let Some(sides) = cell {
+                    if let Some(edges) = super::borders_controls::full_tc_solid_shadow(sides) {
+                        if ri == 0 {
+                            cell_top = cell_top.max(super::borders_controls::border_shadow_inset(edges[0]));
+                        }
+                        if ri + 1 == n_rows {
+                            cell_bot = cell_bot.max(super::borders_controls::border_shadow_inset(edges[2]));
+                        }
+                    }
+                }
+            }
+        }
+        if top_ex == 0 {
+            top_ex = top_ex.saturating_add(cell_top);
+        }
+        if bot_ex == 0 {
+            bot_ex = bot_ex.saturating_add(cell_bot);
+        }
+    }
     let mut heights = Vec::with_capacity(n_rows);
     for (ri, row) in table.rows.iter().enumerate() {
         let mut content = 0i64;
@@ -1338,24 +1364,49 @@ pub(super) fn place_table_cells(
         // reserves extra inside the last row).
         // Official (t577): solid shadow insets content by sz on left/top and
         // reserves sz on bottom (L) / right (grown col).
-        let top_ex = if m.r0 == 0 {
+        let mut top_ex = if m.r0 == 0 {
             super::borders_controls::border_edge_extra(table.borders.top)
                 .saturating_add(super::borders_controls::border_shadow_inset(table.borders.top))
         } else {
             super::borders_controls::border_edge_extra(table.borders.inside_h)
         };
-        let bot_ex = if m.r1 == table.rows.len() {
+        let mut bot_ex = if m.r1 == table.rows.len() {
             super::borders_controls::border_edge_extra(table.borders.bottom)
                 .saturating_add(super::borders_controls::border_shadow_inset(table.borders.bottom))
         } else {
             0
         };
-        let left_ex = if m.c0 == 0 {
+        let mut left_ex = if m.c0 == 0 {
             super::borders_controls::border_edge_extra(table.borders.left)
                 .saturating_add(super::borders_controls::border_shadow_inset(table.borders.left))
         } else {
             super::borders_controls::border_edge_extra(table.borders.inside_v)
         };
+        // Official (t613): per-cell full shadow insets content like 1-cell when
+        // tblBorders are off (leftcell/rightcell).
+        if let Some(Some(sides)) = table
+            .cell_borders
+            .get(m.r0)
+            .and_then(|row| row.get(m.c0))
+        {
+            if let Some(edges) = super::borders_controls::full_tc_solid_shadow(sides) {
+                if top_ex == 0 {
+                    top_ex = top_ex.saturating_add(
+                        super::borders_controls::border_shadow_inset(edges[0]),
+                    );
+                }
+                if bot_ex == 0 {
+                    bot_ex = bot_ex.saturating_add(
+                        super::borders_controls::border_shadow_inset(edges[2]),
+                    );
+                }
+                if left_ex == 0 {
+                    left_ex = left_ex.saturating_add(
+                        super::borders_controls::border_shadow_inset(edges[1]),
+                    );
+                }
+            }
+        }
         let mar_t = cell_mar_top(table, origin).saturating_add(top_ex);
         let mar_b = cell_mar_bottom(table, origin).saturating_add(bot_ex);
         let mar_l = cell_mar_left(table, origin).saturating_add(left_ex);
