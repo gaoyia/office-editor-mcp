@@ -1124,7 +1124,7 @@ pub(super) fn parse_plain_rpr(
                 // blur/dist/dir/sx/sy all 0 + srgbClr ≡ omitted on Hello.
                 // Official (t596): all-zero blur/dist/dir/sx/sy (+ optional
                 // kx=0/ky=0/algn=none, optional srgbClr) ≡ omitted (0-px).
-                // algn=ctr with zeros has AA fringe → stay NI for now.
+                // Official (t605 XPS@96): algn=ctr with zeros ≡ none (d>16=0; AA max<=7).
                 if child.element_children().next().is_some()
                     || child.attrs.iter().any(|(n, _)| {
                         matches!(
@@ -1151,7 +1151,8 @@ pub(super) fn parse_plain_rpr(
                                 seen.insert(local.to_string(), value.to_string());
                             }
                             "algn" => {
-                                if value.as_str() != "none" {
+                                // Official (t596/t605): none|ctr with zeros ≡ omitted.
+                                if !matches!(value.as_str(), "none" | "ctr") {
                                     return Err(unsupported());
                                 }
                                 seen.insert(local.to_string(), value.to_string());
