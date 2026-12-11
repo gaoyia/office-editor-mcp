@@ -637,6 +637,11 @@ pub(super) fn page_border_side_pad(side: PageBorderSide) -> i64 {
                 .saturating_add(sz)
                 .saturating_add(outer.saturating_mul(2))
         }
+        // Official (t599/t604): wave family art band beyond space (run pad).
+        RunBorderKind::Wave | RunBorderKind::DashDotStroked => {
+            side.space_twip.saturating_add(60)
+        }
+        RunBorderKind::DoubleWave => side.space_twip.saturating_add(105),
         _ => side.space_twip.saturating_add(sz),
     }
 }

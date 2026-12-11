@@ -8551,3 +8551,52 @@ pub(super) fn demo_word_tc_border_partial_shadow_exports() {
     });
     let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("partial shadow: {e:?}"));
 }
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pbdr_threed_supported_colors_exports() {
+    // Official (t604): pBdr threeD* with threed_run_color_supported colors export.
+    let src = create_text("t604-pbdr3d-plain", "Hello");
+    for (tag, color) in [("FF0000", "FF0000"), ("808080", "808080")] {
+        let doc = rewrite_document_xml(&src, &format!("t604-pbdr3d-{tag}"), |xml| {
+            let pbdr = format!(
+                concat!(
+                    r#"<w:pBdr>"#,
+                    r#"<w:top w:val="threeDEmboss" w:sz="12" w:space="4" w:color="{c}"/>"#,
+                    r#"<w:left w:val="threeDEmboss" w:sz="12" w:space="4" w:color="{c}"/>"#,
+                    r#"<w:bottom w:val="threeDEmboss" w:sz="12" w:space="4" w:color="{c}"/>"#,
+                    r#"<w:right w:val="threeDEmboss" w:sz="12" w:space="4" w:color="{c}"/>"#,
+                    r#"</w:pBdr>"#,
+                ),
+                c = color
+            );
+            xml.replacen("<w:r>", &format!("<w:pPr>{pbdr}</w:pPr><w:r>"), 1)
+        });
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("pbdr3d {tag}: {e:?}"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pbdr_wave_family_exports() {
+    // Official (t604): pBdr wave/doubleWave/dashDotStroked export via border-art.
+    let src = create_text("t604-pbdrwave-plain", "Hello");
+    for val in ["wave", "doubleWave", "dashDotStroked"] {
+        let doc = rewrite_document_xml(&src, &format!("t604-pbdr-{val}"), |xml| {
+            let pbdr = format!(
+                concat!(
+                    r#"<w:pBdr>"#,
+                    r#"<w:top w:val="{v}" w:sz="12" w:space="4" w:color="auto"/>"#,
+                    r#"<w:left w:val="{v}" w:sz="12" w:space="4" w:color="auto"/>"#,
+                    r#"<w:bottom w:val="{v}" w:sz="12" w:space="4" w:color="auto"/>"#,
+                    r#"<w:right w:val="{v}" w:sz="12" w:space="4" w:color="auto"/>"#,
+                    r#"</w:pBdr>"#,
+                ),
+                v = val
+            );
+            xml.replacen("<w:r>", &format!("<w:pPr>{pbdr}</w:pPr><w:r>"), 1)
+        });
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("pbdr {val}: {e:?}"));
+    }
+}

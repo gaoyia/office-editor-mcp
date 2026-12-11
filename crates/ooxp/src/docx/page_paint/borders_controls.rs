@@ -2359,7 +2359,7 @@ fn push_border_v(
 }
 
 
-/// Official (t576) threeD page/para border box for black/auto.
+/// Official (t576/t604) threeD page/para border box: same shade table as run bdr.
 fn paint_threed_page_box(
     page: &mut Page,
     left: i64,
@@ -2368,6 +2368,7 @@ fn paint_threed_page_box(
     bottom: i64,
     sz: i64,
     emboss: bool,
+    color: [u8; 3],
 ) {
     let outer_w = right.saturating_sub(left);
     let outer_h = bottom.saturating_sub(top);
@@ -2376,9 +2377,7 @@ fn paint_threed_page_box(
     }
     let outer = (sz / 2).max(15);
     let mid_th = sz.max(1);
-    let light = [192u8, 192, 192];
-    let mid_c = [96u8, 96, 96];
-    let dark = [0u8, 0, 0];
+    let (light, mid_c, dark) = super::frames_text::threed_run_shade_triplet(color);
     let (top_cols, bot_cols) = if emboss {
         ([light, mid_c, dark], [dark, mid_c, light])
     } else {
@@ -2500,7 +2499,17 @@ fn push_styled_border_box(
         RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave
     ) {
         let emboss = matches!(side.kind, RunBorderKind::ThreeDEmboss);
-        paint_threed_page_box(page, left, top, right, bottom, th, emboss);
+        paint_threed_page_box(page, left, top, right, bottom, th, emboss, color);
+        return;
+    }
+    if matches!(
+        side.kind,
+        RunBorderKind::Wave | RunBorderKind::DoubleWave | RunBorderKind::DashDotStroked
+    ) {
+        // Official (t604): pBdr/pgBorders wave family reuse run border-art stamps.
+        super::frames_text::paint_wave_art_bdr_box(
+            page, left, top, outer_w, outer_h, side.kind, color,
+        );
         return;
     }
     if let Some((strokes, gap)) = page_bdr_band_strokes(side) {
@@ -3196,7 +3205,8 @@ pub(super) fn parse_para_border_side(
     // Official ExportAsFixedFormat (t463): thick/outset/inset == single;
     // dashed/dotted/dotDash/dotDotDash/dashSmallGap and double/triple/
     // thinThick* reuse the invent-free run w:bdr cycles and pads.
-    // wave/doubleWave/dashDotStroked stay NI. threeD* black/auto locked (t576).
+    // Official (t604): wave/doubleWave/dashDotStroked reuse run border-art.
+    // Official (t604): threeD* uses run shade table (threed_run_color_supported).
     let kind = match val {
         "single" | "thick" | "outset" | "inset" => RunBorderKind::Solid,
         "dashed" => RunBorderKind::Dashed,
@@ -3217,6 +3227,9 @@ pub(super) fn parse_para_border_side(
         "thinThickThinLargeGap" => RunBorderKind::ThinThickThinLargeGap,
         "threeDEmboss" => RunBorderKind::ThreeDEmboss,
         "threeDEngrave" => RunBorderKind::ThreeDEngrave,
+        "wave" => RunBorderKind::Wave,
+        "doubleWave" => RunBorderKind::DoubleWave,
+        "dashDotStroked" => RunBorderKind::DashDotStroked,
         _ => return Err(unsupported()),
     };
     let sz_raw = sz.ok_or_else(unsupported)?;
@@ -3237,7 +3250,7 @@ pub(super) fn parse_para_border_side(
     }
     let color = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
     if matches!(kind, RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave)
-        && color != [0, 0, 0]
+        && !threed_run_color_supported(color)
     {
         return Err(unsupported());
     }
@@ -3388,7 +3401,8 @@ pub(super) fn parse_page_border_side(
     // Official ExportAsFixedFormat: thick/outset/inset == single on pgBorders.
     // dashed/dotted/dotDash/dotDotDash/dashSmallGap and double/triple/thinThick*
     // reuse the invent-free run w:bdr / pBdr cycles and pads (t572/t573).
-    // wave/doubleWave/dashDotStroked stay NI. threeD* black/auto locked (t576).
+    // Official (t604): wave/doubleWave/dashDotStroked reuse run border-art.
+    // Official (t604): threeD* uses run shade table (threed_run_color_supported).
     let kind = match val {
         "single" | "thick" | "outset" | "inset" => RunBorderKind::Solid,
         "dashed" => RunBorderKind::Dashed,
@@ -3409,6 +3423,9 @@ pub(super) fn parse_page_border_side(
         "thinThickThinLargeGap" => RunBorderKind::ThinThickThinLargeGap,
         "threeDEmboss" => RunBorderKind::ThreeDEmboss,
         "threeDEngrave" => RunBorderKind::ThreeDEngrave,
+        "wave" => RunBorderKind::Wave,
+        "doubleWave" => RunBorderKind::DoubleWave,
+        "dashDotStroked" => RunBorderKind::DashDotStroked,
         _ => return Err(unsupported()),
     };
     let sz_raw = sz.ok_or_else(unsupported)?;
@@ -3429,7 +3446,7 @@ pub(super) fn parse_page_border_side(
     }
     let color = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
     if matches!(kind, RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave)
-        && color != [0, 0, 0]
+        && !threed_run_color_supported(color)
     {
         return Err(unsupported());
     }

@@ -1239,7 +1239,7 @@ fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i
 }
 
 
-fn threed_run_shade_triplet(color: [u8; 3]) -> ([u8; 3], [u8; 3], [u8; 3]) {
+pub(super) fn threed_run_shade_triplet(color: [u8; 3]) -> ([u8; 3], [u8; 3], [u8; 3]) {
     if color == [0, 0, 0] {
         ([192, 192, 192], [96, 96, 96], [0, 0, 0])
     } else if color == [255, 255, 255] {
@@ -1309,7 +1309,7 @@ fn paint_threed_bdr_box(
 /// Official (t599): wave / dashDotStroked / doubleWave border-art diagonals.
 /// PDF uses soft-mask tiles; we stamp 15-twip (1px@96) squares along locked
 /// diagonal segments. Period 120twip (~8px@96); band depth from pad.
-fn paint_wave_art_bdr_box(
+pub(super) fn paint_wave_art_bdr_box(
     page: &mut Page,
     left: i64,
     top: i64,
