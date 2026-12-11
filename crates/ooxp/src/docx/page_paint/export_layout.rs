@@ -390,6 +390,10 @@ pub(super) struct TextLine {
     /// Official w:outline: 0.14 pt unfilled glyph stroke in the run color.
     pub(super) outline: bool,
     pub(super) outline_width_pt: f64,
+    /// Official w14:textOutline algn="in": inset stroke (GDI+ PenAlignmentInset).
+    pub(super) outline_algn_inset: bool,
+    /// Official w14:textOutline cmpd="dbl": double compound stroke.
+    pub(super) outline_cmpd_dbl: bool,
     /// Official emboss: gray @ origin, black @ (-1.92,-1.92) pt, black @ (-0.96,-0.96) pt (filled, not bold).
     pub(super) emboss: bool,
     /// Official imprint: black @ (+1.92,+1.92) pt, gray @ origin, black @ (+0.96,+0.96) pt (filled, not bold).

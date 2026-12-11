@@ -740,6 +740,8 @@ pub(super) enum MixedSeg {
         strike: StrikeKind,
         outline: bool,
         outline_width_pt: f64,
+        outline_algn_inset: bool,
+        outline_cmpd_dbl: bool,
         run_bdr: Option<RunBorder>,
     },
     Image {
@@ -1757,6 +1759,8 @@ fn place_ea_combine_row(
         strike: StrikeKind::None,
         outline: false,
         outline_width_pt: 0.14,
+        outline_algn_inset: false,
+        outline_cmpd_dbl: false,
         emboss: false,
         imprint: false,
         shadow: false,
@@ -1995,6 +1999,8 @@ pub(super) fn place_text_row(
                 strike: StrikeKind::None,
                 outline: false,
                 outline_width_pt: 0.14,
+                outline_algn_inset: false,
+                outline_cmpd_dbl: false,
                 emboss: false,
                 imprint: false,
                 shadow: false,
@@ -2081,6 +2087,8 @@ pub(super) fn place_text_row(
 
                 outline: false,
                 outline_width_pt: 0.14,
+                outline_algn_inset: false,
+                outline_cmpd_dbl: false,
 
                 emboss: false,
 
@@ -2262,6 +2270,8 @@ pub(super) fn place_text_row(
         strike: line.strike,
         outline: line.outline,
         outline_width_pt: line.outline_width_pt,
+        outline_algn_inset: line.outline_algn_inset,
+        outline_cmpd_dbl: line.outline_cmpd_dbl,
         emboss: line.emboss,
         imprint: line.imprint,
         shadow: line.shadow,
@@ -2360,6 +2370,8 @@ pub(super) fn push_ptab_leader_fill(
         strike: StrikeKind::None,
         outline: false,
         outline_width_pt: 0.14,
+        outline_algn_inset: false,
+        outline_cmpd_dbl: false,
         emboss: false,
         imprint: false,
         shadow: false,
@@ -2456,6 +2468,8 @@ pub(super) fn place_em_marks(
 
                 outline: false,
                 outline_width_pt: 0.14,
+                outline_algn_inset: false,
+                outline_cmpd_dbl: false,
 
                 emboss: false,
 
@@ -3481,6 +3495,8 @@ pub(super) fn wrap_mixed_lines(
                 strike,
                 outline,
                 outline_width_pt,
+                outline_algn_inset,
+                outline_cmpd_dbl,
                 run_bdr,
                 ..
             } => {
@@ -3556,6 +3572,8 @@ pub(super) fn wrap_mixed_lines(
                                 strike: *strike,
                                 outline: *outline,
                                 outline_width_pt: *outline_width_pt,
+                                outline_algn_inset: *outline_algn_inset,
+                                outline_cmpd_dbl: *outline_cmpd_dbl,
                                 run_bdr: *run_bdr,
                             });
                             x = x.saturating_add(tw);
@@ -3633,6 +3651,8 @@ pub(super) fn place_mixed_line(
                 strike,
                 outline,
                 outline_width_pt,
+                outline_algn_inset,
+                outline_cmpd_dbl,
                 run_bdr,
                 ..
             } => {
@@ -3736,6 +3756,8 @@ pub(super) fn place_mixed_line(
                     strike: *strike,
                     outline: *outline,
                     outline_width_pt: *outline_width_pt,
+                    outline_algn_inset: *outline_algn_inset,
+                    outline_cmpd_dbl: *outline_cmpd_dbl,
                     emboss: false,
                     imprint: false,
                     shadow: false,
@@ -3827,6 +3849,8 @@ pub(super) fn place_mixed_line(
 
                             outline: false,
                             outline_width_pt: 0.14,
+                            outline_algn_inset: false,
+                            outline_cmpd_dbl: false,
 
                             emboss: false,
 
@@ -3901,6 +3925,8 @@ pub(super) fn place_mixed_line(
 
                         outline: false,
                         outline_width_pt: 0.14,
+                        outline_algn_inset: false,
+                        outline_cmpd_dbl: false,
 
                         emboss: false,
 

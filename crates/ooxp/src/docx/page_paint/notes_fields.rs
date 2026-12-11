@@ -1039,6 +1039,8 @@ pub(super) fn parse_plain_rpr(
     em: &mut EmKind,
     outline: &mut bool,
     outline_width_pt: &mut f64,
+    outline_algn_inset: &mut bool,
+    outline_cmpd_dbl: &mut bool,
     emboss: &mut bool,
     imprint: &mut bool,
     shadow: &mut bool,
@@ -2153,20 +2155,26 @@ pub(super) fn parse_plain_rpr(
                         "cmpd" => {
                             // Official (t605): cmpd=sng ≡ solid (0-px).
                             // Official (t605 verify75): cmpd=dbl paints a double
-                            // stroke; unlock with solid stroke residual.
+                            // compound stroke (GDI+ PenCompoundArray 1/3+gap+1/3).
                             if saw_cmpd || !matches!(value.as_str(), "sng" | "dbl") {
                                 return Err(unsupported());
                             }
                             saw_cmpd = true;
+                            if value.as_str() == "dbl" {
+                                *outline_cmpd_dbl = true;
+                            }
                         }
                         "algn" => {
                             // Official (t605): algn=ctr ≡ solid (0-px).
                             // Official (t605 verify75): algn=in paints inset
-                            // stroke; unlock with solid stroke residual.
+                            // stroke (GDI+ PenAlignmentInset).
                             if saw_algn || !matches!(value.as_str(), "ctr" | "in") {
                                 return Err(unsupported());
                             }
                             saw_algn = true;
+                            if value.as_str() == "in" {
+                                *outline_algn_inset = true;
+                            }
                         }
                         _ => return Err(unsupported()),
                     }
@@ -3362,6 +3370,8 @@ pub(super) fn place_comment_balloons(
 
                     outline: false,
                     outline_width_pt: 0.14,
+                    outline_algn_inset: false,
+                    outline_cmpd_dbl: false,
 
                     emboss: false,
 
@@ -3400,6 +3410,8 @@ pub(super) fn place_comment_balloons(
 
                     outline: false,
                     outline_width_pt: 0.14,
+                    outline_algn_inset: false,
+                    outline_cmpd_dbl: false,
 
                     emboss: false,
 
@@ -3999,7 +4011,7 @@ pub(super) fn paint_text(
                 };
                 let adv = face.typo_width(&buf) * scale_x;
                 if line.outline {
-                    face.draw_outline(&buf, x, y, line.color, line.outline_width_pt, |px, py, color, cov| {
+                    face.draw_outline(&buf, x, y, line.color, line.outline_width_pt, line.outline_algn_inset, line.outline_cmpd_dbl, |px, py, color, cov| {
                         let sx = if (scale_x - 1.0).abs() < 1e-12 {
                             px
                         } else {
@@ -4043,7 +4055,7 @@ pub(super) fn paint_text(
                 &ascii
             };
             if line.outline {
-                face.draw_outline(&buf, x, y, line.color, line.outline_width_pt, |px, py, color, cov| {
+                face.draw_outline(&buf, x, y, line.color, line.outline_width_pt, line.outline_algn_inset, line.outline_cmpd_dbl, |px, py, color, cov| {
                     let sx = if (scale_x - 1.0).abs() < 1e-12 {
                         px
                     } else {
@@ -4115,7 +4127,7 @@ pub(super) fn paint_text(
         if line.outline {
             // Official outline+spacing (+ optional w:w): hollow glyphs at spaced
             // advances, with the same horizontal scale as filled w:w.
-            face.draw_outline(&s, xch, y, line.color, line.outline_width_pt, |px, py, color, cov| {
+            face.draw_outline(&s, xch, y, line.color, line.outline_width_pt, line.outline_algn_inset, line.outline_cmpd_dbl, |px, py, color, cov| {
                 let sx = if (scale_x - 1.0).abs() < 1e-12 {
                     px
                 } else {

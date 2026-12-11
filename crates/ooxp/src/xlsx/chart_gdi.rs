@@ -534,12 +534,23 @@ mod win {
             top: f64,
             color: [u8; 3],
             width_pt: f64,
+            algn_inset: bool,
+            cmpd_dbl: bool,
             mut blend: impl FnMut(i32, i32, [u8; 3], u8),
         ) {
             if text.is_empty() {
                 return;
             }
-            if self.draw_gdiplus_outline(text, x, top, color, width_pt, &mut blend) {}
+            if self.draw_gdiplus_outline(
+                text,
+                x,
+                top,
+                color,
+                width_pt,
+                algn_inset,
+                cmpd_dbl,
+                &mut blend,
+            ) {}
         }
 
         /// Horizontal typo scale at the same 11 pt size and typo baseline.
@@ -889,6 +900,8 @@ mod win {
             top: f64,
             color: [u8; 3],
             width_pt: f64,
+            algn_inset: bool,
+            cmpd_dbl: bool,
             blend: &mut impl FnMut(i32, i32, [u8; 3], u8),
         ) -> bool {
             if gdiplus_token().is_none() {
@@ -992,6 +1005,21 @@ mod win {
                     GdipSetPenLineJoin(pen, LINE_JOIN_ROUND);
                     GdipSetPenStartCap(pen, LINE_CAP_ROUND);
                     GdipSetPenEndCap(pen, LINE_CAP_ROUND);
+                    // Official DrawingML algn=in → stroke entirely inside the
+                    // glyph. GdipSetPenAlignment is not in the import lib on
+                    // this SDK, so approximate: double the center pen and
+                    // clip to the glyph path (outside half discarded ⇒ inset W).
+                    if algn_inset {
+                        GdipSetPenWidth(pen, pen_w * 2.0);
+                        GdipSetClipPath(graphics, path, COMBINE_MODE_INTERSECT);
+                    }
+                    // Official cmpd=dbl → two equal stripes of width/3 with a
+                    // width/3 gap (same band split as shape LineCompound::Dbl).
+                    // Compound array pairs are [start,end] fractions of pen width.
+                    if cmpd_dbl {
+                        let compound: [f32; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
+                        GdipSetPenCompoundArray(pen, compound.as_ptr(), 4);
+                    }
                     status = GdipDrawPath(graphics, pen, path);
                     GdipDeletePen(pen);
                 }
@@ -1682,6 +1710,9 @@ mod win {
         fn GdipSetPenLineJoin(pen: *mut c_void, join: i32) -> i32;
         fn GdipSetPenStartCap(pen: *mut c_void, cap: i32) -> i32;
         fn GdipSetPenEndCap(pen: *mut c_void, cap: i32) -> i32;
+        fn GdipSetPenWidth(pen: *mut c_void, width: f32) -> i32;
+        fn GdipSetPenCompoundArray(pen: *mut c_void, dash: *const f32, count: i32) -> i32;
+        fn GdipSetClipPath(graphics: *mut c_void, path: *mut c_void, combine_mode: i32) -> i32;
         fn GdipDeletePen(pen: *mut c_void) -> i32;
         fn GdipTranslateWorldTransform(graphics: *mut c_void, dx: f32, dy: f32, order: i32) -> i32;
         fn GdipRotateWorldTransform(graphics: *mut c_void, angle: f32, order: i32) -> i32;
@@ -1742,6 +1773,8 @@ mod win {
     const LINE_JOIN_ROUND: i32 = 2;
     const LINE_CAP_FLAT: i32 = 0;
     const LINE_CAP_ROUND: i32 = 2;
+    // CombineModeIntersect: keep stroke only inside the glyph path.
+    const COMBINE_MODE_INTERSECT: i32 = 1;
 
     const INTERPOLATION_NEAREST_NEIGHBOR: i32 = 5;
     const INTERPOLATION_HIGH_QUALITY_BICUBIC: i32 = 7;

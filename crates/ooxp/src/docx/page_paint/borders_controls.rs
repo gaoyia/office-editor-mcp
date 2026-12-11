@@ -4374,6 +4374,8 @@ pub(super) fn apply_char_style(
     em: &mut EmKind,
     outline: &mut bool,
     outline_width_pt: &mut f64,
+    outline_algn_inset: &mut bool,
+    outline_cmpd_dbl: &mut bool,
     emboss: &mut bool,
     imprint: &mut bool,
     shadow: &mut bool,
@@ -4443,6 +4445,8 @@ pub(super) fn apply_char_style(
                     em,
                     outline,
                     outline_width_pt,
+                    outline_algn_inset,
+                    outline_cmpd_dbl,
                     emboss,
                     imprint,
                     shadow,
@@ -4484,6 +4488,8 @@ pub(super) fn apply_char_style(
             em,
             outline,
             outline_width_pt,
+            outline_algn_inset,
+            outline_cmpd_dbl,
             emboss,
             imprint,
             shadow,
@@ -4523,6 +4529,8 @@ pub(super) fn apply_char_style_definition(
     em: &mut EmKind,
     outline: &mut bool,
     outline_width_pt: &mut f64,
+    outline_algn_inset: &mut bool,
+    outline_cmpd_dbl: &mut bool,
     emboss: &mut bool,
     imprint: &mut bool,
     shadow: &mut bool,
@@ -4565,6 +4573,8 @@ pub(super) fn apply_char_style_definition(
                     em,
                     outline,
                     outline_width_pt,
+                    outline_algn_inset,
+                    outline_cmpd_dbl,
                     emboss,
                     imprint,
                     shadow,
@@ -4773,6 +4783,8 @@ pub(super) fn apply_style_rpr(
     let mut em = EmKind::None;
     let mut outline = false;
     let mut outline_width_pt = 0.14_f64;
+    let mut outline_algn_inset = false;
+    let mut outline_cmpd_dbl = false;
     let mut emboss = false;
     let mut imprint = false;
     let mut shadow = false;
@@ -4805,6 +4817,8 @@ pub(super) fn apply_style_rpr(
         &mut em,
         &mut outline,
         &mut outline_width_pt,
+        &mut outline_algn_inset,
+        &mut outline_cmpd_dbl,
         &mut emboss,
         &mut imprint,
         &mut shadow,
@@ -5108,6 +5122,8 @@ pub(super) fn first_sdt_run_style(
     let mut em = EmKind::None;
     let mut outline = false;
     let mut outline_width_pt = 0.14_f64;
+    let mut outline_algn_inset = false;
+    let mut outline_cmpd_dbl = false;
     let mut emboss = false;
     let mut imprint = false;
     let mut shadow = false;
@@ -5146,6 +5162,8 @@ pub(super) fn first_sdt_run_style(
                     &mut em,
                     &mut outline,
                     &mut outline_width_pt,
+                    &mut outline_algn_inset,
+                    &mut outline_cmpd_dbl,
                     &mut emboss,
                     &mut imprint,
                     &mut shadow,
@@ -5236,6 +5254,8 @@ pub(super) fn push_inline_picture_sdt(
                             let mut em = EmKind::None;
                             let mut outline = false;
                             let mut outline_width_pt = 0.14_f64;
+    let mut outline_algn_inset = false;
+    let mut outline_cmpd_dbl = false;
                             let mut emboss = false;
                             let mut imprint = false;
                             let mut shadow = false;
@@ -5268,6 +5288,8 @@ pub(super) fn push_inline_picture_sdt(
                                 &mut em,
                                 &mut outline,
                                 &mut outline_width_pt,
+                                &mut outline_algn_inset,
+                                &mut outline_cmpd_dbl,
                                 &mut emboss,
                                 &mut imprint,
                                 &mut shadow,
