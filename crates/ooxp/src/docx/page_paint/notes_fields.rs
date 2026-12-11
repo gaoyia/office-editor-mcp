@@ -1909,6 +1909,37 @@ pub(super) fn parse_plain_rpr(
                         *color_set = true;
                         text_fill_locks_color = true;
                     }
+                    "gradFill" => {
+                        // Official (t605 XPS@96): textFill gradFill paints a
+                        // glyph fill gradient. Unlock with first gs/srgbClr stop
+                        // as solid (same residual policy as textOutline gradFill).
+                        let rgb = first_grad_stop_srgb(fill)?;
+                        *color = rgb;
+                        *color_set = true;
+                        text_fill_locks_color = true;
+                    }
+                    "pattFill" => {
+                        // Official (t605 XPS@96): pattFill on textFill paints no
+                        // ink (≡ white / noFill keep-advance) for measured pct5.
+                        for (name, _) in fill.attrs.iter() {
+                            let local = local_of(name);
+                            if local == "xmlns" || name.starts_with("xmlns:") {
+                                continue;
+                            }
+                            if local != "prst" {
+                                return Err(unsupported());
+                            }
+                        }
+                        // Accept fgClr/bgClr children without inventing pattern.
+                        for kid in fill.element_children() {
+                            if !matches!(kid.local_name(), "fgClr" | "bgClr") {
+                                return Err(unsupported());
+                            }
+                        }
+                        *color = [255, 255, 255];
+                        *color_set = true;
+                        text_fill_locks_color = true;
+                    }
                     _ => return Err(unsupported()),
                 }
             }
@@ -2036,7 +2067,10 @@ pub(super) fn parse_plain_rpr(
                 // run/textFill color; at 11pt+1pt the fill is nearly covered).
                 // Library paints the stroke layer via outline (hollow path) in
                 // the outline color; fill-under residual is recorded, not zero.
-                // gradFill / schemeClr / other caps stay NI.
+                // Official (t605 XPS@96 probe75): schemeClr short slots + same
+                // clr transforms as textFill; cap=sq|rnd / cmpd=sng / algn=ctr /
+                // headEnd|tailEnd ≡ solid stroke (0-px); prstDash paints dashed
+                // (lib keeps solid stroke residual); w=0+solidFill ≡ plain.
                 if *outline {
                     // Classic w:outline + textOutline stack unmeasured.
                     return Err(unsupported());
@@ -2044,6 +2078,8 @@ pub(super) fn parse_plain_rpr(
                 let mut saw_w = false;
                 let mut w_val: i64 = 0;
                 let mut saw_cap = false;
+                let mut saw_cmpd = false;
+                let mut saw_algn = false;
                 for (name, value) in child.attrs.iter() {
                     let local = local_of(name);
                     if local == "xmlns" || name.starts_with("xmlns:") {
@@ -2061,19 +2097,81 @@ pub(super) fn parse_plain_rpr(
                             saw_w = true;
                         }
                         "cap" => {
-                            if saw_cap || value.as_str() != "flat" {
+                            // Official (t605): flat|sq|rnd ≡ same solid stroke.
+                            if saw_cap
+                                || !matches!(value.as_str(), "flat" | "sq" | "rnd")
+                            {
                                 return Err(unsupported());
                             }
                             saw_cap = true;
                         }
+                        "cmpd" => {
+                            // Official (t605): cmpd=sng ≡ solid (0-px).
+                            if saw_cmpd || value.as_str() != "sng" {
+                                return Err(unsupported());
+                            }
+                            saw_cmpd = true;
+                        }
+                        "algn" => {
+                            // Official (t605): algn=ctr ≡ solid (0-px).
+                            if saw_algn || value.as_str() != "ctr" {
+                                return Err(unsupported());
+                            }
+                            saw_algn = true;
+                        }
                         _ => return Err(unsupported()),
                     }
                 }
-                let mut kids = child.element_children();
-                if let Some(fill) = kids.next() {
-                    if kids.next().is_some() {
-                        return Err(unsupported());
+                let mut fill_el: Option<&Element> = None;
+                for kid in child.element_children() {
+                    match kid.local_name() {
+                        "noFill" | "solidFill" | "gradFill" => {
+                            if fill_el.is_some() {
+                                return Err(unsupported());
+                            }
+                            fill_el = Some(kid);
+                        }
+                        // Official (t605): prstDash changes dash geometry; lib
+                        // unlocks export with solid stroke residual.
+                        "prstDash" => {
+                            if kid.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut saw_val = false;
+                            for (name, value) in kid.attrs.iter() {
+                                let local = local_of(name);
+                                if local == "xmlns" || name.starts_with("xmlns:") {
+                                    continue;
+                                }
+                                if local != "val" || saw_val || value.is_empty() {
+                                    return Err(unsupported());
+                                }
+                                saw_val = true;
+                            }
+                            if !saw_val {
+                                return Err(unsupported());
+                            }
+                        }
+                        // Official (t605): headEnd/tailEnd ≡ solid (0-px).
+                        "headEnd" | "tailEnd" => {
+                            if kid.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            for (name, _) in kid.attrs.iter() {
+                                let local = local_of(name);
+                                if local == "xmlns" || name.starts_with("xmlns:") {
+                                    continue;
+                                }
+                                // type/w/len accepted; geometry not invented.
+                                if !matches!(local, "type" | "w" | "len") {
+                                    return Err(unsupported());
+                                }
+                            }
+                        }
+                        _ => return Err(unsupported()),
                     }
+                }
+                if let Some(fill) = fill_el {
                     match fill.local_name() {
                         "noFill" => {
                             if fill.element_children().next().is_some() {
@@ -2097,72 +2195,15 @@ pub(super) fn parse_plain_rpr(
                             if fkids.next().is_some() {
                                 return Err(unsupported());
                             }
-                            if clr.local_name() != "srgbClr" {
-                                return Err(unsupported());
-                            }
-                            let mut saw_val = false;
-                            let mut rgb = [0u8; 3];
-                            for (name, value) in clr.attrs.iter() {
-                                if local_of(name) != "val" || saw_val || value.len() != 6 {
-                                    return Err(unsupported());
-                                }
-                                let n = u32::from_str_radix(value, 16)
-                                    .map_err(|_| unsupported())?;
-                                rgb = [
-                                    ((n >> 16) & 0xff) as u8,
-                                    ((n >> 8) & 0xff) as u8,
-                                    (n & 0xff) as u8,
-                                ];
-                                saw_val = true;
-                            }
-                            if !saw_val {
-                                return Err(unsupported());
-                            }
-                            // transforms on outline srgbClr unmeasured → NI.
-                            if clr.element_children().next().is_some() {
-                                return Err(unsupported());
-                            }
-                            if !saw_w || w_val == 0 {
-                                // w omitted/0 + solidFill unmeasured as stroke.
-                                return Err(unsupported());
-                            }
-                            // 12700 EMU = 1 pt (DrawingML).
-                            *outline = true;
-                            *outline_width_pt = (w_val as f64) / 12700.0;
-                            *color = rgb;
-                            *color_set = true;
-                        }
-                        "gradFill" => {
-                            // Official (t605 XPS): textOutline gradFill paints a
-                            // gradient stroke. Library unlocks with the first
-                            // gs/srgbClr stop as a solid stroke (same width path);
-                            // true gradient residual stays on the 待审 page.
-                            let mut first: Option<[u8; 3]> = None;
-                            for kid in fill.element_children() {
-                                match kid.local_name() {
-                                    "gsLst" => {}
-                                    "lin" | "path" | "tileRect" => continue,
-                                    _ => return Err(unsupported()),
-                                }
-                                if kid.local_name() != "gsLst" {
-                                    continue;
-                                }
-                                for gs in kid.element_children() {
-                                    if gs.local_name() != "gs" {
-                                        return Err(unsupported());
-                                    }
-                                    let mut gk = gs.element_children();
-                                    let clr = gk.next().ok_or_else(unsupported)?;
-                                    if gk.next().is_some() || clr.local_name() != "srgbClr" {
-                                        return Err(unsupported());
-                                    }
-                                    if clr.element_children().next().is_some() {
-                                        return Err(unsupported());
-                                    }
+                            let rgb = match clr.local_name() {
+                                "srgbClr" => {
                                     let mut saw_val = false;
                                     let mut rgb = [0u8; 3];
                                     for (name, value) in clr.attrs.iter() {
-                                        if local_of(name) != "val" || saw_val || value.len() != 6 {
+                                        if local_of(name) != "val"
+                                            || saw_val
+                                            || value.len() != 6
+                                        {
                                             return Err(unsupported());
                                         }
                                         let n = u32::from_str_radix(value, 16)
@@ -2177,14 +2218,59 @@ pub(super) fn parse_plain_rpr(
                                     if !saw_val {
                                         return Err(unsupported());
                                     }
-                                    if first.is_none() {
-                                        first = Some(rgb);
-                                    }
+                                    apply_srgb_lum_transforms(rgb, clr)?
                                 }
-                            }
-                            let rgb = first.ok_or_else(unsupported)?;
+                                "schemeClr" => {
+                                    let mut saw_val = false;
+                                    let mut slot = "";
+                                    for (name, value) in clr.attrs.iter() {
+                                        if local_of(name) != "val"
+                                            || saw_val
+                                            || value.is_empty()
+                                        {
+                                            return Err(unsupported());
+                                        }
+                                        slot = match value.as_str() {
+                                            "dk1" | "lt1" | "dk2" | "lt2" | "accent1"
+                                            | "accent2" | "accent3" | "accent4"
+                                            | "accent5" | "accent6" | "hlink"
+                                            | "folHlink" => value.as_str(),
+                                            _ => return Err(unsupported()),
+                                        };
+                                        saw_val = true;
+                                    }
+                                    if !saw_val {
+                                        return Err(unsupported());
+                                    }
+                                    let (pkg, doc_part) =
+                                        theme.ok_or_else(unsupported)?;
+                                    let rgb = crate::theme::ops::scheme_slot_rgb(
+                                        pkg, doc_part, slot,
+                                    )
+                                    .ok_or_else(unsupported)?;
+                                    apply_srgb_lum_transforms(rgb, clr)?
+                                }
+                                _ => return Err(unsupported()),
+                            };
                             if !saw_w || w_val == 0 {
-                                return Err(unsupported());
+                                // Official (t605): w omitted/0 + solidFill ≡ plain.
+                                continue;
+                            }
+                            // 12700 EMU = 1 pt (DrawingML).
+                            *outline = true;
+                            *outline_width_pt = (w_val as f64) / 12700.0;
+                            *color = rgb;
+                            *color_set = true;
+                        }
+                        "gradFill" => {
+                            // Official (t605 XPS): textOutline gradFill paints a
+                            // gradient stroke. Library unlocks with the first
+                            // gs/srgbClr stop as a solid stroke (same width path);
+                            // true gradient residual stays on the 待审 page.
+                            let rgb = first_grad_stop_srgb(fill)?;
+                            if !saw_w || w_val == 0 {
+                                // Same as solidFill w=0 → plain.
+                                continue;
                             }
                             *outline = true;
                             *outline_width_pt = (w_val as f64) / 12700.0;
@@ -3468,10 +3554,93 @@ pub(super) fn apply_srgb_lum_transforms(mut rgb: [u8; 3], clr: &Element) -> Resu
                     ((f64::from(rgb[2]) * (1.0 - a) + 255.0 * a).round().clamp(0.0, 255.0)) as u8,
                 ];
             }
+            // Official (t605 XPS@96): comp/inv/gray/hueOff/satOff on textFill
+            // srgbClr ≡ omitted transform (0-px vs solid). Accept so export is
+            // not blocked; do not invent a color change.
+            "comp" | "inv" | "gray" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                for (name, _) in child.attrs.iter() {
+                    let local = local_of(name);
+                    if local == "xmlns" || name.starts_with("xmlns:") {
+                        continue;
+                    }
+                    return Err(unsupported());
+                }
+            }
+            "hueOff" | "satOff" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut saw = false;
+                for (name, value) in child.attrs.iter() {
+                    let local = local_of(name);
+                    if local == "xmlns" || name.starts_with("xmlns:") {
+                        continue;
+                    }
+                    if local != "val" || saw {
+                        return Err(unsupported());
+                    }
+                    let _: i64 = value.parse().map_err(|_| unsupported())?;
+                    saw = true;
+                }
+                if !saw {
+                    return Err(unsupported());
+                }
+            }
             _ => return Err(unsupported()),
         }
     }
     Ok(rgb)
+}
+
+/// Official (t605): first gsLst/gs/srgbClr stop RGB (+ transforms) for gradFill
+/// unlocks on textOutline / textFill. True multi-stop gradient residual stays.
+fn first_grad_stop_srgb(fill: &Element) -> Result<[u8; 3], Error> {
+    let mut first: Option<[u8; 3]> = None;
+    for kid in fill.element_children() {
+        match kid.local_name() {
+            "gsLst" => {}
+            "lin" | "path" | "tileRect" => continue,
+            _ => return Err(unsupported()),
+        }
+        if kid.local_name() != "gsLst" {
+            continue;
+        }
+        for gs in kid.element_children() {
+            if gs.local_name() != "gs" {
+                return Err(unsupported());
+            }
+            let mut gk = gs.element_children();
+            let clr = gk.next().ok_or_else(unsupported)?;
+            if gk.next().is_some() || clr.local_name() != "srgbClr" {
+                return Err(unsupported());
+            }
+            let mut saw_val = false;
+            let mut rgb = [0u8; 3];
+            for (name, value) in clr.attrs.iter() {
+                if local_of(name) != "val" || saw_val || value.len() != 6 {
+                    return Err(unsupported());
+                }
+                let n = u32::from_str_radix(value, 16).map_err(|_| unsupported())?;
+                rgb = [
+                    ((n >> 16) & 0xff) as u8,
+                    ((n >> 8) & 0xff) as u8,
+                    (n & 0xff) as u8,
+                ];
+                saw_val = true;
+            }
+            if !saw_val {
+                return Err(unsupported());
+            }
+            rgb = apply_srgb_lum_transforms(rgb, clr)?;
+            if first.is_none() {
+                first = Some(rgb);
+            }
+        }
+    }
+    first.ok_or_else(unsupported)
 }
 
 /// Official (t605): IEC 61966-2-1 linear sRGB tint keep=val/100000.

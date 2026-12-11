@@ -7041,7 +7041,11 @@ pub(super) fn demo_word_textoutline_solidfill_exports() {
     // Official (t605 XPS): w14:textOutline solidFill/srgbClr strokes glyph
     // paths at w/12700 pt. Library paints hollow stroke in outline color
     // (fill-under residual vs official). gradFill unlocks via first stop.
-    let src = create_text("t605-ol-src", "Hello");
+    // Official (t605 probe75): schemeClr/tint; cap=sq|rnd/cmpd=sng/algn=ctr/
+    // headEnd ≡ solid; prstDash exports as solid residual; w=0+solid ≡ plain.
+    // Needs theme for schemeClr (bare create_text has none).
+    let src = themed_hello("t605-ol-src");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     for (tag, xml) in [
         (
             "ol-red-1pt",
@@ -7059,11 +7063,107 @@ pub(super) fn demo_word_textoutline_solidfill_exports() {
             "ol-grad",
             r#"<w14:textOutline w14:w="12700"><w14:gradFill><w14:gsLst><w14:gs w14:pos="0"><w14:srgbClr w14:val="FF0000"/></w14:gs><w14:gs w14:pos="100000"><w14:srgbClr w14:val="0000FF"/></w14:gs></w14:gsLst></w14:gradFill></w14:textOutline>"#,
         ),
+        (
+            "ol-scheme",
+            r#"<w14:textOutline w14:w="12700"><w14:solidFill><w14:schemeClr w14:val="accent1"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-tint",
+            r#"<w14:textOutline w14:w="12700"><w14:solidFill><w14:srgbClr w14:val="FF0000"><w14:tint w14:val="50000"/></w14:srgbClr></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-cap-sq",
+            r#"<w14:textOutline w14:w="12700" w14:cap="sq"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-cmpd",
+            r#"<w14:textOutline w14:w="12700" w14:cmpd="sng"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-algn",
+            r#"<w14:textOutline w14:w="12700" w14:algn="ctr"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-dash",
+            r#"<w14:textOutline w14:w="12700"><w14:prstDash w14:val="dash"/><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-head",
+            r#"<w14:textOutline w14:w="12700"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill><w14:headEnd w14:type="triangle"/></w14:textOutline>"#,
+        ),
+        (
+            "ol-w0",
+            r#"<w14:textOutline w14:w="0"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
     ] {
         let doc = inject_run_rpr(&src, &format!("t605-{tag}"), xml, "Hello");
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
         let rgb = decode_png(&png).2;
-        assert!(rgb.iter().any(|&c| c < 250), "{tag} paints");
+        if tag == "ol-w0" {
+            assert_eq!(rgb, plain_rgb, "{tag} ≡ plain");
+        } else {
+            assert!(rgb.iter().any(|&c| c < 250), "{tag} paints");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_textfill_grad_noop_xforms_exports() {
+    // Official (t605 XPS@96): textFill gradFill unlocks via first stop solid;
+    // comp/inv/gray/hueOff/satOff ≡ solid (0-px); pattFill ≡ white/no ink.
+    let src = create_text("t605-tf2-src", "Hello");
+    let solid = inject_run_rpr(
+        &src,
+        "t605-tf2-solid",
+        r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="0000FF"/></w14:solidFill></w14:textFill>"#,
+        "Hello",
+    );
+    let (_, _, solid_rgb) = decode_png(&export(&solid, "page:1").unwrap());
+    for (tag, xml) in [
+        (
+            "tf-grad",
+            r#"<w14:textFill><w14:gradFill><w14:gsLst><w14:gs w14:pos="0"><w14:srgbClr w14:val="FF0000"/></w14:gs><w14:gs w14:pos="100000"><w14:srgbClr w14:val="0000FF"/></w14:gs></w14:gsLst></w14:gradFill></w14:textFill>"#,
+        ),
+        (
+            "tf-comp",
+            r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="0000FF"><w14:comp/></w14:srgbClr></w14:solidFill></w14:textFill>"#,
+        ),
+        (
+            "tf-inv",
+            r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="0000FF"><w14:inv/></w14:srgbClr></w14:solidFill></w14:textFill>"#,
+        ),
+        (
+            "tf-gray",
+            r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="0000FF"><w14:gray/></w14:srgbClr></w14:solidFill></w14:textFill>"#,
+        ),
+        (
+            "tf-hueOff",
+            r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="0000FF"><w14:hueOff w14:val="60000"/></w14:srgbClr></w14:solidFill></w14:textFill>"#,
+        ),
+        (
+            "tf-satOff",
+            r#"<w14:textFill><w14:solidFill><w14:srgbClr w14:val="0000FF"><w14:satOff w14:val="20000"/></w14:srgbClr></w14:solidFill></w14:textFill>"#,
+        ),
+        (
+            "tf-pat",
+            r#"<w14:textFill><w14:pattFill w14:prst="pct5"><w14:fgClr><w14:srgbClr w14:val="FF0000"/></w14:fgClr><w14:bgClr><w14:srgbClr w14:val="FFFFFF"/></w14:bgClr></w14:pattFill></w14:textFill>"#,
+        ),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("t605-{tag}"), xml, "Hello");
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let rgb = decode_png(&png).2;
+        match tag {
+            "tf-comp" | "tf-inv" | "tf-gray" | "tf-hueOff" | "tf-satOff" => {
+                assert_eq!(rgb, solid_rgb, "{tag} ≡ solid");
+            }
+            "tf-pat" => {
+                assert!(rgb.iter().all(|&c| c >= 250), "{tag} no ink");
+            }
+            _ => {
+                assert!(rgb.iter().any(|&c| c < 250), "{tag} paints");
+            }
+        }
     }
 }
 
