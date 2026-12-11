@@ -2451,17 +2451,10 @@ pub(super) fn parse_run_bdr(
     if shadow && !matches!(kind, RunBorderKind::Solid) {
         return Err(unsupported());
     }
-    // Official (t599/t604): wave family art band ≈ independent of sz on short
-    // Hello; locked sz=4|8|12|24, space 0|1|2 (t436 official PDFs). Other
-    // sz/space stay NI until tile scale/pad locked.
-    if matches!(
-        kind,
-        RunBorderKind::Wave | RunBorderKind::DoubleWave | RunBorderKind::DashDotStroked
-    ) {
-        if !matches!(sz_eighths, 4 | 8 | 12 | 24) || !matches!(space_pt, 0 | 1 | 2) {
-            return Err(unsupported());
-        }
-    }
+    // Official (t599/t604/t605 XPS@96): wave family art band ≈ independent of
+    // sz on short Hello (sz 4..48 same ink @ same space); pad = space+60/105.
+    // Measured space 0..8 grows the outer box via space_twip; no sz/space
+    // allowlist (general sz>0 / space>=0 already apply).
     Ok(Some(RunBorder {
         color,
         space_twip: space_pt.saturating_mul(20),
