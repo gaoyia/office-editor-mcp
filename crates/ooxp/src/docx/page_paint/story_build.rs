@@ -2358,7 +2358,8 @@ pub(super) fn push_para_parts_with_fields(
                         // Official (t605 XPS@96): children — w:t paints PAGE then
                         // the text (≡ plain "1"+t); empty w:rPr and bare
                         // br|tab|cr|softHyphen|noBreakHyphen under pgNum are
-                        // 0-px vs bare. Other child kinds stay NI.
+                        // 0-px vs bare; bare sym (font+char) ≡ PAGE AA residual.
+                        // Other child kinds stay NI.
                         "pgNum" => {
                             if open.is_some() || handled_field {
                                 return Err(unsupported());
@@ -2388,6 +2389,33 @@ pub(super) fn push_para_parts_with_fields(
                                         if ch.element_children().next().is_some()
                                             || !ch.attrs.is_empty()
                                         {
+                                            return Err(unsupported());
+                                        }
+                                    }
+                                    "sym" => {
+                                        // Official (t605 XPS@96): w:sym under pgNum
+                                        // (Symbol F000 measured) keeps PAGE ink count
+                                        // vs bare; glyph AA residual only — treat as
+                                        // omitted child (not a drawn symbol).
+                                        if ch.element_children().next().is_some() {
+                                            return Err(unsupported());
+                                        }
+                                        let mut saw_font = false;
+                                        let mut saw_char = false;
+                                        for (name, value) in ch.attrs.iter() {
+                                            match local_of(name) {
+                                                "font" => {
+                                                    let _ = value;
+                                                    saw_font = true;
+                                                }
+                                                "char" => {
+                                                    let _ = value;
+                                                    saw_char = true;
+                                                }
+                                                _ => return Err(unsupported()),
+                                            }
+                                        }
+                                        if !saw_font || !saw_char {
                                             return Err(unsupported());
                                         }
                                     }
