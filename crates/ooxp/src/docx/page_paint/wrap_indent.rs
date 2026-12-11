@@ -757,7 +757,7 @@ pub(super) struct PendingText {
     pub(super) mirror_indents: bool,
     pub(super) indent_first_delta: i64,
     pub(super) indent_right: i64,
-    pub(super) shd_fill: Option<[u8; 3]>,
+    pub(super) shd_fill: Option<ShdPaint>,
     pub(super) pbdr: Option<ParaBorders>,
     pub(super) tab_stop_twip: i64,
     /// Official mid-run ptab center|right (t554). Leader fill uses ptab_leader.
@@ -774,7 +774,7 @@ pub(super) struct PendingText {
     pub(super) has_soft_hyphen: bool,
     pub(super) vert_align: VertAlign,
     pub(super) w_scale_pct: u32,
-    pub(super) highlight: Option<[u8; 3]>,
+    pub(super) highlight: Option<ShdPaint>,
     pub(super) underline: UnderlineKind,
     pub(super) underline_color: Option<[u8; 3]>,
     pub(super) strike: StrikeKind,
@@ -852,7 +852,7 @@ pub(super) struct ParaFlow {
     /// textDirection tbRl. Official short unwrapped Latin Hello was a no-op.
     pub(super) text_dir_tbrl: bool,
     /// Paragraph shd val=clear with an RGB fill, painted on typo line boxes.
-    pub(super) shd_fill: Option<[u8; 3]>,
+    pub(super) shd_fill: Option<ShdPaint>,
     /// Non-nil val=single pBdr on top/left/bottom/right. None is omitted or all-nil.
     pub(super) pbdr: Option<ParaBorders>,
     /// Positioned `w:framePr` wrap. None is omitted or dropCap=none only (a no-op).
@@ -1067,7 +1067,7 @@ pub(super) enum InlinePart {
         has_soft_hyphen: bool,
         vert_align: VertAlign,
         w_scale_pct: u32,
-        highlight: Option<[u8; 3]>,
+        highlight: Option<ShdPaint>,
         underline: UnderlineKind,
         underline_color: Option<[u8; 3]>,
         strike: StrikeKind,
@@ -1165,7 +1165,7 @@ pub(super) struct PendingMixed {
     pub(super) word_wrap_off: bool,
     pub(super) auto_space: AutoSpace,
     pub(super) contextual_spacing: bool,
-    pub(super) shd_fill: Option<[u8; 3]>,
+    pub(super) shd_fill: Option<ShdPaint>,
 }
 
 #[derive(Clone)]

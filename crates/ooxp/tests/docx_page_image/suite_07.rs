@@ -7082,7 +7082,7 @@ pub(super) fn demo_word_props3d_textoutline0_perm_ed_none_exports() {
         use std::io::{Read, Write};
         let out = src.with_file_name("t591-perm-bare.docx");
         let mut zin = zip::ZipArchive::new(std::fs::File::open(&src).unwrap()).unwrap();
-        let mut buf = Vec::new();
+        let mut buf: Vec<u8> = Vec::new();
         {
             let mut zout = zip::ZipWriter::new(std::fs::File::create(&out).unwrap());
             for i in 0..zin.len() {
@@ -7113,7 +7113,7 @@ pub(super) fn demo_word_props3d_textoutline0_perm_ed_none_exports() {
         use std::io::{Read, Write};
         let out = src.with_file_name("t591-perm-ed.docx");
         let mut zin = zip::ZipArchive::new(std::fs::File::open(&src).unwrap()).unwrap();
-        let mut buf = Vec::new();
+        let mut buf: Vec<u8> = Vec::new();
         {
             let mut zout = zip::ZipWriter::new(std::fs::File::create(&out).unwrap());
             for i in 0..zin.len() {
@@ -8180,5 +8180,53 @@ pub(super) fn demo_word_rpr_shadow_paint_exports() {
             &export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}")),
         );
         assert_ne!(rgb, plain_rgb, "{tag} should paint differently from plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_shd_stripe_cross_exports() {
+    // Official (t597): ST_Shd stripe/cross on run+para Hello export. 8x8 @0.96pt
+    // Pattern, phase (i+1)%8, box-filter coverage. Residuals vs official remain
+    // (paragraph stripes still differ; not claimed aligned).
+    let plain = create_text("t597-plain", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let vals = [
+        "horzStripe",
+        "vertStripe",
+        "diagStripe",
+        "reverseDiagStripe",
+        "horzCross",
+        "diagCross",
+        "thinHorzStripe",
+        "thinVertStripe",
+        "thinDiagStripe",
+        "thinReverseDiagStripe",
+        "thinHorzCross",
+        "thinDiagCross",
+    ];
+    for val in vals {
+        let run = rewrite_document_xml(&plain, &format!("t597-r-{val}"), |xml| {
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                &format!(
+                    r#"<w:rPr><w:shd w:val="{val}" w:color="000000" w:fill="FFFF00"/></w:rPr><w:t>Hello</w:t>"#
+                ),
+                1,
+            )
+        });
+        let (_, _, rgb) = decode_png(
+            &export(&run, "page:1").unwrap_or_else(|e| panic!("run {val}: {e:?}")),
+        );
+        assert_ne!(rgb, plain_rgb, "run {val} should paint");
+        let para = inject_ppr_child(
+            &plain,
+            &format!("t597-p-{val}"),
+            &format!(r#"<w:shd w:val="{val}" w:color="000000" w:fill="FFFF00"/>"#),
+        );
+        let (_, _, rgb) = decode_png(
+            &export(&para, "page:1").unwrap_or_else(|e| panic!("para {val}: {e:?}")),
+        );
+        assert_ne!(rgb, plain_rgb, "para {val} should paint");
     }
 }

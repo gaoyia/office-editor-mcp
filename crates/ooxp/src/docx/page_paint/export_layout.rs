@@ -212,6 +212,8 @@ pub(super) struct Page {
     pub(super) maths: Vec<super::super::math_paint::MathBlit>,
     pub(super) note_refs: Vec<(super::super::para::NoteKind, String)>,
     pub(super) fills: Vec<RuleBlit>,
+    /// Official ST_Shd stripe/cross (t597): painted with fills (behind text).
+    pub(super) pattern_fills: Vec<PatternFillBlit>,
     pub(super) comment_anchors: Vec<(String, i64)>,
     /// Layout cursor after this page's body (empty line boxes included).
     pub(super) laid_bottom_twip: i64,
@@ -224,6 +226,18 @@ pub(super) struct RuleBlit {
     pub(super) width_twip: i64,
     pub(super) thickness_twip: i64,
     pub(super) color: [u8; 3],
+}
+
+/// Official ExportAsFixedFormat ST_Shd stripe/cross Pattern tile (t597).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PatternFillBlit {
+    pub(super) left_twip: i64,
+    pub(super) top_twip: i64,
+    pub(super) width_twip: i64,
+    pub(super) thickness_twip: i64,
+    pub(super) mask: [u8; 8],
+    pub(super) fg: [u8; 3],
+    pub(super) bg: [u8; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -719,7 +733,7 @@ pub(super) struct StyleRunDefaults {
     pub(super) italic: Option<bool>,
     pub(super) color: Option<[u8; 3]>,
     pub(super) fonts: Option<RunFonts>,
-    pub(super) shd_fill: Option<[u8; 3]>,
+    pub(super) shd_fill: Option<ShdPaint>,
 }
 
 fn apply_doc_grid_lines_first_line(
@@ -1872,6 +1886,7 @@ pub(super) fn page_is_empty(page: &Page) -> bool {
         && page.tables.is_empty()
         && page.maths.is_empty()
         && page.fills.is_empty()
+        && page.pattern_fills.is_empty()
 }
 
 pub(super) fn page_content_bottom(page: &Page, dpi: RenderDpi) -> Result<i64, Error> {
@@ -1912,6 +1927,12 @@ pub(super) fn page_content_bottom(page: &Page, dpi: RenderDpi) -> Result<i64, Er
             bottom = b;
         }
     }
+    for fill in &page.pattern_fills {
+        let b = fill.top_twip.saturating_add(fill.thickness_twip.max(0));
+        if b > bottom {
+            bottom = b;
+        }
+    }
     Ok(bottom)
 }
 
@@ -1945,6 +1966,13 @@ pub(super) fn shift_page(page: &mut Page, shift: i64) -> Result<(), Error> {
         math.top_twip = top;
     }
     for fill in &mut page.fills {
+        let top = fill.top_twip.checked_add(shift).ok_or_else(unsupported)?;
+        if top < 0 {
+            return Err(unsupported());
+        }
+        fill.top_twip = top;
+    }
+    for fill in &mut page.pattern_fills {
         let top = fill.top_twip.checked_add(shift).ok_or_else(unsupported)?;
         if top < 0 {
             return Err(unsupported());

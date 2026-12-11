@@ -712,7 +712,7 @@ pub(super) fn line_offset_twip(line_index: u64, sz: u32) -> Result<i64, Error> {
 pub(super) struct MixedLine {
     pub(super) height_twip: i64,
     pub(super) segs: Vec<MixedSeg>,
-    pub(super) shd_fill: Option<[u8; 3]>,
+    pub(super) shd_fill: Option<ShdPaint>,
     pub(super) shd_left_twip: i64,
     pub(super) shd_width_twip: i64,
     pub(super) auto_space: AutoSpace,
@@ -734,7 +734,7 @@ pub(super) enum MixedSeg {
         char_spacing_twip: i64,
         pair_kern: bool,
         w_scale_pct: u32,
-        highlight: Option<[u8; 3]>,
+        highlight: Option<ShdPaint>,
         underline: UnderlineKind,
         underline_color: Option<[u8; 3]>,
         strike: StrikeKind,
@@ -1621,12 +1621,12 @@ pub(super) fn place_text_row(
             });
         }
     }
-    if let Some(color) = line.shd_fill {
+    if let Some(paint) = line.shd_fill {
         let width = content_right.saturating_sub(origin_left);
         let height = text_line_advance_twip(line)?;
-        push_shd_fill(page, origin_left, y, width, height, color);
+        push_shd_paint(page, origin_left, y, width, height, paint);
     }
-    if let Some(color) = line.highlight {
+    if let Some(paint) = line.highlight {
         let height = text_line_advance_twip(line)?;
         let tw = typo_width_run(
             row,
@@ -1638,7 +1638,7 @@ pub(super) fn place_text_row(
             line.w_scale_pct,
             line.char_spacing_twip,
         )?;
-        push_shd_fill(page, typo_left, y, tw.max(0), height, color);
+        push_shd_paint(page, typo_left, y, tw.max(0), height, paint);
     }
     let bdr_shadow_shift = line
         .run_bdr
@@ -3353,14 +3353,14 @@ pub(super) fn place_mixed_line(
     top_twip: i64,
     dpi: RenderDpi,
 ) -> Result<(), Error> {
-    if let Some(color) = line.shd_fill {
-        push_shd_fill(
+    if let Some(paint) = line.shd_fill {
+        push_shd_paint(
             page,
             line.shd_left_twip,
             top_twip,
             line.shd_width_twip,
             line.height_twip,
-            color,
+            paint,
         );
     }
     for seg in &line.segs {
@@ -3426,7 +3426,7 @@ pub(super) fn place_mixed_line(
                         *w_scale_pct,
                         *char_spacing_twip,
                     )?;
-                    push_shd_fill(
+                    push_shd_paint(
                         page,
                         *left_twip,
                         top_twip,

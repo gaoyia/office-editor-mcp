@@ -164,6 +164,74 @@ pub(super) fn paint_rule(
     Ok(())
 }
 
+/// Official ST_Shd stripe/cross (t597): 8x8 DeviceGray mask tiled every 0.96pt
+/// (bit = 0.12pt = 2.4twip), page-absolute phase (i+1)%8 into the PDF mask
+/// (official @600dpi: ink on bits 7,0,1,2). Render an integer supersample grid
+/// where one sample = one bit, then box-filter into each destination pixel —
+/// same path as comparing official PDF @600dpi BOX-down to 96.
+pub(super) fn paint_pattern_fill(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    blit: &PatternFillBlit,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let x0 = twip_px_unclamped(blit.left_twip, dpi)? as i32;
+    let y0 = twip_px_unclamped(blit.top_twip, dpi)? as i32;
+    let rw = twip_px_unclamped(blit.width_twip, dpi)?.max(1) as i32;
+    let rh = twip_px_unclamped(blit.thickness_twip, dpi)?.max(1) as i32;
+    let dpi_f = dpi.get();
+    // Samples per destination pixel: bit is 0.12pt; px is 72/dpi pt.
+    // spp ≈ (72/dpi) / 0.12 = 600/dpi. Use round for integer box filter.
+    let spp = ((600.0 / dpi_f) + 0.5).floor().max(1.0) as i32;
+    let twip_per_bit = 2.4_f64; // 0.12pt
+    for y in y0..(y0 + rh) {
+        if y < 0 || y >= height as i32 {
+            continue;
+        }
+        for x in x0..(x0 + rw) {
+            if x < 0 || x >= width as i32 {
+                continue;
+            }
+            // Destination pixel covers twips [x, x+1) * 1440/dpi in continuous space.
+            let left_twip = (x as f64) * 1440.0 / dpi_f;
+            let top_twip = (y as f64) * 1440.0 / dpi_f;
+            let mut fg_n = 0i32;
+            let mut tot = 0i32;
+            for sy in 0..spp {
+                for sx in 0..spp {
+                    let xt = (left_twip + ((sx as f64) + 0.5) * (1440.0 / dpi_f) / (spp as f64)).floor() as i64;
+                    let yt = (top_twip + ((sy as f64) + 0.5) * (1440.0 / dpi_f) / (spp as f64)).floor() as i64;
+                    let col = ((xt as f64 / twip_per_bit).floor() as i64 + 1).rem_euclid(8) as usize;
+                    let row = ((yt as f64 / twip_per_bit).floor() as i64 + 1).rem_euclid(8) as usize;
+                    let bit = (blit.mask[row] >> (7 - col)) & 1;
+                    if bit == 0 {
+                        fg_n += 1;
+                    }
+                    tot += 1;
+                }
+            }
+            let color = if fg_n == 0 {
+                blit.bg
+            } else if fg_n == tot {
+                blit.fg
+            } else {
+                let f = fg_n as u32;
+                let b = (tot - fg_n) as u32;
+                let t = tot as u32;
+                [
+                    ((u32::from(blit.fg[0]) * f + u32::from(blit.bg[0]) * b + t / 2) / t) as u8,
+                    ((u32::from(blit.fg[1]) * f + u32::from(blit.bg[1]) * b + t / 2) / t) as u8,
+                    ((u32::from(blit.fg[2]) * f + u32::from(blit.bg[2]) * b + t / 2) / t) as u8,
+                ]
+            };
+            let i = (y as usize * width as usize + x as usize) * 3;
+            rgb[i..i + 3].copy_from_slice(&color);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn quantized_page_bottom(margin_top: i64, body_h: i64) -> Result<i64, Error> {
     let adv11 = line_advance_twip(DEFAULT_SZ)?;
     let lines_fit = (body_h as u64).saturating_mul(LINE_DEN) / LINE_NUM;
@@ -817,7 +885,7 @@ pub(super) fn push_resolved_text(
     vanish: bool,
     small_caps: bool,
     w_scale_pct: u32,
-    highlight: Option<[u8; 3]>,
+    highlight: Option<ShdPaint>,
     underline: UnderlineKind,
     underline_color: Option<[u8; 3]>,
     strike: StrikeKind,
@@ -1174,7 +1242,7 @@ pub(super) fn push_small_caps_parts(
     italic_set: bool,
     sz_set: bool,
     fonts_set: bool,
-    highlight: Option<[u8; 3]>,
+    highlight: Option<ShdPaint>,
     underline: UnderlineKind,
     underline_color: Option<[u8; 3]>,
     strike: StrikeKind,

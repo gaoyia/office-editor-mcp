@@ -2051,6 +2051,31 @@ pub(super) fn push_shd_fill(page: &mut Page, left: i64, top: i64, width: i64, he
     });
 }
 
+pub(super) fn push_shd_paint(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    width: i64,
+    height: i64,
+    paint: ShdPaint,
+) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    match paint {
+        ShdPaint::Solid(color) => push_shd_fill(page, left, top, width, height, color),
+        ShdPaint::Pattern { mask, fg, bg } => page.pattern_fills.push(PatternFillBlit {
+            left_twip: left,
+            top_twip: top,
+            width_twip: width,
+            thickness_twip: height,
+            mask,
+            fg,
+            bg,
+        }),
+    }
+}
+
 pub(super) fn side_space(side: Option<PageBorderSide>, fallback: i64) -> i64 {
     side.map(|s| s.space_twip).unwrap_or(fallback)
 }
@@ -3925,7 +3950,7 @@ pub(super) fn apply_char_style(
     vanish: &mut bool,
     small_caps: &mut bool,
     w_scale_pct: &mut u32,
-    highlight: &mut Option<[u8; 3]>,
+    highlight: &mut Option<ShdPaint>,
     underline: &mut UnderlineKind,
     underline_color: &mut Option<[u8; 3]>,
     strike: &mut StrikeKind,
@@ -4068,7 +4093,7 @@ pub(super) fn apply_char_style_definition(
     vanish: &mut bool,
     small_caps: &mut bool,
     w_scale_pct: &mut u32,
-    highlight: &mut Option<[u8; 3]>,
+    highlight: &mut Option<ShdPaint>,
     underline: &mut UnderlineKind,
     underline_color: &mut Option<[u8; 3]>,
     strike: &mut StrikeKind,
@@ -4401,9 +4426,46 @@ pub(super) fn apply_style_rpr(
 }
 
 
+/// Official ExportAsFixedFormat ST_Shd stripe/cross: 8x8 DeviceGray tile
+/// from Word PDF Pattern (BBox/XStep/YStep=0.96pt). Bit 0=fg(color), 1=bg(fill);
+/// row byte bit7=col0. Page-absolute phase: bit = floor(twip*5/12) rem 8.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ShdPaint {
+    Solid([u8; 3]),
+    Pattern { mask: [u8; 8], fg: [u8; 3], bg: [u8; 3] },
+}
+
+impl ShdPaint {
+    pub(super) fn as_solid(self) -> Option<[u8; 3]> {
+        match self {
+            ShdPaint::Solid(c) => Some(c),
+            ShdPaint::Pattern { .. } => None,
+        }
+    }
+}
+
+pub(super) fn shd_stripe_mask(val: &str) -> Option<[u8; 8]> {
+    Some(match val {
+        "horzStripe" => [0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF],
+        "vertStripe" => [0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F, 0x0F],
+        "diagStripe" => [0xF0, 0xE1, 0xC3, 0x87, 0x0F, 0x1E, 0x3C, 0x78],
+        "reverseDiagStripe" => [0x0F, 0x87, 0xC3, 0xE1, 0xF0, 0x78, 0x3C, 0x1E],
+        "horzCross" => [0x0F, 0x0F, 0x0F, 0x0F, 0xF0, 0xF0, 0xF0, 0xF0],
+        "diagCross" => [0x00, 0x81, 0xC3, 0x81, 0x00, 0x18, 0x3C, 0x18],
+        "thinHorzStripe" => [0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
+        "thinVertStripe" => [0x3F, 0x3F, 0x3F, 0x3F, 0x3F, 0x3F, 0x3F, 0x3F],
+        "thinDiagStripe" => [0xFC, 0xF9, 0xF3, 0xE7, 0xCF, 0x9F, 0x3F, 0x7E],
+        "thinReverseDiagStripe" => [0x3F, 0x9F, 0xCF, 0xE7, 0xF3, 0xF9, 0xFC, 0x7E],
+        "thinHorzCross" => [0x00, 0x00, 0x3F, 0x3F, 0x3F, 0x3F, 0x3F, 0x3F],
+        "thinDiagCross" => [0x27, 0x8F, 0x8F, 0x27, 0x72, 0xF8, 0xF8, 0x72],
+        _ => return None,
+    })
+}
+
+
 /// Official ExportAsFixedFormat @96 (t580): ST_Shd pct*/solid flatten to a
 /// solid blend. Ink weights locked from official black-on-white PDF fills
-/// (255 - gray). Stripe/cross patterns stay NI (tiled, not a flat fill).
+/// (255 - gray). Stripe/cross use ShdPaint::Pattern (8x8 @0.96pt), not ink.
 pub(super) fn shd_pattern_ink(val: &str) -> Option<u8> {
     Some(match val {
         "solid" => 255,
@@ -4466,7 +4528,7 @@ pub(super) fn shd_resolve_fill_attr(raw: Option<&str>) -> Result<Option<[u8; 3]>
     }
 }
 
-pub(super) fn parse_para_shd(el: &Element, theme: Option<(&Package, &str)>) -> Result<Option<[u8; 3]>, Error> {
+pub(super) fn parse_para_shd(el: &Element, theme: Option<(&Package, &str)>) -> Result<Option<ShdPaint>, Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
@@ -4504,7 +4566,7 @@ pub(super) fn parse_para_shd(el: &Element, theme: Option<(&Package, &str)>) -> R
             return Err(unsupported());
         }
         let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
-        return parse_theme_fill(pkg, doc_part, el);
+        return Ok(parse_theme_fill(pkg, doc_part, el)?.map(ShdPaint::Solid));
     }
     match val {
         "nil" => Ok(None),
@@ -4512,12 +4574,17 @@ pub(super) fn parse_para_shd(el: &Element, theme: Option<(&Package, &str)>) -> R
             // Official: fill only; color ignored. auto/omit ⇒ no paint.
             match shd_resolve_fill_attr(fill)? {
                 None => Ok(None),
-                Some(rgb) => Ok(Some(rgb)),
+                Some(rgb) => Ok(Some(ShdPaint::Solid(rgb))),
             }
         }
         _ => {
+            if let Some(mask) = shd_stripe_mask(val) {
+                // Official (t597): stripe/cross 8x8 @0.96pt page-absolute Pattern.
+                let fg = shd_resolve_color_attr(color)?;
+                let bg = shd_resolve_fill_attr(fill)?.unwrap_or([255, 255, 255]);
+                return Ok(Some(ShdPaint::Pattern { mask, fg, bg }));
+            }
             let Some(ink) = shd_pattern_ink(val) else {
-                // Stripe/cross and unknown ST_Shd stay NI.
                 return Err(unsupported());
             };
             let fg = shd_resolve_color_attr(color)?;
@@ -4527,7 +4594,7 @@ pub(super) fn parse_para_shd(el: &Element, theme: Option<(&Package, &str)>) -> R
             } else {
                 shd_resolve_fill_attr(fill)?.unwrap_or([255, 255, 255])
             };
-            Ok(Some(shd_blend_rgb(bg, fg, ink)))
+            Ok(Some(ShdPaint::Solid(shd_blend_rgb(bg, fg, ink))))
         }
     }
 }

@@ -1032,7 +1032,7 @@ pub(super) fn parse_plain_rpr(
     vanish: &mut bool,
     small_caps: &mut bool,
     w_scale_pct: &mut u32,
-    highlight: &mut Option<[u8; 3]>,
+    highlight: &mut Option<ShdPaint>,
     underline: &mut UnderlineKind,
     underline_color: &mut Option<[u8; 3]>,
     strike: &mut StrikeKind,
@@ -1374,7 +1374,7 @@ pub(super) fn parse_plain_rpr(
                     // highlight). val=none over a painted shd stays unmeasured.
                     let color = parse_highlight_color(value)?;
                     if let Some(c) = color {
-                        *highlight = Some(c);
+                        *highlight = Some(ShdPaint::Solid(c));
                     } else if highlight.is_some() {
                         return Err(unsupported());
                     }
@@ -3065,6 +3065,9 @@ pub(super) fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
             for fill in &header.fills {
                 paint_rule(&mut rgb, width, height, fill, layout.dpi)?;
             }
+            for fill in &header.pattern_fills {
+                paint_pattern_fill(&mut rgb, width, height, fill, layout.dpi)?;
+            }
             for tbl in &header.tables {
                 paint_table(&mut rgb, width, height, tbl, layout.dpi)?;
             }
@@ -3089,6 +3092,9 @@ pub(super) fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
             for fill in &footer.fills {
                 paint_rule(&mut rgb, width, height, fill, layout.dpi)?;
             }
+            for fill in &footer.pattern_fills {
+                paint_pattern_fill(&mut rgb, width, height, fill, layout.dpi)?;
+            }
             for tbl in &footer.tables {
                 paint_table(&mut rgb, width, height, tbl, layout.dpi)?;
             }
@@ -3111,6 +3117,9 @@ pub(super) fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
         }
         for fill in &page_items.fills {
             paint_rule(&mut rgb, width, height, fill, layout.dpi)?;
+        }
+        for fill in &page_items.pattern_fills {
+            paint_pattern_fill(&mut rgb, width, height, fill, layout.dpi)?;
         }
         for line in &page_items.texts {
             paint_text(&mut rgb, width, height, line, layout.dpi)?;
