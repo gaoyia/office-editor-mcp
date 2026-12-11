@@ -4020,12 +4020,15 @@ pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
 /// Official (t585): bare `permEnd` id (before or after Hello) is zero-px vs
 /// omitted. Paired empty-edgrp start+end may residual (~37 @96) — not claimed
 /// 0-px; still unlocks export (no chrome invented).
+/// Official (t591): `ed` (any string, e.g. editor1/alice) ≡ bare permStart
+/// (0-px vs bare paired). Accept without inventing chrome.
 pub(super) fn accept_perm_start_empty_edgrp(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() || !el.text_content().is_empty() {
         return Err(unsupported());
     }
     let mut saw_id = false;
     let mut saw_ed = false;
+    let mut saw_ed_attr = false;
     let mut saw_col_first = false;
     let mut saw_col_last = false;
     for (name, value) in el.attrs.iter() {
@@ -4036,6 +4039,13 @@ pub(super) fn accept_perm_start_empty_edgrp(el: &Element) -> Result<(), Error> {
                 }
                 let _: i64 = value.parse().map_err(|_| unsupported())?;
                 saw_id = true;
+            }
+            "ed" => {
+                // Official (t591): any ed string ≡ bare (0-px vs bare).
+                if saw_ed_attr {
+                    return Err(unsupported());
+                }
+                saw_ed_attr = true;
             }
             "edGrp" => {
                 if saw_ed || !value.is_empty() {

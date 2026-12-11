@@ -1904,6 +1904,64 @@ pub(super) fn parse_plain_rpr(
             "sn" | "contextualSpacing" => {
                 let _ = parse_on_off(child, true)?;
             }
+            // Official (t591): empty props3d ≡ empty textOutline ≡ textOutline
+            // w=0 (+ optional cap=flat) on Latin Hello — stable AA fringe
+            // residual vs omitted (~30 d>16 @96), not a drawn effect. Accept
+            // as invent-free no-op so export is not blocked.
+            "props3d" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                // empty (xmlns ok), or sole extrusionH=0 (t591 ≡ empty).
+                let mut saw = false;
+                for (name, value) in child.attrs.iter() {
+                    let local = local_of(name);
+                    if local == "xmlns" || name.starts_with("xmlns:") {
+                        continue;
+                    }
+                    if local != "extrusionH" || saw {
+                        return Err(unsupported());
+                    }
+                    let n: i64 = value.parse().map_err(|_| unsupported())?;
+                    if n != 0 {
+                        return Err(unsupported());
+                    }
+                    saw = true;
+                }
+            }
+            "textOutline" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                // empty (xmlns ok), or w=0 with optional cap=flat only (t591 ≡ empty).
+                let mut saw_w = false;
+                let mut saw_cap = false;
+                for (name, value) in child.attrs.iter() {
+                    let local = local_of(name);
+                    if local == "xmlns" || name.starts_with("xmlns:") {
+                        continue;
+                    }
+                    match local {
+                        "w" => {
+                            if saw_w {
+                                return Err(unsupported());
+                            }
+                            let n: i64 = value.parse().map_err(|_| unsupported())?;
+                            if n != 0 {
+                                return Err(unsupported());
+                            }
+                            saw_w = true;
+                        }
+                        "cap" => {
+                            if saw_cap || value.as_str() != "flat" {
+                                return Err(unsupported());
+                            }
+                            saw_cap = true;
+                        }
+                        _ => return Err(unsupported()),
+                    }
+                }
+            }
             _ => return Err(unsupported()),
         }
     }
@@ -2176,7 +2234,10 @@ pub(super) fn parse_run_bdr(
     let val = val.ok_or_else(unsupported)?;
     // Official (t585): run bdr val=nil with sz/space/color (black or red)
     // ≡ omitted Hello (0-px). theme* on nil unmeasured → stay NI.
-    // val=none bare ≡ omitted; none+sz/space/color paints (~238 @96) → stay NI.
+    // Official (t591): val=none bare ≡ omitted (0-px). none+sz and/or color
+    // (no space) also ≡ omitted (0-px). none+space shifts text (~space_pt
+    // at 96dpi) without a stroke → stay NI until that offset is locked.
+    // theme* on none unmeasured → stay NI.
     if val == "nil" {
         if theme_color.is_some() || theme_tint.is_some() || theme_shade.is_some() {
             return Err(unsupported());
@@ -2184,15 +2245,17 @@ pub(super) fn parse_run_bdr(
         return Ok(None);
     }
     if val == "none" {
-        if sz.is_some()
-            || space.is_some()
-            || color.is_some()
-            || theme_color.is_some()
-            || theme_tint.is_some()
-            || theme_shade.is_some()
-        {
+        if theme_color.is_some() || theme_tint.is_some() || theme_shade.is_some() {
             return Err(unsupported());
         }
+        if let Some(raw) = space {
+            let space_pt: i64 = raw.parse().map_err(|_| unsupported())?;
+            if space_pt != 0 {
+                // none+space>0 paints a layout shift (t591) → stay NI.
+                return Err(unsupported());
+            }
+        }
+        // none bare / none+sz / none+color / none+space=0 ≡ omitted.
         return Ok(None);
     }
     // Official: val=thick ≡ single (solid). val=dashed|dotted reuse the same

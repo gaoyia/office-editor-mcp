@@ -6930,6 +6930,110 @@ pub(super) fn demo_word_empty_w14_and_rpr_sn_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_props3d_textoutline0_perm_ed_none_exports() {
+    // Official (t591): empty props3d / textOutline w=0 export (AA fringe vs
+    // plain, not claimed 0-px). permStart ed=* ≡ bare perm. none+sz/color
+    // (no space) ≡ plain Hello (0-px). none+space stays NI.
+    let src = create_text("t591-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, xml) in [
+        (
+            "props3d-empty",
+            r#"<w14:props3d/>"#,
+        ),
+        (
+            "textOutline-w0",
+            r#"<w14:textOutline w14:w="0"/>"#,
+        ),
+        (
+            "bdr-none-sz",
+            r#"<w:bdr w:val="none" w:sz="24"/>"#,
+        ),
+        (
+            "bdr-none-color",
+            r#"<w:bdr w:val="none" w:color="FF0000"/>"#,
+        ),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("t591-{tag}"), xml, "Hello");
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let rgb = decode_png(&png).2;
+        if tag.starts_with("bdr-none") {
+            assert_eq!(rgb, plain_rgb, "{tag} ≡ plain");
+        } else {
+            // exports; residual vs plain allowed (official AA fringe).
+            let _ = rgb;
+        }
+    }
+    // perm ed
+    let bare = {
+        use std::io::{Read, Write};
+        let out = src.with_file_name("t591-perm-bare.docx");
+        let mut zin = zip::ZipArchive::new(std::fs::File::open(&src).unwrap()).unwrap();
+        let mut buf = Vec::new();
+        {
+            let mut zout = zip::ZipWriter::new(std::fs::File::create(&out).unwrap());
+            for i in 0..zin.len() {
+                let mut f = zin.by_index(i).unwrap();
+                let name = f.name().to_string();
+                let mut data = Vec::new();
+                f.read_to_end(&mut data).unwrap();
+                let opts = zip::write::SimpleFileOptions::default();
+                if name == "word/document.xml" {
+                    let xml = String::from_utf8(data).unwrap();
+                    let injected = xml.replacen(
+                        "<w:r>",
+                        r#"<w:permStart w:id="1"/><w:r>"#,
+                        1,
+                    ).replacen("</w:r>", r#"</w:r><w:permEnd w:id="1"/>"#, 1);
+                    zout.start_file(name, opts).unwrap();
+                    zout.write_all(injected.as_bytes()).unwrap();
+                } else {
+                    zout.start_file(name, opts).unwrap();
+                    zout.write_all(&data).unwrap();
+                }
+            }
+            zout.finish().unwrap();
+        }
+        out
+    };
+    let ed = {
+        use std::io::{Read, Write};
+        let out = src.with_file_name("t591-perm-ed.docx");
+        let mut zin = zip::ZipArchive::new(std::fs::File::open(&src).unwrap()).unwrap();
+        let mut buf = Vec::new();
+        {
+            let mut zout = zip::ZipWriter::new(std::fs::File::create(&out).unwrap());
+            for i in 0..zin.len() {
+                let mut f = zin.by_index(i).unwrap();
+                let name = f.name().to_string();
+                let mut data = Vec::new();
+                f.read_to_end(&mut data).unwrap();
+                let opts = zip::write::SimpleFileOptions::default();
+                if name == "word/document.xml" {
+                    let xml = String::from_utf8(data).unwrap();
+                    let injected = xml.replacen(
+                        "<w:r>",
+                        r#"<w:permStart w:id="1" w:ed="editor1"/><w:r>"#,
+                        1,
+                    ).replacen("</w:r>", r#"</w:r><w:permEnd w:id="1"/>"#, 1);
+                    zout.start_file(name, opts).unwrap();
+                    zout.write_all(injected.as_bytes()).unwrap();
+                } else {
+                    zout.start_file(name, opts).unwrap();
+                    zout.write_all(&data).unwrap();
+                }
+            }
+            zout.finish().unwrap();
+        }
+        out
+    };
+    let bare_rgb = decode_png(&export(&bare, "page:1").unwrap()).2;
+    let ed_rgb = decode_png(&export(&ed, "page:1").unwrap()).2;
+    assert_eq!(ed_rgb, bare_rgb, "perm ed ≡ bare");
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_fittext_compress_exports() {
     // Official (t589/t590): fitText compress on Latin Hello ≡ w:w with
     // pct=round(val*100/natural). Official natural ≈470 (240→51,300→64,…);
