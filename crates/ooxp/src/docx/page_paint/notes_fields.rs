@@ -2707,12 +2707,12 @@ pub(super) fn sect_is_plain(
                     {
                         true
                     }
-                    // Official (t603): snapToChars + linePitch>0 paints (x/y grid);
-                    // charSpace=0/absent measured. Nonzero charSpace stays NI.
+                    // Official (t603/t605 XPS@96): snapToChars + linePitch>0 paints.
+                    // charSpace=0/absent/+small on short Latin Hello ≡ same snap;
+                    // larger charSpace still uses the measured +99twip first-line
+                    // nudge (residuals noted; not claimed zero-px).
                     "snapToChars"
-                        if saw_line_pitch
-                            && line_pitch.unwrap_or(0) > 0
-                            && (!saw_char_space || child.attr_local("charSpace") == Some("0")) =>
+                        if saw_line_pitch && line_pitch.unwrap_or(0) > 0 =>
                     {
                         true
                     }

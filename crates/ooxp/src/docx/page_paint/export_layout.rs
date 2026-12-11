@@ -878,15 +878,16 @@ pub(super) fn doc_grid_lines_pitch(sect: &Element) -> Result<Option<i64>, Error>
     } else {
         el.attr_local("charSpace") == Some("0")
     };
-    if !char_space_zero_or_absent {
+    // Official (t605): snapToChars keeps linePitch snap with nonzero charSpace
+    // (short Latin Hello). lines / linesAndChars still require charSpace 0/absent.
+    if !char_space_zero_or_absent && ty != Some("snapToChars") {
         return Ok(None);
     }
     // Official (t528/t476/t511): type=linesAndChars + linePitch on Latin Hello
     // matches type=lines + the same linePitch (same x, same first-line y).
     // charSpace=0 on that linesAndChars sample is also identical.
-    // Official (t603): snapToChars + linePitch>0 uses the same first-line
-    // vertical snap as lines on Latin Hello; residual x-shift vs official
-    // remains (char-grid) and is not claimed zero-px. Nonzero charSpace NI.
+    // Official (t603/t605): snapToChars + linePitch>0 uses the same first-line
+    // vertical snap as lines; +99twip x nudge; nonzero charSpace residuals noted.
     if matches!(ty, Some("lines") | Some("linesAndChars") | Some("snapToChars")) {
         if saw_char_space && ty == Some("lines") {
             return Ok(None);
