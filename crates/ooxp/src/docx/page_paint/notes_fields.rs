@@ -2451,13 +2451,14 @@ pub(super) fn parse_run_bdr(
     if shadow && !matches!(kind, RunBorderKind::Solid) {
         return Err(unsupported());
     }
-    // Official (t599): wave family measured at sz=4, space 0|1|2 on short Hello.
-    // Other sz/space stay NI until tile scale/pad locked.
+    // Official (t599/t604): wave family art band ≈ independent of sz on short
+    // Hello; locked sz=4|8|12|24, space 0|1|2 (t436 official PDFs). Other
+    // sz/space stay NI until tile scale/pad locked.
     if matches!(
         kind,
         RunBorderKind::Wave | RunBorderKind::DoubleWave | RunBorderKind::DashDotStroked
     ) {
-        if sz_eighths != 4 || !matches!(space_pt, 0 | 1 | 2) {
+        if !matches!(sz_eighths, 4 | 8 | 12 | 24) || !matches!(space_pt, 0 | 1 | 2) {
             return Err(unsupported());
         }
     }
