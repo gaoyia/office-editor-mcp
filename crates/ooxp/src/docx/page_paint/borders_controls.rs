@@ -1585,7 +1585,7 @@ pub(super) fn paint_table(
     // Official (t605 XPS@96): tblBorders wave|doubleWave|dashDotStroked on any
     // subset of outer sides paint per-side border-art stamps on the full table
     // outer rect (1-cell or multi-cell). Off/nil sides skipped. Mixed kind/color
-    // per side measured. insideH/V wave and wave+shadow stay NI.
+    // per side measured. insideH/V wave stamps interior grid lines. wave+shadow NI.
     let waveish = |k: RunBorderKind| {
         matches!(
             k,
@@ -1598,18 +1598,27 @@ pub(super) fn paint_table(
         tbl.borders.bottom,
         tbl.borders.right,
     ];
-    if sides.iter().any(|e| e.on && waveish(e.kind)) {
+    if sides.iter().any(|e| e.on && waveish(e.kind))
+        || (tbl.borders.inside_h.on && waveish(tbl.borders.inside_h.kind))
+        || (tbl.borders.inside_v.on && waveish(tbl.borders.inside_v.kind))
+    {
         if sides.iter().any(|e| e.shadow)
-            || tbl.borders.inside_h.on
-            || tbl.borders.inside_v.on
+            || tbl.borders.inside_h.shadow
+            || tbl.borders.inside_v.shadow
         {
             return Err(unsupported());
         }
-        // Non-wave outer sides that are on (solid/dash/…) stay NI in this path.
+        // Non-wave sides that are on (solid/dash/…) stay NI in this path.
         for e in &sides {
             if e.on && !waveish(e.kind) {
                 return Err(unsupported());
             }
+        }
+        if tbl.borders.inside_h.on && !waveish(tbl.borders.inside_h.kind) {
+            return Err(unsupported());
+        }
+        if tbl.borders.inside_v.on && !waveish(tbl.borders.inside_v.kind) {
+            return Err(unsupported());
         }
         let edge_of = |e: BorderEdge| -> Option<(RunBorderKind, [u8; 3])> {
             if e.on && waveish(e.kind) {
@@ -1636,6 +1645,43 @@ pub(super) fn paint_table(
             edge_of(tbl.borders.right),
             dpi,
         )?;
+        // Official (t605 XPS@96): insideH/V wave stamps on interior grid lines.
+        if let Some((kind, color)) = edge_of(tbl.borders.inside_h) {
+            for i in 1..n_rows {
+                paint_wave_art_rgb_sides(
+                    rgb,
+                    page_w,
+                    page_h,
+                    left,
+                    y_twips[i],
+                    outer_w,
+                    60,
+                    Some((kind, color)),
+                    None,
+                    None,
+                    None,
+                    dpi,
+                )?;
+            }
+        }
+        if let Some((kind, color)) = edge_of(tbl.borders.inside_v) {
+            for i in 1..n_cols {
+                paint_wave_art_rgb_sides(
+                    rgb,
+                    page_w,
+                    page_h,
+                    x_twips[i],
+                    top,
+                    60,
+                    outer_h,
+                    None,
+                    Some((kind, color)),
+                    None,
+                    None,
+                    dpi,
+                )?;
+            }
+        }
         return Ok(());
     }
     // 横线：按列分段，穿过纵向合并内部的段不画。格级 tcBorders 覆盖或继承表边，共享边任一侧为开则画。
