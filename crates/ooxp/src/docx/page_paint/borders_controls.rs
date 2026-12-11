@@ -4373,6 +4373,7 @@ pub(super) fn apply_char_style(
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
+    outline_width_pt: &mut f64,
     emboss: &mut bool,
     imprint: &mut bool,
     shadow: &mut bool,
@@ -4441,6 +4442,7 @@ pub(super) fn apply_char_style(
                     strike,
                     em,
                     outline,
+                    outline_width_pt,
                     emboss,
                     imprint,
                     shadow,
@@ -4481,6 +4483,7 @@ pub(super) fn apply_char_style(
             strike,
             em,
             outline,
+            outline_width_pt,
             emboss,
             imprint,
             shadow,
@@ -4519,6 +4522,7 @@ pub(super) fn apply_char_style_definition(
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
+    outline_width_pt: &mut f64,
     emboss: &mut bool,
     imprint: &mut bool,
     shadow: &mut bool,
@@ -4560,6 +4564,7 @@ pub(super) fn apply_char_style_definition(
                     strike,
                     em,
                     outline,
+                    outline_width_pt,
                     emboss,
                     imprint,
                     shadow,
@@ -4767,6 +4772,7 @@ pub(super) fn apply_style_rpr(
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut outline_width_pt = 0.14_f64;
     let mut emboss = false;
     let mut imprint = false;
     let mut shadow = false;
@@ -4798,6 +4804,7 @@ pub(super) fn apply_style_rpr(
         &mut strike,
         &mut em,
         &mut outline,
+        &mut outline_width_pt,
         &mut emboss,
         &mut imprint,
         &mut shadow,
@@ -5100,6 +5107,7 @@ pub(super) fn first_sdt_run_style(
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut outline_width_pt = 0.14_f64;
     let mut emboss = false;
     let mut imprint = false;
     let mut shadow = false;
@@ -5137,6 +5145,7 @@ pub(super) fn first_sdt_run_style(
                     &mut strike,
                     &mut em,
                     &mut outline,
+                    &mut outline_width_pt,
                     &mut emboss,
                     &mut imprint,
                     &mut shadow,
@@ -5226,6 +5235,7 @@ pub(super) fn push_inline_picture_sdt(
                             let mut strike = StrikeKind::None;
                             let mut em = EmKind::None;
                             let mut outline = false;
+                            let mut outline_width_pt = 0.14_f64;
                             let mut emboss = false;
                             let mut imprint = false;
                             let mut shadow = false;
@@ -5257,6 +5267,7 @@ pub(super) fn push_inline_picture_sdt(
                                 &mut strike,
                                 &mut em,
                                 &mut outline,
+                                &mut outline_width_pt,
                                 &mut emboss,
                                 &mut imprint,
                                 &mut shadow,

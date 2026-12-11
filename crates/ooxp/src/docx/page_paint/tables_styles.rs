@@ -474,6 +474,7 @@ pub(super) fn layout_special_or_tab_with_floats(
                 strike: StrikeKind::None,
 
                 outline: false,
+                outline_width_pt: 0.14,
 
                 emboss: false,
 
@@ -1553,6 +1554,7 @@ pub(super) fn place_table_cells(
                             underline_color: None,
                             strike: StrikeKind::None,
                             outline: false,
+                            outline_width_pt: 0.14,
                             emboss: false,
                             imprint: false,
                             shadow: false,
@@ -2560,6 +2562,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut outline_width_pt = 0.14_f64;
     let mut emboss = false;
     let mut imprint = false;
     let mut shadow = false;
@@ -2591,6 +2594,7 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         &mut strike,
         &mut em,
         &mut outline,
+        &mut outline_width_pt,
         &mut emboss,
         &mut imprint,
         &mut shadow,

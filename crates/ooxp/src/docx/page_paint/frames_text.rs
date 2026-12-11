@@ -739,6 +739,7 @@ pub(super) enum MixedSeg {
         underline_color: Option<[u8; 3]>,
         strike: StrikeKind,
         outline: bool,
+        outline_width_pt: f64,
         run_bdr: Option<RunBorder>,
     },
     Image {
@@ -1755,6 +1756,7 @@ fn place_ea_combine_row(
         underline_color: None,
         strike: StrikeKind::None,
         outline: false,
+        outline_width_pt: 0.14,
         emboss: false,
         imprint: false,
         shadow: false,
@@ -1992,6 +1994,7 @@ pub(super) fn place_text_row(
                 underline_color: None,
                 strike: StrikeKind::None,
                 outline: false,
+                outline_width_pt: 0.14,
                 emboss: false,
                 imprint: false,
                 shadow: false,
@@ -2077,6 +2080,7 @@ pub(super) fn place_text_row(
                 strike: StrikeKind::None,
 
                 outline: false,
+                outline_width_pt: 0.14,
 
                 emboss: false,
 
@@ -2257,6 +2261,7 @@ pub(super) fn place_text_row(
         underline_color: line.underline_color,
         strike: line.strike,
         outline: line.outline,
+        outline_width_pt: line.outline_width_pt,
         emboss: line.emboss,
         imprint: line.imprint,
         shadow: line.shadow,
@@ -2354,6 +2359,7 @@ pub(super) fn push_ptab_leader_fill(
         underline_color: None,
         strike: StrikeKind::None,
         outline: false,
+        outline_width_pt: 0.14,
         emboss: false,
         imprint: false,
         shadow: false,
@@ -2449,6 +2455,7 @@ pub(super) fn place_em_marks(
                 strike: StrikeKind::None,
 
                 outline: false,
+                outline_width_pt: 0.14,
 
                 emboss: false,
 
@@ -3473,6 +3480,7 @@ pub(super) fn wrap_mixed_lines(
                 underline_color,
                 strike,
                 outline,
+                outline_width_pt,
                 run_bdr,
                 ..
             } => {
@@ -3547,6 +3555,7 @@ pub(super) fn wrap_mixed_lines(
                                 underline_color: *underline_color,
                                 strike: *strike,
                                 outline: *outline,
+                                outline_width_pt: *outline_width_pt,
                                 run_bdr: *run_bdr,
                             });
                             x = x.saturating_add(tw);
@@ -3623,6 +3632,7 @@ pub(super) fn place_mixed_line(
                 underline_color,
                 strike,
                 outline,
+                outline_width_pt,
                 run_bdr,
                 ..
             } => {
@@ -3725,6 +3735,7 @@ pub(super) fn place_mixed_line(
                     underline_color: *underline_color,
                     strike: *strike,
                     outline: *outline,
+                    outline_width_pt: *outline_width_pt,
                     emboss: false,
                     imprint: false,
                     shadow: false,
@@ -3815,6 +3826,7 @@ pub(super) fn place_mixed_line(
                             strike: StrikeKind::None,
 
                             outline: false,
+                            outline_width_pt: 0.14,
 
                             emboss: false,
 
@@ -3888,6 +3900,7 @@ pub(super) fn place_mixed_line(
                         strike: StrikeKind::None,
 
                         outline: false,
+                        outline_width_pt: 0.14,
 
                         emboss: false,
 

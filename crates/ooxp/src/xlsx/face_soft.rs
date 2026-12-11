@@ -182,6 +182,7 @@ impl Face {
         _x: f64,
         _top: f64,
         _color: [u8; 3],
+        _width_pt: f64,
         _blend: impl FnMut(i32, i32, [u8; 3], u8),
     ) {
     }

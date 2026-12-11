@@ -7037,6 +7037,38 @@ pub(super) fn demo_word_w14_shadow0_props3d_bevel_outline_nofill_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_textoutline_solidfill_exports() {
+    // Official (t605 XPS): w14:textOutline solidFill/srgbClr strokes glyph
+    // paths at w/12700 pt. Library paints hollow stroke in outline color
+    // (fill-under residual vs official). gradFill unlocks via first stop.
+    let src = create_text("t605-ol-src", "Hello");
+    for (tag, xml) in [
+        (
+            "ol-red-1pt",
+            r#"<w14:textOutline w14:w="12700" w14:cap="flat"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-red-2pt",
+            r#"<w14:textOutline w14:w="25400"><w14:solidFill><w14:srgbClr w14:val="FF0000"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-blue-1pt",
+            r#"<w14:textOutline w14:w="12700"><w14:solidFill><w14:srgbClr w14:val="0000FF"/></w14:solidFill></w14:textOutline>"#,
+        ),
+        (
+            "ol-grad",
+            r#"<w14:textOutline w14:w="12700"><w14:gradFill><w14:gsLst><w14:gs w14:pos="0"><w14:srgbClr w14:val="FF0000"/></w14:gs><w14:gs w14:pos="100000"><w14:srgbClr w14:val="0000FF"/></w14:gs></w14:gsLst></w14:gradFill></w14:textOutline>"#,
+        ),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("t605-{tag}"), xml, "Hello");
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        let rgb = decode_png(&png).2;
+        assert!(rgb.iter().any(|&c| c < 250), "{tag} paints");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_threed_pure_color_exports() {
     // Official (t595): threeDEmboss/Engrave on pure 0|255-channel colors
     // paint (FF0000/00FF00/0000FF/…); white and black also.

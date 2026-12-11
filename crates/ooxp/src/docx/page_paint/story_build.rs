@@ -89,6 +89,7 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                     strike: StrikeKind::None,
                     em: EmKind::None,
                     outline: false,
+                    outline_width_pt: 0.14,
                     emboss: false,
                     imprint: false,
                     shadow: false,
@@ -384,6 +385,7 @@ pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<
                         strike: StrikeKind::None,
                         em: EmKind::None,
                         outline: false,
+                        outline_width_pt: 0.14,
                         emboss: false,
                         imprint: false,
                         shadow: false,
@@ -774,6 +776,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 strike,
                 em,
                 outline,
+                outline_width_pt,
                 emboss,
                 imprint,
                 shadow,
@@ -808,6 +811,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 strike: strike2,
                 em: em2,
                 outline: outline2,
+                outline_width_pt: outline_width_pt2,
                 emboss: emboss2,
                 imprint: imprint2,
                 shadow: shadow2,
@@ -842,6 +846,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && strike == strike2
                 && em == em2
                 && outline == outline2
+                && (outline_width_pt - outline_width_pt2).abs() < 1e-9
                 && emboss == emboss2
                 && imprint == imprint2
                 && shadow == shadow2
@@ -900,6 +905,7 @@ pub(super) fn push_resolved_text(
     strike: StrikeKind,
     em: EmKind,
     outline: bool,
+    outline_width_pt: f64,
     emboss: bool,
     imprint: bool,
     shadow: bool,
@@ -1192,6 +1198,7 @@ pub(super) fn push_resolved_text(
             underline_color,
             strike,
             outline,
+            outline_width_pt,
             emboss,
             imprint,
             shadow,
@@ -1232,6 +1239,7 @@ pub(super) fn push_resolved_text(
         strike,
         em,
         outline,
+        outline_width_pt,
         emboss,
         imprint,
         shadow,
@@ -1260,6 +1268,7 @@ pub(super) fn push_small_caps_parts(
     underline_color: Option<[u8; 3]>,
     strike: StrikeKind,
     outline: bool,
+    outline_width_pt: f64,
     emboss: bool,
     imprint: bool,
     shadow: bool,
@@ -1330,6 +1339,7 @@ pub(super) fn push_small_caps_parts(
             strike,
             em: EmKind::None,
             outline,
+            outline_width_pt,
             emboss,
             imprint,
             shadow,
@@ -1439,6 +1449,7 @@ pub(super) fn emit_field_part(
             StrikeKind::None,
             EmKind::None,
             false,
+            0.14,
             false,
             false,
             false,
@@ -1707,6 +1718,7 @@ pub(super) fn push_para_parts_with_fields(
                 let mut strike = StrikeKind::None;
                 let mut em = EmKind::None;
                 let mut outline = false;
+                let mut outline_width_pt = 0.14_f64;
                 let mut emboss = false;
                 let mut imprint = false;
                 let mut shadow = false;
@@ -1770,6 +1782,7 @@ pub(super) fn push_para_parts_with_fields(
                                     &mut strike,
                                     &mut em,
                                     &mut outline,
+                                    &mut outline_width_pt,
                                     &mut emboss,
                                     &mut imprint,
                                     &mut shadow,
@@ -1803,6 +1816,7 @@ pub(super) fn push_para_parts_with_fields(
                                 &mut strike,
                                 &mut em,
                                 &mut outline,
+                                &mut outline_width_pt,
                                 &mut emboss,
                                 &mut imprint,
                                 &mut shadow,
@@ -1942,6 +1956,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    outline_width_pt,
                                     emboss,
                                     imprint,
                                     shadow,
@@ -2004,6 +2019,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    outline_width_pt,
                                     emboss,
                                     imprint,
                                     shadow,
@@ -2086,6 +2102,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    outline_width_pt,
                                     emboss,
                                     imprint,
                                     shadow,
@@ -2148,6 +2165,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    outline_width_pt,
                                     emboss,
                                     imprint,
                                     shadow,
@@ -2193,6 +2211,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    outline_width_pt,
                                     emboss,
                                     imprint,
                                     shadow,
@@ -2244,6 +2263,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    outline_width_pt,
                                     emboss,
                                     imprint,
                                     shadow,
@@ -2499,6 +2519,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    outline_width_pt,
                                     emboss,
                                     imprint,
                                     shadow,
@@ -2581,6 +2602,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    outline_width_pt,
                                     emboss,
                                     imprint,
                                     shadow,
@@ -2709,6 +2731,7 @@ pub(super) fn push_para_parts_with_fields(
                                     strike,
                                     em,
                                     outline,
+                                    outline_width_pt,
                                     emboss,
                                     imprint,
                                     shadow,
@@ -2753,6 +2776,7 @@ pub(super) fn push_para_parts_with_fields(
                                 StrikeKind::None,
                                 EmKind::None,
                                 false,
+                                0.14,
                                 false,
                                 false,
                                 false,
@@ -2864,6 +2888,7 @@ pub(super) fn push_para_parts_with_fields(
                         strike,
                         em,
                         outline,
+                        outline_width_pt,
                         emboss,
                         imprint,
                         shadow,
@@ -2916,6 +2941,7 @@ pub(super) fn push_run_parts(
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut outline_width_pt = 0.14_f64;
     let mut emboss = false;
     let mut imprint = false;
     let mut shadow = false;
@@ -2953,6 +2979,7 @@ pub(super) fn push_run_parts(
                 &mut strike,
                 &mut em,
                 &mut outline,
+                &mut outline_width_pt,
                 &mut emboss,
                 &mut imprint,
                 &mut shadow,
@@ -2999,6 +3026,7 @@ pub(super) fn push_run_parts(
                             strike: StrikeKind::None,
                             em: EmKind::None,
                             outline: false,
+                            outline_width_pt: 0.14,
                             emboss: false,
                             imprint: false,
                             shadow: false,
@@ -3064,6 +3092,7 @@ pub(super) fn push_run_parts(
                             strike: StrikeKind::None,
                             em: EmKind::None,
                             outline: false,
+                            outline_width_pt: 0.14,
                             emboss: false,
                             imprint: false,
                             shadow: false,
@@ -3107,6 +3136,7 @@ pub(super) fn push_run_parts(
                     strike: StrikeKind::None,
                     em: EmKind::None,
                     outline: false,
+                    outline_width_pt: 0.14,
                     emboss: false,
                     imprint: false,
                     shadow: false,
@@ -3175,6 +3205,7 @@ pub(super) fn push_run_parts(
                             strike,
                             em,
                             outline,
+                            outline_width_pt,
                             emboss,
                             imprint,
                             shadow,
@@ -3256,6 +3287,7 @@ pub(super) fn push_run_parts(
                 strike: StrikeKind::None,
                 em: EmKind::None,
                 outline: false,
+                outline_width_pt: 0.14,
                 emboss: false,
                 imprint: false,
                 shadow: false,

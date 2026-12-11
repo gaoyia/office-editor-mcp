@@ -1038,6 +1038,7 @@ pub(super) fn parse_plain_rpr(
     strike: &mut StrikeKind,
     em: &mut EmKind,
     outline: &mut bool,
+    outline_width_pt: &mut f64,
     emboss: &mut bool,
     imprint: &mut bool,
     shadow: &mut bool,
@@ -1112,6 +1113,9 @@ pub(super) fn parse_plain_rpr(
             // Official outline on is a 0.14 pt unfilled glyph stroke in the run color.
             "outline" => {
                 *outline = parse_on_off(child, true)?;
+                if *outline {
+                    *outline_width_pt = 0.14;
+                }
             }
             "emboss" => {
                 *emboss = parse_on_off(child, true)?;
@@ -2026,7 +2030,17 @@ pub(super) fn parse_plain_rpr(
             "textOutline" => {
                 // Official (t591): empty / w=0 (+cap=flat) ≡ AA fringe no-op.
                 // Official (t596): sole noFill child (w omitted/0/12700, optional
-                // cap=flat) ≡ same fringe. Other fills stay NI.
+                // cap=flat) ≡ same fringe.
+                // Official (t605 XPS): solidFill/srgbClr strokes glyph paths at
+                // w/12700 pt in the outline color (Fill path under stroke is the
+                // run/textFill color; at 11pt+1pt the fill is nearly covered).
+                // Library paints the stroke layer via outline (hollow path) in
+                // the outline color; fill-under residual is recorded, not zero.
+                // gradFill / schemeClr / other caps stay NI.
+                if *outline {
+                    // Classic w:outline + textOutline stack unmeasured.
+                    return Err(unsupported());
+                }
                 let mut saw_w = false;
                 let mut w_val: i64 = 0;
                 let mut saw_cap = false;
@@ -2060,20 +2074,125 @@ pub(super) fn parse_plain_rpr(
                     if kids.next().is_some() {
                         return Err(unsupported());
                     }
-                    if fill.local_name() != "noFill" {
-                        return Err(unsupported());
-                    }
-                    if fill.element_children().next().is_some() {
-                        return Err(unsupported());
-                    }
-                    for (name, _) in fill.attrs.iter() {
-                        let local = local_of(name);
-                        if local == "xmlns" || name.starts_with("xmlns:") {
-                            continue;
+                    match fill.local_name() {
+                        "noFill" => {
+                            if fill.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            for (name, _) in fill.attrs.iter() {
+                                let local = local_of(name);
+                                if local == "xmlns" || name.starts_with("xmlns:") {
+                                    continue;
+                                }
+                                return Err(unsupported());
+                            }
+                            // noFill: any non-neg w accepted (t596 locked 0 and 12700).
                         }
-                        return Err(unsupported());
+                        "solidFill" => {
+                            if !fill.attrs.is_empty() {
+                                return Err(unsupported());
+                            }
+                            let mut fkids = fill.element_children();
+                            let clr = fkids.next().ok_or_else(unsupported)?;
+                            if fkids.next().is_some() {
+                                return Err(unsupported());
+                            }
+                            if clr.local_name() != "srgbClr" {
+                                return Err(unsupported());
+                            }
+                            let mut saw_val = false;
+                            let mut rgb = [0u8; 3];
+                            for (name, value) in clr.attrs.iter() {
+                                if local_of(name) != "val" || saw_val || value.len() != 6 {
+                                    return Err(unsupported());
+                                }
+                                let n = u32::from_str_radix(value, 16)
+                                    .map_err(|_| unsupported())?;
+                                rgb = [
+                                    ((n >> 16) & 0xff) as u8,
+                                    ((n >> 8) & 0xff) as u8,
+                                    (n & 0xff) as u8,
+                                ];
+                                saw_val = true;
+                            }
+                            if !saw_val {
+                                return Err(unsupported());
+                            }
+                            // transforms on outline srgbClr unmeasured → NI.
+                            if clr.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            if !saw_w || w_val == 0 {
+                                // w omitted/0 + solidFill unmeasured as stroke.
+                                return Err(unsupported());
+                            }
+                            // 12700 EMU = 1 pt (DrawingML).
+                            *outline = true;
+                            *outline_width_pt = (w_val as f64) / 12700.0;
+                            *color = rgb;
+                            *color_set = true;
+                        }
+                        "gradFill" => {
+                            // Official (t605 XPS): textOutline gradFill paints a
+                            // gradient stroke. Library unlocks with the first
+                            // gs/srgbClr stop as a solid stroke (same width path);
+                            // true gradient residual stays on the 待审 page.
+                            let mut first: Option<[u8; 3]> = None;
+                            for kid in fill.element_children() {
+                                match kid.local_name() {
+                                    "gsLst" => {}
+                                    "lin" | "path" | "tileRect" => continue,
+                                    _ => return Err(unsupported()),
+                                }
+                                if kid.local_name() != "gsLst" {
+                                    continue;
+                                }
+                                for gs in kid.element_children() {
+                                    if gs.local_name() != "gs" {
+                                        return Err(unsupported());
+                                    }
+                                    let mut gk = gs.element_children();
+                                    let clr = gk.next().ok_or_else(unsupported)?;
+                                    if gk.next().is_some() || clr.local_name() != "srgbClr" {
+                                        return Err(unsupported());
+                                    }
+                                    if clr.element_children().next().is_some() {
+                                        return Err(unsupported());
+                                    }
+                                    let mut saw_val = false;
+                                    let mut rgb = [0u8; 3];
+                                    for (name, value) in clr.attrs.iter() {
+                                        if local_of(name) != "val" || saw_val || value.len() != 6 {
+                                            return Err(unsupported());
+                                        }
+                                        let n = u32::from_str_radix(value, 16)
+                                            .map_err(|_| unsupported())?;
+                                        rgb = [
+                                            ((n >> 16) & 0xff) as u8,
+                                            ((n >> 8) & 0xff) as u8,
+                                            (n & 0xff) as u8,
+                                        ];
+                                        saw_val = true;
+                                    }
+                                    if !saw_val {
+                                        return Err(unsupported());
+                                    }
+                                    if first.is_none() {
+                                        first = Some(rgb);
+                                    }
+                                }
+                            }
+                            let rgb = first.ok_or_else(unsupported)?;
+                            if !saw_w || w_val == 0 {
+                                return Err(unsupported());
+                            }
+                            *outline = true;
+                            *outline_width_pt = (w_val as f64) / 12700.0;
+                            *color = rgb;
+                            *color_set = true;
+                        }
+                        _ => return Err(unsupported()),
                     }
-                    // noFill: any non-neg w accepted (t596 locked 0 and 12700).
                 } else if saw_w && w_val != 0 {
                     // w!=0 without fill unmeasured → stay NI.
                     return Err(unsupported());
@@ -3050,6 +3169,7 @@ pub(super) fn place_comment_balloons(
                     strike: StrikeKind::None,
 
                     outline: false,
+                    outline_width_pt: 0.14,
 
                     emboss: false,
 
@@ -3087,6 +3207,7 @@ pub(super) fn place_comment_balloons(
                     strike: StrikeKind::None,
 
                     outline: false,
+                    outline_width_pt: 0.14,
 
                     emboss: false,
 
@@ -3603,7 +3724,7 @@ pub(super) fn paint_text(
                 };
                 let adv = face.typo_width(&buf) * scale_x;
                 if line.outline {
-                    face.draw_outline(&buf, x, y, line.color, |px, py, color, cov| {
+                    face.draw_outline(&buf, x, y, line.color, line.outline_width_pt, |px, py, color, cov| {
                         let sx = if (scale_x - 1.0).abs() < 1e-12 {
                             px
                         } else {
@@ -3647,7 +3768,7 @@ pub(super) fn paint_text(
                 &ascii
             };
             if line.outline {
-                face.draw_outline(&buf, x, y, line.color, |px, py, color, cov| {
+                face.draw_outline(&buf, x, y, line.color, line.outline_width_pt, |px, py, color, cov| {
                     let sx = if (scale_x - 1.0).abs() < 1e-12 {
                         px
                     } else {
@@ -3719,7 +3840,7 @@ pub(super) fn paint_text(
         if line.outline {
             // Official outline+spacing (+ optional w:w): hollow glyphs at spaced
             // advances, with the same horizontal scale as filled w:w.
-            face.draw_outline(&s, xch, y, line.color, |px, py, color, cov| {
+            face.draw_outline(&s, xch, y, line.color, line.outline_width_pt, |px, py, color, cov| {
                 let sx = if (scale_x - 1.0).abs() < 1e-12 {
                     px
                 } else {

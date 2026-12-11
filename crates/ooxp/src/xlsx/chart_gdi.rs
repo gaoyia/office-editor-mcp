@@ -533,12 +533,13 @@ mod win {
             x: f64,
             top: f64,
             color: [u8; 3],
+            width_pt: f64,
             mut blend: impl FnMut(i32, i32, [u8; 3], u8),
         ) {
             if text.is_empty() {
                 return;
             }
-            if self.draw_gdiplus_outline(text, x, top, color, &mut blend) {}
+            if self.draw_gdiplus_outline(text, x, top, color, width_pt, &mut blend) {}
         }
 
         /// Horizontal typo scale at the same 11 pt size and typo baseline.
@@ -887,15 +888,23 @@ mod win {
             x: f64,
             top: f64,
             color: [u8; 3],
+            width_pt: f64,
             blend: &mut impl FnMut(i32, i32, [u8; 3], u8),
         ) -> bool {
             if gdiplus_token().is_none() {
                 return false;
             }
-            // Official stroke is 0.14 pt (~0.19 px at 96 dpi). GDI+ hairlines
-            // snap to a whole pixel, so paint at 4x and box-filter down.
+            // Official classic w:outline is 0.14 pt; w14:textOutline uses w/12700 pt.
+            // GDI+ hairlines snap to a whole pixel, so paint at 4x and box-filter down.
+            let width_pt = if width_pt.is_finite() && width_pt > 0.0 {
+                width_pt
+            } else {
+                0.14
+            };
             let scale = 4i32;
-            let pad = 4i32;
+            // Pad grows with stroke so thick textOutline is not clipped.
+            let width_f = width_pt as f32;
+            let pad = (4.0 + width_f * self.dpi / 72.0 * 2.0).ceil() as i32 + 4;
             let dest_w = (self.width(text).ceil() as i32 + pad * 2 + 8).max(1);
             let dest_h = (self.em_box().ceil() as i32 + pad * 2 + 8).max(1);
             let bw = dest_w.saturating_mul(scale);
@@ -906,7 +915,7 @@ mod win {
             name.push(0);
             let scale_f = scale as f32;
             let em_px = self.pt * self.dpi / 72.0 * scale_f;
-            let pen_w = 0.14 * self.dpi / 72.0 * scale_f;
+            let pen_w = width_f * self.dpi / 72.0 * scale_f;
             let drawn = unsafe {
                 let mut bitmap = std::ptr::null_mut();
                 if GdipCreateBitmapFromScan0(
@@ -3653,11 +3662,12 @@ impl Face {
         x: f64,
         top: f64,
         color: [u8; 3],
+        width_pt: f64,
         blend: impl FnMut(i32, i32, [u8; 3], u8),
     ) {
         match &self.inner {
-            FaceInner::Gdi(face) => face.draw_outline(text, x, top, color, blend),
-            FaceInner::Soft(face) => face.draw_outline(text, x, top, color, blend),
+            FaceInner::Gdi(face) => face.draw_outline(text, x, top, color, width_pt, blend),
+            FaceInner::Soft(face) => face.draw_outline(text, x, top, color, width_pt, blend),
         }
     }
 

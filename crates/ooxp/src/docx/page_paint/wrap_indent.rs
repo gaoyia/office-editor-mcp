@@ -568,6 +568,7 @@ pub(super) fn place_list_marker(
         strike: StrikeKind::None,
 
         outline: false,
+        outline_width_pt: 0.14,
 
         emboss: false,
 
@@ -787,6 +788,7 @@ pub(super) struct PendingText {
     pub(super) strike: StrikeKind,
     pub(super) em: EmKind,
     pub(super) outline: bool,
+    pub(super) outline_width_pt: f64,
     pub(super) emboss: bool,
     pub(super) imprint: bool,
     pub(super) shadow: bool,
@@ -1084,6 +1086,7 @@ pub(super) enum InlinePart {
         strike: StrikeKind,
         em: EmKind,
         outline: bool,
+        outline_width_pt: f64,
         emboss: bool,
         imprint: bool,
         shadow: bool,
@@ -1751,6 +1754,7 @@ pub(super) fn paragraph_kind(
                 strike,
                 em,
                 outline,
+                outline_width_pt,
                 emboss,
                 imprint,
                 shadow,
@@ -1854,6 +1858,7 @@ pub(super) fn paragraph_kind(
                     strike,
                     em,
                     outline,
+                    outline_width_pt,
                     emboss,
                     imprint,
                     shadow,
@@ -3181,6 +3186,7 @@ pub(super) fn place_note_def(
                     strike: StrikeKind::None,
 
                     outline: false,
+                    outline_width_pt: 0.14,
 
                     emboss: false,
 

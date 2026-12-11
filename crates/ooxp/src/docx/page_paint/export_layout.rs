@@ -389,6 +389,7 @@ pub(super) struct TextLine {
     pub(super) strike: StrikeKind,
     /// Official w:outline: 0.14 pt unfilled glyph stroke in the run color.
     pub(super) outline: bool,
+    pub(super) outline_width_pt: f64,
     /// Official emboss: gray @ origin, black @ (-1.92,-1.92) pt, black @ (-0.96,-0.96) pt (filled, not bold).
     pub(super) emboss: bool,
     /// Official imprint: black @ (+1.92,+1.92) pt, gray @ origin, black @ (+0.96,+0.96) pt (filled, not bold).

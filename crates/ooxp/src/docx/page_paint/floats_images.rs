@@ -660,6 +660,7 @@ pub(super) fn render_text_watermark(
     let mut strike = StrikeKind::None;
     let mut em = EmKind::None;
     let mut outline = false;
+    let mut outline_width_pt = 0.14_f64;
     let mut emboss = false;
     let mut imprint = false;
     let mut shadow = false;
@@ -705,6 +706,7 @@ pub(super) fn render_text_watermark(
                                             &mut strike,
                                             &mut em,
                                             &mut outline,
+                                            &mut outline_width_pt,
                                             &mut emboss,
                                             &mut imprint,
                                             &mut shadow,
@@ -752,6 +754,7 @@ pub(super) fn render_text_watermark(
                                             &mut strike,
                                             &mut em,
                                             &mut outline,
+                                            &mut outline_width_pt,
                                             &mut emboss,
                                             &mut imprint,
                                             &mut shadow,
@@ -2565,6 +2568,7 @@ pub(super) fn push_pending_float_text(
         strike: StrikeKind::None,
 
         outline: false,
+        outline_width_pt: 0.14,
 
         emboss: false,
 
