@@ -1502,6 +1502,648 @@ fn paint_styled_polyline(
     }
 }
 
+/// Official Slide.Export @96 (t556u/t557u/t558u): closed hollow 1|2px strokes on
+/// preset polylines (round1Rect / snipRoundRect). Straight edges: solid device
+/// columns/rows that include the path pixel and extend toward -inf by (sw-1).
+/// Arc corners: circular annulus (no ellipse edge_pad). Non-arc diagonals
+/// (snip): Flat + same outer clip — Round caps painted above the top path.
+
+fn stroke_closed_polyline_device_neg(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    pts: &[(f64, f64)],
+    sw: i32,
+    color: [u8; 3],
+) {
+    if pts.len() < 2 || sw <= 0 {
+        return;
+    }
+    let put = |rgb: &mut [u8], px: i32, py: i32| {
+        blend(rgb, width, height, px, py, color, 255);
+    };
+    let mut i = 0;
+    while i + 1 < pts.len() {
+        let (x0, y0) = pts[i];
+        let (x1, y1) = pts[i + 1];
+        let dx = (x1 - x0).abs();
+        let dy = (y1 - y0).abs();
+        if dx <= 1e-6 && dy > 1e-6 {
+            let x = x0.round() as i32;
+            let mut ya = y0.round() as i32;
+            let mut yb = y1.round() as i32;
+            if ya > yb {
+                std::mem::swap(&mut ya, &mut yb);
+            }
+            for py in ya..=yb {
+                for k in 0..sw {
+                    put(rgb, x - (sw - 1) + k, py);
+                }
+            }
+            i += 1;
+        } else if dy <= 1e-6 && dx > 1e-6 {
+            let y = y0.round() as i32;
+            let mut xa = x0.round() as i32;
+            let mut xb = x1.round() as i32;
+            if xa > xb {
+                std::mem::swap(&mut xa, &mut xb);
+            }
+            for px in xa..=xb {
+                for k in 0..sw {
+                    put(rgb, px, y - (sw - 1) + k);
+                }
+            }
+            i += 1;
+        } else {
+            // Collect a run of diagonal / arc samples. Stop at H/V edges and at
+            // sharp corners (hexagon tip): two long diagonals must not merge into
+            // one false arc. Dense append_arc steps turn gently.
+            let run_start = i;
+            i += 1;
+            while i + 1 < pts.len() {
+                let (ax, ay) = pts[i];
+                let (bx, by) = pts[i + 1];
+                let adx = (bx - ax).abs();
+                let ady = (by - ay).abs();
+                if (adx <= 1e-6 && ady > 1e-6) || (ady <= 1e-6 && adx > 1e-6) {
+                    break;
+                }
+                let (px, py) = pts[i - 1];
+                let ux = ax - px;
+                let uy = ay - py;
+                let vx = bx - ax;
+                let vy = by - ay;
+                let ul = (ux * ux + uy * uy).sqrt();
+                let vl = (vx * vx + vy * vy).sqrt();
+                if ul > 1e-9 && vl > 1e-9 {
+                    let cos = (ux * vx + uy * vy) / (ul * vl);
+                    // ~25deg turn: polygon vertices, not append_arc steps.
+                    if cos < 0.9 {
+                        break;
+                    }
+                }
+                i += 1;
+            }
+            let run = &pts[run_start..=i];
+            if !stroke_arc_run_annulus(rgb, width, height, run, sw, color) {
+                // Official snipRoundRect diagonal (t558u): Round caps put gray
+                // above the top path (y=95 @1px). Flat + device-neg outer clip
+                // keeps the stroke on/below the axis-aligned path mins.
+                for w in run.windows(2) {
+                    stroke_diagonal_device_neg(
+                        rgb,
+                        width,
+                        height,
+                        w[0],
+                        w[1],
+                        sw,
+                        color,
+                    );
+                }
+            }
+        }
+    }
+    // Official diamond/hexagon 1px (t558u): Flat diagonals leave the +x/+y tip
+    // short (xmax 479 vs 480) because t>1 rejects the path vertex pixel.
+    // Round caps would refill snip y=95. Paint small vertex discs clipped to
+    // the closed path's device-neg outer box instead.
+    stroke_closed_vertex_discs(rgb, width, height, pts, sw, color);
+}
+
+
+
+/// Official Slide.Export @96 filled roundRect solid 2|3|4px (OOX-9 / t561u):
+/// H/V edges are a centered device band on the rounded path pixel
+/// (path.round() - sw/2 .. path.round() + sw/2 - 1), not AA-centered fringe
+/// and not hollow device-neg (path-(sw-1)..path) which undershoots 3|4px.
+/// Arc corners reuse the same annulus as hollow (floor/ceil half).
+/// Official 3|4px mid-edge: AA cov≈191 on the min side of each H/V band
+/// (left/top outer, right/bottom inner). Outward-only max-side AA (t566u)
+/// missed bottom/right inner fringe.
+/// Whole-band or max-side AA worsens joins — mid-span k==0 only when outward.
+fn stroke_closed_polyline_device_center(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    pts: &[(f64, f64)],
+    sw: i32,
+    color: [u8; 3],
+) {
+    if pts.len() < 2 || sw <= 0 {
+        return;
+    }
+    // Official 3|4px mid-edge fringe: H≈0.75 (191), V≈0.87 (222) on white→theme blue.
+    const OUTER_AA_COV_H: u8 = 191;
+    const OUTER_AA_COV_V: u8 = 222;
+    // Official 3|4px fringe runs into the arc join; (sw+2).max(4) left a gap (t567u).
+    let end_inset = 0;
+    let put = |rgb: &mut [u8], px: i32, py: i32, cov: u8| {
+        blend(rgb, width, height, px, py, color, cov);
+    };
+    let half = sw / 2;
+    let mut i = 0;
+    while i + 1 < pts.len() {
+        let (x0, y0) = pts[i];
+        let (x1, y1) = pts[i + 1];
+        let dx = (x1 - x0).abs();
+        let dy = (y1 - y0).abs();
+        if dx <= 1e-6 && dy > 1e-6 {
+            let x = x0.round() as i32;
+            let mut ya = y0.round() as i32;
+            let mut yb = y1.round() as i32;
+            if ya > yb {
+                std::mem::swap(&mut ya, &mut yb);
+            }
+            for py in ya..=yb {
+                let mid = sw >= 3 && (py - ya) >= end_inset && (yb - py) >= end_inset;
+                for k in 0..sw {
+                    let px = x - half + k;
+                    // Official: min-x side of band (left outer / right inner).
+                    let cov = if mid && k == 0 {
+                        OUTER_AA_COV_V
+                    } else {
+                        255
+                    };
+                    put(rgb, px, py, cov);
+                }
+            }
+            i += 1;
+        } else if dy <= 1e-6 && dx > 1e-6 {
+            let y = y0.round() as i32;
+            let mut xa = x0.round() as i32;
+            let mut xb = x1.round() as i32;
+            if xa > xb {
+                std::mem::swap(&mut xa, &mut xb);
+            }
+            for px in xa..=xb {
+                let mid = sw >= 3 && (px - xa) >= end_inset && (xb - px) >= end_inset;
+                for k in 0..sw {
+                    let py = y - half + k;
+                    // Official: min-y side of band (top outer / bottom inner).
+                    let cov = if mid && k == 0 {
+                        OUTER_AA_COV_H
+                    } else {
+                        255
+                    };
+                    put(rgb, px, py, cov);
+                }
+            }
+            i += 1;
+        } else {
+            let run_start = i;
+            i += 1;
+            while i + 1 < pts.len() {
+                let (ax, ay) = pts[i];
+                let (bx, by) = pts[i + 1];
+                let adx = (bx - ax).abs();
+                let ady = (by - ay).abs();
+                if (adx <= 1e-6 && ady > 1e-6) || (ady <= 1e-6 && adx > 1e-6) {
+                    break;
+                }
+                let (px, py) = pts[i - 1];
+                let ux = ax - px;
+                let uy = ay - py;
+                let vx = bx - ax;
+                let vy = by - ay;
+                let ul = (ux * ux + uy * uy).sqrt();
+                let vl = (vx * vx + vy * vy).sqrt();
+                if ul > 1e-9 && vl > 1e-9 {
+                    let cos = (ux * vx + uy * vy) / (ul * vl);
+                    if cos < 0.9 {
+                        break;
+                    }
+                }
+                i += 1;
+            }
+            let run = &pts[run_start..=i];
+            if !stroke_arc_run_annulus(rgb, width, height, run, sw, color) {
+                for w in run.windows(2) {
+                    // Fall back: keep diagonal AA; filled roundRect corners are arcs.
+                    stroke_diagonal_device_neg(
+                        rgb,
+                        width,
+                        height,
+                        w[0],
+                        w[1],
+                        sw,
+                        color,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Vertex discs for closed hollow strokes: cover the path tip pixel that Flat
+/// diagonals miss on +x/+y, without painting above/left of device-neg outer.
+/// Only diagonal–diagonal joints (diamond/hexagon tips). H/V or arc joints stay
+/// on their own paths — discs there thickened round1Rect corner AA (t558u).
+fn stroke_closed_vertex_discs(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    pts: &[(f64, f64)],
+    sw: i32,
+    color: [u8; 3],
+) {
+    if pts.len() < 3 || sw <= 0 {
+        return;
+    }
+    let half = f64::from(sw) * 0.5;
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for &(x, y) in pts {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    let outer_min_x = min_x.round() as i32 - (sw - 1);
+    let outer_min_y = min_y.round() as i32 - (sw - 1);
+    let outer_max_x = max_x.round() as i32;
+    let outer_max_y = max_y.round() as i32;
+    let pad = half + 1.0;
+    let n = if pts.first() == pts.last() {
+        pts.len() - 1
+    } else {
+        pts.len()
+    };
+    if n < 3 {
+        return;
+    }
+    let is_diag = |a: (f64, f64), b: (f64, f64)| {
+        let dx = (b.0 - a.0).abs();
+        let dy = (b.1 - a.1).abs();
+        dx > 1e-6 && dy > 1e-6
+    };
+    let mut seen: Vec<(i32, i32)> = Vec::new();
+    for i in 0..n {
+        let prev = pts[(i + n - 1) % n];
+        let cur = pts[i];
+        let next = pts[(i + 1) % n];
+        if !is_diag(prev, cur) || !is_diag(cur, next) {
+            continue;
+        }
+        // Skip arc samples / edge joins; only path AABB tips (diamond right, etc.).
+        let on_extreme = (cur.0 - max_x).abs() <= 1e-6
+            || (cur.0 - min_x).abs() <= 1e-6
+            || (cur.1 - max_y).abs() <= 1e-6
+            || (cur.1 - min_y).abs() <= 1e-6;
+        if !on_extreme {
+            continue;
+        }
+        let (x, y) = cur;
+        let key = (x.round() as i32, y.round() as i32);
+        if seen.iter().any(|k| *k == key) {
+            continue;
+        }
+        seen.push(key);
+        let min_px = (x - pad).floor() as i32;
+        let min_py = (y - pad).floor() as i32;
+        let max_px = (x + pad).ceil() as i32;
+        let max_py = (y + pad).ceil() as i32;
+        for py in min_py..=max_py {
+            if py < outer_min_y || py > outer_max_y {
+                continue;
+            }
+            for px in min_px..=max_px {
+                if px < outer_min_x || px > outer_max_x {
+                    continue;
+                }
+                let dist = (px as f64 + 0.5 - x).hypot(py as f64 + 0.5 - y);
+                let cov = aa_cover(half, dist);
+                if cov > 0 {
+                    blend(rgb, width, height, px, py, color, cov);
+                }
+            }
+        }
+    }
+}
+
+/// Straight diagonal for closed hollow strokes: Flat caps, outer extent matches
+/// H/V device-neg (not above/left of path_min-(sw-1)). Official snipRoundRect
+/// 1px has no ink at y=95; Round-cap AA did.
+fn stroke_diagonal_device_neg(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    p0: (f64, f64),
+    p1: (f64, f64),
+    sw: i32,
+    color: [u8; 3],
+) {
+    if sw <= 0 {
+        return;
+    }
+    let stroke_f = f64::from(sw);
+    let half = stroke_f * 0.5;
+    let dx = p1.0 - p0.0;
+    let dy = p1.1 - p0.1;
+    let len = (dx * dx + dy * dy).sqrt();
+    let pad = half + 1.0;
+    let min_x = (p0.0.min(p1.0) - pad).floor() as i32;
+    let min_y = (p0.1.min(p1.1) - pad).floor() as i32;
+    let max_x = (p0.0.max(p1.0) + pad).ceil() as i32;
+    let max_y = (p0.1.max(p1.1) + pad).ceil() as i32;
+    let outer_x = p0.0.min(p1.0).round() as i32 - (sw - 1);
+    let outer_y = p0.1.min(p1.1).round() as i32 - (sw - 1);
+    // Official 96dpi polygon diagonals (t560u): centroid of the official 1px
+    // diagonal sits +0.5px in x and y from the path (parallelogram/trapezoid
+    // sim of a 1px stroke shifted (+0.5,+0.5) matches official; diamond edges
+    // follow sx - m*sy with sx~0.54, sy~0.63). H/V device rows are unchanged.
+    let (q0, q1) = if sw == 1 {
+        (
+            (p0.0 + DIAG_SHIFT_X_1PX, p0.1 + DIAG_SHIFT_Y_1PX),
+            (p1.0 + DIAG_SHIFT_X_1PX, p1.1 + DIAG_SHIFT_Y_1PX),
+        )
+    } else {
+        (p0, p1)
+    };
+    let steep = dy.abs() >= dx.abs();
+    for py in min_y..=max_y {
+        if py < outer_y {
+            continue;
+        }
+        for px in min_x..=max_x {
+            if px < outer_x {
+                continue;
+            }
+            let cov = if sw == 1 {
+                // Axis-minor band: unit thickness measured along the minor axis
+                // (x for steep edges, y for shallow edges), clipped to the
+                // segment extent along the major axis. Coverage = exact pixel
+                // area inside the band.
+                let c = axis_minor_band_cover(px, py, q0, q1, steep);
+                (c * 255.0).round().clamp(0.0, 255.0) as u8
+            } else {
+                segment_cover(px, py, q0, q1, len, half, LineCapKind::Flat)
+            };
+            if cov > 0 {
+                blend(rgb, width, height, px, py, color, cov);
+            }
+        }
+    }
+}
+
+/// Official 96dpi polygon diagonals (t560u): each scanline crossing a 1px
+/// diagonal carries ~1.00px of ink when summed along the minor axis (x for
+/// steep, y for shallow), on parallelogram / trapezoid / hexagon / diamond /
+/// triangle / octagon / chevron and the snipRoundRect TR snip. Centroid fits
+/// offset_x = sx - (dx/dy)*sy give sx~0.53..0.55, sy~0.62..0.63.
+const DIAG_SHIFT_X_1PX: f64 = 0.53;
+const DIAG_SHIFT_Y_1PX: f64 = 0.625;
+
+fn ovl_1d(a: f64, b: f64, c: f64, d: f64) -> f64 {
+    (b.min(d) - a.max(c)).max(0.0)
+}
+
+fn axis_minor_band_cover(px: i32, py: i32, a: (f64, f64), b: (f64, f64), steep: bool) -> f64 {
+    let (maj_a, min_a, maj_b, min_b, pix_maj, pix_min) = if steep {
+        (a.1, a.0, b.1, b.0, py as f64, px as f64)
+    } else {
+        (a.0, a.1, b.0, b.1, px as f64, py as f64)
+    };
+    let dmaj = maj_b - maj_a;
+    if dmaj.abs() < 1e-12 {
+        return 0.0;
+    }
+    let m = (min_b - min_a) / dmaj;
+    let s0 = maj_a.min(maj_b);
+    let s1 = maj_a.max(maj_b);
+    let lo = pix_maj.max(s0);
+    let hi = (pix_maj + 1.0).min(s1);
+    if hi <= lo {
+        return 0.0;
+    }
+    let c_at = |s: f64| min_a + m * (s - maj_a);
+    let plo = pix_min;
+    let phi = pix_min + 1.0;
+    let mut bps = [0.0f64; 6];
+    let mut n = 0usize;
+    bps[n] = lo;
+    n += 1;
+    bps[n] = hi;
+    n += 1;
+    if m.abs() > 1e-12 {
+        for edge in [plo, phi] {
+            for off in [-0.5f64, 0.5f64] {
+                let s = (edge - off - (min_a - m * maj_a)) / m;
+                if s > lo && s < hi {
+                    bps[n] = s;
+                    n += 1;
+                }
+            }
+        }
+    }
+    let bps = &mut bps[..n];
+    bps.sort_by(|x, y| x.partial_cmp(y).unwrap());
+    let mut tot = 0.0;
+    for w in bps.windows(2) {
+        let c = c_at(0.5 * (w[0] + w[1]));
+        tot += ovl_1d(plo, phi, c - 0.5, c + 0.5) * (w[1] - w[0]);
+    }
+    tot.min(1.0)
+}
+
+/// Paint a polyline arc run as a circular annulus (outer-inner coverage).
+/// Returns false if the run is not a sampled circular arc (fallback to segment
+/// AA). Three non-collinear points always define a circle — hexagon's two
+/// straight diagonals were wrongly annuli'd into a capsule (t559u). Require
+/// append_arc-dense samples (len>=5) and every point on the fitted circle.
+///
+/// Official hollow round1Rect / snipRoundRect 1px (t560u/t561u): analytic
+/// disk_aa with r_outer=R missed the +x/+y path pixel (lib at 479, official
+/// at 480). Reuse the same GDI FillEllipse device-box + edge_pad as
+/// ellipse_device_box, then clip to the arc span — not a fitted radius constant.
+fn stroke_arc_run_annulus(
+    rgb: &mut [u8],
+    width: u32,
+    height: u32,
+    run: &[(f64, f64)],
+    sw: i32,
+    color: [u8; 3],
+) -> bool {
+    // append_arc uses >=8 steps per quarter; two polygon edges are only 3 pts.
+    if run.len() < 5 || sw <= 0 {
+        return false;
+    }
+    let p0 = run[0];
+    let p1 = run[run.len() / 2];
+    let p2 = run[run.len() - 1];
+    let Some((cx, cy)) = circle_center(p0, p1, p2) else {
+        return false;
+    };
+    let radius = (p0.0 - cx).hypot(p0.1 - cy);
+    if !(radius.is_finite() && radius > 0.5) {
+        return false;
+    }
+    // Reject polygon chords / elliptical polylines: every sample must sit on
+    // the fitted circle (first/mid/last do by construction when len==3).
+    const ON_CIRCLE_TOL: f64 = 0.75;
+    for &(x, y) in run {
+        let d = (x - cx).hypot(y - cy);
+        if (d - radius).abs() > ON_CIRCLE_TOL {
+            return false;
+        }
+    }
+    // Same ctr device-box as ellipse_device_box (t556u): outer=floor(s/2),
+    // inner=ceil(s/2). Do not add pad to the continuous radius (that pushed TR
+    // ymin to 95).
+    // Official filled roundRect 3px (t569u): H/V mid-span is a centered sw band
+    // (path +/- floor(sw/2)), but floor/ceil on the bare path radius centers the arc
+    // ring at R-0.5 for odd sw. Keep floor/ceil (1px/2px/hollow locks); bump the
+    // fitted radius by +0.5 only for odd sw>=3 so outer/inner land at R +/- sw/2.
+    // Distinct from rejected floor/floor, outset=2/inset=1, and sw==3 soften.
+    // Official 3px TR (t570u): outer ink xmax=919 while GDI box without pad
+    // stopped at 918. When floor(sw/2) < ceil(sw/2), pad width only so +x reaches
+    // path+outset. Do not pad height for odd sw>=3: official BR/BL ymax stays 557,
+    // and +1 oh overshot to 558 (worse bottom corners). sw==1 keeps w/h pad via
+    // outset==0 (same as ellipse_device_box).
+    let s = f64::from(sw);
+    let outset = (s * 0.5).floor() as i32;
+    let inset = (s * 0.5).ceil() as i32;
+    let radius_box = if sw >= 3 && (sw & 1) == 1 {
+        radius + 0.5
+    } else {
+        radius
+    };
+    let left = (cx - radius_box).round() as i32;
+    let top = (cy - radius_box).round() as i32;
+    let right = (cx + radius_box).round() as i32;
+    let bottom = (cy + radius_box).round() as i32;
+    let pad_w = if outset < inset { 1 } else { 0 };
+    let pad_h = if outset == 0 && inset > 0 { 1 } else { 0 };
+    let ox = left - outset;
+    let oy = top - outset;
+    let ow = right + outset - ox + pad_w;
+    let oh = bottom + outset - oy + pad_h;
+    if ow <= 0 || oh <= 0 {
+        return false;
+    }
+    let Some(outer) = ellipse_coverage(ox, oy, ow, oh) else {
+        return false;
+    };
+    let ix = left + inset;
+    let iy = top + inset;
+    let iw = right - inset - ix + pad_w;
+    let ih = bottom - inset - iy + pad_h;
+    let inner = if iw > 0 && ih > 0 {
+        ellipse_coverage(ix, iy, iw, ih)
+    } else {
+        None
+    };
+    // Angular span from first to last, via midpoint (short arc).
+    let a0 = (p0.1 - cy).atan2(p0.0 - cx);
+    let a2 = (p2.1 - cy).atan2(p2.0 - cx);
+    let a1 = (p1.1 - cy).atan2(p1.0 - cx);
+    let (lo, hi) = arc_span(a0, a1, a2);
+    for ly in 0..outer.h {
+        for lx in 0..outer.w {
+            let px = outer.x + lx;
+            let py = outer.y + ly;
+            let fx = f64::from(px) + 0.5;
+            let fy = f64::from(py) + 0.5;
+            let ang = (fy - cy).atan2(fx - cx);
+            if !angle_in_span(ang, lo, hi) {
+                continue;
+            }
+            let grown = outer.cov[ly as usize * outer.w as usize + lx as usize];
+            let hole = match &inner {
+                Some(map) => cover_at(map, px, py),
+                None => 0,
+            };
+            let mut cov = grown.saturating_sub(hole);
+            // Official 96dpi hollow 1px arcs (t562u): same diagonal soften as
+            // hollow ellipse rings — GDI FillEllipse is dark on diagonal normals.
+            if sw == 1 && cov > 0 {
+                cov = soften_ellipse_diag_cov(cov, px, py, cx, cy, radius, radius);
+            }
+            if cov > 0 {
+                blend(rgb, width, height, px, py, color, cov);
+            }
+        }
+    }
+    true
+}
+
+fn circle_center(p0: (f64, f64), p1: (f64, f64), p2: (f64, f64)) -> Option<(f64, f64)> {
+    let (x1, y1) = (p0.0, p0.1);
+    let (x2, y2) = (p1.0, p1.1);
+    let (x3, y3) = (p2.0, p2.1);
+    let d = 2.0 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2));
+    if d.abs() < 1e-6 {
+        return None;
+    }
+    let ux = ((x1 * x1 + y1 * y1) * (y2 - y3)
+        + (x2 * x2 + y2 * y2) * (y3 - y1)
+        + (x3 * x3 + y3 * y3) * (y1 - y2))
+        / d;
+    let uy = ((x1 * x1 + y1 * y1) * (x3 - x2)
+        + (x2 * x2 + y2 * y2) * (x1 - x3)
+        + (x3 * x3 + y3 * y3) * (x2 - x1))
+        / d;
+    Some((ux, uy))
+}
+
+fn arc_span(a0: f64, a_mid: f64, a2: f64) -> (f64, f64) {
+    // Build the short arc from a0 to a2 that contains a_mid.
+    let mut hi = a2;
+    if (a2 - a0).abs() > std::f64::consts::PI {
+        if hi < a0 {
+            hi += std::f64::consts::TAU;
+        } else {
+            hi = a2;
+        }
+    }
+    let mut lo = a0;
+    if hi < lo {
+        std::mem::swap(&mut lo, &mut hi);
+    }
+    let mut mid = a_mid;
+    while mid < lo {
+        mid += std::f64::consts::TAU;
+    }
+    while mid > hi {
+        mid -= std::f64::consts::TAU;
+    }
+    if mid >= lo && mid <= hi {
+        (lo, hi)
+    } else {
+        // Opposite short-arc direction.
+        let mut h2 = a2;
+        if h2 > a0 {
+            h2 -= std::f64::consts::TAU;
+        }
+        (h2.min(a0), h2.max(a0))
+    }
+}
+
+fn angle_in_span(ang: f64, lo: f64, hi: f64) -> bool {
+    let mut a = ang;
+    let mut l = lo;
+    let mut h = hi;
+    if h < l {
+        std::mem::swap(&mut l, &mut h);
+    }
+    // Test a, a±TAU against [l,h] and [l+TAU,h+TAU] etc.
+    for _ in 0..3 {
+        if a >= l - 1e-9 && a <= h + 1e-9 {
+            return true;
+        }
+        a += std::f64::consts::TAU;
+    }
+    a = ang;
+    for _ in 0..3 {
+        if a >= l - 1e-9 && a <= h + 1e-9 {
+            return true;
+        }
+        a -= std::f64::consts::TAU;
+    }
+    false
+}
+
 fn stroke_open_polyline(
     rgb: &mut [u8],
     width: u32,

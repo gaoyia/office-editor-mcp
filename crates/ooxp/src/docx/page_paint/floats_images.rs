@@ -662,7 +662,10 @@ pub(super) fn render_text_watermark(
     let mut outline = false;
     let mut emboss = false;
     let mut imprint = false;
+    let mut shadow = false;
                 let mut run_bdr = None;
+    let mut pair_kern = false;
+    let mut fit_text_twip = None;
     let mut saw_rpr = false;
     for child in content.element_children() {
         match child.local_name() {
@@ -703,7 +706,10 @@ pub(super) fn render_text_watermark(
                                             &mut outline,
                                             &mut emboss,
                                             &mut imprint,
+                                            &mut shadow,
                                             &mut run_bdr,
+                                            &mut pair_kern,
+                                            &mut fit_text_twip,
                                             None,
                                         )?;
                                         if em != EmKind::None || fonts.cs_on {
@@ -746,7 +752,10 @@ pub(super) fn render_text_watermark(
                                             &mut outline,
                                             &mut emboss,
                                             &mut imprint,
+                                            &mut shadow,
                                             &mut run_bdr,
+                                            &mut pair_kern,
+                                            &mut fit_text_twip,
                                             None,
                                         )?;
                                         if em != EmKind::None || fonts.cs_on {
@@ -1767,7 +1776,8 @@ pub(super) fn precede_of_parts(
             | InlinePart::Ruby { .. }
             | InlinePart::NoteRef { .. }
             | InlinePart::Field { .. }
-            | InlinePart::Control { .. } => return Ok((FloatPrecede::Complex, None)),
+            | InlinePart::Control { .. }
+            | InlinePart::SepRule { .. } => return Ok((FloatPrecede::Complex, None)),
         }
     }
     if texts.is_empty() {
@@ -2478,6 +2488,8 @@ pub(super) fn pending_typo_width(line: &PendingText, text: &str, dpi: RenderDpi)
             line.italic,
             line.char_spacing_twip,
         )
+    } else if line.pair_kern {
+        typo_width_kerned_twip(text, line.sz, &line.fonts, dpi, line.bold, line.italic)
     } else {
         typo_width_twip(text, line.sz, &line.fonts, dpi, line.bold, line.italic)
     }
@@ -2543,6 +2555,7 @@ pub(super) fn push_pending_float_text(
         vert_align: line.vert_align,
         body_sz: line.sz,
         char_spacing_twip: line.char_spacing_twip,
+        pair_kern: line.pair_kern,
         w_scale_pct: line.w_scale_pct,
         underline: UnderlineKind::None,
         underline_color: None,
@@ -2553,6 +2566,7 @@ pub(super) fn push_pending_float_text(
         emboss: false,
 
         imprint: false,
+        shadow: false,
         justify: JustifyPaint::None,
         justify_gap_twip: 0,
         justify_rem: 0,

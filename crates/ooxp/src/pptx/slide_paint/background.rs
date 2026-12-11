@@ -193,12 +193,11 @@ fn paint_opaque_page_blip(
     if !image_is_opaque(&image) {
         return false;
     }
-    if image.w > width || image.h > height {
-        return false;
-    }
-    // 1:1 也走已验收的公开 GDI+ 路径（HighQualityBicubic、TileFlipXY、Half），
-    // 不走 insertPicture 的逐字节拷贝。Office 页底在源与页同尺寸时仍经这条滤波。
-    // 不把 t93u 扩到页底。
+    // 允许缩小：官方页底 stretch 会把大于画布的不透明 PNG 压到 sldSz。
+    // 原先拒绝 image.w|h > 画布时，本页 bg 铺白，母版全页 pic（EMU 换算常为 1279px）
+    // 盖住后右侧露 1 列白边（ff45 @96dpi x=1279）。
+    // 放大、缩小、1:1 都走已验收的公开 GDI+ 路径（HighQualityBicubic、TileFlipXY、Half），
+    // 不走 insertPicture 的逐字节拷贝。不把 t93u 扩到页底。
     #[cfg(windows)]
     {
         let Some(scaled) = scale_device_rgba(&image.px, image.w, image.h, width, height) else {

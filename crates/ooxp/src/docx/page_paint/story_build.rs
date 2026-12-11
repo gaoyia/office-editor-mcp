@@ -44,11 +44,27 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                 sz_set,
                 fonts_set,
             } => {
-                let n = note_number(plan, *kind, id).ok_or_else(unsupported)?;
-                let text = format_note_number(n, note_fmt(plan, *kind))?;
+                // Official (t583): orphan body footnoteRef/endnoteRef (empty id,
+                // never bound) paint as baseline decimal "1" — pixel-identical to
+                // plain text "1" / "1Hello". Bound ids (footnoteReference or
+                // note-body footnoteRef after bind_self_note_refs) keep superscript.
+                let orphan = id.is_empty();
+                let n = if orphan {
+                    1
+                } else {
+                    note_number(plan, *kind, id).ok_or_else(unsupported)?
+                };
+                let text = format_note_number(
+                    n,
+                    if orphan {
+                        "decimal"
+                    } else {
+                        note_fmt(plan, *kind)
+                    },
+                )?;
                 out.push(InlinePart::Text {
                     text,
-                    sz: super_sz(*sz),
+                    sz: if orphan { *sz } else { super_sz(*sz) },
                     fonts: fonts.clone(),
                     color: *color,
                     color_set: *color_set,
@@ -58,9 +74,11 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                     italic_set: *italic_set,
                     sz_set: *sz_set,
                     fonts_set: *fonts_set,
-                    super_script: true,
+                    super_script: !orphan,
                     line_sz: *sz,
                     char_spacing_twip: 0,
+                    pair_kern: false,
+                    fit_text_twip: None,
                     has_no_break_hyphen: false,
                     has_soft_hyphen: false,
                     vert_align: VertAlign::Baseline,
@@ -73,6 +91,7 @@ pub(super) fn resolve_notes_parts(parts: &[InlinePart], plan: &NotePlan) -> Resu
                     outline: false,
                     emboss: false,
                     imprint: false,
+                    shadow: false,
 
                     run_bdr: None,
                 });
@@ -283,6 +302,8 @@ pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<
                         super_script: false,
                         line_sz: *sz,
                         char_spacing_twip: 0,
+                        pair_kern: false,
+                    fit_text_twip: None,
                         has_no_break_hyphen: false,
                         has_soft_hyphen: false,
                         vert_align: VertAlign::Baseline,
@@ -295,6 +316,7 @@ pub(super) fn resolve_parts(parts: &[InlinePart], ctx: &FieldCtx) -> Result<Vec<
                         outline: false,
                         emboss: false,
                         imprint: false,
+                        shadow: false,
 
                         run_bdr: None,
                     });
@@ -359,11 +381,17 @@ pub(super) fn resolve_table(table: &PendingTable, ctx: &FieldCtx) -> Result<Pend
                 h_merge: cell.h_merge,
                 v_align: cell.v_align,
                 borders: cell.borders,
+                fit_text: cell.fit_text,
+                margin_top: cell.margin_top,
+                margin_left: cell.margin_left,
+                margin_bottom: cell.margin_bottom,
+                margin_right: cell.margin_right,
                 paras,
             });
         }
         rows.push(PendingRowBuild {
             height: row.height,
+            jc: row.jc,
             cells,
         });
     }
@@ -376,6 +404,7 @@ pub(super) fn resolve_table(table: &PendingTable, ctx: &FieldCtx) -> Result<Pend
         margin_left: table.margin_left,
         margin_bottom: table.margin_bottom,
         margin_right: table.margin_right,
+        cell_spacing_dxa: table.cell_spacing_dxa,
         rows,
         fills: table.fills.clone(),
         borders: table.borders,
@@ -402,7 +431,9 @@ pub(super) fn resolve_para(para: &StoryPara, ctx: &FieldCtx) -> Result<Option<St
 pub(super) fn resolve_field_instr(instr: &str, cached: &str, ctx: &FieldCtx) -> Result<String, Error> {
     let name = field_instr_name(instr)?;
     match name.as_str() {
-        "PAGE" => Ok(ctx.page_no.to_string()),
+        // Official (t581): PAGE / bare w:pgNum follow sectPr pgNumType/@fmt.
+        "PAGE" => format_page_number(ctx.page_no, &ctx.page_num_fmt),
+        // Official (t581): NUMPAGES / SECTIONPAGES ignore pgNumType fmt (decimal).
         "NUMPAGES" => Ok(ctx.num_pages.to_string()),
         "SECTIONPAGES" => Ok(ctx.section_pages.to_string()),
         "DATE" | "TIME" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TITLE" | "AUTHOR"
@@ -657,6 +688,8 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 super_script,
                 line_sz,
                 char_spacing_twip,
+                pair_kern,
+                fit_text_twip,
                 has_no_break_hyphen,
                 has_soft_hyphen,
                 vert_align,
@@ -669,6 +702,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 outline,
                 emboss,
                 imprint,
+                shadow,
                 run_bdr,
                 ..
             },
@@ -686,6 +720,8 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 super_script: super_script2,
                 line_sz: line_sz2,
                 char_spacing_twip: spacing2,
+                pair_kern: pair_kern2,
+                fit_text_twip: fit_text_twip2,
                 has_no_break_hyphen: nobr2,
                 has_soft_hyphen: soft2,
                 vert_align: vert_align2,
@@ -698,6 +734,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 outline: outline2,
                 emboss: emboss2,
                 imprint: imprint2,
+                shadow: shadow2,
                 run_bdr: run_bdr2,
                 ..
             },
@@ -716,6 +753,8 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && super_script == super_script2
                 && line_sz == line_sz2
                 && char_spacing_twip == spacing2
+                && pair_kern == pair_kern2
+                && fit_text_twip == fit_text_twip2
                 && has_no_break_hyphen == nobr2
                 && has_soft_hyphen == soft2
                 && vert_align == vert_align2
@@ -728,6 +767,7 @@ pub(super) fn same_plain_text_format(a: &InlinePart, b: &InlinePart) -> bool {
                 && outline == outline2
                 && emboss == emboss2
                 && imprint == imprint2
+                && shadow == shadow2
                 && run_bdr == run_bdr2
         }
         _ => false,
@@ -769,6 +809,8 @@ pub(super) fn push_resolved_text(
     fonts_set: bool,
     caps: bool,
     char_spacing_twip: i64,
+    pair_kern: bool,
+    fit_text_twip: Option<i64>,
     has_no_break_hyphen: bool,
     has_soft_hyphen: bool,
     vert_align: VertAlign,
@@ -783,6 +825,7 @@ pub(super) fn push_resolved_text(
     outline: bool,
     emboss: bool,
     imprint: bool,
+    shadow: bool,
     run_bdr: Option<RunBorder>,
 ) -> Result<(), Error> {
     if text
@@ -813,6 +856,46 @@ pub(super) fn push_resolved_text(
         // smallCaps + Super/Sub measured (script packing); hyphen stacks stay NI.
         return Err(unsupported());
     }
+    if pair_kern
+        && (caps
+            || char_spacing_twip != 0
+            || small_caps
+            || w_scale_pct != 100
+            || vert_align != VertAlign::Baseline
+            || has_no_break_hyphen
+            || has_soft_hyphen
+            || outline
+            || emboss
+            || imprint
+            || shadow
+            || run_bdr.is_some())
+    {
+        // Official kern stacks with spacing/caps/scale/script/effects were not measured.
+        return Err(unsupported());
+    }
+    if fit_text_twip.is_some()
+        && (caps
+            || char_spacing_twip != 0
+            || pair_kern
+            || small_caps
+            || w_scale_pct != 100
+            || vert_align != VertAlign::Baseline
+            || has_no_break_hyphen
+            || has_soft_hyphen
+            || outline
+            || emboss
+            || imprint
+            || shadow
+            || run_bdr.is_some()
+            || highlight.is_some()
+            || underline != UnderlineKind::None
+            || strike != StrikeKind::None
+            || em != EmKind::None)
+    {
+        // Official fitText expand measured on plain single-run Latin only.
+        return Err(unsupported());
+    }
+
     if vert_align != VertAlign::Baseline && (caps || char_spacing_twip != 0) {
         // Official caps / spacing + Super/Sub measured at body sizes with
         // vertAlign script shift table. Unlisted body sizes stay NI.
@@ -930,6 +1013,7 @@ pub(super) fn push_resolved_text(
             || outline
             || emboss
             || imprint
+            || shadow
             || highlight.is_some()
             || underline != UnderlineKind::None
             || strike != StrikeKind::None
@@ -1031,6 +1115,7 @@ pub(super) fn push_resolved_text(
             outline,
             emboss,
             imprint,
+            shadow,
             run_bdr,
             vert_align,
         );
@@ -1056,6 +1141,8 @@ pub(super) fn push_resolved_text(
         super_script: false,
         line_sz,
         char_spacing_twip,
+        pair_kern,
+        fit_text_twip,
         has_no_break_hyphen,
         has_soft_hyphen,
         vert_align,
@@ -1068,6 +1155,7 @@ pub(super) fn push_resolved_text(
         outline,
         emboss,
         imprint,
+        shadow,
         run_bdr,
     });
     Ok(())
@@ -1093,6 +1181,7 @@ pub(super) fn push_small_caps_parts(
     outline: bool,
     emboss: bool,
     imprint: bool,
+    shadow: bool,
     run_bdr: Option<RunBorder>,
     vert_align: VertAlign,
 ) -> Result<(), Error> {
@@ -1148,6 +1237,8 @@ pub(super) fn push_small_caps_parts(
             super_script: false,
             line_sz: sz,
             char_spacing_twip: 0,
+            pair_kern: false,
+                    fit_text_twip: None,
             has_no_break_hyphen: false,
             has_soft_hyphen: false,
             vert_align: part_align,
@@ -1160,6 +1251,7 @@ pub(super) fn push_small_caps_parts(
             outline,
             emboss,
             imprint,
+            shadow,
             run_bdr,
         });
     };
@@ -1251,6 +1343,8 @@ pub(super) fn emit_field_part(
             false,
             0,
             false,
+            None,
+            false,
             false,
             VertAlign::Baseline,
             false,
@@ -1264,6 +1358,7 @@ pub(super) fn emit_field_part(
             false,
             false,
             false,
+            false,
             None,
         )
     } else {
@@ -1274,6 +1369,7 @@ pub(super) fn emit_field_part(
                 page_no: 1,
                 num_pages: 1,
                 section_pages: 1,
+                page_num_fmt: "decimal".into(),
                 bookmark_pages: std::collections::HashMap::new(),
                 bookmark_texts: std::collections::HashMap::new(),
                 bookmarks_ready: false,
@@ -1319,6 +1415,10 @@ pub(super) fn push_para_parts_with_fields(
     ctx: Option<&FieldCtx>,
     parts: &mut Vec<InlinePart>,
     floats: &mut Vec<PendingFloat>,
+    leading_ptab_jc: &mut Option<AlignPara>,
+    leading_ptab_leader: &mut PtabLeader,
+    mid_ptab_jc: &mut Option<AlignPara>,
+    mid_ptab_leader: &mut PtabLeader,
 ) -> Result<(), Error> {
     let mut open: Option<(String, bool, String)> = None;
     let mut pending: Vec<&Element> = p.element_children().collect();
@@ -1474,6 +1574,8 @@ pub(super) fn push_para_parts_with_fields(
             "proofErr" => ignore_proof_err(child)?,
             // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
             "permStart" => accept_perm_start_empty_edgrp(child)?,
+            // Official (t585): permEnd id ≡ omitted on Hello.
+            "permEnd" => accept_perm_end(child)?,
             "fldSimple" => {
                 if open.is_some() {
                     return Err(unsupported());
@@ -1522,13 +1624,37 @@ pub(super) fn push_para_parts_with_fields(
                 let mut outline = false;
                 let mut emboss = false;
                 let mut imprint = false;
+                let mut shadow = false;
                 let mut run_bdr = None;
+    let mut pair_kern = false;
+    let mut fit_text_twip = None;
                 let mut has_no_break_hyphen = false;
                 let mut has_soft_hyphen = false;
                 let mut pending_text = String::new();
                 let mut saw_text = false;
                 let mut handled_field = false;
-                for grandchild in child.element_children() {
+                // Official (t585): in-run conflictIns/ins/moveTo wrapping t ≡
+                // unwrap to inner marks (0-px vs plain). Flatten before match.
+                let mut run_kids: Vec<&Element> = child.element_children().collect();
+                let mut gix = 0usize;
+                while gix < run_kids.len() {
+                    if matches!(
+                        run_kids[gix].local_name(),
+                        "conflictIns" | "ins" | "moveTo"
+                    ) {
+                        if let Some(inners) = unwrap_inline_markup(run_kids[gix])? {
+                            run_kids.splice(gix..=gix, inners);
+                            continue;
+                        }
+                    }
+                    if matches!(run_kids[gix].local_name(), "del" | "moveFrom") {
+                        // Official omits deleted text; drop the wrapper.
+                        let _ = unwrap_inline_markup(run_kids[gix])?;
+                        run_kids.remove(gix);
+                        continue;
+                    }
+                    let grandchild = run_kids[gix];
+                    gix += 1;
                     match grandchild.local_name() {
                         "rPr" => {
                             if let Some(id) = rpr_style_id(grandchild) {
@@ -1560,7 +1686,10 @@ pub(super) fn push_para_parts_with_fields(
                                     &mut outline,
                                     &mut emboss,
                                     &mut imprint,
+                                    &mut shadow,
                                     &mut run_bdr,
+                                    &mut pair_kern,
+                                    &mut fit_text_twip,
                                 )?;
                             }
                             parse_plain_rpr(
@@ -1589,7 +1718,10 @@ pub(super) fn push_para_parts_with_fields(
                                 &mut outline,
                                 &mut emboss,
                                 &mut imprint,
+                                &mut shadow,
                                 &mut run_bdr,
+                                &mut pair_kern,
+                                &mut fit_text_twip,
                                 Some((pkg, doc_part)),
                             )?;
                         }
@@ -1705,6 +1837,8 @@ pub(super) fn push_para_parts_with_fields(
                                     fonts_set,
                                     caps,
                                     spacing_twip,
+                                    pair_kern,
+                                    fit_text_twip,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -1719,6 +1853,7 @@ pub(super) fn push_para_parts_with_fields(
                                     outline,
                                     emboss,
                                     imprint,
+                                    shadow,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1762,6 +1897,8 @@ pub(super) fn push_para_parts_with_fields(
                                     fonts_set,
                                     caps,
                                     spacing_twip,
+                                    pair_kern,
+                                    fit_text_twip,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -1776,6 +1913,7 @@ pub(super) fn push_para_parts_with_fields(
                                     outline,
                                     emboss,
                                     imprint,
+                                    shadow,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1839,6 +1977,8 @@ pub(super) fn push_para_parts_with_fields(
                                     fonts_set,
                                     caps,
                                     spacing_twip,
+                                    pair_kern,
+                                    fit_text_twip,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -1853,6 +1993,7 @@ pub(super) fn push_para_parts_with_fields(
                                     outline,
                                     emboss,
                                     imprint,
+                                    shadow,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1896,6 +2037,8 @@ pub(super) fn push_para_parts_with_fields(
                                     fonts_set,
                                     caps,
                                     spacing_twip,
+                                    pair_kern,
+                                    fit_text_twip,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -1910,6 +2053,7 @@ pub(super) fn push_para_parts_with_fields(
                                     outline,
                                     emboss,
                                     imprint,
+                                    shadow,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1936,6 +2080,8 @@ pub(super) fn push_para_parts_with_fields(
                                     fonts_set,
                                     caps,
                                     spacing_twip,
+                                    pair_kern,
+                                    fit_text_twip,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -1950,6 +2096,7 @@ pub(super) fn push_para_parts_with_fields(
                                     outline,
                                     emboss,
                                     imprint,
+                                    shadow,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -1982,6 +2129,8 @@ pub(super) fn push_para_parts_with_fields(
                                     fonts_set,
                                     caps,
                                     spacing_twip,
+                                    pair_kern,
+                                    fit_text_twip,
                                     has_no_break_hyphen,
                                     has_soft_hyphen,
                                     vert_align,
@@ -1996,6 +2145,7 @@ pub(super) fn push_para_parts_with_fields(
                                     outline,
                                     emboss,
                                     imprint,
+                                    shadow,
                                     run_bdr,
                                 )?;
                                 saw_text = false;
@@ -2011,14 +2161,36 @@ pub(super) fn push_para_parts_with_fields(
                             if grandchild.element_children().next().is_some() {
                                 return Err(unsupported());
                             }
-                            if grandchild
-                                .attrs
-                                .iter()
-                                .any(|(name, _)| local_of(name) != "type")
-                            {
-                                return Err(unsupported());
+                            // Official (t580): w:clear none|left|right|all on a short
+                            // Latin Hello without floats is 0-px vs omitted clear
+                            // (ExportAsFixedFormat). Accept as no-op; float-clear
+                            // geometry stays unmeasured → not invented here.
+                            let mut typ = "";
+                            let mut saw_type = false;
+                            let mut saw_clear = false;
+                            for (name, value) in grandchild.attrs.iter() {
+                                match local_of(name) {
+                                    "type" => {
+                                        if saw_type {
+                                            return Err(unsupported());
+                                        }
+                                        saw_type = true;
+                                        typ = value.as_str();
+                                    }
+                                    "clear" => {
+                                        if saw_clear
+                                            || !matches!(
+                                                value.as_str(),
+                                                "none" | "left" | "right" | "all"
+                                            )
+                                        {
+                                            return Err(unsupported());
+                                        }
+                                        saw_clear = true;
+                                    }
+                                    _ => return Err(unsupported()),
+                                }
                             }
-                            let typ = grandchild.attr_local("type").unwrap_or("");
                             match typ {
                                 "" | "textWrapping" => pending_text.push('\n'),
                                 "page" => pending_text.push('\u{0c}'),
@@ -2075,9 +2247,65 @@ pub(super) fn push_para_parts_with_fields(
                             }
                             has_soft_hyphen = true;
                         }
-                        // Official (t514): bare hour/minute/amPm beside Hello ≡ omitted
-                        // (Short|Long date parts paint → stay NI).
-                        "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "month" | "day" | "year" | "rFonts" | "monthLatin" | "yearLatin" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => accept_empty_mark(grandchild)?,
+                        // Official (t580): bare w:pgNum on page:1 paints the
+                        // PAGE number ("1"), same as a PAGE field. Reuse emit.
+                        "pgNum" => {
+                            if open.is_some() || handled_field {
+                                return Err(unsupported());
+                            }
+                            if grandchild.element_children().next().is_some()
+                                || !grandchild.attrs.is_empty()
+                            {
+                                return Err(unsupported());
+                            }
+                            if saw_text {
+                                push_resolved_text(
+                                    parts,
+                                    std::mem::take(&mut pending_text),
+                                    sz,
+                                    &fonts,
+                                    color,
+                                    color_set,
+                                    bold,
+                                    bold_set,
+                                    italic,
+                                    italic_set,
+                                    sz_set,
+                                    fonts_set,
+                                    caps,
+                                    spacing_twip,
+                                    pair_kern,
+                                    fit_text_twip,
+                                    has_no_break_hyphen,
+                                    has_soft_hyphen,
+                                    vert_align,
+                                    vanish,
+                                    small_caps,
+                                    w_scale_pct,
+                                    highlight,
+                                    underline,
+                                    underline_color,
+                                    strike,
+                                    em,
+                                    outline,
+                                    emboss,
+                                    imprint,
+                                    shadow,
+                                    run_bdr,
+                                )?;
+                                saw_text = false;
+                            }
+                            emit_field_part(
+                                parts, "PAGE", "", ctx, sz, &fonts, color, color_set,
+                                bold, bold_set, italic, italic_set, sz_set, fonts_set,
+                            )?;
+                        }
+                        // Official (t514/t581/t582): bare|long|short date/time/dayOfWeek/
+                        // number-form/script marks beside Hello ≡ omitted (do not invent
+                        // "today"/time/localized numerals). Other vals stay NI.
+                        "month" | "day" | "year" | "monthLatin" | "yearLatin" | "dayOfWeek" | "dayOfWeekLatin" | "dayOfWeekEastAsia" | "dayOfWeekCS" | "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "rFonts" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => {
+                            accept_date_form_mark(grandchild)?
+                        }
                         "lastRenderedPageBreak" => ignore_last_rendered_page_break(grandchild)?,
                         // Official (t480/t481): empty delText beside Hello is
                         // zero-px vs omitted (Word rejects non-empty delText
@@ -2088,8 +2316,93 @@ pub(super) fn push_para_parts_with_fields(
                         // Official (t491): bare annotationRef beside Hello ≡ omitted
                         // (no comment chrome on a short Latin Hello).
                         "annotationRef" => accept_empty_mark(grandchild)?,
-                        // Official (t493/t495): ptab left + margin|indent + none|dot ≡ omitted.
-                        "ptab" => accept_ptab_noop(grandchild)?,
+                        // Official (t584): body w:separator / continuationSeparator
+                        // paint an inline black rule (2880 twip / remaining content).
+                        "separator" | "continuationSeparator" => {
+                            accept_empty_mark(grandchild)?;
+                            if open.is_some() || handled_field {
+                                return Err(unsupported());
+                            }
+                            if saw_text {
+                                push_resolved_text(
+                                    parts,
+                                    std::mem::take(&mut pending_text),
+                                    sz,
+                                    &fonts,
+                                    color,
+                                    color_set,
+                                    bold,
+                                    bold_set,
+                                    italic,
+                                    italic_set,
+                                    sz_set,
+                                    fonts_set,
+                                    caps,
+                                    spacing_twip,
+                                    pair_kern,
+                                    fit_text_twip,
+                                    has_no_break_hyphen,
+                                    has_soft_hyphen,
+                                    vert_align,
+                                    vanish,
+                                    small_caps,
+                                    w_scale_pct,
+                                    highlight,
+                                    underline,
+                                    underline_color,
+                                    strike,
+                                    em,
+                                    outline,
+                                    emboss,
+                                    imprint,
+                                    shadow,
+                                    run_bdr,
+                                )?;
+                                saw_text = false;
+                            }
+                            parts.push(InlinePart::SepRule {
+                                continuation: grandchild.local_name() == "continuationSeparator",
+                            });
+                        }
+                        // Official (t493/t552/t554): left ptab ≡ omitted; leading
+                        // center|right+leader=none promotes paragraph jc; mid-run
+                        // inserts PTAB_MID_MARK and records mid_ptab_jc.
+                        "ptab" => match parse_ptab(grandchild)? {
+                            PtabAction::LeftNoop => {}
+                            PtabAction::Align { jc, leader } => {
+                                if leading_ptab_jc.is_some() || mid_ptab_jc.is_some() {
+                                    return Err(unsupported());
+                                }
+                                let leading = !saw_text
+                                    && pending_text.is_empty()
+                                    && parts.is_empty();
+                                if leading {
+                                    *leading_ptab_jc = Some(jc);
+                                    *leading_ptab_leader = leader;
+                                } else if !pending_text.is_empty() {
+                                    if pending_text.contains(super::wrap_indent::PTAB_MID_MARK) {
+                                        return Err(unsupported());
+                                    }
+                                    pending_text.push(super::wrap_indent::PTAB_MID_MARK);
+                                    *mid_ptab_jc = Some(jc);
+                                    *mid_ptab_leader = leader;
+                                } else if parts.len() == 1 {
+                                    let InlinePart::Text { text, .. } = &mut parts[0] else {
+                                        return Err(unsupported());
+                                    };
+                                    if text.is_empty()
+                                        || text.contains(super::wrap_indent::PTAB_MID_MARK)
+                                    {
+                                        return Err(unsupported());
+                                    }
+                                    text.push(super::wrap_indent::PTAB_MID_MARK);
+                                    *mid_ptab_jc = Some(jc);
+                                    *mid_ptab_leader = leader;
+                                } else {
+                                    return Err(unsupported());
+                                }
+                            }
+                        },
                         // Official (t492): empty object ≡ omitted beside Hello.
                         "object" => accept_empty_ole_like(grandchild)?,
                         // Official (t496): proofErr / bookmark / commentRange /
@@ -2116,10 +2429,11 @@ pub(super) fn push_para_parts_with_fields(
                         "subDoc" => accept_empty_ole_like(grandchild)?,
                         // Official (t501): empty ffData ≡ omitted.
                         "ffData" => accept_empty_ff_data(grandchild)?,
-                        // Official (t502): empty movie beside Hello ≡ omitted.
-                        "movie" => accept_empty_mark(grandchild)?,
-                        // Official (t503): empty contentPart / ink ≡ omitted.
-                        "contentPart" | "ink" => accept_empty_mark(grandchild)?,
+                        // Official (t502/t587): empty movie, or movie with only
+                        // r:id, beside Hello ≡ omitted (0-px).
+                        "movie" | "contentPart" | "ink" => {
+                            accept_content_part_or_ink(grandchild)?
+                        }
                         // Official (t502): empty in-run oMath (xmlns ok) ≡ omitted.
                         "oMath" => {
                             if open.is_some() || handled_field {
@@ -2129,7 +2443,90 @@ pub(super) fn push_para_parts_with_fields(
                                 return Err(unsupported());
                             }
                         }
-                        "sym" => return Err(unsupported()),
+                        // Official (t574): w:sym font+char → that font glyph;
+                        // flush prior text so Hello keeps Calibri.
+                        "sym" => {
+                            if open.is_some() || handled_field {
+                                return Err(unsupported());
+                            }
+                            if saw_text {
+                                push_resolved_text(
+                                    parts,
+                                    std::mem::take(&mut pending_text),
+                                    sz,
+                                    &fonts,
+                                    color,
+                                    color_set,
+                                    bold,
+                                    bold_set,
+                                    italic,
+                                    italic_set,
+                                    sz_set,
+                                    fonts_set,
+                                    caps,
+                                    spacing_twip,
+                                    pair_kern,
+                                    fit_text_twip,
+                                    has_no_break_hyphen,
+                                    has_soft_hyphen,
+                                    vert_align,
+                                    vanish,
+                                    small_caps,
+                                    w_scale_pct,
+                                    highlight,
+                                    underline,
+                                    underline_color,
+                                    strike,
+                                    em,
+                                    outline,
+                                    emboss,
+                                    imprint,
+                                    shadow,
+                                    run_bdr,
+                                )?;
+                                saw_text = false;
+                            }
+                            let (sym_font, ch) = parse_sym(grandchild)?;
+                            let mut sym_fonts = fonts.clone();
+                            sym_fonts.ascii = sym_font.clone();
+                            sym_fonts.east_asia = sym_font.clone();
+                            sym_fonts.cs = sym_font;
+                            sym_fonts.cs_on = false;
+                            push_resolved_text(
+                                parts,
+                                ch.to_string(),
+                                sz,
+                                &sym_fonts,
+                                color,
+                                color_set,
+                                bold,
+                                bold_set,
+                                italic,
+                                italic_set,
+                                sz_set,
+                                true,
+                                false,
+                                0,
+                                false,
+                                None,
+                                false,
+                                false,
+                                VertAlign::Baseline,
+                                false,
+                                false,
+                                100,
+                                None,
+                                UnderlineKind::None,
+                                None,
+                                StrikeKind::None,
+                                EmKind::None,
+                                false,
+                                false,
+                                false,
+                                false,
+                                None,
+                            )?;
+                        }
                         _ => return Err(unsupported()),
                     }
                 }
@@ -2163,6 +2560,7 @@ pub(super) fn push_para_parts_with_fields(
                         || outline
                         || emboss
                         || imprint
+                        || shadow
                         || fonts.cs_on
                     {
                         // Official bdo=rtl was measured on a plain run only.
@@ -2192,6 +2590,7 @@ pub(super) fn push_para_parts_with_fields(
                         || outline
                         || emboss
                         || imprint
+                        || shadow
                         || fonts.cs_on
                     {
                         return Err(unsupported());
@@ -2217,6 +2616,8 @@ pub(super) fn push_para_parts_with_fields(
                         fonts_set,
                         caps,
                         spacing_twip,
+                        pair_kern,
+                        fit_text_twip,
                         has_no_break_hyphen,
                         has_soft_hyphen,
                         vert_align,
@@ -2231,6 +2632,7 @@ pub(super) fn push_para_parts_with_fields(
                         outline,
                         emboss,
                         imprint,
+                        shadow,
                         run_bdr,
                     )?;
                 }
@@ -2280,7 +2682,10 @@ pub(super) fn push_run_parts(
     let mut outline = false;
     let mut emboss = false;
     let mut imprint = false;
+    let mut shadow = false;
                 let mut run_bdr = None;
+    let mut pair_kern = false;
+    let mut fit_text_twip = None;
     let _has_no_break_hyphen = false;
     let _has_soft_hyphen = false;
     let mut pending_text = String::new();
@@ -2313,7 +2718,10 @@ pub(super) fn push_run_parts(
                 &mut outline,
                 &mut emboss,
                 &mut imprint,
+                &mut shadow,
                 &mut run_bdr,
+                &mut pair_kern,
+                &mut fit_text_twip,
                 None,
             )?,
             "t" => {
@@ -2340,11 +2748,13 @@ pub(super) fn push_run_parts(
                             fonts_set,
                             super_script: false,
                             line_sz: sz,
-                            char_spacing_twip: 0,
+                            char_spacing_twip: spacing_twip,
+                            pair_kern,
+                            fit_text_twip,
                             has_no_break_hyphen: false,
                             has_soft_hyphen: false,
-                            vert_align: VertAlign::Baseline,
-                            w_scale_pct: 100,
+                            vert_align,
+                            w_scale_pct,
                             highlight: None,
                             underline: UnderlineKind::None,
                             underline_color: None,
@@ -2353,6 +2763,7 @@ pub(super) fn push_run_parts(
                             outline: false,
                             emboss: false,
                             imprint: false,
+                            shadow: false,
 
                             run_bdr: None,
                         });
@@ -2376,11 +2787,93 @@ pub(super) fn push_run_parts(
                     DrawnPic::Float(img) => floats.push(attach_precede(img, parts, dpi)?),
                 }
             }
-            "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym" => {
+            "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" => {
                 return Err(unsupported())
             }
-            // Official (t514): orphan hour/minute/amPm ≡ omitted.
-            "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "month" | "day" | "year" | "rFonts" | "monthLatin" | "yearLatin" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => accept_empty_mark(child)?,
+            // Official (t574): w:sym font+char → that font glyph (00XX≡F0XX).
+            "sym" => {
+                if saw_text {
+                    if pending_text.chars().any(|ch| ch.is_control() || ch == '\t') {
+                        return Err(unsupported());
+                    }
+                    if !pending_text.is_empty() {
+                        parts.push(InlinePart::Text {
+                            text: std::mem::take(&mut pending_text),
+                            sz,
+                            fonts: fonts.clone(),
+                            color,
+                            color_set,
+                            bold,
+                            bold_set,
+                            italic,
+                            italic_set,
+                            sz_set,
+                            fonts_set,
+                            super_script: false,
+                            line_sz: sz,
+                            char_spacing_twip: spacing_twip,
+                            pair_kern,
+                            fit_text_twip,
+                            has_no_break_hyphen: false,
+                            has_soft_hyphen: false,
+                            vert_align,
+                            w_scale_pct,
+                            highlight: None,
+                            underline: UnderlineKind::None,
+                            underline_color: None,
+                            strike: StrikeKind::None,
+                            em: EmKind::None,
+                            outline: false,
+                            emboss: false,
+                            imprint: false,
+                            shadow: false,
+                            run_bdr: None,
+                        });
+                    }
+                    saw_text = false;
+                }
+                let (sym_font, ch) = parse_sym(child)?;
+                let mut sym_fonts = fonts.clone();
+                sym_fonts.ascii = sym_font.clone();
+                sym_fonts.east_asia = sym_font.clone();
+                sym_fonts.cs = sym_font;
+                sym_fonts.cs_on = false;
+                parts.push(InlinePart::Text {
+                    text: ch.to_string(),
+                    sz,
+                    fonts: sym_fonts,
+                    color,
+                    color_set,
+                    bold,
+                    bold_set,
+                    italic,
+                    italic_set,
+                    sz_set,
+                    fonts_set: true,
+                    super_script: false,
+                    line_sz: sz,
+                    char_spacing_twip: 0,
+                    pair_kern: false,
+                    fit_text_twip: None,
+                    has_no_break_hyphen: false,
+                    has_soft_hyphen: false,
+                    vert_align: VertAlign::Baseline,
+                    w_scale_pct: 100,
+                    highlight: None,
+                    underline: UnderlineKind::None,
+                    underline_color: None,
+                    strike: StrikeKind::None,
+                    em: EmKind::None,
+                    outline: false,
+                    emboss: false,
+                    imprint: false,
+                    shadow: false,
+                    run_bdr: None,
+                });
+            }
+            // Official (t581/t582): orphan date/time/dayOfWeek/number-form/script
+            // bare|long|short ≡ omitted.
+            "month" | "day" | "year" | "monthLatin" | "yearLatin" | "dayOfWeek" | "dayOfWeekLatin" | "dayOfWeekEastAsia" | "dayOfWeekCS" | "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "rFonts" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => accept_date_form_mark(child)?,
             // Official (t492): empty object/pict ≡ omitted.
             "object" | "pict" | "subDoc" => accept_empty_ole_like(child)?,
             // Official (t492): orphan fldChar separate|end ≡ omitted.
@@ -2390,6 +2883,53 @@ pub(super) fn push_run_parts(
             // Official (t491): empty instrText/delInstrText / bare annotationRef ≡ omitted.
             "instrText" | "delInstrText" => accept_empty_instr_like(child)?,
             "annotationRef" => accept_empty_mark(child)?,
+            // Official (t584): orphan body separator / continuationSeparator.
+            "separator" | "continuationSeparator" => {
+                accept_empty_mark(child)?;
+                if saw_text {
+                    if pending_text.chars().any(|ch| ch.is_control() || ch == '\t') {
+                        return Err(unsupported());
+                    }
+                    if !pending_text.is_empty() {
+                        parts.push(InlinePart::Text {
+                            text: std::mem::take(&mut pending_text),
+                            sz,
+                            fonts: fonts.clone(),
+                            color,
+                            color_set,
+                            bold,
+                            bold_set,
+                            italic,
+                            italic_set,
+                            sz_set,
+                            fonts_set,
+                            super_script: false,
+                            line_sz: sz,
+                            char_spacing_twip: spacing_twip,
+                            pair_kern,
+                            fit_text_twip,
+                            has_no_break_hyphen: false,
+                            has_soft_hyphen: false,
+                            vert_align,
+                            w_scale_pct,
+                            highlight,
+                            underline,
+                            underline_color,
+                            strike,
+                            em,
+                            outline,
+                            emboss,
+                            imprint,
+                            shadow,
+                            run_bdr,
+                        });
+                    }
+                    saw_text = false;
+                }
+                parts.push(InlinePart::SepRule {
+                    continuation: child.local_name() == "continuationSeparator",
+                });
+            }
             "ptab" => accept_ptab_noop(child)?,
             "proofErr"
             | "bookmarkStart"
@@ -2408,8 +2948,10 @@ pub(super) fn push_run_parts(
             | "customXmlMoveFromRangeEnd"
             | "customXmlMoveToRangeStart"
             | "customXmlMoveToRangeEnd" => accept_range_mark_noop(child)?,
-            // Official (t501/t502/t503): empty ffData / movie / contentPart / ink / oMath ≡ omitted.
-            "ffData" | "movie" | "contentPart" | "ink" => accept_empty_mark(child)?,
+            // Official (t501/t502/t503/t587): empty ffData / movie / contentPart /
+            // ink / oMath ≡ omitted. movie with only r:id also ≡ omitted (0-px).
+            "ffData" => accept_empty_mark(child)?,
+            "movie" | "contentPart" | "ink" => accept_content_part_or_ink(child)?,
             "oMath" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
@@ -2418,6 +2960,8 @@ pub(super) fn push_run_parts(
             // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
             // edGrp=everyone paints → stay NI (suite_05).
             "permStart" => accept_perm_start_empty_edgrp(child)?,
+            // Official (t585): permEnd id ≡ omitted on Hello.
+            "permEnd" => accept_perm_end(child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -2440,11 +2984,13 @@ pub(super) fn push_run_parts(
                 fonts_set,
                 super_script: false,
                 line_sz: sz,
-                char_spacing_twip: 0,
+                char_spacing_twip: spacing_twip,
+                pair_kern,
+                fit_text_twip,
                 has_no_break_hyphen: false,
                 has_soft_hyphen: false,
-                vert_align: VertAlign::Baseline,
-                w_scale_pct: 100,
+                vert_align,
+                w_scale_pct,
                 highlight: None,
                 underline: UnderlineKind::None,
                 underline_color: None,
@@ -2453,6 +2999,7 @@ pub(super) fn push_run_parts(
                 outline: false,
                 emboss: false,
                 imprint: false,
+                shadow: false,
 
                 run_bdr: None,
             });
@@ -2714,6 +3261,7 @@ pub(super) fn reject_unmeasured_ppr_noops(
                 vert_align,
                 w_scale_pct,
                 char_spacing_twip,
+                pair_kern,
                 ..
             } => {
                 text_parts += 1;
@@ -2722,6 +3270,7 @@ pub(super) fn reject_unmeasured_ppr_noops(
                     || *vert_align != VertAlign::Baseline
                     || *w_scale_pct != 100
                     || *char_spacing_twip != 0
+                    || *pair_kern
                 {
                     default_plain = false;
                 }
@@ -2923,6 +3472,58 @@ pub(super) fn accept_empty_mark(el: &Element) -> Result<(), Error> {
     }
     if !el.text_content().is_empty() {
         return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// Official ExportAsFixedFormat (t503/t585/t587): empty `contentPart` / `ink` /
+/// `movie`, or contentPart/movie with only r:id (target unresolved ok), beside
+/// Hello ≡ omitted.
+pub(super) fn accept_content_part_or_ink(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    if el.attrs.is_empty() {
+        return Ok(());
+    }
+    if el.local_name() != "contentPart" && el.local_name() != "movie" {
+        return Err(unsupported());
+    }
+    let mut saw_id = false;
+    for (name, value) in el.attrs.iter() {
+        // r:id local name is "id"
+        if local_of(name) != "id" || saw_id || value.is_empty() {
+            return Err(unsupported());
+        }
+        saw_id = true;
+    }
+    if !saw_id {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// Official ExportAsFixedFormat (t581/t582): bare date/time/dayOfWeek/number-form/
+/// script marks (month…dollarText, incl. hAnsi/hint/rFonts/yearMonth/…/bahtText) and
+/// val=long|short beside Hello are zero-px vs omitted (do not invent "today"/time/
+/// localized numerals). Other vals stay NI.
+pub(super) fn accept_date_form_mark(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    if el.attrs.is_empty() {
+        return Ok(());
+    }
+    let mut seen = false;
+    for (name, value) in el.attrs.iter() {
+        if local_of(name) != "val" || seen {
+            return Err(unsupported());
+        }
+        match value.as_str() {
+            "long" | "short" => {}
+            _ => return Err(unsupported()),
+        }
+        seen = true;
     }
     Ok(())
 }
@@ -3279,10 +3880,74 @@ pub(super) fn accept_fld_char_orphan(el: &Element) -> Result<(), Error> {
     }
 }
 
-/// Official ExportAsFixedFormat (t493/t495): `ptab` alignment=left with
-/// relativeTo=margin|indent and leader=none|dot|hyphen|underscore|middleDot
-/// beside Hello is zero-px vs omitted on a short Latin Hello. center|right paint → NI.
-pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
+/// Official ExportAsFixedFormat (t574): `w:sym` @font+@char paints that font's
+/// glyph. char 00XX ≡ F0XX (zero-px on Wingdings/Symbol). Map codes with a
+/// zero high byte to U+F0XX (same invent-free PUA slot numbering uses for
+/// Symbol bullets). Other four-digit hex codes paint as that Unicode scalar.
+pub(super) fn parse_sym(el: &Element) -> Result<(String, char), Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut font = None;
+    let mut raw_char = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "font" => {
+                if font.is_some() {
+                    return Err(unsupported());
+                }
+                font = Some(value.as_str());
+            }
+            "char" => {
+                if raw_char.is_some() {
+                    return Err(unsupported());
+                }
+                raw_char = Some(value.as_str());
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    let font = font.filter(|s| !s.is_empty()).ok_or_else(unsupported)?;
+    let hex = raw_char.ok_or_else(unsupported)?;
+    if hex.len() != 4 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(unsupported());
+    }
+    let code = u32::from_str_radix(hex, 16).map_err(|_| unsupported())?;
+    let code = if code & 0xff00 == 0 {
+        0xf000 | code
+    } else {
+        code
+    };
+    let ch = char::from_u32(code).ok_or_else(unsupported)?;
+    Ok((font.to_string(), ch))
+}
+
+/// Official ExportAsFixedFormat (t493/t495/t552/t554/t573/t574): `ptab` left + margin|indent +
+/// none|dot|hyphen|underscore|middleDot|heavy ≡ omitted. center|right + margin|indent
+/// + leader=none|heavy: leading promotes paragraph jc; mid-run places the suffix at
+/// center|right of the body (prefix stays left). heavy ≡ none on official
+/// ExportAsFixedFormat (zero-px vs none @11/14/24 center|right|mid|left, t574).
+/// Other non-none leaders fill the gap with the leader glyph at natural typo
+/// advances (t573 official locks).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PtabLeader {
+    None,
+    Dot,
+    Hyphen,
+    Underscore,
+    MiddleDot,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PtabAction {
+    LeftNoop,
+    Align {
+        jc: AlignPara,
+        leader: PtabLeader,
+    },
+}
+
+pub(super) fn parse_ptab(el: &Element) -> Result<PtabAction, Error> {
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
@@ -3297,21 +3962,51 @@ pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
             _ => return Err(unsupported()),
         }
     }
-    if alignment != Some("left") {
-        return Err(unsupported());
-    }
     if !matches!(relative, Some("margin") | Some("indent")) {
         return Err(unsupported());
     }
-    // Official (t496): hyphen|underscore|middleDot leaders also zero-px vs
-    // omitted on a short Latin Hello (no visible leader advance).
-    if !matches!(
-        leader,
-        Some("none") | Some("dot") | Some("hyphen") | Some("underscore") | Some("middleDot")
-    ) {
-        return Err(unsupported());
+    match alignment {
+        Some("left") => {
+            if !matches!(
+                leader,
+                Some("none")
+                    | Some("dot")
+                    | Some("hyphen")
+                    | Some("underscore")
+                    | Some("middleDot")
+                    | Some("heavy")
+            ) {
+                return Err(unsupported());
+            }
+            Ok(PtabAction::LeftNoop)
+        }
+        Some("center") | Some("right") => {
+            let jc = if alignment == Some("center") {
+                AlignPara::Center
+            } else {
+                AlignPara::Right
+            };
+            let leader = match leader {
+                // Official (t574): heavy ≡ none (zero-px vs none on ExportAsFixedFormat).
+                Some("none") | Some("heavy") | None => PtabLeader::None,
+                Some("dot") => PtabLeader::Dot,
+                Some("hyphen") => PtabLeader::Hyphen,
+                Some("underscore") => PtabLeader::Underscore,
+                Some("middleDot") => PtabLeader::MiddleDot,
+                _ => return Err(unsupported()),
+            };
+            Ok(PtabAction::Align { jc, leader })
+        }
+        _ => Err(unsupported()),
     }
-    Ok(())
+}
+
+pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
+    // Left-only no-op path (callers that cannot promote jc).
+    match parse_ptab(el)? {
+        PtabAction::LeftNoop => Ok(()),
+        PtabAction::Align { .. } => Err(unsupported()),
+    }
 }
 
 /// Official ExportAsFixedFormat (t496): proofErr / bookmarkStart|End /
@@ -3321,9 +4016,10 @@ pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
 
 /// Official ExportAsFixedFormat (t509/t510): `permStart` with id, optional
 /// empty `edGrp`, optional colFirst=0+colLast=0 beside Hello is zero-px vs
-/// omitted. Non-empty edGrp paints → stay NI. `permEnd` alone is also zero-px
-/// but unlocking it with empty-edgrp start would invent a paired no-op on
-/// ranges that official paints → leave permEnd NI.
+/// omitted. Non-empty edGrp paints → stay NI.
+/// Official (t585): bare `permEnd` id (before or after Hello) is zero-px vs
+/// omitted. Paired empty-edgrp start+end may residual (~37 @96) — not claimed
+/// 0-px; still unlocks export (no chrome invented).
 pub(super) fn accept_perm_start_empty_edgrp(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() || !el.text_content().is_empty() {
         return Err(unsupported());
@@ -3376,6 +4072,26 @@ pub(super) fn accept_perm_start_empty_edgrp(el: &Element) -> Result<(), Error> {
     }
     // colFirst/colLast must appear together or not at all.
     if saw_col_first != saw_col_last {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+/// Official ExportAsFixedFormat (t585): `permEnd` with non-empty id and no
+/// children beside Hello is zero-px vs omitted (before or after text).
+pub(super) fn accept_perm_end(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() || !el.text_content().is_empty() {
+        return Err(unsupported());
+    }
+    let mut saw_id = false;
+    for (name, value) in el.attrs.iter() {
+        if local_of(name) != "id" || saw_id || value.is_empty() {
+            return Err(unsupported());
+        }
+        let _: i64 = value.parse().map_err(|_| unsupported())?;
+        saw_id = true;
+    }
+    if !saw_id {
         return Err(unsupported());
     }
     Ok(())

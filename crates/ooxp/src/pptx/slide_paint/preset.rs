@@ -134,10 +134,10 @@ fn preset_fill_color(
             return Ok(Some(color));
         }
         if let Some(clr) = only_child(fill) {
-            if let Some((color, alpha)) = color_rgba(pkg, part, clr) {
-                if alpha == 255 {
-                    return Ok(Some(color));
-                }
+            if let Some((color, _alpha)) = color_rgba(pkg, part, clr) {
+                // 半透明由 paint_geom_layers 的 fill_rings_rgba 处理；
+                // 这里仍返回底色，供 3D 面/轮廓取样，不再整页 NI。
+                return Ok(Some(color));
             }
         }
         return Err(unsupported());
@@ -1057,13 +1057,15 @@ fn preset_polygon(prst: &str, w: f64, h: f64, geom: Option<&Element>) -> Option<
             vec![(w / 2.0, 0.0), (w, h / 2.0), (w / 2.0, h), (0.0, h / 2.0)]
         }
         "parallelogram" | "flowChartInputOutput" => {
+            // Official @96 (t559u): adj fraction of ss, not w (top xmin 156 not 191).
             let adj = pin(av_val(geom, "adj", 25_000), 0, 100_000) as f64 / 100_000.0;
-            let x = (w * adj).min(w);
+            let x = (ss * adj).min(w);
             vec![(x, 0.0), (w, 0.0), (w - x, h), (0.0, h)]
         }
         "trapezoid" => {
+            // Official @96 (t559u): adj fraction of ss, not w (top 156..420 not 191..384).
             let adj = pin(av_val(geom, "adj", 25_000), 0, 50_000) as f64 / 100_000.0;
-            let x = (w * adj).min(w / 2.0);
+            let x = (ss * adj).min(w / 2.0);
             vec![(x, 0.0), (w - x, 0.0), (w, h), (0.0, h)]
         }
         "flowChartProcess" => vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)],
@@ -1071,8 +1073,11 @@ fn preset_polygon(prst: &str, w: f64, h: f64, geom: Option<&Element>) -> Option<
         "flowChartMerge" => vec![(0.0, 0.0), (w, 0.0), (w / 2.0, h)],
         "pentagon" => regular_poly(5, w, h),
         "hexagon" => {
+            // Official Slide.Export @96 (t559u): adj is a fraction of ss (min
+            // side), not w. w*adj made the top edge 191..384 vs official
+            // 156..420 on a 384x240 box (ss*0.25=60).
             let adj = pin(av_val(geom, "adj", 25_000), 0, 50_000) as f64 / 100_000.0;
-            let x = (w * adj).min(w / 2.0);
+            let x = (ss * adj).min(w / 2.0);
             vec![
                 (x, 0.0),
                 (w - x, 0.0),
@@ -1114,8 +1119,11 @@ fn preset_polygon(prst: &str, w: f64, h: f64, geom: Option<&Element>) -> Option<
             vec![(0.0, 0.0), (x, 0.0), (w, h / 2.0), (x, h), (0.0, h)]
         }
         "chevron" => {
+            // Official @96 (t559u): top runs to w-ss*adj (xmax~360), not w*adj (~288).
+            // Same tip length as homePlate on ss.
             let adj = pin(av_val(geom, "adj", 50_000), 0, 100_000) as f64 / 100_000.0;
-            let x = (w * adj).min(w);
+            let tip = (ss * adj).min(w);
+            let x = w - tip;
             vec![
                 (0.0, 0.0),
                 (x, 0.0),
@@ -1138,19 +1146,35 @@ fn preset_polygon(prst: &str, w: f64, h: f64, geom: Option<&Element>) -> Option<
             let a = snip_len(ss, av_val(geom, "adj", 16_667), w, h);
             vec![(0.0, 0.0), (w - a, 0.0), (w, a), (w, h), (0.0, h)]
         }
+        // ECMA-376 Annex D presetShapeDefinitions: adj1 default 16667 (top),
+        // adj2 default 0 (bottom). Empty avLst ≡ top snips only.
         "snip2SameRect" => {
-            let a = snip_len(ss, av_val(geom, "adj", 16_667), w, h);
-            vec![(a, 0.0), (w - a, 0.0), (w, a), (w, h), (0.0, h), (0.0, a)]
-        }
-        "snip2DiagRect" => {
             let a1 = snip_len(ss, av_val(geom, "adj1", 16_667), w, h);
+            let a2 = snip_len(ss, av_val(geom, "adj2", 0), w, h);
+            vec![
+                (a1, 0.0),
+                (w - a1, 0.0),
+                (w, a1),
+                (w, h - a2),
+                (w - a2, h),
+                (a2, h),
+                (0.0, h - a2),
+                (0.0, a1),
+            ]
+        }
+        // Annex D: adj1 default 0 (TL/BR size), adj2 default 16667 (TR/BL).
+        // Path snips top-right + bottom-left (not TL+BR).
+        "snip2DiagRect" => {
+            let a1 = snip_len(ss, av_val(geom, "adj1", 0), w, h);
             let a2 = snip_len(ss, av_val(geom, "adj2", 16_667), w, h);
             vec![
                 (a1, 0.0),
-                (w, 0.0),
-                (w, h - a2),
-                (w - a2, h),
-                (0.0, h),
+                (w - a2, 0.0),
+                (w, a2),
+                (w, h - a1),
+                (w - a1, h),
+                (a2, h),
+                (0.0, h - a2),
                 (0.0, a1),
             ]
         }

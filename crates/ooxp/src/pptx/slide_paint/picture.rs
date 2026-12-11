@@ -106,15 +106,12 @@ fn blit_pic(
         return Ok(());
     };
     let (x, y, cx, cy) = pic_box(pic, chain);
-    let dest_w = emu_px(cx, dpi);
-    let dest_h = emu_px(cy, dpi);
-    if dest_w <= 0 || dest_h <= 0 {
+    let (dest_x, dest_y, dest_w_i, dest_h_i) = emu_box_px(x, y, cx, cy, dpi);
+    if dest_w_i <= 0 || dest_h_i <= 0 {
         return Err(unsupported());
     }
-    let dest_x = emu_px(x, dpi);
-    let dest_y = emu_px(y, dpi);
-    let dest_w = dest_w as u32;
-    let dest_h = dest_h as u32;
+    let dest_w = dest_w_i as u32;
+    let dest_h = dest_h_i as u32;
     let crop = source_window(fill, image.w, image.h)?;
     let (flip_h, flip_v, rot) = pic_xfrm(pic)?;
     let tiled = parse_tile(fill, dpi)?;

@@ -213,6 +213,8 @@ pub(super) struct Page {
     pub(super) note_refs: Vec<(super::super::para::NoteKind, String)>,
     pub(super) fills: Vec<RuleBlit>,
     pub(super) comment_anchors: Vec<(String, i64)>,
+    /// Layout cursor after this page's body (empty line boxes included).
+    pub(super) laid_bottom_twip: i64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -250,6 +252,16 @@ pub(super) enum AlignPara {
 pub(super) struct BorderEdge {
     pub(super) on: bool,
     pub(super) color: [u8; 3],
+    /// Logical w:sz in twip (eighths-of-a-point * 20 / 8). Painted table
+    /// strokes stay 1px; tcFitText uses this for the inner fit width.
+    pub(super) sz_twip: i64,
+    /// Official tblBorders/tcBorders: dash cycles on 1px (t574); compound
+    /// double/triple/thinThick* use run-bdr band pads (t576). wave stay NI.
+    pub(super) kind: super::wrap_indent::RunBorderKind,
+    /// Official tblBorders shadow=1|true|on (t577): solid family only. Main
+    /// inset left/top by sz; right/bottom grow by sz (L); extra left strip at
+    /// the original left. 1-cell tcBorders solid shadow ≡ tbl (t579).
+    pub(super) shadow: bool,
 }
 
 impl BorderEdge {
@@ -257,6 +269,9 @@ impl BorderEdge {
         Self {
             on: false,
             color: [0, 0, 0],
+            sz_twip: 0,
+            kind: super::wrap_indent::RunBorderKind::Solid,
+            shadow: false,
         }
     }
 }
@@ -284,13 +299,17 @@ impl BorderSet {
     }
 }
 
-/// 格级 tcBorders 的正交四边。None 表示未点名，继承表级对应边。
+/// 格级 tcBorders 的正交四边与对角线。None 表示未点名，正交边继承表级对应边。
+/// Official ExportAsFixedFormat (t575u): tcBorders tl2br|tr2bl paint; tblBorders
+/// diagonals are zero-px ≡ omitted on measured Hello tables.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct CellBorderSides {
     pub(super) top: Option<BorderEdge>,
     pub(super) left: Option<BorderEdge>,
     pub(super) bottom: Option<BorderEdge>,
     pub(super) right: Option<BorderEdge>,
+    pub(super) tl2br: Option<BorderEdge>,
+    pub(super) tr2bl: Option<BorderEdge>,
 }
 
 /// 合并区 [r0, r1) × [c0, c1)，origin 为左上 restart / 未合并格。
@@ -347,6 +366,8 @@ pub(super) struct TextLine {
     /// Half-point size before script shrink (`line_sz` / body sz).
     pub(super) body_sz: u32,
     pub(super) char_spacing_twip: i64,
+    /// Official w:kern in 1..=sz: GetKerningPairs pair advances.
+    pub(super) pair_kern: bool,
     /// Official `w:w/@w:val` percent; 100 is unscaled typo advance.
     pub(super) w_scale_pct: u32,
     pub(super) underline: UnderlineKind,
@@ -358,6 +379,8 @@ pub(super) struct TextLine {
     pub(super) emboss: bool,
     /// Official imprint: black @ (+1.92,+1.92) pt, gray @ origin, black @ (+0.96,+0.96) pt (filled, not bold).
     pub(super) imprint: bool,
+    /// Official shadow: gray #C0C0C0 @ +(off,off) pt, black @ origin; off=round_half_even(sz*25/144)*0.12 pt.
+    pub(super) shadow: bool,
     /// Official jc=both (non-last typo lines) expands inter-word spaces.
     /// jc=distribute expands every inter-character typo gap, including the last line.
     pub(super) justify: JustifyPaint,
@@ -465,7 +488,30 @@ pub(super) struct SectGeom {
     pub(super) width_px: u32,
     pub(super) height_px: u32,
     pub(super) page_start: i64,
+    /// Official pgNumType/@fmt for PAGE / w:pgNum (default decimal).
+    pub(super) page_num_fmt: String,
     pub(super) page_borders: Option<PageBorders>,
+    /// Official docGrid type=lines + linePitch (twips). None = no line-grid snap.
+    /// linesAndChars with the same pitch uses this snap on ASCII Calibri sz=22.
+    pub(super) doc_grid_lines_pitch: Option<i64>,
+    /// True when the pitch came from type=linesAndChars (≡ lines snap, t579).
+    pub(super) doc_grid_lines_and_chars: bool,
+    /// Official lnNumType countBy=1. None = no line numbers.
+    pub(super) ln_num: Option<LnNumSpec>,
+    /// Official sectPr vAlign. top|both keep body origin; center|bottom shift
+    /// a single short page's content band (t551 Hello ink y).
+    pub(super) v_align: VAlign,
+}
+
+/// Official countBy=1 line numbers (t476/t544).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LnNumSpec {
+    /// Twips from left margin to the trailing space after the digits.
+    /// Omitted distance behaves as 360.
+    pub(super) distance_twip: i64,
+    /// Number painted on the first body line.
+    /// Official: omitted start -> 1; start=N -> N+1 (Word ExportAsFixedFormat).
+    pub(super) first: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -473,6 +519,11 @@ pub(super) struct PageBorderSide {
     pub(super) color: [u8; 3],
     pub(super) space_twip: i64,
     pub(super) sz_twip: i64,
+    /// Official border val family (same invent-free set as run w:bdr).
+    pub(super) kind: super::wrap_indent::RunBorderKind,
+    /// Official shadow=1|true|on (t577). pgBorders: inset main by sz on all
+    /// sides (outer R/B fixed); pBdr: top+sz, right+sz, bottom+2*sz, left fixed.
+    pub(super) shadow: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -481,6 +532,10 @@ pub(super) struct PageBorders {
     pub(super) left: Option<PageBorderSide>,
     pub(super) bottom: Option<PageBorderSide>,
     pub(super) right: Option<PageBorderSide>,
+    /// Official ExportAsFixedFormat (t575u): offsetFrom=text places the outer
+    /// edge at margin - space_eff - sz (space_eff = space_pt & 31). page keeps
+    /// outer at space_eff from the page edge.
+    pub(super) offset_from_text: bool,
 }
 
 /// Official inner left/right inset besides `space` when a left or right
@@ -502,15 +557,70 @@ pub(super) struct ParaBorders {
 
 impl ParaBorders {
     pub(super) fn top_pad(self) -> i64 {
+        // Official (t577) pBdr shadow: top_pad grows by sz so typo shifts +sz
+        // while border_y0 stays; paint then places main at y0+sz.
         self.top
-            .map(|s| s.space_twip.saturating_add(s.sz_twip))
+            .map(|s| {
+                let pad = page_border_side_pad(s);
+                if s.shadow {
+                    pad.saturating_add(s.sz_twip.max(1))
+                } else {
+                    pad
+                }
+            })
             .unwrap_or(0)
     }
 
     pub(super) fn bottom_pad(self) -> i64 {
+        // Official (t577): with top already shifting typo by sz, bottom_pad +sz
+        // makes the outer bottom grow by 2*sz (main + L).
         self.bottom
-            .map(|s| s.space_twip.saturating_add(s.sz_twip))
+            .map(|s| {
+                let pad = page_border_side_pad(s);
+                if s.shadow {
+                    pad.saturating_add(s.sz_twip.max(1))
+                } else {
+                    pad
+                }
+            })
             .unwrap_or(0)
+    }
+}
+
+/// Official pad outside content for one border side (matches run w:bdr).
+pub(super) fn page_border_side_pad(side: PageBorderSide) -> i64 {
+    use super::wrap_indent::RunBorderKind;
+    let sz = side.sz_twip.max(1);
+    match side.kind {
+        RunBorderKind::Double => side.space_twip.saturating_add(sz.saturating_mul(3)),
+        RunBorderKind::Triple => side.space_twip.saturating_add(sz.saturating_mul(5)),
+        RunBorderKind::ThinThickSmallGap | RunBorderKind::ThickThinSmallGap => {
+            side.space_twip.saturating_add(sz).saturating_add(30)
+        }
+        RunBorderKind::ThinThickThinSmallGap => {
+            side.space_twip.saturating_add(sz).saturating_add(60)
+        }
+        RunBorderKind::ThinThickMediumGap | RunBorderKind::ThickThinMediumGap => {
+            side.space_twip.saturating_add(sz.saturating_mul(2))
+        }
+        RunBorderKind::ThinThickThinMediumGap => {
+            side.space_twip.saturating_add(sz.saturating_mul(3))
+        }
+        RunBorderKind::ThinThickLargeGap | RunBorderKind::ThickThinLargeGap => {
+            side.space_twip.saturating_add(sz).saturating_add(45)
+        }
+        RunBorderKind::ThinThickThinLargeGap => side
+            .space_twip
+            .saturating_add(sz.saturating_mul(2))
+            .saturating_add(60),
+        // Official (t576): threeD* pad = space + sz + 2*max(15, sz/2).
+        RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave => {
+            let outer = (sz / 2).max(15);
+            side.space_twip
+                .saturating_add(sz)
+                .saturating_add(outer.saturating_mul(2))
+        }
+        _ => side.space_twip.saturating_add(sz),
     }
 }
 
@@ -612,6 +722,465 @@ pub(super) struct StyleRunDefaults {
     pub(super) shd_fill: Option<[u8; 3]>,
 }
 
+fn apply_doc_grid_lines_first_line(
+    story: &[StoryItem],
+    pages: &mut [Page],
+    pitch: i64,
+    lines_and_chars: bool,
+) -> Result<(), Error> {
+    // Official (t528/t543/t579): type=lines + linePitch on Calibri body text.
+    // - sz22/28/56 single paragraph: first-line baseline += (snapped-natural)/2
+    // - sz22 multi paragraph (t543 multi Line1/2/3): same first-line shift, then
+    //   each next line is +snapped from the previous (gaps == snapped).
+    // linesAndChars ≡ lines on Latin/CJK single+multi Hello/Line samples (t579).
+    if pages.len() != 1 {
+        return Err(unsupported());
+    }
+    if story.is_empty() {
+        return Err(unsupported());
+    }
+    let mut sz = None;
+    for item in story {
+        if !item.floats.is_empty() {
+            return Err(unsupported());
+        }
+        let StoryPara::Text(pending) = &item.para else {
+            return Err(unsupported());
+        };
+        if pending.before_twip != 0
+            || pending.after_twip != 0
+            || !pending.fonts.ascii.eq_ignore_ascii_case("Calibri")
+        {
+            return Err(unsupported());
+        }
+        match pending.line {
+            LineSpacing::Auto {
+                two_hundred_fortieths: 240,
+            } => {}
+            _ => return Err(unsupported()),
+        }
+        let _ = lines_and_chars;
+        match sz {
+            None => sz = Some(pending.sz),
+            Some(s) if s == pending.sz => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    let sz = sz.ok_or_else(unsupported)?;
+    // Larger sizes locked only on single-para official PDFs (t543 sz28/sz56).
+    if sz != DEFAULT_SZ && story.len() != 1 {
+        return Err(unsupported());
+    }
+    let page = &mut pages[0];
+    if page.texts.len() != story.len()
+        || !page.images.is_empty()
+        || !page.tables.is_empty()
+        || !page.maths.is_empty()
+        || !page.rotated_texts.is_empty()
+    {
+        return Err(unsupported());
+    }
+    for line in &page.texts {
+        if line.sz != sz || line.body_sz != sz {
+            return Err(unsupported());
+        }
+    }
+    let (shift, snapped) = doc_grid_shift_and_snapped(pitch, sz)?;
+    // Stable top order: layout emits body lines in story order.
+    let first_top = page.texts[0]
+        .top_twip
+        .checked_add(shift)
+        .ok_or_else(unsupported)?;
+    if first_top < 0 {
+        return Err(unsupported());
+    }
+    for (i, line) in page.texts.iter_mut().enumerate() {
+        let i64_i = i64::try_from(i).map_err(|_| unsupported())?;
+        let top = first_top
+            .checked_add(
+                i64_i
+                    .checked_mul(snapped)
+                    .ok_or_else(unsupported)?,
+            )
+            .ok_or_else(unsupported)?;
+        if top < 0 {
+            return Err(unsupported());
+        }
+        line.top_twip = top;
+    }
+    Ok(())
+}
+
+/// Official docGrid type=lines + linePitch>0. charSpace and other types are not this snap.
+pub(super) fn doc_grid_lines_pitch(sect: &Element) -> Result<Option<i64>, Error> {
+    let Some(el) = sect.child_by_local("docGrid") else {
+        return Ok(None);
+    };
+    if el.element_children().next().is_some() {
+        return Ok(None);
+    }
+    let mut ty = None;
+    let mut pitch = None;
+    let mut saw_char_space = false;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "type" => ty = Some(value.as_str()),
+            "linePitch" => {
+                let n: i64 = value.parse().map_err(|_| unsupported())?;
+                pitch = Some(n);
+            }
+            "charSpace" => saw_char_space = true,
+            _ => {}
+        }
+    }
+    let char_space_zero_or_absent = if !saw_char_space {
+        true
+    } else {
+        el.attr_local("charSpace") == Some("0")
+    };
+    if !char_space_zero_or_absent {
+        return Ok(None);
+    }
+    // Official (t528/t476/t511): type=linesAndChars + linePitch on Latin Hello
+    // matches type=lines + the same linePitch (same x, same first-line y).
+    // charSpace=0 on that linesAndChars sample is also identical. Nonzero
+    // charSpace and snapToChars are not this snap.
+    if matches!(ty, Some("lines") | Some("linesAndChars")) {
+        if saw_char_space && ty == Some("lines") {
+            return Ok(None);
+        }
+        if let Some(n) = pitch {
+            if n > 0 {
+                return Ok(Some(n));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn doc_grid_is_lines_and_chars(sect: &Element) -> bool {
+    let Some(el) = sect.child_by_local("docGrid") else {
+        return false;
+    };
+    el.attr_local("type") == Some("linesAndChars")
+}
+
+/// Official (t476/t544): lnNumType countBy=1.
+/// Trailing space after the digits sits at leftMargin - distance.
+/// Omitted distance = 360 twips. Digits are Calibri tabular (advance
+/// 1038/2048 em each) and right-align to that space: left =
+/// space_origin - n_digits * advance.
+/// First line number: omitted start -> 1; start=N -> N+1 (Word Export).
+/// Later single-line body paras increment by 1 on the same page.
+fn ln_num_count_by_one(sect: &Element) -> Option<LnNumSpec> {
+    let el = sect.child_by_local("lnNumType")?;
+    if el.element_children().next().is_some() {
+        return None;
+    }
+    let mut count_by = None;
+    let mut distance = None;
+    let mut start = None;
+    for (name, value) in el.attrs.iter() {
+        match local_of(name) {
+            "countBy" => count_by = value.parse::<i64>().ok(),
+            "distance" => distance = value.parse::<i64>().ok(),
+            "start" => start = value.parse::<i64>().ok(),
+            "restart" => match value.as_str() {
+                "newPage" | "newSection" | "continuous" => {}
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    if count_by != Some(1) {
+        return None;
+    }
+    if let Some(s) = start {
+        if s < 0 {
+            return None;
+        }
+    }
+    let dist = distance.unwrap_or(360);
+    if dist < 0 {
+        return None;
+    }
+    // Official ExportAsFixedFormat: omitted start paints 1; start=N paints N+1.
+    let first = start.unwrap_or(0).saturating_add(1);
+    Some(LnNumSpec {
+        distance_twip: dist,
+        first,
+    })
+}
+
+/// Calibri digits 0-9 share advance 1038/2048 em. em twips = sz(half-points) * 10.
+fn calibri_digit_advance_twip(sz: u32) -> i64 {
+    let num = 1038i64 * i64::from(sz) * 10;
+    (num + 1024) / 2048
+}
+
+fn apply_ln_num_count_by_one(
+    story: &[StoryItem],
+    pages: &mut [Page],
+    margin_left: i64,
+    spec: LnNumSpec,
+) -> Result<(), Error> {
+    // Locked: one page, Calibri sz=22 ASCII body paras, one painted line each.
+    // countBy=1; multi-digit and multi-line OK. Wrapped lines / other sz NI.
+    if pages.len() != 1 || story.is_empty() {
+        return Err(unsupported());
+    }
+    if story.len() > 64 {
+        return Err(unsupported());
+    }
+    for item in story {
+        if !item.floats.is_empty() {
+            return Err(unsupported());
+        }
+        let StoryPara::Text(pending) = &item.para else {
+            return Err(unsupported());
+        };
+        if pending.sz != DEFAULT_SZ
+            || pending.indent_twip != 0
+            || pending.before_twip != 0
+            || pending.after_twip != 0
+            || pending.bold
+            || pending.italic
+            || !pending.fonts.ascii.eq_ignore_ascii_case("Calibri")
+            || !pending.text.is_ascii()
+        {
+            return Err(unsupported());
+        }
+    }
+    let page = &mut pages[0];
+    if page.texts.len() != story.len()
+        || !page.images.is_empty()
+        || !page.tables.is_empty()
+        || !page.maths.is_empty()
+        || !page.rotated_texts.is_empty()
+    {
+        return Err(unsupported());
+    }
+    let space_origin = margin_left
+        .checked_sub(spec.distance_twip)
+        .ok_or_else(unsupported)?;
+    let mut extras = Vec::with_capacity(story.len());
+    for (i, line) in page.texts.iter().enumerate() {
+        if line.sz != DEFAULT_SZ || line.body_sz != DEFAULT_SZ || line.bold || line.italic {
+            return Err(unsupported());
+        }
+        let n = spec
+            .first
+            .checked_add(i as i64)
+            .ok_or_else(unsupported)?;
+        if n <= 0 {
+            return Err(unsupported());
+        }
+        let label = n.to_string();
+        if !label.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(unsupported());
+        }
+        let digits = label.len() as i64;
+        let adv = calibri_digit_advance_twip(line.sz);
+        let width = adv.checked_mul(digits).ok_or_else(unsupported)?;
+        let left = space_origin.checked_sub(width).ok_or_else(unsupported)?;
+        if left < 0 {
+            return Err(unsupported());
+        }
+        let mut num = line.clone();
+        num.text = label;
+        num.left_twip = left;
+        extras.push(num);
+    }
+    page.texts.extend(extras);
+    Ok(())
+}
+
+/// Official Export (t528 sz22; t543 sz28/sz56 + multi sz22):
+/// natural line = integer sz*25000/2048 twips (line_advance_twip).
+/// snapped = ceil(natural / linePitch) * linePitch.
+/// first baseline moves down by floor((snapped - natural) / 2);
+/// later lines advance by snapped (multi sz22).
+pub(super) fn doc_grid_first_line_shift_twip(pitch: i64, sz: u32) -> Result<i64, Error> {
+    Ok(doc_grid_shift_and_snapped(pitch, sz)?.0)
+}
+
+fn doc_grid_shift_and_snapped(pitch: i64, sz: u32) -> Result<(i64, i64), Error> {
+    // Official sizes only: sz22 (t528/t543), sz28/sz56 (t543 single-para).
+    if pitch <= 0 || !matches!(sz, DEFAULT_SZ | 28 | 56) {
+        return Err(unsupported());
+    }
+    let natural = line_advance_twip(sz)?;
+    if natural <= 0 {
+        return Err(unsupported());
+    }
+    let slots = natural
+        .checked_add(pitch - 1)
+        .ok_or_else(unsupported)?
+        / pitch;
+    let snapped = slots.checked_mul(pitch).ok_or_else(unsupported)?;
+    let extra = snapped.checked_sub(natural).ok_or_else(unsupported)?;
+    if extra < 0 {
+        return Err(unsupported());
+    }
+    Ok((extra / 2, snapped))
+}
+
+/// Official ExportAsFixedFormat (t551): sectPr vAlign top|both ≡ omitted;
+/// center|bottom shift a one-page short Hello body band. Multi-page or
+/// overflowing content stays NI until measured.
+pub(super) fn parse_sect_v_align(sect: &Element) -> Result<VAlign, Error> {
+    let Some(el) = sect.child_by_local("vAlign") else {
+        return Ok(VAlign::Top);
+    };
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    let mut val = None;
+    for (name, value) in el.attrs.iter() {
+        if local_of(name) != "val" || val.is_some() {
+            return Err(unsupported());
+        }
+        val = Some(value.as_str());
+    }
+    match val.unwrap_or("top") {
+        "top" | "both" => Ok(VAlign::Top),
+        "center" => Ok(VAlign::Center),
+        "bottom" => Ok(VAlign::Bottom),
+        _ => Err(unsupported()),
+    }
+}
+
+fn page_content_y_span(page: &Page) -> Option<(i64, i64)> {
+    let mut top = None;
+    let mut bottom = None;
+    let mut note = |t: i64, b: i64| {
+        top = Some(top.map_or(t, |u: i64| u.min(t)));
+        bottom = Some(bottom.map_or(b, |u: i64| u.max(b)));
+    };
+    for t in &page.texts {
+        let h = line_advance_twip(t.sz).unwrap_or(240);
+        note(t.top_twip, t.top_twip.saturating_add(h));
+    }
+    for t in &page.rotated_texts {
+        let h = line_advance_twip(t.sz).unwrap_or(240);
+        note(t.origin_top_twip, t.origin_top_twip.saturating_add(h));
+    }
+    for img in &page.images {
+        // height_px at unknown dpi → use top only as span start; assume >=1 twip
+        note(img.top_twip, img.top_twip.saturating_add(1));
+    }
+    for tbl in &page.tables {
+        let h: i64 = tbl.row_heights.iter().copied().sum();
+        note(tbl.top_twip, tbl.top_twip.saturating_add(h));
+    }
+    for r in &page.rules {
+        note(r.top_twip, r.top_twip.saturating_add(r.thickness_twip.max(1)));
+    }
+    for r in &page.fills {
+        note(r.top_twip, r.top_twip.saturating_add(r.thickness_twip.max(1)));
+    }
+    for m in &page.maths {
+        note(m.top_twip, m.top_twip.saturating_add(m.layout.height_twip.max(1)));
+    }
+    for (_, y) in &page.comment_anchors {
+        note(*y, y.saturating_add(1));
+    }
+    match (top, bottom) {
+        (Some(t), Some(b)) if b > t => Some((t, b)),
+        _ => None,
+    }
+}
+
+fn shift_page_y(page: &mut Page, dy: i64) {
+    if dy == 0 {
+        return;
+    }
+    for t in &mut page.texts {
+        t.top_twip = t.top_twip.saturating_add(dy);
+    }
+    for t in &mut page.rotated_texts {
+        t.origin_top_twip = t.origin_top_twip.saturating_add(dy);
+    }
+    for img in &mut page.images {
+        img.top_twip = img.top_twip.saturating_add(dy);
+    }
+    for tbl in &mut page.tables {
+        tbl.top_twip = tbl.top_twip.saturating_add(dy);
+    }
+    for r in &mut page.rules {
+        r.top_twip = r.top_twip.saturating_add(dy);
+    }
+    for r in &mut page.fills {
+        r.top_twip = r.top_twip.saturating_add(dy);
+    }
+    for m in &mut page.maths {
+        m.top_twip = m.top_twip.saturating_add(dy);
+    }
+    for (_, y) in &mut page.comment_anchors {
+        *y = y.saturating_add(dy);
+    }
+}
+
+/// Official (t551/t553): each page's body band shifts for vAlign=center|bottom.
+/// Short one-page Hello ink y matches. Multi-page: a page whose first ink is
+/// below the body top (leading empty lines) uses margin_top as band top
+/// (t553 page-break / two-page Hello). Full pages (content_h >= body_h) keep
+/// layout. Content above the body top stays NI.
+pub(super) fn apply_sect_v_align(
+    pages: &mut [Page],
+    v_align: VAlign,
+    margin_top: i64,
+    body_h: i64,
+) -> Result<(), Error> {
+    if matches!(v_align, VAlign::Top) {
+        return Ok(());
+    }
+    for page in pages.iter_mut() {
+        apply_page_v_align(page, v_align, margin_top, body_h)?;
+    }
+    Ok(())
+}
+
+fn apply_page_v_align(
+    page: &mut Page,
+    v_align: VAlign,
+    margin_top: i64,
+    body_h: i64,
+) -> Result<(), Error> {
+    let Some((span_top, span_bottom)) = page_content_y_span(page) else {
+        return Ok(());
+    };
+    if span_top < margin_top.saturating_sub(20) {
+        return Err(unsupported());
+    }
+    // Band uses layout cursor when empty line boxes extend past ink (t553).
+    let band_bottom = span_bottom.max(page.laid_bottom_twip);
+    let line = line_advance_twip(DEFAULT_SZ).unwrap_or(240);
+    let band_top = if span_top > margin_top.saturating_add(line / 2) {
+        margin_top
+    } else {
+        span_top
+    };
+    let content_h = band_bottom.saturating_sub(band_top);
+    if content_h <= 0 {
+        return Ok(());
+    }
+    if content_h >= body_h {
+        // Official filled page keeps the laid origin (t553 two-page p1).
+        return Ok(());
+    }
+    let room = body_h.saturating_sub(content_h);
+    let dy = match v_align {
+        VAlign::Center => room / 2,
+        VAlign::Bottom => room,
+        VAlign::Top => 0,
+    };
+    let target_top = margin_top.saturating_add(dy);
+    let shift = target_top.saturating_sub(band_top);
+    shift_page_y(page, shift);
+    Ok(())
+}
+
 pub(super) fn parse_sect_geom(
     sect: &Element,
     dpi: RenderDpi,
@@ -641,10 +1210,8 @@ pub(super) fn parse_sect_geom(
     }
     let width_px = twip_px(page_w, dpi)?;
     let height_px = twip_px(page_h, dpi)?;
-    let page_start = adjust_page_start_for_break(
-        sect_page_start_or(sect, running_page_no)?,
-        sect_break_type(sect)?,
-    )?;
+    let (page_start_raw, page_num_fmt) = sect_page_start_and_fmt(sect, running_page_no)?;
+    let page_start = adjust_page_start_for_break(page_start_raw, sect_break_type(sect)?)?;
     let (n_cols, col_space) = parse_sect_cols(sect)?;
     let _ = col_width_twip(body_w, n_cols, col_space)?;
     let page_borders = match sect.child_by_local("pgBorders") {
@@ -663,7 +1230,12 @@ pub(super) fn parse_sect_geom(
         width_px,
         height_px,
         page_start,
+        page_num_fmt,
         page_borders,
+        doc_grid_lines_pitch: doc_grid_lines_pitch(sect)?,
+        doc_grid_lines_and_chars: doc_grid_is_lines_and_chars(sect),
+        ln_num: ln_num_count_by_one(sect),
+        v_align: parse_sect_v_align(sect)?,
     })
 }
 
@@ -832,6 +1404,7 @@ pub(super) fn layout_document_sections(
             dpi,
             geom.page_start,
             num_pages,
+            &geom.page_num_fmt,
             bookmark_texts,
             bookmark_pages,
             bookmarks_ready,
@@ -845,6 +1418,18 @@ pub(super) fn layout_document_sections(
         )?;
         if sect_pages.is_empty() {
             sect_pages = vec![Page::default()];
+        }
+        apply_sect_v_align(&mut sect_pages, geom.v_align, geom.top, geom.body_h)?;
+        if let Some(pitch) = geom.doc_grid_lines_pitch {
+            apply_doc_grid_lines_first_line(
+                story,
+                &mut sect_pages,
+                pitch,
+                geom.doc_grid_lines_and_chars,
+            )?;
+        }
+        if let Some(spec) = geom.ln_num {
+            apply_ln_num_count_by_one(story, &mut sect_pages, geom.left, spec)?;
         }
         place_comment_balloons(
             &mut sect_pages,
@@ -868,6 +1453,7 @@ pub(super) fn layout_document_sections(
             sect_pages.len(),
             geom.page_start,
             num_pages,
+            &geom.page_num_fmt,
         )?;
         let sect_footers = layout_footers_for_pages(
             pkg,
@@ -881,13 +1467,23 @@ pub(super) fn layout_document_sections(
             sect_pages.len(),
             geom.page_start,
             num_pages,
+            &geom.page_num_fmt,
         )?;
         if sect_headers.len() != sect_pages.len() || sect_footers.len() != sect_pages.len() {
             return Err(unsupported());
         }
         if let Some(borders) = geom.page_borders {
             for page in &mut sect_pages {
-                push_page_border_rules(page, geom.page_w, geom.page_h, borders);
+                push_page_border_rules(
+                    page,
+                    geom.page_w,
+                    geom.page_h,
+                    geom.top,
+                    geom.left,
+                    geom.body_w,
+                    geom.body_h,
+                    borders,
+                )?;
             }
         }
         running_page_no = geom
@@ -943,10 +1539,22 @@ pub(super) fn sect_title_page(sect: &Element) -> bool {
 }
 
 pub(super) fn sect_page_start_or(sect: &Element, fallback: i64) -> Result<i64, Error> {
+    Ok(sect_page_start_and_fmt(sect, fallback)?.0)
+}
+
+/// Parse pgNumType start + fmt. Official (t581/t583): without PAGE/pgNum every
+/// measured fmt (incl. ordinal/cardinalText/russian*) is zero-px vs omitted.
+/// With PAGE/pgNum, paint uses `page_num_fmt_canonical` (roman/letter/chicago/
+/// decimal aliases plus ordinal/cardinalText/ordinalText/numberInDash/russian*).
+pub(super) fn sect_page_start_and_fmt(
+    sect: &Element,
+    fallback: i64,
+) -> Result<(i64, String), Error> {
     let Some(el) = sect.child_by_local("pgNumType") else {
-        return Ok(fallback);
+        return Ok((fallback, "decimal".into()));
     };
     let mut start: Option<i64> = None;
+    let mut fmt = "decimal".to_string();
     for (name, value) in el.attrs.iter() {
         match local_of(name) {
             "start" => {
@@ -957,13 +1565,18 @@ pub(super) fn sect_page_start_or(sect: &Element, fallback: i64) -> Result<i64, E
                 start = Some(n);
             }
             "fmt" => {
-                if !value.is_empty() && !value.eq_ignore_ascii_case("decimal") {
+                if value.is_empty() {
+                    // omit → decimal
+                } else if note_fmt_is_supported(value) {
+                    // Accept the same ST_NumberFormat set as empty-refs note
+                    // numFmt. Paint subset is gated in format_page_number.
+                    fmt = value.to_string();
+                } else {
                     return Err(unsupported());
                 }
             }
             // Official (t467u, Hello without PAGE): chapStyle is zero-px vs
-            // omitted; accept non-neg int as no-op. Non-decimal fmt stays NI
-            // (would invent wrong PAGE marks when a PAGE field is present).
+            // omitted; accept non-neg int as no-op.
             "chapStyle" => {
                 let n: i64 = value.parse().map_err(|_| unsupported())?;
                 if n < 0 {
@@ -982,7 +1595,7 @@ pub(super) fn sect_page_start_or(sect: &Element, fallback: i64) -> Result<i64, E
     if el.element_children().next().is_some() {
         return Err(unsupported());
     }
-    Ok(start.unwrap_or(fallback))
+    Ok((start.unwrap_or(fallback), fmt))
 }
 
 pub(super) fn hf_type_for_page(
@@ -1014,6 +1627,7 @@ pub(super) fn layout_headers_for_pages(
     page_count: usize,
     page_start: i64,
     num_pages: i64,
+    page_num_fmt: &str,
 ) -> Result<Vec<Page>, Error> {
     layout_hf_for_pages(
         pkg,
@@ -1028,6 +1642,7 @@ pub(super) fn layout_headers_for_pages(
         page_count,
         page_start,
         num_pages,
+        page_num_fmt,
         layout_header_part,
     )
 }
@@ -1044,6 +1659,7 @@ pub(super) fn layout_footers_for_pages(
     page_count: usize,
     page_start: i64,
     num_pages: i64,
+    page_num_fmt: &str,
 ) -> Result<Vec<Page>, Error> {
     layout_hf_for_pages(
         pkg,
@@ -1058,6 +1674,7 @@ pub(super) fn layout_footers_for_pages(
         page_count,
         page_start,
         num_pages,
+        page_num_fmt,
         layout_footer_part,
     )
 }
@@ -1075,6 +1692,7 @@ pub(super) fn layout_hf_for_pages(
     page_count: usize,
     page_start: i64,
     num_pages: i64,
+    page_num_fmt: &str,
     layout_part: fn(
         &Package,
         &str,
@@ -1106,6 +1724,7 @@ pub(super) fn layout_hf_for_pages(
                     page_no: page_start.saturating_add(i as i64),
                     num_pages,
                     section_pages: num_section_pages,
+                    page_num_fmt: page_num_fmt.to_string(),
                     bookmark_pages: std::collections::HashMap::new(),
                     bookmark_texts: std::collections::HashMap::new(),
                     bookmarks_ready: false,
@@ -1170,6 +1789,7 @@ pub(super) fn layout_header_part(
         dpi,
         field_ctx.page_no,
         field_ctx.num_pages,
+        &field_ctx.page_num_fmt,
         field_ctx.section_pages,
         &[],
         &NotePlan::default(),
@@ -1224,6 +1844,7 @@ pub(super) fn layout_footer_part(
         dpi,
         field_ctx.page_no,
         field_ctx.num_pages,
+        &field_ctx.page_num_fmt,
         field_ctx.section_pages,
         &[],
         &NotePlan::default(),
@@ -1365,6 +1986,14 @@ pub(super) fn hf_story(
     Ok(story)
 }
 
+fn seal_laid_bottom(pages: &mut [Page], y: i64) {
+    if let Some(page) = pages.last_mut() {
+        if y > page.laid_bottom_twip {
+            page.laid_bottom_twip = y;
+        }
+    }
+}
+
 pub(super) fn ensure_space(
     pages: &mut Vec<Page>,
     y: &mut i64,
@@ -1382,6 +2011,7 @@ pub(super) fn ensure_space(
     if *at_page_top {
         return Err(unsupported());
     }
+    seal_laid_bottom(pages, *y);
     pages.push(Page::default());
     *y = margin_top;
     *at_page_top = true;
@@ -1395,6 +2025,7 @@ pub(super) fn start_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &m
     if *at_page_top {
         return;
     }
+    seal_laid_bottom(pages, *y);
     pages.push(Page::default());
     *y = margin_top;
     *at_page_top = true;
@@ -1404,6 +2035,7 @@ pub(super) fn start_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &m
 /// pending type=column at the top of an empty page, still emit the
 /// new page (the current page may be blank of typo and ink).
 pub(super) fn force_new_page(pages: &mut Vec<Page>, y: &mut i64, at_page_top: &mut bool, margin_top: i64) {
+    seal_laid_bottom(pages, *y);
     pages.push(Page::default());
     *y = margin_top;
     *at_page_top = true;
@@ -1626,6 +2258,7 @@ pub(super) fn layout_body_pages(
     dpi: RenderDpi,
     page_start: i64,
     num_pages: i64,
+    page_num_fmt: &str,
     bookmark_texts: &std::collections::HashMap<String, String>,
     bookmark_pages: &mut std::collections::HashMap<String, i64>,
     bookmarks_ready: bool,
@@ -1660,6 +2293,7 @@ pub(super) fn layout_body_pages(
             dpi,
             page_start,
             num_pages,
+            page_num_fmt,
             1,
             &[],
             plan,
@@ -1688,6 +2322,7 @@ pub(super) fn layout_body_pages(
             dpi,
             page_start,
             num_pages,
+            page_num_fmt,
             section_pages,
             &reserves,
             plan,
@@ -1749,6 +2384,7 @@ pub(super) fn layout_story(
     dpi: RenderDpi,
     page_start: i64,
     num_pages: i64,
+    page_num_fmt: &str,
     section_pages: i64,
     fn_reserves: &[i64],
     plan: &NotePlan,
@@ -1815,6 +2451,7 @@ pub(super) fn layout_story(
                 page_start,
                 num_pages,
                 section_pages,
+                page_num_fmt,
                 bookmark_pages,
                 bookmark_texts,
                 bookmarks_ready,
@@ -1885,6 +2522,7 @@ pub(super) fn layout_story(
                 page_start,
                 num_pages,
                 section_pages,
+                page_num_fmt,
                 bookmark_pages,
                 bookmark_texts,
                 bookmarks_ready,
@@ -2560,9 +3198,7 @@ pub(super) fn layout_story(
                     let v_extend = if merge_next {
                         official_between_rule(line, story, idx, n)?
                             .map(|side| {
-                                side.space_twip
-                                    .saturating_add(side.sz_twip)
-                                    .saturating_add(side.space_twip)
+                                page_border_side_pad(side).saturating_add(side.space_twip)
                             })
                             .unwrap_or(0)
                     } else {
@@ -2636,6 +3272,7 @@ pub(super) fn layout_story(
         force_new_page_in_story(&mut pages, &mut y, &mut at_page_top, margin_top, n_cols)?;
     }
     paint_stashed_frames(&mut pages, &frame_paints, dpi)?;
+    seal_laid_bottom(&mut pages, y);
     Ok(pages)
 }
 

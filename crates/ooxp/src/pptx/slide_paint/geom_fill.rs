@@ -821,17 +821,24 @@ fn ellipse_device_box(oval: &Oval, grow: bool) -> Option<(i32, i32, i32, i32)> {
     // Official a:ln algn=ctr centers the stroke on the path (±half width).
     // algn=in keeps the outer edge on the path (grow 0) and shrinks fill by the
     // full stroke width so the ring stays inside. Measured vs Slide.Export.
-    let half = if oval.stroke.is_none() {
-        0
+    // Official Slide.Export @96 (t556u): ctr 1px ring sits on the path pixel
+    // (xmin=path), 2px ring is path-1..path. That is outer=floor(s/2) and
+    // inner=ceil(s/2). ceil/floor swapped made 1px land one device px outside.
+    // round(s/2) for both still collapses 1px and 2px to the same 2px ring.
+    let (outset, inset) = if oval.stroke.is_none() {
+        (0, 0)
     } else if oval.align_in {
         if grow {
-            0
+            (0, 0)
         } else {
-            oval.stroke_f.round().max(0.0) as i32
+            let s = oval.stroke_f.round().max(0.0) as i32;
+            (0, s)
         }
     } else {
-        (oval.stroke_f * 0.5).round().max(0.0) as i32
+        let s = oval.stroke_f.max(0.0);
+        ((s * 0.5).floor() as i32, (s * 0.5).ceil() as i32)
     };
+    let half = if grow { outset } else { inset };
     let left = oval.x.round() as i32;
     let top = oval.y.round() as i32;
     let right = (oval.x + oval.w).round() as i32;
@@ -843,8 +850,19 @@ fn ellipse_device_box(oval: &Oval, grow: bool) -> Option<(i32, i32, i32, i32)> {
     } else {
         (left + half, top + half, right - half, bottom - half)
     };
-    let w = right - left;
-    let h = bottom - top;
+    // Official 96dpi hollow 1px (t556u/t557u): outer ink reaches path right/bottom
+    // (480/336 when path is 96+384). Coverage FillEllipse with w=right-left paints
+    // only to right-1. For ctr 1px outset=0 that undershoots by 1 on +x/+y while
+    // left/top already match. 2px outset>=1 already lands xmax=path via right+outset
+    // exclusive math — do not add another +1 there. Inner hole needs the same +1
+    // so the ring stays 1px (outer 480 / inner 479), not 2px.
+    let edge_pad = if oval.stroke.is_some() && !oval.align_in && outset == 0 && inset > 0 {
+        1
+    } else {
+        0
+    };
+    let w = right - left + edge_pad;
+    let h = bottom - top + edge_pad;
     (w > 0 && h > 0).then_some((left, top, w, h))
 }
 
@@ -942,6 +960,19 @@ fn paint_translucent_stroked_ellipse(
     let Some(inner) = ellipse_coverage(ix, iy, iw, ih) else {
         return false;
     };
+    // Official 96dpi hollow 1px (t560u): GDI FillEllipse AA matches cardinals
+    // but is too dark on diagonal normals. Soften by diag^2 of the ellipse
+    // gradient; 2px+ and algn=in unchanged.
+    let soften_diag = !oval.align_in
+        && oval.stroke.is_some()
+        && oval.stroke_f > 0.5
+        && oval.stroke_f < 1.5;
+    let (ecx, ecy, erx, ery) = (
+        oval.x + oval.w * 0.5,
+        oval.y + oval.h * 0.5,
+        oval.w * 0.5,
+        oval.h * 0.5,
+    );
     for ly in 0..outer.h {
         for lx in 0..outer.w {
             let px = outer.x + lx;
@@ -952,13 +983,43 @@ fn paint_translucent_stroked_ellipse(
                 let cov = ((u16::from(fill_cov) * u16::from(oval.fill.alpha) + 127) / 255) as u8;
                 blend(rgb, width, height, px, py, oval.fill.color, cov);
             }
-            let stroke_cov = grown.saturating_sub(fill_cov);
+            let mut stroke_cov = grown.saturating_sub(fill_cov);
+            if soften_diag && stroke_cov > 0 && erx > 0.0 && ery > 0.0 {
+                stroke_cov = soften_ellipse_diag_cov(stroke_cov, px, py, ecx, ecy, erx, ery);
+            }
             if stroke_cov > 0 {
                 blend(rgb, width, height, px, py, stroke, stroke_cov);
             }
         }
     }
     true
+}
+
+/// Scale 1px ellipse stroke coverage down on diagonal normals (t560u).
+/// diag=0 at cardinals (unchanged), 1 at 45°; factor K=0.8 with diag^2.
+fn soften_ellipse_diag_cov(
+    cov: u8,
+    px: i32,
+    py: i32,
+    cx: f64,
+    cy: f64,
+    rx: f64,
+    ry: f64,
+) -> u8 {
+    const K: f64 = 0.8;
+    let dx = f64::from(px) + 0.5 - cx;
+    let dy = f64::from(py) + 0.5 - cy;
+    let gx = dx / (rx * rx);
+    let gy = dy / (ry * ry);
+    let mut a = gy.atan2(gx).abs() % std::f64::consts::PI;
+    if a > std::f64::consts::FRAC_PI_2 {
+        a = std::f64::consts::PI - a;
+    }
+    let diag = (1.0 - (a - std::f64::consts::FRAC_PI_4).abs() / std::f64::consts::FRAC_PI_4)
+        .clamp(0.0, 1.0);
+    let diag2 = diag * diag;
+    let scale = (1.0 - diag2) + diag2 * K;
+    (f64::from(cov) * scale).round().clamp(0.0, 255.0) as u8
 }
 
 struct EllipseCover {

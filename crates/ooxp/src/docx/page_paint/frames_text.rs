@@ -732,6 +732,7 @@ pub(super) enum MixedSeg {
         line_sz: u32,
         vert_align: VertAlign,
         char_spacing_twip: i64,
+        pair_kern: bool,
         w_scale_pct: u32,
         highlight: Option<[u8; 3]>,
         underline: UnderlineKind,
@@ -783,6 +784,11 @@ pub(super) enum MixedSeg {
         bold: bool,
         italic: bool,
     },
+    /// Official body separator / continuationSeparator rule (t584).
+    SepRule {
+        left_twip: i64,
+        width_twip: i64,
+    },
 }
 
 pub(super) const OMITTED_DEFAULT_TAB_TWIP: i64 = 420;
@@ -809,6 +815,23 @@ pub(super) fn parse_default_tab_stop(pkg: &Package, doc_part: &str) -> Result<i6
     Ok(n)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TabAlign {
+    Left,
+    Center,
+    Right,
+    Decimal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CustomTab {
+    pub(super) pos_twip: i64,
+    pub(super) align: TabAlign,
+    /// Official (t580 custom w:tabs): none|omit = no fill; heavy ≡ underscore;
+    /// dot|hyphen|underscore|middleDot pack glyphs like ptab (t573).
+    pub(super) leader: super::story_build::PtabLeader,
+}
+
 pub(super) fn next_tab_stop_twip(pos: i64, origin: i64, stop: i64) -> Result<i64, Error> {
     if stop <= 0 || pos < origin {
         return Err(unsupported());
@@ -817,50 +840,136 @@ pub(super) fn next_tab_stop_twip(pos: i64, origin: i64, stop: i64) -> Result<i64
     Ok(origin.saturating_add((rel / stop + 1).saturating_mul(stop)))
 }
 
+fn tab_align_left_twip(
+    stop_abs: i64,
+    align: TabAlign,
+    _seg: &str,
+    seg_w: i64,
+    prefix_w: i64,
+) -> i64 {
+    match align {
+        TabAlign::Left => stop_abs,
+        TabAlign::Center => stop_abs.saturating_sub(seg_w / 2),
+        TabAlign::Right => stop_abs.saturating_sub(seg_w),
+        // Official (t580): '.' left edge at stop; no '.' ⇒ right-align.
+        TabAlign::Decimal => stop_abs.saturating_sub(prefix_w),
+    }
+}
+
+fn decimal_prefix_twip(
+    seg: &str,
+    sz: u32,
+    fonts: &RunFonts,
+    dpi: RenderDpi,
+    bold: bool,
+    italic: bool,
+    seg_w: i64,
+) -> Result<i64, Error> {
+    match seg.find('.') {
+        Some(i) => typo_width_twip(&seg[..i], sz, fonts, dpi, bold, italic),
+        None => Ok(seg_w),
+    }
+}
+
+fn next_tab_x(
+    pos: i64,
+    origin: i64,
+    default_stop: i64,
+    custom: &[CustomTab],
+    seg: &str,
+    seg_w: i64,
+    prefix_w: i64,
+) -> Result<(i64, super::story_build::PtabLeader), Error> {
+    let mut best: Option<(i64, i64, super::story_build::PtabLeader)> = None;
+    for tab in custom {
+        let abs = origin.saturating_add(tab.pos_twip);
+        let aligned = tab_align_left_twip(abs, tab.align, seg, seg_w, prefix_w);
+        if aligned >= pos {
+            best = Some(match best {
+                None => (abs, aligned, tab.leader),
+                Some((babs, _, _)) if abs < babs => (abs, aligned, tab.leader),
+                Some(prev) => prev,
+            });
+        }
+    }
+    if let Some((_, aligned, leader)) = best {
+        return Ok((aligned, leader));
+    }
+    Ok((
+        next_tab_stop_twip(pos, origin, default_stop)?,
+        super::story_build::PtabLeader::None,
+    ))
+}
+
+/// Official ExportAsFixedFormat (t580): custom w:tabs left|center|right|decimal
+/// @pos from left margin; else defaultTabStop grid. Leading tabs OK;
+/// trailing/consecutive empty stay NI. center mid==stop; right edge==stop;
+/// left edge==stop; decimal '.' at stop (else right).
+/// Leader fill (t580): same glyph packing as ptab (t573) into [prev_end, seg_x);
+/// custom heavy ≡ underscore (not ptab heavy≡none).
 pub(super) fn tab_segments(
     text: &str,
     typo_left: i64,
     origin_left: i64,
     content_right: i64,
     stop: i64,
+    custom: &[CustomTab],
     sz: u32,
     fonts: &RunFonts,
     dpi: RenderDpi,
     bold: bool,
     italic: bool,
-) -> Result<Vec<(i64, String)>, Error> {
-    if text.starts_with('\t')
-        || text.ends_with('\t')
+) -> Result<(Vec<(i64, String)>, Vec<(i64, i64, super::story_build::PtabLeader)>), Error> {
+    if text.ends_with('\t')
         || text.contains('\n')
         || text.contains('\u{0c}')
         || text.contains('\u{0e}')
     {
         return Err(unsupported());
     }
+    let parts: Vec<&str> = text.split('\t').collect();
     let mut out = Vec::new();
+    let mut fills = Vec::new();
     let mut x = typo_left;
-    for (i, seg) in text.split('\t').enumerate() {
+    for (i, seg) in parts.iter().enumerate() {
         if i > 0 {
-            x = next_tab_stop_twip(x, origin_left, stop)?;
+            if seg.is_empty() {
+                // Consecutive tabs were not official-exported.
+                return Err(unsupported());
+            }
+            let w = typo_width_twip(seg, sz, fonts, dpi, bold, italic)?;
+            let prefix_w = decimal_prefix_twip(seg, sz, fonts, dpi, bold, italic, w)?;
+            let gap_start = x;
+            let (nx, leader) = next_tab_x(x, origin_left, stop, custom, seg, w, prefix_w)?;
+            x = nx;
             if x >= content_right {
                 return Err(unsupported());
             }
+            if x.saturating_add(w) > content_right {
+                return Err(unsupported());
+            }
+            if leader != super::story_build::PtabLeader::None && x > gap_start {
+                fills.push((gap_start, x, leader));
+            }
+            out.push((x, (*seg).to_string()));
+            x = x.saturating_add(w);
+            continue;
         }
+        // First segment: may be empty when the run starts with a tab.
         if seg.is_empty() {
-            // Consecutive / leading / trailing tabs were not official-exported.
-            return Err(unsupported());
+            continue;
         }
         let w = typo_width_twip(seg, sz, fonts, dpi, bold, italic)?;
         if x.saturating_add(w) > content_right {
             return Err(unsupported());
         }
-        out.push((x, seg.to_string()));
+        out.push((x, (*seg).to_string()));
         x = x.saturating_add(w);
     }
     if out.is_empty() {
         return Err(unsupported());
     }
-    Ok(out)
+    Ok((out, fills))
 }
 
 /// Official typo line advance for measured em marks grows by 4/13 of the
@@ -913,6 +1022,12 @@ pub(super) fn paint_run_bdr(
                 .saturating_add(sz.saturating_mul(2))
                 .saturating_add(60)
         }
+        RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave => {
+            let outer = (sz / 2).max(15);
+            bdr.space_twip
+                .saturating_add(sz)
+                .saturating_add(outer.saturating_mul(2))
+        }
         _ => bdr.space_twip.saturating_add(sz),
     };
     let outer_w = inner_w.saturating_add(pad.saturating_mul(2));
@@ -922,6 +1037,17 @@ pub(super) fn paint_run_bdr(
     // Concentric solid bands: (stroke_twip from outer). Equal-th double/triple
     // keep gap=th; SmallGap family uses thin=15 gap=15; MediumGap uses
     // thin=gap=sz/2; LargeGap uses thick=30 thin=15 gap=sz (w:sz sets gap).
+    // Official (t576): threeD* black/auto — per-side highlight/shadow (not a
+    // uniform concentric stroke color). Top+left outer get highlight for
+    // emboss; bottom+right outer get shadow. Engrave swaps.
+    if matches!(
+        bdr.kind,
+        RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave
+    ) {
+        let emboss = matches!(bdr.kind, RunBorderKind::ThreeDEmboss);
+        paint_threed_bdr_box(page, left, top, outer_w, outer_h, sz, emboss);
+        return;
+    }
     let thin_med = (sz / 2).max(1);
     let band: Option<(Vec<i64>, i64)> = match bdr.kind {
         RunBorderKind::Double => Some((vec![th, th], th)),
@@ -984,6 +1110,41 @@ pub(super) fn paint_run_bdr(
         color,
         cycle,
     );
+    // Official (t577): after the shifted main box, black L of thickness sz on
+    // the outer right and bottom (PDF filled rects; not text-shadow gray).
+    if bdr.shadow {
+        paint_run_bdr_shadow_l(page, left, top, outer_w, outer_h, th, color);
+    }
+}
+
+/// Official (t577) run-bdr shadow L: thickness=sz outside the main box on the
+/// right and bottom, including the bottom-right corner.
+fn paint_run_bdr_shadow_l(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    outer_w: i64,
+    outer_h: i64,
+    th: i64,
+    color: [u8; 3],
+) {
+    if th <= 0 || outer_w <= 0 || outer_h <= 0 {
+        return;
+    }
+    let right = left.saturating_add(outer_w);
+    let bottom = top.saturating_add(outer_h);
+    // Right strip: from main top to main bottom+th (covers corner height).
+    paint_run_bdr_v(
+        page,
+        right,
+        top,
+        th,
+        outer_h.saturating_add(th),
+        color,
+        None,
+    );
+    // Bottom strip: from main left to main right (corner already in right strip).
+    paint_run_bdr_h(page, left, bottom, outer_w, th, color, None);
 }
 
 fn paint_run_bdr_rect(
@@ -1037,7 +1198,59 @@ fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i
         | RunBorderKind::ThinThickThinMediumGap
         | RunBorderKind::ThinThickLargeGap
         | RunBorderKind::ThickThinLargeGap
-        | RunBorderKind::ThinThickThinLargeGap => None, // concentric solids above
+        | RunBorderKind::ThinThickThinLargeGap
+        | RunBorderKind::ThreeDEmboss
+        | RunBorderKind::ThreeDEngrave => None, // concentric / threeD above
+    }
+}
+
+
+/// Official (t576) threeDEmboss/Engrave on black/auto: outer band =
+/// max(15, sz/2), mid = sz; shades 192/96/0. Emboss: top/left outer highlight,
+/// bottom/right outer shadow; engrave swaps.
+fn paint_threed_bdr_box(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    outer_w: i64,
+    outer_h: i64,
+    sz: i64,
+    emboss: bool,
+) {
+    let outer = (sz / 2).max(15);
+    let mid_th = sz.max(1);
+    let light = [192u8, 192, 192];
+    let mid_c = [96u8, 96, 96];
+    let dark = [0u8, 0, 0];
+    let (top_cols, bot_cols) = if emboss {
+        ([light, mid_c, dark], [dark, mid_c, light])
+    } else {
+        ([dark, mid_c, light], [light, mid_c, dark])
+    };
+    let thicknesses = [outer, mid_th, outer];
+    // Top: grow +y from outer edge.
+    let mut y = top;
+    for i in 0..3 {
+        paint_run_bdr_h(page, left, y, outer_w, thicknesses[i], top_cols[i], None);
+        y = y.saturating_add(thicknesses[i]);
+    }
+    // Bottom: grow -y from outer bottom (paint outer band first at bottom).
+    let mut yb = top.saturating_add(outer_h);
+    for i in 0..3 {
+        yb = yb.saturating_sub(thicknesses[i]);
+        paint_run_bdr_h(page, left, yb, outer_w, thicknesses[i], bot_cols[i], None);
+    }
+    // Left: grow +x; same colors as top.
+    let mut x = left;
+    for i in 0..3 {
+        paint_run_bdr_v(page, x, top, thicknesses[i], outer_h, top_cols[i], None);
+        x = x.saturating_add(thicknesses[i]);
+    }
+    // Right: grow -x; same colors as bottom.
+    let mut xr = left.saturating_add(outer_w);
+    for i in 0..3 {
+        xr = xr.saturating_sub(thicknesses[i]);
+        paint_run_bdr_v(page, xr, top, thicknesses[i], outer_h, bot_cols[i], None);
     }
 }
 
@@ -1150,6 +1363,25 @@ pub(super) fn typo_rows_of_text(
 ) -> Result<Vec<String>, Error> {
     if line.text.contains('\u{0c}') || line.text.contains('\u{0e}') {
         return Err(unsupported());
+    }
+    if line.mid_ptab_jc.is_some() {
+        if line.text.contains('\t')
+            || line.text.contains('\n')
+            || line.text.contains('\u{0c}')
+            || line.text.contains('\u{0e}')
+            || line.char_spacing_twip != 0
+            || line.has_no_break_hyphen
+            || line.has_soft_hyphen
+            || line.vert_align != VertAlign::Baseline
+            || line.w_scale_pct != 100
+            || line.em != EmKind::None
+            || line.outline
+            || line.list_marker.is_some()
+            || line.frame.is_some()
+        {
+            return Err(unsupported());
+        }
+        return Ok(vec![line.text.clone()]);
     }
     if line.text.contains('\t') {
         if line.text.contains('\n') {
@@ -1296,7 +1528,7 @@ pub(super) fn place_text_row(
         // left Hello. frame / list / hyphen stay NI.
         return Err(unsupported());
     }
-    if (line.emboss || line.imprint)
+    if (line.emboss || line.imprint || line.shadow)
         && (line.outline
             || line.frame.is_some()
             || line.list_marker.is_some()
@@ -1308,10 +1540,13 @@ pub(super) fn place_text_row(
             || line.strike != StrikeKind::None
             || line.run_bdr.is_some())
     {
-        // Official emboss/imprint measured on plain left Hello only.
+        // Official emboss/imprint/shadow measured on plain left Hello only.
         return Err(unsupported());
     }
     if line.emboss && line.imprint {
+        return Err(unsupported());
+    }
+    if (line.emboss || line.imprint) && line.shadow {
         return Err(unsupported());
     }
     if !line.bar_tabs_twip.is_empty()
@@ -1371,12 +1606,17 @@ pub(super) fn place_text_row(
         )?;
         push_shd_fill(page, typo_left, y, tw.max(0), height, color);
     }
+    let bdr_shadow_shift = line
+        .run_bdr
+        .map(|b| if b.shadow { b.sz_twip.max(1) } else { 0 })
+        .unwrap_or(0);
     if let Some(bdr) = line.run_bdr {
         // Official: outer box = typo box inflated by 2*(space+sz), top-left at typo origin.
         // Height is the plain line advance (not em_dot_extra); em/ul marks may
         // ink slightly past the bottom like official Export.
         // Super/Sub + bdr: same body-origin height/y; width uses super_sz typo
         // (script shrink), not body typo width.
+        // Official (t577) shadow: main+typo origin shift +(sz,sz); L painted in paint_run_bdr.
         let height = line_advance_spaced(line.sz, line.line)?;
         let bdr_sz = if matches!(line.vert_align, VertAlign::Super | VertAlign::Sub) {
             let _ = vert_align_script_shift_twip(line.sz, line.vert_align)?;
@@ -1394,7 +1634,122 @@ pub(super) fn place_text_row(
             line.w_scale_pct,
             line.char_spacing_twip,
         )?;
-        paint_run_bdr(page, typo_left, y, tw.max(0), height, bdr);
+        paint_run_bdr(
+            page,
+            typo_left.saturating_add(bdr_shadow_shift),
+            y.saturating_add(bdr_shadow_shift),
+            tw.max(0),
+            height,
+            bdr,
+        );
+    }
+    if let Some(jc) = line.mid_ptab_jc {
+        // Official (t554): prefix at left; suffix center|right on the body box.
+        if line.outline
+            || line.frame.is_some()
+            || line.list_marker.is_some()
+            || line.has_no_break_hyphen
+            || line.has_soft_hyphen
+            || line.char_spacing_twip != 0
+            || line.vert_align != VertAlign::Baseline
+            || line.w_scale_pct != 100
+            || line.em != EmKind::None
+            || line.highlight.is_some()
+            || line.underline != UnderlineKind::None
+            || line.strike != StrikeKind::None
+            || line.run_bdr.is_some()
+            || line.emboss
+            || line.imprint
+            || line.shadow
+            || row.contains('\t')
+            || row.contains('\n')
+            || row.contains('\u{0c}')
+            || row.contains('\u{0e}')
+        {
+            return Err(unsupported());
+        }
+        match line.jc {
+            None | Some(AlignPara::Left) => {}
+            _ => return Err(unsupported()),
+        }
+        let mut bits = row.split(super::wrap_indent::PTAB_MID_MARK);
+        let prefix = bits.next().unwrap_or("");
+        let suffix = bits.next().ok_or_else(unsupported)?;
+        if bits.next().is_some() || prefix.is_empty() || suffix.is_empty() {
+            return Err(unsupported());
+        }
+        let mut prefix_left = typo_left;
+        let mut suffix_left = typo_left;
+        for (seg, seg_jc) in [
+            (prefix, None),
+            (suffix, Some(jc)),
+        ] {
+            let left_twip = align_text_left(
+                typo_left,
+                content_w,
+                seg,
+                line.sz,
+                &line.fonts,
+                dpi,
+                line.bold,
+                line.italic,
+                seg_jc,
+            )?;
+            if seg_jc.is_none() {
+                prefix_left = left_twip;
+            } else {
+                suffix_left = left_twip;
+            }
+            page.texts.push(TextLine {
+                text: seg.to_string(),
+                sz: line.sz,
+                left_twip,
+                top_twip: y,
+                body_w_twip: content_w,
+                fonts: line.fonts.clone(),
+                color: line.color,
+                bold: line.bold,
+                italic: line.italic,
+                super_script: false,
+                vert_align: VertAlign::Baseline,
+                body_sz: line.sz,
+                char_spacing_twip: 0,
+                pair_kern: line.pair_kern,
+                w_scale_pct: line.w_scale_pct,
+                underline: UnderlineKind::None,
+                underline_color: None,
+                strike: StrikeKind::None,
+                outline: false,
+                emboss: false,
+                imprint: false,
+                shadow: false,
+                justify: JustifyPaint::None,
+                justify_gap_twip: 0,
+                justify_rem: 0,
+                auto_space: line.auto_space,
+            });
+        }
+        let prefix_w = typo_width_run(
+            prefix,
+            line.sz,
+            &line.fonts,
+            dpi,
+            line.bold,
+            line.italic,
+            line.w_scale_pct,
+            0,
+        )?;
+        push_ptab_leader_fill(
+            page,
+            line,
+            y,
+            content_w,
+            dpi,
+            prefix_left.saturating_add(prefix_w),
+            suffix_left,
+            line.ptab_leader,
+        )?;
+        return Ok(());
     }
     if row.contains('\t') {
         if line.outline {
@@ -1415,12 +1770,13 @@ pub(super) fn place_text_row(
         {
             return Err(unsupported());
         }
-        let segs = tab_segments(
+        let (segs, leader_fills) = tab_segments(
             row,
             typo_left,
             origin_left,
             content_right,
             line.tab_stop_twip,
+            &line.custom_tabs,
             line.sz,
             &line.fonts,
             dpi,
@@ -1442,6 +1798,7 @@ pub(super) fn place_text_row(
                 vert_align: VertAlign::Baseline,
                 body_sz: line.sz,
                 char_spacing_twip: 0,
+                pair_kern: false,
                 w_scale_pct: line.w_scale_pct,
                 underline: UnderlineKind::None,
                 underline_color: None,
@@ -1452,11 +1809,15 @@ pub(super) fn place_text_row(
                 emboss: false,
 
                 imprint: false,
+                shadow: false,
                 justify: JustifyPaint::None,
                 justify_gap_twip: 0,
                 justify_rem: 0,
                 auto_space: line.auto_space,
             });
+        }
+        for (start, end, leader) in leader_fills {
+            push_ptab_leader_fill(page, line, y, content_w, dpi, start, end, leader)?;
         }
         return Ok(());
     }
@@ -1546,9 +1907,10 @@ pub(super) fn place_text_row(
         line.bold,
         line.italic,
         resolve_bidi_jc(line.jc, line.bidi),
-    )?;
+    )?
+    .saturating_add(bdr_shadow_shift);
     let (paint_sz, top_twip) = if line.vert_align == VertAlign::Baseline {
-        (line.sz, y)
+        (line.sz, y.saturating_add(bdr_shadow_shift))
     } else {
         let paint_sz = super_sz(line.sz);
         (
@@ -1562,17 +1924,37 @@ pub(super) fn place_text_row(
                 dpi,
                 line.bold,
                 line.italic,
-            )?,
+            )?
+            .saturating_add(bdr_shadow_shift),
         )
     };
     let measured = row.trim_end_matches(' ');
     let typo_w = if measured.is_empty() {
         0
+    } else if line.pair_kern {
+        typo_width_kerned_twip(measured, line.sz, &line.fonts, dpi, line.bold, line.italic)?
     } else {
         typo_width_twip(measured, line.sz, &line.fonts, dpi, line.bold, line.italic)?
     };
-    let (justify, justify_gap_twip, justify_rem) =
-        justify_plan(row, line.jc, last_typo, content_w, typo_w)?;
+    let (justify, justify_gap_twip, justify_rem) = if let Some(fit_w) = line.fit_text_twip {
+        // Official (t580): fitText val>0 expands equal inter-char gaps to fill
+        // val twips (Distribute). Natural width > val compresses via font scale
+        // → stay NI. Single-char (no gaps) ≡ omitted.
+        if typo_w > fit_w {
+            return Err(unsupported());
+        }
+        if line.char_spacing_twip != 0
+            || line.w_scale_pct != 100
+            || line.pair_kern
+            || line.bidi
+            || !matches!(line.jc.unwrap_or(AlignPara::Left), AlignPara::Left)
+        {
+            return Err(unsupported());
+        }
+        justify_plan(row, Some(AlignPara::Distribute), true, fit_w, typo_w)?
+    } else {
+        justify_plan(row, line.jc, last_typo, content_w, typo_w)?
+    };
     page.texts.push(TextLine {
         text: row.to_string(),
         sz: paint_sz,
@@ -1587,6 +1969,7 @@ pub(super) fn place_text_row(
         vert_align: line.vert_align,
         body_sz: line.sz,
         char_spacing_twip: line.char_spacing_twip,
+        pair_kern: line.pair_kern,
         w_scale_pct: line.w_scale_pct,
         underline: line.underline,
         underline_color: line.underline_color,
@@ -1594,14 +1977,109 @@ pub(super) fn place_text_row(
         outline: line.outline,
         emboss: line.emboss,
         imprint: line.imprint,
+        shadow: line.shadow,
         justify,
         justify_gap_twip,
         justify_rem,
         auto_space: line.auto_space,
     });
+    // Official leading ptab center|right + leader (t573): fill [body, text).
+    push_ptab_leader_fill(page, line, y, content_w, dpi, typo_left, left_twip, line.ptab_leader)?;
     if line.em != EmKind::None {
         place_em_marks(page, line, row, left_twip, y, content_w, dpi)?;
     }
+    Ok(())
+}
+
+
+fn ptab_leader_char(leader: super::story_build::PtabLeader) -> Option<char> {
+    use super::story_build::PtabLeader;
+    match leader {
+        PtabLeader::None => None,
+        PtabLeader::Dot => Some('.'),
+        PtabLeader::Hyphen => Some('-'),
+        PtabLeader::Underscore => Some('_'),
+        PtabLeader::MiddleDot => Some('\u{00b7}'),
+    }
+}
+
+/// Official (t573): pack leader glyphs at natural typo advances into [start, end).
+pub(super) fn push_ptab_leader_fill(
+    page: &mut Page,
+    line: &PendingText,
+    y: i64,
+    content_w: i64,
+    dpi: RenderDpi,
+    start_twip: i64,
+    end_twip: i64,
+    leader: super::story_build::PtabLeader,
+) -> Result<(), Error> {
+    let Some(ch) = ptab_leader_char(leader) else {
+        return Ok(());
+    };
+    if end_twip <= start_twip {
+        return Ok(());
+    }
+    if line.outline
+        || line.frame.is_some()
+        || line.list_marker.is_some()
+        || line.char_spacing_twip != 0
+        || line.vert_align != VertAlign::Baseline
+        || line.w_scale_pct != 100
+        || line.em != EmKind::None
+        || line.pair_kern
+    {
+        return Err(unsupported());
+    }
+    let one = ch.to_string();
+    let step = typo_width_run(
+        &one,
+        line.sz,
+        &line.fonts,
+        dpi,
+        line.bold,
+        line.italic,
+        100,
+        0,
+    )?;
+    if step <= 0 {
+        return Ok(());
+    }
+    let gap = end_twip.saturating_sub(start_twip);
+    let n = gap / step;
+    if n <= 0 {
+        return Ok(());
+    }
+    let n = usize::try_from(n).map_err(|_| unsupported())?;
+    let text: String = std::iter::repeat(ch).take(n).collect();
+    page.texts.push(TextLine {
+        text,
+        sz: line.sz,
+        left_twip: start_twip,
+        top_twip: y,
+        body_w_twip: content_w,
+        fonts: line.fonts.clone(),
+        color: line.color,
+        bold: line.bold,
+        italic: line.italic,
+        super_script: false,
+        vert_align: VertAlign::Baseline,
+        body_sz: line.sz,
+        char_spacing_twip: 0,
+        pair_kern: false,
+        w_scale_pct: 100,
+        underline: UnderlineKind::None,
+        underline_color: None,
+        strike: StrikeKind::None,
+        outline: false,
+        emboss: false,
+        imprint: false,
+        shadow: false,
+        justify: JustifyPaint::None,
+        justify_gap_twip: 0,
+        justify_rem: 0,
+        auto_space: line.auto_space,
+    });
     Ok(())
 }
 
@@ -1682,6 +2160,7 @@ pub(super) fn place_em_marks(
                 vert_align: VertAlign::Baseline,
                 body_sz: line.sz,
                 char_spacing_twip: 0,
+                pair_kern: false,
                 w_scale_pct: line.w_scale_pct,
                 underline: UnderlineKind::None,
                 underline_color: None,
@@ -1692,6 +2171,7 @@ pub(super) fn place_em_marks(
                 emboss: false,
 
                 imprint: false,
+                shadow: false,
                 justify: JustifyPaint::None,
                 justify_gap_twip: 0,
                 justify_rem: 0,
@@ -2239,6 +2719,24 @@ pub(super) fn typo_width_spaced(
     Ok(base.saturating_add(spacing_twip.saturating_mul(n)))
 }
 
+/// Official w:kern in 1..=sz: typo_width plus GetKerningPairs adjust (twips).
+pub(super) fn typo_width_kerned_twip(
+    text: &str,
+    sz: u32,
+    fonts: &RunFonts,
+    dpi: RenderDpi,
+    bold: bool,
+    italic: bool,
+) -> Result<i64, Error> {
+    if text.chars().any(is_east_asia_char) {
+        // Mixed EA + pair-kern was not official-exported.
+        return Err(unsupported());
+    }
+    let face = open_run_face(sz, dpi, &fonts.ascii, bold, italic)?;
+    let px = face.typo_width_kerned(text) + autospace_extra_px(text, sz, dpi, AutoSpace::default());
+    Ok((px * 1440.0 / dpi.get()).round() as i64)
+}
+
 pub(super) fn typo_width_run(
     text: &str,
     sz: u32,
@@ -2420,10 +2918,13 @@ pub(super) fn wrap_mixed_lines(
             } | InlinePart::Text {
                 imprint: true,
                 ..
+            } | InlinePart::Text {
+                shadow: true,
+                ..
             }
         )
     }) {
-        // Official emboss/imprint on Mixed packing was not measured.
+        // Official emboss/imprint/shadow on Mixed packing was not measured.
         return Err(unsupported());
     }
     if mixed.parts.iter().any(|part| {
@@ -2637,6 +3138,40 @@ pub(super) fn wrap_mixed_lines(
                 x = x.saturating_add(w);
                 height = height.max(h);
             }
+            InlinePart::SepRule { continuation } => {
+                // Official (t584): separator = SEP_WIDTH_TWIP; continuation =
+                // remaining content width (full body_w at line start).
+                let w = if *continuation {
+                    content_w.saturating_sub(x)
+                } else {
+                    SEP_WIDTH_TWIP
+                };
+                if w <= 0 {
+                    return Err(unsupported());
+                }
+                if !*continuation && w > content_w {
+                    return Err(unsupported());
+                }
+                if !*continuation && x > 0 && x.saturating_add(w) > content_w {
+                    flush(&mut lines, &mut segs, &mut x, &mut height);
+                }
+                let use_w = if *continuation {
+                    content_w.saturating_sub(x)
+                } else {
+                    w
+                };
+                if use_w <= 0 {
+                    return Err(unsupported());
+                }
+                segs.push(MixedSeg::SepRule {
+                    left_twip: left_base.saturating_add(x),
+                    width_twip: use_w,
+                });
+                x = x.saturating_add(use_w);
+                if let Ok(adv) = line_advance_twip(DEFAULT_SZ) {
+                    height = height.max(adv);
+                }
+            }
             InlinePart::NoteRef { .. } => return Err(unsupported()),
             InlinePart::Text {
                 text,
@@ -2649,6 +3184,7 @@ pub(super) fn wrap_mixed_lines(
                 line_sz,
                 vert_align,
                 char_spacing_twip,
+                pair_kern,
                 w_scale_pct,
                 highlight,
                 underline,
@@ -2722,6 +3258,7 @@ pub(super) fn wrap_mixed_lines(
                                 line_sz: *line_sz,
                                 vert_align: *vert_align,
                                 char_spacing_twip: *char_spacing_twip,
+                                pair_kern: *pair_kern,
                                 w_scale_pct: *w_scale_pct,
                                 highlight: *highlight,
                                 underline: *underline,
@@ -2797,6 +3334,7 @@ pub(super) fn place_mixed_line(
                 line_sz,
                 vert_align,
                 char_spacing_twip,
+                pair_kern,
                 w_scale_pct,
                 highlight,
                 underline,
@@ -2806,10 +3344,14 @@ pub(super) fn place_mixed_line(
                 run_bdr,
                 ..
             } => {
+                let bdr_shadow_shift = run_bdr
+                    .map(|b| if b.shadow { b.sz_twip.max(1) } else { 0 })
+                    .unwrap_or(0);
                 if let Some(bdr) = run_bdr {
                     // Official per-run bdr on mixed packing (e.g. Hi + bdr(Hello)):
                     // one box around that seg only; height = mixed line box
                     // (body advance on a short non-wrap line).
+                    // Official (t577) shadow: shift main+text by +(sz,sz); L in paint.
                     let tw = typo_width_run(
                         text,
                         *sz,
@@ -2820,7 +3362,14 @@ pub(super) fn place_mixed_line(
                         *w_scale_pct,
                         *char_spacing_twip,
                     )?;
-                    paint_run_bdr(page, *left_twip, top_twip, tw.max(0), line.height_twip, *bdr);
+                    paint_run_bdr(
+                        page,
+                        left_twip.saturating_add(bdr_shadow_shift),
+                        top_twip.saturating_add(bdr_shadow_shift),
+                        tw.max(0),
+                        line.height_twip,
+                        *bdr,
+                    );
                 }
                 if let Some(fill) = highlight {
                     let tw = typo_width_run(
@@ -2877,8 +3426,8 @@ pub(super) fn place_mixed_line(
                 page.texts.push(TextLine {
                     text: text.clone(),
                     sz: *sz,
-                    left_twip: *left_twip,
-                    top_twip: top,
+                    left_twip: left_twip.saturating_add(bdr_shadow_shift),
+                    top_twip: top.saturating_add(bdr_shadow_shift),
                     body_w_twip: *body_w_twip,
                     fonts: fonts.clone(),
                     color: *color,
@@ -2888,6 +3437,7 @@ pub(super) fn place_mixed_line(
                     vert_align: *vert_align,
                     body_sz: *line_sz,
                     char_spacing_twip: *char_spacing_twip,
+                    pair_kern: *pair_kern,
                     w_scale_pct: *w_scale_pct,
                     underline: *underline,
                     underline_color: *underline_color,
@@ -2895,6 +3445,7 @@ pub(super) fn place_mixed_line(
                     outline: *outline,
                     emboss: false,
                     imprint: false,
+                    shadow: false,
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,
@@ -2975,6 +3526,7 @@ pub(super) fn place_mixed_line(
                             vert_align: VertAlign::Baseline,
                             body_sz: g.sz,
                             char_spacing_twip: 0,
+                            pair_kern: false,
                             w_scale_pct: 100,
                             underline: UnderlineKind::None,
                             underline_color: None,
@@ -2985,6 +3537,7 @@ pub(super) fn place_mixed_line(
                             emboss: false,
 
                             imprint: false,
+                            shadow: false,
                             justify: JustifyPaint::None,
                             justify_gap_twip: 0,
                             justify_rem: 0,
@@ -3046,6 +3599,7 @@ pub(super) fn place_mixed_line(
                         vert_align: VertAlign::Baseline,
                         body_sz: *sz,
                         char_spacing_twip: 0,
+                        pair_kern: false,
                         w_scale_pct: 100,
                         underline: UnderlineKind::None,
                         underline_color: None,
@@ -3056,12 +3610,33 @@ pub(super) fn place_mixed_line(
                         emboss: false,
 
                         imprint: false,
+                        shadow: false,
                         justify: JustifyPaint::None,
                         justify_gap_twip: 0,
                         justify_rem: 0,
                         auto_space: line.auto_space,
                     });
                 }
+            }
+            MixedSeg::SepRule {
+                left_twip,
+                width_twip,
+            } => {
+                // Official (t584): BODY_SEP_TOP_TWIP below the line box top.
+                let adv = line_advance_twip(DEFAULT_SZ)?;
+                let line_top = top_twip
+                    .saturating_add(line.height_twip.saturating_sub(adv).max(0));
+                let rule_top = line_top.saturating_add(BODY_SEP_TOP_TWIP);
+                if rule_top < 0 {
+                    return Err(unsupported());
+                }
+                page.rules.push(RuleBlit {
+                    left_twip: *left_twip,
+                    top_twip: rule_top,
+                    width_twip: *width_twip,
+                    thickness_twip: SEP_THICKNESS_TWIP,
+                    color: [0, 0, 0],
+                });
             }
         }
     }

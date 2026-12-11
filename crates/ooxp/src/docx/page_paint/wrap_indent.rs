@@ -75,6 +75,12 @@ pub(super) fn mixed_segs_ascent(segs: &[MixedSeg]) -> i64 {
                 }
             }
             MixedSeg::Control { height_twip, .. } => ascent = ascent.max(*height_twip),
+            // Official (t584): separator-only lines keep default Calibri line box.
+            MixedSeg::SepRule { .. } => {
+                if let Ok(adv) = line_advance_twip(DEFAULT_SZ) {
+                    ascent = ascent.max((adv * 4) / 5);
+                }
+            }
         }
     }
     ascent
@@ -120,6 +126,12 @@ pub(super) fn mixed_segs_below(segs: &[MixedSeg]) -> i64 {
                 }
             }
             MixedSeg::Control { .. } => {}
+            MixedSeg::SepRule { .. } => {
+                if let Ok(adv) = line_advance_twip(DEFAULT_SZ) {
+                    let a = (adv * 4) / 5;
+                    below = below.max(adv.saturating_sub(a));
+                }
+            }
         }
     }
     below
@@ -395,7 +407,9 @@ pub(super) fn reject_unmeasured_bidi(line: &PendingText) -> Result<(), Error> {
         || line.frame.is_some()
         || line.pbdr.is_some()
         || line.list_marker.is_some()
-        || line.fonts.cs_on
+        // Official (t580): bidi + rtl (cs_on Times) on short Latin Hello packs
+        // to the RTL start edge in the cs face — same as bidi alone but Times.
+        // || line.fonts.cs_on  // unlocked when driven by rPr rtl
         || line.word_wrap_off
         || line.shd_fill.is_some()
         || line.highlight.is_some()
@@ -547,6 +561,7 @@ pub(super) fn place_list_marker(
         vert_align: VertAlign::Baseline,
         body_sz: line.sz,
         char_spacing_twip: 0,
+        pair_kern: false,
         w_scale_pct: 100,
         underline: UnderlineKind::None,
         underline_color: None,
@@ -557,6 +572,7 @@ pub(super) fn place_list_marker(
         emboss: false,
 
         imprint: false,
+        shadow: false,
         justify: JustifyPaint::None,
         justify_gap_twip: 0,
         justify_rem: 0,
@@ -681,6 +697,13 @@ pub(super) enum RunBorderKind {
     /// Official val=thinThickThinLargeGap: pad=space+2*sz+60; thin=15, gap=sz,
     /// thick=30, gap=sz, thin=15 (twip; measured extra_pad=60+sz).
     ThinThickThinLargeGap,
+    /// Official val=threeDEmboss (t576): pad=space+sz+2*max(15,sz/2); three
+    /// bands outer/mid/inner with mid=sz, outer=max(15,sz/2). Black/auto shades
+    /// 192/96/0; highlight on top+left outer, shadow on bottom+right outer.
+    ThreeDEmboss,
+    /// Official val=threeDEngrave (t576): same pad/bands as emboss with highlight
+    /// and shadow swapped.
+    ThreeDEngrave,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -693,7 +716,14 @@ pub(super) struct RunBorder {
     pub(super) sz_twip: i64,
     /// Official w:bdr val family (solid / dashed / dotted).
     pub(super) kind: RunBorderKind,
+    /// Official w:bdr shadow=1|true|on (t577): solid family only. Main box and
+    /// typo shift +(sz,sz); black L-strip of thickness sz on right+bottom.
+    pub(super) shadow: bool,
 }
+
+/// Official mid-run ptab (t554): splits prefix|suffix inside PendingText.text.
+/// Private-use mark so push_resolved_text control checks stay clean.
+pub(super) const PTAB_MID_MARK: char = '\u{E000}';
 
 #[derive(Clone)]
 pub(super) struct PendingText {
@@ -726,7 +756,16 @@ pub(super) struct PendingText {
     pub(super) shd_fill: Option<[u8; 3]>,
     pub(super) pbdr: Option<ParaBorders>,
     pub(super) tab_stop_twip: i64,
+    /// Official mid-run ptab center|right (t554). Leader fill uses ptab_leader.
+    pub(super) mid_ptab_jc: Option<AlignPara>,
+    /// Official ptab leader (t573): none skips fill; else natural-advance glyphs.
+    pub(super) ptab_leader: super::story_build::PtabLeader,
     pub(super) char_spacing_twip: i64,
+    /// Official w:kern in 1..=sz: GetKerningPairs pair advances.
+    pub(super) pair_kern: bool,
+    /// Official w:fitText val>0 twips: equal inter-char gaps fill this width.
+    /// None / Some(0) ≡ omitted. Compress (natural > val) stays NI at place.
+    pub(super) fit_text_twip: Option<i64>,
     pub(super) has_no_break_hyphen: bool,
     pub(super) has_soft_hyphen: bool,
     pub(super) vert_align: VertAlign,
@@ -739,8 +778,11 @@ pub(super) struct PendingText {
     pub(super) outline: bool,
     pub(super) emboss: bool,
     pub(super) imprint: bool,
+    pub(super) shadow: bool,
     /// Official w:tabs val=bar positions (twips from left margin).
     pub(super) bar_tabs_twip: Vec<i64>,
+    /// Official w:tabs left|center|right|decimal|num @pos (t580).
+    pub(super) custom_tabs: Vec<CustomTab>,
     /// Official w:bdr (non-nil). Outer box = typo box inflated by 2*(space+sz),
     /// top-left anchored at the typo origin (measured).
     pub(super) run_bdr: Option<RunBorder>,
@@ -816,6 +858,8 @@ pub(super) struct ParaFlow {
     pub(super) ilvl: u32,
     /// Official w:tabs val=bar @pos (twips). Drawn as 0.14pt black vertical rules.
     pub(super) bar_tabs_twip: Vec<i64>,
+    /// Official w:tabs left|center|right|decimal|num @pos (t580).
+    pub(super) custom_tabs: Vec<CustomTab>,
 }
 
 impl Default for ParaFlow {
@@ -846,6 +890,7 @@ impl Default for ParaFlow {
             num_id: None,
             ilvl: 0,
             bar_tabs_twip: Vec::new(),
+            custom_tabs: Vec::new(),
         }
     }
 }
@@ -1010,6 +1055,10 @@ pub(super) enum InlinePart {
         super_script: bool,
         line_sz: u32,
         char_spacing_twip: i64,
+        /// Official w:kern in 1..=sz: GetKerningPairs pair advances.
+        pair_kern: bool,
+        /// Official w:fitText val>0 twips; None ≡ omitted.
+        fit_text_twip: Option<i64>,
         has_no_break_hyphen: bool,
         has_soft_hyphen: bool,
         vert_align: VertAlign,
@@ -1022,6 +1071,7 @@ pub(super) enum InlinePart {
         outline: bool,
         emboss: bool,
         imprint: bool,
+        shadow: bool,
         run_bdr: Option<RunBorder>,
     },
     NoteRef {
@@ -1089,6 +1139,12 @@ pub(super) enum InlinePart {
         bold: bool,
         italic: bool,
     },
+    /// Official body `w:separator` / `w:continuationSeparator` (t584):
+    /// inline black rule. separator width = SEP_WIDTH_TWIP (2880);
+    /// continuationSeparator width = remaining content width on the line.
+    SepRule {
+        continuation: bool,
+    },
 }
 
 #[derive(Clone)]
@@ -1119,6 +1175,9 @@ pub(super) struct PendingTable {
     pub(super) margin_left: i64,
     pub(super) margin_bottom: i64,
     pub(super) margin_right: i64,
+    /// Official (t578/t579) tblCellSpacing type=dxa w (twip). None = omitted/nil/auto.
+    /// width +2w*(n_cols+1); height +(n_rows+1)*(2w+sz); content left +2w+sz/2.
+    pub(super) cell_spacing_dxa: Option<i64>,
     pub(super) rows: Vec<PendingRowBuild>,
     pub(super) fills: Vec<(usize, usize, usize, usize, [u8; 3])>,
     pub(super) borders: BorderSet,
@@ -1418,6 +1477,8 @@ pub(super) fn paragraph_kind(
             "proofErr" => ignore_proof_err(child)?,
             // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
             "permStart" => accept_perm_start_empty_edgrp(child)?,
+            // Official (t585): permEnd id ≡ omitted on Hello.
+            "permEnd" => accept_perm_end(child)?,
             _ => return Err(unsupported()),
         }
     }
@@ -1446,6 +1507,10 @@ pub(super) fn paragraph_kind(
     }
     let mut parts: Vec<InlinePart> = Vec::new();
     let mut floats: Vec<PendingFloat> = Vec::new();
+    let mut leading_ptab_jc: Option<AlignPara> = None;
+    let mut leading_ptab_leader = super::story_build::PtabLeader::None;
+    let mut mid_ptab_jc: Option<AlignPara> = None;
+    let mut mid_ptab_leader = super::story_build::PtabLeader::None;
     push_para_parts_with_fields(
         pkg,
         doc_part,
@@ -1456,8 +1521,41 @@ pub(super) fn paragraph_kind(
         field_ctx,
         &mut parts,
         &mut floats,
+        &mut leading_ptab_jc,
+        &mut leading_ptab_leader,
+        &mut mid_ptab_jc,
+        &mut mid_ptab_leader,
     )?;
+    if let Some(jc) = leading_ptab_jc {
+        // Official (t552): leading ptab center|right ≡ paragraph jc on Hello.
+        match flow.jc {
+            None | Some(AlignPara::Left) => flow.jc = Some(jc),
+            Some(prev) if prev == jc => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    if mid_ptab_jc.is_some() {
+        // Official (t554): mid-run ptab measured on left/default jc only.
+        match flow.jc {
+            None | Some(AlignPara::Left) => {}
+            _ => return Err(unsupported()),
+        }
+    }
     merge_adjacent_plain_text(&mut parts);
+    if mid_ptab_jc.is_some() {
+        // Official mid-run: single plain Text with exactly one mark.
+        match parts.as_slice() {
+            [InlinePart::Text { text, .. }]
+                if text.matches(PTAB_MID_MARK).count() == 1
+                    && !text.starts_with(PTAB_MID_MARK)
+                    && !text.ends_with(PTAB_MID_MARK)
+                    && !text.contains('\t')
+                    && !text.contains('\n')
+                    && !text.contains('\u{0c}')
+                    && !text.contains('\u{0e}') => {}
+            _ => return Err(unsupported()),
+        }
+    }
     let mut trailing_column_empty_adv = None;
     if let Some(adv) = trailing_column_break_run_adv(&parts, flow.line)? {
         // Official mixed-sz evidence is a single preceding Text run
@@ -1491,7 +1589,8 @@ pub(super) fn paragraph_kind(
         | InlinePart::CommentStart { .. }
         | InlinePart::CommentEnd { .. }
         | InlinePart::CommentRef { .. }
-        | InlinePart::Control { .. } => true,
+        | InlinePart::Control { .. }
+        | InlinePart::SepRule { .. } => true,
     });
     reject_unmeasured_ppr_noops(&flow, &parts, indent)?;
     if parts.is_empty() {
@@ -1523,6 +1622,7 @@ pub(super) fn paragraph_kind(
                     | InlinePart::CommentEnd { .. }
                     | InlinePart::CommentRef { .. }
                     | InlinePart::Control { .. }
+                    | InlinePart::SepRule { .. }
             )
         })
         && !matches!(
@@ -1562,6 +1662,8 @@ pub(super) fn paragraph_kind(
         }
         if let Some(InlinePart::Text {
             char_spacing_twip,
+            pair_kern,
+            fit_text_twip,
             has_no_break_hyphen,
             has_soft_hyphen,
             vert_align,
@@ -1571,6 +1673,8 @@ pub(super) fn paragraph_kind(
         }) = parts.first()
         {
             if *char_spacing_twip != 0
+                || *pair_kern
+                || fit_text_twip.is_some()
                 || *has_no_break_hyphen
                 || *has_soft_hyphen
                 || *vert_align != VertAlign::Baseline
@@ -1617,6 +1721,8 @@ pub(super) fn paragraph_kind(
                 sz_set,
                 fonts_set,
                 char_spacing_twip,
+                pair_kern,
+                fit_text_twip,
                 has_no_break_hyphen,
                 has_soft_hyphen,
                 line_sz,
@@ -1630,10 +1736,11 @@ pub(super) fn paragraph_kind(
                 outline,
                 emboss,
                 imprint,
+                shadow,
                 run_bdr,
                 ..
             } => {
-                if (em != EmKind::None || outline || emboss || imprint || fonts.cs_on) && !floats.is_empty() {
+                if (em != EmKind::None || outline || emboss || imprint || shadow || fonts.cs_on) && !floats.is_empty() {
                     // Official em=dot, outline, emboss/imprint, or w:cs plus float wrap was not measured.
                     return Err(unsupported());
                 }
@@ -1646,6 +1753,7 @@ pub(super) fn paragraph_kind(
                         || outline
                         || emboss
                         || imprint
+                        || shadow
                         || !floats.is_empty()
                         || highlight.is_some()
                         || underline != UnderlineKind::None
@@ -1673,7 +1781,7 @@ pub(super) fn paragraph_kind(
                         &flow,
                         &fonts,
                     )?);
-                    if em != EmKind::None || outline || emboss || imprint || fonts.cs_on {
+                    if em != EmKind::None || outline || emboss || imprint || shadow || fonts.cs_on {
                         // Official em=dot, outline, emboss/imprint, or w:cs plus numbering was not measured.
                         return Err(unsupported());
                     }
@@ -1707,8 +1815,16 @@ pub(super) fn paragraph_kind(
                     pbdr: flow.pbdr,
                     frame: flow.frame,
                     tab_stop_twip: parse_default_tab_stop(pkg, doc_part)?,
+                    mid_ptab_jc,
+                    ptab_leader: if mid_ptab_jc.is_some() {
+                        mid_ptab_leader
+                    } else {
+                        leading_ptab_leader
+                    },
                     super_script: false,
                     char_spacing_twip,
+                    pair_kern,
+                    fit_text_twip,
                     has_no_break_hyphen,
                     has_soft_hyphen,
                     vert_align,
@@ -1721,7 +1837,9 @@ pub(super) fn paragraph_kind(
                     outline,
                     emboss,
                     imprint,
+                    shadow,
                     bar_tabs_twip: flow.bar_tabs_twip.clone(),
+                    custom_tabs: flow.custom_tabs.clone(),
                     run_bdr,
                     word_wrap_off: flow.word_wrap_off,
                     auto_space: flow.auto_space,
@@ -1763,7 +1881,8 @@ pub(super) fn paragraph_kind(
             | InlinePart::CommentStart { .. }
             | InlinePart::CommentEnd { .. }
             | InlinePart::CommentRef { .. }
-            | InlinePart::Control { .. } => return Err(unsupported()),
+            | InlinePart::Control { .. }
+            | InlinePart::SepRule { .. } => return Err(unsupported()),
         };
         return attach_para_bookmarks(
             StoryItem {
@@ -1810,6 +1929,8 @@ pub(super) fn paragraph_kind(
             part,
             InlinePart::Text {
                 char_spacing_twip,
+                pair_kern,
+                fit_text_twip: None,
                 w_scale_pct,
                 highlight,
                 underline,
@@ -1861,6 +1982,8 @@ pub(super) fn paragraph_kind(
             InlinePart::Text {
                 w_scale_pct,
                 char_spacing_twip,
+                pair_kern,
+                fit_text_twip: None,
                 ..
             } if *w_scale_pct != 100 && *char_spacing_twip != 0
         )
@@ -1931,6 +2054,9 @@ pub(super) struct FieldCtx {
     pub(super) page_no: i64,
     pub(super) num_pages: i64,
     pub(super) section_pages: i64,
+    /// Official sectPr pgNumType/@fmt for PAGE / w:pgNum only.
+    /// NUMPAGES / SECTIONPAGES / PAGEREF stay decimal (t581).
+    pub(super) page_num_fmt: String,
     pub(super) bookmark_pages: std::collections::HashMap<String, i64>,
     pub(super) bookmark_texts: std::collections::HashMap<String, String>,
     pub(super) bookmarks_ready: bool,
@@ -1941,6 +2067,7 @@ pub(super) fn field_ctx_at(
     page_start: i64,
     num_pages: i64,
     section_pages: i64,
+    page_num_fmt: &str,
     bookmark_pages: &std::collections::HashMap<String, i64>,
     bookmark_texts: &std::collections::HashMap<String, String>,
     bookmarks_ready: bool,
@@ -1950,10 +2077,251 @@ pub(super) fn field_ctx_at(
         page_no: page_start.saturating_add(index),
         num_pages,
         section_pages,
+        page_num_fmt: page_num_fmt.to_string(),
         bookmark_pages: bookmark_pages.clone(),
         bookmark_texts: bookmark_texts.clone(),
         bookmarks_ready,
     })
+}
+
+/// Official ExportAsFixedFormat (t581/t583): PAGE / w:pgNum follow pgNumType/@fmt
+/// for decimal|bullet|hex|lowerRoman|upperRoman|lowerLetter|upperLetter|chicago
+/// plus ordinal|cardinalText|ordinalText|numberInDash|russianLower|russianUpper.
+/// bullet|hex ≡ decimal. NUMPAGES ignores fmt (always decimal). Without PAGE/pgNum
+/// every measured fmt is a zero-px parse no-op.
+pub(super) fn page_num_fmt_canonical(fmt: &str) -> Option<&'static str> {
+    Some(match fmt {
+        "decimal" | "bullet" | "hex" => "decimal",
+        "lowerRoman" => "lowerRoman",
+        "upperRoman" => "upperRoman",
+        "lowerLetter" => "lowerLetter",
+        "upperLetter" => "upperLetter",
+        "chicago" => "chicago",
+        "ordinal" => "ordinal",
+        "cardinalText" => "cardinalText",
+        "ordinalText" => "ordinalText",
+        "numberInDash" => "numberInDash",
+        "russianLower" => "russianLower",
+        "russianUpper" => "russianUpper",
+        _ => return None,
+    })
+}
+
+pub(super) fn format_page_number(n: i64, fmt: &str) -> Result<String, Error> {
+    if n < 1 {
+        return Err(unsupported());
+    }
+    let n = u32::try_from(n).map_err(|_| unsupported())?;
+    let fmt = page_num_fmt_canonical(fmt).ok_or_else(unsupported)?;
+    match fmt {
+        "ordinal" => Ok(format_english_ordinal_suffix(n)),
+        "cardinalText" => to_english_cardinal(n).ok_or_else(unsupported),
+        "ordinalText" => to_english_ordinal_text(n).ok_or_else(unsupported),
+        "numberInDash" => Ok(format!("- {n} -")),
+        "russianLower" => to_russian_letters(n, false).ok_or_else(unsupported),
+        "russianUpper" => to_russian_letters(n, true).ok_or_else(unsupported),
+        other => format_note_number(n, other),
+    }
+}
+
+/// Official (t583): 1st/2nd/3rd/4th; 11/12/13 → th; 21st/22nd/23rd.
+pub(super) fn format_english_ordinal_suffix(n: u32) -> String {
+    let mod100 = n % 100;
+    let suffix = if matches!(mod100, 11 | 12 | 13) {
+        "th"
+    } else {
+        match n % 10 {
+            1 => "st",
+            2 => "nd",
+            3 => "rd",
+            _ => "th",
+        }
+    };
+    format!("{n}{suffix}")
+}
+
+/// Official PAGE russian* alphabet: 29 letters, no ё/й/ъ/ь. Same width stacking
+/// as Latin letters (а..я, then аа..яя, …).
+const RUSSIAN_LETTERS: &str = "абвгдежзиклмнопрстуфхцчшщыэюя";
+
+pub(super) fn to_russian_letters(n: u32, upper: bool) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    let alphabet: Vec<char> = RUSSIAN_LETTERS.chars().collect();
+    let base = alphabet.len() as u64;
+    let remaining = u64::from(n);
+    let mut width = 1u32;
+    let mut first = 1u64;
+    loop {
+        let last = first + base - 1;
+        if remaining <= last {
+            let idx = (remaining - first) as usize;
+            let ch = alphabet[idx];
+            let out: String = std::iter::repeat_n(ch, width as usize).collect();
+            return Some(if upper {
+                out.to_uppercase()
+            } else {
+                out
+            });
+        }
+        first = last + 1;
+        width = width.saturating_add(1);
+    }
+}
+
+const EN_ONES: [&str; 10] = [
+    "", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+];
+const EN_TEENS: [&str; 10] = [
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+];
+const EN_TENS: [&str; 10] = [
+    "",
+    "",
+    "twenty",
+    "thirty",
+    "forty",
+    "fifty",
+    "sixty",
+    "seventy",
+    "eighty",
+    "ninety",
+];
+const EN_ORD_ONES: [&str; 10] = [
+    "",
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+];
+const EN_ORD_TEENS: [&str; 10] = [
+    "tenth",
+    "eleventh",
+    "twelfth",
+    "thirteenth",
+    "fourteenth",
+    "fifteenth",
+    "sixteenth",
+    "seventeenth",
+    "eighteenth",
+    "nineteenth",
+];
+const EN_ORD_TENS: [&str; 10] = [
+    "",
+    "",
+    "twentieth",
+    "thirtieth",
+    "fortieth",
+    "fiftieth",
+    "sixtieth",
+    "seventieth",
+    "eightieth",
+    "ninetieth",
+];
+
+fn english_under_100(n: u32, ordinal: bool) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    if n < 10 {
+        return Some(if ordinal {
+            EN_ORD_ONES[n as usize].to_string()
+        } else {
+            EN_ONES[n as usize].to_string()
+        });
+    }
+    if n < 20 {
+        return Some(if ordinal {
+            EN_ORD_TEENS[(n - 10) as usize].to_string()
+        } else {
+            EN_TEENS[(n - 10) as usize].to_string()
+        });
+    }
+    let tens = (n / 10) as usize;
+    let ones = (n % 10) as usize;
+    if ones == 0 {
+        return Some(if ordinal {
+            EN_ORD_TENS[tens].to_string()
+        } else {
+            EN_TENS[tens].to_string()
+        });
+    }
+    let head = EN_TENS[tens];
+    let tail = if ordinal {
+        EN_ORD_ONES[ones]
+    } else {
+        EN_ONES[ones]
+    };
+    Some(format!("{head}-{tail}"))
+}
+
+fn english_under_1000(n: u32, ordinal: bool) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    if n < 100 {
+        return english_under_100(n, ordinal);
+    }
+    let hundreds = n / 100;
+    let rem = n % 100;
+    let head = format!("{} hundred", EN_ONES[hundreds as usize]);
+    if rem == 0 {
+        return Some(if ordinal {
+            format!("{head}th")
+        } else {
+            head
+        });
+    }
+    let tail = english_under_100(rem, ordinal)?;
+    // Official (t583): no "and" between hundred and remainder.
+    Some(format!("{head} {tail}"))
+}
+
+/// Official (t583) cardinalText: American words, no "and" (101 → one hundred one).
+pub(super) fn to_english_cardinal(n: u32) -> Option<String> {
+    english_cardinal_or_ordinal(n, false)
+}
+
+/// Official (t583) ordinalText: last unit ordinalized; exact hundred/thousand → …th.
+pub(super) fn to_english_ordinal_text(n: u32) -> Option<String> {
+    english_cardinal_or_ordinal(n, true)
+}
+
+fn english_cardinal_or_ordinal(n: u32, ordinal: bool) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    if n < 1000 {
+        return english_under_1000(n, ordinal);
+    }
+    // Measured through 10000; keep the same thousand grouping beyond that.
+    let thousands = n / 1000;
+    let rem = n % 1000;
+    let head = english_under_1000(thousands, false)?;
+    if rem == 0 {
+        return Some(if ordinal {
+            format!("{head} thousandth")
+        } else {
+            format!("{head} thousand")
+        });
+    }
+    let tail = english_under_1000(rem, ordinal)?;
+    Some(format!("{head} thousand {tail}"))
 }
 
 pub(super) fn parts_have_fields(parts: &[InlinePart]) -> bool {
@@ -2007,6 +2375,11 @@ pub(super) const SEP_WIDTH_TWIP: i64 = 2880;
 pub(super) const SEP_THICKNESS_TWIP: i64 = 15;
 pub(super) const SEP_GAP_BEFORE_TWIP: i64 = 120;
 pub(super) const SEP_GAP_AFTER_TWIP: i64 = 60;
+/// Official body `w:separator` / `w:continuationSeparator` (t584): rule top
+/// offset below the line box top on a default Calibri 11 pt body line.
+/// Locked @96 ExportAsFixedFormat: sep-alone rule at y=106 with margin-top
+/// y=96 → 10 px = 150 twip. Footnote `place_separator` keeps SEP_GAP_BEFORE.
+pub(super) const BODY_SEP_TOP_TWIP: i64 = 150;
 
 pub(super) fn super_sz(sz: u32) -> u32 {
     // Official typo: script size is floor(body_sz * 66 / 100) half-points, not
@@ -2156,7 +2529,9 @@ pub(super) fn parts_note_refs(parts: &[InlinePart]) -> Vec<(super::super::para::
     parts
         .iter()
         .filter_map(|part| match part {
-            InlinePart::NoteRef { kind, id, .. } => Some((*kind, id.clone())),
+            // Official (t583): empty-id footnoteRef/endnoteRef orphans are body
+            // marks (paint as "1"), not footnote/endnote hosts to place.
+            InlinePart::NoteRef { kind, id, .. } if !id.is_empty() => Some((*kind, id.clone())),
             _ => None,
         })
         .collect()
@@ -2745,11 +3120,12 @@ pub(super) fn place_note_def(
                     || text.outline
                     || text.emboss
                     || text.imprint
+                    || text.shadow
                     || !text.bar_tabs_twip.is_empty()
                     || text.fonts.cs_on
                     || text.bidi
                 {
-                    // Official em=dot, outline, emboss/imprint/bar, w:cs, or bidi in a footnote/endnote body was not measured.
+                    // Official em=dot, outline, emboss/imprint/shadow/bar, w:cs, or bidi in a footnote/endnote body was not measured.
                     return Err(unsupported());
                 }
                 *y = y.saturating_add(text.before_twip.max(0));
@@ -2770,6 +3146,7 @@ pub(super) fn place_note_def(
                     vert_align: VertAlign::Baseline,
                     body_sz: sz,
                     char_spacing_twip: 0,
+                    pair_kern: false,
                     w_scale_pct: text.w_scale_pct,
                     underline: UnderlineKind::None,
                     underline_color: None,
@@ -2780,6 +3157,7 @@ pub(super) fn place_note_def(
                     emboss: false,
 
                     imprint: false,
+                    shadow: false,
                     justify: JustifyPaint::None,
                     justify_gap_twip: 0,
                     justify_rem: 0,
@@ -2834,3 +3212,59 @@ pub(super) fn place_note_def(
     Ok(())
 }
 
+
+
+#[cfg(test)]
+mod page_num_fmt_tests {
+    use super::*;
+
+    #[test]
+    fn english_ordinal_suffix_matches_official() {
+        assert_eq!(format_english_ordinal_suffix(1), "1st");
+        assert_eq!(format_english_ordinal_suffix(2), "2nd");
+        assert_eq!(format_english_ordinal_suffix(3), "3rd");
+        assert_eq!(format_english_ordinal_suffix(4), "4th");
+        assert_eq!(format_english_ordinal_suffix(11), "11th");
+        assert_eq!(format_english_ordinal_suffix(12), "12th");
+        assert_eq!(format_english_ordinal_suffix(13), "13th");
+        assert_eq!(format_english_ordinal_suffix(21), "21st");
+        assert_eq!(format_english_ordinal_suffix(22), "22nd");
+        assert_eq!(format_english_ordinal_suffix(23), "23rd");
+        assert_eq!(format_english_ordinal_suffix(111), "111th");
+        assert_eq!(format_english_ordinal_suffix(112), "112th");
+        assert_eq!(format_english_ordinal_suffix(113), "113th");
+    }
+
+    #[test]
+    fn english_cardinal_and_ordinal_text_match_official() {
+        assert_eq!(to_english_cardinal(1).unwrap(), "one");
+        assert_eq!(to_english_cardinal(21).unwrap(), "twenty-one");
+        assert_eq!(to_english_cardinal(40).unwrap(), "forty");
+        assert_eq!(to_english_cardinal(101).unwrap(), "one hundred one");
+        assert_eq!(to_english_cardinal(1100).unwrap(), "one thousand one hundred");
+        assert_eq!(to_english_cardinal(10000).unwrap(), "ten thousand");
+        assert_eq!(to_english_ordinal_text(1).unwrap(), "first");
+        assert_eq!(to_english_ordinal_text(21).unwrap(), "twenty-first");
+        assert_eq!(to_english_ordinal_text(30).unwrap(), "thirtieth");
+        assert_eq!(to_english_ordinal_text(100).unwrap(), "one hundredth");
+        assert_eq!(to_english_ordinal_text(101).unwrap(), "one hundred first");
+        assert_eq!(to_english_ordinal_text(200).unwrap(), "two hundredth");
+        assert_eq!(to_english_ordinal_text(1100).unwrap(), "one thousand one hundredth");
+        assert_eq!(to_english_ordinal_text(1000).unwrap(), "one thousandth");
+    }
+
+    #[test]
+    fn russian_page_letters_skip_yo_short_i_hard_soft() {
+        assert_eq!(to_russian_letters(1, false).unwrap(), "а");
+        assert_eq!(to_russian_letters(10, false).unwrap(), "к");
+        assert_eq!(to_russian_letters(29, false).unwrap(), "я");
+        assert_eq!(to_russian_letters(30, false).unwrap(), "аа");
+        assert_eq!(to_russian_letters(100, false).unwrap(), "нннн");
+        assert_eq!(to_russian_letters(1, true).unwrap(), "А");
+        assert_eq!(to_russian_letters(26, true).unwrap(), "Ы");
+        assert_eq!(format_page_number(1, "numberInDash").unwrap(), "- 1 -");
+        assert_eq!(format_page_number(21, "numberInDash").unwrap(), "- 21 -");
+        assert_eq!(format_page_number(1, "ordinal").unwrap(), "1st");
+        assert_eq!(format_page_number(1, "russianLower").unwrap(), "а");
+    }
+}

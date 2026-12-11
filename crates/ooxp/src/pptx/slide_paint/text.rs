@@ -4,6 +4,30 @@ fn run_rpr(para: &Element) -> Option<&Element> {
         .child_by_local("rPr")
 }
 
+fn sp_prst(sp: &Element) -> Option<&str> {
+    sp.child_by_local("spPr")?
+        .child_by_local("prstGeom")?
+        .attr("prst")
+}
+
+/// OOXML presetShapeDefinitions `ellipse` text rect width:
+/// `il = wd2 * 29289 / 100000` → content width = w/√2.
+/// Official PowerPoint (t325/t544 seq badges): that width (minus bodyPr
+/// lIns/rIns) forces "01" to wrap; wrapped lines still use the full shape
+/// height minus tIns/bIns (centers ~32px apart inside the 58px badge), so
+/// only the horizontal inset from the preset rect is applied here.
+fn ellipse_text_box(x: i32, y: i32, w: i32, h: i32) -> Option<(i32, i32, i32, i32)> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let il = (i64::from(w) * 29_289) / 200_000;
+    let tw = i64::from(w).checked_sub(il.saturating_mul(2))?;
+    if tw <= 0 {
+        return None;
+    }
+    Some((x.checked_add(il as i32)?, y, tw as i32, h))
+}
+
 fn paint_tx(
     pkg: &Package,
     part: &str,
@@ -19,6 +43,14 @@ fn paint_tx(
 ) {
     let Some(tx) = sp.child_by_local("txBody") else {
         return;
+    };
+    let (x, y, w, h) = if sp_prst(sp) == Some("ellipse") {
+        match ellipse_text_box(x, y, w, h) {
+            Some(box_) => box_,
+            None => return,
+        }
+    } else {
+        (x, y, w, h)
     };
     let body = tx.child_by_local("bodyPr");
     let inset = |name: &str, default: i64| {
@@ -61,6 +93,28 @@ fn paint_tx(
     );
 }
 
+fn wrap_line_pieces(line: &TextLine, left: i32, right: i32, wrap_none: bool) -> Vec<String> {
+    let line_left = f64::from(left) + line.margin_left;
+    let line_w = (f64::from(right) - line_left).max(0.0);
+    let first_x = (line_left + line.first_indent).max(f64::from(left));
+    let left_align = line.align != "ctr" && line.align != "r";
+    let hang_bullet = left_align && !line.hang_bullet.is_empty() && first_x + 0.5 < line_left;
+    let first_w = if hang_bullet || !left_align {
+        line_w
+    } else {
+        (f64::from(right) - first_x).max(0.0)
+    };
+    if wrap_none {
+        vec![line.text.clone()]
+    } else if (first_w - line_w).abs() < 0.01 {
+        wrap_text(&line.text, line_w.max(1.0), |piece| piece_width(line, piece))
+    } else {
+        wrap_text_first(&line.text, first_w.max(1.0), line_w.max(1.0), |piece| {
+            piece_width(line, piece)
+        })
+    }
+}
+
 fn paint_text_block(
     lines: &[TextLine],
     left: i32,
@@ -81,45 +135,35 @@ fn paint_text_block(
     if inner_w <= 0 || inner_h <= 0 {
         return;
     }
-    let heights: Vec<f64> = lines.iter().map(line_em).collect();
-    let block: f64 = heights.iter().sum();
+    // Official ellipse badges (t544): wrap first, then vertical ctr/b use the
+    // wrapped line count * line_em. Counting only pre-wrap paras left "01"
+    // clipped after the ellipse text-rect forced a wrap.
+    let wrapped_lines: Vec<Vec<String>> = lines
+        .iter()
+        .map(|line| wrap_line_pieces(line, left, right, wrap_none))
+        .collect();
+    let mut block = 0.0;
+    for (line, wrapped) in lines.iter().zip(&wrapped_lines) {
+        let em = line_em(line);
+        let n = wrapped.len().max(1) as f64;
+        block += line.space_before + em * n + line.space_after;
+    }
     let mut cursor_y = match anchor {
         "ctr" => f64::from(top) + (f64::from(inner_h) - block) / 2.0,
         "b" => f64::from(bottom) - block,
         _ => f64::from(top),
     };
-    for (line, em) in lines.iter().zip(heights) {
+    for (line, wrapped) in lines.iter().zip(&wrapped_lines) {
+        let em = line_em(line);
         if em <= 0.0 && line.space_before <= 0.0 && line.space_after <= 0.0 {
             continue;
         }
         cursor_y += line.space_before;
         let line_left = f64::from(left) + line.margin_left;
         let line_w = (f64::from(right) - line_left).max(0.0);
-        // Official hanging typo: the first line is clamped so it does not
-        // start left of the text-box inset. With a negative indent and no
-        // marL, official is typo-identical to flush.
         let first_x = (line_left + line.first_indent).max(f64::from(left));
         let left_align = line.align != "ctr" && line.align != "r";
-        // Official buChar + hanging is not typo-prepend: the bullet is at
-        // the hang origin and the body is at marL, typo-identical to the
-        // same body with only that marL (including wrap).
         let hang_bullet = left_align && !line.hang_bullet.is_empty() && first_x + 0.5 < line_left;
-        let first_w = if hang_bullet || !left_align {
-            line_w
-        } else {
-            (f64::from(right) - first_x).max(0.0)
-        };
-        let wrapped = if wrap_none {
-            vec![line.text.clone()]
-        } else if (first_w - line_w).abs() < 0.01 {
-            wrap_text(&line.text, line_w.max(1.0), |piece| {
-                piece_width(line, piece)
-            })
-        } else {
-            wrap_text_first(&line.text, first_w.max(1.0), line_w.max(1.0), |piece| {
-                piece_width(line, piece)
-            })
-        };
         for (index, piece) in wrapped.iter().enumerate() {
             if index > 0 {
                 cursor_y += em;
