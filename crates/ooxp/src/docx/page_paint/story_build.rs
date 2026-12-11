@@ -450,6 +450,7 @@ pub(super) fn resolve_table(table: &PendingTable, ctx: &FieldCtx) -> Result<Pend
                 v_align: cell.v_align,
                 borders: cell.borders,
                 fit_text: cell.fit_text,
+                text_dir: cell.text_dir,
                 margin_top: cell.margin_top,
                 margin_left: cell.margin_left,
                 margin_bottom: cell.margin_bottom,

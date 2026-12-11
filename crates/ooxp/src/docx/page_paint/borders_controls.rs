@@ -757,6 +757,20 @@ pub(super) struct PendingRowBuild {
     pub(super) cells: Vec<PendingCellBuild>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CellTextDir {
+    /// Default / lrTb / lrTbV (horizontal).
+    LrTb,
+    /// btLr: Latin rotated +90° (bottom→top).
+    BtLr,
+    /// tbRl: Latin rotated -90° (top→bottom).
+    TbRl,
+    /// tbLrV: measured Latin "Hi" matches BtLr placement family (t600).
+    TbLrV,
+    /// tbRlV: measured Latin "Hi" matches TbRl placement family (t600).
+    TbRlV,
+}
+
 #[derive(Clone)]
 pub(super) struct PendingCellBuild {
     pub(super) fill: Option<[u8; 3]>,
@@ -768,6 +782,8 @@ pub(super) struct PendingCellBuild {
     pub(super) borders: Option<CellBorderSides>,
     /// Official tcFitText on/bare: equal inter-char gaps fill tcW−L−R borders.
     pub(super) fit_text: bool,
+    /// Official tcPr textDirection (t600): vertical dirs rotate short Latin.
+    pub(super) text_dir: CellTextDir,
     /// Per-side override of tblCellMar. None inherits table margin (default 0).
     /// Official (t550): tcMar left=108 ≡ tblCellMar left=108 Hello ink x;
     /// left=0 / empty / top|bottom|right-only 0 ≡ omitted.
@@ -963,6 +979,7 @@ pub(super) fn parse_plain_cell(
     let mut v_align = VAlign::Top;
     let mut borders = None;
     let mut fit_text = false;
+    let mut text_dir = CellTextDir::LrTb;
     let mut cell_margin_top: Option<i64> = None;
     let mut cell_margin_left: Option<i64> = None;
     let mut cell_margin_bottom: Option<i64> = None;
@@ -1053,20 +1070,25 @@ pub(super) fn parse_plain_cell(
                             fit_text = parse_on_off(p, true)?;
                         }
                         "textDirection" => {
-                            // Official (t580): lrTb and lrTbV on a short one-cell
-                            // Hello with exact row height are typo-identical (0-px).
-                            // tbRl/btLr/tbRlV/tbLrV paint vertical runs → stay NI.
+                            // Official (t580): lrTb/lrTbV ≡ horizontal no-op.
+                            // Official (t600): btLr/tbRl/tbLrV/tbRlV rotate short
+                            // Latin in a one-cell table (GDI ±90 escapement).
                             if p.element_children().next().is_some() {
                                 return Err(unsupported());
                             }
                             let mut seen = false;
                             for (name, value) in p.attrs.iter() {
-                                if local_of(name) != "val"
-                                    || seen
-                                    || !matches!(value.as_str(), "lrTb" | "lrTbV")
-                                {
+                                if local_of(name) != "val" || seen {
                                     return Err(unsupported());
                                 }
+                                text_dir = match value.as_str() {
+                                    "lrTb" | "lrTbV" => CellTextDir::LrTb,
+                                    "btLr" => CellTextDir::BtLr,
+                                    "tbRl" => CellTextDir::TbRl,
+                                    "tbLrV" => CellTextDir::TbLrV,
+                                    "tbRlV" => CellTextDir::TbRlV,
+                                    _ => return Err(unsupported()),
+                                };
                                 seen = true;
                             }
                             if !seen {
@@ -1163,6 +1185,7 @@ pub(super) fn parse_plain_cell(
         v_align,
         borders,
         fit_text,
+        text_dir,
         margin_top: cell_margin_top,
         margin_left: cell_margin_left,
         margin_bottom: cell_margin_bottom,

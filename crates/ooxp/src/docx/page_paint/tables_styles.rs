@@ -978,6 +978,23 @@ pub(super) fn cell_paras_height(
                 if line.bidi {
                     return Err(unsupported());
                 }
+                if !matches!(cell.text_dir, super::borders_controls::CellTextDir::LrTb) {
+                    // Vertical: row height ≥ typo advance (string width) and line box.
+                    let text_w = typo_width_twip(
+                        &line.text,
+                        line.sz,
+                        &line.fonts,
+                        dpi,
+                        line.bold,
+                        line.italic,
+                    )?;
+                    let box_h = cell_line_box_spaced(line.sz, line.line)?;
+                    height = height
+                        .saturating_add(line.before_twip.max(0))
+                        .saturating_add(text_w.max(box_h))
+                        .saturating_add(line.after_twip.max(0));
+                    continue;
+                }
                 let inner = inner_cell_width(col_w, table, cell, 0)?;
                 let (_, _, first_w, rest_w) = indent_boxes_of(line, 0, inner)?;
                 let rows = wrap_text_lines_var(
@@ -1195,6 +1212,91 @@ pub(super) fn mixed_line_cell_height(line: &MixedLine, spacing: LineSpacing) -> 
     Ok(h.max(1))
 }
 
+
+/// Official (t600): one-cell short Latin with tcPr textDirection vertical.
+/// PDF dirs: btLr = (0,-1) +90 left; tbRl/tbRlV = (0,+1) -90 right;
+/// tbLrV = (0,+1) -90 left. Column width ≡ sz (half-points→twip).
+fn place_cell_vertical_text(
+    page: &mut Page,
+    line: &PendingText,
+    origin: &PendingCellBuild,
+    cell_left: i64,
+    cell_top: i64,
+    cell_bottom: i64,
+    col_w: i64,
+    table: &PendingTable,
+    mar_l: i64,
+    mar_t: i64,
+    mar_b: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    use super::borders_controls::CellTextDir;
+    use super::export_layout::RotatedTextLine;
+    if origin.fit_text
+        || line.indent_twip != 0
+        || line.indent_first_delta != 0
+        || line.indent_right != 0
+        || line.char_spacing_twip != 0
+        || line.w_scale_pct != 100
+        || line.list_marker.is_some()
+        || line.outline
+        || line.underline != UnderlineKind::None
+        || line.strike != StrikeKind::None
+        || !matches!(line.jc.unwrap_or(AlignPara::Left), AlignPara::Left)
+    {
+        return Err(unsupported());
+    }
+    let inner = inner_cell_width(col_w, table, origin, 0)?;
+    let content_left = cell_left.saturating_add(mar_l);
+    let content_top = cell_top.saturating_add(mar_t);
+    let content_bottom = cell_bottom.saturating_sub(mar_b);
+    let content_h = content_bottom.saturating_sub(content_top);
+    if content_h <= 0 || inner <= 0 {
+        return Err(unsupported());
+    }
+    let text_w = typo_width_twip(
+        &line.text,
+        line.sz,
+        &line.fonts,
+        dpi,
+        line.bold,
+        line.italic,
+    )?;
+    // Official PDF column width ≡ font size (sz half-points → twip).
+    let em = i64::from(line.sz).saturating_mul(10);
+    if em <= 0 || text_w <= 0 {
+        return Err(unsupported());
+    }
+    let content_right = content_left.saturating_add(inner);
+    let (escapement, origin_left, origin_top) = match origin.text_dir {
+        CellTextDir::LrTb => return Err(unsupported()),
+        // +90: advance up. Typo top-left at bottom-left; ink extends right by em.
+        CellTextDir::BtLr => (90.0_f64, content_left, content_bottom),
+        // -90 left: typo top-left at left+em (column right edge); ink extends left.
+        CellTextDir::TbLrV => (
+            -90.0_f64,
+            content_left.saturating_add(em).min(content_right),
+            content_top,
+        ),
+        // -90 right: typo top-left at content right; ink extends left by em.
+        CellTextDir::TbRl | CellTextDir::TbRlV => (-90.0_f64, content_right, content_top),
+    };
+    let _ = content_h;
+    page.rotated_texts.push(RotatedTextLine {
+        text: line.text.clone(),
+        sz: line.sz,
+        origin_left_twip: origin_left,
+        origin_top_twip: origin_top,
+        body_w_twip: text_w.saturating_add(40),
+        fonts: line.fonts.clone(),
+        color: line.color,
+        bold: line.bold,
+        italic: line.italic,
+        escapement_deg: escapement,
+    });
+    Ok(())
+}
+
 pub(super) fn place_table_cells(
     table: &PendingTable,
     table_left: i64,
@@ -1273,6 +1375,38 @@ pub(super) fn place_table_cells(
                 CellPara::Text(line) => {
                     if line.bidi {
                         return Err(unsupported());
+                    }
+                    // Official (t600): tcPr textDirection btLr/tbRl/tb*V rotate
+                    // short single-line Latin; multi-line / fitText / complex stay NI.
+                    if !matches!(origin.text_dir, super::borders_controls::CellTextDir::LrTb) {
+                        place_cell_vertical_text(
+                            page,
+                            line,
+                            origin,
+                            cell_left,
+                            cell_top,
+                            cell_bottom,
+                            col_w,
+                            table,
+                            mar_l,
+                            mar_t,
+                            mar_b,
+                            dpi,
+                        )?;
+                        // vertical para consumes one line-box vertically via helper
+                        let tw = typo_width_twip(
+                            &line.text,
+                            line.sz,
+                            &line.fonts,
+                            dpi,
+                            line.bold,
+                            line.italic,
+                        )?;
+                        y = y
+                            .saturating_add(line.before_twip.max(0))
+                            .saturating_add(tw.max(cell_line_box_spaced(line.sz, line.line)?))
+                            .saturating_add(line.after_twip.max(0));
+                        continue;
                     }
                     if origin.fit_text {
                         // Official tcFitText measured on short left-aligned

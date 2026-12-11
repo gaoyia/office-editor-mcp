@@ -8320,3 +8320,28 @@ pub(super) fn demo_word_shd_stripe_cross_exports() {
         assert_ne!(rgb, plain_rgb, "para {val} should paint");
     }
 }
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_tc_text_direction_vertical_exports() {
+    // Official (t600): tcPr textDirection btLr/tbRl/tbLrV/tbRlV rotate short
+    // one-cell Latin via GDI ±90 escapement. Residuals vs official remain
+    // (~1–3px). lrTb/lrTbV stay horizontal no-ops (covered elsewhere).
+    let base = create_table("t600-tcdir-base", vec![vec!["Hi"]]);
+    let (_, _, horiz) = decode_png(&export(&base, "page:1").unwrap());
+    for val in ["btLr", "tbRl", "tbLrV", "tbRlV"] {
+        let src = create_table(&format!("t600-tcdir-{val}-src"), vec![vec!["Hi"]]);
+        let doc = rewrite_document_xml(&src, &format!("t600-tcdir-{val}"), |xml| {
+            xml.replacen(
+                "</w:tcPr>",
+                &format!(r#"<w:textDirection w:val="{val}"/></w:tcPr>"#),
+                1,
+            )
+        });
+        let (_, _, rgb) = decode_png(
+            &export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}")),
+        );
+        assert_ne!(rgb, horiz, "{val} should paint differently from horizontal Hi");
+    }
+}
