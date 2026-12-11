@@ -475,6 +475,8 @@ pub(super) fn layout_special_or_tab_with_floats(
 
                 outline: false,
                 outline_width_pt: 0.14,
+                outline_color: [0, 0, 0],
+                outline_fill_under: false,
                 outline_algn_inset: false,
                 outline_cmpd_dbl: false,
 
@@ -1557,6 +1559,8 @@ pub(super) fn place_table_cells(
                             strike: StrikeKind::None,
                             outline: false,
                             outline_width_pt: 0.14,
+                            outline_color: [0, 0, 0],
+                            outline_fill_under: false,
                             outline_algn_inset: false,
                             outline_cmpd_dbl: false,
                             emboss: false,
@@ -2567,6 +2571,8 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
     let mut em = EmKind::None;
     let mut outline = false;
     let mut outline_width_pt = 0.14_f64;
+    let mut outline_color = [0u8, 0, 0];
+    let mut outline_fill_under = false;
     let mut outline_algn_inset = false;
     let mut outline_cmpd_dbl = false;
     let mut emboss = false;
@@ -2601,6 +2607,8 @@ pub(super) fn parse_style_rpr(rpr: &Element, bits: &mut CellStyleBits) -> Result
         &mut em,
         &mut outline,
         &mut outline_width_pt,
+        &mut outline_color,
+        &mut outline_fill_under,
         &mut outline_algn_inset,
         &mut outline_cmpd_dbl,
         &mut emboss,

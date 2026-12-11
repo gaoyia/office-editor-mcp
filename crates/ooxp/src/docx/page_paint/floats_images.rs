@@ -661,6 +661,8 @@ pub(super) fn render_text_watermark(
     let mut em = EmKind::None;
     let mut outline = false;
     let mut outline_width_pt = 0.14_f64;
+    let mut outline_color = [0u8, 0, 0];
+    let mut outline_fill_under = false;
     let mut outline_algn_inset = false;
     let mut outline_cmpd_dbl = false;
     let mut emboss = false;
@@ -709,6 +711,8 @@ pub(super) fn render_text_watermark(
                                             &mut em,
                                             &mut outline,
                                             &mut outline_width_pt,
+                                            &mut outline_color,
+                                            &mut outline_fill_under,
                                             &mut outline_algn_inset,
                                             &mut outline_cmpd_dbl,
                                             &mut emboss,
@@ -759,6 +763,8 @@ pub(super) fn render_text_watermark(
                                             &mut em,
                                             &mut outline,
                                             &mut outline_width_pt,
+                                            &mut outline_color,
+                                            &mut outline_fill_under,
                                             &mut outline_algn_inset,
                                             &mut outline_cmpd_dbl,
                                             &mut emboss,
@@ -2575,6 +2581,8 @@ pub(super) fn push_pending_float_text(
 
         outline: false,
         outline_width_pt: 0.14,
+        outline_color: [0, 0, 0],
+        outline_fill_under: false,
         outline_algn_inset: false,
         outline_cmpd_dbl: false,
 

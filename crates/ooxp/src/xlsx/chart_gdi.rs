@@ -914,7 +914,10 @@ mod win {
             } else {
                 0.14
             };
-            let scale = 4i32;
+            // Classic stroked outline: 4x. Filled algn/cmpd rings need 8x so
+            // width/3 compound stripes still leave solid cores after box-filter
+            // (official XPS Fill Path shows cov=255 pixels; 4x left cmpd max~199).
+            let scale = if algn_inset || cmpd_dbl { 8i32 } else { 4i32 };
             // Pad grows with stroke so thick textOutline is not clipped.
             let width_f = width_pt as f32;
             let pad = (4.0 + width_f * self.dpi / 72.0 * 2.0).ceil() as i32 + 4;
@@ -972,8 +975,9 @@ mod win {
                     return false;
                 }
                 GdipSetStringFormatFlags(format, STRING_FORMAT_TYPO);
+                // FillModeWinding: widened outline rings must not cancel under Alternate.
                 let mut path = std::ptr::null_mut();
-                if GdipCreatePath(0, &mut path) != 0 || path.is_null() {
+                if GdipCreatePath(1, &mut path) != 0 || path.is_null() {
                     GdipDeleteStringFormat(format);
                     GdipDeleteFontFamily(family);
                     GdipDeleteGraphics(graphics);
@@ -1005,22 +1009,40 @@ mod win {
                     GdipSetPenLineJoin(pen, LINE_JOIN_ROUND);
                     GdipSetPenStartCap(pen, LINE_CAP_ROUND);
                     GdipSetPenEndCap(pen, LINE_CAP_ROUND);
-                    // Official DrawingML algn=in → stroke entirely inside the
-                    // glyph. GdipSetPenAlignment is not in the import lib on
-                    // this SDK, so approximate: double the center pen and
-                    // clip to the glyph path (outside half discarded ⇒ inset W).
+                    // Official XPS (t606 verify75): algn=in and cmpd=dbl export as
+                    // filled Path geometry (SolidColorBrush), not Stroke. Widen the
+                    // pen into a fillable ring and FillPath opaque black so coverage
+                    // hits 255 inside the band; fall back to DrawPath if widen fails.
                     if algn_inset {
                         GdipSetPenWidth(pen, pen_w * 2.0);
-                        GdipSetClipPath(graphics, path, COMBINE_MODE_INTERSECT);
                     }
-                    // Official cmpd=dbl → two equal stripes of width/3 with a
-                    // width/3 gap (same band split as shape LineCompound::Dbl).
-                    // Compound array pairs are [start,end] fractions of pen width.
                     if cmpd_dbl {
                         let compound: [f32; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
                         GdipSetPenCompoundArray(pen, compound.as_ptr(), 4);
                     }
-                    status = GdipDrawPath(graphics, pen, path);
+                    let mut used_fill = false;
+                    if algn_inset || cmpd_dbl {
+                        let mut fill_path = std::ptr::null_mut();
+                        if GdipClonePath(path, &mut fill_path) == 0 && !fill_path.is_null() {
+                            if GdipWidenPath(fill_path, pen, std::ptr::null_mut(), 0.25) == 0 {
+                                if algn_inset {
+                                    GdipSetClipPath(graphics, path, COMBINE_MODE_INTERSECT);
+                                }
+                                let mut brush = std::ptr::null_mut();
+                                if GdipCreateSolidFill(0xFF00_0000, &mut brush) == 0
+                                    && !brush.is_null()
+                                {
+                                    status = GdipFillPath(graphics, brush, fill_path);
+                                    GdipDeleteBrush(brush);
+                                    used_fill = status == 0;
+                                }
+                            }
+                            GdipDeletePath(fill_path);
+                        }
+                    }
+                    if !used_fill {
+                        status = GdipDrawPath(graphics, pen, path);
+                    }
                     GdipDeletePen(pen);
                 }
                 GdipDeletePath(path);
@@ -1713,6 +1735,13 @@ mod win {
         fn GdipSetPenWidth(pen: *mut c_void, width: f32) -> i32;
         fn GdipSetPenCompoundArray(pen: *mut c_void, dash: *const f32, count: i32) -> i32;
         fn GdipSetClipPath(graphics: *mut c_void, path: *mut c_void, combine_mode: i32) -> i32;
+        fn GdipClonePath(path: *mut c_void, clone: *mut *mut c_void) -> i32;
+        fn GdipWidenPath(
+            path: *mut c_void,
+            pen: *mut c_void,
+            matrix: *mut c_void,
+            flatness: f32,
+        ) -> i32;
         fn GdipDeletePen(pen: *mut c_void) -> i32;
         fn GdipTranslateWorldTransform(graphics: *mut c_void, dx: f32, dy: f32, order: i32) -> i32;
         fn GdipRotateWorldTransform(graphics: *mut c_void, angle: f32, order: i32) -> i32;
@@ -3696,11 +3725,17 @@ impl Face {
         top: f64,
         color: [u8; 3],
         width_pt: f64,
+        algn_inset: bool,
+        cmpd_dbl: bool,
         blend: impl FnMut(i32, i32, [u8; 3], u8),
     ) {
         match &self.inner {
-            FaceInner::Gdi(face) => face.draw_outline(text, x, top, color, width_pt, blend),
-            FaceInner::Soft(face) => face.draw_outline(text, x, top, color, width_pt, blend),
+            FaceInner::Gdi(face) => {
+                face.draw_outline(text, x, top, color, width_pt, algn_inset, cmpd_dbl, blend)
+            }
+            FaceInner::Soft(face) => {
+                face.draw_outline(text, x, top, color, width_pt, algn_inset, cmpd_dbl, blend)
+            }
         }
     }
 

@@ -388,8 +388,14 @@ pub(super) struct TextLine {
     pub(super) underline_color: Option<[u8; 3]>,
     pub(super) strike: StrikeKind,
     /// Official w:outline: 0.14 pt unfilled glyph stroke in the run color.
+    /// Official w14:textOutline: stroke in outline_color; fill stays `color`.
     pub(super) outline: bool,
     pub(super) outline_width_pt: f64,
+    /// Stroke color for outline (classic uses run color; textOutline uses solidFill).
+    pub(super) outline_color: [u8; 3],
+    /// Official XPS: textOutline paints run/textFill under the stroke (gap in
+    /// cmpd=dbl exposes fill). Classic w:outline stays hollow.
+    pub(super) outline_fill_under: bool,
     /// Official w14:textOutline algn="in": inset stroke (GDI+ PenAlignmentInset).
     pub(super) outline_algn_inset: bool,
     /// Official w14:textOutline cmpd="dbl": double compound stroke.

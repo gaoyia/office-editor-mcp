@@ -1039,6 +1039,8 @@ pub(super) fn parse_plain_rpr(
     em: &mut EmKind,
     outline: &mut bool,
     outline_width_pt: &mut f64,
+    outline_color: &mut [u8; 3],
+    outline_fill_under: &mut bool,
     outline_algn_inset: &mut bool,
     outline_cmpd_dbl: &mut bool,
     emboss: &mut bool,
@@ -2350,10 +2352,12 @@ pub(super) fn parse_plain_rpr(
                                 continue;
                             }
                             // 12700 EMU = 1 pt (DrawingML).
+                            // XPS: stroke uses outline solidFill; run/textFill stays
+                            // in `color` (default black) and is painted under stroke.
                             *outline = true;
+                            *outline_fill_under = true;
                             *outline_width_pt = (w_val as f64) / 12700.0;
-                            *color = rgb;
-                            *color_set = true;
+                            *outline_color = rgb;
                         }
                         "gradFill" => {
                             // Official (t605 XPS): textOutline gradFill paints a
@@ -2366,9 +2370,9 @@ pub(super) fn parse_plain_rpr(
                                 continue;
                             }
                             *outline = true;
+                            *outline_fill_under = true;
                             *outline_width_pt = (w_val as f64) / 12700.0;
-                            *color = rgb;
-                            *color_set = true;
+                            *outline_color = rgb;
                         }
                         // Official (t605 verify75): pattFill pct5 on textOutline
                         // ≈ no ink (3 light AA px). Unlock as white keep-advance
@@ -3370,6 +3374,8 @@ pub(super) fn place_comment_balloons(
 
                     outline: false,
                     outline_width_pt: 0.14,
+                    outline_color: [0, 0, 0],
+                    outline_fill_under: false,
                     outline_algn_inset: false,
                     outline_cmpd_dbl: false,
 
@@ -3410,6 +3416,8 @@ pub(super) fn place_comment_balloons(
 
                     outline: false,
                     outline_width_pt: 0.14,
+                    outline_color: [0, 0, 0],
+                    outline_fill_under: false,
                     outline_algn_inset: false,
                     outline_cmpd_dbl: false,
 
@@ -4011,7 +4019,23 @@ pub(super) fn paint_text(
                 };
                 let adv = face.typo_width(&buf) * scale_x;
                 if line.outline {
-                    face.draw_outline(&buf, x, y, line.color, line.outline_width_pt, line.outline_algn_inset, line.outline_cmpd_dbl, |px, py, color, cov| {
+                    let stroke = if line.outline_fill_under {
+                        line.outline_color
+                    } else {
+                        line.color
+                    };
+                    if line.outline_fill_under {
+                        // Official XPS: Path fill (run/textFill) under textOutline stroke.
+                        face.draw(&buf, x, y, line.color, |px, py, color, cov| {
+                            let sx = if (scale_x - 1.0).abs() < 1e-12 {
+                                px
+                            } else {
+                                (x + (f64::from(px) - x) * scale_x).round() as i32
+                            };
+                            blend(rgb, width, height, sx, py, color, cov);
+                        });
+                    }
+                    face.draw_outline(&buf, x, y, stroke, line.outline_width_pt, line.outline_algn_inset, line.outline_cmpd_dbl, |px, py, color, cov| {
                         let sx = if (scale_x - 1.0).abs() < 1e-12 {
                             px
                         } else {
@@ -4055,7 +4079,23 @@ pub(super) fn paint_text(
                 &ascii
             };
             if line.outline {
-                face.draw_outline(&buf, x, y, line.color, line.outline_width_pt, line.outline_algn_inset, line.outline_cmpd_dbl, |px, py, color, cov| {
+                let stroke = if line.outline_fill_under {
+                    line.outline_color
+                } else {
+                    line.color
+                };
+                if line.outline_fill_under {
+                    // Official XPS: Path fill (run/textFill) under textOutline stroke.
+                    face.draw(&buf, x, y, line.color, |px, py, color, cov| {
+                        let sx = if (scale_x - 1.0).abs() < 1e-12 {
+                            px
+                        } else {
+                            (x + (f64::from(px) - x) * scale_x).round() as i32
+                        };
+                        blend(rgb, width, height, sx, py, color, cov);
+                    });
+                }
+                face.draw_outline(&buf, x, y, stroke, line.outline_width_pt, line.outline_algn_inset, line.outline_cmpd_dbl, |px, py, color, cov| {
                     let sx = if (scale_x - 1.0).abs() < 1e-12 {
                         px
                     } else {
@@ -4127,14 +4167,31 @@ pub(super) fn paint_text(
         if line.outline {
             // Official outline+spacing (+ optional w:w): hollow glyphs at spaced
             // advances, with the same horizontal scale as filled w:w.
-            face.draw_outline(&s, xch, y, line.color, line.outline_width_pt, line.outline_algn_inset, line.outline_cmpd_dbl, |px, py, color, cov| {
-                let sx = if (scale_x - 1.0).abs() < 1e-12 {
-                    px
+            {
+                let stroke = if line.outline_fill_under {
+                    line.outline_color
                 } else {
-                    (xch + (f64::from(px) - xch) * scale_x).round() as i32
+                    line.color
                 };
-                blend(rgb, width, height, sx, py, color, cov);
-            });
+                if line.outline_fill_under {
+                    face.draw(&s, xch, y, line.color, |px, py, color, cov| {
+                        let sx = if (scale_x - 1.0).abs() < 1e-12 {
+                            px
+                        } else {
+                            (xch + (f64::from(px) - xch) * scale_x).round() as i32
+                        };
+                        blend(rgb, width, height, sx, py, color, cov);
+                    });
+                }
+                face.draw_outline(&s, xch, y, stroke, line.outline_width_pt, line.outline_algn_inset, line.outline_cmpd_dbl, |px, py, color, cov| {
+                    let sx = if (scale_x - 1.0).abs() < 1e-12 {
+                        px
+                    } else {
+                        (xch + (f64::from(px) - xch) * scale_x).round() as i32
+                    };
+                    blend(rgb, width, height, sx, py, color, cov);
+                });
+            }
         } else {
             paint_run_effect(
                 face,

@@ -569,6 +569,8 @@ pub(super) fn place_list_marker(
 
         outline: false,
         outline_width_pt: 0.14,
+        outline_color: [0, 0, 0],
+        outline_fill_under: false,
         outline_algn_inset: false,
         outline_cmpd_dbl: false,
 
@@ -791,6 +793,8 @@ pub(super) struct PendingText {
     pub(super) em: EmKind,
     pub(super) outline: bool,
     pub(super) outline_width_pt: f64,
+    pub(super) outline_color: [u8; 3],
+    pub(super) outline_fill_under: bool,
     pub(super) outline_algn_inset: bool,
     pub(super) outline_cmpd_dbl: bool,
     pub(super) emboss: bool,
@@ -1091,6 +1095,8 @@ pub(super) enum InlinePart {
         em: EmKind,
         outline: bool,
         outline_width_pt: f64,
+        outline_color: [u8; 3],
+        outline_fill_under: bool,
         outline_algn_inset: bool,
         outline_cmpd_dbl: bool,
         emboss: bool,
@@ -1761,6 +1767,8 @@ pub(super) fn paragraph_kind(
                 em,
                 outline,
                 outline_width_pt,
+                outline_color,
+                outline_fill_under,
                 outline_algn_inset,
                 outline_cmpd_dbl,
                 emboss,
@@ -1867,6 +1875,8 @@ pub(super) fn paragraph_kind(
                     em,
                     outline,
                     outline_width_pt,
+                    outline_color,
+                    outline_fill_under,
                     outline_algn_inset,
                     outline_cmpd_dbl,
                     emboss,
@@ -3197,6 +3207,8 @@ pub(super) fn place_note_def(
 
                     outline: false,
                     outline_width_pt: 0.14,
+                    outline_color: [0, 0, 0],
+                    outline_fill_under: false,
                     outline_algn_inset: false,
                     outline_cmpd_dbl: false,
 
