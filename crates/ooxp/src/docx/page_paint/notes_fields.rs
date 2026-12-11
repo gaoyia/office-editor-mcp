@@ -2453,8 +2453,12 @@ pub(super) fn parse_run_bdr(
 
 /// Official (t595) run threeD colors with a locked shade table.
 pub(super) fn threed_run_color_supported(color: [u8; 3]) -> bool {
+    // Official (t595): black/white + pure 0|255 channels.
+    // Official (t599): gray #808080 also uses light=color, mid=floor(c*107/255),
+    // dark=c/3 (same non-black path as pure channels).
     color == [0, 0, 0]
         || color == [255, 255, 255]
+        || color == [0x80, 0x80, 0x80]
         || color.iter().all(|&c| c == 0 || c == 255)
 }
 

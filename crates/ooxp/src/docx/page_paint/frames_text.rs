@@ -1229,11 +1229,12 @@ fn threed_run_shade_triplet(color: [u8; 3]) -> ([u8; 3], [u8; 3], [u8; 3]) {
     } else if color == [255, 255, 255] {
         ([255, 255, 255], [160, 160, 160], [128, 128, 128])
     } else {
-        // Pure 0|255 channels (t595).
+        // Pure 0|255 channels (t595) and gray #808080 (t599):
+        // mid = floor(c*107/255) — gray official mid≈53 not round 54.
         let mid = [
-            ((u16::from(color[0]) * 107 + 127) / 255) as u8,
-            ((u16::from(color[1]) * 107 + 127) / 255) as u8,
-            ((u16::from(color[2]) * 107 + 127) / 255) as u8,
+            (u16::from(color[0]) * 107 / 255) as u8,
+            (u16::from(color[1]) * 107 / 255) as u8,
+            (u16::from(color[2]) * 107 / 255) as u8,
         ];
         let dark = [color[0] / 3, color[1] / 3, color[2] / 3];
         (color, mid, dark)

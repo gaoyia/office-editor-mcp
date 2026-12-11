@@ -7006,7 +7006,9 @@ pub(super) fn demo_word_w14_shadow0_props3d_bevel_outline_nofill_exports() {
 #[test]
 pub(super) fn demo_word_threed_pure_color_exports() {
     // Official (t595): threeDEmboss/Engrave on pure 0|255-channel colors
-    // paint (FF0000/00FF00/0000FF/…); white and black also. Gray/pastel NI.
+    // paint (FF0000/00FF00/0000FF/…); white and black also.
+    // Official (t599): gray #808080 also paints (mid=floor(c*107/255)).
+    // Other grays/pastels stay NI.
     let src = create_text("t595-3d-src", "Hello");
     for (val, color) in [
         ("threeDEmboss", "FF0000"),
@@ -7014,6 +7016,7 @@ pub(super) fn demo_word_threed_pure_color_exports() {
         ("threeDEngrave", "FF0000"),
         ("threeDEmboss", "FFFFFF"),
         ("threeDEmboss", "000000"),
+        ("threeDEmboss", "808080"),
     ] {
         let doc = inject_run_rpr(
             &src,
