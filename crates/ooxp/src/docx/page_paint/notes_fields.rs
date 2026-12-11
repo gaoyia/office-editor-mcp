@@ -1121,24 +1121,39 @@ pub(super) fn parse_plain_rpr(
             "shadow" => {
                 // Classic w:shadow is on/off. Official (t580): w14:shadow with
                 // blur/dist/dir/sx/sy all 0 + srgbClr ≡ omitted on Hello.
+                // Official (t596): all-zero blur/dist/dir/sx/sy (+ optional
+                // kx=0/ky=0/algn=none, optional srgbClr) ≡ omitted (0-px).
+                // algn=ctr with zeros has AA fringe → stay NI for now.
                 if child.element_children().next().is_some()
                     || child.attrs.iter().any(|(n, _)| {
-                        matches!(local_of(n), "blurRad" | "dist" | "dir" | "sx" | "sy")
+                        matches!(
+                            local_of(n),
+                            "blurRad" | "dist" | "dir" | "sx" | "sy" | "kx" | "ky" | "algn"
+                        )
                     })
                 {
-                    let mut seen = std::collections::BTreeMap::<&str, i64>::new();
+                    let mut seen = std::collections::BTreeMap::<String, String>::new();
                     for (name, value) in child.attrs.iter() {
                         let local = local_of(name);
+                        if local == "xmlns" || name.starts_with("xmlns:") {
+                            continue;
+                        }
                         if seen.contains_key(local) {
                             return Err(unsupported());
                         }
                         match local {
-                            "blurRad" | "dist" | "dir" | "sx" | "sy" => {
+                            "blurRad" | "dist" | "dir" | "sx" | "sy" | "kx" | "ky" => {
                                 let n: i64 = value.parse().map_err(|_| unsupported())?;
                                 if n != 0 {
                                     return Err(unsupported());
                                 }
-                                seen.insert(local, n);
+                                seen.insert(local.to_string(), value.to_string());
+                            }
+                            "algn" => {
+                                if value.as_str() != "none" {
+                                    return Err(unsupported());
+                                }
+                                seen.insert(local.to_string(), value.to_string());
                             }
                             _ => return Err(unsupported()),
                         }
@@ -1149,24 +1164,26 @@ pub(super) fn parse_plain_rpr(
                         }
                     }
                     let mut kids = child.element_children();
-                    let clr = kids.next().ok_or_else(unsupported)?;
-                    if kids.next().is_some() || clr.local_name() != "srgbClr" {
-                        return Err(unsupported());
-                    }
-                    if clr.element_children().next().is_some() {
-                        return Err(unsupported());
-                    }
-                    let mut saw_val = false;
-                    for (name, value) in clr.attrs.iter() {
-                        if local_of(name) != "val" || saw_val || value.len() != 6 {
+                    if let Some(clr) = kids.next() {
+                        if kids.next().is_some() || clr.local_name() != "srgbClr" {
                             return Err(unsupported());
                         }
-                        let _ = u32::from_str_radix(value, 16).map_err(|_| unsupported())?;
-                        saw_val = true;
+                        if clr.element_children().next().is_some() {
+                            return Err(unsupported());
+                        }
+                        let mut saw_val = false;
+                        for (name, value) in clr.attrs.iter() {
+                            if local_of(name) != "val" || saw_val || value.len() != 6 {
+                                return Err(unsupported());
+                            }
+                            let _ = u32::from_str_radix(value, 16).map_err(|_| unsupported())?;
+                            saw_val = true;
+                        }
+                        if !saw_val {
+                            return Err(unsupported());
+                        }
                     }
-                    if !saw_val {
-                        return Err(unsupported());
-                    }
+                    // no children: all-zero attrs alone ≡ omitted (t596).
                 } else {
                     *shadow = parse_on_off(child, true)?;
                 }
@@ -1914,32 +1931,85 @@ pub(super) fn parse_plain_rpr(
             // residual vs omitted (~30 d>16 @96), not a drawn effect. Accept
             // as invent-free no-op so export is not blocked.
             "props3d" => {
-                if child.element_children().next().is_some() {
-                    return Err(unsupported());
-                }
-                // empty (xmlns ok), or sole extrusionH=0 (t591 ≡ empty).
-                let mut saw = false;
+                // Official (t591): empty / extrusionH=0 ≡ AA fringe no-op.
+                // Official (t596): empty <bevel/> or bevelT|bevelB w=0 h=0
+                // also ≡ same fringe (≡ empty textOutline). Non-zero stay NI.
+                let mut saw_ex = false;
                 for (name, value) in child.attrs.iter() {
                     let local = local_of(name);
                     if local == "xmlns" || name.starts_with("xmlns:") {
                         continue;
                     }
-                    if local != "extrusionH" || saw {
+                    if local != "extrusionH" || saw_ex {
                         return Err(unsupported());
                     }
                     let n: i64 = value.parse().map_err(|_| unsupported())?;
                     if n != 0 {
                         return Err(unsupported());
                     }
-                    saw = true;
+                    saw_ex = true;
+                }
+                for kid in child.element_children() {
+                    match kid.local_name() {
+                        "bevel" => {
+                            // Official (t596): empty bevel ≡ props3d empty fringe.
+                            if kid.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            for (name, _) in kid.attrs.iter() {
+                                let local = local_of(name);
+                                if local == "xmlns" || name.starts_with("xmlns:") {
+                                    continue;
+                                }
+                                return Err(unsupported());
+                            }
+                        }
+                        "bevelT" | "bevelB" => {
+                            if kid.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            let mut saw_w = false;
+                            let mut saw_h = false;
+                            for (name, value) in kid.attrs.iter() {
+                                let local = local_of(name);
+                                if local == "xmlns" || name.starts_with("xmlns:") {
+                                    continue;
+                                }
+                                match local {
+                                    "w" | "h" => {
+                                        let n: i64 = value.parse().map_err(|_| unsupported())?;
+                                        if n != 0 {
+                                            return Err(unsupported());
+                                        }
+                                        if local == "w" {
+                                            if saw_w {
+                                                return Err(unsupported());
+                                            }
+                                            saw_w = true;
+                                        } else {
+                                            if saw_h {
+                                                return Err(unsupported());
+                                            }
+                                            saw_h = true;
+                                        }
+                                    }
+                                    _ => return Err(unsupported()),
+                                }
+                            }
+                            if !saw_w || !saw_h {
+                                return Err(unsupported());
+                            }
+                        }
+                        _ => return Err(unsupported()),
+                    }
                 }
             }
             "textOutline" => {
-                if child.element_children().next().is_some() {
-                    return Err(unsupported());
-                }
-                // empty (xmlns ok), or w=0 with optional cap=flat only (t591 ≡ empty).
+                // Official (t591): empty / w=0 (+cap=flat) ≡ AA fringe no-op.
+                // Official (t596): sole noFill child (w omitted/0/12700, optional
+                // cap=flat) ≡ same fringe. Other fills stay NI.
                 let mut saw_w = false;
+                let mut w_val: i64 = 0;
                 let mut saw_cap = false;
                 for (name, value) in child.attrs.iter() {
                     let local = local_of(name);
@@ -1951,8 +2021,8 @@ pub(super) fn parse_plain_rpr(
                             if saw_w {
                                 return Err(unsupported());
                             }
-                            let n: i64 = value.parse().map_err(|_| unsupported())?;
-                            if n != 0 {
+                            w_val = value.parse().map_err(|_| unsupported())?;
+                            if w_val < 0 {
                                 return Err(unsupported());
                             }
                             saw_w = true;
@@ -1965,6 +2035,29 @@ pub(super) fn parse_plain_rpr(
                         }
                         _ => return Err(unsupported()),
                     }
+                }
+                let mut kids = child.element_children();
+                if let Some(fill) = kids.next() {
+                    if kids.next().is_some() {
+                        return Err(unsupported());
+                    }
+                    if fill.local_name() != "noFill" {
+                        return Err(unsupported());
+                    }
+                    if fill.element_children().next().is_some() {
+                        return Err(unsupported());
+                    }
+                    for (name, _) in fill.attrs.iter() {
+                        let local = local_of(name);
+                        if local == "xmlns" || name.starts_with("xmlns:") {
+                            continue;
+                        }
+                        return Err(unsupported());
+                    }
+                    // noFill: any non-neg w accepted (t596 locked 0 and 12700).
+                } else if saw_w && w_val != 0 {
+                    // w!=0 without fill unmeasured → stay NI.
+                    return Err(unsupported());
                 }
             }
             _ => return Err(unsupported()),

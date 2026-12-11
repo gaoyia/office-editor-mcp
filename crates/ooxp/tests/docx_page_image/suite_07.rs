@@ -6930,6 +6930,36 @@ pub(super) fn demo_word_empty_w14_and_rpr_sn_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_w14_shadow0_props3d_bevel_outline_nofill_exports() {
+    // Official (t596): all-zero w14:shadow (+kx/ky/algn=none) ≡ plain (0-px).
+    // props3d+empty bevel / textOutline+noFill export (AA fringe, not 0-px).
+    let src = create_text("t596-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let shadow = inject_run_rpr(
+        &src,
+        "t596-shadow0",
+        r#"<w14:shadow w14:blurRad="0" w14:dist="0" w14:dir="0" w14:sx="0" w14:sy="0" w14:kx="0" w14:ky="0" w14:algn="none"/>"#,
+        "Hello",
+    );
+    assert_eq!(
+        decode_png(&export(&shadow, "page:1").unwrap()).2,
+        plain_rgb,
+        "shadow0 ≡ plain"
+    );
+    for (tag, xml) in [
+        ("props3d-bevel", r#"<w14:props3d><w14:bevel/></w14:props3d>"#),
+        (
+            "outline-nofill",
+            r#"<w14:textOutline w14:w="0"><w14:noFill/></w14:textOutline>"#,
+        ),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("t596-{tag}"), xml, "Hello");
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_threed_pure_color_exports() {
     // Official (t595): threeDEmboss/Engrave on pure 0|255-channel colors
     // paint (FF0000/00FF00/0000FF/…); white and black also. Gray/pastel NI.
