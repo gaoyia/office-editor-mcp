@@ -4024,8 +4024,12 @@ pub(super) fn paint_text(
                     } else {
                         line.color
                     };
-                    if line.outline_fill_under {
-                        // Official XPS: Path fill (run/textFill) under textOutline stroke.
+                    // Official XPS Path#0 is black glyph fill under the stroke Path.
+                    // MuPDF@96 for algn=in/round shows hollow/red with no near-black
+                    // interiors; Face.draw fill-under left black inner stem edges
+                    // (algn-in d>16 174→185). cmpd=dbl gap does expose darker fill
+                    // (official min_lum≈42); keep fill-under only for that case.
+                    if line.outline_fill_under && line.outline_cmpd_dbl {
                         face.draw(&buf, x, y, line.color, |px, py, color, cov| {
                             let sx = if (scale_x - 1.0).abs() < 1e-12 {
                                 px
@@ -4084,8 +4088,7 @@ pub(super) fn paint_text(
                 } else {
                     line.color
                 };
-                if line.outline_fill_under {
-                    // Official XPS: Path fill (run/textFill) under textOutline stroke.
+                if line.outline_fill_under && line.outline_cmpd_dbl {
                     face.draw(&buf, x, y, line.color, |px, py, color, cov| {
                         let sx = if (scale_x - 1.0).abs() < 1e-12 {
                             px
@@ -4173,7 +4176,7 @@ pub(super) fn paint_text(
                 } else {
                     line.color
                 };
-                if line.outline_fill_under {
+                if line.outline_fill_under && line.outline_cmpd_dbl {
                     face.draw(&s, xch, y, line.color, |px, py, color, cov| {
                         let sx = if (scale_x - 1.0).abs() < 1e-12 {
                             px

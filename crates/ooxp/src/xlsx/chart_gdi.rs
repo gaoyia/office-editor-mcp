@@ -759,6 +759,11 @@ mod win {
         }
 
         /// 把整段字画进一块白底，再按灰度还原覆盖率。字宽仍用 GDI 的前进宽度，轴线不跟着挪。
+        ///
+        /// Official XPS@96 (MuPDF): small glyphs (e.g. ruby rt 5.5pt) paint darker
+        /// cores than GDI+ AntiAliasGridFit at 1x (LIB rt lum_min≈116 vs OFF≈60).
+        /// Empirically 2x draw + box-filter → lum_min≈63, matching OFF without
+        /// touching body sizes (em_px gate keeps 11pt on the 1x path).
         fn draw_gdiplus(
             &self,
             text: &str,
@@ -771,8 +776,15 @@ mod win {
                 return false;
             }
             let pad = 4i32;
-            let bw = (self.width(text).ceil() as i32 + pad * 2 + 8).max(1);
-            let bh = (self.em_box().ceil() as i32 + pad * 2 + 8).max(1);
+            let dest_w = (self.width(text).ceil() as i32 + pad * 2 + 8).max(1);
+            let dest_h = (self.em_box().ceil() as i32 + pad * 2 + 8).max(1);
+            let em_px_1x = self.pt * self.dpi / 72.0;
+            // 8.5px ≈ 6.4pt@96dpi: covers ruby default rt (5.5pt) and similar
+            // small runs; 11pt body (≈14.7px) stays on the proven 1x path.
+            let scale = if em_px_1x < 8.5 { 2i32 } else { 1i32 };
+            let scale_f = scale as f32;
+            let bw = dest_w.saturating_mul(scale);
+            let bh = dest_h.saturating_mul(scale);
             let mut pixels = vec![0xFFFF_FFFFu32; (bw as usize) * (bh as usize)];
             let chars: Vec<u16> = text.encode_utf16().collect();
             let mut name: Vec<u16> = self.name.encode_utf16().collect();
@@ -792,7 +804,8 @@ mod win {
                     return false;
                 }
                 // UNIT_POINT 按位图 DPI 换像素；必须用建 Face 时的导出 DPI，不能写死 96。
-                GdipBitmapSetResolution(bitmap, self.dpi, self.dpi);
+                // 2x path: raise bitmap DPI so the same pt size covers twice the pixels.
+                GdipBitmapSetResolution(bitmap, self.dpi * scale_f, self.dpi * scale_f);
                 let mut graphics = std::ptr::null_mut();
                 if GdipGetImageGraphicsContext(bitmap, &mut graphics) != 0 || graphics.is_null() {
                     GdipDisposeImage(bitmap);
@@ -842,10 +855,10 @@ mod win {
                 }
                 GdipSetStringFormatFlags(format, STRING_FORMAT_TYPO);
                 let rect = RectF {
-                    x: pad as f32,
-                    y: pad as f32,
-                    w: (bw - pad) as f32,
-                    h: (bh - pad) as f32,
+                    x: (pad * scale) as f32,
+                    y: (pad * scale) as f32,
+                    w: ((dest_w - pad) * scale) as f32,
+                    h: ((dest_h - pad) * scale) as f32,
                 };
                 let status = GdipDrawString(
                     graphics,
@@ -869,19 +882,30 @@ mod win {
             }
             let ox = x.round() as i32 - pad;
             let oy = top.round() as i32 - pad;
-            for py in 0..bh {
-                for px in 0..bw {
-                    let row = pixels[py as usize * bw as usize + px as usize];
-                    let red = ((row >> 16) & 0xff) as u8;
-                    let green = ((row >> 8) & 0xff) as u8;
-                    let blue = (row & 0xff) as u8;
-                    if red == 255 && green == 255 && blue == 255 {
-                        continue;
+            let n = (scale * scale) as u32;
+            for py in 0..dest_h {
+                for px in 0..dest_w {
+                    let mut acc = 0u32;
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            let row = pixels[((py * scale + sy) * bw + px * scale + sx) as usize];
+                            let red = ((row >> 16) & 0xff) as u8;
+                            let green = ((row >> 8) & 0xff) as u8;
+                            let blue = (row & 0xff) as u8;
+                            if red == 255 && green == 255 && blue == 255 {
+                                continue;
+                            }
+                            acc += (255 - u16::from(red))
+                                .max(255 - u16::from(green))
+                                .max(255 - u16::from(blue))
+                                .min(255) as u32;
+                        }
                     }
-                    let cov = (255 - u16::from(red))
-                        .max(255 - u16::from(green))
-                        .max(255 - u16::from(blue))
-                        .min(255) as u8;
+                    let cov = if scale == 1 {
+                        acc.min(255) as u8
+                    } else {
+                        ((acc + n / 2) / n).min(255) as u8
+                    };
                     if cov == 0 {
                         continue;
                     }
@@ -917,7 +941,7 @@ mod win {
             // Classic stroked outline: 4x. Filled algn/cmpd rings need 8x so
             // width/3 compound stripes still leave solid cores after box-filter
             // (official XPS Fill Path shows cov=255 pixels; 4x left cmpd max~199).
-            let scale = if algn_inset || cmpd_dbl { 8i32 } else { 4i32 };
+            let scale = if cmpd_dbl { 8i32 } else { 4i32 };
             // Pad grows with stroke so thick textOutline is not clipped.
             let width_f = width_pt as f32;
             let pad = (4.0 + width_f * self.dpi / 72.0 * 2.0).ceil() as i32 + 4;
@@ -1009,25 +1033,24 @@ mod win {
                     GdipSetPenLineJoin(pen, LINE_JOIN_ROUND);
                     GdipSetPenStartCap(pen, LINE_CAP_ROUND);
                     GdipSetPenEndCap(pen, LINE_CAP_ROUND);
-                    // Official XPS (t606 verify75): algn=in and cmpd=dbl export as
-                    // filled Path geometry (SolidColorBrush), not Stroke. Widen the
-                    // pen into a fillable ring and FillPath opaque black so coverage
-                    // hits 255 inside the band; fall back to DrawPath if widen fails.
+                    // Official XPS: cmpd=dbl is a filled Path ring (SolidColorBrush).
+                    // Widen+FillPath matches that. algn=in is also a filled ring in
+                    // XPS, but WidenPath+clip left blacker inner stem edges vs the
+                    // pre-f4120817 DrawPath+double-pen+clip path (d>16 174→180);
+                    // keep the DrawPath inset that matched official better.
                     if algn_inset {
                         GdipSetPenWidth(pen, pen_w * 2.0);
+                        GdipSetClipPath(graphics, path, COMBINE_MODE_INTERSECT);
                     }
                     if cmpd_dbl {
                         let compound: [f32; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
                         GdipSetPenCompoundArray(pen, compound.as_ptr(), 4);
                     }
                     let mut used_fill = false;
-                    if algn_inset || cmpd_dbl {
+                    if cmpd_dbl {
                         let mut fill_path = std::ptr::null_mut();
                         if GdipClonePath(path, &mut fill_path) == 0 && !fill_path.is_null() {
                             if GdipWidenPath(fill_path, pen, std::ptr::null_mut(), 0.25) == 0 {
-                                if algn_inset {
-                                    GdipSetClipPath(graphics, path, COMBINE_MODE_INTERSECT);
-                                }
                                 let mut brush = std::ptr::null_mut();
                                 if GdipCreateSolidFill(0xFF00_0000, &mut brush) == 0
                                     && !brush.is_null()
@@ -3960,3 +3983,4 @@ pub fn scale_device_rgba_window_f(
 ) -> Option<Vec<u8>> {
     None
 }
+
