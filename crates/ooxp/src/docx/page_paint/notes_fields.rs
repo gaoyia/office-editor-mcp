@@ -1124,7 +1124,8 @@ pub(super) fn parse_plain_rpr(
                 // blur/dist/dir/sx/sy all 0 + srgbClr ≡ omitted on Hello.
                 // Official (t596): all-zero blur/dist/dir/sx/sy (+ optional
                 // kx=0/ky=0/algn=none, optional srgbClr) ≡ omitted (0-px).
-                // Official (t605 XPS@96): algn=ctr with zeros ≡ none (d>16=0; AA max<=7).
+                // Official (t605 XPS@96): algn=none|ctr|tl|t|tr|l|r|bl|b|br with zeros
+                // ≡ omitted (d>16=0 vs plain; AA max<=7).
                 if child.element_children().next().is_some()
                     || child.attrs.iter().any(|(n, _)| {
                         matches!(
@@ -1151,8 +1152,14 @@ pub(super) fn parse_plain_rpr(
                                 seen.insert(local.to_string(), value.to_string());
                             }
                             "algn" => {
-                                // Official (t596/t605): none|ctr with zeros ≡ omitted.
-                                if !matches!(value.as_str(), "none" | "ctr") {
+                                // Official (t596/t605 XPS@96): none|ctr|tl|t|tr|l|r|bl|b|br
+                                // with all-zero blur/dist/dir/sx/sy ≡ omitted (d>16=0 vs plain;
+                                // AA max<=7). Other algn vals unmeasured → stay NI.
+                                if !matches!(
+                                    value.as_str(),
+                                    "none" | "ctr" | "tl" | "t" | "tr" | "l" | "r" | "bl" | "b"
+                                        | "br"
+                                ) {
                                     return Err(unsupported());
                                 }
                                 seen.insert(local.to_string(), value.to_string());
