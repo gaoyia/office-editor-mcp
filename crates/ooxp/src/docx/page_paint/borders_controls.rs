@@ -624,10 +624,13 @@ pub(super) fn parse_plain_table(
         cell_borders[m.r0][m.c0] = cell.borders;
     }
     let jc = resolve_table_jc(tbl_jc, &rows)?;
-    // Official (t579/t604): 1-cell tcBorders solid shadow promotes to tblBorders
+    // Official (t579/t604): tcBorders solid|dashed shadow promotes to tblBorders
     // paint. Full four-side shadow ≡ t577 L+left strip. Partial outer shadows
-    // (left-only / top-only / …) also export (t580 official ExportAsFixedFormat);
-    // multi-cell / tbl+tc mixed / diagonal shadow stay NI.
+    // (left-only / top-only / …) also export on 1-cell (t580).
+    // Official (t605 XPS/PDF@96): multi-cell when EVERY cell has the same full
+    // four-side solid|dashed shadow (matching sz/color/kind) paints ≡ 1-cell
+    // outer shadow on the table rect (c12-all vs c1 d>16≈0). tbl+tc mixed,
+    // per-cell-only / partial multi, diagonal shadow stay NI.
     {
         let mut any_tc_shadow = false;
         for row in &cell_borders {
@@ -651,37 +654,90 @@ pub(super) fn parse_plain_table(
                 || borders.left.on
                 || borders.bottom.on
                 || borders.right.on;
-            if tbl_outer_on || n_rows != 1 || n_cols != 1 {
+            if tbl_outer_on {
                 return Err(unsupported());
             }
-            let Some(Some(sides)) = cell_borders.first().and_then(|r| r.first()).copied() else {
-                return Err(unsupported());
-            };
-            let (Some(t), Some(l), Some(b), Some(r)) =
-                (sides.top, sides.left, sides.bottom, sides.right)
-            else {
-                return Err(unsupported());
-            };
-            let outer = [t, l, b, r];
-            // All four sides on + solid|dashed + matching sz/color/kind;
-            // shadow may be partial. Official (t604): dash-shadow paints dashed
-            // main + solid L (same geometry as solid shadow).
-            if !outer.iter().all(|e| {
-                e.on
-                    && matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Dashed)
-                    && e.kind == t.kind
-                    && e.sz_twip == t.sz_twip
-                    && e.color == t.color
-            }) {
-                return Err(unsupported());
+            // Multi-cell: require every cell present with identical full
+            // four-side shadow edges, then promote once to tblBorders.
+            let multi = n_rows > 1 || n_cols > 1;
+            if multi {
+                let mut first: Option<[BorderEdge; 4]> = None;
+                for row in &cell_borders {
+                    if row.len() != n_cols {
+                        return Err(unsupported());
+                    }
+                    for cell in row {
+                        let Some(sides) = cell else {
+                            return Err(unsupported());
+                        };
+                        let (Some(t), Some(l), Some(b), Some(r)) =
+                            (sides.top, sides.left, sides.bottom, sides.right)
+                        else {
+                            return Err(unsupported());
+                        };
+                        let outer = [t, l, b, r];
+                        if !outer.iter().all(|e| {
+                            e.on
+                                && e.shadow
+                                && matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Dashed)
+                                && e.kind == t.kind
+                                && e.sz_twip == t.sz_twip
+                                && e.color == t.color
+                        }) {
+                            return Err(unsupported());
+                        }
+                        match first {
+                            None => first = Some(outer),
+                            Some(ref f)
+                                if f.iter().zip(outer.iter()).all(|(a, b)| {
+                                    a.kind == b.kind
+                                        && a.sz_twip == b.sz_twip
+                                        && a.color == b.color
+                                        && a.shadow == b.shadow
+                                        && a.on == b.on
+                                }) => {}
+                            _ => return Err(unsupported()),
+                        }
+                    }
+                }
+                let Some([t, l, b, r]) = first else {
+                    return Err(unsupported());
+                };
+                borders.top = t;
+                borders.left = l;
+                borders.bottom = b;
+                borders.right = r;
+            } else {
+                let Some(Some(sides)) = cell_borders.first().and_then(|r| r.first()).copied()
+                else {
+                    return Err(unsupported());
+                };
+                let (Some(t), Some(l), Some(b), Some(r)) =
+                    (sides.top, sides.left, sides.bottom, sides.right)
+                else {
+                    return Err(unsupported());
+                };
+                let outer = [t, l, b, r];
+                // All four sides on + solid|dashed + matching sz/color/kind;
+                // shadow may be partial. Official (t604): dash-shadow paints dashed
+                // main + solid L (same geometry as solid shadow).
+                if !outer.iter().all(|e| {
+                    e.on
+                        && matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Dashed)
+                        && e.kind == t.kind
+                        && e.sz_twip == t.sz_twip
+                        && e.color == t.color
+                }) {
+                    return Err(unsupported());
+                }
+                if !outer.iter().any(|e| e.shadow) {
+                    return Err(unsupported());
+                }
+                borders.top = t;
+                borders.left = l;
+                borders.bottom = b;
+                borders.right = r;
             }
-            if !outer.iter().any(|e| e.shadow) {
-                return Err(unsupported());
-            }
-            borders.top = t;
-            borders.left = l;
-            borders.bottom = b;
-            borders.right = r;
         }
     }
     // Official (t578/t579): dxa cell spacing on uniform-sz outer borders.
