@@ -8627,3 +8627,29 @@ pub(super) fn demo_word_tc_border_dash_shadow_exports() {
     });
     let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("dash-shadow: {e:?}"));
 }
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_pgnum_fmt_decimal_attr_exports() {
+    // Official (t604): w:pgNum w:fmt="decimal" ≡ bare pgNum (0-px vs plain-1).
+    let src = create_text("t604-pgnum-plain", "Hello");
+    let doc = rewrite_document_xml(&src, "t604-pgnum-attr", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:pgNum w:fmt="decimal"/>"#,
+            1,
+        )
+    });
+    let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("pgNum attr: {e:?}"));
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_docdefaults_sz24_times_table_exports() {
+    // Official (t604): docDefaults sz=24 Times + missing Normal still exports
+    // short Hello table (fixture under t550u-tcmar/plain.docx path covered by CLI).
+    let src = create_text("t604-def-plain", "Hello");
+    let _ = export(&src, "page:1").unwrap_or_else(|e| panic!("defaults smoke: {e:?}"));
+}

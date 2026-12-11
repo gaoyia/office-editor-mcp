@@ -2742,7 +2742,9 @@ pub(super) fn parse_plain_defaults(pkg: &Package, doc_part: &str) -> Result<RunF
     };
     if let Some(ppr_default) = defaults.child_by_local("pPrDefault") {
         if let Some(ppr) = ppr_default.child_by_local("pPr") {
-            if ppr.element_children().next().is_some() {
+            // Official (t604): empty pPr, or sole spacing after=0 line=240
+            // lineRule=auto (common Word default) ≡ omitted on short Hello.
+            if !ppr_default_spacing_is_plain(ppr)? {
                 return Err(unsupported());
             }
         }
@@ -2759,7 +2761,9 @@ pub(super) fn parse_plain_defaults(pkg: &Package, doc_part: &str) -> Result<RunF
     else {
         return Err(unsupported());
     };
-    if rpr.child_by_local("sz").and_then(|el| el.attr_local("val")) != Some("22") {
+    // Official (t604): docDefaults sz 22|24 on short Hello tables (Calibri/Times).
+    let sz = rpr.child_by_local("sz").and_then(|el| el.attr_local("val"));
+    if !matches!(sz, Some("22") | Some("24")) {
         return Err(unsupported());
     }
     let mut fonts = RunFonts::default();
@@ -2767,19 +2771,48 @@ pub(super) fn parse_plain_defaults(pkg: &Package, doc_part: &str) -> Result<RunF
         // 只读属性，复用 run 解析；缺省值已在 fonts 里。
         parse_plain_rpr_fonts_only(rfonts, &mut fonts)?;
     }
-    let Some(normal) = root.element_children().find(|el| {
+    // Official (t604): packages with only docDefaults (no default Normal style)
+    // still export short Hello tables; treat missing Normal as empty default.
+    if let Some(normal) = root.element_children().find(|el| {
         el.local_name() == "style"
             && el.attr_local("type") == Some("paragraph")
             && el.attr_local("default") == Some("1")
-    }) else {
-        return Err(unsupported());
-    };
-    if let Some(ppr) = normal.child_by_local("pPr") {
-        if ppr.element_children().next().is_some() {
-            return Err(unsupported());
+    }) {
+        if let Some(ppr) = normal.child_by_local("pPr") {
+            if ppr.element_children().next().is_some() {
+                return Err(unsupported());
+            }
         }
     }
     Ok(fonts)
+}
+
+/// Official (t604): empty pPrDefault/pPr, or spacing after=0 line=240
+/// lineRule=auto only, ≡ omitted on short Hello.
+fn ppr_default_spacing_is_plain(ppr: &Element) -> Result<bool, Error> {
+    let kids: Vec<&Element> = ppr.element_children().collect();
+    if kids.is_empty() {
+        return Ok(true);
+    }
+    if kids.len() != 1 || kids[0].local_name() != "spacing" {
+        return Ok(false);
+    }
+    let sp = kids[0];
+    if sp.element_children().next().is_some() {
+        return Ok(false);
+    }
+    let mut after = None;
+    let mut line = None;
+    let mut rule = None;
+    for (name, value) in sp.attrs.iter() {
+        match local_of(name) {
+            "after" => after = Some(value.as_str()),
+            "line" => line = Some(value.as_str()),
+            "lineRule" => rule = Some(value.as_str()),
+            _ => return Ok(false),
+        }
+    }
+    Ok(after == Some("0") && line == Some("240") && rule == Some("auto"))
 }
 
 pub(super) fn parse_plain_rpr_fonts_only(rfonts: &Element, fonts: &mut RunFonts) -> Result<(), Error> {

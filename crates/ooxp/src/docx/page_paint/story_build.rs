@@ -2352,15 +2352,25 @@ pub(super) fn push_para_parts_with_fields(
                         }
                         // Official (t580): bare w:pgNum on page:1 paints the
                         // PAGE number ("1"), same as a PAGE field. Reuse emit.
+                        // Official (t604): sole attr fmt=decimal ≡ bare (0-px
+                        // vs plain-1); other attrs/children stay NI.
                         "pgNum" => {
                             if open.is_some() || handled_field {
                                 return Err(unsupported());
                             }
-                            if grandchild.element_children().next().is_some()
-                                || !grandchild.attrs.is_empty()
-                            {
+                            if grandchild.element_children().next().is_some() {
                                 return Err(unsupported());
                             }
+                            let mut fmt_decimal_noop = false;
+                            for (name, value) in grandchild.attrs.iter() {
+                                match local_of(name) {
+                                    "fmt" if value.as_str() == "decimal" => {
+                                        fmt_decimal_noop = true;
+                                    }
+                                    _ => return Err(unsupported()),
+                                }
+                            }
+                            let _ = fmt_decimal_noop;
                             if saw_text {
                                 push_resolved_text(
                                     parts,
