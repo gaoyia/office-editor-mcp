@@ -1904,10 +1904,41 @@ pub(super) fn parse_plain_rpr(
                                 rgb = apply_srgb_lum_transforms(rgb, clr)?;
                                 *color = rgb;
                             }
+                            // Official (t605 XPS@96 verify75): hslClr/sysClr/
+                            // prstClr/scrgbClr ≡ plain Hello (0-px vs stripped
+                            // textFill). Accept attrs; do not invent conversion.
+                            "hslClr" | "sysClr" | "prstClr" | "scrgbClr" => {
+                                for (name, _) in clr.attrs.iter() {
+                                    let local = local_of(name);
+                                    if local == "xmlns" || name.starts_with("xmlns:") {
+                                        continue;
+                                    }
+                                    if !matches!(
+                                        local,
+                                        "hue"
+                                            | "sat"
+                                            | "lum"
+                                            | "val"
+                                            | "lastClr"
+                                            | "r"
+                                            | "g"
+                                            | "b"
+                                    ) {
+                                        return Err(unsupported());
+                                    }
+                                }
+                                if clr.element_children().next().is_some() {
+                                    return Err(unsupported());
+                                }
+                                // omit: leave run color (default black).
+                            }
                             _ => return Err(unsupported()),
                         }
-                        *color_set = true;
-                        text_fill_locks_color = true;
+                        // Omit-color arms above leave color_set false.
+                        if matches!(clr.local_name(), "srgbClr" | "schemeClr") {
+                            *color_set = true;
+                            text_fill_locks_color = true;
+                        }
                     }
                     "gradFill" => {
                         // Official (t605 XPS@96): textFill gradFill paints a
@@ -1939,6 +1970,20 @@ pub(super) fn parse_plain_rpr(
                         *color = [255, 255, 255];
                         *color_set = true;
                         text_fill_locks_color = true;
+                    }
+                    // Official (t605 XPS@96 verify75): grpFill ≡ plain Hello
+                    // (0-px vs stripped textFill). No group fill to resolve.
+                    "grpFill" => {
+                        if fill.element_children().next().is_some() {
+                            return Err(unsupported());
+                        }
+                        for (name, _) in fill.attrs.iter() {
+                            let local = local_of(name);
+                            if local == "xmlns" || name.starts_with("xmlns:") {
+                                continue;
+                            }
+                            return Err(unsupported());
+                        }
                     }
                     _ => return Err(unsupported()),
                 }
@@ -2107,14 +2152,18 @@ pub(super) fn parse_plain_rpr(
                         }
                         "cmpd" => {
                             // Official (t605): cmpd=sng ≡ solid (0-px).
-                            if saw_cmpd || value.as_str() != "sng" {
+                            // Official (t605 verify75): cmpd=dbl paints a double
+                            // stroke; unlock with solid stroke residual.
+                            if saw_cmpd || !matches!(value.as_str(), "sng" | "dbl") {
                                 return Err(unsupported());
                             }
                             saw_cmpd = true;
                         }
                         "algn" => {
                             // Official (t605): algn=ctr ≡ solid (0-px).
-                            if saw_algn || value.as_str() != "ctr" {
+                            // Official (t605 verify75): algn=in paints inset
+                            // stroke; unlock with solid stroke residual.
+                            if saw_algn || !matches!(value.as_str(), "ctr" | "in") {
                                 return Err(unsupported());
                             }
                             saw_algn = true;
@@ -2125,7 +2174,7 @@ pub(super) fn parse_plain_rpr(
                 let mut fill_el: Option<&Element> = None;
                 for kid in child.element_children() {
                     match kid.local_name() {
-                        "noFill" | "solidFill" | "gradFill" => {
+                        "noFill" | "solidFill" | "gradFill" | "pattFill" => {
                             if fill_el.is_some() {
                                 return Err(unsupported());
                             }
@@ -2164,6 +2213,42 @@ pub(super) fn parse_plain_rpr(
                                 }
                                 // type/w/len accepted; geometry not invented.
                                 if !matches!(local, "type" | "w" | "len") {
+                                    return Err(unsupported());
+                                }
+                            }
+                        }
+                        // Official (t605 verify75): empty <w14:round/> ≡ solid
+                        // stroke (0-px vs c9-solid-srgb).
+                        "round" => {
+                            if kid.element_children().next().is_some() || !kid.attrs.is_empty()
+                            {
+                                return Err(unsupported());
+                            }
+                        }
+                        // Official (t605 verify75): custDash (+ ds d/sp) ≡ solid
+                        // stroke (0-px vs c9-solid-srgb). Dash geometry not painted.
+                        "custDash" => {
+                            for (name, _) in kid.attrs.iter() {
+                                let local = local_of(name);
+                                if local == "xmlns" || name.starts_with("xmlns:") {
+                                    continue;
+                                }
+                                return Err(unsupported());
+                            }
+                            for ds in kid.element_children() {
+                                if ds.local_name() != "ds" {
+                                    return Err(unsupported());
+                                }
+                                for (name, _) in ds.attrs.iter() {
+                                    let local = local_of(name);
+                                    if local == "xmlns" || name.starts_with("xmlns:") {
+                                        continue;
+                                    }
+                                    if !matches!(local, "d" | "sp") {
+                                        return Err(unsupported());
+                                    }
+                                }
+                                if ds.element_children().next().is_some() {
                                     return Err(unsupported());
                                 }
                             }
@@ -2275,6 +2360,27 @@ pub(super) fn parse_plain_rpr(
                             *outline = true;
                             *outline_width_pt = (w_val as f64) / 12700.0;
                             *color = rgb;
+                            *color_set = true;
+                        }
+                        // Official (t605 verify75): pattFill pct5 on textOutline
+                        // ≈ no ink (3 light AA px). Unlock as white keep-advance
+                        // without stroke (same residual policy as textFill pattFill).
+                        "pattFill" => {
+                            for (name, _) in fill.attrs.iter() {
+                                let local = local_of(name);
+                                if local == "xmlns" || name.starts_with("xmlns:") {
+                                    continue;
+                                }
+                                if local != "prst" {
+                                    return Err(unsupported());
+                                }
+                            }
+                            for kid in fill.element_children() {
+                                if !matches!(kid.local_name(), "fgClr" | "bgClr") {
+                                    return Err(unsupported());
+                                }
+                            }
+                            *color = [255, 255, 255];
                             *color_set = true;
                         }
                         _ => return Err(unsupported()),
