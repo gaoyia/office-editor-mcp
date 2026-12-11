@@ -2356,8 +2356,9 @@ pub(super) fn push_para_parts_with_fields(
                         // measured value incl. canonical + ideographDigital)
                         // and start are ignored by Word (0-px vs plain-1).
                         // Official (t605 XPS@96): children — w:t paints PAGE then
-                        // the text (≡ plain "1"+t); empty w:rPr and bare w:br
-                        // under pgNum are 0-px vs bare. Other child kinds stay NI.
+                        // the text (≡ plain "1"+t); empty w:rPr and bare
+                        // br|tab|cr|softHyphen|noBreakHyphen under pgNum are
+                        // 0-px vs bare. Other child kinds stay NI.
                         "pgNum" => {
                             if open.is_some() || handled_field {
                                 return Err(unsupported());
@@ -2379,9 +2380,11 @@ pub(super) fn push_para_parts_with_fields(
                                             return Err(unsupported());
                                         }
                                     }
-                                    "br" => {
-                                        // Official: bare br under pgNum ≡ omitted
-                                        // (not a line break).
+                                    "br" | "tab" | "cr" | "softHyphen" | "noBreakHyphen" => {
+                                        // Official (t605 XPS@96): bare br/tab/cr/
+                                        // softHyphen under pgNum ≡ omitted; bare
+                                        // noBreakHyphen ≡ omitted (AA max residual).
+                                        // Not a break/tab/hyphen glyph after PAGE.
                                         if ch.element_children().next().is_some()
                                             || !ch.attrs.is_empty()
                                         {
