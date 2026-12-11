@@ -2419,6 +2419,32 @@ pub(super) fn push_para_parts_with_fields(
                                             return Err(unsupported());
                                         }
                                     }
+                                    "object" | "pict" => {
+                                        // Official (t605 XPS@96): empty object/pict
+                                        // under pgNum ≡ bare PAGE (0-px).
+                                        if ch.element_children().next().is_some()
+                                            || !ch.attrs.is_empty()
+                                        {
+                                            return Err(unsupported());
+                                        }
+                                    }
+                                    "ptab" => {
+                                        // Official (t605 XPS@96): ptab under pgNum
+                                        // with alignment/relativeTo/leader measured
+                                        // ≡ bare PAGE (0-px); attrs accepted, no
+                                        // leader invented.
+                                        if ch.element_children().next().is_some() {
+                                            return Err(unsupported());
+                                        }
+                                        for (name, value) in ch.attrs.iter() {
+                                            match local_of(name) {
+                                                "alignment" | "relativeTo" | "leader" => {
+                                                    let _ = value;
+                                                }
+                                                _ => return Err(unsupported()),
+                                            }
+                                        }
+                                    }
                                     _ => return Err(unsupported()),
                                 }
                             }
