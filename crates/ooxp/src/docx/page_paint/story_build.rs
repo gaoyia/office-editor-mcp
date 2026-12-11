@@ -1864,11 +1864,14 @@ pub(super) fn push_para_parts_with_fields(
                             }
                         }
                         "instrText" => {
-                            // Official (t491): empty instrText beside Hello with no
-                            // open field is zero-px vs omitted. Non-empty or in-field
-                            // instrText keeps the field path.
+                            // Official (t491): empty orphan instrText ≡ omitted.
+                            // Official (t604): non-empty orphan paints like w:t.
+                            // In-field instrText still appends to the field instr.
                             if open.is_none() {
-                                accept_empty_instr_like(grandchild)?;
+                                if let Some(text) = instr_text_orphan_content(grandchild)? {
+                                    pending_text.push_str(&text);
+                                    saw_text = true;
+                                }
                             } else {
                                 handled_field = true;
                                 let Some((instr, in_result, _)) = open.as_mut() else {
@@ -3015,8 +3018,15 @@ pub(super) fn push_run_parts(
             "fldChar" => accept_fld_char_orphan(child)?,
             // Official (t480/t481): empty delText is a no-op vs omitted.
             "delText" => accept_empty_del_text(child)?,
-            // Official (t491): empty instrText/delInstrText / bare annotationRef ≡ omitted.
-            "instrText" | "delInstrText" => accept_empty_instr_like(child)?,
+            // Official (t491): empty instrText/delInstrText ≡ omitted.
+            // Official (t604): non-empty orphan instrText paints like w:t.
+            "instrText" => {
+                if let Some(text) = instr_text_orphan_content(child)? {
+                    pending_text.push_str(&text);
+                    saw_text = true;
+                }
+            }
+            "delInstrText" => accept_empty_instr_like(child)?,
             "annotationRef" => accept_empty_mark(child)?,
             // Official (t584): orphan body separator / continuationSeparator.
             "separator" | "continuationSeparator" => {
@@ -3597,10 +3607,34 @@ pub(super) fn accept_empty_del_text(el: &Element) -> Result<(), Error> {
 }
 
 /// Official ExportAsFixedFormat (t491): empty `instrText` / `delInstrText` next to
-/// visible `w:t` (no open field) is typo-identical to omitted. Non-empty text is
-/// not invented away.
+/// visible `w:t` (no open field) is typo-identical to omitted.
 pub(super) fn accept_empty_instr_like(el: &Element) -> Result<(), Error> {
     accept_empty_del_text(el)
+}
+
+/// Official ExportAsFixedFormat (t604): orphan non-empty `instrText` (no open
+/// field) paints its text like `w:t` (PAGE+Hello → PAGEHello). Attrs only
+/// xml:space=preserve|default. Non-empty `delInstrText` stays NI (Word rejects).
+pub(super) fn instr_text_orphan_content(el: &Element) -> Result<Option<String>, Error> {
+    if el.element_children().next().is_some() {
+        return Err(unsupported());
+    }
+    for (name, value) in el.attrs.iter() {
+        let local = local_of(name);
+        if local == "space" {
+            if value != "preserve" && value != "default" {
+                return Err(unsupported());
+            }
+            continue;
+        }
+        return Err(unsupported());
+    }
+    let text = el.text_content();
+    if text.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(text))
+    }
 }
 
 /// Official ExportAsFixedFormat (t491): bare `annotationRef` with no attrs/children

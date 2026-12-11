@@ -624,9 +624,10 @@ pub(super) fn parse_plain_table(
         cell_borders[m.r0][m.c0] = cell.borders;
     }
     let jc = resolve_table_jc(tbl_jc, &rows)?;
-    // Official (t579): 1-cell tcBorders solid shadow on all four sides with
-    // matching sz/color ≡ tblBorders solid shadow (t577 L + left strip).
-    // Partial / multi-cell / tbl+tc mixed shadow stay NI.
+    // Official (t579/t604): 1-cell tcBorders solid shadow promotes to tblBorders
+    // paint. Full four-side shadow ≡ t577 L+left strip. Partial outer shadows
+    // (left-only / top-only / …) also export (t580 official ExportAsFixedFormat);
+    // multi-cell / tbl+tc mixed / diagonal shadow stay NI.
     {
         let mut any_tc_shadow = false;
         for row in &cell_borders {
@@ -662,13 +663,16 @@ pub(super) fn parse_plain_table(
                 return Err(unsupported());
             };
             let outer = [t, l, b, r];
+            // All four sides on + solid + matching sz/color; shadow may be partial.
             if !outer.iter().all(|e| {
                 e.on
-                    && e.shadow
                     && matches!(e.kind, RunBorderKind::Solid)
                     && e.sz_twip == t.sz_twip
                     && e.color == t.color
             }) {
+                return Err(unsupported());
+            }
+            if !outer.iter().any(|e| e.shadow) {
                 return Err(unsupported());
             }
             borders.top = t;
@@ -1381,9 +1385,13 @@ pub(super) fn paint_table(
         acc_tw = acc_tw.saturating_add(*h);
         y_twips.push(acc_tw);
     }
-    // Official (t577) tblBorders solid shadow: main strokes inset left/top by
-    // sz and bottom by sz inside the grown grid; right main at outer-sz.
-    let sh = border_shadow_inset(tbl.borders.top);
+    // Official (t577/t604): tblBorders solid shadow: main strokes inset on
+    // shadowed left/top; bottom/right mains pull in. sh = max outer inset so
+    // partial shadows (left-only) still shift/strip.
+    let sh = border_shadow_inset(tbl.borders.top)
+        .max(border_shadow_inset(tbl.borders.left))
+        .max(border_shadow_inset(tbl.borders.bottom))
+        .max(border_shadow_inset(tbl.borders.right));
     let sh_px = if sh > 0 {
         i64::from(twip_px_unclamped(sh, dpi)?) as i32
     } else {
@@ -1437,18 +1445,29 @@ pub(super) fn paint_table(
             } else {
                 // Official (t574): dash cycles reuse run-bdr units × sz_twip on
                 // the same 1px table stroke path as solid (no thickness invent).
-                // Official (t577): outer top/bottom with shadow shift by ±sh_px.
+                // Official (t577/t604): outer top/bottom with shadow shift by ±sh_px.
+                // Horizontal ends inset only when the adjoining vertical side
+                // also carries shadow (partial left-only keeps full span).
                 let mut y = ys[i];
                 let mut x_a = xs[c];
                 let mut x_b = xs[c + 1];
                 if sh_px > 0 && edge.shadow {
                     if i == 0 {
                         y = y.saturating_add(sh_px);
-                        x_a = x_a.saturating_add(sh_px);
+                        if tbl.borders.left.shadow {
+                            x_a = x_a.saturating_add(sh_px);
+                        }
+                        if tbl.borders.right.shadow {
+                            x_b = x_b.saturating_sub(sh_px);
+                        }
                     } else if i == n_rows {
                         y = y.saturating_sub(sh_px);
-                        x_a = x_a.saturating_add(sh_px);
-                        x_b = x_b.saturating_sub(sh_px);
+                        if tbl.borders.left.shadow {
+                            x_a = x_a.saturating_add(sh_px);
+                        }
+                        if tbl.borders.right.shadow {
+                            x_b = x_b.saturating_sub(sh_px);
+                        }
                     }
                 }
                 paint_table_hline(
@@ -1501,18 +1520,28 @@ pub(super) fn paint_table(
                     dpi,
                 )?;
             } else {
-                // Official (t577): outer left/right with shadow shift by ±sh_px.
+                // Official (t577/t604): outer left/right with shadow shift by ±sh_px.
+                // Vertical ends inset only when adjoining horizontal side shadows.
                 let mut x = xs[i];
                 let mut y_a = ys[r];
                 let mut y_b = ys[r + 1];
                 if sh_px > 0 && edge.shadow {
                     if i == 0 {
                         x = x.saturating_add(sh_px);
-                        y_a = y_a.saturating_add(sh_px);
+                        if tbl.borders.top.shadow {
+                            y_a = y_a.saturating_add(sh_px);
+                        }
+                        if tbl.borders.bottom.shadow {
+                            y_b = y_b.saturating_sub(sh_px);
+                        }
                     } else if i == n_cols {
                         x = x.saturating_sub(sh_px);
-                        y_a = y_a.saturating_add(sh_px);
-                        y_b = y_b.saturating_sub(sh_px);
+                        if tbl.borders.top.shadow {
+                            y_a = y_a.saturating_add(sh_px);
+                        }
+                        if tbl.borders.bottom.shadow {
+                            y_b = y_b.saturating_sub(sh_px);
+                        }
                     }
                 }
                 paint_table_vline(
@@ -1521,48 +1550,69 @@ pub(super) fn paint_table(
             }
         }
     }
-    // Official (t577) tblBorders solid shadow L + extra left strip.
-    // Main box already shifted above; L fills vacated/grown right+bottom bands;
-    // extra left vertical strip stays at the original left (PDF rects).
-    if sh_px > 0 && tbl.borders.top.shadow {
+    // Official (t577/t604): solid shadow strips. Full four-side: left strip +
+    // right/bottom L. Partial: paint only strips for sides that carry shadow
+    // (measured left-only / top-only / bottom-left on 1-cell Hello).
+    if sh_px > 0
+        && (tbl.borders.top.shadow
+            || tbl.borders.left.shadow
+            || tbl.borders.bottom.shadow
+            || tbl.borders.right.shadow)
+    {
         let color = tbl.borders.top.color;
         let left = xs[0];
         let top = ys[0];
         let right = *xs.last().unwrap();
         let bottom = *ys.last().unwrap();
-        // Extra left strip: x in [left, left+sh), y in [top+sh, bottom-sh).
-        fill_rect_rgb(
-            rgb,
-            page_w,
-            page_h,
-            left,
-            top.saturating_add(sh_px),
-            left.saturating_add(sh_px),
-            bottom.saturating_sub(sh_px),
-            color,
-        )?;
-        // Right L: x in [right-sh, right), y in [top+sh, bottom).
-        fill_rect_rgb(
-            rgb,
-            page_w,
-            page_h,
-            right.saturating_sub(sh_px),
-            top.saturating_add(sh_px),
-            right,
-            bottom,
-            color,
-        )?;
-        // Bottom L: y in [bottom-sh, bottom), x in [left+sh, right-sh).
-        fill_rect_rgb(
-            rgb,
-            page_w,
-            page_h,
-            left.saturating_add(sh_px),
-            bottom.saturating_sub(sh_px),
-            right.saturating_sub(sh_px),
-            bottom,
-            color,
-        )?;
+        if tbl.borders.left.shadow {
+            // Extra left strip: x in [left, left+sh), y in [top+sh, bottom-sh).
+            fill_rect_rgb(
+                rgb,
+                page_w,
+                page_h,
+                left,
+                top.saturating_add(sh_px),
+                left.saturating_add(sh_px),
+                bottom.saturating_sub(sh_px),
+                color,
+            )?;
+        }
+        if tbl.borders.right.shadow {
+            // Right L: x in [right-sh, right), y in [top+sh, bottom).
+            fill_rect_rgb(
+                rgb,
+                page_w,
+                page_h,
+                right.saturating_sub(sh_px),
+                top.saturating_add(sh_px),
+                right,
+                bottom,
+                color,
+            )?;
+        }
+        if tbl.borders.bottom.shadow {
+            // Bottom L: y in [bottom-sh, bottom), x in [left+sh, right-sh).
+            let x0 = if tbl.borders.left.shadow {
+                left.saturating_add(sh_px)
+            } else {
+                left
+            };
+            let x1 = if tbl.borders.right.shadow {
+                right.saturating_sub(sh_px)
+            } else {
+                right
+            };
+            fill_rect_rgb(
+                rgb,
+                page_w,
+                page_h,
+                x0,
+                bottom.saturating_sub(sh_px),
+                x1,
+                bottom,
+                color,
+            )?;
+        }
     }
 
     // Official ExportAsFixedFormat (t575u/t578): tcBorders tl2br|tr2bl paint as
@@ -2514,24 +2564,24 @@ pub(super) fn push_page_border_rules(
     let right_sz = side_sz(borders.right, side_sz(borders.top, 0));
     let top_sz = side_sz(borders.top, side_sz(borders.left, 0));
     let bottom_sz = side_sz(borders.bottom, side_sz(borders.left, 0));
-    // Official (t575u): offsetFrom=page outer = space_eff from page edge;
+    // Official (t575u/t604): offsetFrom=page outer = space_eff from page edge;
     // offsetFrom=text outer = margin - space_eff - sz (inner faces text at
-    // space_eff). Negative / past-page outers were not a single official rule
-    // (sometimes omitted, sometimes clamped) → stay NI.
+    // space_eff). When an *inner* edge would leave the page (margin-space_eff
+    // <0 or past the opposite page edge), Export omits the border paint
+    // (mar360+sp24). When only the *outer* is past the page but the inner
+    // stays on-page (mar360+sp48), clamp outer to [0, page].
     let (left, top, right, bottom) = if borders.offset_from_text {
-        let left = margin_left.saturating_sub(left_space).saturating_sub(left_sz);
-        let top = margin_top.saturating_sub(top_space).saturating_sub(top_sz);
-        let right = margin_left
-            .saturating_add(body_w)
-            .saturating_add(right_space)
-            .saturating_add(right_sz);
-        let bottom = margin_top
-            .saturating_add(body_h)
-            .saturating_add(bottom_space)
-            .saturating_add(bottom_sz);
-        if left < 0 || top < 0 || right > page_w || bottom > page_h {
-            return Err(unsupported());
+        let inner_left = margin_left.saturating_sub(left_space);
+        let inner_top = margin_top.saturating_sub(top_space);
+        let inner_right = margin_left.saturating_add(body_w).saturating_add(right_space);
+        let inner_bottom = margin_top.saturating_add(body_h).saturating_add(bottom_space);
+        if inner_left < 0 || inner_top < 0 || inner_right > page_w || inner_bottom > page_h {
+            return Ok(());
         }
+        let left = inner_left.saturating_sub(left_sz).max(0);
+        let top = inner_top.saturating_sub(top_sz).max(0);
+        let right = (inner_right.saturating_add(right_sz)).min(page_w);
+        let bottom = (inner_bottom.saturating_add(bottom_sz)).min(page_h);
         (left, top, right, bottom)
     } else {
         (

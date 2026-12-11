@@ -8467,3 +8467,87 @@ pub(super) fn demo_word_snap_to_chars_exports() {
         let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("snap {tag}: {e:?}"));
     }
 }
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_instr_text_nonempty_orphan_exports() {
+    // Official (t604): orphan non-empty instrText paints like w:t.
+    let src = create_text("t604-instr-plain", "Hello");
+    let doc = rewrite_document_xml(&src, "t604-instr-page", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:instrText xml:space="preserve">PAGE</w:instrText><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("instr nonempty: {e:?}"));
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_offset_from_text_mar360_exports() {
+    // Official (t604): offsetFrom=text with mar360+sp24 omits border (inner<0);
+    // mar360+sp48 clamps outer to page. Both must export.
+    let src = create_text("t604-off-plain", "Hello");
+    for (tag, space) in [("sp24", "24"), ("sp48", "48")] {
+        let doc = rewrite_document_xml(&src, &format!("t604-off-{tag}"), |xml| {
+            let at = xml.rfind("<w:sectPr>").expect("sect");
+            let borders = format!(
+                concat!(
+                    r#"<w:pgBorders w:offsetFrom="text">"#,
+                    r#"<w:top w:val="single" w:sz="24" w:space="{space}" w:color="auto"/>"#,
+                    r#"<w:left w:val="single" w:sz="24" w:space="{space}" w:color="auto"/>"#,
+                    r#"<w:bottom w:val="single" w:sz="24" w:space="{space}" w:color="auto"/>"#,
+                    r#"<w:right w:val="single" w:sz="24" w:space="{space}" w:color="auto"/>"#,
+                    r#"</w:pgBorders>"#,
+                    r#"<w:pgMar w:top="360" w:right="360" w:bottom="360" w:left="360" w:header="708" w:footer="708" w:gutter="0"/>"#
+                ),
+                space = space
+            );
+            // inject before closing sect by replacing pgMar if present, else prepend in sectPr
+            let xml = if xml.contains(r#"w:pgMar w:top="1440""#) {
+                xml.replacen(
+                    r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>"#,
+                    &format!("{borders}"),
+                    1,
+                )
+            } else {
+                format!("{}{}{}", &xml[..at + "<w:sectPr>".len()], borders, &xml[at + "<w:sectPr>".len()..])
+            };
+            if !xml.contains("pgBorders") {
+                // fallback insert after sectPr open
+                xml.replacen("<w:sectPr>", &format!("<w:sectPr>{borders}"), 1)
+            } else {
+                xml
+            }
+        });
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("offset {tag}: {e:?}"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_tc_border_partial_shadow_exports() {
+    // Official (t604): 1-cell tcBorders solid shadow on a subset of sides exports.
+    let src = create_text("t604-sh-plain", "Hello");
+    let doc = rewrite_document_xml(&src, "t604-sh-left", |xml| {
+        let body = concat!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/>"#,
+            r#"<w:tcBorders>"#,
+            r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="000000"/>"#,
+            r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="000000" w:shadow="1"/>"#,
+            r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="000000"/>"#,
+            r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="000000"/>"#,
+            r#"</w:tcBorders></w:tcPr>"#,
+            r#"<w:p><w:r><w:t>Hello</w:t></w:r></w:p>"#,
+            r#"</w:tc></w:tr></w:tbl>"#,
+        );
+        let body_start = xml.find("<w:body>").expect("body") + "<w:body>".len();
+        let sect = xml.rfind("<w:sectPr").expect("sect");
+        format!("{}{}{}", &xml[..body_start], body, &xml[sect..])
+    });
+    let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("partial shadow: {e:?}"));
+}
