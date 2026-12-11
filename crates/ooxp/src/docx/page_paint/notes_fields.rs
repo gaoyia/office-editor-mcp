@@ -1585,7 +1585,9 @@ pub(super) fn parse_plain_rpr(
                 // Official ExportAsFixedFormat (t465u/t582): none|standard|all|
                 // historical|contextual|discretional|historicalDiscretional ≡
                 // omitted on Latin ("office") @96 — fixed PDF does not apply
-                // OpenType ligatures. standardContextual paints (~104px) → stay NI.
+                // OpenType ligatures. Official (t588): contextualHistorical also
+                // ≡ omitted (0-px). standardContextual / standardHistorical paint
+                // (~104px) → stay NI.
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
@@ -1601,7 +1603,8 @@ pub(super) fn parse_plain_rpr(
                         | "historical"
                         | "contextual"
                         | "discretional"
-                        | "historicalDiscretional" => {}
+                        | "historicalDiscretional"
+                        | "contextualHistorical" => {}
                         _ => return Err(unsupported()),
                     }
                     seen = true;
@@ -1612,6 +1615,7 @@ pub(super) fn parse_plain_rpr(
             }
             "numForm" => {
                 // Official (t465u): default|lining|old ≡ omitted on digits @96.
+                // Official (t588): oldStyle also ≡ omitted on Latin Hello (0-px).
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
@@ -1621,7 +1625,7 @@ pub(super) fn parse_plain_rpr(
                         return Err(unsupported());
                     }
                     match value.as_str() {
-                        "default" | "lining" | "old" => {}
+                        "default" | "lining" | "old" | "oldStyle" => {}
                         _ => return Err(unsupported()),
                     }
                     seen = true;

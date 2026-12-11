@@ -6930,6 +6930,34 @@ pub(super) fn demo_word_empty_w14_and_rpr_sn_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_lig_ctx_hist_and_numform_oldstyle_exports() {
+    // Official (t588): ligatures contextualHistorical ≡ plain "office" (0-px).
+    // numForm oldStyle ≡ plain Hello (0-px). standardHistorical still paints.
+    let office = create_text("t588-office", "office");
+    let (_, _, office_rgb) = decode_png(&export(&office, "page:1").unwrap());
+    let doc = inject_run_rpr(
+        &office,
+        "t588-lig-ctxhist",
+        r#"<w14:ligatures w14:val="contextualHistorical"/>"#,
+        "office",
+    );
+    let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("ctxhist: {e:?}"));
+    assert_eq!(decode_png(&png).2, office_rgb, "contextualHistorical ≡ office");
+
+    let src = create_text("t588-nf-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    let doc = inject_run_rpr(
+        &src,
+        "t588-nf-oldStyle",
+        r#"<w14:numForm w14:val="oldStyle"/>"#,
+        "Hello",
+    );
+    let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("oldStyle: {e:?}"));
+    assert_eq!(decode_png(&png).2, plain_rgb, "numForm oldStyle ≡ plain");
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_run_bdr_nil_with_attrs_exports() {
     // Official (t585): run bdr val=nil with sz/space/color ≡ plain. none+attrs
     // paints (~238 @96) stays NI. Bare nil/none already unlocked.
