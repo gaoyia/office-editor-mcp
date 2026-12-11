@@ -2474,9 +2474,9 @@ pub(super) fn parse_border_edge(
     {
         return Err(unsupported());
     }
-    // Official (t577): tblBorders shadow unlocked for solid/thick/outset/inset
-    // only. Other styles with shadow stay NI.
-    if shadow && !matches!(kind, RunBorderKind::Solid) {
+    // Official (t577/t604): tbl/tcBorders shadow unlocked for solid|dashed
+    // (thick/outset/inset == solid). Other styles with shadow stay NI.
+    if shadow && !matches!(kind, RunBorderKind::Solid | RunBorderKind::Dashed) {
         return Err(unsupported());
     }
     Ok(BorderEdge {
@@ -3142,9 +3142,9 @@ pub(super) fn parse_cell_borders(
             "top" => {
                 if !tc_border_none_sz0_inherit(c) {
                     let edge = parse_border_edge(c, theme)?;
-                    // Official (t579): solid tcBorders shadow on 1-cell ≡ tbl
-                    // shadow; validated at table finalize. Non-solid stay NI.
-                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid) {
+                    // Official (t579/t604): solid|dashed tcBorders shadow on 1-cell ≡ tbl
+                    // shadow; validated at table finalize. Other kinds stay NI.
+                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid | RunBorderKind::Dashed) {
                         return Err(unsupported());
                     }
                     sides.top = Some(edge);
@@ -3153,7 +3153,7 @@ pub(super) fn parse_cell_borders(
             "left" | "start" => {
                 if !tc_border_none_sz0_inherit(c) {
                     let edge = parse_border_edge(c, theme)?;
-                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid) {
+                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid | RunBorderKind::Dashed) {
                         return Err(unsupported());
                     }
                     sides.left = Some(edge);
@@ -3162,7 +3162,7 @@ pub(super) fn parse_cell_borders(
             "bottom" => {
                 if !tc_border_none_sz0_inherit(c) {
                     let edge = parse_border_edge(c, theme)?;
-                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid) {
+                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid | RunBorderKind::Dashed) {
                         return Err(unsupported());
                     }
                     sides.bottom = Some(edge);
@@ -3171,7 +3171,7 @@ pub(super) fn parse_cell_borders(
             "right" | "end" => {
                 if !tc_border_none_sz0_inherit(c) {
                     let edge = parse_border_edge(c, theme)?;
-                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid) {
+                    if edge.shadow && !matches!(edge.kind, RunBorderKind::Solid | RunBorderKind::Dashed) {
                         return Err(unsupported());
                     }
                     sides.right = Some(edge);

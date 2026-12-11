@@ -8600,3 +8600,30 @@ pub(super) fn demo_word_pbdr_wave_family_exports() {
         let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("pbdr {val}: {e:?}"));
     }
 }
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_tc_border_dash_shadow_exports() {
+    // Official (t604): 1-cell tcBorders dashed + shadow exports (dashed main + solid L).
+    let src = create_text("t604-dashsh-plain", "Hello");
+    let doc = rewrite_document_xml(&src, "t604-dashsh", |xml| {
+        let body = concat!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="dxa"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/>"#,
+            r#"<w:tcBorders>"#,
+            r#"<w:top w:val="dashed" w:sz="12" w:space="0" w:color="000000" w:shadow="1"/>"#,
+            r#"<w:left w:val="dashed" w:sz="12" w:space="0" w:color="000000" w:shadow="1"/>"#,
+            r#"<w:bottom w:val="dashed" w:sz="12" w:space="0" w:color="000000" w:shadow="1"/>"#,
+            r#"<w:right w:val="dashed" w:sz="12" w:space="0" w:color="000000" w:shadow="1"/>"#,
+            r#"</w:tcBorders></w:tcPr>"#,
+            r#"<w:p><w:r><w:t>Hello</w:t></w:r></w:p>"#,
+            r#"</w:tc></w:tr></w:tbl>"#,
+        );
+        let body_start = xml.find("<w:body>").expect("body") + "<w:body>".len();
+        let sect = xml.rfind("<w:sectPr").expect("sect");
+        format!("{}{}{}", &xml[..body_start], body, &xml[sect..])
+    });
+    let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("dash-shadow: {e:?}"));
+}

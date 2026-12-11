@@ -663,10 +663,13 @@ pub(super) fn parse_plain_table(
                 return Err(unsupported());
             };
             let outer = [t, l, b, r];
-            // All four sides on + solid + matching sz/color; shadow may be partial.
+            // All four sides on + solid|dashed + matching sz/color/kind;
+            // shadow may be partial. Official (t604): dash-shadow paints dashed
+            // main + solid L (same geometry as solid shadow).
             if !outer.iter().all(|e| {
                 e.on
-                    && matches!(e.kind, RunBorderKind::Solid)
+                    && matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Dashed)
+                    && e.kind == t.kind
                     && e.sz_twip == t.sz_twip
                     && e.color == t.color
             }) {
