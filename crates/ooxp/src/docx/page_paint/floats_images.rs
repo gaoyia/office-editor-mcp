@@ -2563,6 +2563,7 @@ pub(super) fn push_pending_float_text(
         text: text.to_string(),
         sz: paint_sz,
         left_twip,
+        paint_origin_x: -1.0,
         top_twip,
         body_w_twip: gw,
         fonts: line.fonts.clone(),

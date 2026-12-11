@@ -759,6 +759,8 @@ pub(super) enum MixedSeg {
     },
     Ruby {
         left_twip: i64,
+        /// Unrounded px origin (XPS Glyphs Origin phase); paint prefers this.
+        left_px: f64,
         layout: super::super::ruby_paint::RubyLayout,
         fonts: RunFonts,
         color: [u8; 3],
@@ -1803,6 +1805,7 @@ fn place_ea_combine_row(
         text: row.to_string(),
         sz: paint_sz,
         left_twip: typo_left,
+        paint_origin_x: -1.0,
         top_twip: y.saturating_add(dy),
         body_w_twip: content_w,
         fonts: line.fonts.clone(),
@@ -2045,6 +2048,7 @@ pub(super) fn place_text_row(
                 text: seg.to_string(),
                 sz: line.sz,
                 left_twip,
+                paint_origin_x: -1.0,
                 top_twip: y,
                 body_w_twip: content_w,
                 fonts: line.fonts.clone(),
@@ -2134,6 +2138,7 @@ pub(super) fn place_text_row(
                 text,
                 sz: line.sz,
                 left_twip: x,
+                paint_origin_x: -1.0,
                 top_twip: y,
                 body_w_twip: content_w,
                 fonts: line.fonts.clone(),
@@ -2330,6 +2335,7 @@ pub(super) fn place_text_row(
         text: row.to_string(),
         sz: paint_sz,
         left_twip,
+        paint_origin_x: -1.0,
         top_twip,
         body_w_twip: content_w,
         fonts: line.fonts.clone(),
@@ -2432,6 +2438,7 @@ pub(super) fn push_ptab_leader_fill(
         text,
         sz: line.sz,
         left_twip: start_twip,
+        paint_origin_x: -1.0,
         top_twip: y,
         body_w_twip: content_w,
         fonts: line.fonts.clone(),
@@ -2531,6 +2538,7 @@ pub(super) fn place_em_marks(
                 text: glyph.to_string(),
                 sz: line.sz,
                 left_twip: mark_left,
+                paint_origin_x: -1.0,
                 top_twip: mark_top,
                 body_w_twip: content_w,
                 fonts: mark_fonts.clone(),
@@ -3068,6 +3076,78 @@ pub(super) fn typo_width_twip_as(
     Ok((px * 1440.0 / dpi.get()).round() as i64)
 }
 
+pub(super) fn typo_width_px_as(
+    text: &str,
+    sz: u32,
+    fonts: &RunFonts,
+    dpi: RenderDpi,
+    bold: bool,
+    italic: bool,
+    auto_space: AutoSpace,
+) -> Result<f64, Error> {
+    if text.chars().any(|ch| ch.is_control()) {
+        return Err(unsupported());
+    }
+    let ascii = open_run_face(sz, dpi, &fonts.ascii, bold, italic)?;
+    let east = if fonts.east_asia == fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(sz, dpi, &fonts.east_asia, bold, italic)?)
+    };
+    Ok(typo_width_mixed(text, &ascii, east.as_ref())
+        + autospace_extra_px(text, sz, dpi, auto_space))
+}
+
+/// Official XPS@96 Glyphs Origin advances (t611): page-unit widths snap to a
+/// 0.12pt grid — digits use ceil, other latin round — then ×96/72. Measured
+/// against ExportAsFixedFormat Origins ('1'=5.64pt, 'b'/'X'/space slot=5.76pt).
+/// Used only for the ruby paint-origin cursor so per-ruby fracs track XPS.
+pub(super) fn typo_width_px_xps_origin(
+    text: &str,
+    sz: u32,
+    fonts: &RunFonts,
+    dpi: RenderDpi,
+    bold: bool,
+    italic: bool,
+) -> Result<f64, Error> {
+    if text.chars().any(|ch| ch.is_control()) {
+        return Err(unsupported());
+    }
+    let ascii = open_run_face(sz, dpi, &fonts.ascii, bold, italic)?;
+    let east = if fonts.east_asia == fonts.ascii {
+        None
+    } else {
+        Some(open_run_face(sz, dpi, &fonts.east_asia, bold, italic)?)
+    };
+    let mut acc = 0.0f64;
+    const GRID_PT: f64 = 0.12;
+    for ch in text.chars() {
+        let face = face_for_char(ch, &ascii, east.as_ref());
+        let raw_px = face.typo_width(&ch.to_string());
+        if raw_px <= 0.0 {
+            // GenericTypographic space is often 0; XPS still advances a latin
+            // slot (~5.76pt at 11pt). Fall back to Face::width (GDI advance).
+            let fallback = face.width(&ch.to_string());
+            let pt = fallback * 72.0 / dpi.get();
+            let snapped = if ch.is_ascii_digit() {
+                (pt / GRID_PT).ceil() * GRID_PT
+            } else {
+                (pt / GRID_PT).round() * GRID_PT
+            };
+            acc += snapped * dpi.get() / 72.0;
+            continue;
+        }
+        let pt = raw_px * 72.0 / dpi.get();
+        let snapped = if ch.is_ascii_digit() {
+            (pt / GRID_PT).ceil() * GRID_PT
+        } else {
+            (pt / GRID_PT).round() * GRID_PT
+        };
+        acc += snapped * dpi.get() / 72.0;
+    }
+    Ok(acc)
+}
+
 pub(super) fn typo_width_twip_scaled(
     text: &str,
     sz: u32,
@@ -3351,10 +3431,19 @@ pub(super) fn wrap_mixed_lines(
     let mut lines: Vec<MixedLine> = Vec::new();
     let mut segs: Vec<MixedSeg> = Vec::new();
     let mut x = 0i64;
+    // Parallel unrounded px cursor so ruby Glyphs Origin fracs track XPS
+    // (rounded twip sums collapsed t_ruby onto just_ruby and two_ruby twins).
+    let mut x_px = 0.0f64;
+    // Official XPS@96 page units start at 72.024pt (=96.032px), not 72.0.
+    let left_base_px = dpi.twip_to_px_f(left_base) + 0.032;
     let mut height = 0i64;
 
     let flush =
-        |lines: &mut Vec<MixedLine>, segs: &mut Vec<MixedSeg>, x: &mut i64, height: &mut i64| {
+        |lines: &mut Vec<MixedLine>,
+         segs: &mut Vec<MixedSeg>,
+         x: &mut i64,
+         x_px: &mut f64,
+         height: &mut i64| {
             if segs.is_empty() {
                 return;
             }
@@ -3369,6 +3458,7 @@ pub(super) fn wrap_mixed_lines(
                 auto_space: mixed.auto_space,
             });
             *x = 0;
+            *x_px = 0.0;
             *height = 0;
         };
 
@@ -3387,7 +3477,7 @@ pub(super) fn wrap_mixed_lines(
                     return Err(unsupported());
                 }
                 if x > 0 && x.saturating_add(w) > content_w {
-                    flush(&mut lines, &mut segs, &mut x, &mut height);
+                    flush(&mut lines, &mut segs, &mut x, &mut x_px, &mut height);
                 }
                 segs.push(MixedSeg::Image {
                     left_twip: left_base.saturating_add(x),
@@ -3397,6 +3487,7 @@ pub(super) fn wrap_mixed_lines(
                     rgba: rgba.clone(),
                 });
                 x = x.saturating_add(w);
+                x_px += w as f64 * dpi.get() / 1440.0;
                 height = height.max(h);
             }
             InlinePart::Math {
@@ -3412,7 +3503,7 @@ pub(super) fn wrap_mixed_lines(
                     return Err(unsupported());
                 }
                 if x > 0 && x.saturating_add(w) > content_w {
-                    flush(&mut lines, &mut segs, &mut x, &mut height);
+                    flush(&mut lines, &mut segs, &mut x, &mut x_px, &mut height);
                 }
                 let mut left = left_base.saturating_add(x);
                 if *display && x == 0 {
@@ -3430,6 +3521,7 @@ pub(super) fn wrap_mixed_lines(
                     layout,
                 });
                 x = x.saturating_add(w);
+                x_px += w as f64 * dpi.get() / 1440.0;
                 height = height.max(h);
             }
             InlinePart::Ruby {
@@ -3451,10 +3543,20 @@ pub(super) fn wrap_mixed_lines(
                     return Err(unsupported());
                 }
                 if x > 0 && x.saturating_add(w) > content_w {
-                    flush(&mut lines, &mut segs, &mut x, &mut height);
+                    flush(&mut lines, &mut segs, &mut x, &mut x_px, &mut height);
                 }
+                let ruby_adv_px = layout
+                    .glyphs
+                    .iter()
+                    .max_by_key(|g| g.sz)
+                    .map(|g| {
+                        typo_width_px_xps_origin(&g.text, g.sz, &fonts, dpi, *bold, *italic)
+                    })
+                    .transpose()?
+                    .unwrap_or(w as f64 * dpi.get() / 1440.0);
                 segs.push(MixedSeg::Ruby {
                     left_twip: left_base.saturating_add(x),
+                    left_px: left_base_px + x_px,
                     layout,
                     fonts,
                     color: *color,
@@ -3462,6 +3564,7 @@ pub(super) fn wrap_mixed_lines(
                     italic: *italic,
                 });
                 x = x.saturating_add(w);
+                x_px += ruby_adv_px;
                 height = height.max(h);
             }
             InlinePart::CommentStart { id } => {
@@ -3473,13 +3576,14 @@ pub(super) fn wrap_mixed_lines(
             InlinePart::CommentRef { id } => {
                 let w = COMMENT_MARK_TWIP;
                 if x > 0 && x.saturating_add(w) > content_w {
-                    flush(&mut lines, &mut segs, &mut x, &mut height);
+                    flush(&mut lines, &mut segs, &mut x, &mut x_px, &mut height);
                 }
                 segs.push(MixedSeg::CommentRef {
                     left_twip: left_base.saturating_add(x),
                     id: id.clone(),
                 });
                 x = x.saturating_add(w);
+                x_px += w as f64 * dpi.get() / 1440.0;
                 height = height.max(line_advance_twip(DEFAULT_SZ)?);
             }
             InlinePart::Control {
@@ -3507,7 +3611,7 @@ pub(super) fn wrap_mixed_lines(
                     return Err(unsupported());
                 }
                 if x > 0 && x.saturating_add(w) > content_w {
-                    flush(&mut lines, &mut segs, &mut x, &mut height);
+                    flush(&mut lines, &mut segs, &mut x, &mut x_px, &mut height);
                 }
                 segs.push(MixedSeg::Control {
                     left_twip: left_base.saturating_add(x),
@@ -3522,6 +3626,7 @@ pub(super) fn wrap_mixed_lines(
                     italic: *italic,
                 });
                 x = x.saturating_add(w);
+                x_px += w as f64 * dpi.get() / 1440.0;
                 height = height.max(h);
             }
             InlinePart::SepRule { continuation } => {
@@ -3539,7 +3644,7 @@ pub(super) fn wrap_mixed_lines(
                     return Err(unsupported());
                 }
                 if !*continuation && x > 0 && x.saturating_add(w) > content_w {
-                    flush(&mut lines, &mut segs, &mut x, &mut height);
+                    flush(&mut lines, &mut segs, &mut x, &mut x_px, &mut height);
                 }
                 let use_w = if *continuation {
                     content_w.saturating_sub(x)
@@ -3554,6 +3659,7 @@ pub(super) fn wrap_mixed_lines(
                     width_twip: use_w,
                 });
                 x = x.saturating_add(use_w);
+                x_px += use_w as f64 * dpi.get() / 1440.0;
                 if let Ok(adv) = line_advance_twip(DEFAULT_SZ) {
                     height = height.max(adv);
                 }
@@ -3615,13 +3721,13 @@ pub(super) fn wrap_mixed_lines(
                             {
                                 return Err(unsupported());
                             }
-                            flush(&mut lines, &mut segs, &mut x, &mut height);
+                            flush(&mut lines, &mut segs, &mut x, &mut x_px, &mut height);
                         }
                         None => return Err(unsupported()),
                         Some((chunk, next)) => {
                             if chunk.is_empty() {
                                 if x > 0 {
-                                    flush(&mut lines, &mut segs, &mut x, &mut height);
+                                    flush(&mut lines, &mut segs, &mut x, &mut x_px, &mut height);
                                     continue;
                                 }
                                 return Err(unsupported());
@@ -3636,6 +3742,13 @@ pub(super) fn wrap_mixed_lines(
                                 *w_scale_pct,
                                 *char_spacing_twip,
                             )?;
+                            let chunk_px = if *w_scale_pct == 100 && *char_spacing_twip == 0 {
+                                typo_width_px_xps_origin(
+                                    &chunk, *sz, fonts, dpi, *bold, *italic,
+                                )?
+                            } else {
+                                tw as f64 * dpi.get() / 1440.0
+                            };
                             segs.push(MixedSeg::Text {
                                 text: chunk,
                                 sz: *sz,
@@ -3664,10 +3777,11 @@ pub(super) fn wrap_mixed_lines(
                                 run_bdr: *run_bdr,
                             });
                             x = x.saturating_add(tw);
+                            x_px += chunk_px;
                             height = height.max(adv);
                             rest = next;
                             if !rest.is_empty() {
-                                flush(&mut lines, &mut segs, &mut x, &mut height);
+                                flush(&mut lines, &mut segs, &mut x, &mut x_px, &mut height);
                             }
                         }
                     }
@@ -3676,7 +3790,7 @@ pub(super) fn wrap_mixed_lines(
             InlinePart::Field { .. } => return Err(unsupported()),
         }
     }
-    flush(&mut lines, &mut segs, &mut x, &mut height);
+    flush(&mut lines, &mut segs, &mut x, &mut x_px, &mut height);
     if lines.is_empty() {
         return Err(unsupported());
     }
@@ -3833,6 +3947,7 @@ pub(super) fn place_mixed_line(
                     left_twip: left_twip
                         .saturating_add(bdr_shadow_shift)
                         .saturating_add(bdr_content_inset),
+                    paint_origin_x: -1.0,
                     top_twip: top
                         .saturating_add(bdr_shadow_shift)
                         .saturating_add(bdr_content_inset),
@@ -3900,6 +4015,7 @@ pub(super) fn place_mixed_line(
             }
             MixedSeg::Ruby {
                 left_twip,
+                left_px,
                 layout,
                 fonts,
                 color,
@@ -3925,10 +4041,33 @@ pub(super) fn place_mixed_line(
                             escapement_deg: g.escapement_deg,
                         });
                     } else {
+                        // Prefer unrounded center for rt over integer twip pad
+                        // so just_ruby≈0.11 and t_ruby≈0.31 can diverge.
+                        let origin_x = if layout.glyphs.len() >= 2 {
+                            let base = layout
+                                .glyphs
+                                .iter()
+                                .max_by_key(|x| x.sz)
+                                .unwrap_or(g);
+                            if g.sz < base.sz && g.escapement_deg.abs() < 1e-9 {
+                                let base_px = typo_width_px_xps_origin(
+                                    &base.text, base.sz, fonts, dpi, *bold, *italic,
+                                )?;
+                                let rt_px = typo_width_px_xps_origin(
+                                    &g.text, g.sz, fonts, dpi, *bold, *italic,
+                                )?;
+                                left_px + (base_px - rt_px) * 0.5
+                            } else {
+                                left_px + dpi.twip_to_px_f(g.left_twip)
+                            }
+                        } else {
+                            left_px + dpi.twip_to_px_f(g.left_twip)
+                        };
                         page.texts.push(TextLine {
                             text: g.text.clone(),
                             sz: g.sz,
                             left_twip: left_twip.saturating_add(g.left_twip),
+                            paint_origin_x: origin_x,
                             top_twip: top.saturating_add(g.top_twip),
                             body_w_twip: g.body_w_twip.max(layout.width_twip).saturating_add(20),
                             fonts: fonts.clone(),
@@ -4007,6 +4146,7 @@ pub(super) fn place_mixed_line(
                         text: text.clone(),
                         sz: *sz,
                         left_twip: text_left,
+                        paint_origin_x: -1.0,
                         top_twip: text_top,
                         body_w_twip: *text_w_twip,
                         fonts: fonts.clone(),

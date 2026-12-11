@@ -786,6 +786,11 @@ mod win {
             let scale = if em_px_1x < 8.5 { 2i32 } else { 1i32 };
             let scale_f = scale as f32;
             // Keep subpixel phase (official XPS Origin fractional part).
+            // AntiAliasGridFit snaps glyphs to the pixel grid and at 2x SS
+            // collapses distinct XPS fracs (0.11/0.31/0.63) into ~2 patterns
+            // (t_ruby matched just_ruby; two_ruby both matched pgnum). Use
+            // AntiAlias (no grid-fit) on the SS path so each ruby frac paints
+            // differently; 1x body text keeps GridFit below.
             let x_floor = x.floor();
             let y_floor = top.floor();
             let x_frac = (x - x_floor) as f32;
@@ -819,7 +824,15 @@ mod win {
                     return false;
                 }
                 GdipSetPageUnit(graphics, UNIT_PIXEL);
-                GdipSetTextRenderingHint(graphics, TEXT_ANTIALIAS_GRIDFIT);
+                // SS path: AntiAlias (no grid-fit) so XPS Origin fracs
+                // 0.112/0.312/0.632 stay distinct. GridFit@2x collapsed
+                // them into ~2 patterns (t_ruby==just, two_ruby twins).
+                let hint = if scale > 1 {
+                    TEXT_ANTIALIAS
+                } else {
+                    TEXT_ANTIALIAS_GRIDFIT
+                };
+                GdipSetTextRenderingHint(graphics, hint);
                 let mut family = std::ptr::null_mut();
                 if GdipCreateFontFamilyFromName(name.as_ptr(), std::ptr::null_mut(), &mut family)
                     != 0
@@ -1600,6 +1613,7 @@ mod win {
     }
 
     const TEXT_ANTIALIAS_GRIDFIT: i32 = 3;
+    const TEXT_ANTIALIAS: i32 = 4;
     const UNIT_PIXEL: i32 = 2;
     const UNIT_POINT: i32 = 3;
     const FONT_STYLE_BOLD: i32 = 1;

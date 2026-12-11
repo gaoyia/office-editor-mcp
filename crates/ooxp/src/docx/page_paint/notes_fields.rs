@@ -3368,6 +3368,7 @@ pub(super) fn place_comment_balloons(
                     text: row,
                     sz: COMMENT_AUTHOR_SZ,
                     left_twip: tx,
+                    paint_origin_x: -1.0,
                     top_twip: ty,
                     body_w_twip: tw,
                     fonts: fonts.clone(),
@@ -3410,6 +3411,7 @@ pub(super) fn place_comment_balloons(
                     text: row,
                     sz: COMMENT_TEXT_SZ,
                     left_twip: tx,
+                    paint_origin_x: -1.0,
                     top_twip: ty,
                     body_w_twip: tw,
                     fonts: fonts.clone(),
@@ -3982,7 +3984,9 @@ pub(super) fn paint_text(
     // Calibri TEXTMETRIC height for 5.5pt is already >8.5 and would miss ruby.
     // Same threshold as draw_gdiplus 2x SS.
     let em_px = f64::from(line.sz) / 2.0 * dpi.get() / 72.0;
-    let mut x = if em_px < 8.5 {
+    let mut x = if line.paint_origin_x >= 0.0 {
+        line.paint_origin_x
+    } else if em_px < 8.5 {
         dpi.twip_to_px_f(line.left_twip)
     } else {
         f64::from(twip_px_unclamped(line.left_twip, dpi)?)

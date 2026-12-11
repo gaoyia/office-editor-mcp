@@ -368,6 +368,9 @@ pub(super) struct TextLine {
     pub(super) text: String,
     pub(super) sz: u32,
     pub(super) left_twip: i64,
+    /// When >= 0, paint_text uses this px origin (keeps XPS fractional phase).
+    /// -1 means derive from left_twip as before.
+    pub(super) paint_origin_x: f64,
     pub(super) top_twip: i64,
     pub(super) body_w_twip: i64,
     pub(super) fonts: RunFonts,
