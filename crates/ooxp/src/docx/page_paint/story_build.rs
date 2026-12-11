@@ -2352,8 +2352,10 @@ pub(super) fn push_para_parts_with_fields(
                         }
                         // Official (t580): bare w:pgNum on page:1 paints the
                         // PAGE number ("1"), same as a PAGE field. Reuse emit.
-                        // Official (t604): sole attr fmt=decimal ≡ bare (0-px
-                        // vs plain-1); other attrs/children stay NI.
+                        // Official (t604/t605 XPS@96): element attrs fmt (any
+                        // measured value incl. canonical + ideographDigital)
+                        // and start are ignored by Word (0-px vs plain-1).
+                        // Children stay NI.
                         "pgNum" => {
                             if open.is_some() || handled_field {
                                 return Err(unsupported());
@@ -2361,16 +2363,18 @@ pub(super) fn push_para_parts_with_fields(
                             if grandchild.element_children().next().is_some() {
                                 return Err(unsupported());
                             }
-                            let mut fmt_decimal_noop = false;
                             for (name, value) in grandchild.attrs.iter() {
                                 match local_of(name) {
-                                    "fmt" if value.as_str() == "decimal" => {
-                                        fmt_decimal_noop = true;
+                                    "fmt" => {
+                                        let _ = value;
+                                    }
+                                    "start" => {
+                                        // Official (t605): start on pgNum ≡ omitted.
+                                        let _ = value;
                                     }
                                     _ => return Err(unsupported()),
                                 }
                             }
-                            let _ = fmt_decimal_noop;
                             if saw_text {
                                 push_resolved_text(
                                     parts,
