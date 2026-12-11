@@ -2325,9 +2325,13 @@ pub(super) fn parse_run_bdr(
         return Err(unsupported());
     }
     let color = resolve_border_color(color, theme_color, theme_tint, theme_shade, theme)?;
-    // Official (t576): threeD* shade table locked for black/auto only.
+    // Official (t576): threeD* black/auto → shades 192/96/0.
+    // Official (t595): pure 0|255-channel colors (FF0000/00FF00/0000FF/
+    // FFFF00/FF00FF/00FFFF) → light=color, mid=round(c*107/255), dark=c/3;
+    // white → 255/160/128. Other colors (grays, dark reds, pastels) use a
+    // different lighten path → stay NI.
     if matches!(kind, RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave)
-        && color != [0, 0, 0]
+        && !threed_run_color_supported(color)
     {
         return Err(unsupported());
     }
@@ -2342,6 +2346,14 @@ pub(super) fn parse_run_bdr(
         kind,
         shadow,
     }))
+}
+
+
+/// Official (t595) run threeD colors with a locked shade table.
+pub(super) fn threed_run_color_supported(color: [u8; 3]) -> bool {
+    color == [0, 0, 0]
+        || color == [255, 255, 255]
+        || color.iter().all(|&c| c == 0 || c == 255)
 }
 
 pub(super) fn parse_highlight_color(val: &str) -> Result<Option<[u8; 3]>, Error> {

@@ -6930,6 +6930,29 @@ pub(super) fn demo_word_empty_w14_and_rpr_sn_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_threed_pure_color_exports() {
+    // Official (t595): threeDEmboss/Engrave on pure 0|255-channel colors
+    // paint (FF0000/00FF00/0000FF/…); white and black also. Gray/pastel NI.
+    let src = create_text("t595-3d-src", "Hello");
+    for (val, color) in [
+        ("threeDEmboss", "FF0000"),
+        ("threeDEmboss", "00FFFF"),
+        ("threeDEngrave", "FF0000"),
+        ("threeDEmboss", "FFFFFF"),
+        ("threeDEmboss", "000000"),
+    ] {
+        let doc = inject_run_rpr(
+            &src,
+            &format!("t595-{val}-{color}"),
+            &format!(r#"<w:bdr w:val="{val}" w:sz="24" w:space="1" w:color="{color}"/>"#),
+            "Hello",
+        );
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}-{color}: {e:?}"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_bdr_none_space_exports() {
     // Official (t594): val=none + space>0 shifts typo +(space,space) twip;
     // no stroke; sz/color ignored. At 96dpi plain shifted by space_pt*4/3 px

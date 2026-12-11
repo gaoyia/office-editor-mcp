@@ -1062,7 +1062,7 @@ pub(super) fn paint_run_bdr(
         RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave
     ) {
         let emboss = matches!(bdr.kind, RunBorderKind::ThreeDEmboss);
-        paint_threed_bdr_box(page, left, top, outer_w, outer_h, sz, emboss);
+        paint_threed_bdr_box(page, left, top, outer_w, outer_h, sz, emboss, bdr.color);
         return;
     }
     let thin_med = (sz / 2).max(1);
@@ -1223,9 +1223,26 @@ fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i
 }
 
 
-/// Official (t576) threeDEmboss/Engrave on black/auto: outer band =
-/// max(15, sz/2), mid = sz; shades 192/96/0. Emboss: top/left outer highlight,
-/// bottom/right outer shadow; engrave swaps.
+fn threed_run_shade_triplet(color: [u8; 3]) -> ([u8; 3], [u8; 3], [u8; 3]) {
+    if color == [0, 0, 0] {
+        ([192, 192, 192], [96, 96, 96], [0, 0, 0])
+    } else if color == [255, 255, 255] {
+        ([255, 255, 255], [160, 160, 160], [128, 128, 128])
+    } else {
+        // Pure 0|255 channels (t595).
+        let mid = [
+            ((u16::from(color[0]) * 107 + 127) / 255) as u8,
+            ((u16::from(color[1]) * 107 + 127) / 255) as u8,
+            ((u16::from(color[2]) * 107 + 127) / 255) as u8,
+        ];
+        let dark = [color[0] / 3, color[1] / 3, color[2] / 3];
+        (color, mid, dark)
+    }
+}
+
+/// Official (t576) threeDEmboss/Engrave black/auto: shades 192/96/0.
+/// Official (t595) pure 0|255-channel colors: light=color, mid=round(c*107/255),
+/// dark=c/3; white 255/160/128. Emboss: top/left outer highlight; engrave swaps.
 fn paint_threed_bdr_box(
     page: &mut Page,
     left: i64,
@@ -1234,12 +1251,11 @@ fn paint_threed_bdr_box(
     outer_h: i64,
     sz: i64,
     emboss: bool,
+    color: [u8; 3],
 ) {
     let outer = (sz / 2).max(15);
     let mid_th = sz.max(1);
-    let light = [192u8, 192, 192];
-    let mid_c = [96u8, 96, 96];
-    let dark = [0u8, 0, 0];
+    let (light, mid_c, dark) = threed_run_shade_triplet(color);
     let (top_cols, bot_cols) = if emboss {
         ([light, mid_c, dark], [dark, mid_c, light])
     } else {
