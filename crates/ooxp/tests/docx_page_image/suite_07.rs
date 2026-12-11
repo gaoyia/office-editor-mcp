@@ -6905,8 +6905,8 @@ pub(super) fn demo_word_u_alias_export_noops_more() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_empty_w14_and_rpr_sn_exports() {
-    // Official (t587): empty w14 glow/bevel/textFill, and rPr sn /
-    // contextualSpacing bare|0|1 ≡ plain Hello (0-px).
+    // Official (t587/t588): empty w14 glow/bevel/textFill/camera/lightRig, and
+    // rPr sn / contextualSpacing bare|0|1 ≡ plain Hello (0-px).
     let src = create_text("t587-empty-w14-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     for (tag, rpr) in [
@@ -6919,6 +6919,8 @@ pub(super) fn demo_word_empty_w14_and_rpr_sn_exports() {
         ("rpr-cs-bare", r#"<w:contextualSpacing/>"#),
         ("rpr-cs-0", r#"<w:contextualSpacing w:val="0"/>"#),
         ("rpr-cs-1", r#"<w:contextualSpacing w:val="1"/>"#),
+        ("camera-empty", r#"<w14:camera/>"#),
+        ("lightRig-empty", r#"<w14:lightRig/>"#),
     ] {
         let doc = inject_run_rpr(&src, &format!("t587-{tag}"), rpr, "Hello");
         let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));

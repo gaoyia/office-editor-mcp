@@ -1655,7 +1655,8 @@ pub(super) fn parse_plain_rpr(
                 let _ = parse_on_off(child, true)?;
             }
             // Official (t580): empty scene3d / reflection ≡ omitted on Latin Hello.
-            "scene3d" | "reflection" => {
+            // Official (t588): empty camera / lightRig also ≡ omitted (0-px).
+            "scene3d" | "reflection" | "camera" | "lightRig" => {
                 if child.element_children().next().is_some() || !child.attrs.is_empty() {
                     return Err(unsupported());
                 }
