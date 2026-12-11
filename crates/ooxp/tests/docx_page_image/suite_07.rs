@@ -4110,6 +4110,39 @@ pub(super) fn demo_word_run_bdr_dashed_dotted_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_run_bdr_wave_art_exports() {
+    // Official (t599): wave/doubleWave/dashDotStroked @sz=4 space=0|1|2 export
+    // via border-art diagonal stamps (PDF soft-mask tiles). Other sz stay NI.
+    let src = create_text("t599-wave-src", "Hello");
+    let (_, _, plain) = decode_png(&export(&src, "page:1").unwrap());
+    for val in ["wave", "doubleWave", "dashDotStroked"] {
+        for sp in [0u32, 1, 2] {
+            let doc = inject_run_rpr(
+                &src,
+                &format!("t599-{val}-sp{sp}"),
+                &format!(r#"<w:bdr w:val="{val}" w:sz="4" w:space="{sp}" w:color="000000"/>"#),
+                "Hello",
+            );
+            let rgb = decode_png(&export(&doc, "page:1").unwrap()).2;
+            assert_ne!(rgb, plain, "{val} space={sp} paints");
+        }
+        // sz=8 still NI until tile scale locked
+        let ni = inject_run_rpr(
+            &src,
+            &format!("t599-{val}-sz8-ni"),
+            &format!(r#"<w:bdr w:val="{val}" w:sz="8" w:space="1" w:color="000000"/>"#),
+            "Hello",
+        );
+        assert_eq!(
+            export(&ni, "page:1").unwrap_err().code(),
+            ErrorCode::NotImplemented,
+            "{val} sz=8 stays NI"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_run_bdr_double_exports() {
     // Official: val=double outer pad=space+3*sz; two concentric solid strokes
     // of thickness sz with gap=sz (measured dW≈4*sz vs single).

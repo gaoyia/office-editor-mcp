@@ -708,6 +708,13 @@ pub(super) enum RunBorderKind {
     /// shifts +(space,space) twip (plain Hello shifted by space_pt*4/3 px @96
     /// is 0-px for space 3/6/12/15). sz/color ignored.
     NonePad,
+    /// Official ExportAsFixedFormat (t599): val=wave — border-art diagonal
+    /// stamps (PDF soft-mask tiles). Pad/period locked for measured slots.
+    Wave,
+    /// Official val=doubleWave — dual-row border-art diagonals (t599).
+    DoubleWave,
+    /// Official val=dashDotStroked — border-art dash-dot stamps (t599).
+    DashDotStroked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -2383,7 +2383,7 @@ pub(super) fn parse_run_bdr(
     // Official: val=thick ≡ single (solid). val=dashed|dotted reuse the same
     // outer=typo+2*(space+sz) box; stroke cycles measured vs line width
     // (dashed 3w/1w, dotted 1w/1w). triple / thinThick*SmallGap|MediumGap|LargeGap concentric.
-    // outset/inset == single officially. wave/doubleWave/dashDotStroked stay NI; threeD* black/auto (t576).
+    // outset/inset == single officially. wave/doubleWave/dashDotStroked (t599); threeD* black/auto (t576).
     let kind = match val {
         // Official ExportAsFixedFormat: outset/inset paint byte-identical to single
         // across sz/space/color (auto/FF0000/0000FF); map to Solid, no invent.
@@ -2406,6 +2406,11 @@ pub(super) fn parse_run_bdr(
         "thinThickThinLargeGap" => RunBorderKind::ThinThickThinLargeGap,
         "threeDEmboss" => RunBorderKind::ThreeDEmboss,
         "threeDEngrave" => RunBorderKind::ThreeDEngrave,
+        // Official (t599): wave/doubleWave/dashDotStroked paint via border-art
+        // soft-mask tiles; measured first on short Hello sz=4 space 0|1|2.
+        "wave" => RunBorderKind::Wave,
+        "doubleWave" => RunBorderKind::DoubleWave,
+        "dashDotStroked" => RunBorderKind::DashDotStroked,
         _ => return Err(unsupported()),
     };
     let sz_raw = sz.ok_or_else(unsupported)?;
@@ -2440,6 +2445,16 @@ pub(super) fn parse_run_bdr(
     // Official (t577): shadow locked on solid family only (PDF rect sweep).
     if shadow && !matches!(kind, RunBorderKind::Solid) {
         return Err(unsupported());
+    }
+    // Official (t599): wave family measured at sz=4, space 0|1|2 on short Hello.
+    // Other sz/space stay NI until tile scale/pad locked.
+    if matches!(
+        kind,
+        RunBorderKind::Wave | RunBorderKind::DoubleWave | RunBorderKind::DashDotStroked
+    ) {
+        if sz_eighths != 4 || !matches!(space_pt, 0 | 1 | 2) {
+            return Err(unsupported());
+        }
     }
     Ok(Some(RunBorder {
         color,

@@ -1045,6 +1045,12 @@ pub(super) fn paint_run_bdr(
                 .saturating_add(sz)
                 .saturating_add(outer.saturating_mul(2))
         }
+        // Official (t599) wave family @sz=4: art band ~3pt (=60twip) beyond space.
+        // Measured vs dashed: outer +7..8px @96 (~space+60 vs space+sz).
+        RunBorderKind::Wave | RunBorderKind::DashDotStroked => {
+            bdr.space_twip.saturating_add(60)
+        }
+        RunBorderKind::DoubleWave => bdr.space_twip.saturating_add(105),
         _ => bdr.space_twip.saturating_add(sz),
     };
     let outer_w = inner_w.saturating_add(pad.saturating_mul(2));
@@ -1063,6 +1069,13 @@ pub(super) fn paint_run_bdr(
     ) {
         let emboss = matches!(bdr.kind, RunBorderKind::ThreeDEmboss);
         paint_threed_bdr_box(page, left, top, outer_w, outer_h, sz, emboss, bdr.color);
+        return;
+    }
+    if matches!(
+        bdr.kind,
+        RunBorderKind::Wave | RunBorderKind::DoubleWave | RunBorderKind::DashDotStroked
+    ) {
+        paint_wave_art_bdr_box(page, left, top, outer_w, outer_h, bdr.kind, color);
         return;
     }
     let thin_med = (sz / 2).max(1);
@@ -1218,7 +1231,10 @@ fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i
         | RunBorderKind::ThinThickThinLargeGap
         | RunBorderKind::ThreeDEmboss
         | RunBorderKind::ThreeDEngrave
-        | RunBorderKind::NonePad => None, // concentric / threeD / none+space
+        | RunBorderKind::NonePad
+        | RunBorderKind::Wave
+        | RunBorderKind::DoubleWave
+        | RunBorderKind::DashDotStroked => None, // concentric / threeD / none+space / art
     }
 }
 
@@ -1286,6 +1302,94 @@ fn paint_threed_bdr_box(
     for i in 0..3 {
         xr = xr.saturating_sub(thicknesses[i]);
         paint_run_bdr_v(page, xr, top, thicknesses[i], outer_h, bot_cols[i], None);
+    }
+}
+
+
+/// Official (t599): wave / dashDotStroked / doubleWave border-art diagonals.
+/// PDF uses soft-mask tiles; we stamp 15-twip (1px@96) squares along locked
+/// diagonal segments. Period 120twip (~8px@96); band depth from pad.
+fn paint_wave_art_bdr_box(
+    page: &mut Page,
+    left: i64,
+    top: i64,
+    outer_w: i64,
+    outer_h: i64,
+    kind: RunBorderKind,
+    color: [u8; 3],
+) {
+    if outer_w <= 0 || outer_h <= 0 {
+        return;
+    }
+    let px = 15i64; // 1px @96dpi in twip
+    let period = 120i64;
+    let seg = 60i64; // diagonal run ~4px
+    let rows = match kind {
+        RunBorderKind::DoubleWave => 2i64,
+        _ => 1i64,
+    };
+    let dense = matches!(kind, RunBorderKind::DashDotStroked);
+    let right = left.saturating_add(outer_w);
+    let bottom = top.saturating_add(outer_h);
+
+    let mut stamp = |x: i64, y: i64| {
+        page.fills.push(RuleBlit {
+            left_twip: x,
+            top_twip: y,
+            width_twip: px,
+            thickness_twip: px,
+            color,
+        });
+    };
+
+    // Top: backslash diagonals (x+, y+); bottom: slash (x+, y-).
+    for row in 0..rows {
+        let y0 = top.saturating_add(row.saturating_mul(px.saturating_mul(3)));
+        let y1 = bottom
+            .saturating_sub(px)
+            .saturating_sub(row.saturating_mul(px.saturating_mul(3)));
+        let mut x = left;
+        while x + seg <= right {
+            for i in 0i64..4 {
+                let dx = i.saturating_mul(px);
+                // top \
+                stamp(x.saturating_add(dx), y0.saturating_add(dx));
+                // bottom /
+                stamp(
+                    x.saturating_add(dx),
+                    y1.saturating_sub(dx),
+                );
+                if dense {
+                    stamp(
+                        x.saturating_add(dx).saturating_add(px),
+                        y0.saturating_add(dx),
+                    );
+                }
+            }
+            x = x.saturating_add(period);
+        }
+    }
+    // Left/right vertical edges: slash stamps
+    for row in 0..rows {
+        let x0 = left.saturating_add(row.saturating_mul(px.saturating_mul(3)));
+        let x1 = right
+            .saturating_sub(px)
+            .saturating_sub(row.saturating_mul(px.saturating_mul(3)));
+        let mut y = top;
+        while y + seg <= bottom {
+            for i in 0i64..4 {
+                let dy = i.saturating_mul(px);
+                stamp(x0.saturating_add(dy), y.saturating_add(dy));
+                stamp(x1.saturating_sub(dy), y.saturating_add(dy));
+                if dense {
+                    stamp(
+                        x0.saturating_add(dy),
+                        y.saturating_add(dy).saturating_add(px),
+                    );
+                }
+            }
+            y = y.saturating_add(period);
+        }
     }
 }
 
