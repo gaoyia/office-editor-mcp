@@ -7510,7 +7510,7 @@ pub(super) fn demo_word_stylistic_set_bare_exports() {
 
 pub(super) fn demo_word_perm_start_empty_edgrp_exports() {
     // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
-    // Non-empty edGrp stays NI (suite_05 perm_range_is_not_implemented).
+    // Non-empty edGrp also exports (suite_05 perm_range_edgrp_everyone_exports).
     let src = create_text("t509-perm-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
     let doc = rewrite_document_xml(&src, "t509-perm", |xml| {
@@ -8405,4 +8405,44 @@ pub(super) fn demo_word_ruby_empty_rt_exports() {
     let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
     // hpsBaseText=24 ≠ default 22 → must differ from plain default 汉
     assert_ne!(rgb, plain_rgb, "empty-rt ruby with hpsBase=24 should paint");
+}
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_date_part_long_short_exports() {
+    // Official (t603): empty monthLong/monthShort/dayLong/dayShort/yearLong/
+    // yearShort beside Hello paint local English calendar text (ExportAsFixedFormat).
+    // Live clock — assert export succeeds; pixel residuals recorded on desk, not
+    // claimed zero-px here.
+    let src = create_text("t603-date-plain", "Hello");
+    for tag in [
+        "monthLong",
+        "monthShort",
+        "dayLong",
+        "dayShort",
+        "yearLong",
+        "yearShort",
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t603-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", &format!("<w:{tag}/><w:t>Hello</w:t>"), 1)
+        });
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_perm_edgrp_everyone_exports() {
+    // Official (t603): edGrp=everyone paired exports (same as empty edGrp).
+    let src = create_text("t603-perm-plain", "Hello");
+    let doc = rewrite_document_xml(&src, "t603-edgrp-everyone", |xml| {
+        xml.replacen(
+            "<w:r>",
+            "<w:permStart w:id=\"0\" w:edGrp=\"everyone\"/><w:r>",
+            1,
+        )
+        .replacen("</w:r>", "</w:r><w:permEnd w:id=\"0\"/>", 1)
+    });
+    let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("edgrp: {e:?}"));
 }

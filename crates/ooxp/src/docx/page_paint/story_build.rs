@@ -2402,6 +2402,17 @@ pub(super) fn push_para_parts_with_fields(
                                 bold, bold_set, italic, italic_set, sz_set, fonts_set,
                             )?;
                         }
+                        // Official (t603): empty monthLong/dayLong/yearLong + Short
+                        // paint local English calendar text (not omitted).
+                        "monthLong" | "monthShort" | "dayLong" | "dayShort" | "yearLong"
+                        | "yearShort" => {
+                            if open.is_some() || handled_field {
+                                return Err(unsupported());
+                            }
+                            accept_empty_date_part(grandchild)?;
+                            pending_text.push_str(&date_part_text(grandchild.local_name())?);
+                            saw_text = true;
+                        }
                         // Official (t514/t581/t582): bare|long|short date/time/dayOfWeek/
                         // number-form/script marks beside Hello ≡ omitted (do not invent
                         // "today"/time/localized numerals). Other vals stay NI.
@@ -2989,6 +3000,12 @@ pub(super) fn push_run_parts(
                     ea_combine: ea_layout.combine,
                 });
             }
+            // Official (t603): orphan monthLong/… paint local English calendar text.
+            "monthLong" | "monthShort" | "dayLong" | "dayShort" | "yearLong" | "yearShort" => {
+                accept_empty_date_part(child)?;
+                pending_text.push_str(&date_part_text(child.local_name())?);
+                saw_text = true;
+            }
             // Official (t581/t582): orphan date/time/dayOfWeek/number-form/script
             // bare|long|short ≡ omitted.
             "month" | "day" | "year" | "monthLatin" | "yearLatin" | "dayOfWeek" | "dayOfWeekLatin" | "dayOfWeekEastAsia" | "dayOfWeekCS" | "hour" | "minute" | "amPm" | "second" | "milliseconds" | "absolute" | "ordinal" | "ordinalText" | "cardinalText" | "hex" | "ascii" | "ansi" | "eastAsia" | "cs" | "hAnsi" | "hint" | "rFonts" | "yearMonth" | "yearMonthDay" | "yearMonthJapanese" | "monthDay" | "monthDayJapanese" | "era" | "aiueo" | "iroha" | "hyphen" | "chineseCounting" | "chineseCountingThousand" | "chineseLegalSimplified" | "koreanCounting" | "koreanDigital" | "koreanDigital2" | "koreanLegal" | "taiwaneseCounting" | "taiwaneseCountingThousand" | "taiwaneseDigital" | "hebrew1" | "hebrew2" | "arabicAlpha" | "arabicAbjad" | "hindiVowels" | "hindiConsonants" | "hindiNumbers" | "hindiCounting" | "thaiLetters" | "thaiNumbers" | "thaiCounting" | "vietnameseCounting" | "russianLower" | "russianUpper" | "numberInDash" | "decimalEnclosedCircle" | "decimalFullWidth" | "decimalHalfWidth" | "ideographDigital" | "ideographTraditional" | "ideographZodiac" | "ideographZodiacTraditional" | "ideographLegalTraditional" | "japaneseCounting" | "japaneseDigitalTenThousand" | "japaneseLegal" | "chicago" | "ganada" | "chosung" | "decimalEnclosedFullstop" | "decimalEnclosedParen" | "decimalEnclosedCircleChinese" | "ideographEnclosedCircle" | "bahtText" | "dollarText" => accept_date_form_mark(child)?,
@@ -3078,7 +3095,7 @@ pub(super) fn push_run_parts(
                 }
             }
             // Official (t509): permStart id + edGrp="" ≡ omitted on Hello.
-            // edGrp=everyone paints → stay NI (suite_05).
+            // Official (t603): edGrp=everyone ≡ empty.
             "permStart" => accept_perm_start_empty_edgrp(child)?,
             // Official (t585): permEnd id ≡ omitted on Hello.
             "permEnd" => accept_perm_end(child)?,
@@ -3629,6 +3646,95 @@ pub(super) fn accept_content_part_or_ink(el: &Element) -> Result<(), Error> {
 /// script marks (month…dollarText, incl. hAnsi/hint/rFonts/yearMonth/…/bahtText) and
 /// val=long|short beside Hello are zero-px vs omitted (do not invent "today"/time/
 /// localized numerals). Other vals stay NI.
+/// Official ExportAsFixedFormat (t603): empty monthLong/monthShort/
+/// dayLong/dayShort/yearLong/yearShort paint the local calendar part
+/// (English) immediately before following run text — measured Dec 2026:
+/// monthLong=December, monthShort=12, dayLong=Friday (weekday), dayShort=11,
+/// yearLong=2026, yearShort=26. Do not treat as omitted (unlike bare
+/// month/day/year form marks).
+pub(super) fn date_part_text(kind: &str) -> Result<String, Error> {
+    let (year, month, day, wday) = local_ymd_wday()?;
+    Ok(match kind {
+        "monthLong" => MONTH_LONG[(month as usize).saturating_sub(1).min(11)].to_string(),
+        "monthShort" => month.to_string(),
+        "dayLong" => WEEKDAY_LONG[(wday as usize).min(6)].to_string(),
+        "dayShort" => day.to_string(),
+        "yearLong" => year.to_string(),
+        "yearShort" => format!("{:02}", year.rem_euclid(100)),
+        _ => return Err(unsupported()),
+    })
+}
+
+const MONTH_LONG: [&str; 12] = [
+    "January", "February", "March", "April", "May", "June", "July", "August",
+    "September", "October", "November", "December",
+];
+const WEEKDAY_LONG: [&str; 7] = [
+    "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+];
+
+/// Local Y-M-D + weekday (0=Sunday) for date-part paint. Windows uses
+/// GetLocalTime (same path as Excel NOW). Non-Windows stays NI.
+fn local_ymd_wday() -> Result<(i32, u32, u32, u32), Error> {
+    #[cfg(windows)]
+    {
+        let mut time = DatePartSystemTime {
+            year: 0,
+            month: 0,
+            day_of_week: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        unsafe { GetLocalTimeDatePart(&mut time) };
+        if time.month < 1 || time.month > 12 || time.day < 1 || time.day > 31 {
+            return Err(unsupported());
+        }
+        Ok((
+            i32::from(time.year),
+            u32::from(time.month),
+            u32::from(time.day),
+            u32::from(time.day_of_week),
+        ))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = ();
+        Err(unsupported())
+    }
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct DatePartSystemTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    milliseconds: u16,
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    #[link_name = "GetLocalTime"]
+    fn GetLocalTimeDatePart(time: *mut DatePartSystemTime);
+}
+
+/// Empty date-part element (no attrs/children) → Ok; else NI.
+pub(super) fn accept_empty_date_part(el: &Element) -> Result<(), Error> {
+    if el.element_children().next().is_some() || !el.text_content().is_empty() || !el.attrs.is_empty()
+    {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
 pub(super) fn accept_date_form_mark(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() || !el.text_content().is_empty() {
         return Err(unsupported());
@@ -4138,7 +4244,10 @@ pub(super) fn accept_ptab_noop(el: &Element) -> Result<(), Error> {
 
 /// Official ExportAsFixedFormat (t509/t510): `permStart` with id, optional
 /// empty `edGrp`, optional colFirst=0+colLast=0 beside Hello is zero-px vs
-/// omitted. Non-empty edGrp paints → stay NI.
+/// omitted.
+/// Official (t603): non-empty edGrp (e.g. everyone) is 0-px vs empty edGrp
+/// / bare / ed=* paired (same ~37 residual vs plain Hello) — accept any
+/// string without inventing chrome.
 /// Official (t585): bare `permEnd` id (before or after Hello) is zero-px vs
 /// omitted. Paired empty-edgrp start+end may residual (~37 @96) — not claimed
 /// 0-px; still unlocks export (no chrome invented).
@@ -4170,7 +4279,8 @@ pub(super) fn accept_perm_start_empty_edgrp(el: &Element) -> Result<(), Error> {
                 saw_ed_attr = true;
             }
             "edGrp" => {
-                if saw_ed || !value.is_empty() {
+                // Official (t603): any edGrp string ≡ empty (0-px vs empty paired).
+                if saw_ed {
                     return Err(unsupported());
                 }
                 saw_ed = true;

@@ -1971,8 +1971,9 @@ pub(super) fn cs_on_arabic_and_unmeasured_stacks_stay_ni() {
 
 #[cfg(windows)]
 #[test]
-pub(super) fn perm_range_is_not_implemented() {
-    // Official permStart/End typo origins match Hello, but extra ink appears around the glyphs.
+pub(super) fn perm_range_edgrp_everyone_exports() {
+    // Official (t603): edGrp=everyone paired ≡ empty edGrp / bare (0-px vs those;
+    // ~37 residual vs plain Hello — same AA band, no chrome invented).
     let src = create_text("perm-src", "Hello");
     let doc = rewrite_document_xml(&src, "perm", |xml| {
         xml.replacen(
@@ -1982,8 +1983,7 @@ pub(super) fn perm_range_is_not_implemented() {
         )
         .replacen("</w:p>", r#"<w:permEnd w:id="0"/></w:p>"#, 1)
     });
-    let err = export(&doc, "page:1").unwrap_err();
-    assert_eq!(err.code(), ooxp::ErrorCode::NotImplemented);
+    let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("edgrp everyone: {e:?}"));
 }
 
 #[cfg(windows)]
