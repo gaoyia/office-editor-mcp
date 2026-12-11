@@ -6,6 +6,8 @@ use crate::xml::{Element, Node};
 
 const DEFAULT_HPS: u32 = 12;
 const DEFAULT_HPS_BASE: u32 = 24;
+/// OOXML default for w:hpsRaise when the attribute is omitted.
+const DEFAULT_HPS_RAISE: u32 = 22;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RubyAlign {
@@ -90,13 +92,13 @@ pub(crate) fn ruby_empty_rt_unwrap(el: &Element) -> Result<bool, Error> {
     Ok(saw_rt && rt_empty && base_nonempty && !saw_pr_kids)
 }
 
-pub(crate) fn parse_ruby(el: &Element) -> Result<RubySpec, Error> {
+pub(crate) fn parse_ruby(el: &Element, ambient_sz: u32) -> Result<RubySpec, Error> {
     let mut base = None;
     let mut rt = None;
     let mut align = RubyAlign::DistributeSpace;
-    let mut hps = DEFAULT_HPS;
+    let mut hps = None;
     let mut hps_raise = None;
-    let mut hps_base = DEFAULT_HPS_BASE;
+    let mut hps_base = None;
     let mut saw_pr = false;
     for child in el.element_children() {
         match child.local_name() {
@@ -128,6 +130,17 @@ pub(crate) fn parse_ruby(el: &Element) -> Result<RubySpec, Error> {
     }
     let base = base.filter(|s| !s.is_empty()).ok_or_else(unsupported)?;
     let rt = rt.unwrap_or_default();
+    // Official XPS@96 (t605 empty <w:rubyPr/>): Word scales schema defaults by
+    // ambient run sz / 24 — base=ambient, hps=12*ambient/24, hpsRaise=22*ambient/24
+    // (e.g. sz=22 → 11pt base, 5.5pt rt, raise≈20). Missing hpsRaise must NOT
+    // fall back to hps (that stacked rt onto the base).
+    let ambient = ambient_sz.max(1);
+    let hps_base = hps_base.unwrap_or(ambient);
+    let scale = |def: u32| -> u32 {
+        ((def as u64 * hps_base as u64) / DEFAULT_HPS_BASE as u64).max(1) as u32
+    };
+    let hps = hps.unwrap_or_else(|| scale(DEFAULT_HPS));
+    let hps_raise = hps_raise.unwrap_or_else(|| scale(DEFAULT_HPS_RAISE));
     // Official (t601): empty rt + non-empty rubyPr still paints base-only
     // (layout_ruby empty-rt arm); hpsBaseText/hpsRaise metrics apply.
     Ok(RubySpec {
@@ -135,22 +148,24 @@ pub(crate) fn parse_ruby(el: &Element) -> Result<RubySpec, Error> {
         rt,
         align,
         hps,
-        hps_raise: hps_raise.unwrap_or(hps),
+        hps_raise,
         hps_base,
     })
 }
 
-fn parse_ruby_pr(pr: &Element) -> Result<(RubyAlign, u32, Option<u32>, u32), Error> {
+fn parse_ruby_pr(
+    pr: &Element,
+) -> Result<(RubyAlign, Option<u32>, Option<u32>, Option<u32>), Error> {
     let mut align = RubyAlign::DistributeSpace;
-    let mut hps = DEFAULT_HPS;
+    let mut hps = None;
     let mut raise = None;
-    let mut base = DEFAULT_HPS_BASE;
+    let mut base = None;
     for child in pr.element_children() {
         match child.local_name() {
             "rubyAlign" => align = parse_align(child)?,
-            "hps" => hps = parse_hps(child)?,
+            "hps" => hps = Some(parse_hps(child)?),
             "hpsRaise" => raise = Some(parse_hps(child)?),
-            "hpsBaseText" => base = parse_hps(child)?,
+            "hpsBaseText" => base = Some(parse_hps(child)?),
             "lid" | "hpsCs" => {}
             // Official (t602): matchSrc on/off with empty-rt base-only paint.
             "matchSrc" => {

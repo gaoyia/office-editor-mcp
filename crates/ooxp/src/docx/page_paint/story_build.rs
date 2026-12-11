@@ -1628,7 +1628,9 @@ pub(super) fn push_para_parts_with_fields(
                         )?;
                     }
                 } else {
-                    parts.push(ruby_part(child, defaults, [0, 0, 0], false)?);
+                    // Official XPS@96 empty rubyPr: scale by ambient run sz.
+                    let ambient = style_run.sz.unwrap_or(DEFAULT_SZ);
+                    parts.push(ruby_part(child, defaults, [0, 0, 0], false, ambient)?);
                 }
             }
             "commentRangeStart" => {
@@ -2221,7 +2223,7 @@ pub(super) fn push_para_parts_with_fields(
                                 )?;
                                 saw_text = false;
                             }
-                            parts.push(ruby_part(grandchild, &fonts, color, bold)?);
+                            parts.push(ruby_part(grandchild, &fonts, color, bold, sz)?);
                         }
                         "pict" => {
                             if open.is_some() {
@@ -2555,7 +2557,7 @@ pub(super) fn push_para_parts_with_fields(
                                         // PAGE then sibling ruby (0-px measured).
                                         // Empty rubyBase (empty rt measured) ≡ omit
                                         // under pgNum (bare PAGE ink).
-                                        match ruby_part(ch, &fonts, color, bold) {
+                                        match ruby_part(ch, &fonts, color, bold, sz) {
                                             Ok(part) => ruby_after.push(part),
                                             Err(err) => {
                                                 let base = ch
@@ -3496,9 +3498,10 @@ pub(super) fn ruby_part(
     fonts: &RunFonts,
     color: [u8; 3],
     bold: bool,
+    ambient_sz: u32,
 ) -> Result<InlinePart, Error> {
     Ok(InlinePart::Ruby {
-        spec: super::super::ruby_paint::parse_ruby(el)?,
+        spec: super::super::ruby_paint::parse_ruby(el, ambient_sz)?,
         fonts: fonts.clone(),
         color,
         bold,
