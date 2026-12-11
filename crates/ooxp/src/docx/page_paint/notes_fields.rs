@@ -3239,7 +3239,9 @@ pub(super) fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
 ///   L' = L*(lumMod/100000); L' = L+(lumOff/100000); S' = S*(satMod/100000).
 /// - tint/shade: IEC 61966-2-1 linear sRGB (t605 XPS@96).
 ///   tint keep=val/100000: lin' = lin*keep + (1-keep); shade keep: lin' = lin*keep.
-/// - alpha: bake against white in sRGB (t605 XPS@96 page): C' = C*a + 255*(1-a).
+/// - alpha: Official XPS@96 white-page bake (t605): C' = round(C*(1-a)+255*a),
+///   a=val/100000. ExportAsFixedFormat treats val as white-mix (not ECMA opacity).
+///   a50 solid lock (128,128,255); (158,158,255) is ClearType AA, not the solid.
 /// Other transforms stay NI.
 pub(super) fn apply_srgb_lum_transforms(mut rgb: [u8; 3], clr: &Element) -> Result<[u8; 3], Error> {
     for child in clr.element_children() {
@@ -3335,12 +3337,14 @@ pub(super) fn apply_srgb_lum_transforms(mut rgb: [u8; 3], clr: &Element) -> Resu
                 if !saw {
                     return Err(unsupported());
                 }
-                // Official XPS@96 on white page: bake alpha into opaque RGB.
+                // Official XPS@96 white page (t605): val is white-mix amount.
+                // C' = round(C*(1-a) + 255*a). a50 solid (128,128,255); the
+                // often-more-common (158,158,255) is ClearType AA fringe.
                 let a = f64::from(val as u32) / 100_000.0;
                 rgb = [
-                    ((f64::from(rgb[0]) * a + 255.0 * (1.0 - a)).round().clamp(0.0, 255.0)) as u8,
-                    ((f64::from(rgb[1]) * a + 255.0 * (1.0 - a)).round().clamp(0.0, 255.0)) as u8,
-                    ((f64::from(rgb[2]) * a + 255.0 * (1.0 - a)).round().clamp(0.0, 255.0)) as u8,
+                    ((f64::from(rgb[0]) * (1.0 - a) + 255.0 * a).round().clamp(0.0, 255.0)) as u8,
+                    ((f64::from(rgb[1]) * (1.0 - a) + 255.0 * a).round().clamp(0.0, 255.0)) as u8,
+                    ((f64::from(rgb[2]) * (1.0 - a) + 255.0 * a).round().clamp(0.0, 255.0)) as u8,
                 ];
             }
             _ => return Err(unsupported()),
