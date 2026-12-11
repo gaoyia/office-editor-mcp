@@ -2445,6 +2445,15 @@ pub(super) fn push_para_parts_with_fields(
                                             }
                                         }
                                     }
+                                    "monthLong" | "monthShort" | "dayLong" | "dayShort"
+                                    | "yearLong" | "yearShort" => {
+                                        // Official (t605 XPS@96): empty date-part
+                                        // under pgNum ≡ PAGE then same calendar
+                                        // text as sibling marks (0-px vs
+                                        // <w:pgNum/><w:monthLong/>).
+                                        accept_empty_date_part(ch)?;
+                                        trailing.push_str(&date_part_text(ch.local_name())?);
+                                    }
                                     _ => return Err(unsupported()),
                                 }
                             }
