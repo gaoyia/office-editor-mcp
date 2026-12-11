@@ -1419,8 +1419,9 @@ pub(super) fn parse_plain_rpr(
                     // Official (t587): bare val wavy|dashed also ≡ omitted
                     // (0-px). Distinct from wave / dash / dashedHeavy / wavy*.
                     "wavy" | "dashed" => UnderlineKind::None,
-                    // Official (t587): more unknown/alias vals also ≡ omitted
-                    // (0-px). Distinct from dotted/dash/dotDash/dashLong/thick.
+                    // Official (t587/t588): more unknown/alias vals also ≡ omitted
+                    // (0-px). Distinct from dotted/dash/dotDash/dashLong/thick/
+                    // wave / wavy* / dashDotDotHeavy.
                     "continuous"
                     | "byWord"
                     | "dot"
@@ -1429,7 +1430,9 @@ pub(super) fn parse_plain_rpr(
                     | "dashDot"
                     | "longDash"
                     | "underscore"
-                    | "accounting" => UnderlineKind::None,
+                    | "accounting"
+                    | "waveDot"
+                    | "dashDotDot" => UnderlineKind::None,
                     _ => return Err(unsupported()),
                 };
                 *underline_color =
@@ -1585,7 +1588,8 @@ pub(super) fn parse_plain_rpr(
                 // Official ExportAsFixedFormat (t465u/t582): none|standard|all|
                 // historical|contextual|discretional|historicalDiscretional ≡
                 // omitted on Latin ("office") @96 — fixed PDF does not apply
-                // OpenType ligatures. Official (t588): contextualHistorical also
+                // OpenType ligatures. Official (t588): contextualHistorical|
+                // contextualDiscretional|contextualHistoricalDiscretional also
                 // ≡ omitted (0-px). standardContextual / standardHistorical paint
                 // (~104px) → stay NI.
                 if child.element_children().next().is_some() {
@@ -1604,7 +1608,9 @@ pub(super) fn parse_plain_rpr(
                         | "contextual"
                         | "discretional"
                         | "historicalDiscretional"
-                        | "contextualHistorical" => {}
+                        | "contextualHistorical"
+                        | "contextualDiscretional"
+                        | "contextualHistoricalDiscretional" => {}
                         _ => return Err(unsupported()),
                     }
                     seen = true;

@@ -6931,18 +6931,25 @@ pub(super) fn demo_word_empty_w14_and_rpr_sn_exports() {
 #[cfg(windows)]
 #[test]
 pub(super) fn demo_word_lig_ctx_hist_and_numform_oldstyle_exports() {
-    // Official (t588): ligatures contextualHistorical ≡ plain "office" (0-px).
-    // numForm oldStyle ≡ plain Hello (0-px). standardHistorical still paints.
+    // Official (t588): ligatures contextualHistorical|
+    // contextualDiscretional|contextualHistoricalDiscretional ≡ plain "office"
+    // (0-px). numForm oldStyle ≡ plain Hello (0-px). standardHistorical paints.
     let office = create_text("t588-office", "office");
     let (_, _, office_rgb) = decode_png(&export(&office, "page:1").unwrap());
-    let doc = inject_run_rpr(
-        &office,
-        "t588-lig-ctxhist",
-        r#"<w14:ligatures w14:val="contextualHistorical"/>"#,
-        "office",
-    );
-    let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("ctxhist: {e:?}"));
-    assert_eq!(decode_png(&png).2, office_rgb, "contextualHistorical ≡ office");
+    for val in [
+        "contextualHistorical",
+        "contextualDiscretional",
+        "contextualHistoricalDiscretional",
+    ] {
+        let doc = inject_run_rpr(
+            &office,
+            &format!("t588-lig-{val}"),
+            &format!(r#"<w14:ligatures w14:val="{val}"/>"#),
+            "office",
+        );
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, office_rgb, "{val} ≡ office");
+    }
 
     let src = create_text("t588-nf-src", "Hello");
     let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
@@ -6954,6 +6961,18 @@ pub(super) fn demo_word_lig_ctx_hist_and_numform_oldstyle_exports() {
     );
     let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("oldStyle: {e:?}"));
     assert_eq!(decode_png(&png).2, plain_rgb, "numForm oldStyle ≡ plain");
+
+    // Official (t588): u waveDot|dashDotDot ≡ plain Hello (0-px).
+    for val in ["waveDot", "dashDotDot"] {
+        let doc = inject_run_rpr(
+            &src,
+            &format!("t588-u-{val}"),
+            &format!(r#"<w:u w:val="{val}"/>"#),
+            "Hello",
+        );
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "u {val} ≡ plain");
+    }
 }
 
 #[cfg(windows)]
