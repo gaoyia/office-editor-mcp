@@ -1727,9 +1727,10 @@ pub(super) fn parse_plain_rpr(
             }
             // Official (t503/t505): fitText val=0 (+ optional id) ≡ omitted.
             // Official (t580): val>0 on a short single-run Latin line expands
-            // equal inter-char gaps to fill val twips (Distribute). Natural
-            // width > val compresses via font scale → stay NI. Single-char
-            // (no gaps) ≡ omitted. id groups unmeasured → one run only later.
+            // equal inter-char gaps to fill val twips (Distribute).
+            // Official (t589): natural > val compresses via w:w-equivalent
+            // pct=round(val*100/natural). Single-char (no gaps) with natural ≤
+            // val ≡ omitted. id groups unmeasured → one run only later.
             "fitText" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());

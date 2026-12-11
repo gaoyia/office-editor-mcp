@@ -6930,6 +6930,51 @@ pub(super) fn demo_word_empty_w14_and_rpr_sn_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_fittext_compress_exports() {
+    // Official (t589/t590): fitText compress on Latin Hello ≡ w:w with
+    // pct=round(val*100/natural). Official natural ≈470 (240→51,300→64,…);
+    // lib natural may be a few twips off so lock mechanism (fit≡some nearby
+    // w:w) rather than a single cross-engine pct table.
+    let src = create_text("t590-fit-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for fit in [240u32, 300, 200, 160, 360] {
+        let fit_doc = inject_run_rpr(
+            &src,
+            &format!("t590-fit-{fit}"),
+            &format!(r#"<w:fitText w:val="{fit}"/>"#),
+            "Hello",
+        );
+        let fit_png = export(&fit_doc, "page:1").unwrap_or_else(|e| panic!("fit-{fit}: {e:?}"));
+        let fit_rgb = decode_png(&fit_png).2;
+        assert_ne!(fit_rgb, plain_rgb, "fit-{fit} compresses");
+        let pred = ((fit * 100) / 470).max(1).min(99);
+        let mut matched = false;
+        let mut matched_pct = 0u32;
+        for pct in pred.saturating_sub(3)..=(pred + 3).min(99) {
+            if pct == 0 {
+                continue;
+            }
+            let w_doc = inject_run_rpr(
+                &src,
+                &format!("t590-w-{fit}-{pct}"),
+                &format!(r#"<w:w w:val="{pct}"/>"#),
+                "Hello",
+            );
+            let w_png = export(&w_doc, "page:1").unwrap_or_else(|e| panic!("w-{pct}: {e:?}"));
+            if decode_png(&w_png).2 == fit_rgb {
+                matched = true;
+                matched_pct = pct;
+                break;
+            }
+        }
+        assert!(
+            matched,
+            "fit-{fit} should match a nearby w:w (pred≈{pred})"
+        );
+        let _ = matched_pct;
+    }
+}
+
 pub(super) fn demo_word_lig_ctx_hist_and_numform_oldstyle_exports() {
     // Official (t588): ligatures contextualHistorical|
     // contextualDiscretional|contextualHistoricalDiscretional ≡ plain "office"

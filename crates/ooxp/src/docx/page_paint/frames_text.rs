@@ -1936,25 +1936,35 @@ pub(super) fn place_text_row(
     } else {
         typo_width_twip(measured, line.sz, &line.fonts, dpi, line.bold, line.italic)?
     };
-    let (justify, justify_gap_twip, justify_rem) = if let Some(fit_w) = line.fit_text_twip {
-        // Official (t580): fitText val>0 expands equal inter-char gaps to fill
-        // val twips (Distribute). Natural width > val compresses via font scale
-        // → stay NI. Single-char (no gaps) ≡ omitted.
-        if typo_w > fit_w {
-            return Err(unsupported());
-        }
-        if line.char_spacing_twip != 0
-            || line.w_scale_pct != 100
-            || line.pair_kern
-            || line.bidi
-            || !matches!(line.jc.unwrap_or(AlignPara::Left), AlignPara::Left)
-        {
-            return Err(unsupported());
-        }
-        justify_plan(row, Some(AlignPara::Distribute), true, fit_w, typo_w)?
-    } else {
-        justify_plan(row, line.jc, last_typo, content_w, typo_w)?
-    };
+    let (justify, justify_gap_twip, justify_rem, w_scale_pct) =
+        if let Some(fit_w) = line.fit_text_twip {
+            // Official (t580): fitText val>0 and natural ≤ val expands equal
+            // inter-char gaps to fill val twips (Distribute).
+            // Official (t589): natural > val compresses via the same advance
+            // scale as w:w, pct = round(val * 100 / natural) on Latin Hello
+            // (byte-identical to the matching w:w). Single-char with natural ≤
+            // val stays distribute (no gaps ≡ omitted).
+            if line.char_spacing_twip != 0
+                || line.w_scale_pct != 100
+                || line.pair_kern
+                || line.bidi
+                || !matches!(line.jc.unwrap_or(AlignPara::Left), AlignPara::Left)
+            {
+                return Err(unsupported());
+            }
+            if typo_w > fit_w {
+                let pct = ((fit_w.saturating_mul(100) + typo_w / 2) / typo_w).clamp(1, 99);
+                let (j, g, r) = justify_plan(row, line.jc, last_typo, content_w, typo_w)?;
+                (j, g, r, pct as u32)
+            } else {
+                let (j, g, r) =
+                    justify_plan(row, Some(AlignPara::Distribute), true, fit_w, typo_w)?;
+                (j, g, r, 100u32)
+            }
+        } else {
+            let (j, g, r) = justify_plan(row, line.jc, last_typo, content_w, typo_w)?;
+            (j, g, r, line.w_scale_pct)
+        };
     page.texts.push(TextLine {
         text: row.to_string(),
         sz: paint_sz,
@@ -1970,7 +1980,7 @@ pub(super) fn place_text_row(
         body_sz: line.sz,
         char_spacing_twip: line.char_spacing_twip,
         pair_kern: line.pair_kern,
-        w_scale_pct: line.w_scale_pct,
+        w_scale_pct,
         underline: line.underline,
         underline_color: line.underline_color,
         strike: line.strike,
