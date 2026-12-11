@@ -2425,7 +2425,8 @@ pub(super) fn parse_border_edge(
     // Official ExportAsFixedFormat (t574/t576): dashed/* reuse run-bdr dash
     // cycles on 1px strokes; double/triple/thinThick* reuse invent-free run-bdr
     // band pads and concentric strokes (pad=space+N*sz; extra=pad-sz grows
-    // layout). wave/doubleWave/threeD*/dashDotStroked stay NI.
+    // layout). Official (t605): wave/doubleWave/dashDotStroked on tblBorders
+    // reuse run border-art stamps (1-cell outer box). threeD* stay as below.
     let kind = match val {
         "single" | "thick" | "outset" | "inset" => RunBorderKind::Solid,
         "dashed" => RunBorderKind::Dashed,
@@ -2446,6 +2447,9 @@ pub(super) fn parse_border_edge(
         "thinThickThinLargeGap" => RunBorderKind::ThinThickThinLargeGap,
         "threeDEmboss" => RunBorderKind::ThreeDEmboss,
         "threeDEngrave" => RunBorderKind::ThreeDEngrave,
+        "wave" => RunBorderKind::Wave,
+        "doubleWave" => RunBorderKind::DoubleWave,
+        "dashDotStroked" => RunBorderKind::DashDotStroked,
         _ => return Err(unsupported()),
     };
     let sz_raw = sz.unwrap_or("4");

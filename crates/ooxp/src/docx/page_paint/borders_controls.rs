@@ -1331,6 +1331,95 @@ pub(super) fn border_is_single_black(el: &Element) -> Result<bool, Error> {
     }
 }
 
+
+/// Official (t605): tblBorders wave family — same diagonal stamps as
+/// `paint_wave_art_bdr_box`, written into the page RGB buffer (table paint
+/// path has no Page RuleBlit list).
+fn paint_wave_art_rgb(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    left: i64,
+    top: i64,
+    outer_w: i64,
+    outer_h: i64,
+    kind: RunBorderKind,
+    color: [u8; 3],
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    if outer_w <= 0 || outer_h <= 0 {
+        return Ok(());
+    }
+    let px_twip = 15i64;
+    let period = 120i64;
+    let seg = 60i64;
+    let rows = match kind {
+        RunBorderKind::DoubleWave => 2i64,
+        _ => 1i64,
+    };
+    let dense = matches!(kind, RunBorderKind::DashDotStroked);
+    let right = left.saturating_add(outer_w);
+    let bottom = top.saturating_add(outer_h);
+    let mut stamp = |x_twip: i64, y_twip: i64| -> Result<(), Error> {
+        let x = twip_px_unclamped(x_twip, dpi)? as i32;
+        let y = twip_px_unclamped(y_twip, dpi)? as i32;
+        let w = twip_px_unclamped(px_twip, dpi)?.max(1) as i32;
+        fill_rect_rgb(
+            rgb,
+            page_w,
+            page_h,
+            x,
+            y,
+            x.saturating_add(w),
+            y.saturating_add(w),
+            color,
+        )
+    };
+    for row in 0..rows {
+        let y0 = top.saturating_add(row.saturating_mul(px_twip.saturating_mul(3)));
+        let y1 = bottom
+            .saturating_sub(px_twip)
+            .saturating_sub(row.saturating_mul(px_twip.saturating_mul(3)));
+        let mut x = left;
+        while x + seg <= right {
+            for i in 0i64..4 {
+                let dx = i.saturating_mul(px_twip);
+                stamp(x.saturating_add(dx), y0.saturating_add(dx))?;
+                stamp(x.saturating_add(dx), y1.saturating_sub(dx))?;
+                if dense {
+                    stamp(
+                        x.saturating_add(dx).saturating_add(px_twip),
+                        y0.saturating_add(dx),
+                    )?;
+                }
+            }
+            x = x.saturating_add(period);
+        }
+    }
+    for row in 0..rows {
+        let x0 = left.saturating_add(row.saturating_mul(px_twip.saturating_mul(3)));
+        let x1 = right
+            .saturating_sub(px_twip)
+            .saturating_sub(row.saturating_mul(px_twip.saturating_mul(3)));
+        let mut y = top;
+        while y + seg <= bottom {
+            for i in 0i64..4 {
+                let dy = i.saturating_mul(px_twip);
+                stamp(x0.saturating_add(dy), y.saturating_add(dy))?;
+                stamp(x1.saturating_sub(dy), y.saturating_add(dy))?;
+                if dense {
+                    stamp(
+                        x0.saturating_add(dy),
+                        y.saturating_add(dy).saturating_add(px_twip),
+                    )?;
+                }
+            }
+            y = y.saturating_add(period);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn paint_table(
     rgb: &mut [u8],
     page_w: u32,
@@ -1400,6 +1489,59 @@ pub(super) fn paint_table(
     } else {
         0
     };
+    // Official (t605 XPS/PDF @96): 1-cell tblBorders with all four outer sides
+    // the same wave|doubleWave|dashDotStroked (+ matching color) paint the run
+    // border-art box on the grid rect (no solid 1px stroke). Mixed/partial/
+    // inside wave stay NI.
+    let wave_outer = {
+        let sides = [
+            tbl.borders.top,
+            tbl.borders.left,
+            tbl.borders.bottom,
+            tbl.borders.right,
+        ];
+        let waveish = |k: RunBorderKind| {
+            matches!(
+                k,
+                RunBorderKind::Wave | RunBorderKind::DoubleWave | RunBorderKind::DashDotStroked
+            )
+        };
+        if sides.iter().any(|e| e.on && waveish(e.kind)) {
+            if n_rows != 1
+                || n_cols != 1
+                || !sides.iter().all(|e| e.on)
+                || !sides.iter().all(|e| e.kind == sides[0].kind)
+                || !sides.iter().all(|e| e.color == sides[0].color)
+                || sides.iter().any(|e| e.shadow)
+                || tbl.borders.inside_h.on
+                || tbl.borders.inside_v.on
+            {
+                return Err(unsupported());
+            }
+            Some(sides[0])
+        } else {
+            None
+        }
+    };
+    if let Some(edge) = wave_outer {
+        let left = x_twips[0];
+        let top = y_twips[0];
+        let outer_w = x_twips[1].saturating_sub(left);
+        let outer_h = y_twips[1].saturating_sub(top);
+        paint_wave_art_rgb(
+            rgb,
+            page_w,
+            page_h,
+            left,
+            top,
+            outer_w,
+            outer_h,
+            edge.kind,
+            edge.color,
+            dpi,
+        )?;
+        return Ok(());
+    }
     // 横线：按列分段，穿过纵向合并内部的段不画。格级 tcBorders 覆盖或继承表边，共享边任一侧为开则画。
     for i in 0..ys.len() {
         for c in 0..n_cols {
