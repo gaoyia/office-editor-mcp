@@ -3976,8 +3976,22 @@ pub(super) fn paint_text(
     if tw > body_w {
         return Err(unsupported());
     }
-    let mut x = f64::from(twip_px_unclamped(line.left_twip, dpi)?);
-    let y = f64::from(twip_px_unclamped(line.top_twip, dpi)?);
+    // Official XPS@96 Glyphs Origin keeps a fractional pixel phase. Integer
+    // twip_px_round collapses just_ruby (≈0.11) and pgnum_ruby (≈0.63) onto the
+    // same AA pattern. Gate on design em (pt×dpi/72), NOT Face::em_box() —
+    // Calibri TEXTMETRIC height for 5.5pt is already >8.5 and would miss ruby.
+    // Same threshold as draw_gdiplus 2x SS.
+    let em_px = f64::from(line.sz) / 2.0 * dpi.get() / 72.0;
+    let mut x = if em_px < 8.5 {
+        dpi.twip_to_px_f(line.left_twip)
+    } else {
+        f64::from(twip_px_unclamped(line.left_twip, dpi)?)
+    };
+    let y = if em_px < 8.5 {
+        dpi.twip_to_px_f(line.top_twip)
+    } else {
+        f64::from(twip_px_unclamped(line.top_twip, dpi)?)
+    };
     if line.outline && line.justify != JustifyPaint::None {
         // Official outline+w:w measured; justify stacks stay NI.
         return Err(unsupported());

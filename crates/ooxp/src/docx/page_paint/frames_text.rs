@@ -1002,6 +1002,23 @@ pub(super) fn run_bdr_origin_shift_twip(bdr: RunBorder) -> i64 {
     shadow.saturating_add(none_pad)
 }
 
+/// Official XPS@96 threeDEmboss/Engrave (t609): Glyphs Origin = outer + pad on
+/// both axes, where pad = space + sz + 2*max(15, sz/2). Solid/dash keep text at
+/// the typo origin (side-bearings/leading clear the single stroke); threeD
+/// bands are thicker, so content must sit in the inner box.
+pub(super) fn run_bdr_threed_content_inset_twip(bdr: RunBorder) -> i64 {
+    match bdr.kind {
+        RunBorderKind::ThreeDEmboss | RunBorderKind::ThreeDEngrave => {
+            let sz = bdr.sz_twip.max(1);
+            let outer = (sz / 2).max(15);
+            bdr.space_twip
+                .saturating_add(sz)
+                .saturating_add(outer.saturating_mul(2))
+        }
+        _ => 0,
+    }
+}
+
 pub(super) fn paint_run_bdr(
     page: &mut Page,
     left: i64,
@@ -2231,6 +2248,10 @@ pub(super) fn place_text_row(
         // Comma Yu Gothic U+3001 paints no ink at 30/32 pt here; keep NI.
         return Err(unsupported());
     }
+    let bdr_content_inset = line
+        .run_bdr
+        .map(run_bdr_threed_content_inset_twip)
+        .unwrap_or(0);
     let left_twip = align_text_left(
         typo_left,
         content_w,
@@ -2242,9 +2263,14 @@ pub(super) fn place_text_row(
         line.italic,
         resolve_bidi_jc(line.jc, line.bidi),
     )?
-    .saturating_add(bdr_shadow_shift);
+    .saturating_add(bdr_shadow_shift)
+    .saturating_add(bdr_content_inset);
     let (paint_sz, top_twip) = if line.vert_align == VertAlign::Baseline {
-        (line.sz, y.saturating_add(bdr_shadow_shift))
+        (
+            line.sz,
+            y.saturating_add(bdr_shadow_shift)
+                .saturating_add(bdr_content_inset),
+        )
     } else {
         let paint_sz = super_sz(line.sz);
         (
@@ -2259,7 +2285,8 @@ pub(super) fn place_text_row(
                 line.bold,
                 line.italic,
             )?
-            .saturating_add(bdr_shadow_shift),
+            .saturating_add(bdr_shadow_shift)
+            .saturating_add(bdr_content_inset),
         )
     };
     let measured = row.trim_end_matches(' ');
@@ -3721,6 +3748,9 @@ pub(super) fn place_mixed_line(
                 let bdr_shadow_shift = run_bdr
                     .map(run_bdr_origin_shift_twip)
                     .unwrap_or(0);
+                let bdr_content_inset = run_bdr
+                    .map(run_bdr_threed_content_inset_twip)
+                    .unwrap_or(0);
                 if let Some(bdr) = run_bdr {
                     // Official per-run bdr on mixed packing (e.g. Hi + bdr(Hello)):
                     // one box around that seg only; height = mixed line box
@@ -3800,8 +3830,12 @@ pub(super) fn place_mixed_line(
                 page.texts.push(TextLine {
                     text: text.clone(),
                     sz: *sz,
-                    left_twip: left_twip.saturating_add(bdr_shadow_shift),
-                    top_twip: top.saturating_add(bdr_shadow_shift),
+                    left_twip: left_twip
+                        .saturating_add(bdr_shadow_shift)
+                        .saturating_add(bdr_content_inset),
+                    top_twip: top
+                        .saturating_add(bdr_shadow_shift)
+                        .saturating_add(bdr_content_inset),
                     body_w_twip: *body_w_twip,
                     fonts: fonts.clone(),
                     color: *color,

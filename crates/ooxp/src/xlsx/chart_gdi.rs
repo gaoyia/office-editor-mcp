@@ -762,8 +762,10 @@ mod win {
         ///
         /// Official XPS@96 (MuPDF): small glyphs (e.g. ruby rt 5.5pt) paint darker
         /// cores than GDI+ AntiAliasGridFit at 1x (LIB rt lum_min≈116 vs OFF≈60).
-        /// Empirically 2x draw + box-filter → lum_min≈63, matching OFF without
-        /// touching body sizes (em_px gate keeps 11pt on the 1x path).
+        /// Empirically 2x draw + box-filter recovers core density; keep the XPS
+        /// Origin fractional phase so just_ruby (frac≈0.112) stays darker than
+        /// pgnum_ruby (frac≈0.632) instead of a shared integer-phase pattern.
+        /// Body sizes (em_px gate, 11pt≈14.7px) stay on the proven 1x path.
         fn draw_gdiplus(
             &self,
             text: &str,
@@ -783,6 +785,11 @@ mod win {
             // small runs; 11pt body (≈14.7px) stays on the proven 1x path.
             let scale = if em_px_1x < 8.5 { 2i32 } else { 1i32 };
             let scale_f = scale as f32;
+            // Keep subpixel phase (official XPS Origin fractional part).
+            let x_floor = x.floor();
+            let y_floor = top.floor();
+            let x_frac = (x - x_floor) as f32;
+            let y_frac = (top - y_floor) as f32;
             let bw = dest_w.saturating_mul(scale);
             let bh = dest_h.saturating_mul(scale);
             let mut pixels = vec![0xFFFF_FFFFu32; (bw as usize) * (bh as usize)];
@@ -855,8 +862,8 @@ mod win {
                 }
                 GdipSetStringFormatFlags(format, STRING_FORMAT_TYPO);
                 let rect = RectF {
-                    x: (pad * scale) as f32,
-                    y: (pad * scale) as f32,
+                    x: (pad as f32 + x_frac) * scale_f,
+                    y: (pad as f32 + y_frac) * scale_f,
                     w: ((dest_w - pad) * scale) as f32,
                     h: ((dest_h - pad) * scale) as f32,
                 };
@@ -880,8 +887,8 @@ mod win {
             if !drawn {
                 return false;
             }
-            let ox = x.round() as i32 - pad;
-            let oy = top.round() as i32 - pad;
+            let ox = x_floor as i32 - pad;
+            let oy = y_floor as i32 - pad;
             let n = (scale * scale) as u32;
             for py in 0..dest_h {
                 for px in 0..dest_w {
