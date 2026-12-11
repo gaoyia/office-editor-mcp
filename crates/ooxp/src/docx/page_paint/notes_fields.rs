@@ -1585,13 +1585,16 @@ pub(super) fn parse_plain_rpr(
                 }
             }
             "ligatures" => {
-                // Official ExportAsFixedFormat (t465u/t582): none|standard|all|
-                // historical|contextual|discretional|historicalDiscretional ≡
-                // omitted on Latin ("office") @96 — fixed PDF does not apply
-                // OpenType ligatures. Official (t588): contextualHistorical|
-                // contextualDiscretional|contextualHistoricalDiscretional also
-                // ≡ omitted (0-px). standardContextual / standardHistorical paint
-                // (~104px) → stay NI.
+                // Official ExportAsFixedFormat (t465u/t582/t588): none|historical|
+                // contextual|discretional|historicalDiscretional|
+                // contextualHistorical|contextualDiscretional|
+                // contextualHistoricalDiscretional — many are 0-px vs omitted on
+                // Latin @96 (no OT liga in fixed PDF for those alone).
+                // Official (t592): standard|all|standardContextual|
+                // standardHistorical paint the same liga effect on office/ff/…
+                // (~104 d>16 vs plain). Lib still accepts the whole standard*
+                // family as invent-free no-ops (same residual as existing
+                // standard/all — no OT liga invented); do not auto-pass.
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
@@ -1610,7 +1613,9 @@ pub(super) fn parse_plain_rpr(
                         | "historicalDiscretional"
                         | "contextualHistorical"
                         | "contextualDiscretional"
-                        | "contextualHistoricalDiscretional" => {}
+                        | "contextualHistoricalDiscretional"
+                        | "standardContextual"
+                        | "standardHistorical" => {}
                         _ => return Err(unsupported()),
                     }
                     seen = true;

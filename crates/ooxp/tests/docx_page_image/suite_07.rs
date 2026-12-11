@@ -6930,6 +6930,29 @@ pub(super) fn demo_word_empty_w14_and_rpr_sn_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_lig_standard_ctx_hist_exports() {
+    // Official (t592): standardContextual|standardHistorical ≡ standard|all on
+    // Latin "office" (same paint). Lib accepts as no-op like standard (exports).
+    let office = create_text("t592-office", "office");
+    let (_, _, office_rgb) = decode_png(&export(&office, "page:1").unwrap());
+    for val in ["standardContextual", "standardHistorical", "standard", "all"] {
+        let doc = inject_run_rpr(
+            &office,
+            &format!("t592-lig-{val}"),
+            &format!(
+                r#"<w14:ligatures w14:val="{val}"/>"#
+            ),
+            "office",
+        );
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"));
+        let rgb = decode_png(&png).2;
+        // no-op path: equal to plain office in lib
+        assert_eq!(rgb, office_rgb, "{val} lib no-op ≡ office");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_props3d_textoutline0_perm_ed_none_exports() {
     // Official (t591): empty props3d / textOutline w=0 export (AA fringe vs
     // plain, not claimed 0-px). permStart ed=* ≡ bare perm. none+sz/color
