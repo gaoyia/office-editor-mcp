@@ -1347,20 +1347,47 @@ fn paint_wave_art_rgb(
     color: [u8; 3],
     dpi: RenderDpi,
 ) -> Result<(), Error> {
+    paint_wave_art_rgb_sides(
+        rgb,
+        page_w,
+        page_h,
+        left,
+        top,
+        outer_w,
+        outer_h,
+        Some((kind, color)),
+        Some((kind, color)),
+        Some((kind, color)),
+        Some((kind, color)),
+        dpi,
+    )
+}
+
+/// Official (t605 XPS@96): per-side wave family stamps on the table outer rect.
+/// `None` skips that side (partial borders). Mixed kind/color use each side's pair.
+fn paint_wave_art_rgb_sides(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    left: i64,
+    top: i64,
+    outer_w: i64,
+    outer_h: i64,
+    top_e: Option<(RunBorderKind, [u8; 3])>,
+    left_e: Option<(RunBorderKind, [u8; 3])>,
+    bottom_e: Option<(RunBorderKind, [u8; 3])>,
+    right_e: Option<(RunBorderKind, [u8; 3])>,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
     if outer_w <= 0 || outer_h <= 0 {
         return Ok(());
     }
     let px_twip = 15i64;
     let period = 120i64;
     let seg = 60i64;
-    let rows = match kind {
-        RunBorderKind::DoubleWave => 2i64,
-        _ => 1i64,
-    };
-    let dense = matches!(kind, RunBorderKind::DashDotStroked);
     let right = left.saturating_add(outer_w);
     let bottom = top.saturating_add(outer_h);
-    let mut stamp = |x_twip: i64, y_twip: i64| -> Result<(), Error> {
+    let stamp = |rgb: &mut [u8], x_twip: i64, y_twip: i64, color: [u8; 3]| -> Result<(), Error> {
         let x = twip_px_unclamped(x_twip, dpi)? as i32;
         let y = twip_px_unclamped(y_twip, dpi)? as i32;
         let w = twip_px_unclamped(px_twip, dpi)?.max(1) as i32;
@@ -1373,53 +1400,119 @@ fn paint_wave_art_rgb(
             x.saturating_add(w),
             y.saturating_add(w),
             color,
-        )
+        );
+        Ok(())
     };
-    for row in 0..rows {
-        let y0 = top.saturating_add(row.saturating_mul(px_twip.saturating_mul(3)));
-        let y1 = bottom
-            .saturating_sub(px_twip)
-            .saturating_sub(row.saturating_mul(px_twip.saturating_mul(3)));
-        let mut x = left;
-        while x + seg <= right {
-            for i in 0i64..4 {
-                let dx = i.saturating_mul(px_twip);
-                stamp(x.saturating_add(dx), y0.saturating_add(dx))?;
-                stamp(x.saturating_add(dx), y1.saturating_sub(dx))?;
-                if dense {
-                    stamp(
-                        x.saturating_add(dx).saturating_add(px_twip),
-                        y0.saturating_add(dx),
-                    )?;
+    if let Some((kind, color)) = top_e {
+        let rows = match kind {
+            RunBorderKind::DoubleWave => 2i64,
+            _ => 1i64,
+        };
+        let dense = matches!(kind, RunBorderKind::DashDotStroked);
+        for row in 0..rows {
+            let y0 = top.saturating_add(row.saturating_mul(px_twip.saturating_mul(3)));
+            let mut x = left;
+            while x + seg <= right {
+                for i in 0i64..4 {
+                    let dx = i.saturating_mul(px_twip);
+                    stamp(rgb, x.saturating_add(dx), y0.saturating_add(dx), color)?;
+                    if dense {
+                        stamp(
+                            rgb,
+                            x.saturating_add(dx).saturating_add(px_twip),
+                            y0.saturating_add(dx),
+                            color,
+                        )?;
+                    }
                 }
+                x = x.saturating_add(period);
             }
-            x = x.saturating_add(period);
         }
     }
-    for row in 0..rows {
-        let x0 = left.saturating_add(row.saturating_mul(px_twip.saturating_mul(3)));
-        let x1 = right
-            .saturating_sub(px_twip)
-            .saturating_sub(row.saturating_mul(px_twip.saturating_mul(3)));
-        let mut y = top;
-        while y + seg <= bottom {
-            for i in 0i64..4 {
-                let dy = i.saturating_mul(px_twip);
-                stamp(x0.saturating_add(dy), y.saturating_add(dy))?;
-                stamp(x1.saturating_sub(dy), y.saturating_add(dy))?;
-                if dense {
-                    stamp(
-                        x0.saturating_add(dy),
-                        y.saturating_add(dy).saturating_add(px_twip),
-                    )?;
+    if let Some((kind, color)) = bottom_e {
+        let rows = match kind {
+            RunBorderKind::DoubleWave => 2i64,
+            _ => 1i64,
+        };
+        let dense = matches!(kind, RunBorderKind::DashDotStroked);
+        for row in 0..rows {
+            let y0 = bottom
+                .saturating_sub(px_twip)
+                .saturating_sub(row.saturating_mul(px_twip.saturating_mul(3)));
+            let mut x = left;
+            while x + seg <= right {
+                for i in 0i64..4 {
+                    let dx = i.saturating_mul(px_twip);
+                    stamp(rgb, x.saturating_add(dx), y0.saturating_sub(dx), color)?;
+                    if dense {
+                        stamp(
+                            rgb,
+                            x.saturating_add(dx).saturating_add(px_twip),
+                            y0.saturating_sub(dx),
+                            color,
+                        )?;
+                    }
                 }
+                x = x.saturating_add(period);
             }
-            y = y.saturating_add(period);
+        }
+    }
+    if let Some((kind, color)) = left_e {
+        let rows = match kind {
+            RunBorderKind::DoubleWave => 2i64,
+            _ => 1i64,
+        };
+        let dense = matches!(kind, RunBorderKind::DashDotStroked);
+        for row in 0..rows {
+            let x0 = left.saturating_add(row.saturating_mul(px_twip.saturating_mul(3)));
+            let mut y = top;
+            while y + seg <= bottom {
+                for i in 0i64..4 {
+                    let dy = i.saturating_mul(px_twip);
+                    stamp(rgb, x0.saturating_add(dy), y.saturating_add(dy), color)?;
+                    if dense {
+                        stamp(
+                            rgb,
+                            x0.saturating_add(dy),
+                            y.saturating_add(dy).saturating_add(px_twip),
+                            color,
+                        )?;
+                    }
+                }
+                y = y.saturating_add(period);
+            }
+        }
+    }
+    if let Some((kind, color)) = right_e {
+        let rows = match kind {
+            RunBorderKind::DoubleWave => 2i64,
+            _ => 1i64,
+        };
+        let dense = matches!(kind, RunBorderKind::DashDotStroked);
+        for row in 0..rows {
+            let x0 = right
+                .saturating_sub(px_twip)
+                .saturating_sub(row.saturating_mul(px_twip.saturating_mul(3)));
+            let mut y = top;
+            while y + seg <= bottom {
+                for i in 0i64..4 {
+                    let dy = i.saturating_mul(px_twip);
+                    stamp(rgb, x0.saturating_sub(dy), y.saturating_add(dy), color)?;
+                    if dense {
+                        stamp(
+                            rgb,
+                            x0.saturating_sub(dy),
+                            y.saturating_add(dy).saturating_add(px_twip),
+                            color,
+                        )?;
+                    }
+                }
+                y = y.saturating_add(period);
+            }
         }
     }
     Ok(())
 }
-
 pub(super) fn paint_table(
     rgb: &mut [u8],
     page_w: u32,
@@ -1489,46 +1582,47 @@ pub(super) fn paint_table(
     } else {
         0
     };
-    // Official (t605 XPS/PDF @96): 1-cell tblBorders with all four outer sides
-    // the same wave|doubleWave|dashDotStroked (+ matching color) paint the run
-    // border-art box on the grid rect (no solid 1px stroke). Mixed/partial/
-    // inside wave stay NI.
-    let wave_outer = {
-        let sides = [
-            tbl.borders.top,
-            tbl.borders.left,
-            tbl.borders.bottom,
-            tbl.borders.right,
-        ];
-        let waveish = |k: RunBorderKind| {
-            matches!(
-                k,
-                RunBorderKind::Wave | RunBorderKind::DoubleWave | RunBorderKind::DashDotStroked
-            )
-        };
-        if sides.iter().any(|e| e.on && waveish(e.kind)) {
-            if n_rows != 1
-                || n_cols != 1
-                || !sides.iter().all(|e| e.on)
-                || !sides.iter().all(|e| e.kind == sides[0].kind)
-                || !sides.iter().all(|e| e.color == sides[0].color)
-                || sides.iter().any(|e| e.shadow)
-                || tbl.borders.inside_h.on
-                || tbl.borders.inside_v.on
-            {
+    // Official (t605 XPS@96): tblBorders wave|doubleWave|dashDotStroked on any
+    // subset of outer sides paint per-side border-art stamps on the full table
+    // outer rect (1-cell or multi-cell). Off/nil sides skipped. Mixed kind/color
+    // per side measured. insideH/V wave and wave+shadow stay NI.
+    let waveish = |k: RunBorderKind| {
+        matches!(
+            k,
+            RunBorderKind::Wave | RunBorderKind::DoubleWave | RunBorderKind::DashDotStroked
+        )
+    };
+    let sides = [
+        tbl.borders.top,
+        tbl.borders.left,
+        tbl.borders.bottom,
+        tbl.borders.right,
+    ];
+    if sides.iter().any(|e| e.on && waveish(e.kind)) {
+        if sides.iter().any(|e| e.shadow)
+            || tbl.borders.inside_h.on
+            || tbl.borders.inside_v.on
+        {
+            return Err(unsupported());
+        }
+        // Non-wave outer sides that are on (solid/dash/…) stay NI in this path.
+        for e in &sides {
+            if e.on && !waveish(e.kind) {
                 return Err(unsupported());
             }
-            Some(sides[0])
-        } else {
-            None
         }
-    };
-    if let Some(edge) = wave_outer {
+        let edge_of = |e: BorderEdge| -> Option<(RunBorderKind, [u8; 3])> {
+            if e.on && waveish(e.kind) {
+                Some((e.kind, e.color))
+            } else {
+                None
+            }
+        };
         let left = x_twips[0];
         let top = y_twips[0];
-        let outer_w = x_twips[1].saturating_sub(left);
-        let outer_h = y_twips[1].saturating_sub(top);
-        paint_wave_art_rgb(
+        let outer_w = x_twips[n_cols].saturating_sub(left);
+        let outer_h = y_twips[n_rows].saturating_sub(top);
+        paint_wave_art_rgb_sides(
             rgb,
             page_w,
             page_h,
@@ -1536,8 +1630,10 @@ pub(super) fn paint_table(
             top,
             outer_w,
             outer_h,
-            edge.kind,
-            edge.color,
+            edge_of(tbl.borders.top),
+            edge_of(tbl.borders.left),
+            edge_of(tbl.borders.bottom),
+            edge_of(tbl.borders.right),
             dpi,
         )?;
         return Ok(());
