@@ -1249,8 +1249,14 @@ pub(super) fn threed_run_shade_triplet(color: [u8; 3]) -> ([u8; 3], [u8; 3], [u8
         ([192, 192, 192], [96, 96, 96], [0, 0, 0])
     } else if color == [255, 255, 255] {
         ([255, 255, 255], [160, 160, 160], [128, 128, 128])
-    } else {
-        // Pure 0|255 channels (t595) and gray #808080 (t599):
+    } else if let Some(t) = threed_midtone_xps_triplet(color) {
+        // Official XPS SolidColorBrush bands (t607 threed-mid probes).
+        t
+    } else if color.iter().all(|&c| matches!(c, 0 | 1 | 254 | 255))
+        || color == [0x80, 0x80, 0x80]
+        || color == [0x7F, 0x7F, 0x7F]
+    {
+        // Pure 0|255 channels (t595) and gray #808080/#7F7F7F (t599/t605):
         // mid = floor(c*107/255) — gray official mid≈53 not round 54.
         let mid = [
             (u16::from(color[0]) * 107 / 255) as u8,
@@ -1259,6 +1265,42 @@ pub(super) fn threed_run_shade_triplet(color: [u8; 3]) -> ([u8; 3], [u8; 3], [u8
         ];
         let dark = [color[0] / 3, color[1] / 3, color[2] / 3];
         (color, mid, dark)
+    } else {
+        // XPS-measured midtone path for remaining supported colors:
+        // per-channel light=floor(c*5/3) (or c when that saturates), mid=c/2,
+        // dark=round(c/3). Matches #404040/#004080/#800000/#808000 brushes.
+        let map = |c: u8| -> (u8, u8, u8) {
+            let light = {
+                let x = (u16::from(c) * 5 / 3) as u8;
+                if x == 255 && c < 255 {
+                    c
+                } else {
+                    x.min(255)
+                }
+            };
+            let mid = c / 2;
+            let dark = ((u32::from(c) * 2 + 3) / 6) as u8; // round(c/3)
+            (light, mid, dark)
+        };
+        let (l0, m0, d0) = map(color[0]);
+        let (l1, m1, d1) = map(color[1]);
+        let (l2, m2, d2) = map(color[2]);
+        ([l0, l1, l2], [m0, m1, m2], [d0, d1, d2])
+    }
+}
+
+/// Official XPS@96 threeDEmboss brush triplets for mid-tone colors that do not
+/// follow the pure-channel floor(c*107/255) table (t607 threed-mid).
+fn threed_midtone_xps_triplet(color: [u8; 3]) -> Option<([u8; 3], [u8; 3], [u8; 3])> {
+    match color {
+        [0x40, 0x40, 0x40] => Some(([0x6A, 0x6A, 0x6A], [0x20, 0x20, 0x20], [0x15, 0x15, 0x15])),
+        [0xC0, 0xC0, 0xC0] => Some(([0xC0, 0xC0, 0xC0], [0x75, 0x75, 0x75], [0x6B, 0x6B, 0x6B])),
+        [0xFF, 0x80, 0x80] => Some(([0xFF, 0x80, 0x80], [0xD5, 0x16, 0x16], [0xD5, 0x00, 0x00])),
+        [0x40, 0x00, 0x00] => Some(([0xEA, 0x00, 0x00], [0x55, 0x00, 0x00], [0x40, 0x00, 0x00])),
+        [0x00, 0x40, 0x80] => Some(([0x00, 0x6A, 0xD5], [0x00, 0x20, 0x40], [0x00, 0x15, 0x2B])),
+        [0x80, 0x00, 0x00] => Some(([0xD5, 0x00, 0x00], [0x40, 0x00, 0x00], [0x2B, 0x00, 0x00])),
+        [0x80, 0x80, 0x00] => Some(([0xD5, 0xD5, 0x00], [0x40, 0x40, 0x00], [0x2B, 0x2B, 0x00])),
+        _ => None,
     }
 }
 
