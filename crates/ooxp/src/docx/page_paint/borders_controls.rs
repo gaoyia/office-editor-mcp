@@ -1434,7 +1434,7 @@ fn paint_wave_art_rgb_sides(
             RunBorderKind::DoubleWave => 2i64,
             _ => 1i64,
         };
-        let dense = matches!(kind, RunBorderKind::DashDotStroked);
+        // dashDotStroked dense offset is top/left-only (t605 pre-split).
         for row in 0..rows {
             let y0 = bottom
                 .saturating_sub(px_twip)
@@ -1444,14 +1444,6 @@ fn paint_wave_art_rgb_sides(
                 for i in 0i64..4 {
                     let dx = i.saturating_mul(px_twip);
                     stamp(rgb, x.saturating_add(dx), y0.saturating_sub(dx), color)?;
-                    if dense {
-                        stamp(
-                            rgb,
-                            x.saturating_add(dx).saturating_add(px_twip),
-                            y0.saturating_sub(dx),
-                            color,
-                        )?;
-                    }
                 }
                 x = x.saturating_add(period);
             }
@@ -1488,7 +1480,7 @@ fn paint_wave_art_rgb_sides(
             RunBorderKind::DoubleWave => 2i64,
             _ => 1i64,
         };
-        let dense = matches!(kind, RunBorderKind::DashDotStroked);
+        // dashDotStroked dense offset is top/left-only (t605 pre-split).
         for row in 0..rows {
             let x0 = right
                 .saturating_sub(px_twip)
@@ -1498,14 +1490,6 @@ fn paint_wave_art_rgb_sides(
                 for i in 0i64..4 {
                     let dy = i.saturating_mul(px_twip);
                     stamp(rgb, x0.saturating_sub(dy), y.saturating_add(dy), color)?;
-                    if dense {
-                        stamp(
-                            rgb,
-                            x0.saturating_sub(dy),
-                            y.saturating_add(dy).saturating_add(px_twip),
-                            color,
-                        )?;
-                    }
                 }
                 y = y.saturating_add(period);
             }
