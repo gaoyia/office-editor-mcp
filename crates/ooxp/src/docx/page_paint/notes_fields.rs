@@ -1416,6 +1416,9 @@ pub(super) fn parse_plain_rpr(
                     | "dotDotDashHeavy"
                     | "threeDEmboss"
                     | "threeDEngrave" => UnderlineKind::None,
+                    // Official (t587): bare val wavy|dashed also ≡ omitted
+                    // (0-px). Distinct from wave / dash / dashedHeavy / wavy*.
+                    "wavy" | "dashed" => UnderlineKind::None,
                     _ => return Err(unsupported()),
                 };
                 *underline_color =

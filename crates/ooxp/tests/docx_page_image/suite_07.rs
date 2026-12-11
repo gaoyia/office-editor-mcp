@@ -6839,6 +6839,43 @@ pub(super) fn demo_word_crt_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_u_wavy_dashed_export_noops() {
+    // Official (t587): u val wavy|dashed ≡ plain Hello (0-px). Distinct from
+    // wave / dash / dashedHeavy / wavyHeavy / wavyDouble which do paint.
+    let src = create_text("t587-u-alias-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for val in ["wavy", "dashed"] {
+        let doc = inject_run_rpr(
+            &src,
+            &format!("t587-u-{val}"),
+            &format!(r#"<w:u w:val="{val}"/>"#),
+            "Hello",
+        );
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "u {val} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_movie_rid_exports() {
+    // Official (t587): movie bare or with only r:id beside Hello ≡ plain (0-px).
+    let src = create_text("t587-movie-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, to) in [
+        ("movie-bare", r#"<w:movie/><w:t>Hello</w:t>"#),
+        ("movie-rid", r#"<w:movie r:id="rId1"/><w:t>Hello</w:t>"#),
+    ] {
+        let doc = rewrite_document_xml(&src, &format!("t587-{tag}"), |xml| {
+            xml.replacen("<w:t>Hello</w:t>", to, 1)
+        });
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_run_bdr_nil_with_attrs_exports() {
     // Official (t585): run bdr val=nil with sz/space/color ≡ plain. none+attrs
     // paints (~238 @96) stays NI. Bare nil/none already unlocked.

@@ -2429,10 +2429,11 @@ pub(super) fn push_para_parts_with_fields(
                         "subDoc" => accept_empty_ole_like(grandchild)?,
                         // Official (t501): empty ffData ≡ omitted.
                         "ffData" => accept_empty_ff_data(grandchild)?,
-                        // Official (t502): empty movie beside Hello ≡ omitted.
-                        "movie" => accept_empty_mark(grandchild)?,
-                        // Official (t503): empty contentPart / ink ≡ omitted.
-                        "contentPart" | "ink" => accept_content_part_or_ink(grandchild)?,
+                        // Official (t502/t587): empty movie, or movie with only
+                        // r:id, beside Hello ≡ omitted (0-px).
+                        "movie" | "contentPart" | "ink" => {
+                            accept_content_part_or_ink(grandchild)?
+                        }
                         // Official (t502): empty in-run oMath (xmlns ok) ≡ omitted.
                         "oMath" => {
                             if open.is_some() || handled_field {
@@ -2947,10 +2948,10 @@ pub(super) fn push_run_parts(
             | "customXmlMoveFromRangeEnd"
             | "customXmlMoveToRangeStart"
             | "customXmlMoveToRangeEnd" => accept_range_mark_noop(child)?,
-            // Official (t501/t502/t503): empty ffData / movie / contentPart / ink / oMath ≡ omitted.
-            // movie with r:id still NI (t586 measured 0-px official but lib gate TBD).
-            "ffData" | "movie" => accept_empty_mark(child)?,
-            "contentPart" | "ink" => accept_content_part_or_ink(child)?,
+            // Official (t501/t502/t503/t587): empty ffData / movie / contentPart /
+            // ink / oMath ≡ omitted. movie with only r:id also ≡ omitted (0-px).
+            "ffData" => accept_empty_mark(child)?,
+            "movie" | "contentPart" | "ink" => accept_content_part_or_ink(child)?,
             "oMath" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
@@ -3475,8 +3476,9 @@ pub(super) fn accept_empty_mark(el: &Element) -> Result<(), Error> {
     Ok(())
 }
 
-/// Official ExportAsFixedFormat (t503/t585): empty `contentPart` / `ink`, or
-/// contentPart with only r:id (target unresolved ok), beside Hello ≡ omitted.
+/// Official ExportAsFixedFormat (t503/t585/t587): empty `contentPart` / `ink` /
+/// `movie`, or contentPart/movie with only r:id (target unresolved ok), beside
+/// Hello ≡ omitted.
 pub(super) fn accept_content_part_or_ink(el: &Element) -> Result<(), Error> {
     if el.element_children().next().is_some() || !el.text_content().is_empty() {
         return Err(unsupported());
@@ -3484,7 +3486,7 @@ pub(super) fn accept_content_part_or_ink(el: &Element) -> Result<(), Error> {
     if el.attrs.is_empty() {
         return Ok(());
     }
-    if el.local_name() != "contentPart" {
+    if el.local_name() != "contentPart" && el.local_name() != "movie" {
         return Err(unsupported());
     }
     let mut saw_id = false;
