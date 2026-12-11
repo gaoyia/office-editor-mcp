@@ -1826,6 +1826,11 @@ pub(super) fn parse_plain_rpr(
                     _ => return Err(unsupported()),
                 }
             }
+            // Official (t586): bare/on/off crt ≡ omitted on Latin Hello (0-px).
+            // Word accepts the mark; ExportAsFixedFormat does not paint chrome.
+            "crt" => {
+                let _ = parse_on_off(child, true)?;
+            }
             // Official (t507): empty stylisticSets ≡ omitted on Latin Hello.
             // Official (t580): styleSet id (+ optional val 0|1) children also
             // ≡ omitted on Latin Hello @96 ExportAsFixedFormat (0-px).

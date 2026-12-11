@@ -6822,6 +6822,23 @@ pub(super) fn demo_word_track_change_optional_id_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_crt_exports() {
+    // Official (t586): rPr crt bare|0|1 ≡ plain Hello (0-px).
+    let src = create_text("t586-crt-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, rpr) in [
+        ("crt-bare", r#"<w:crt/>"#),
+        ("crt-0", r#"<w:crt w:val="0"/>"#),
+        ("crt-1", r#"<w:crt w:val="1"/>"#),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("t586-{tag}"), rpr, "Hello");
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_run_bdr_nil_with_attrs_exports() {
     // Official (t585): run bdr val=nil with sz/space/color ≡ plain. none+attrs
     // paints (~238 @96) stays NI. Bare nil/none already unlocked.

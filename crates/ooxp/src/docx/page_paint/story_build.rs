@@ -2948,6 +2948,7 @@ pub(super) fn push_run_parts(
             | "customXmlMoveToRangeStart"
             | "customXmlMoveToRangeEnd" => accept_range_mark_noop(child)?,
             // Official (t501/t502/t503): empty ffData / movie / contentPart / ink / oMath ≡ omitted.
+            // movie with r:id still NI (t586 measured 0-px official but lib gate TBD).
             "ffData" | "movie" => accept_empty_mark(child)?,
             "contentPart" | "ink" => accept_content_part_or_ink(child)?,
             "oMath" => {
