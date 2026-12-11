@@ -985,6 +985,18 @@ pub(super) fn em_dot_extra_twip(sz: u32, em: EmKind) -> i64 {
 }
 
 
+/// Official run-bdr origin shift: shadow solid +(sz,sz) (t577); none+space
+/// +(space,space) twip with no stroke (t594).
+pub(super) fn run_bdr_origin_shift_twip(bdr: RunBorder) -> i64 {
+    let shadow = if bdr.shadow { bdr.sz_twip.max(1) } else { 0 };
+    let none_pad = if matches!(bdr.kind, RunBorderKind::NonePad) {
+        bdr.space_twip
+    } else {
+        0
+    };
+    shadow.saturating_add(none_pad)
+}
+
 pub(super) fn paint_run_bdr(
     page: &mut Page,
     left: i64,
@@ -993,6 +1005,11 @@ pub(super) fn paint_run_bdr(
     inner_h: i64,
     bdr: RunBorder,
 ) {
+    // Official (t594): val=none+space — origin shift only, no stroke.
+    if matches!(bdr.kind, RunBorderKind::NonePad) {
+        let _ = (page, left, top, inner_w, inner_h);
+        return;
+    }
     // Official: solid/dash family pad=space+sz; double pad=space+3*sz;
     // triple pad=space+5*sz; thinThick/thickThin SmallGap pad=space+sz+30;
     // thinThickThin SmallGap pad=space+sz+60; MediumGap 2-band pad=space+2*sz;
@@ -1200,7 +1217,8 @@ fn run_bdr_dash_cycle(kind: RunBorderKind, _th: i64) -> Option<&'static [(i64, i
         | RunBorderKind::ThickThinLargeGap
         | RunBorderKind::ThinThickThinLargeGap
         | RunBorderKind::ThreeDEmboss
-        | RunBorderKind::ThreeDEngrave => None, // concentric / threeD above
+        | RunBorderKind::ThreeDEngrave
+        | RunBorderKind::NonePad => None, // concentric / threeD / none+space
     }
 }
 
@@ -1608,7 +1626,7 @@ pub(super) fn place_text_row(
     }
     let bdr_shadow_shift = line
         .run_bdr
-        .map(|b| if b.shadow { b.sz_twip.max(1) } else { 0 })
+        .map(run_bdr_origin_shift_twip)
         .unwrap_or(0);
     if let Some(bdr) = line.run_bdr {
         // Official: outer box = typo box inflated by 2*(space+sz), top-left at typo origin.
@@ -3355,7 +3373,7 @@ pub(super) fn place_mixed_line(
                 ..
             } => {
                 let bdr_shadow_shift = run_bdr
-                    .map(|b| if b.shadow { b.sz_twip.max(1) } else { 0 })
+                    .map(run_bdr_origin_shift_twip)
                     .unwrap_or(0);
                 if let Some(bdr) = run_bdr {
                     // Official per-run bdr on mixed packing (e.g. Hi + bdr(Hello)):

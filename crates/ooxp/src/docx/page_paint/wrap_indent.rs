@@ -704,6 +704,10 @@ pub(super) enum RunBorderKind {
     /// Official val=threeDEngrave (t576): same pad/bands as emboss with highlight
     /// and shadow swapped.
     ThreeDEngrave,
+    /// Official (t594): run bdr val=none with space>0 — no stroke; typo origin
+    /// shifts +(space,space) twip (plain Hello shifted by space_pt*4/3 px @96
+    /// is 0-px for space 3/6/12/15). sz/color ignored.
+    NonePad,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

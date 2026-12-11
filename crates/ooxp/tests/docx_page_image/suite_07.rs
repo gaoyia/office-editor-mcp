@@ -6930,6 +6930,43 @@ pub(super) fn demo_word_empty_w14_and_rpr_sn_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_bdr_none_space_exports() {
+    // Official (t594): val=none + space>0 shifts typo +(space,space) twip;
+    // no stroke; sz/color ignored. At 96dpi plain shifted by space_pt*4/3 px
+    // is 0-px for space 3/6 (and 12/15).
+    let src = create_text("t594-none-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for sp in [1u32, 3, 4, 6, 8] {
+        let doc = inject_run_rpr(
+            &src,
+            &format!("t594-none-sp{sp}"),
+            &format!(r#"<w:bdr w:val="none" w:space="{sp}"/>"#),
+            "Hello",
+        );
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("none-sp{sp}: {e:?}"));
+        let rgb = decode_png(&png).2;
+        assert_ne!(rgb, plain_rgb, "none-sp{sp} shifts");
+    }
+    // sz/color ignored: none+space=1+sz+color ≡ none+space=1
+    let a = inject_run_rpr(
+        &src,
+        "t594-none-sp1-plain",
+        r#"<w:bdr w:val="none" w:space="1"/>"#,
+        "Hello",
+    );
+    let b = inject_run_rpr(
+        &src,
+        "t594-none-sp1-attrs",
+        r#"<w:bdr w:val="none" w:sz="24" w:space="1" w:color="FF0000"/>"#,
+        "Hello",
+    );
+    let ra = decode_png(&export(&a, "page:1").unwrap()).2;
+    let rb = decode_png(&export(&b, "page:1").unwrap()).2;
+    assert_eq!(ra, rb, "none+space ignores sz/color");
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_lig_standard_ctx_hist_exports() {
     // Official (t592): standardContextual|standardHistorical ≡ standard|all on
     // Latin "office" (same paint). Lib accepts as no-op like standard (exports).

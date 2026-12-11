@@ -2253,15 +2253,30 @@ pub(super) fn parse_run_bdr(
         if theme_color.is_some() || theme_tint.is_some() || theme_shade.is_some() {
             return Err(unsupported());
         }
-        if let Some(raw) = space {
-            let space_pt: i64 = raw.parse().map_err(|_| unsupported())?;
-            if space_pt != 0 {
-                // none+space>0 paints a layout shift (t591) → stay NI.
-                return Err(unsupported());
-            }
+        // Official (t591/t594): none bare / none+sz / none+color / none+space=0
+        // ≡ omitted (0-px). none+space>0 shifts typo +(space,space) twip with
+        // no stroke (sz/color ignored); plain shifted by space is 0-px at
+        // 96dpi for space 3/6/12/15.
+        let space_pt: i64 = match space {
+            Some(raw) => raw.parse().map_err(|_| unsupported())?,
+            None => 0,
+        };
+        if !matches!(space_pt, 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 12 | 15) {
+            return Err(unsupported());
         }
-        // none bare / none+sz / none+color / none+space=0 ≡ omitted.
-        return Ok(None);
+        if space_pt == 0 {
+            return Ok(None);
+        }
+        if shadow {
+            return Err(unsupported());
+        }
+        return Ok(Some(RunBorder {
+            color: [0, 0, 0],
+            space_twip: space_pt.saturating_mul(20),
+            sz_twip: 0,
+            kind: RunBorderKind::NonePad,
+            shadow: false,
+        }));
     }
     // Official: val=thick ≡ single (solid). val=dashed|dotted reuse the same
     // outer=typo+2*(space+sz) box; stroke cycles measured vs line width
