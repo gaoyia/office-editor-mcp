@@ -2470,10 +2470,15 @@ pub(super) fn threed_run_color_supported(color: [u8; 3]) -> bool {
     // Official (t595): black/white + pure 0|255 channels.
     // Official (t599): gray #808080 also uses light=color, mid=floor(c*107/255),
     // dark=c/3 (same non-black path as pure channels).
+    // Official (t605): gray #7F7F7F same path; near-pure channels with each
+    // component in {0,1,254,255} (e.g. FE0000/01FF00) match the same shade
+    // table (AA may snap light toward 0/255). Other mid tones (40/80/C0…)
+    // use a different lighten path → stay NI.
     color == [0, 0, 0]
         || color == [255, 255, 255]
         || color == [0x80, 0x80, 0x80]
-        || color.iter().all(|&c| c == 0 || c == 255)
+        || color == [0x7F, 0x7F, 0x7F]
+        || color.iter().all(|&c| matches!(c, 0 | 1 | 254 | 255))
 }
 
 pub(super) fn parse_highlight_color(val: &str) -> Result<Option<[u8; 3]>, Error> {
