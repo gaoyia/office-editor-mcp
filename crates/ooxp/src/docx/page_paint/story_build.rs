@@ -2388,6 +2388,9 @@ pub(super) fn push_para_parts_with_fields(
                             // Official (t605 XPS@96): separator after PAGE paints
                             // the same SepRule as body separator marks.
                             let mut sep_after: Option<bool> = None;
+                            // Official (t605 XPS@96): ruby under pgNum ≡ PAGE then
+                            // the same ruby as a sibling (0-px vs <w:pgNum/><w:ruby>).
+                            let mut ruby_after: Vec<InlinePart> = Vec::new();
                             for ch in grandchild.element_children() {
                                 match ch.local_name() {
                                     "t" => {
@@ -2547,6 +2550,27 @@ pub(super) fn push_para_parts_with_fields(
                                             ch.local_name() == "continuationSeparator",
                                         );
                                     }
+                                    "ruby" => {
+                                        // Official (t605 XPS@96): ruby under pgNum ≡
+                                        // PAGE then sibling ruby (0-px measured).
+                                        // Empty rubyBase (empty rt measured) ≡ omit
+                                        // under pgNum (bare PAGE ink).
+                                        match ruby_part(ch, &fonts, color, bold) {
+                                            Ok(part) => ruby_after.push(part),
+                                            Err(err) => {
+                                                let base = ch
+                                                    .child_by_local("rubyBase")
+                                                    .ok_or_else(|| err)?;
+                                                let empty_base = base
+                                                    .element_children()
+                                                    .next()
+                                                    .is_none();
+                                                if !empty_base {
+                                                    return Err(unsupported());
+                                                }
+                                            }
+                                        }
+                                    }
                                     _ => return Err(unsupported()),
                                 }
                             }
@@ -2609,6 +2633,49 @@ pub(super) fn push_para_parts_with_fields(
                             if !trailing.is_empty() {
                                 pending_text.push_str(&trailing);
                                 saw_text = true;
+                            }
+                            if !ruby_after.is_empty() {
+                                if saw_text {
+                                    push_resolved_text(
+                                        parts,
+                                        std::mem::take(&mut pending_text),
+                                        sz,
+                                        &fonts,
+                                        color,
+                                        color_set,
+                                        bold,
+                                        bold_set,
+                                        italic,
+                                        italic_set,
+                                        sz_set,
+                                        fonts_set,
+                                        caps,
+                                        spacing_twip,
+                                        pair_kern,
+                                        fit_text_twip,
+                                        has_no_break_hyphen,
+                                        has_soft_hyphen,
+                                        vert_align,
+                                        vanish,
+                                        small_caps,
+                                        w_scale_pct,
+                                        highlight,
+                                        underline,
+                                        underline_color,
+                                        strike,
+                                        em,
+                                        outline,
+                                        outline_width_pt,
+                                        emboss,
+                                        imprint,
+                                        shadow,
+                                        run_bdr,
+                                        ea_layout.vert,
+                                        ea_layout.combine,
+                                    )?;
+                                    saw_text = false;
+                                }
+                                parts.extend(ruby_after);
                             }
                             if let Some(continuation) = sep_after {
                                 if saw_text {
