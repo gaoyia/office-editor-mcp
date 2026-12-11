@@ -1850,9 +1850,9 @@ pub(super) fn parse_plain_rpr(
                         }
                         match clr.local_name() {
                             "srgbClr" => {
-                                // Official (t598): srgbClr may carry lumMod/lumOff
-                                // children (DrawingML % of 100000) applied in order
-                                // on HSL L: L*=mod/100000; L+=off/100000.
+                                // Official (t598/t605): srgbClr may carry lumMod/lumOff/satMod
+                                // (HSL), tint/shade (linear sRGB), alpha
+                                // (bake vs white). Applied in document order.
                                 let mut saw_val = false;
                                 let mut rgb = [0u8; 3];
                                 for (name, value) in clr.attrs.iter() {
@@ -1896,7 +1896,7 @@ pub(super) fn parse_plain_rpr(
                                 let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
                                 let mut rgb = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot)
                                     .ok_or_else(unsupported)?;
-                                // Official (t598): same lumMod/lumOff as srgbClr.
+                                // Official (t598/t605): same clr transforms as srgbClr.
                                 rgb = apply_srgb_lum_transforms(rgb, clr)?;
                                 *color = rgb;
                             }
@@ -3233,14 +3233,18 @@ pub(super) fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
 }
 
 
-/// Official DrawingML (t598): color child transforms on textFill srgbClr/schemeClr.
-/// Only lumMod + lumOff measured; other transforms stay NI. Applied in document order.
-/// L' = L * (lumMod/100000); then L' = L + (lumOff/100000), clamped via hsl_to_rgb_round
-/// (official darkest ink rounds 127.5→128; theme tint/shade keep trunc).
+/// Official DrawingML (t598/t605): color child transforms on textFill
+/// srgbClr/schemeClr, applied in document order.
+/// - lumMod/lumOff/satMod: HSL via hsl_to_rgb_round (t598/t605; 127.5→128).
+///   L' = L*(lumMod/100000); L' = L+(lumOff/100000); S' = S*(satMod/100000).
+/// - tint/shade: IEC 61966-2-1 linear sRGB (t605 XPS@96).
+///   tint keep=val/100000: lin' = lin*keep + (1-keep); shade keep: lin' = lin*keep.
+/// - alpha: bake against white in sRGB (t605 XPS@96 page): C' = C*a + 255*(1-a).
+/// Other transforms stay NI.
 pub(super) fn apply_srgb_lum_transforms(mut rgb: [u8; 3], clr: &Element) -> Result<[u8; 3], Error> {
     for child in clr.element_children() {
         match child.local_name() {
-            "lumMod" | "lumOff" => {
+            "lumMod" | "lumOff" | "satMod" => {
                 if child.element_children().next().is_some() {
                     return Err(unsupported());
                 }
@@ -3266,17 +3270,111 @@ pub(super) fn apply_srgb_lum_transforms(mut rgb: [u8; 3], clr: &Element) -> Resu
                 }
                 let (h, lum, sat) = rgb_to_hsl_exact(rgb);
                 let factor = Frac::new(i128::from(val), 100_000);
-                let new_lum = if child.local_name() == "lumMod" {
-                    lum.mul(factor)
+                let name = child.local_name();
+                rgb = if name == "lumMod" {
+                    hsl_to_rgb_round(h, lum.mul(factor), sat)
+                } else if name == "lumOff" {
+                    hsl_to_rgb_round(h, lum.add(factor), sat)
                 } else {
-                    lum.add(factor)
+                    // satMod
+                    hsl_to_rgb_round(h, lum, sat.mul(factor))
                 };
-                rgb = hsl_to_rgb_round(h, new_lum, sat);
+            }
+            "tint" | "shade" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut saw = false;
+                let mut val: i64 = 0;
+                for (name, value) in child.attrs.iter() {
+                    let local = local_of(name);
+                    if local == "xmlns" || name.starts_with("xmlns:") {
+                        continue;
+                    }
+                    if local != "val" || saw {
+                        return Err(unsupported());
+                    }
+                    val = value.parse().map_err(|_| unsupported())?;
+                    // ST_PositiveFixedPercentage.
+                    if !(0..=100_000).contains(&val) {
+                        return Err(unsupported());
+                    }
+                    saw = true;
+                }
+                if !saw {
+                    return Err(unsupported());
+                }
+                let keep = f64::from(val as u32) / 100_000.0;
+                rgb = if child.local_name() == "tint" {
+                    textfill_tint_linear_srgb(rgb, keep)
+                } else {
+                    textfill_shade_linear_srgb(rgb, keep)
+                };
+            }
+            "alpha" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut saw = false;
+                let mut val: i64 = 0;
+                for (name, value) in child.attrs.iter() {
+                    let local = local_of(name);
+                    if local == "xmlns" || name.starts_with("xmlns:") {
+                        continue;
+                    }
+                    if local != "val" || saw {
+                        return Err(unsupported());
+                    }
+                    val = value.parse().map_err(|_| unsupported())?;
+                    // ST_PositiveFixedPercentage.
+                    if !(0..=100_000).contains(&val) {
+                        return Err(unsupported());
+                    }
+                    saw = true;
+                }
+                if !saw {
+                    return Err(unsupported());
+                }
+                // Official XPS@96 on white page: bake alpha into opaque RGB.
+                let a = f64::from(val as u32) / 100_000.0;
+                rgb = [
+                    ((f64::from(rgb[0]) * a + 255.0 * (1.0 - a)).round().clamp(0.0, 255.0)) as u8,
+                    ((f64::from(rgb[1]) * a + 255.0 * (1.0 - a)).round().clamp(0.0, 255.0)) as u8,
+                    ((f64::from(rgb[2]) * a + 255.0 * (1.0 - a)).round().clamp(0.0, 255.0)) as u8,
+                ];
             }
             _ => return Err(unsupported()),
         }
     }
     Ok(rgb)
+}
+
+/// Official (t605): IEC 61966-2-1 linear sRGB tint keep=val/100000.
+fn textfill_srgb8_to_linear(c: u8) -> f64 {
+    let u = f64::from(c) / 255.0;
+    if u <= 0.04045 {
+        u / 12.92
+    } else {
+        ((u + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn textfill_linear_to_srgb8(u: f64) -> u8 {
+    let u = u.clamp(0.0, 1.0);
+    let v = if u <= 0.0031308 {
+        12.92 * u
+    } else {
+        1.055 * u.powf(1.0 / 2.4) - 0.055
+    };
+    (v * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+fn textfill_tint_linear_srgb(rgb: [u8; 3], keep: f64) -> [u8; 3] {
+    rgb.map(|c| textfill_linear_to_srgb8(textfill_srgb8_to_linear(c) * keep + (1.0 - keep)))
+}
+
+fn textfill_shade_linear_srgb(rgb: [u8; 3], keep: f64) -> [u8; 3] {
+    rgb.map(|c| textfill_linear_to_srgb8(textfill_srgb8_to_linear(c) * keep))
 }
 
 pub(super) fn paint_image(
