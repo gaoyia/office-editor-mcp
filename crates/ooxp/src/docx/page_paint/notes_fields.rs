@@ -1419,6 +1419,17 @@ pub(super) fn parse_plain_rpr(
                     // Official (t587): bare val wavy|dashed also ≡ omitted
                     // (0-px). Distinct from wave / dash / dashedHeavy / wavy*.
                     "wavy" | "dashed" => UnderlineKind::None,
+                    // Official (t587): more unknown/alias vals also ≡ omitted
+                    // (0-px). Distinct from dotted/dash/dotDash/dashLong/thick.
+                    "continuous"
+                    | "byWord"
+                    | "dot"
+                    | "heavy"
+                    | "dotHeavy"
+                    | "dashDot"
+                    | "longDash"
+                    | "underscore"
+                    | "accounting" => UnderlineKind::None,
                     _ => return Err(unsupported()),
                 };
                 *underline_color =
@@ -1650,38 +1661,49 @@ pub(super) fn parse_plain_rpr(
                 }
             }
             // Official (t580): glow rad=0 + srgbClr child ≡ omitted on Hello.
+            // Official (t587): empty glow ≡ omitted on Latin Hello (0-px).
             "glow" => {
-                let mut rad = None;
-                for (name, value) in child.attrs.iter() {
-                    if local_of(name) != "rad" || rad.is_some() {
+                if child.attrs.is_empty() && child.element_children().next().is_none() {
+                    // empty ≡ omitted
+                } else {
+                    let mut rad = None;
+                    for (name, value) in child.attrs.iter() {
+                        if local_of(name) != "rad" || rad.is_some() {
+                            return Err(unsupported());
+                        }
+                        let n: i64 = value.parse().map_err(|_| unsupported())?;
+                        if n != 0 {
+                            return Err(unsupported());
+                        }
+                        rad = Some(n);
+                    }
+                    if rad != Some(0) {
                         return Err(unsupported());
                     }
-                    let n: i64 = value.parse().map_err(|_| unsupported())?;
-                    if n != 0 {
+                    let mut kids = child.element_children();
+                    let clr = kids.next().ok_or_else(unsupported)?;
+                    if kids.next().is_some() || clr.local_name() != "srgbClr" {
                         return Err(unsupported());
                     }
-                    rad = Some(n);
-                }
-                if rad != Some(0) {
-                    return Err(unsupported());
-                }
-                let mut kids = child.element_children();
-                let clr = kids.next().ok_or_else(unsupported)?;
-                if kids.next().is_some() || clr.local_name() != "srgbClr" {
-                    return Err(unsupported());
-                }
-                if clr.element_children().next().is_some() {
-                    return Err(unsupported());
-                }
-                let mut saw_val = false;
-                for (name, value) in clr.attrs.iter() {
-                    if local_of(name) != "val" || saw_val || value.len() != 6 {
+                    if clr.element_children().next().is_some() {
                         return Err(unsupported());
                     }
-                    let _ = u32::from_str_radix(value, 16).map_err(|_| unsupported())?;
-                    saw_val = true;
+                    let mut saw_val = false;
+                    for (name, value) in clr.attrs.iter() {
+                        if local_of(name) != "val" || saw_val || value.len() != 6 {
+                            return Err(unsupported());
+                        }
+                        let _ = u32::from_str_radix(value, 16).map_err(|_| unsupported())?;
+                        saw_val = true;
+                    }
+                    if !saw_val {
+                        return Err(unsupported());
+                    }
                 }
-                if !saw_val {
+            }
+            // Official (t587): empty bevel ≡ omitted on Latin Hello (0-px).
+            "bevel" => {
+                if child.element_children().next().is_some() || !child.attrs.is_empty() {
                     return Err(unsupported());
                 }
             }
@@ -1742,12 +1764,16 @@ pub(super) fn parse_plain_rpr(
             // NOT the w:color themeColor lt1→black special case). Long-form
             // dark1/text1/hyperlink rejected by Word. Children (lumMod…) stay NI.
             // gradFill / transforms stay NI.
+            // Official (t587): empty textFill ≡ omitted on Latin Hello (0-px).
             "textFill" => {
                 if !child.attrs.is_empty() {
                     return Err(unsupported());
                 }
                 let mut kids = child.element_children();
-                let fill = kids.next().ok_or_else(unsupported)?;
+                let Some(fill) = kids.next() else {
+                    // empty ≡ omitted
+                    continue;
+                };
                 if kids.next().is_some() {
                     return Err(unsupported());
                 }
@@ -1860,6 +1886,11 @@ pub(super) fn parse_plain_rpr(
                 if kids.next().is_some() || inner.local_name() != "rPr" {
                     return Err(unsupported());
                 }
+            }
+            // Official (t587): bare/on/off sn and contextualSpacing on rPr ≡
+            // omitted on Latin Hello (0-px). Do not invent packing.
+            "sn" | "contextualSpacing" => {
+                let _ = parse_on_off(child, true)?;
             }
             _ => return Err(unsupported()),
         }

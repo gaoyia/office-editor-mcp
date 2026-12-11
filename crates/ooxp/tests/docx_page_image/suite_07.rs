@@ -6876,6 +6876,58 @@ pub(super) fn demo_word_movie_rid_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_u_alias_export_noops_more() {
+    // Official (t587): more u alias/unknown vals ≡ plain Hello (0-px).
+    let src = create_text("t587-u-alias2-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for val in [
+        "continuous",
+        "byWord",
+        "dot",
+        "heavy",
+        "dotHeavy",
+        "dashDot",
+        "longDash",
+        "underscore",
+        "accounting",
+    ] {
+        let doc = inject_run_rpr(
+            &src,
+            &format!("t587-u2-{val}"),
+            &format!(r#"<w:u w:val="{val}"/>"#),
+            "Hello",
+        );
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{val}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "u {val} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_empty_w14_and_rpr_sn_exports() {
+    // Official (t587): empty w14 glow/bevel/textFill, and rPr sn /
+    // contextualSpacing bare|0|1 ≡ plain Hello (0-px).
+    let src = create_text("t587-empty-w14-src", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&src, "page:1").unwrap());
+    for (tag, rpr) in [
+        ("glow-empty", r#"<w14:glow/>"#),
+        ("bevel-empty", r#"<w14:bevel/>"#),
+        ("textFill-empty", r#"<w14:textFill/>"#),
+        ("sn-bare", r#"<w:sn/>"#),
+        ("sn-0", r#"<w:sn w:val="0"/>"#),
+        ("sn-1", r#"<w:sn w:val="1"/>"#),
+        ("rpr-cs-bare", r#"<w:contextualSpacing/>"#),
+        ("rpr-cs-0", r#"<w:contextualSpacing w:val="0"/>"#),
+        ("rpr-cs-1", r#"<w:contextualSpacing w:val="1"/>"#),
+    ] {
+        let doc = inject_run_rpr(&src, &format!("t587-{tag}"), rpr, "Hello");
+        let png = export(&doc, "page:1").unwrap_or_else(|e| panic!("{tag}: {e:?}"));
+        assert_eq!(decode_png(&png).2, plain_rgb, "{tag} ≡ plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_run_bdr_nil_with_attrs_exports() {
     // Official (t585): run bdr val=nil with sz/space/color ≡ plain. none+attrs
     // paints (~238 @96) stays NI. Bare nil/none already unlocked.
