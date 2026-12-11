@@ -1796,11 +1796,17 @@ pub(super) fn parse_plain_rpr(
             // Official (t584): solidFill/schemeClr short slots (dk1/lt1/dk2/lt2/
             // accent1..6/hlink/folHlink) paint scheme_slot_rgb (lt1 is white —
             // NOT the w:color themeColor lt1→black special case). Long-form
-            // dark1/text1/hyperlink rejected by Word. Children (lumMod…) stay NI.
+            // dark1/text1/hyperlink rejected by Word. lumMod/lumOff locked (t598).
             // gradFill / transforms stay NI.
             // Official (t587): empty textFill ≡ omitted on Latin Hello (0-px).
             "textFill" => {
-                if !child.attrs.is_empty() {
+                // Official (t591/t598): per-element xmlns on textFill is common
+                // in hand-built fixtures; ignore like props3d/textOutline.
+                for (name, _) in child.attrs.iter() {
+                    let local = local_of(name);
+                    if local == "xmlns" || name.starts_with("xmlns:") {
+                        continue;
+                    }
                     return Err(unsupported());
                 }
                 let mut kids = child.element_children();
@@ -1831,9 +1837,9 @@ pub(super) fn parse_plain_rpr(
                         }
                         match clr.local_name() {
                             "srgbClr" => {
-                                if clr.element_children().next().is_some() {
-                                    return Err(unsupported());
-                                }
+                                // Official (t598): srgbClr may carry lumMod/lumOff
+                                // children (DrawingML % of 100000) applied in order
+                                // on HSL L: L*=mod/100000; L+=off/100000.
                                 let mut saw_val = false;
                                 let mut rgb = [0u8; 3];
                                 for (name, value) in clr.attrs.iter() {
@@ -1852,13 +1858,10 @@ pub(super) fn parse_plain_rpr(
                                 if !saw_val {
                                     return Err(unsupported());
                                 }
+                                rgb = apply_srgb_lum_transforms(rgb, clr)?;
                                 *color = rgb;
                             }
                             "schemeClr" => {
-                                if clr.element_children().next().is_some() {
-                                    // lumMod/lumOff/… unmeasured → stay NI.
-                                    return Err(unsupported());
-                                }
                                 let mut saw_val = false;
                                 let mut slot = "";
                                 for (name, value) in clr.attrs.iter() {
@@ -1878,8 +1881,11 @@ pub(super) fn parse_plain_rpr(
                                     return Err(unsupported());
                                 }
                                 let (pkg, doc_part) = theme.ok_or_else(unsupported)?;
-                                *color = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot)
+                                let mut rgb = crate::theme::ops::scheme_slot_rgb(pkg, doc_part, slot)
                                     .ok_or_else(unsupported)?;
+                                // Official (t598): same lumMod/lumOff as srgbClr.
+                                rgb = apply_srgb_lum_transforms(rgb, clr)?;
+                                *color = rgb;
                             }
                             _ => return Err(unsupported()),
                         }
@@ -3148,6 +3154,53 @@ pub(super) fn paint_page(layout: &Layout, page: u32) -> Result<Vec<u8>, Error> {
         }
     }
     encode_png(width, height, &rgb, layout.dpi)
+}
+
+
+/// Official DrawingML (t598): color child transforms on textFill srgbClr/schemeClr.
+/// Only lumMod + lumOff measured; other transforms stay NI. Applied in document order.
+/// L' = L * (lumMod/100000); then L' = L + (lumOff/100000), clamped via hsl_to_rgb_round
+/// (official darkest ink rounds 127.5→128; theme tint/shade keep trunc).
+pub(super) fn apply_srgb_lum_transforms(mut rgb: [u8; 3], clr: &Element) -> Result<[u8; 3], Error> {
+    for child in clr.element_children() {
+        match child.local_name() {
+            "lumMod" | "lumOff" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                let mut saw = false;
+                let mut val: i64 = 0;
+                for (name, value) in child.attrs.iter() {
+                    let local = local_of(name);
+                    if local == "xmlns" || name.starts_with("xmlns:") {
+                        continue;
+                    }
+                    if local != "val" || saw {
+                        return Err(unsupported());
+                    }
+                    val = value.parse().map_err(|_| unsupported())?;
+                    // DrawingML ST_PositivePercentage / percentage; reject nonsense.
+                    if !(0..=200_000).contains(&val) {
+                        return Err(unsupported());
+                    }
+                    saw = true;
+                }
+                if !saw {
+                    return Err(unsupported());
+                }
+                let (h, lum, sat) = rgb_to_hsl_exact(rgb);
+                let factor = Frac::new(i128::from(val), 100_000);
+                let new_lum = if child.local_name() == "lumMod" {
+                    lum.mul(factor)
+                } else {
+                    lum.add(factor)
+                };
+                rgb = hsl_to_rgb_round(h, new_lum, sat);
+            }
+            _ => return Err(unsupported()),
+        }
+    }
+    Ok(rgb)
 }
 
 pub(super) fn paint_image(

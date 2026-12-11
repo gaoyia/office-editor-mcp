@@ -2039,6 +2039,18 @@ impl Frac {
         };
         q.clamp(0, 255) as u8
     }
+
+    /// Official DrawingML lumMod/lumOff (t598): round channel*255 (half up).
+    /// blue L=1/4 → 127.5 → 128 (=#000080), not trunc 127.
+    pub(super) fn round_times_255(self) -> u8 {
+        let n = self.n * 255;
+        let q = if n >= 0 {
+            (n + self.d / 2) / self.d
+        } else {
+            -((n.abs() + self.d / 2) / self.d)
+        };
+        q.clamp(0, 255) as u8
+    }
 }
 
 /// Official typo (ECMA-376 17.18.40, exact rationals, channel truncate):
@@ -2106,6 +2118,15 @@ pub(super) fn hue_to_channel(m1: Frac, m2: Frac, hue: Frac) -> Frac {
 }
 
 pub(super) fn hsl_to_rgb_trunc(h: Frac, lum: Frac, s: Frac) -> [u8; 3] {
+    hsl_to_rgb_with(h, lum, s, true)
+}
+
+/// Official DrawingML (t598): same HSL path as trunc, but round channel*255.
+pub(super) fn hsl_to_rgb_round(h: Frac, lum: Frac, s: Frac) -> [u8; 3] {
+    hsl_to_rgb_with(h, lum, s, false)
+}
+
+fn hsl_to_rgb_with(h: Frac, lum: Frac, s: Frac, trunc: bool) -> [u8; 3] {
     let lum = lum.clamp01();
     let channels = if s.cmp(Frac::zero()) == std::cmp::Ordering::Equal {
         [lum, lum, lum]
@@ -2123,11 +2144,19 @@ pub(super) fn hsl_to_rgb_trunc(h: Frac, lum: Frac, s: Frac) -> [u8; 3] {
             hue_to_channel(m1, m2, h.sub(Frac::new(1, 3))),
         ]
     };
-    [
-        channels[0].trunc_times_255(),
-        channels[1].trunc_times_255(),
-        channels[2].trunc_times_255(),
-    ]
+    if trunc {
+        [
+            channels[0].trunc_times_255(),
+            channels[1].trunc_times_255(),
+            channels[2].trunc_times_255(),
+        ]
+    } else {
+        [
+            channels[0].round_times_255(),
+            channels[1].round_times_255(),
+            channels[2].round_times_255(),
+        ]
+    }
 }
 
 pub(super) fn parse_theme_fill(

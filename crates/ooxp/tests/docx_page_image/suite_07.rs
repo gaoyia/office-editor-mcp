@@ -5673,24 +5673,68 @@ pub(super) fn demo_word_w14_textfill_nofill_exports() {
     assert_eq!(ctf, red_rgb, "color then textFill → red");
     assert_eq!(tfc, red_rgb, "textFill then color → red");
 
-    // schemeClr short slots: covered by demo_word_textfill_schemeclr_exports
-    // (needs theme). Children (lumMod) stay NI.
-    let lum = with_w14("t582-tf-scheme-lum-ni", |xml| {
+    // Official (t598): srgbClr/schemeClr may carry lumMod/lumOff children
+    // (DrawingML % of 100000) on HSL L: L*=mod/1e5 then L+=off/1e5.
+    // blue+lumMod50000 ≡ #000080; +lumOff50000 ≡ #8080FF.
+    let lum50 = with_w14("t598-tf-lum50", |xml| {
         xml.replacen(
             "<w:t>Hello</w:t>",
             concat!(
                 r#"<w:rPr><w14:textFill><w14:solidFill>"#,
-                r#"<w14:schemeClr w14:val="accent1"><w14:lumMod w14:val="50000"/></w14:schemeClr>"#,
+                r#"<w14:srgbClr w14:val="0000FF"><w14:lumMod w14:val="50000"/></w14:srgbClr>"#,
                 r#"</w14:solidFill></w14:textFill></w:rPr><w:t>Hello</w:t>"#,
             ),
             1,
         )
     });
-    assert_eq!(
-        export(&lum, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented,
-        "textFill schemeClr+lumMod stays NI"
+    let eq_lum50 = inject_run_rpr(&src, "t598-eq-lum50", r#"<w:color w:val="000080"/>"#, "Hello");
+    let (_, _, lum50_rgb) = decode_png(&export(&lum50, "page:1").unwrap());
+    let (_, _, eq_lum50_rgb) = decode_png(&export(&eq_lum50, "page:1").unwrap());
+    assert_eq!(lum50_rgb, eq_lum50_rgb, "srgbClr+lumMod50000 ≡ #000080");
+
+    let lum50_off = with_w14("t598-tf-lum50-off", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            concat!(
+                r#"<w:rPr><w14:textFill><w14:solidFill>"#,
+                r#"<w14:srgbClr w14:val="0000FF"><w14:lumMod w14:val="50000"/>"#,
+                r#"<w14:lumOff w14:val="50000"/></w14:srgbClr>"#,
+                r#"</w14:solidFill></w14:textFill></w:rPr><w:t>Hello</w:t>"#,
+            ),
+            1,
+        )
+    });
+    let eq_off = inject_run_rpr(&src, "t598-eq-lum50-off", r#"<w:color w:val="8080FF"/>"#, "Hello");
+    let (_, _, lum50_off_rgb) = decode_png(&export(&lum50_off, "page:1").unwrap());
+    let (_, _, eq_off_rgb) = decode_png(&export(&eq_off, "page:1").unwrap());
+    assert_eq!(lum50_off_rgb, eq_off_rgb, "srgbClr+lumMod+lumOff ≡ #8080FF");
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_textfill_schemeclr_lum_exports() {
+    // Official (t598): schemeClr+lumMod uses same HSL L transforms as srgbClr.
+    // Needs theme (themed_hello). Bare create_text has none → still NI.
+    let src = themed_hello("t598-tf-sch-src");
+    let accent = inject_run_rpr(
+        &src,
+        "t598-tf-sch-accent1",
+        r#"<w14:textFill><w14:solidFill><w14:schemeClr w14:val="accent1"/></w14:solidFill></w14:textFill>"#,
+        "Hello",
     );
+    let accent_lum = inject_run_rpr(
+        &src,
+        "t598-tf-sch-accent1-lum50",
+        concat!(
+            r#"<w14:textFill><w14:solidFill>"#,
+            r#"<w14:schemeClr w14:val="accent1"><w14:lumMod w14:val="50000"/></w14:schemeClr>"#,
+            r#"</w14:solidFill></w14:textFill>"#,
+        ),
+        "Hello",
+    );
+    let (_, _, a_rgb) = decode_png(&export(&accent, "page:1").unwrap());
+    let (_, _, al_rgb) = decode_png(&export(&accent_lum, "page:1").unwrap());
+    assert_ne!(a_rgb, al_rgb, "schemeClr+lumMod50000 must change accent1 ink");
 }
 
 
@@ -6738,7 +6782,7 @@ pub(super) fn demo_word_footnote_ref_orphan_exports() {
 pub(super) fn demo_word_textfill_schemeclr_exports() {
     // Official (t584): textFill solidFill/schemeClr short slots ≡ scheme_slot_rgb
     // (accent1 matches w:color themeColor=accent1; lt1 is white, not themeColor
-    // lt1→black). textFill wins over w:color. Children stay NI.
+    // lt1→black). textFill wins over w:color. lumMod/lumOff: see t598.
     // Needs a theme part (themed_hello); bare create_text has none.
     let src = themed_hello("t584-tf-src");
     let accent = inject_run_rpr(
