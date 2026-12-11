@@ -8376,3 +8376,33 @@ pub(super) fn demo_word_east_asian_layout_vert_combine_exports() {
     let (_, _, c) = decode_png(&export(&comb, "page:1").unwrap_or_else(|e| panic!("combine: {e:?}")));
     assert_ne!(c, ab, "combine=1 should paint differently from full-size AB");
 }
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_ruby_empty_rt_exports() {
+    // Official (t602): empty rt + rubyPr (center/hps/hpsRaise/hpsBase/matchSrc)
+    // paints base-only. Residuals vs official remain (AA / ~2px; not auto-pass).
+    let plain = create_text("t602-ruby-plain", "汉");
+    let doc = rewrite_document_xml(&plain, "t602-ruby-empty", |xml| {
+        xml.replacen(
+            "<w:t>汉</w:t>",
+            concat!(
+                r#"<w:ruby><w:rubyPr>"#,
+                r#"<w:rubyAlign w:val="center"/>"#,
+                r#"<w:hps w:val="12"/><w:hpsRaise w:val="12"/>"#,
+                r#"<w:hpsBaseText w:val="24"/><w:lid w:val="ja-JP"/>"#,
+                r#"<w:matchSrc w:val="false"/>"#,
+                r#"</w:rubyPr>"#,
+                r#"<w:rt><w:r><w:t></w:t></w:r></w:rt>"#,
+                r#"<w:rubyBase><w:r><w:t>汉</w:t></w:r></w:rubyBase>"#,
+                r#"</w:ruby>"#,
+            ),
+            1,
+        )
+    });
+    let (_, _, rgb) = decode_png(&export(&doc, "page:1").unwrap_or_else(|e| panic!("{e:?}")));
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    // hpsBaseText=24 ≠ default 22 → must differ from plain default 汉
+    assert_ne!(rgb, plain_rgb, "empty-rt ruby with hpsBase=24 should paint");
+}

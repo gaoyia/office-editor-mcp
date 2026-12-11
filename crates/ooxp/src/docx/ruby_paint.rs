@@ -128,11 +128,8 @@ pub(crate) fn parse_ruby(el: &Element) -> Result<RubySpec, Error> {
     }
     let base = base.filter(|s| !s.is_empty()).ok_or_else(unsupported)?;
     let rt = rt.unwrap_or_default();
-    // Real ruby paint still needs non-empty rt. Empty rt is only for the
-    // unwrap path (ruby_empty_rt_unwrap); do not build a RubySpec for it.
-    if rt.is_empty() {
-        return Err(unsupported());
-    }
+    // Official (t601): empty rt + non-empty rubyPr still paints base-only
+    // (layout_ruby empty-rt arm); hpsBaseText/hpsRaise metrics apply.
     Ok(RubySpec {
         base,
         rt,
@@ -155,6 +152,10 @@ fn parse_ruby_pr(pr: &Element) -> Result<(RubyAlign, u32, Option<u32>, u32), Err
             "hpsRaise" => raise = Some(parse_hps(child)?),
             "hpsBaseText" => base = parse_hps(child)?,
             "lid" | "hpsCs" => {}
+            // Official (t602): matchSrc on/off with empty-rt base-only paint.
+            "matchSrc" => {
+                let _ = child.attr_local("val");
+            }
             _ => return Err(unsupported()),
         }
     }
