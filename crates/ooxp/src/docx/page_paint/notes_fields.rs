@@ -2708,6 +2708,15 @@ pub(super) fn sect_is_plain(
                     {
                         true
                     }
+                    // Official (t603): snapToChars + linePitch>0 paints (x/y grid);
+                    // charSpace=0/absent measured. Nonzero charSpace stays NI.
+                    "snapToChars"
+                        if saw_line_pitch
+                            && line_pitch.unwrap_or(0) > 0
+                            && (!saw_char_space || child.attr_local("charSpace") == Some("0")) =>
+                    {
+                        true
+                    }
                     _ => false,
                 }
             }

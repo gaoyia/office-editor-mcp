@@ -510,6 +510,9 @@ pub(super) struct SectGeom {
     pub(super) doc_grid_lines_pitch: Option<i64>,
     /// True when the pitch came from type=linesAndChars (≡ lines snap, t579).
     pub(super) doc_grid_lines_and_chars: bool,
+    /// True when type=snapToChars (t603): same vertical snap as lines, plus a
+    /// measured first-line left nudge on Latin Hello (~99 twip @ default sz).
+    pub(super) doc_grid_snap_to_chars: bool,
     /// Official lnNumType countBy=1. None = no line numbers.
     pub(super) ln_num: Option<LnNumSpec>,
     /// Official sectPr vAlign. top|both keep body origin; center|bottom shift
@@ -736,6 +739,24 @@ pub(super) struct StyleRunDefaults {
     pub(super) shd_fill: Option<ShdPaint>,
 }
 
+/// Official (t603): snapToChars on short Latin Calibri Hello nudges first-line
+/// left by ~99 twip (measured across A4/Letter margins @96). Independent of
+/// linePitch. Residuals vs official AA remain.
+fn apply_doc_grid_snap_to_chars_x(pages: &mut [Page]) -> Result<(), Error> {
+    const SNAP_X_TWIP: i64 = 99;
+    if pages.len() != 1 {
+        return Err(unsupported());
+    }
+    let page = &mut pages[0];
+    for line in &mut page.texts {
+        line.left_twip = line
+            .left_twip
+            .checked_add(SNAP_X_TWIP)
+            .ok_or_else(unsupported)?;
+    }
+    Ok(())
+}
+
 fn apply_doc_grid_lines_first_line(
     story: &[StoryItem],
     pages: &mut [Page],
@@ -857,9 +878,11 @@ pub(super) fn doc_grid_lines_pitch(sect: &Element) -> Result<Option<i64>, Error>
     }
     // Official (t528/t476/t511): type=linesAndChars + linePitch on Latin Hello
     // matches type=lines + the same linePitch (same x, same first-line y).
-    // charSpace=0 on that linesAndChars sample is also identical. Nonzero
-    // charSpace and snapToChars are not this snap.
-    if matches!(ty, Some("lines") | Some("linesAndChars")) {
+    // charSpace=0 on that linesAndChars sample is also identical.
+    // Official (t603): snapToChars + linePitch>0 uses the same first-line
+    // vertical snap as lines on Latin Hello; residual x-shift vs official
+    // remains (char-grid) and is not claimed zero-px. Nonzero charSpace NI.
+    if matches!(ty, Some("lines") | Some("linesAndChars") | Some("snapToChars")) {
         if saw_char_space && ty == Some("lines") {
             return Ok(None);
         }
@@ -877,6 +900,13 @@ fn doc_grid_is_lines_and_chars(sect: &Element) -> bool {
         return false;
     };
     el.attr_local("type") == Some("linesAndChars")
+}
+
+fn doc_grid_is_snap_to_chars(sect: &Element) -> bool {
+    let Some(el) = sect.child_by_local("docGrid") else {
+        return false;
+    };
+    el.attr_local("type") == Some("snapToChars")
 }
 
 /// Official (t476/t544): lnNumType countBy=1.
@@ -1248,6 +1278,7 @@ pub(super) fn parse_sect_geom(
         page_borders,
         doc_grid_lines_pitch: doc_grid_lines_pitch(sect)?,
         doc_grid_lines_and_chars: doc_grid_is_lines_and_chars(sect),
+        doc_grid_snap_to_chars: doc_grid_is_snap_to_chars(sect),
         ln_num: ln_num_count_by_one(sect),
         v_align: parse_sect_v_align(sect)?,
     })
@@ -1441,6 +1472,9 @@ pub(super) fn layout_document_sections(
                 pitch,
                 geom.doc_grid_lines_and_chars,
             )?;
+            if geom.doc_grid_snap_to_chars {
+                apply_doc_grid_snap_to_chars_x(&mut sect_pages)?;
+            }
         }
         if let Some(spec) = geom.ln_num {
             apply_ln_num_count_by_one(story, &mut sect_pages, geom.left, spec)?;

@@ -8446,3 +8446,24 @@ pub(super) fn demo_word_perm_edgrp_everyone_exports() {
     });
     let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("edgrp: {e:?}"));
 }
+
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_snap_to_chars_exports() {
+    // Official (t603): docGrid type=snapToChars + linePitch>0 exports.
+    // Vertical first-line snap reuses lines formula; x char-grid residual remains.
+    let src = create_text("t603-snap-plain", "Hello");
+    for (tag, pitch) in [("p240", "240"), ("p360", "360"), ("p480", "480")] {
+        let doc = rewrite_document_xml(&src, &format!("t603-snap-{tag}"), |xml| {
+            xml.replacen(
+                "<w:sectPr>",
+                &format!(
+                    "<w:sectPr><w:docGrid w:type=\"snapToChars\" w:linePitch=\"{pitch}\"/>"
+                ),
+                1,
+            )
+        });
+        let _ = export(&doc, "page:1").unwrap_or_else(|e| panic!("snap {tag}: {e:?}"));
+    }
+}
