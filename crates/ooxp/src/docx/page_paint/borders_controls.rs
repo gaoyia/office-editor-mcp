@@ -322,6 +322,9 @@ pub(super) fn laid_out_table(
             match cell {
                 None => any_empty = true,
                 Some(sides) => {
+                    if tc_plain_box(sides).is_some() {
+                        any_empty = true;
+                    }
                     if let Some(edges) = tc_solid_shadow_box(sides, false) {
                         any_shadow_box = true;
                         let grow = tc_shadow_box_right_extra(edges);
@@ -786,6 +789,7 @@ pub(super) fn parse_plain_table(
                 let mut first: Option<[BorderEdge; 4]> = None;
                 let mut shadowed = 0usize;
                 let mut empty = 0usize;
+                let mut plain = 0usize;
                 for row in &cell_borders {
                     if row.len() != n_cols {
                         return Err(unsupported());
@@ -811,6 +815,12 @@ pub(super) fn parse_plain_table(
                             return Err(unsupported());
                         }
                         if !outer.iter().any(|e| e.shadow) {
+                            // Explicit plain four-side sibling (c12-leftcell /
+                            // c12-rightcell): counted below, not a shadow box.
+                            if tc_plain_box(sides).is_some() {
+                                plain = plain.saturating_add(1);
+                                continue;
+                            }
                             return Err(unsupported());
                         }
                         shadowed = shadowed.saturating_add(1);
@@ -831,7 +841,7 @@ pub(super) fn parse_plain_table(
                 if shadowed == 0 {
                     return Err(unsupported());
                 }
-                if empty == 0 {
+                if empty == 0 && plain == 0 {
                     // All cells identical → table-outer promote only when every
                     // side carries shadow (c12-all). Partial stays per-cell path.
                     let Some([t, l, b, r]) = first else {
@@ -845,6 +855,12 @@ pub(super) fn parse_plain_table(
                     }
                 }
                 // else: subset leftcell/rightcell — keep cell_borders, no promote.
+                let partial_shadow = first.map(|f| !f.iter().all(|e| e.shadow)).unwrap_or(false);
+                if plain > 0 && (shadowed == 0 || empty > 0 || partial_shadow) {
+                    // Plain siblings mixed with omitted siblings, or plain only:
+                    // not measured; stay NI.
+                    return Err(unsupported());
+                }
             } else {
                 let Some(Some(sides)) = cell_borders.first().and_then(|r| r.first()).copied()
                 else {
@@ -1980,6 +1996,29 @@ pub(super) fn tc_solid_shadow_box(
     Some(outer)
 }
 
+/// Four-side solid|dashed tcBorders with no shadow on any side.
+/// Official (t580 c12-leftcell/rightcell PDF@96): such an explicit plain
+/// sibling beside a full tc shadow box paints like the plain cell of
+/// mixed-tblon (tbl solid no-shadow + subset tc shadow).
+pub(super) fn tc_plain_box(sides: &CellBorderSides) -> Option<[BorderEdge; 4]> {
+    let (Some(t), Some(l), Some(b), Some(r)) = (sides.top, sides.left, sides.bottom, sides.right)
+    else {
+        return None;
+    };
+    let outer = [t, l, b, r];
+    if !outer.iter().all(|e| {
+        e.on
+            && !e.shadow
+            && matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Dashed)
+            && e.kind == t.kind
+            && e.sz_twip == t.sz_twip
+            && e.color == t.color
+    }) {
+        return None;
+    }
+    Some(outer)
+}
+
 pub(super) fn paint_table(
     rgb: &mut [u8],
     page_w: u32,
@@ -2057,6 +2096,7 @@ pub(super) fn paint_table(
         if (n_rows > 1 || n_cols > 1) && (!tbl_outer_on || tbl_solid_noshadow) {
             let mut boxes: Vec<(usize, usize, [BorderEdge; 4])> = Vec::new();
             let mut empty_cells: Vec<(usize, usize)> = Vec::new();
+            let mut plain_cells: Vec<(usize, usize, [BorderEdge; 4])> = Vec::new();
             let mut other = false;
             for (ri, row) in tbl.cell_borders.iter().enumerate() {
                 for (ci, cell) in row.iter().enumerate() {
@@ -2065,6 +2105,9 @@ pub(super) fn paint_table(
                         Some(sides) => {
                             if let Some(edges) = tc_solid_shadow_box(sides, false) {
                                 boxes.push((ri, ci, edges));
+                            } else if !tbl_outer_on && tc_plain_box(sides).is_some() {
+                                // Explicit plain sibling (c12-leftcell/rightcell).
+                                plain_cells.push((ri, ci, tc_plain_box(sides).unwrap()));
                             } else {
                                 other = true;
                             }
@@ -2101,6 +2144,13 @@ pub(super) fn paint_table(
                 if tbl_solid_noshadow {
                     paint_mixed_tblon_plain_cells(
                         rgb, page_w, page_h, tbl, &xs, &ys, &boxes, &empty_cells, dpi,
+                    )?;
+                } else if !plain_cells.is_empty() {
+                    if !empty_cells.is_empty() {
+                        return Err(unsupported());
+                    }
+                    paint_explicit_plain_cells(
+                        rgb, page_w, page_h, tbl, &xs, &ys, &boxes, &plain_cells, dpi,
                     )?;
                 }
                 paint_table_cell_diagonals(rgb, page_w, page_h, tbl, &xs, &ys, dpi)?;
@@ -2466,6 +2516,95 @@ pub(super) fn paint_table(
 /// plain sides from tblBorders (no shadow). Top sits on the row outer top;
 /// bottom aligns with the shadowed cells' bottom main (above their L strip);
 /// the shared vertical with a shadowed neighbor is omitted (shadow owns it).
+/// Official (t580 c12-leftcell/rightcell PDF@96): tblBorders off; one cell has
+/// a full tc shadow box and the sibling has explicit four-side plain
+/// tcBorders. The plain sibling paints sz-thick top/bottom like mixed-tblon.
+/// Plain cell right of the shadow box: no left (shadow owns the shared edge),
+/// right outer drawn. Plain cell left of the shadow box: left outer drawn,
+/// shared edge is the shadow box left strip+main.
+fn paint_explicit_plain_cells(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    tbl: &TableBlit,
+    xs: &[i32],
+    ys: &[i32],
+    boxes: &[(usize, usize, [BorderEdge; 4])],
+    plain_cells: &[(usize, usize, [BorderEdge; 4])],
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let shadowed: std::collections::HashSet<(usize, usize)> =
+        boxes.iter().map(|&(r, c, _)| (r, c)).collect();
+    for &(ri, ci, edges) in plain_cells {
+        if ri + 1 >= ys.len() || ci + 1 >= xs.len() {
+            return Err(unsupported());
+        }
+        let [pt, pl, pb, pr] = edges;
+        let color = pt.color;
+        let sz = pt.sz_twip.max(1);
+        let sz_px = i64::from(twip_px_unclamped(sz, dpi)?).max(1) as i32;
+        let left = xs[ci];
+        let right = xs[ci + 1];
+        let top = ys[ri];
+        let bottom = ys[ri + 1];
+        let mut bot_l = 0i32;
+        for &(br, _bc, bedges) in boxes {
+            if br == ri && bedges[2].shadow {
+                bot_l = bot_l.max(sz_px);
+            }
+        }
+        let plain_bottom = bottom.saturating_sub(bot_l);
+        let left_shadowed = ci > 0 && shadowed.contains(&(ri, ci - 1));
+        let right_shadowed = shadowed.contains(&(ri, ci + 1));
+        let right_on = pr.on && ci + 1 == tbl.col_widths.len() && !right_shadowed;
+        let left_on = pl.on && ci == 0 && !left_shadowed;
+        if pt.on && ri == 0 {
+            let x1 = if right_on { right.saturating_sub(sz_px) } else { right };
+            let x0 = if left_on { left.saturating_add(sz_px) } else { left };
+            fill_rect_rgb(rgb, page_w, page_h, x0, top, x1, top.saturating_add(sz_px), color)?;
+        }
+        if pb.on && ri + 1 == tbl.row_heights.len() {
+            let x1 = if right_on { right.saturating_sub(sz_px) } else { right };
+            let x0 = if left_on { left.saturating_add(sz_px) } else { left };
+            fill_rect_rgb(
+                rgb,
+                page_w,
+                page_h,
+                x0,
+                plain_bottom.saturating_sub(sz_px),
+                x1,
+                plain_bottom,
+                color,
+            )?;
+        }
+        if left_on {
+            fill_rect_rgb(
+                rgb,
+                page_w,
+                page_h,
+                left,
+                top.saturating_add(sz_px),
+                left.saturating_add(sz_px),
+                plain_bottom.saturating_sub(sz_px),
+                color,
+            )?;
+        }
+        if right_on {
+            fill_rect_rgb(
+                rgb,
+                page_w,
+                page_h,
+                right.saturating_sub(sz_px),
+                top,
+                right,
+                plain_bottom,
+                color,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn paint_mixed_tblon_plain_cells(
     rgb: &mut [u8],
     page_w: u32,

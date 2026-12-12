@@ -1087,6 +1087,9 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
                 match cell {
                     None => any_empty = true,
                     Some(sides) => {
+                        if super::borders_controls::tc_plain_box(sides).is_some() {
+                            any_empty = true;
+                        }
                         if let Some(edges) =
                             super::borders_controls::tc_solid_shadow_box(sides, false)
                         {
