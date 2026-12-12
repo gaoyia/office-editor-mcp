@@ -1019,6 +1019,22 @@ pub(super) fn parse_plain_ppr(
                     _ => return Err(unsupported()),
                 }
             }
+            "dir" => {
+                // Official t499: w:dir w:val=ltr inside w:pPr is
+                // pixel-identical to plain Hello. It does not change the
+                // paragraph direction. pPr dir=rtl has no official export
+                // beside a sample, so rtl and other vals stay NI.
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                if child.attrs.iter().any(|(name, _)| local_of(name) != "val") {
+                    return Err(unsupported());
+                }
+                match child.attr_local("val").unwrap_or("") {
+                    "ltr" => {}
+                    _ => return Err(unsupported()),
+                }
+            }
             _ => return Err(unsupported()),
         }
     }

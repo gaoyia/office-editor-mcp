@@ -2330,6 +2330,36 @@ pub(super) fn ppr_bdo_ltr_and_rtl_paint_like_plain() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn ppr_dir_ltr_paints_like_plain() {
+    // Official t499: w:dir w:val=ltr inside w:pPr is pixel-identical to
+    // plain Hello. pPr dir=rtl has no official export beside a sample.
+    let plain = create_text("ppr-dir-plain", "Hello");
+    let (_, _, expect) = decode_png(&export(&plain, "page:1").unwrap());
+    let doc = rewrite_document_xml(&plain, "ppr-dir-ltr", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:pPr><w:dir w:val="ltr"/></w:pPr><w:r><w:t>Hello</w:t></w:r>"#,
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, expect, "pPr dir=ltr should paint like plain Hello");
+    let rtl = rewrite_document_xml(&plain, "ppr-dir-rtl", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello</w:t></w:r>",
+            r#"<w:pPr><w:dir w:val="rtl"/></w:pPr><w:r><w:t>Hello</w:t></w:r>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        export(&rtl, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "pPr dir=rtl has no official measurement and should stay NI"
+    );
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn bdo_rtl_ellipsis_stays_ni() {
     // Official t381 bdo=rtl ellipsis is not the plain reverse (1 px at 96 dpi).
     let src = create_text("bdo-rtl-ellipsis-src", "Hi…");
