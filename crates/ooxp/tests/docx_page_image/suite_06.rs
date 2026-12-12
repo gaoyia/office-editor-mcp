@@ -2393,6 +2393,32 @@ pub(super) fn in_run_empty_bdo_rtl_paints_like_plain() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn empty_rpr_track_change_marks_paint_like_plain() {
+    // Official t471u-more CLEAN_PUBLIC: empty del/ins/moveFrom/moveTo inside
+    // w:rPr beside Hello are 0-px vs plain ExportAsFixedFormat. Track chrome
+    // is not invented.
+    let plain = create_text("rpr-track-plain", "Hello");
+    let (_, _, expect) = decode_png(&export(&plain, "page:1").unwrap());
+    for (tag, el) in [
+        ("del", r#"<w:del w:id="1" w:author="a" w:date="2020-01-01T00:00:00Z"/>"#),
+        ("ins", r#"<w:ins w:id="1" w:author="a" w:date="2020-01-01T00:00:00Z"/>"#),
+        ("moveFrom", r#"<w:moveFrom w:id="1" w:author="a" w:date="2020-01-01T00:00:00Z"/>"#),
+        ("moveTo", r#"<w:moveTo w:id="1" w:author="a" w:date="2020-01-01T00:00:00Z"/>"#),
+    ] {
+        let doc = rewrite_document_xml(&plain, &format!("rpr-track-{tag}"), |xml| {
+            xml.replacen(
+                "<w:r><w:t>Hello</w:t></w:r>",
+                &format!(r#"<w:r><w:rPr>{el}</w:rPr><w:t>Hello</w:t></w:r>"#),
+                1,
+            )
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, expect, "empty rPr {tag} should paint like plain Hello");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn bdo_rtl_ellipsis_stays_ni() {
     // Official t381 bdo=rtl ellipsis is not the plain reverse (1 px at 96 dpi).
     let src = create_text("bdo-rtl-ellipsis-src", "Hi…");

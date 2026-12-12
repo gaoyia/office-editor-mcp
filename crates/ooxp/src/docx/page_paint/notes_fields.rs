@@ -2433,6 +2433,16 @@ pub(super) fn parse_plain_rpr(
                     return Err(unsupported());
                 }
             }
+            // Official (t471u-more CLEAN_PUBLIC): empty del/ins/moveFrom/moveTo
+            // inside w:rPr beside Hello ≡ plain ExportAsFixedFormat (0-px).
+            // Track-change chrome is not invented; only the empty property mark
+            // is accepted (id/author/date via accept_track_change).
+            "del" | "ins" | "moveFrom" | "moveTo" => {
+                if child.element_children().next().is_some() {
+                    return Err(unsupported());
+                }
+                accept_track_change(child)?;
+            }
             _ => return Err(unsupported()),
         }
     }
