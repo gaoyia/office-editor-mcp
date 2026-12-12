@@ -1563,6 +1563,72 @@ pub(super) fn framepr_unmeasured_align_stacks_stay_ni() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn framepr_xalign_inside_page_matches_x0_page() {
+    // Official ExportAsFixedFormat: first-page xAlign=inside + hAnchor=page is
+    // 0-px vs xAlign=left / x=0 + hAnchor=page (typo_left=0).
+    let src = create_two_text("framepr-inside-page-src", "Hello", FRAMEPR_FOLLOW);
+    let x0_page = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="0""#,
+        r#" w:hAnchor="page" w:vAnchor="margin"/>"#,
+    );
+    let left_page = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="left" w:y="0""#,
+        r#" w:hAnchor="page" w:vAnchor="margin"/>"#,
+    );
+    let inside_page = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="inside" w:y="0""#,
+        r#" w:hAnchor="page" w:vAnchor="margin"/>"#,
+    );
+    let inside_margin = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:xAlign="inside" w:y="0""#,
+        r#" w:hAnchor="margin" w:vAnchor="margin"/>"#,
+    );
+    let (w, _, x0) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-inside-x0-page", x0_page),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    let (_, _, left) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-inside-left-page", left_page),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    let (_, _, inside) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-inside-page", inside_page),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    let (_, _, margin) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-inside-margin-ctrl", inside_margin),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    assert_eq!(inside, x0, "xAlign=inside + hAnchor=page should typo-match x=0+page");
+    assert_eq!(inside, left, "xAlign=inside + hAnchor=page should typo-match left+page");
+    assert_ne!(
+        inside, margin,
+        "inside+page must not match inside+margin (page origin vs body origin)"
+    );
+    assert!(
+        has_ink_in(&inside, w, 0, 96, 40, 120),
+        "page-inside Hello typo should sit at the page left edge"
+    );
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn framepr_yalign_outside_page_matches_page_h_minus_h_minus_footer_half() {
     // Official ExportAsFixedFormat: first-page yAlign=outside + vAnchor=page is
     // typo_top = page_h - h - footer/2 (pgMar/@footer; default 708 => 354).

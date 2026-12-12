@@ -712,7 +712,8 @@ pub(super) enum FrameXAlign {
     /// Official typo: typo_left = margin + body_w - frame_w, hAnchor=margin.
     /// hAnchor=page uses typo_left = page_w - frame_w.
     Right,
-    /// Official typo on the first (odd) default LTR page is typo-identical to left.
+    /// Official typo: vAnchor/hAnchor=margin ≡ left; hAnchor=page uses typo_left=0
+    /// (≡ left+page / x=0+page on first-page LTR).
     Inside,
     /// Official typo on the first (odd) default LTR page is typo-identical to right.
     Outside,
