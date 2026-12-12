@@ -1062,6 +1062,56 @@ pub(super) fn text_alignment_auto600_and_atleast240_are_noop() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn text_alignment_exact_480_measured_sizes_shift_like_official() {
+    // Official t378 PDF origins, exact/480, short Latin Hello, relative to the
+    // same-size omitted textAlignment: (top, center, bottom) px at 96 dpi.
+    // Library relative ink stays within 1 px; the absolute exact-line baseline
+    // itself still differs from official and is not asserted here.
+    let cases: &[(u32, [i32; 3])] = &[
+        (28, [17, 6, -3]),
+        (44, [27, 10, -4]),
+        (56, [35, 12, -5]),
+        (66, [41, 15, -6]),
+    ];
+    let src = create_text("talign-exact-sz-src", "Hello");
+    for &(sz, official) in cases {
+        let sized = rewrite_document_xml(&src, &format!("talign-exact-sz{sz}-rpr"), |xml| {
+            xml.replacen(
+                "<w:t>Hello</w:t>",
+                &format!(r#"<w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t>"#),
+                1,
+            )
+        });
+        let base = inject_ppr_child(
+            &sized,
+            &format!("talign-exact-sz{sz}-base"),
+            r#"<w:spacing w:line="480" w:lineRule="exact"/>"#,
+        );
+        let (w, _, brgb) = decode_png(&export(&base, "page:1").unwrap());
+        let (_, by, _, bh) = ink_box(&brgb, w, 1123);
+        for (i, val) in ["top", "center", "bottom"].iter().enumerate() {
+            let doc = inject_ppr_child(
+                &sized,
+                &format!("talign-exact-sz{sz}-{val}"),
+                &format!(
+                    r#"<w:spacing w:line="480" w:lineRule="exact"/><w:textAlignment w:val="{val}"/>"#
+                ),
+            );
+            let (_, _, rgb) = decode_png(&export(&doc, "page:1").expect(val));
+            let (_, y, _, h) = ink_box(&rgb, w, 1123);
+            let dy = y as i32 - by as i32;
+            assert!(
+                (dy - official[i]).abs() <= 1,
+                "exact 480 sz {sz} {val} relative ink dy {dy} should be within 1 px of official {}",
+                official[i]
+            );
+            assert_eq!(h, bh, "exact 480 sz {sz} {val} ink height should stay the same");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn text_alignment_unmeasured_stacks_stay_ni() {
     let src = create_text("talign-unmeasured-src", "Hello");
     // Non-default sz exact + textAlignment stays NI until dy is measured.
@@ -1077,11 +1127,26 @@ pub(super) fn text_alignment_unmeasured_stacks_stay_ni() {
         "talign-sz66-center",
         r#"<w:spacing w:line="480" w:lineRule="exact"/><w:textAlignment w:val="center"/>"#,
     );
-    let err = export(&sized_doc, "page:1").unwrap_err();
+    // sz66 exact/480 center is now a measured official shift (t378).
+    export(&sized_doc, "page:1").expect("measured sz66 exact/480 center exports");
+    // An unmeasured non-default size on exact/480 + textAlignment stays NI.
+    let unmeasured = rewrite_document_xml(&src, "talign-sz36-rpr", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:sz w:val="36"/><w:szCs w:val="36"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let unmeasured_doc = inject_ppr_child(
+        &unmeasured,
+        "talign-sz36-center",
+        r#"<w:spacing w:line="480" w:lineRule="exact"/><w:textAlignment w:val="center"/>"#,
+    );
+    let err = export(&unmeasured_doc, "page:1").unwrap_err();
     assert_eq!(
         err.code(),
         ooxp::ErrorCode::NotImplemented,
-        "non-default sz exact + textAlignment stays NI"
+        "unmeasured non-default sz exact + textAlignment stays NI"
     );
     // Unmeasured auto values beyond the measured allowlist stay NI.
     let auto1320 = inject_ppr_child(

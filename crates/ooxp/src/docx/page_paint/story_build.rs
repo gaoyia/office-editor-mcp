@@ -3868,6 +3868,7 @@ pub(super) fn reject_unmeasured_ppr_noops(
     let mut default_plain = true;
     let mut special = false;
     let mut text_parts = 0usize;
+    let mut measured_exact_sz = true;
     for part in parts {
         match part {
             InlinePart::Text {
@@ -3888,6 +3889,14 @@ pub(super) fn reject_unmeasured_ppr_noops(
                     || *pair_kern
                 {
                     default_plain = false;
+                }
+                if !matches!(*line_sz, 28 | 44 | 56 | 66)
+                    || *vert_align != VertAlign::Baseline
+                    || *w_scale_pct != 100
+                    || *char_spacing_twip != 0
+                    || *pair_kern
+                {
+                    measured_exact_sz = false;
                 }
             }
             _ => special = true,
@@ -3923,7 +3932,8 @@ pub(super) fn reject_unmeasured_ppr_noops(
             } | LineSpacing::AtLeast(240 | 360 | 480 | 720 | 960 | 1200 | 1440)
                 | LineSpacing::Exact(_)
         );
-        if !ok_line || !default_plain || special || text_parts != 1 {
+        let measured_exact = measured_exact_sz && matches!(flow.line, LineSpacing::Exact(480));
+        if !ok_line || !(default_plain || measured_exact) || special || text_parts != 1 {
             return Err(unsupported());
         }
     }

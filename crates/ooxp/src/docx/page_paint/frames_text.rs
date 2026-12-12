@@ -1691,7 +1691,27 @@ pub(super) fn text_align_dy_twip(line: &PendingText) -> Result<i64, Error> {
         return Ok(0);
     }
     if line.sz != DEFAULT_SZ {
-        return Err(unsupported());
+        // Official (t378) exact/480 short Latin Hello at measured half-point
+        // sizes 28/44/56/66: center/top/bottom shift the run baseline vs the
+        // same-size omitted textAlignment. Shifts are the measured PDF deltas,
+        // stored as twips. Other sizes, and non-default sizes on auto/atLeast
+        // or other exact values, stay NI.
+        if !matches!(line.line, LineSpacing::Exact(480)) {
+            return Err(unsupported());
+        }
+        let (top, center, bottom) = match line.sz {
+            28 => (264, 96, -36),
+            44 => (415, 151, -58),
+            56 => (530, 192, -74),
+            66 => (626, 226, -89),
+            _ => return Err(unsupported()),
+        };
+        return Ok(match line.text_align {
+            TextAlign::None => 0,
+            TextAlign::Top => top,
+            TextAlign::Center => center,
+            TextAlign::Bottom => bottom,
+        });
     }
     match line.line {
         // Official 96 dpi ink of center/top/bottom on measured auto and
