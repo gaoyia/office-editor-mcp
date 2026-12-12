@@ -1070,7 +1070,7 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
     let mut top_ex = super::borders_controls::border_edge_extra(table.borders.top)
         .saturating_add(super::borders_controls::border_shadow_inset(table.borders.top));
     let mut bot_ex = super::borders_controls::border_edge_extra(table.borders.bottom)
-        .saturating_add(super::borders_controls::border_shadow_inset(table.borders.bottom));
+        .saturating_add(super::borders_controls::border_shadow_bottom_extra(table.borders.bottom));
     let inside_h_ex = super::borders_controls::border_edge_extra(table.borders.inside_h);
     // Official (t613/t615 XPS@96): leftcell/rightcell per-cell shadow grows
     // first/last row when tblBorders are off. Official (t617 mixed-tblon):
@@ -1413,7 +1413,7 @@ pub(super) fn place_table_cells(
         };
         let mut bot_ex = if m.r1 == table.rows.len() {
             super::borders_controls::border_edge_extra(table.borders.bottom)
-                .saturating_add(super::borders_controls::border_shadow_inset(table.borders.bottom))
+                .saturating_add(super::borders_controls::border_shadow_bottom_extra(table.borders.bottom))
         } else {
             0
         };
@@ -2583,8 +2583,9 @@ pub(super) fn parse_border_edge(
         return Err(unsupported());
     }
     // Official (t577/t604): tbl/tcBorders shadow unlocked for solid|dashed
-    // (thick/outset/inset == solid). Other styles with shadow stay NI.
-    if shadow && !matches!(kind, RunBorderKind::Solid | RunBorderKind::Dashed) {
+    // (thick/outset/inset == solid). tblBorders wave+shadow is validated in
+    // parse_border_set; tcBorders wave+shadow stays NI there.
+    if shadow && !matches!(kind, RunBorderKind::Solid | RunBorderKind::Dashed | RunBorderKind::Wave) {
         return Err(unsupported());
     }
     Ok(BorderEdge {
@@ -2629,11 +2630,15 @@ pub(super) fn parse_border_set(
             return Err(unsupported());
         }
         let sample = set.top;
+        // Official (t605 XPS@96): tblBorders wave on all four outer sides with
+        // shadow paints the wave frame shifted down by one art band, black
+        // shadow strips inside the left wave, outside the right wave and below
+        // the bottom wave. Other wave-family kinds with shadow stay NI.
         if !outer.iter().all(|e| {
             e.kind == sample.kind
                 && e.sz_twip == sample.sz_twip
                 && e.color == sample.color
-                && matches!(e.kind, RunBorderKind::Solid)
+                && matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Wave)
         }) {
             return Err(unsupported());
         }

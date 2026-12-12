@@ -2194,7 +2194,8 @@ pub(super) fn paint_table(
     // Official (t605 XPS@96): tblBorders wave|doubleWave|dashDotStroked on any
     // subset of outer sides paint per-side border-art stamps on the full table
     // outer rect (1-cell or multi-cell). Off/nil sides skipped. Mixed kind/color
-    // per side measured. insideH/V wave stamps interior grid lines. wave+shadow NI.
+    // per side measured. insideH/V wave stamps interior grid lines.
+    // wave+shadow (all four outer wave + shadow) paints shifted frame + black L.
     let waveish = |k: RunBorderKind| {
         matches!(
             k,
@@ -2211,9 +2212,14 @@ pub(super) fn paint_table(
         || (tbl.borders.inside_h.on && waveish(tbl.borders.inside_h.kind))
         || (tbl.borders.inside_v.on && waveish(tbl.borders.inside_v.kind))
     {
-        if sides.iter().any(|e| e.shadow)
-            || tbl.borders.inside_h.shadow
-            || tbl.borders.inside_v.shadow
+        let wave_shadow = sides.iter().all(|e| {
+            e.on && e.shadow && e.kind == RunBorderKind::Wave
+        }) && !tbl.borders.inside_h.shadow
+            && !tbl.borders.inside_v.shadow;
+        if !wave_shadow
+            && (sides.iter().any(|e| e.shadow)
+                || tbl.borders.inside_h.shadow
+                || tbl.borders.inside_v.shadow)
         {
             return Err(unsupported());
         }
@@ -2237,9 +2243,18 @@ pub(super) fn paint_table(
             }
         };
         let left = x_twips[0];
-        let top = y_twips[0];
-        let outer_w = x_twips[n_cols].saturating_sub(left);
-        let outer_h = y_twips[n_rows].saturating_sub(top);
+        let mut top = y_twips[0];
+        let mut outer_w = x_twips[n_cols].saturating_sub(left);
+        let mut outer_h = y_twips[n_rows].saturating_sub(top);
+        if wave_shadow {
+            // Official (t605 XPS@96): wave frame sits one art band lower; the
+            // right band and the bottom shadow strip are inside the grown
+            // outer rect. Left wave stays on the outer left.
+            let band = WAVE_ART_BAND_TWIP;
+            top = top.saturating_add(band);
+            outer_w = outer_w.saturating_sub(band);
+            outer_h = outer_h.saturating_sub(band.saturating_mul(2));
+        }
         paint_wave_art_rgb_sides(
             rgb,
             page_w,
@@ -2290,6 +2305,9 @@ pub(super) fn paint_table(
                     dpi,
                 )?;
             }
+        }
+        if wave_shadow {
+            paint_tbl_wave_shadow_strips(rgb, page_w, page_h, &xs, &ys, dpi)?;
         }
         return Ok(());
     }
@@ -2727,6 +2745,58 @@ fn tc_diagonal_only(sides: &CellBorderSides) -> bool {
         .iter()
         .any(|e| e.map(|e| e.on).unwrap_or(false));
     diag_on && !ortho_on
+}
+
+/// Official (t605 XPS@96): tblBorders wave + shadow, black strips.
+/// Outer rect already grew +band top/right and +2*band bottom.
+/// left: x [L+band, L+2*band), y [T+2*band, B-2*band)  (inside left wave)
+/// right: x [R-band, R), y [T+2*band, B)               (outside right wave)
+/// bottom: y [B-band, B), x [L+2*band, R)               (below bottom wave)
+fn paint_tbl_wave_shadow_strips(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let band = twip_px_unclamped(WAVE_ART_BAND_TWIP, dpi)? as i32;
+    let left = xs[0];
+    let top = ys[0];
+    let right = *xs.last().unwrap();
+    let bottom = *ys.last().unwrap();
+    let black = [0, 0, 0];
+    fill_rect_rgb(
+        rgb,
+        page_w,
+        page_h,
+        left.saturating_add(band),
+        top.saturating_add(band.saturating_mul(2)),
+        left.saturating_add(band.saturating_mul(2)),
+        bottom.saturating_sub(band.saturating_mul(2)),
+        black,
+    )?;
+    fill_rect_rgb(
+        rgb,
+        page_w,
+        page_h,
+        right.saturating_sub(band),
+        top.saturating_add(band.saturating_mul(2)),
+        right,
+        bottom,
+        black,
+    )?;
+    fill_rect_rgb(
+        rgb,
+        page_w,
+        page_h,
+        left.saturating_add(band.saturating_mul(2)),
+        bottom.saturating_sub(band),
+        right,
+        bottom,
+        black,
+    )?;
+    Ok(())
 }
 
 fn paint_table_cell_diagonals(
@@ -3398,11 +3468,31 @@ pub(super) fn border_edge_extra(edge: BorderEdge) -> i64 {
 /// Official (t577) tblBorders solid shadow inset/L thickness (= sz_twip).
 pub(super) fn border_shadow_inset(edge: BorderEdge) -> i64 {
     if edge.on && edge.shadow {
-        edge.sz_twip.max(1)
+        if edge.kind == RunBorderKind::Wave {
+            // Official (t605 XPS@96): wave shadow offset/strip equals the wave
+            // art band (4 diagonal 1px steps + 1px stamp = 75 twip), not sz.
+            WAVE_ART_BAND_TWIP
+        } else {
+            edge.sz_twip.max(1)
+        }
     } else {
         0
     }
 }
+
+/// Official (t605 XPS@96): bottom outer growth for tblBorders shadow.
+/// Wave shadow grows by two art bands (shifted wave + black strip below).
+/// Solid|dashed keep one sz inset/L.
+pub(super) fn border_shadow_bottom_extra(edge: BorderEdge) -> i64 {
+    if edge.on && edge.shadow && edge.kind == RunBorderKind::Wave {
+        WAVE_ART_BAND_TWIP.saturating_mul(2)
+    } else {
+        border_shadow_inset(edge)
+    }
+}
+
+/// Wave-family art band thickness at the measured sz=12 table borders.
+const WAVE_ART_BAND_TWIP: i64 = 75;
 
 fn push_border_h(
     page: &mut Page,
