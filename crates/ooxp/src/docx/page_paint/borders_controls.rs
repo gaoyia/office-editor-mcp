@@ -665,11 +665,6 @@ pub(super) fn parse_plain_table(
                             any_tc_shadow = true;
                         }
                     }
-                    if sides.tl2br.map(|e| e.shadow).unwrap_or(false)
-                        || sides.tr2bl.map(|e| e.shadow).unwrap_or(false)
-                    {
-                        return Err(unsupported());
-                    }
                 }
             }
         }
@@ -679,8 +674,21 @@ pub(super) fn parse_plain_table(
                 || borders.bottom.on
                 || borders.right.on;
             if tbl_outer_on {
-                return Err(unsupported());
-            }
+                // Official (t616 PDF@96): tbl full outer solid|dashed shadow +
+                // any tc shadow paints as tbl-only (mixed-tbl-tc vs tbl-only).
+                let outer = [borders.top, borders.left, borders.bottom, borders.right];
+                let t = borders.top;
+                if !outer.iter().all(|e| {
+                    e.on
+                        && e.shadow
+                        && matches!(e.kind, RunBorderKind::Solid | RunBorderKind::Dashed)
+                        && e.kind == t.kind
+                        && e.sz_twip == t.sz_twip
+                        && e.color == t.color
+                }) {
+                    return Err(unsupported());
+                }
+            } else {
             // Multi-cell:
             // - every cell identical full four-side shadow → promote once to
             //   tblBorders (c12-all ≡ 1-cell outer; t605).
@@ -702,9 +710,6 @@ pub(super) fn parse_plain_table(
                             empty = empty.saturating_add(1);
                             continue;
                         };
-                        if sides.tl2br.is_some() || sides.tr2bl.is_some() {
-                            return Err(unsupported());
-                        }
                         let (Some(t), Some(l), Some(b), Some(r)) =
                             (sides.top, sides.left, sides.bottom, sides.right)
                         else {
@@ -786,6 +791,7 @@ pub(super) fn parse_plain_table(
                 borders.bottom = b;
                 borders.right = r;
             }
+            } // end else !tbl_outer_on
         }
     }
     // Official (t578/t579): dxa cell spacing on uniform-sz outer borders.
@@ -1864,9 +1870,7 @@ pub(super) fn tc_solid_shadow_box(
     sides: &CellBorderSides,
     require_all_shadow: bool,
 ) -> Option<[BorderEdge; 4]> {
-    if sides.tl2br.is_some() || sides.tr2bl.is_some() {
-        return None;
-    }
+    // Official (t616 PDF@96): orthogonal shadow box coexists with tc diagonals.
     let (Some(t), Some(l), Some(b), Some(r)) = (sides.top, sides.left, sides.bottom, sides.right)
     else {
         return None;
@@ -1981,6 +1985,7 @@ pub(super) fn paint_table(
                         dpi,
                     )?;
                 }
+                paint_table_cell_diagonals(rgb, page_w, page_h, tbl, &xs, &ys, dpi)?;
                 return Ok(());
             }
         }
@@ -2332,11 +2337,23 @@ pub(super) fn paint_table(
         }
     }
 
-    // Official ExportAsFixedFormat (t575u/t578): tcBorders tl2br|tr2bl paint as
-    // 1px strokes from inner grid corners of the cell/merge span (solid and
-    // dash cycles). tblBorders diagonals are zero-px and never stored.
-    // Official (t578): vMerge/gridSpan diagonals use the full merge outer
-    // corners (merge-v/merge-h Hello PDFs).
+    paint_table_cell_diagonals(rgb, page_w, page_h, tbl, &xs, &ys, dpi)?;
+    Ok(())
+}
+
+/// Official (t575u/t578/t616): tcBorders diagonals as 1px strokes; also after
+/// per-cell shadow boxes. tblBorders diagonals are zero-px / never stored.
+fn paint_table_cell_diagonals(
+    rgb: &mut [u8],
+    page_w: u32,
+    page_h: u32,
+    tbl: &TableBlit,
+    xs: &[i32],
+    ys: &[i32],
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let n_rows = tbl.row_heights.len();
+    let n_cols = tbl.col_widths.len();
     for r in 0..n_rows {
         for c in 0..n_cols {
             let Some(Some(sides)) = tbl.cell_borders.get(r).and_then(|row| row.get(c)) else {
@@ -2348,15 +2365,12 @@ pub(super) fn paint_table(
                 continue;
             }
             let (r0, c0, r1, c1) = cell_diag_span(&tbl.merges, r, c);
-            // Only the merge origin cell stores diagonals; skip continue cells.
             if r0 != r || c0 != c {
                 continue;
             }
             if c1 >= xs.len() || r1 >= ys.len() || r1 <= r0 || c1 <= c0 {
                 return Err(unsupported());
             }
-            // Inner corners: one pixel inside the grid lines that carry the
-            // orthogonal 1px strokes (official sz=4/12 Hello endpoints).
             let x0 = xs[c0].saturating_add(1);
             let x1 = xs[c1].saturating_sub(1);
             let y0 = ys[r0].saturating_add(1);
@@ -2374,7 +2388,6 @@ pub(super) fn paint_table(
     }
     Ok(())
 }
-
 
 fn paint_table_diag(
     rgb: &mut [u8],
