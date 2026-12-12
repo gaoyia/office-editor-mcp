@@ -160,9 +160,6 @@ pub(super) fn wrap_text_lines(
     word_wrap_off: bool,
 ) -> Result<Vec<String>, Error> {
     if text.contains('\n') {
-        if text.split('\n').any(|seg| seg.is_empty()) {
-            return Err(unsupported());
-        }
         let mut out = Vec::new();
         for seg in text.split('\n') {
             out.extend(wrap_text_lines(
@@ -259,9 +256,6 @@ pub(super) fn wrap_text_lines_var(
     word_wrap_off: bool,
 ) -> Result<Vec<String>, Error> {
     if text.contains('\n') {
-        if text.split('\n').any(|seg| seg.is_empty()) {
-            return Err(unsupported());
-        }
         let mut out = Vec::new();
         let mut use_first = true;
         for seg in text.split('\n') {
