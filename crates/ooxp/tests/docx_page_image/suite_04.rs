@@ -460,6 +460,24 @@ pub(super) fn leading_manual_break_leaves_a_blank_first_line() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn toc_cached_literal_tab_paints_as_a_space() {
+    // Official t382 toc-tab: a literal tab in the cached TOC result paints
+    // like a space, not like the next tab stop.
+    let plain = create_text("toc-tab-space-src", "Hello 1");
+    let (_, _, expect) = decode_png(&export(&plain, "page:1").unwrap());
+    let doc = rewrite_document_xml(&plain, "toc-tab-literal", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hello 1</w:t></w:r>",
+            "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> TOC </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t>Hello\t1</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>",
+            1,
+        )
+    });
+    let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+    assert_eq!(got, expect, "TOC cached literal tab should paint like a space");
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn page_break_continues_in_the_rest_box_on_page_two() {
     // Official: firstLine 720, page 1 Hello at 144, page 2 World at 96.
     let src = para_indent_doc(

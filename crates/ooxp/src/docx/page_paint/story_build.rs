@@ -529,14 +529,16 @@ pub(super) fn resolve_field_instr(instr: &str, cached: &str, ctx: &FieldCtx) -> 
         // from headings, even when the field was dirty. Do not invent
         // tab leaders, hyperlinks, or outline collection.
         "TOC" => {
-            if cached.contains('\t')
-                || cached.contains('\n')
+            // Official t382 toc-tab: a literal tab in the cached TOC result
+            // paints as a space-width gap, not as the next tab stop.
+            // Line breaks and page/column breaks in the cache stay NI.
+            if cached.contains('\n')
                 || cached.contains('\u{0c}')
                 || cached.contains('\u{0e}')
             {
                 return Err(unsupported());
             }
-            Ok(cached.to_string())
+            Ok(cached.replace('\t', " "))
         }
         "PAGEREF" => {
             let bookmark = field_bookmark_name(instr)?;
