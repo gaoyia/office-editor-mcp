@@ -3077,6 +3077,21 @@ pub(super) fn push_para_parts_with_fields(
                             false,
                             )?;
                         }
+                        // Official (t381): an empty w:bdo w:val=rtl placed inside
+                        // w:r, beside the run text, paints that text forward
+                        // (Hi stays Hi, Hi) stays Hi)). It does not reverse or
+                        // mirror. ltr, other vals, and children stay NI.
+                        "bdo" => {
+                            if grandchild.element_children().next().is_some() {
+                                return Err(unsupported());
+                            }
+                            if grandchild.attrs.iter().any(|(name, _)| local_of(name) != "val") {
+                                return Err(unsupported());
+                            }
+                            if grandchild.attr_local("val").unwrap_or("") != "rtl" {
+                                return Err(unsupported());
+                            }
+                        }
                         _ => return Err(unsupported()),
                     }
                 }

@@ -2360,6 +2360,39 @@ pub(super) fn ppr_dir_ltr_paints_like_plain() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn in_run_empty_bdo_rtl_paints_like_plain() {
+    // Official t381 bdo-*: an empty w:bdo w:val=rtl inside w:r paints the
+    // run text forward, the same as omitting it.
+    for (tag, text) in [("plain", "Hi"), ("paren", "Hi)"), ("comma", "Hi,")] {
+        let plain = create_text(&format!("in-run-bdo-{tag}-plain"), text);
+        let (_, _, expect) = decode_png(&export(&plain, "page:1").unwrap());
+        let doc = rewrite_document_xml(&plain, &format!("in-run-bdo-{tag}"), |xml| {
+            xml.replacen(
+                &format!("<w:r><w:t>{text}</w:t></w:r>"),
+                &format!(r#"<w:r><w:bdo w:val="rtl"/><w:t>{text}</w:t></w:r>"#),
+                1,
+            )
+        });
+        let (_, _, got) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(got, expect, "in-run empty bdo rtl {tag} should paint like plain {text}");
+    }
+    let plain = create_text("in-run-bdo-ltr-plain", "Hi");
+    let ltr = rewrite_document_xml(&plain, "in-run-bdo-ltr", |xml| {
+        xml.replacen(
+            "<w:r><w:t>Hi</w:t></w:r>",
+            r#"<w:r><w:bdo w:val="ltr"/><w:t>Hi</w:t></w:r>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        export(&ltr, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "in-run empty bdo ltr has no official measurement and should stay NI"
+    );
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn bdo_rtl_ellipsis_stays_ni() {
     // Official t381 bdo=rtl ellipsis is not the plain reverse (1 px at 96 dpi).
     let src = create_text("bdo-rtl-ellipsis-src", "Hi…");
