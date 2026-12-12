@@ -327,11 +327,14 @@ pub(super) fn parse_para_frame(el: &Element) -> Result<Option<ParaFrame>, Error>
         && !matches!(v_anchor, FrameVAnchor::Margin | FrameVAnchor::Page)
     {
         // Official typo of yAlign=bottom + vAnchor=page was measured as
-        // typo_top=page_h-h. Keep outside + page NI until measured.
+        // typo_top=page_h-h.
         return Err(unsupported());
     }
-    if matches!(y_align, FrameYAlign::Outside) && !matches!(v_anchor, FrameVAnchor::Margin) {
-        // Official typo of vertical outside was measured only with vAnchor=margin.
+    if matches!(y_align, FrameYAlign::Outside)
+        && !matches!(v_anchor, FrameVAnchor::Margin | FrameVAnchor::Page)
+    {
+        // Official typo of vertical outside was measured with vAnchor=margin
+        // (≡ bottom) and vAnchor=page (page_h-h-footer/2). Keep text NI.
         return Err(unsupported());
     }
     let _ = anchor_lock;
@@ -362,6 +365,7 @@ pub(super) fn stash_frame_para(
     body_h: i64,
     page_w: i64,
     page_h: i64,
+    footer_dist: i64,
     story_y: i64,
     at_page_top: bool,
     dpi: RenderDpi,
@@ -493,6 +497,21 @@ pub(super) fn stash_frame_para(
                 return Err(unsupported());
             }
             page_h.saturating_sub(frame_h)
+        }
+        (FrameVAnchor::Page, FrameYAlign::Outside) => {
+            // Official ExportAsFixedFormat (footer 0/360/708/1440): first-page
+            // yAlign=outside + vAnchor=page is typo_top = page_h - h - footer/2
+            // (pgMar/@footer; default 708). footer=0 is typo-identical to bottom.
+            // Not a fixed 360 twip; uses the section footer distance.
+            if frame_h > page_h {
+                return Err(unsupported());
+            }
+            if footer_dist < 0 {
+                return Err(unsupported());
+            }
+            page_h
+                .saturating_sub(frame_h)
+                .saturating_sub(footer_dist / 2)
         }
         _ => return Err(unsupported()),
     };

@@ -509,6 +509,9 @@ pub(super) fn layout_of(
 pub(super) struct SectGeom {
     pub(super) page_w: i64,
     pub(super) page_h: i64,
+    /// pgMar/@footer (ECMA 17.6.11); default 708. Used by framePr
+    /// yAlign=outside + vAnchor=page (typo_top = page_h - h - footer/2).
+    pub(super) footer_dist: i64,
     pub(super) top: i64,
     pub(super) left: i64,
     pub(super) body_w: i64,
@@ -728,7 +731,8 @@ pub(super) enum FrameYAlign {
     Inline,
     /// Official typo on the first default page is typo-identical to top.
     Inside,
-    /// Official typo on the first default page is typo-identical to bottom.
+    /// Official typo: vAnchor=margin ≡ bottom; vAnchor=page uses
+    /// page_h - h - footer/2 (pgMar/@footer).
     Outside,
 }
 
@@ -1294,9 +1298,11 @@ pub(super) fn parse_sect_geom(
         Some(el) => parse_pg_borders(el, theme)?,
         None => None,
     };
+    let footer_dist = footer_distance_twip(sect)?;
     Ok(SectGeom {
         page_w,
         page_h,
+        footer_dist,
         top,
         left,
         body_w,
@@ -1478,6 +1484,7 @@ pub(super) fn layout_document_sections(
             geom.col_space,
             geom.page_w,
             geom.page_h,
+            geom.footer_dist,
             dpi,
             geom.page_start,
             num_pages,
@@ -1874,6 +1881,7 @@ pub(super) fn layout_header_part(
         0,
         page_w,
         page_h,
+        footer_distance_twip(sect)?,
         dpi,
         field_ctx.page_no,
         field_ctx.num_pages,
@@ -1929,6 +1937,7 @@ pub(super) fn layout_footer_part(
         0,
         page_w,
         page_h,
+        footer_distance_twip(sect)?,
         dpi,
         field_ctx.page_no,
         field_ctx.num_pages,
@@ -2357,6 +2366,7 @@ pub(super) fn layout_body_pages(
     col_space: i64,
     page_w: i64,
     page_h: i64,
+    footer_dist: i64,
     dpi: RenderDpi,
     page_start: i64,
     num_pages: i64,
@@ -2392,6 +2402,7 @@ pub(super) fn layout_body_pages(
             col_space,
             page_w,
             page_h,
+            footer_dist,
             dpi,
             page_start,
             num_pages,
@@ -2421,6 +2432,7 @@ pub(super) fn layout_body_pages(
             col_space,
             page_w,
             page_h,
+            footer_dist,
             dpi,
             page_start,
             num_pages,
@@ -2483,6 +2495,7 @@ pub(super) fn layout_story(
     col_space: i64,
     page_w: i64,
     page_h: i64,
+    footer_dist: i64,
     dpi: RenderDpi,
     page_start: i64,
     num_pages: i64,
@@ -2964,6 +2977,7 @@ pub(super) fn layout_story(
                         body_h,
                         page_w,
                         page_h,
+                        footer_dist,
                         y,
                         at_page_top,
                         dpi,

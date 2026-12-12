@@ -1550,14 +1550,6 @@ pub(super) fn framepr_unmeasured_align_stacks_stay_ni() {
                 r#" w:hAnchor="margin" w:vAnchor="margin" w:hRule="auto"/>"#,
             ),
         ),
-        (
-            "yalign-outside-page",
-            concat!(
-                r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
-                r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="outside""#,
-                r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
-            ),
-        ),
     ] {
         let doc = inject_ppr_child_at(&src, 0, &format!("framepr-unmeasured-{tag}"), child);
         let err = export(&doc, "page:1").unwrap_err();
@@ -1567,6 +1559,58 @@ pub(super) fn framepr_unmeasured_align_stacks_stay_ni() {
             "unmeasured framePr stack should stay NI: {tag}"
         );
     }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn framepr_yalign_outside_page_matches_page_h_minus_h_minus_footer_half() {
+    // Official ExportAsFixedFormat: first-page yAlign=outside + vAnchor=page is
+    // typo_top = page_h - h - footer/2 (pgMar/@footer; default 708 => 354).
+    // footer=0 is typo-identical to yAlign=bottom + vAnchor=page.
+    let src = create_two_text("framepr-outside-page-src", "Hello", FRAMEPR_FOLLOW);
+    let y_outside = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:y="15044""#,
+        r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
+    );
+    let align_outside = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="outside""#,
+        r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
+    );
+    let bottom_page = concat!(
+        r#"<w:framePr w:wrap="around" w:w="1440" w:h="1440""#,
+        r#" w:hSpace="180" w:vSpace="180" w:x="0" w:yAlign="bottom""#,
+        r#" w:hAnchor="margin" w:vAnchor="page"/>"#,
+    );
+    let y_base = inject_ppr_child_at(&src, 0, "framepr-outside-page-y", y_outside);
+    let (w, _, yrgb) = decode_png(&export(&y_base, "page:1").unwrap());
+    let (_, _, orgb) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-outside-page-align", align_outside),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    let (_, _, brgb) = decode_png(
+        &export(
+            &inject_ppr_child_at(&src, 0, "framepr-outside-page-bottom", bottom_page),
+            "page:1",
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        orgb, yrgb,
+        "yAlign=outside + vAnchor=page should typo-match y=page_h-h-footer/2"
+    );
+    assert_ne!(
+        orgb, brgb,
+        "outside+page must not match bottom+page when footer=708"
+    );
+    assert!(
+        has_ink_in(&yrgb, w, 90, 1000, 140, 1030),
+        "outside+page Hello typo should sit near ~1006 px @96 (17.76pt above bottom)"
+    );
 }
 
 #[cfg(windows)]
