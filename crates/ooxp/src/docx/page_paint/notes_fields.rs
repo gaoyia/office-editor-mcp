@@ -3198,11 +3198,17 @@ pub(super) fn apply_rfonts_attrs(rfonts: &Element, fonts: &mut RunFonts) -> Resu
     Ok(())
 }
 
+/// Official ExportAsFixedFormat (t588u sectPr-only): a section with no
+/// w:pgSz at all is US Letter, 12240 x 15840 twips.
+fn sect_has_no_pg_sz(sect: &Element) -> bool {
+    sect.child_by_local("pgSz").is_none()
+}
+
 pub(super) fn page_twip(sect: &Element, local: &str) -> Result<i64, Error> {
-    let raw = sect
-        .child_by_local("pgSz")
-        .and_then(|el| el.attr_local(local))
-        .ok_or_else(unsupported)?;
+    let Some(pg_sz) = sect.child_by_local("pgSz") else {
+        return Ok(if local == "w" { 12240 } else { 15840 });
+    };
+    let raw = pg_sz.attr_local(local).ok_or_else(unsupported)?;
     let n: i64 = raw.parse().map_err(|_| unsupported())?;
     if n <= 0 {
         return Err(unsupported());
@@ -3212,6 +3218,11 @@ pub(super) fn page_twip(sect: &Element, local: &str) -> Result<i64, Error> {
 
 pub(super) fn margin(sect: &Element, local: &str) -> Result<i64, Error> {
     let Some(mar) = sect.child_by_local("pgMar") else {
+        // Official (t588u sectPr-only): no pgSz and no pgMar uses the Word
+        // default 1in top/bottom and 1.25in left/right (Hello ink x=121 @96).
+        if sect_has_no_pg_sz(sect) && matches!(local, "left" | "right") {
+            return Ok(1800);
+        }
         return Ok(1440);
     };
     match mar.attr_local(local) {
