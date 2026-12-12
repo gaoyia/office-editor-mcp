@@ -2270,16 +2270,15 @@ pub(super) fn bdo_rtl_ea_and_comma_reverse_like_plain_reversed() {
 
 #[cfg(windows)]
 #[test]
-pub(super) fn bdo_rtl_unmeasured_stacks_stay_ni() {
-    // Official typo: mirroring brackets and U+2026 ellipsis stay NI (nonzero
-    // vs plain reverse). Measured ASCII punct is landed separately.
-    for (tag, text, xml_text) in [
-        ("paren", "Hi)", "Hi)"),
-        ("lt", "Hi<", "Hi&lt;"),
-        ("gt", "Hi>", "Hi&gt;"),
-        ("brack", "Hi]", "Hi]"),
-        ("brace", "Hi}", "Hi}"),
-        ("ellipsis", "Hi…", "Hi…"),
+pub(super) fn bdo_rtl_mirrored_brackets_match_mirrored_plain() {
+    // Official t381: bdo=rtl reverses the run and mirrors paired punctuation.
+    // Hi} paints {iH, not the plain reverse }iH. Same for ) ] > <.
+    for (tag, text, expect, xml_text) in [
+        ("paren", "Hi)", "(iH", "Hi)"),
+        ("lt", "Hi<", ">iH", "Hi&lt;"),
+        ("gt", "Hi>", "<iH", "Hi&gt;"),
+        ("brack", "Hi]", "[iH", "Hi]"),
+        ("brace", "Hi}", "{iH", "Hi}"),
     ] {
         let src = create_text(&format!("bdo-rtl-{tag}-src"), text);
         let run = format!("<w:r><w:t>{xml_text}</w:t></w:r>");
@@ -2288,12 +2287,28 @@ pub(super) fn bdo_rtl_unmeasured_stacks_stay_ni() {
         let doc = rewrite_document_xml(&src, &format!("bdo-rtl-{tag}"), |xml| {
             xml.replacen(&run, &wrapped, 1)
         });
-        assert_eq!(
-            export(&doc, "page:1").unwrap_err().code(),
-            ErrorCode::NotImplemented,
-            "unmeasured bdo punct should stay NI: {tag}"
-        );
+        let plain = create_text(&format!("bdo-rtl-{tag}-mirror"), expect);
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let (_, _, b) = decode_png(&export(&doc, "page:1").unwrap());
+        assert_eq!(b, a, "bdo=rtl {tag} should typo-match mirrored plain {expect}");
     }
+}
+
+#[cfg(windows)]
+#[test]
+pub(super) fn bdo_rtl_ellipsis_stays_ni() {
+    // Official t381 bdo=rtl ellipsis is not the plain reverse (1 px at 96 dpi).
+    let src = create_text("bdo-rtl-ellipsis-src", "Hi…");
+    let run = "<w:r><w:t>Hi…</w:t></w:r>";
+    let wrapped = r#"<w:bdo w:val="rtl"><w:r><w:t>Hi…</w:t></w:r></w:bdo>"#;
+    let doc = rewrite_document_xml(&src, "bdo-rtl-ellipsis", |xml| {
+        xml.replacen(run, wrapped, 1)
+    });
+    assert_eq!(
+        export(&doc, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "bdo=rtl ellipsis should stay NI"
+    );
 }
 
 #[cfg(windows)]

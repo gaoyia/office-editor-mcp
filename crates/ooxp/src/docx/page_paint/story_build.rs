@@ -1570,7 +1570,8 @@ pub(super) fn push_para_parts_with_fields(
         if child.local_name() == "bdo" && accept_bdo(child)? {
             // Official bdo=rtl on a short unwrapped left-aligned Latin run
             // paints characters in reverse visual order in the same typo box.
-            // Do not invent glyph mirroring, dir=rtl, or unmeasured stacks.
+            // Paired punctuation ()<>[]{} is mirrored after that reverse.
+            // Do not invent dir=rtl or unmeasured stacks.
             if reverse_next_run {
                 return Err(unsupported());
             }
@@ -3116,7 +3117,7 @@ pub(super) fn push_para_parts_with_fields(
                     if !bdo_rtl_text_allowed(&pending_text) {
                         return Err(unsupported());
                     }
-                    pending_text = pending_text.chars().rev().collect();
+                    pending_text = pending_text.chars().rev().map(bdo_rtl_mirror_char).collect();
                     reverse_next_run = false;
                 }
                 if dir_rtl_noop {
@@ -3981,7 +3982,8 @@ pub(super) fn accept_dir(el: &Element) -> Result<bool, Error> {
 
 pub(super) fn accept_bdo(el: &Element) -> Result<bool, Error> {
     // Official bdo=ltr is typo-identical to omitted. Official bdo=rtl reverses
-    // the contained characters in the same typo box; glyphs are not mirrored.
+    // the contained characters in the same typo box. Paired punctuation
+    // ()<>[]{} is mirrored; other measured glyphs are not.
     if el.attrs.iter().any(|(name, _)| local_of(name) != "val") {
         return Err(unsupported());
     }
@@ -4006,8 +4008,8 @@ pub(super) fn bdo_rtl_text_allowed(text: &str) -> bool {
     // Official ExportAsFixedFormat: short unwrapped left runs reverse in the
     // same typo box (glyphs not mirrored). Measured 0-px vs plain reversed:
     // Latin letters, ASCII digits, spaces, CJK, and the ASCII punct below.
-    // Keep NI: mirroring brackets ()<>[]{}, and U+2026 ellipsis (nonzero vs
-    // plain reverse).
+    // Official (t381) bdo=rtl mirrors paired punctuation ()<>[]{} after the
+    // reverse. U+2026 ellipsis stays NI: official bdo is not the plain reverse.
     !text.is_empty()
         && text.chars().all(|ch| {
             ch.is_ascii_alphabetic()
@@ -4019,8 +4021,25 @@ pub(super) fn bdo_rtl_text_allowed(text: &str) -> bool {
                     '!' | ',' | '.' | '?' | ':' | ';' | '-' | '/' | '"' | '\''
                         | '#' | '@' | '%' | '&' | '*' | '+' | '=' | '_' | '~'
                         | '|' | '\\' | '^' | '$'
+                        | '(' | ')' | '<' | '>' | '[' | ']' | '{' | '}'
                 )
         })
+}
+
+pub(super) fn bdo_rtl_mirror_char(ch: char) -> char {
+    // Unicode Bidi_Mirrored pairs. Official t381 closing brackets and angles
+    // paint as their opposite after the character reverse.
+    match ch {
+        '(' => ')',
+        ')' => '(',
+        '<' => '>',
+        '>' => '<',
+        '[' => ']',
+        ']' => '[',
+        '{' => '}',
+        '}' => '{',
+        other => other,
+    }
 }
 
 pub(super) fn accept_named_wrapper(el: &Element, required: &[&str]) -> Result<(), Error> {
