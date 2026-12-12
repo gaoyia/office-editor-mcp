@@ -502,7 +502,11 @@ pub(super) fn parse_plain_table(
                         }
                         "shd" => {
                             // 表级填充在样式之后按缺省铺到还没有直接填色的单元格。
-                            if attr_has_theme(p) {
+                            // Official (t459u CLEAN PDF@96): direct tblPr/w:shd
+                            // themeFill (+ themeFillTint/themeFillShade) paints
+                            // no table fill; pixel-identical to tblPr shd
+                            // fill=auto and to hex tblPr shd official exports.
+                            if attr_has_theme(p) && !tbl_pr_theme_fill_noop(p) {
                                 return Err(unsupported());
                             }
                             // 记下：解析完再应用。此处暂存到 look 之外的局部。
@@ -614,7 +618,11 @@ pub(super) fn parse_plain_table(
     let mut table_fill: FillSpec = FillSpec::Unset;
     if let Some(pr) = tbl.child_by_local("tblPr") {
         if let Some(shd) = pr.child_by_local("shd") {
-            table_fill = parse_style_fill(pkg, doc_part, shd)?;
+            if tbl_pr_theme_fill_noop(shd) {
+                // Official leaves direct tblPr themeFill unpainted.
+            } else {
+                table_fill = parse_style_fill(pkg, doc_part, shd)?;
+            }
         }
         if let Some(sz) = pr.child_by_local("tblStyleRowBandSize") {
             let _ = sz;
@@ -1497,6 +1505,30 @@ pub(super) fn preferred_auto_col_widths(rows: &[PendingRowBuild], n: usize) -> O
 }
 
 #[allow(dead_code)]
+/// Direct tblPr/w:shd carrying themeFill. Official ExportAsFixedFormat
+/// (t459u) does not paint it, so it is accepted as a no-op. Only the
+/// measured shape is accepted: val omitted or clear, themeFill present,
+/// optional themeFillTint / themeFillShade, no other attributes, no children.
+fn tbl_pr_theme_fill_noop(shd: &Element) -> bool {
+    if shd.element_children().next().is_some() {
+        return false;
+    }
+    let mut saw_theme_fill = false;
+    for (name, value) in shd.attrs.iter() {
+        match local_of(name) {
+            "val" => {
+                if value != "clear" {
+                    return false;
+                }
+            }
+            "themeFill" => saw_theme_fill = true,
+            "themeFillTint" | "themeFillShade" => {}
+            _ => return false,
+        }
+    }
+    saw_theme_fill
+}
+
 pub(super) fn parse_shd_fill(shd: &Element) -> Result<[u8; 3], Error> {
     let fill = shd.attr_local("fill").ok_or_else(unsupported)?;
     if fill.eq_ignore_ascii_case("auto") {
