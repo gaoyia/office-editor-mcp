@@ -745,6 +745,7 @@ pub(super) enum MixedSeg {
         outline_algn_inset: bool,
         outline_cmpd_dbl: bool,
         run_bdr: Option<RunBorder>,
+        em: EmKind,
     },
     Image {
         left_twip: i64,
@@ -2406,6 +2407,106 @@ pub(super) fn place_text_row(
 }
 
 
+
+/// Place em marks for one mixed/smallCaps seg. Mark face/dy keyed by body_sz
+/// (official run size); letter advances keyed by paint_sz.
+pub(super) fn place_em_marks_on_run(
+    page: &mut Page,
+    em: EmKind,
+    row: &str,
+    paint_sz: u32,
+    body_sz: u32,
+    fonts: &RunFonts,
+    color: [u8; 3],
+    bold: bool,
+    italic: bool,
+    w_scale_pct: u32,
+    left_twip: i64,
+    y: i64,
+    content_w: i64,
+    dpi: RenderDpi,
+) -> Result<(), Error> {
+    let (font, glyph, dy_twip) = match em {
+        EmKind::None => return Ok(()),
+        EmKind::Dot | EmKind::UnderDot => ("宋体", '．', i64::from(body_sz) * 10 * 5 / 13),
+        EmKind::Comma => ("Yu Gothic", '、', -i64::from(body_sz) * 10 * 72 / 55),
+        EmKind::Circle => (
+            "Malgun Gothic",
+            '˚',
+            -i64::from(body_sz) * 10 * 5 / 13,
+        ),
+    };
+    let mark_fonts = RunFonts {
+        ascii: font.into(),
+        east_asia: font.into(),
+        cs: String::new(),
+        cs_on: false,
+    };
+    let mark_face = open_run_face(body_sz, dpi, &mark_fonts.east_asia, false, false)?;
+    let Some(ink_cx_px) = mark_face.typo_ink_center_x(glyph) else {
+        return Err(unsupported());
+    };
+    let dpi_f = dpi.get();
+    let ink_cx_twip = (ink_cx_px * 1440.0 / dpi_f).round() as i64;
+    let mark_top = y.saturating_add(dy_twip);
+    let mut x = left_twip;
+    for ch in row.chars() {
+        if ch == '\t' || ch == '\n' || ch == '\u{0c}' || ch == '\u{0e}' {
+            return Err(unsupported());
+        }
+        let g = ch.to_string();
+        let adv = typo_width_twip_scaled(
+            &g,
+            paint_sz,
+            fonts,
+            dpi,
+            bold,
+            italic,
+            w_scale_pct,
+        )?;
+        if !ch.is_whitespace() {
+            let mark_left = x + adv / 2 - ink_cx_twip;
+            page.texts.push(TextLine {
+                text: glyph.to_string(),
+                sz: body_sz,
+                left_twip: mark_left,
+                paint_origin_x: -1.0,
+                top_twip: mark_top,
+                body_w_twip: content_w,
+                fonts: mark_fonts.clone(),
+                color,
+                bold: false,
+                italic: false,
+                super_script: false,
+                vert_align: VertAlign::Baseline,
+                body_sz,
+                char_spacing_twip: 0,
+                pair_kern: false,
+                w_scale_pct,
+                underline: UnderlineKind::None,
+                underline_color: None,
+                strike: StrikeKind::None,
+                outline: false,
+                outline_width_pt: 0.14,
+                outline_color: [0, 0, 0],
+                outline_fill_under: false,
+                outline_algn_inset: false,
+                outline_cmpd_dbl: false,
+                emboss: false,
+                imprint: false,
+                shadow: false,
+                justify: JustifyPaint::None,
+                justify_gap_twip: 0,
+                justify_rem: 0,
+                auto_space: AutoSpace::default(),
+            });
+        }
+        x = x.saturating_add(adv);
+    }
+    Ok(())
+}
+
+
 fn ptab_leader_char(leader: super::story_build::PtabLeader) -> Option<char> {
     use super::story_build::PtabLeader;
     match leader {
@@ -3404,8 +3505,27 @@ pub(super) fn wrap_mixed_lines(
     if mixed.parts.iter().any(|part| {
         matches!(part, InlinePart::Text { em, .. } if *em != EmKind::None)
     }) {
-        // Official em=dot on mixed-run packing was not measured.
-        return Err(unsupported());
+        // Official em + smallCaps packs as Mixed (Baseline + SameBaseline).
+        // Allow em only on text-only Baseline/SameBaseline short lines.
+        if mixed
+            .parts
+            .iter()
+            .any(|part| !matches!(part, InlinePart::Text { .. }))
+        {
+            return Err(unsupported());
+        }
+        if mixed.parts.iter().any(|part| {
+            matches!(
+                part,
+                InlinePart::Text { vert_align, .. }
+                    if !matches!(
+                        *vert_align,
+                        VertAlign::Baseline | VertAlign::SameBaseline
+                    )
+            )
+        }) {
+            return Err(unsupported());
+        }
     }
     if mixed.parts.iter().any(|part| {
         matches!(
@@ -3721,6 +3841,7 @@ pub(super) fn wrap_mixed_lines(
                 outline_algn_inset,
                 outline_cmpd_dbl,
                 run_bdr,
+                em,
                 ..
             } => {
                 let adv = line_advance_spaced(*line_sz, mixed.line)?;
@@ -3807,6 +3928,7 @@ pub(super) fn wrap_mixed_lines(
                                 outline_algn_inset: *outline_algn_inset,
                                 outline_cmpd_dbl: *outline_cmpd_dbl,
                                 run_bdr: *run_bdr,
+                                em: *em,
                             });
                             x = x.saturating_add(tw);
                             x_px += chunk_px;
@@ -3889,7 +4011,7 @@ pub(super) fn place_mixed_line(
                 outline_algn_inset,
                 outline_cmpd_dbl,
                 run_bdr,
-                ..
+                em,
             } => {
                 let bdr_shadow_shift = run_bdr
                     .map(run_bdr_origin_shift_twip)
@@ -4011,6 +4133,27 @@ pub(super) fn place_mixed_line(
                     justify_rem: 0,
                     auto_space: line.auto_space,
                 });
+                if *em != EmKind::None {
+                    place_em_marks_on_run(
+                        page,
+                        *em,
+                        text,
+                        *sz,
+                        *line_sz,
+                        fonts,
+                        *color,
+                        *bold,
+                        *italic,
+                        *w_scale_pct,
+                        left_twip
+                            .saturating_add(bdr_shadow_shift)
+                            .saturating_add(bdr_content_inset),
+                        top.saturating_add(bdr_shadow_shift)
+                            .saturating_add(bdr_content_inset),
+                        *body_w_twip,
+                        dpi,
+                    )?;
+                }
             }
             MixedSeg::Image {
                 left_twip,

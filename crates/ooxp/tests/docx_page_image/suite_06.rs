@@ -2499,6 +2499,47 @@ pub(super) fn shadow_plus_single_strike_exports() {
     }
 }
 
+
+#[cfg(windows)]
+#[test]
+pub(super) fn em_plus_small_caps_exports() {
+    // Official t398 CLEAN_PUBLIC em-smallcaps: em=comma + smallCaps on left Hello.
+    // Packs as Mixed Baseline+SameBaseline; marks use body run size. em+Super stays NI.
+    let plain = create_text("t398-emsc-plain", "Hello");
+    let (_, _, plain_rgb) = decode_png(&export(&plain, "page:1").unwrap());
+    let sc = rewrite_document_xml(&plain, "t398-emsc-sc", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:smallCaps/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, sc_rgb) = decode_png(&export(&sc, "page:1").unwrap());
+    assert_ne!(sc_rgb, plain_rgb, "smallCaps alone should paint");
+    let stacked = rewrite_document_xml(&plain, "t398-emsc-stack", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="comma"/><w:smallCaps/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    let (_, _, stacked_rgb) = decode_png(&export(&stacked, "page:1").unwrap());
+    assert_ne!(stacked_rgb, plain_rgb, "em+smallCaps should paint");
+    assert_ne!(stacked_rgb, sc_rgb, "em+smallCaps should differ from smallCaps alone");
+    let em_sup = rewrite_document_xml(&plain, "t398-emsc-emsup", |xml| {
+        xml.replacen(
+            "<w:t>Hello</w:t>",
+            r#"<w:rPr><w:em w:val="comma"/><w:vertAlign w:val="superscript"/></w:rPr><w:t>Hello</w:t>"#,
+            1,
+        )
+    });
+    assert_eq!(
+        export(&em_sup, "page:1").unwrap_err().code(),
+        ErrorCode::NotImplemented,
+        "em+superscript stays NI"
+    );
+}
+
 #[cfg(windows)]
 #[test]
 pub(super) fn bdo_rtl_ellipsis_stays_ni() {

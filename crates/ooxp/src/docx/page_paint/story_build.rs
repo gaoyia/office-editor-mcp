@@ -1142,8 +1142,7 @@ pub(super) fn push_resolved_text(
     }
     reject_unmeasured_cs_text(fonts, &text)?;
     if em != EmKind::None
-        && (small_caps
-            || vert_align != VertAlign::Baseline
+        && (vert_align != VertAlign::Baseline
             || vanish
             || has_no_break_hyphen
             || has_soft_hyphen
@@ -1152,8 +1151,8 @@ pub(super) fn push_resolved_text(
             || text.contains('\u{0c}')
             || text.contains('\u{0e}'))
     {
-        // Official em stacks with strike/ul/highlight/spacing/caps/w:w (measured).
-        // hyphen / smallCaps stacks stay NI.
+        // Official em stacks with strike/ul/highlight/spacing/caps/w:w/smallCaps (measured).
+        // hyphen / Super-Sub stacks stay NI.
         return Err(unsupported());
     }
     // Comma Yu Gothic U+3001 currently paints no ink at 30/32 pt in our face
@@ -1234,6 +1233,7 @@ pub(super) fn push_resolved_text(
             shadow,
             run_bdr,
             vert_align,
+            em,
         );
     }
     let text = if caps { apply_caps_ascii(&text)? } else { text };
@@ -1312,6 +1312,7 @@ pub(super) fn push_small_caps_parts(
     shadow: bool,
     run_bdr: Option<RunBorder>,
     vert_align: VertAlign,
+    em: EmKind,
 ) -> Result<(), Error> {
     if run_bdr.is_some() {
         return Err(unsupported());
@@ -1375,7 +1376,7 @@ pub(super) fn push_small_caps_parts(
             underline,
             underline_color,
             strike,
-            em: EmKind::None,
+            em,
             outline,
             outline_width_pt,
             outline_color,

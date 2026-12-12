@@ -2983,14 +2983,19 @@ pub(super) fn demo_word_em_caps_and_scale_exports() {
 
     let small = replace_document_xml(
         &src,
-        "em-comma-smallcaps-ni",
+        "em-comma-smallcaps",
         "<w:r><w:t>Hello</w:t></w:r>",
         r#"<w:r><w:rPr><w:em w:val="comma"/><w:smallCaps/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
-    assert_eq!(
-        export(&small, "page:1").unwrap_err().code(),
-        ErrorCode::NotImplemented
+    let sc_only = replace_document_xml(
+        &src,
+        "em-smallcaps-only",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:smallCaps/></w:rPr><w:t>Hello</w:t></w:r>"#,
     );
+    let (_, _, sc_rgb) = decode_png(&export(&sc_only, "page:1").unwrap());
+    let (_, _, em_sc_rgb) = decode_png(&export(&small, "page:1").unwrap());
+    assert_ne!(em_sc_rgb, sc_rgb, "em+smallCaps adds mark ink over smallCaps");
 }
 
 
