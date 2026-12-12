@@ -2725,6 +2725,15 @@ pub(super) fn parse_run_bdr(
         }
         return Ok(None);
     }
+    // Official (t429u ExportAsFixedFormat): run bdr val=dash == omitted Hello
+    // (0-px vs plain) at 11/14/16/28 pt with sz=4 space=1 color=auto. Distinct
+    // from val=dashed which paints the measured dash cycle. theme* unmeasured.
+    if val == "dash" {
+        if theme_color.is_some() || theme_tint.is_some() || theme_shade.is_some() {
+            return Err(unsupported());
+        }
+        return Ok(None);
+    }
     // Official (t599): run bdr val=wavy is not ST_Border; ExportAsFixedFormat
     // paints no stroke and matches none+space (NonePad when space>0). Distinct
     // from val=wave which draws a wave box. Same theme*/shadow gates as none.

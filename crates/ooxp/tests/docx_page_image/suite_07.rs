@@ -4115,6 +4115,35 @@ pub(super) fn demo_word_run_bdr_dashed_dotted_exports() {
 
 #[cfg(windows)]
 #[test]
+pub(super) fn demo_word_run_bdr_val_dash_exports_as_plain() {
+    // Official (t429u): val=dash == omitted plain Hello (0-px) at 11/14/16/28 pt.
+    // Distinct from val=dashed which paints. Invent-free no-op.
+    let src = create_text("run-bdr-val-dash-src", "Hello");
+    for (pt, sz) in [(11u32, 22u32), (14, 28), (16, 32), (28, 56)] {
+        let plain = replace_document_xml(
+            &src,
+            &format!("run-bdr-val-dash-plain-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, a) = decode_png(&export(&plain, "page:1").unwrap());
+        let dash = replace_document_xml(
+            &src,
+            &format!("run-bdr-val-dash-{sz}"),
+            "<w:r><w:t>Hello</w:t></w:r>",
+            &format!(
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/><w:bdr w:val="dash" w:sz="4" w:space="1" w:color="auto"/></w:rPr><w:t>Hello</w:t></w:r>"#
+            ),
+        );
+        let (_, _, b) = decode_png(&export(&dash, "page:1").unwrap());
+        assert_eq!(a, b, "run bdr val=dash body {pt}pt == plain");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 pub(super) fn demo_word_run_bdr_wave_art_exports() {
     // Official (t599): wave/doubleWave/dashDotStroked @sz=4 space=0|1|2 export
     // via border-art diagonal stamps (PDF soft-mask tiles). Other sz stay NI.
