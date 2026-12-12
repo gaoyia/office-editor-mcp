@@ -4359,7 +4359,6 @@ pub(super) fn official_pbdr_can_merge(
         || b.before_twip != 0
         || a.indent_twip < 0
         || b.indent_twip < 0
-        || a.indent_twip != b.indent_twip
         || a.indent_first_delta != 0
         || a.indent_right != 0
         || b.indent_first_delta != 0
@@ -4370,6 +4369,20 @@ pub(super) fn official_pbdr_can_merge(
         return Err(unsupported());
     }
     if !pbdr_box_sides_eq(&ba, &bb) || ba.between != bb.between {
+        return Err(unsupported());
+    }
+    if a.indent_twip != b.indent_twip {
+        // Official (t376 between-box-ind-mismatch): consecutive matching
+        // box+between paras whose left indents differ do not merge. Each
+        // paragraph keeps its own box, shifted by its own left indent, and
+        // the between rule is not drawn. Measured: first left=720, second
+        // omitted.
+        let full_box = |b: &ParaBorders| {
+            b.top.is_some() && b.left.is_some() && b.bottom.is_some() && b.right.is_some()
+        };
+        if full_box(&ba) && full_box(&bb) && ba.between.is_some() {
+            return Ok(false);
+        }
         return Err(unsupported());
     }
     Ok(true)
@@ -4434,7 +4447,10 @@ pub(super) fn official_between_rule(
         return Err(unsupported());
     }
     // Indent / jc / short-line gates live in official_pbdr_can_merge.
-    official_pbdr_can_merge(line, next, typo_lines)?;
+    // A mismatched left indent does not merge, and official draws no between rule.
+    if !official_pbdr_can_merge(line, next, typo_lines)? {
+        return Ok(None);
+    }
     Ok(Some(side))
 }
 

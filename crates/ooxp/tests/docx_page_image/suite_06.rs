@@ -830,10 +830,17 @@ pub(super) fn paragraph_border_between_box_unmeasured_indent_stacks_stay_ni() {
             "</w:pBdr>",
         ),
     );
-    assert_eq!(
-        export(&mismatched, "page:1").unwrap_err().code(),
-        ooxp::ErrorCode::NotImplemented
-    );
+    // Official (t376): mismatched left indent does not merge. Each paragraph
+    // keeps its own box: first left edge follows left=720, second is flush.
+    let (_, _, mismatch_rgb) = decode_png(&export(&mismatched, "page:1").expect("mismatched left indent exports"));
+    let (mx, my, mw, mh) = ink_box(&mismatch_rgb, 794, 1123);
+    assert_eq!((mx, my), (92, 96), "mismatch outer ink starts at the flush second box: {mx},{my}");
+    assert!((701..=702).contains(&(mx + mw)), "mismatch right edge stays on the content edge, got {}", mx + mw);
+    assert!((42..46).contains(&mh), "two separate boxes height near 44, got {mh}");
+    let dark = |x: u32, y: u32| mismatch_rgb[((y * 794 + x) * 3) as usize] < 128;
+    assert!(dark(140, 96) && dark(140, 117), "first box left edge follows left=720");
+    assert!(!dark(92, 100), "first box does not extend to the flush left edge");
+    assert!(dark(92, 118) && dark(92, 139), "second box left edge is flush");
     let first_line = inject_pbdr_between_on(
         &src,
         "pbdr-between-box-firstline",
