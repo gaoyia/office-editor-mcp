@@ -1073,32 +1073,49 @@ pub(super) fn table_row_heights(table: &PendingTable, dpi: RenderDpi) -> Result<
         .saturating_add(super::borders_controls::border_shadow_inset(table.borders.bottom));
     let inside_h_ex = super::borders_controls::border_edge_extra(table.borders.inside_h);
     // Official (t613/t615 XPS@96): leftcell/rightcell per-cell shadow grows
-    // first/last row when tblBorders are off. Unshadowed ON sides still need
-    // +sz for sz-thick mains; shadowed top/bottom need +2sz (inset/main or main/L).
-    if top_ex == 0 || bot_ex == 0 {
+    // first/last row when tblBorders are off. Official (t617 mixed-tblon):
+    // tbl solid no-shadow only contributes +sz; shadowed sibling still needs
+    // +2sz top/bot — max so the row fits the shadow box. All-cells promote
+    // keeps tbl extras only (no empty siblings).
+    {
         let mut cell_top = 0i64;
         let mut cell_bot = 0i64;
+        let mut any_shadow_box = false;
+        let mut any_empty = false;
         for (ri, row) in table.cell_borders.iter().enumerate() {
             for cell in row {
-                if let Some(sides) = cell {
-                    if let Some(edges) = super::borders_controls::tc_solid_shadow_box(sides, false) {
-                        if ri == 0 {
-                            cell_top = cell_top
-                                .max(super::borders_controls::tc_shadow_box_top_extra(edges));
-                        }
-                        if ri + 1 == n_rows {
-                            cell_bot = cell_bot
-                                .max(super::borders_controls::tc_shadow_box_bot_extra(edges));
+                match cell {
+                    None => any_empty = true,
+                    Some(sides) => {
+                        if let Some(edges) =
+                            super::borders_controls::tc_solid_shadow_box(sides, false)
+                        {
+                            any_shadow_box = true;
+                            if ri == 0 {
+                                cell_top = cell_top.max(
+                                    super::borders_controls::tc_shadow_box_top_extra(edges),
+                                );
+                            }
+                            if ri + 1 == n_rows {
+                                cell_bot = cell_bot.max(
+                                    super::borders_controls::tc_shadow_box_bot_extra(edges),
+                                );
+                            }
                         }
                     }
                 }
             }
         }
-        if top_ex == 0 {
-            top_ex = top_ex.saturating_add(cell_top);
-        }
-        if bot_ex == 0 {
-            bot_ex = bot_ex.saturating_add(cell_bot);
+        if any_shadow_box && any_empty {
+            top_ex = top_ex.max(cell_top);
+            bot_ex = bot_ex.max(cell_bot);
+        } else if top_ex == 0 || bot_ex == 0 {
+            if top_ex == 0 {
+                top_ex = top_ex.saturating_add(cell_top);
+            }
+            if bot_ex == 0 {
+                bot_ex = bot_ex.saturating_add(cell_bot);
+            }
         }
     }
     let mut heights = Vec::with_capacity(n_rows);
