@@ -1540,6 +1540,7 @@ pub(super) fn paragraph_kind(
     let mut leading_ptab_leader = super::story_build::PtabLeader::None;
     let mut mid_ptab_jc: Option<AlignPara> = None;
     let mut mid_ptab_leader = super::story_build::PtabLeader::None;
+    let mut omath_jc: Option<AlignPara> = None;
     push_para_parts_with_fields(
         pkg,
         doc_part,
@@ -1554,9 +1555,18 @@ pub(super) fn paragraph_kind(
         &mut leading_ptab_leader,
         &mut mid_ptab_jc,
         &mut mid_ptab_leader,
+        &mut omath_jc,
     )?;
     if let Some(jc) = leading_ptab_jc {
         // Official (t552): leading ptab center|right ≡ paragraph jc on Hello.
+        match flow.jc {
+            None | Some(AlignPara::Left) => flow.jc = Some(jc),
+            Some(prev) if prev == jc => {}
+            _ => return Err(unsupported()),
+        }
+    }
+    if let Some(jc) = omath_jc {
+        // Official (t471u): rPr oMath=on centers in the content box (== jc=center).
         match flow.jc {
             None | Some(AlignPara::Left) => flow.jc = Some(jc),
             Some(prev) if prev == jc => {}

@@ -3115,3 +3115,31 @@ pub(super) fn official_latin_numpr_wcs_noops_match_plain_hello() {
         assert_eq!(rgb, base_rgb, "wCs no-op should match Hello: {tag}");
     }
 }
+
+#[cfg(windows)]
+#[test]
+pub(super) fn demo_word_omath_rpr_centers_like_jc() {
+    // Official (t471u): rPr oMath val=0 == plain; val=1 centers Hello in content box
+    // (== jc=center). Same Calibri metrics; invent-free.
+    let src = create_text("omath-rpr-src", "Hello");
+    let (_, _, plain) = decode_png(&export(&src, "page:1").unwrap());
+    let off = replace_document_xml(
+        &src,
+        "omath-rpr-0",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:oMath w:val="0"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (_, _, a) = decode_png(&export(&off, "page:1").unwrap());
+    assert_eq!(a, plain, "oMath val=0 == plain");
+    let on = replace_document_xml(
+        &src,
+        "omath-rpr-1",
+        "<w:r><w:t>Hello</w:t></w:r>",
+        r#"<w:r><w:rPr><w:oMath w:val="1"/></w:rPr><w:t>Hello</w:t></w:r>"#,
+    );
+    let (_, _, b) = decode_png(&export(&on, "page:1").unwrap());
+    assert_ne!(b, plain, "oMath val=1 differs from plain");
+    let center = inject_ppr_child(&src, "omath-rpr-jc-center", r#"<w:jc w:val="center"/>"#);
+    let (_, _, c) = decode_png(&export(&center, "page:1").unwrap());
+    assert_eq!(b, c, "oMath val=1 == jc=center");
+}

@@ -1561,6 +1561,7 @@ pub(super) fn push_para_parts_with_fields(
     leading_ptab_leader: &mut PtabLeader,
     mid_ptab_jc: &mut Option<AlignPara>,
     mid_ptab_leader: &mut PtabLeader,
+    omath_jc: &mut Option<AlignPara>,
 ) -> Result<(), Error> {
     let mut open: Option<(String, bool, String)> = None;
     let mut pending: Vec<&Element> = p.element_children().collect();
@@ -1887,6 +1888,14 @@ pub(super) fn push_para_parts_with_fields(
                                 &mut ea_layout,
                                 Some((pkg, doc_part)),
                             )?;
+                            // Official (t471u): rPr oMath=on == content-box center.
+                            if rpr_omath_on(grandchild)? {
+                                match *omath_jc {
+                                    None => *omath_jc = Some(AlignPara::Center),
+                                    Some(AlignPara::Center) => {}
+                                    Some(_) => return Err(unsupported()),
+                                }
+                            }
                         }
                         "fldChar" => {
                             match grandchild.attr_local("fldCharType").unwrap_or("") {

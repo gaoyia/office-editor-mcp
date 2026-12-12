@@ -1045,6 +1045,17 @@ pub(super) fn parse_plain_ppr(
     }
     Ok(())
 }
+
+/// Official (t471u): rPr w:oMath on/1 centers short Latin Hello in the content box.
+pub(super) fn rpr_omath_on(rpr: &Element) -> Result<bool, Error> {
+    for child in rpr.element_children() {
+        if child.local_name() == "oMath" {
+            return parse_on_off(child, true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn parse_plain_rpr(
     rpr: &Element,
     sz: &mut u32,
@@ -1793,11 +1804,9 @@ pub(super) fn parse_plain_rpr(
                 }
             }
             "oMath" => {
-                // Official oMath val=0 on a short Latin Hello is pixel-identical to omitted.
-                // On packing is not invented.
-                if parse_on_off(child, true)? {
-                    return Err(unsupported());
-                }
+                // Official (t471u): val=0 == omitted plain. val=1/on is accepted here;
+                // body layout applies content-box center (== jc=center) via rpr_omath_on.
+                let _ = parse_on_off(child, true)?;
             }
             // Official (t503/t505): fitText val=0 (+ optional id) ≡ omitted.
             // Official (t580): val>0 on a short single-run Latin line expands
